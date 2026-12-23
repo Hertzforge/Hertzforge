@@ -384,6 +384,177 @@ def test_the_report_says_what_the_record_does(project):
         assert said in text, said
 
 
+QUALITY = {'record': 'Flight 1', 'channels': ['1Z+'], 'share_used': 0.625, 'share_valid': 0.7,
+           'frames': 40, 'frames_unmasked': 64, 'equivalent_frames': 22.0,
+           'repairs': [{'kind': 'fill', 'channel': '1Z+', 'samples': 12}],
+           'bands_not_valid': {'1Z+': [[20.0, 35.0]]}, 'notes': ['A cable moved.']}
+PRESET = {'name': 'P95/50', 'reference': 'A handbook, 3rd edition', 'sets': {'coverage': 0.95}}
+
+
+def specification(points=3, channels=2, **limits):
+    from hertzforge.core.data import Specification
+
+    level = np.full((channels, points), 9.80665 ** 2)
+    spec = Specification(
+        np.linspace(20.0, 2000.0, points), level,
+        response_dof=[f'{k + 1}Z+' for k in range(channels)],
+        reference_dof=[f'{k + 1}Z+' for k in range(channels)],
+        ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz',
+        **{name: factor * level for name, factor in limits.items()})
+    spec.source = HARDWARE
+    return spec
+
+
+def issued(project, spec, **said):
+    """`spec` issued from a derivation of three steps, the first saying `said`."""
+    project.add('Spec', spec)
+    project.append_step('Record', 'reduce', 'any.reduce', {}, {}, ['Flight 1'], ['Flight 2'],
+                        **said)
+    project.append_step('Record', 'combine', 'any.combine', {'coverage': 0.95},
+                        {'coverage': 'person'}, ['Flight 2'], [])
+    project.append_step('Record', 'margin_duration', 'any.margin', {'margin_db': 3.0},
+                        {'margin_db': 'person'}, ['Flight 2'], ['Spec'])
+    run(project, 'project.issue_derivation', by='A. Person')
+    return project['Record']
+
+
+def test_the_report_says_what_the_records_were_worth_and_the_presets(project):
+    record = issued(project, specification(), quality=[QUALITY], presets=[PRESET])
+    held = told.content(record, project['Life'], project)
+    (source,) = held['inputs']
+    assert source['share_used'] == 0.625
+    assert held['quality'] == [{'step': 1, 'operation': 'any.reduce', **QUALITY}]
+    assert held['presets'] == [{'step': 1, 'operation': 'any.reduce', **PRESET}]
+    assert held['references'] == ['A handbook, 3rd edition']
+    assert 'Not valid in Flight 1, step 1: 1Z+ 20 to 35 Hz.' in held['limits']
+    assert 'No source file is recorded for: Flight 1.' in held['limits']
+    assert not any('not recorded for step' in each for each in held['limits'])
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    for said in ('62.5 % of the record used', '40 frames averaged of 64, worth 22 independent',
+                 'repair `fill` of `1Z+`, 12 samples changed', '`A cable moved.`',
+                 '`P95/50` set `coverage` `0.95`; reference `A handbook, 3rd edition`'):
+        assert said in text, said
+
+
+def test_a_step_that_says_nothing_of_its_quality_is_a_limit(project):
+    held = told.content(issued(project, specification()), project['Life'], project)
+    assert any('not recorded for step 1.' in each for each in held['limits'])
+    assert 'quality' not in project['Record'].steps[0] and 'presets' not in \
+        project['Record'].steps[0]
+
+
+@pytest.mark.parametrize('wrong', [{'share_used': 0.5}, {'record': 'Flight 2'},
+                                   {'record': 'Flight 1', 'share_used': 62.5}])
+def test_a_quality_names_a_record_read_and_its_share_is_a_share(project, wrong):
+    with pytest.raises(ValueError, match='quality entry|from 0 to 1'):
+        project.append_step('Record', 'reduce', 'any', {}, {}, ['Flight 1'], quality=[wrong])
+    with pytest.raises(ValueError, match='a preset is'):
+        project.append_step('Record', 'reduce', 'any', {}, {}, presets=[{'name': 'P95/50'}])
+    assert project['Record'].steps == []
+
+
+def test_a_rename_and_a_save_keep_a_steps_quality(project, tmp_path):
+    from hertzforge.io import native
+
+    project.append_step('Record', 'reduce', 'any', {}, {}, ['Flight 1'], quality=[QUALITY],
+                        presets=[PRESET])
+    project.rename('Flight 1', 'First Flight')
+    back = native.load(project.save(str(tmp_path / 'kept.hforge')))['Record']
+    assert back.steps[0]['quality'] == [{**QUALITY, 'record': 'First Flight'}]
+    assert back.steps[0]['presets'] == [PRESET]
+
+
+def test_an_operation_records_the_quality_it_gives_its_step(project):
+    values = OPS['project.derive_specification'].resolve(
+        {'derivation': 'Record', 'source': 'Flight 1'},
+        objects={name: projects.kind_of(obj) for name, obj in project.items()})
+    with env.step_of(project, 'any.reduce', values, 'reduce', {'source': ['Flight 1']}) as step:
+        step.quality.append({**QUALITY, 'share_used': np.float64(0.625)})
+        step.presets.append(PRESET)
+    (kept,) = project['Record'].steps
+    assert (kept['quality'], kept['presets']) == ([QUALITY], [PRESET])
+
+
+def test_the_files_a_source_came_from_are_named(project, tmp_path):
+    path = tmp_path / 'flight_1.dat'
+    path.write_bytes(b'counts')
+    project.index_file(str(path), holds='3 records', objects=['Flight 1'])
+    project.provenance['Flight 2'] = {'verb': 'scale', 'source': 'Flight 1', 'params': {}}
+    project.append_step('Record', 'reduce', 'any', {}, {}, ['Flight 2'])
+    record = issued(project, specification())
+    first, second = sorted(told.content(record, None, project)['inputs'],
+                           key=lambda each: each['name'])
+    assert [(f['name'], f['through']) for f in first['files']] == [('flight_1.dat', None)]
+    assert [(f['name'], f['through']) for f in second['files']] == [('flight_1.dat', 'Flight 1')]
+    limits = told.content(record, None, project)['limits']
+    assert 'Not checked again since it was read: flight_1.dat.' in limits
+    # an object that is not what was read says nothing of files
+    project['Flight 1'].ordinate[0, 0] *= 2.0
+    changed = told.content(record, None, project)
+    assert [each['files'] for each in changed['inputs'] if each['name'] == 'Flight 1'] == [[]]
+    assert any(each.startswith('Not in the project as it was read') and 'Flight 1' in each
+               for each in changed['limits'])
+
+
+def test_the_one_page_holds_the_table_the_plot_and_the_hash(project):
+    record = issued(project, specification(abort_lower=0.5, abort_upper=2.0), presets=[PRESET])
+    page = told.sheet(record, project['Life'], project)
+    assert page['table']['columns'] == ['Channel', 'Frequency (Hz)', 'Level', 'Unit',
+                                        'Abort low', 'Abort high']
+    # two channels held to one level are one set of rows, in g
+    assert [row[0] for row in page['table']['rows']] == ['1Z+, 2Z+'] * 3
+    assert page['table']['rows'][0][1:3] == pytest.approx([20.0, 1.0])
+    assert page['table']['rows'][0][4:] == pytest.approx([0.5, 2.0])
+    assert page['plot'] == {'source': 'Spec'}
+    assert [(s['param'], s['value']) for s in page['statistic'] + page['margin']] == [
+        ('coverage', 0.95), ('margin_db', 3.0)]
+    assert (page['duration_s'], page['occurrences']) == (60.0, 10)
+    assert page['sha256'] == record.seal and page['marks'] == []
+    # more points than a page holds, or another specification of the name, is said
+    assert told.sheet(record, None, project, rows=2)['table']['rows'] == []
+    assert 'more than a page holds' in told.sheet(record, None, project, rows=2)['table']['why']
+    assert 'not in the project as it was issued' in told.sheet(record)['table']['why']
+
+
+def test_the_one_page_is_marked_for_simulated_and_inherited_data(project):
+    project['Flight 1'].source = SIM
+    run(project, 'project.add_environment_source', event='Cruise', source='Model',
+        source_class='table')
+    project.append_step('Record', 'sources', 'any', {}, {}, ['Model'])
+    marks = told.sheet(issued(project, specification()), None, project)['marks']
+    assert marks == ['Simulated data is in it: Model, Flight 1',
+                     'Inherited tables are in it: Model']
+
+
+def test_a_sine_and_a_shock_have_a_table_and_a_waveform_says_why_not(project):
+    from hertzforge.core.data import ShockSpecification
+    from hertzforge.core.sine import SineSweepSpecification, SineTone
+    from hertzforge.units import DEFAULT_SYSTEM
+
+    sine = SineSweepSpecification(
+        [SineTone(name, 0.0, [10.0, 100.0], [[9.80665], [9.80665]], [0], [10.0])
+         for name in ('A', 'B')], ['1Z+'], ordinate_unit='m/s**2')
+    rows = told._table(sine, DEFAULT_SYSTEM, 24)['rows']
+    assert [row[0] for row in rows] == ['1Z+ (A), 1Z+ (B)'] * 2 and rows[0][2] == pytest.approx(1.0)
+    shock = ShockSpecification.from_breakpoints([10.0, 100.0], [10.0, 100.0], '1Z+', q=10.0,
+                                                ordinate_unit='g', abort=(-3.0, 6.0))
+    held = told._table(shock, DEFAULT_SYSTEM, 100)
+    assert held['rows'][0][1:4] == [pytest.approx(10.0), pytest.approx(10.0), 'g']
+
+
+def test_both_lengths_are_in_the_report_and_its_page_draws_the_table(project):
+    from hertzforge.report import _report_payload
+
+    issued(project, specification(), quality=[QUALITY])
+    name = project.generate_report('specify', name='Report')
+    headings = [b['text'].split('\n')[0] for b in project[name].blocks if b['kind'] == 'text']
+    assert headings.index('## Specification Sheet: `Spec`, Revision A') \
+        < headings.index('## Derivation of `Spec`, Revision A')
+    drawn = _report_payload(project[name], project)['blocks']
+    assert sum('<th>Channel</th>' in b.get('html', '') for b in drawn) == 1
+    assert not any('tables' in b for b in drawn)
+
+
 def test_a_project_with_no_derivation_reports_as_before(project):
     report = project[project.generate_report('specify', name='Report')]
     assert not any('Derivation of' in b.get('text', '') for b in report.blocks)

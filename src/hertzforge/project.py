@@ -11714,7 +11714,9 @@ class Project(dict):
     def append_step(self, derivation: Any, stage: str, operation: str,
                     params: Mapping[str, Any], chosen: Mapping[str, Any],
                     reads: Sequence[Any] = (), produced: Sequence[Any] = (),
-                    note: str = '', references: Sequence[str] = ()) -> int:
+                    note: str = '', references: Sequence[str] = (),
+                    quality: Sequence[Mapping[str, Any]] = (),
+                    presets: Sequence[Mapping[str, Any]] = ()) -> int:
         """Add a step to an open derivation
         (`DerivationRecord.append_step`), its objects given by name and
         hashed as they are now, each with the fingerprint a replay compares
@@ -11723,7 +11725,7 @@ class Project(dict):
         Parameters
         ----------
         derivation : str or DerivationRecord
-        stage, operation, params, chosen, note, references
+        stage, operation, params, chosen, note, references, quality, presets
             As `DerivationRecord.append_step` takes them.
         reads, produced : sequence
             The objects read and made, each by its name, or as
@@ -11758,7 +11760,8 @@ class Project(dict):
 
         return record.append_step(stage, operation, params, chosen,
                                   [entry(each) for each in reads],
-                                  [entry(each) for each in produced], note, references)
+                                  [entry(each) for each in produced], note, references,
+                                  quality, presets)
 
     def issue_derivation(self, derivation: Any, by: str,
                          specification: Any = None, *, approve_agent: bool = False) -> str:

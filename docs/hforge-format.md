@@ -693,7 +693,14 @@ the environment held it when issued), `revision` (null until issued), `supersede
 "software"}`:
 `chosen` says for every parameter who chose it, `{"by": "person",
 "default" or "agent"}` with a `name` and, for an agent, `approved_by`
-when there are any; `reads` and `produced` list objects by `name` and
+when there are any. A step may also have `quality`, a list of what the
+records it read were worth to it, each `{"record"}`, an object read, with
+any of `channels`, `share_used` and `share_valid` (0 to 1), `frames`,
+`frames_unmasked`, `equivalent_frames`, `repairs` (each with `kind`,
+`channel` and `samples`), `bands_not_valid` (`{channel: [[low, high],
+...]}`, Hz) and `notes`; and `presets`, the named presets it used, each
+`{"name", "reference", "sets"}`, the reference blank for one with no
+published source. `reads` and `produced` list objects by `name` and
 `sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also
 with `param`, the parameter that names it. The first entry of each name and
 hash also has a `fingerprint`, `{"seed", "fields"}`, for a comparison within

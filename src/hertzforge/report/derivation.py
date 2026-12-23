@@ -1,9 +1,11 @@
 """How a specification was derived, for a report: read from its issued record, so the report
 cannot disagree with what was done.
 
-`content` gives the sections as plain data; `derivation_blocks` writes them as the text blocks
-of the Specification template (`core.report.specify_template`). Neither knows any operation: a
-step says its own name, parameters, note and references."""
+It has two lengths. `content` gives the sections of the full one as plain data and `sheet` the
+one page of it: the specification's table and plot, its statistic, margin and duration, and the
+record's hash. `derivation_blocks` writes both as blocks of the Specification template
+(`core.report.specify_template`), the page first. None of them knows any operation: a step says
+its own name, parameters, note, references, presets and the quality of what it read."""
 
 from __future__ import annotations
 
@@ -11,15 +13,27 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from ..core.data import HARDWARE, SIM
+import numpy as np
+
+from ..core.data import HARDWARE, SIM, DataArray, Psd, TransientSpecification, autospectrum
+from ..core.data_index import CHANGED, NOT_FOUND
 from ..core.derivation import STAGES, DerivationRecord
 from ..core.environment import KINDS, Environment, content_hash
+from ..core.sine import SineSweepSpecification
+from ..units import DEFAULT_SYSTEM, UNKNOWN, UnitSystem
 
 #: the stages, as a report names them
 STAGE_WORDS = {'sources': 'Sources', 'screen': 'Data quality', 'reduce': 'Reduction',
                'combine': 'Statistics', 'shape': 'Shaping',
                'margin_duration': 'Margin and duration', 'check_issue': 'Check and issue'}
 LABEL_WORDS = {SIM: 'simulated', HARDWARE: 'measured'}
+#: the most rows the one page's table has, this project's own choice: what fits beside a plot
+SHEET_ROWS = 24
+#: how the comment of a table nobody here measured begins
+INHERITED = 'inherited table'
+#: the limit curves, as the one page's table heads them
+LIMIT_WORDS = {'warning_lower': 'Warning low', 'warning_upper': 'Warning high',
+               'abort_lower': 'Abort low', 'abort_upper': 'Abort high'}
 
 
 def _measure(obj: Any) -> dict[str, Any]:
@@ -36,6 +50,42 @@ def _measure(obj: Any) -> dict[str, Any]:
     return out
 
 
+def _files(objects: Any, name: str) -> list[dict[str, Any]]:
+    """The files `name` was read from, or that what it was made from was read from, as the
+    project's data index has them: each a `name`, `sha256` and `status`, and `through`, the object
+    read from the file where that is not `name` itself. Empty where the project does not know."""
+    index = getattr(objects, 'data_index', None)
+    if index is None:
+        return []
+    from ..project import _names_read
+
+    provenance = getattr(objects, 'provenance', {})
+    found: dict[str, dict[str, Any]] = {}
+    seen, waiting = {name}, [name]
+    while waiting:
+        each = waiting.pop(0)
+        entries = [entry for entry in index if each in entry.objects]
+        for entry in entries:
+            found.setdefault(entry.sha256, {
+                'name': entry.name, 'sha256': entry.sha256, 'status': entry.status,
+                'through': None if each == name else each})
+        made = None if entries else provenance.get(each)
+        if made:
+            for before in (made.get('source'),
+                           *_names_read(made.get('verb') or '', made.get('params') or {})):
+                if isinstance(before, str) and before not in seen:
+                    seen.add(before)
+                    waiting.append(before)
+    return list(found.values())
+
+
+def _inherited(source: Mapping[str, Any], obj: Any) -> bool:
+    """Whether a source is a table taken from elsewhere: listed as one, or its comment says so."""
+    comment = getattr(obj, 'comment', None) or ''
+    said = [comment] if isinstance(comment, str) else comment
+    return source.get('class') == 'table' or any(str(each).startswith(INHERITED) for each in said)
+
+
 def content(record: DerivationRecord, environment: Environment | None = None,
             objects: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The content of a derivation report.
@@ -49,19 +99,24 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         read from the record.
     objects : mapping, optional
         The project, for what a source's object says of itself (its
-        records, sample rate and length) while it is still the object
-        recorded.
+        records, sample rate and length) and the files it was read from,
+        while it is still the object recorded.
 
     Returns
     -------
     dict
         `title` (environment, event, kind, form, location, duration and
         occurrences, specification, revision, supersedes, issued by and
-        at, whether a source is simulated or its label is not known, and
-        whether the record is as issued), `inputs`, `stages` (every
-        step, by stage), `statistics` (the combine stage's parameters),
-        `choices` and `defaults` (each parameter by who chose it),
-        `acceptances`, `references`, `limits` and `reproduce`.
+        at, which sources are simulated, inherited or have no label, and
+        whether the record is as issued), `inputs` (each with its `files`
+        and `share_used`, the least any step used of it), `quality` (what
+        the steps said of the records they read, a step to an entry),
+        `stages` (every step, by stage), `statistics` (the combine
+        stage's parameters), `margin` (the margin and duration stage's),
+        `presets`, `choices` and `defaults` (each parameter by who chose
+        it), `acceptances`, `references`, `limits` (what the
+        specification does not cover and what was not checked) and
+        `reproduce`.
     """
     if not record.frozen:
         raise ValueError('an open derivation has no report: issue it first')
@@ -72,16 +127,25 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     labels = {entry['name']: entry.get('label') for step in reversed(steps)
               for entry in step['reads']}
 
+    quality = [{'step': k + 1, 'operation': step['operation'], **entry}
+               for k, step in enumerate(steps) for entry in step.get('quality', ())]
+    presets = [{'step': k + 1, 'operation': step['operation'], **entry}
+               for k, step in enumerate(steps) for entry in step.get('presets', ())]
     inputs = []
     for name, sha256 in record.inputs().items():
         source = listed.get(name, {})
         obj = (objects or {}).get(record.aliases.get(name, name))
         same = obj is not None and content_hash(obj) == sha256
+        shares = [entry['share_used'] for entry in quality
+                  if entry['record'] == name and entry.get('share_used') is not None]
         inputs.append({
             'name': name, 'class': source.get('class'),
             'label': labels.get(name) or source.get('label'), 'sha256': sha256,
             'weight': source.get('weight'), 'uncertainty_db': source.get('uncertainty_db'),
-            'as_recorded': same, **(_measure(obj) if same else {})})
+            'inherited': _inherited(source, obj if same else None),
+            'share_used': min(shares, default=None), 'as_recorded': same,
+            'files': _files(objects, record.aliases.get(name, name)) if same else [],
+            **(_measure(obj) if same else {})})
 
     stages: dict[str, list[dict[str, Any]]] = {stage: [] for stage in STAGES}
     choices, defaults = [], []
@@ -110,6 +174,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     unread = [name for name in listed if name not in {each['name'] for each in inputs}]
     if unread:
         limits.append(f'Listed as a source of the event, and not read: {", ".join(unread)}.')
+    limits += _unchecked(inputs, quality, stages)
     limits += [step['note'] for step in steps if step['note']]
     if not record.intact:
         limits.insert(0, 'The record was changed after it was issued, so nothing here can be '
@@ -126,17 +191,173 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'specification_sha256': record.specification['sha256'],
             'revision': record.revision, 'supersedes': record.supersedes,
             'issued_by': record.issued['by'], 'issued_at': record.issued['at'],
-            'simulated': simulated, 'unlabeled': unlabeled, 'intact': record.intact},
-        'inputs': inputs, 'stages': stages,
-        'statistics': [{'step': each['step'], 'operation': each['operation'],
-                        'params': each['params']} for each in stages['combine']],
-        'choices': choices, 'defaults': defaults, 'acceptances': record.acceptances,
+            'simulated': simulated, 'unlabeled': unlabeled,
+            'inherited': [each['name'] for each in inputs if each['inherited']],
+            'intact': record.intact},
+        'inputs': inputs, 'quality': quality, 'stages': stages,
+        **{key: [{'step': each['step'], 'operation': each['operation'],
+                  'params': each['params']} for each in stages[stage]]
+           for key, stage in (('statistics', 'combine'), ('margin', 'margin_duration'))},
+        'presets': presets, 'choices': choices, 'defaults': defaults, 'acceptances': record.acceptances,
         'references': list(dict.fromkeys(each for step in steps
-                                         for each in step['references'])),
+                                         for each in (
+                                             *step['references'],
+                                             *(preset['reference']
+                                               for preset in step.get('presets', ()))) if each)),
         'limits': limits,
         'reproduce': {'schema': record.as_dict()['schema'], 'sha256': record.seal,
                       'software': sorted({record.software,
                                           *(step['software'] for step in steps)})}}
+
+
+def _unchecked(inputs: list[dict[str, Any]], quality: list[dict[str, Any]],
+               stages: Mapping[str, list[dict[str, Any]]]) -> list[str]:
+    """What the record and the project show was not checked, a sentence each."""
+    def names(held: list[str]) -> str:
+        return ', '.join(held)
+
+    out = []
+    gone = [each['name'] for each in inputs if not each['as_recorded']]
+    if gone:
+        out.append('Not in the project as it was read, so its files, records and length are not '
+                   f'stated: {names(gone)}.')
+    unfiled = [each['name'] for each in inputs if each['as_recorded'] and not each['files']]
+    if unfiled:
+        out.append(f'No source file is recorded for: {names(unfiled)}.')
+    for status, said in ((CHANGED, 'Changed since it was read'),
+                         (NOT_FOUND, 'Not found when the files were last checked'),
+                         ('', 'Not checked again since it was read')):
+        files = list(dict.fromkeys(file['name'] for each in inputs for file in each['files']
+                                   if file['status'] == status))
+        if files:
+            out.append(f'{said}: {names(files)}.')
+    judged = {entry['step'] for entry in quality}
+    blind = [str(step['step']) for stage in ('screen', 'reduce') for step in stages[stage]
+             if step['read'] and step['step'] not in judged]
+    if blind:
+        out.append('The share of the record used, the repairs and the bands not valid are not '
+                   f'recorded for step{"s" * (len(blind) != 1)} {names(blind)}.')
+    out += [f'Not valid in {entry["record"]}, step {entry["step"]}: {bands}.'
+            for entry in quality if (bands := _bands(entry))]
+    return out
+
+
+def _bands(entry: Mapping[str, Any]) -> str:
+    """The bands a quality entry marks as not valid, by channel."""
+    return '; '.join(f'{channel} {", ".join(f"{low:g} to {high:g} Hz" for low, high in bands)}'
+                     for channel, bands in (entry.get('bands_not_valid') or {}).items() if bands)
+
+
+def _in_units(values: Any, dimension: str, unit_system: UnitSystem) -> np.ndarray:
+    values = np.asarray(values, dtype=np.float64)
+    return values if dimension == UNKNOWN else unit_system.from_si(values, dimension)
+
+
+def _table(spec: Any, unit_system: UnitSystem, most: int) -> dict[str, Any]:
+    """A specification's points for one page: `columns`, `rows` and `why`, which says why there
+    are no rows where there are none. Channels held to the same levels share their rows."""
+    if isinstance(spec, TransientSpecification):
+        return {'columns': [], 'rows': [], 'why': 'A waveform has no table: the plot shows it.'}
+    # (what the rows are of, frequencies, levels, limits, dimension), a curve each
+    curves: list[tuple[str, Any, Any, dict[str, Any], str]] = []
+    crossed = 0
+    if isinstance(spec, SineSweepSpecification):
+        dimension = spec.ordinate_dim if spec.ordinate_unit is not None else UNKNOWN
+        curves = [(f'{dof} ({tone.name})' if len(spec.tones) > 1 else dof, tone.frequency,
+                   tone.amplitude[:, k],
+                   {name: values[:, k] for name, values in tone.limits.items()}, dimension)
+                  for tone in spec.tones for k, dof in enumerate(spec.response_dof)]
+    elif isinstance(spec, DataArray):
+        own = [k for k in range(spec.num_records)
+               if not isinstance(spec, Psd) or autospectrum(spec, k)]
+        crossed = spec.num_records - len(own)
+        curves = [(spec.response_dof[k], spec.abscissa, np.real(spec.ordinate[k]),
+                   {name: values[k] for name, values in getattr(spec, 'limits', {}).items()},
+                   spec.ordinate_dim[k]) for k in own]
+    held: dict[Any, list[Any]] = {}
+    limits = [name for name in LIMIT_WORDS if any(name in curve[3] for curve in curves)]
+    for channel, frequency, level, bounds, dimension in curves:
+        columns = [_in_units(level, dimension, unit_system)]
+        columns += [_in_units(bounds[name], dimension, unit_system) if name in bounds
+                    else np.full(len(frequency), np.nan) for name in limits]
+        points = np.column_stack([np.asarray(frequency, dtype=np.float64), *columns])
+        unit = '' if dimension == UNKNOWN else unit_system.label_text(dimension)
+        held.setdefault((points.tobytes(), unit), [[], points, unit])[0].append(channel)
+    rows = [[', '.join(channels), float(point[0]), float(point[1]), unit,
+             *(None if np.isnan(value) else float(value) for value in point[2:])]
+            for channels, points, unit in held.values() for point in points]
+    out = {'columns': ['Channel', 'Frequency (Hz)', 'Level', 'Unit',
+                       *(LIMIT_WORDS[name] for name in limits)], 'rows': rows, 'why': ''}
+    if len(rows) > most:
+        out.update(rows=[], why=f'Its {len(rows)} points are more than a page holds (at most '
+                                f'{most}): the plot shows them and the specification has them.')
+    if crossed:
+        said = ('1 cross term between channels is' if crossed == 1
+                else f'{crossed} cross terms between channels are')
+        out['why'] = f'{out["why"]} {said} not in the table.'.strip()
+    return out
+
+
+def sheet(record: DerivationRecord, environment: Environment | None = None,
+          objects: Mapping[str, Any] | None = None, unit_system: UnitSystem | None = None,
+          rows: int = SHEET_ROWS) -> dict[str, Any]:
+    """The one page of a derivation report, from the same record as `content`.
+
+    Parameters
+    ----------
+    record, environment, objects
+        As `content` takes them. Without `objects` it has no table or plot.
+    unit_system : UnitSystem, optional
+        The units the table is written in, `units.DEFAULT_SYSTEM` when
+        omitted.
+    rows : int, default 24
+        The most rows the table may have, this project's own choice. A
+        specification with more has none, and `table` says why.
+
+    Returns
+    -------
+    dict
+        `title` (`content`'s), `table` (`columns`, `rows` and `why`),
+        `plot` (`source`, the specification's name in the project, or
+        None when it is not there as issued), `statistic` and `margin`
+        (`step`, `operation`, `param` and `value`, a parameter to an
+        entry), `presets`, `duration_s`, `occurrences`, `sha256` (the
+        record's), `specification_sha256`, and `marks`, which say whether
+        simulated or inherited data is in it.
+    """
+    return _sheet_of(content(record, environment, objects), record, objects,
+                     DEFAULT_SYSTEM if unit_system is None else unit_system, rows)
+
+
+def _sheet_of(held: Mapping[str, Any], record: DerivationRecord,
+              objects: Mapping[str, Any] | None, unit_system: UnitSystem,
+              rows: int) -> dict[str, Any]:
+    title = held['title']
+    name = record.aliases.get(title['specification'], title['specification'])
+    spec = (objects or {}).get(name)
+    same = spec is not None and content_hash(spec) == title['specification_sha256']
+    marks = [f'{word}: {", ".join(title[key])}'
+             for key, word in (('simulated', 'Simulated data is in it'),
+                               ('inherited', 'Inherited tables are in it'),
+                               ('unlabeled', 'Not said whether measured or simulated'))
+             if title[key]]
+    if not title['intact']:
+        marks.insert(0, 'The record was changed after it was issued')
+
+    def flat(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{'step': step['step'], 'operation': step['operation'], 'param': param,
+                 'value': value} for step in steps for param, value in step['params'].items()]
+
+    return {
+        'title': title,
+        'table': _table(spec, unit_system, rows) if same else {
+            'columns': [], 'rows': [],
+            'why': 'The specification is not in the project as it was issued.'},
+        'plot': {'source': name if same else None},
+        'statistic': flat(held['statistics']), 'margin': flat(held['margin']),
+        'presets': held['presets'], 'duration_s': title['duration_s'],
+        'occurrences': title['occurrences'], 'sha256': held['reproduce']['sha256'],
+        'specification_sha256': title['specification_sha256'], 'marks': marks}
 
 
 def _said(value: Any) -> str:
@@ -162,6 +383,92 @@ def _list(lines: list[str]) -> str:
     return '\n'.join(f'- {line}' for line in lines)
 
 
+def _worth(entry: Mapping[str, Any]) -> str:
+    """A quality entry in a line."""
+    said = []
+    if entry.get('share_used') is not None:
+        said.append(f'{100.0 * entry["share_used"]:.3g} % of the record used')
+    if entry.get('share_valid') is not None:
+        said.append(f'{100.0 * entry["share_valid"]:.3g} % of it valid')
+    if entry.get('frames') is not None:
+        said.append(f'{entry["frames"]} frame{"s" * (entry["frames"] != 1)} averaged'
+                    + (f' of {entry["frames_unmasked"]}'
+                       if entry.get('frames_unmasked') is not None else '')
+                    + (f', worth {entry["equivalent_frames"]:.3g} independent ones'
+                       if entry.get('equivalent_frames') is not None else ''))
+    for repair in entry.get('repairs') or ():
+        if not isinstance(repair, Mapping):
+            said.append(f'repair {_said(repair)}')
+            continue
+        said.append(f'repair {_said(repair.get("kind", "not named"))}'
+                    + (f' of {_said(repair["channel"])}' if repair.get('channel') else '')
+                    + (f', {repair["samples"]} samples changed'
+                       if repair.get('samples') is not None else ''))
+    if entry.get('repairs') is not None and not entry['repairs']:
+        said.append('no repairs')
+    if bands := _bands(entry):
+        said.append(f'not valid in {_said(bands)}')
+    said += [_said(note) for note in entry.get('notes') or ()]
+    channels = ', '.join(map(_said, entry.get('channels') or ()))
+    return (f'Step {entry["step"]}, {_said(entry["record"])}{f", {channels}" if channels else ""}: '
+            + ('; '.join(said) or 'nothing said'))
+
+
+def _preset(entry: Mapping[str, Any]) -> str:
+    sets = ', '.join(f'{_said(name)} {_said(value)}'
+                     for name, value in (entry.get('sets') or {}).items())
+    return (f'{_said(entry["name"])}{f" set {sets}" if sets else ""}; '
+            + (f'reference {_said(entry["reference"])}' if entry['reference']
+               else 'no published source'))
+
+
+def _cell(value: Any) -> str:
+    """A value in a pipe table."""
+    if value is None:
+        return ''
+    said = f'{value:.4g}' if isinstance(value, float) else _said(value) if value else ''
+    return said.replace('|', '\\|')
+
+
+def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """`sheet` as a report's blocks: what it is, its plot, its table, then how it was made."""
+    title, table = held['title'], held['table']
+    head = [f'Environment: {_said(title["environment"])}, event {_said(title["event"])}'
+            + (f', at {_said(title["location"])}' if title['location'] else '')]
+    if held['duration_s'] is not None:
+        head.append(f'Lasts {held["duration_s"]:g} s each time, {held["occurrences"]} '
+                    f'time{"s" * (held["occurrences"] != 1)} in the life')
+    head += [_said(mark) for mark in held['marks']] or ['No simulated or inherited data is in it']
+    out = [{'kind': 'text', 'text': f'## Specification Sheet: {_said(title["specification"])}, '
+                                    f'Revision {title["revision"]}\n\n{_list(head)}'}]
+    if held['plot']['source']:
+        out.append({'kind': 'plot', 'source': held['plot']['source'], 'mode': 'curves',
+                    'caption': f'{title["specification"]}, revision {title["revision"]}'})
+    said = []
+    if table['rows']:
+        right = ['---', '---:', '---:', '---', *['---:'] * (len(table['columns']) - 4)]
+        said.append('\n'.join(f'| {" | ".join(cells)} |' for cells in (
+            table['columns'], right, *(map(_cell, row) for row in table['rows']))))
+    if table['why']:
+        said.append(table['why'])
+    if said:
+        out.append({'kind': 'text', 'tables': True, 'text': '\n\n'.join(said)})
+
+    def given(entries: list[dict[str, Any]]) -> list[str]:
+        return [f'Step {each["step"]}, {_said(each["param"])}: {_said(each["value"])}'
+                for each in entries]
+
+    sections = [
+        ('### Statistic', given(held['statistic'])),
+        ('### Presets Used', [_preset(each) for each in held['presets']]),
+        ('### Margin and Test Duration', given(held['margin'])),
+        ('### Record', [f'SHA-256 `{held["sha256"]}`',
+                        f'Issued by {_said(title["issued_by"])}, {title["issued_at"]}'])]
+    out.append({'kind': 'text', 'text': '\n\n'.join(
+        f'{heading}\n\n{_list(lines)}' for heading, lines in sections if lines)})
+    return out
+
+
 def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
     """`content` as a report's text blocks, a block a section; one with nothing to say is left
     out. `name` is the record's name in the project."""
@@ -178,7 +485,9 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
                if title['supersedes'] else []),
              (f'Simulated data is in it: {", ".join(map(_said, title["simulated"]))}'
               if title['simulated'] else 'No source is labeled simulated'
-              + (', and some have no label' if title['unlabeled'] else ''))]
+              + (', and some have no label' if title['unlabeled'] else '')),
+             *([f'Inherited tables are in it: {", ".join(map(_said, title["inherited"]))}']
+               if title['inherited'] else [])]
 
     inputs = []
     for each in held['inputs']:
@@ -194,6 +503,11 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
             said.append(f'weight {each["weight"]:g}')
         if each['uncertainty_db']:
             said.append(f'uncertainty adder {each["uncertainty_db"]:g} dB')
+        if each['share_used'] is not None:
+            said.append(f'{100.0 * each["share_used"]:.3g} % of the record used')
+        said += [f'read from {_said(file["name"])} (SHA-256 `{file["sha256"]}`)'
+                 + (f' through {_said(file["through"])}' if file['through'] else '')
+                 for file in each['files']]
         inputs.append(f'{_said(each["name"])}: {", ".join(said)}; SHA-256 `{each["sha256"]}`')
 
     done = []
@@ -215,8 +529,10 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
     reproduce = held['reproduce']
     sections = [
         (f'## Derivation of {_said(title["specification"])}, Revision {title["revision"]}', head),
-        ('### Inputs', inputs), ('### Steps', [said for _k, said in sorted(done)]),
+        ('### Inputs', inputs), ('### Data Quality', [_worth(each) for each in held['quality']]),
+        ('### Steps', [said for _k, said in sorted(done)]),
         ('### Statistics', statistics),
+        ('### Presets', [f'Step {each["step"]}: {_preset(each)}' for each in held['presets']]),
         ('### Values Chosen', [f'{given(each)}, chosen by {_who(each)}'
                                for each in held['choices']]),
         ('### Defaults Used', [given(each) for each in held['defaults']]),
@@ -236,12 +552,13 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
 
 
 def derivation_blocks(objects: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The blocks for every issued derivation in a project, in its order; none when it has
-    none, so a report without one is as it was."""
+    """The blocks for every issued derivation in a project, in its order: the one page of each,
+    then the whole of it. None when it has none, so a report without one is as it was."""
     out: list[dict[str, Any]] = []
     for name, record in objects.items():
         if isinstance(record, DerivationRecord) and record.frozen:
             life = objects.get(record.aliases.get(record.environment, record.environment))
-            out += blocks_from(content(record, life if isinstance(life, Environment) else None,
-                                       objects), name)
+            held = content(record, life if isinstance(life, Environment) else None, objects)
+            out += sheet_blocks(_sheet_of(held, record, objects, DEFAULT_SYSTEM, SHEET_ROWS))
+            out += blocks_from(held, name)
     return out

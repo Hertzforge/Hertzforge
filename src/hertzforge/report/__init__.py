@@ -445,9 +445,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         # a text block that arrives drawn (the data index's lines) keeps
         # its HTML
         if built['kind'] == 'text' and 'html' not in built:
+            tables = built.pop('tables', False)
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
-                tables=skeleton)
+                tables=skeleton or tables)
     if checks:
         check_blocks.finish(payload['blocks'])
     if skeleton:
@@ -874,7 +875,8 @@ def _build_block(block, objects, us, object_groups=None):
     if kind == 'text':
         # markdown waits: figure references need every label assigned
         return {'kind': 'text', 'text': resolve_references(
-            block.get('text', ''), objects, us, object_groups)}
+            block.get('text', ''), objects, us, object_groups),
+            **({'tables': True} if block.get('tables') else {})}
     if kind == 'plot':
         source = objects.get(block.get('source'))
         if source is None:

@@ -33,7 +33,7 @@ import hashlib
 import json
 import math
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -155,6 +155,36 @@ def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
     return out
 
 
+def _quality_entries(entries: Iterable[Any], read: Collection[str]) -> list[dict[str, Any]]:
+    out = []
+    for entry in entries:
+        held = plain(entry)
+        if not isinstance(held, dict) or held.get('record') not in read:
+            raise ValueError('a quality entry is a mapping that names, as its `record`, an object '
+                             'the step read')
+        for key in ('share_used', 'share_valid'):
+            share = held.get(key)
+            if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float))
+                                      or not 0.0 <= share <= 1.0):
+                raise ValueError(f'{key} is a share from 0 to 1, not {share!r}')
+        out.append(held)
+    return out
+
+
+def _preset_entries(entries: Iterable[Any]) -> list[dict[str, Any]]:
+    out = []
+    for entry in entries:
+        held = plain(entry)
+        if not isinstance(held, dict) or not set(held) <= {'name', 'reference', 'sets'} \
+                or not str(held.get('name') or '').strip() \
+                or not isinstance(held.get('reference'), str) \
+                or not isinstance(held.get('sets', {}), dict):
+            raise ValueError('a preset is a mapping of its `name`, its `reference` (blank for one '
+                             'with no published source) and what it `sets`')
+        out.append(held)
+    return out
+
+
 def next_revision(revision: str | None) -> str:
     """The revision after `revision`: A after None, B after A, AA after Z."""
     if not revision:
@@ -244,7 +274,8 @@ class DerivationRecord:
     def steps(self) -> list[dict[str, Any]]:
         """The steps, in order, as copies: each with `stage`, `operation`,
         `params`, `chosen` (param to who chose it), `reads`, `produced`,
-        `note`, `references`, `at` and `software`."""
+        `note`, `references`, `at` and `software`, and, where it was given
+        them, `quality` and `presets` (`append_step`)."""
         return copy.deepcopy(self._steps)
 
     @property
@@ -391,7 +422,8 @@ class DerivationRecord:
     def append_step(self, stage: str, operation: str, params: Mapping[str, Any],
                     chosen: Mapping[str, Any], reads: Iterable[Any] = (),
                     produced: Iterable[Any] = (), note: str = '',
-                    references: Iterable[str] = ()) -> int:
+                    references: Iterable[str] = (), quality: Iterable[Any] = (),
+                    presets: Iterable[Any] = ()) -> int:
         """Add a step.
 
         Parameters
@@ -417,6 +449,19 @@ class DerivationRecord:
         references : iterable of str, optional
             The standards and papers the step rests on, each with the
             edition read.
+        quality : iterable of mapping, optional
+            What the records it read were worth to it, a mapping for each
+            channel or group of them: `record`, the object read, and any of
+            `channels`, `share_used` and `share_valid` (from 0 to 1, of the
+            time analyzed), `frames`, `frames_unmasked`,
+            `equivalent_frames`, `repairs` (a mapping each: `kind`,
+            `channel`, `samples` and whatever else says what was changed),
+            `bands_not_valid` ({channel: [[low, high], ...]} in Hz) and
+            `notes`. Anything else in one is kept and not printed.
+        presets : iterable of mapping, optional
+            The named presets it used, a mapping each: `name`, `reference`
+            (what it was read from, or blank for one with no published
+            source) and `sets`, the parameters it set.
 
         Returns
         -------
@@ -440,10 +485,14 @@ class DerivationRecord:
         for entry in (*entries['reads'], *entries['produced']):
             if self.fingerprint(entry['name'], entry['sha256']) is not None:
                 entry.pop('fingerprint', None)
+        # only in a step that has them: a record without says nothing of either
+        said = {'quality': _quality_entries(quality, {each['name'] for each in entries['reads']}),
+                'presets': _preset_entries(presets)}
         self._steps.append({
             'stage': stage, 'operation': str(operation), 'params': held,
             'chosen': {name: _checked_choice(chosen[name]) for name in held}, **entries,
             'note': str(note or ''), 'references': [str(each) for each in references],
+            **{key: value for key, value in said.items() if value},
             'at': now(), 'software': software()})
         return len(self._steps) - 1
 
@@ -569,6 +618,9 @@ class DerivationRecord:
                     held = entry.get('param')
                     if held in step['params']:
                         step['params'][held] = _renamed_param(step['params'][held], old, new)
+            for entry in step.get('quality', ()):
+                if entry['record'] == old:
+                    entry['record'] = new
 
     def describe(self) -> str:
         """A few words on it: its revision or that it is open, and its steps."""

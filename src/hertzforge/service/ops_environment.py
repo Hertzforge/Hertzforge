@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
-from hertzforge.core.derivation import STAGES, DerivationRecord, choice, replay
+from hertzforge.core.derivation import STAGES, DerivationRecord, choice, plain, replay
 from hertzforge.core.environment import CHANGED, CLASSES, KINDS, MISSING, content_hash
 from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE
 
@@ -79,13 +79,17 @@ def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[s
 
 
 class Step:
-    """A step being made: the operation adds the names of what it `produced`, a `note`, and the `references` it
-    rests on."""
+    """A step being made: the operation adds the names of what it `produced`, a `note`, the
+    `references` it rests on, the `quality` of the records it read, each entry naming its
+    `record`, and the named `presets` it used (`DerivationRecord.append_step` gives the keys of
+    both)."""
 
     def __init__(self) -> None:
         self.produced: list[str] = []
         self.note: str = ''
         self.references: list[str] = []
+        self.quality: list[dict[str, Any]] = []
+        self.presets: list[dict[str, Any]] = []
 
 
 @contextmanager
@@ -116,9 +120,12 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     yield step
     # the record is not a param of the step: a replay runs the operation outside one
     held = {key: value for key, value in params.items() if key != 'derivation'}
+    # said only where there is one, so a step without reads as it did in the journal
+    said = {key: plain(value) for key, value in (('quality', step.quality),
+                                                 ('presets', step.presets)) if value}
     with core_refusals():
         project.append_step(name, stage, op_id, held, chosen_by(held, params.given), read,
-                            step.produced, step.note, step.references)
+                            step.produced, step.note, step.references, **said)
 
 
 def run_operation(project: Any, op_id: str, params: Mapping[str, Any]) -> list[dict]:

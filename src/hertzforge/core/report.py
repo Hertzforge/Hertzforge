@@ -47,6 +47,7 @@ class Report:
 
     Block shapes:
       {'kind': 'text',  'text': str}
+        ('tables': True to read pipe tables in it, `report.markdown`)
         (a text block carrying 'section' holds the author's words for
         one section of the skeleton, and 'by' who interpreted, in the
         discussion; it is drawn only while the report feature
@@ -3702,7 +3703,7 @@ def specify_template(objects: Mapping[str, Any],
     """A specification report, the Specify module's default: each kind of
     specification the project holds drawn with its limits. A kind the
     project does not hold stays an unbound slot and is not drawn. How each
-    issued specification was derived follows, from its record
+    issued specification was derived follows, on one page and in full, from its record
     (`report.derivation`).
     """
     random, banded = '@any:Specification', '@any:OctaveSpecification'
