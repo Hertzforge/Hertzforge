@@ -416,9 +416,9 @@ def test_compression_is_the_cores_over_the_events_own_time(project, validate):
         ms.Event('Cruise', project['Cruise PSD'], 600.0, steady_gaussian=True), exponent=6.0,
         convention='rms_exponent', q=10.0, frequencies=BAND, test_duration=150.0)
     np.testing.assert_allclose(project[added].ordinate, want.asd.ordinate, rtol=1e-12)
-    held = said_of(last(project), 'service_duration_s')
-    assert (held['service_duration_s'], held['test_duration_s']) == (600.0, 150.0)
-    assert held['total_db'] == pytest.approx(want.compression.total_db)
+    held = said_of(last(project), 'service_duration')
+    assert (held['service_duration'], held['test_duration']) == (600.0, 150.0)
+    assert held['compression_db'] == pytest.approx(want.compression.total_db)
     assert replay(project, project['Record'])['matches']
 
 
@@ -434,10 +434,12 @@ def test_a_second_compression_is_judged_against_the_original_service(project, tm
     assert name.startswith('Level over the caps') and '4.642' in name
     accept(project, name)
     second, _ = make(project, om.COMPRESS, source=first, test_duration=6.0, **RULE)
-    held = said_of(last(project), 'total_db')
-    assert held['total_db'] == pytest.approx(10.0 * np.log10(100.0) / 3.0)
+    held = said_of(last(project), 'compression_db')
+    assert held['compression_db'] == pytest.approx(10.0 * np.log10(100.0) / 3.0)
     assert held['level_db'] == pytest.approx(10.0 * np.log10(5.0) / 3.0)
-    assert held['service_duration_s'] == 30.0
+    assert held['earlier_db'] == pytest.approx(held['compression_db'] - held['level_db'])
+    assert held['earlier_db'] > 0.0
+    assert held['service_duration'] == 30.0
     stands = said_of(last(project), 'stands_for')
     assert stands['record'] == 'Cruise PSD' and stands['stands_for']['duration_s'] == 600.0
     assert project[second].ordinate.max() == pytest.approx(100.0 ** (1.0 / 3.0))

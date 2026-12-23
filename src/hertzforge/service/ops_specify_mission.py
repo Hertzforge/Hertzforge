@@ -232,8 +232,8 @@ def _past(project: Any, name: str, seen: set[Any] | None = None,
                     out.services.append(_service_of(
                         project, entry, _here(project, record, entry['record']),
                         replaying is None))
-                if 'test_duration_s' in entry:
-                    out.seconds = float(entry['test_duration_s'])
+                if isinstance(entry.get('test_duration'), (int, float)):
+                    out.seconds = float(entry['test_duration'])
             older = [_past(project, _here(project, record, entry['name']), seen,
                            (record, k))
                      for entry in step['reads'] if entry.get('param') != 'service']
@@ -881,13 +881,13 @@ def damage_test(project: Any, params: dict[str, Any]) -> list[dict]:
             'note': f'Damage track: {len(mission.folded)} events in {seconds:g} s at '
                     f'b = {mission.b:g} and Q = {mission.q:g}, from {basis}',
             'quality': [*life.quality, {
-                'record': life.objects[0], 'track': 'damage', 'test_duration_s': seconds,
+                'record': life.objects[0], 'track': 'damage', 'test_duration': seconds,
                 'edge_error_db': test.edge_error_db,
                 'between_error_db': _lowest(test.between_error_db),
                 'level_error_db': _lowest(errors),
                 'asd_ratio': ratio if math.isfinite(ratio) else 'no service level',
                 'rms_ratio': rms if math.isfinite(rms) else 'no service level',
-                'extreme_response_db': price.largest_db,
+                'price_db': price.largest_db,
                 'findings': [each.as_dict() for each in found], 'notes': notes},
                 *_service_entries(project, made.stands_for, life.known, by_event)],
             'references': _REFERENCES})
@@ -952,8 +952,8 @@ def compress_test(project: Any, params: dict[str, Any]) -> list[dict]:
     name, replaying = params['source'], _replaying(project)
     if replaying is not None:
         step = record.steps[replaying[1]]
-        own = next(each for each in step['quality'] if 'service_duration_s' in each)
-        service, event, kurtosis = own['service_duration_s'], own['of_event'], None
+        own = next(each for each in step['quality'] if 'service_duration' in each)
+        service, event, kurtosis = own['service_duration'], own['of_event'], None
         past = _Past([_service_of(project, each, each['record'], False)
                       for each in step['quality'] if 'stands_for' in each] if own['again'] else [],
                      [_held_margin(each) for each in own['margins']])
@@ -1003,10 +1003,11 @@ def compress_test(project: Any, params: dict[str, Any]) -> list[dict]:
     made, called = done.asd, params['name'].strip() or f'{name} Compressed'
     if params['keep']:
         entry = {'record': name, 'channels': [data.record_label(row)], 'track': 'exponent rule',
-                 'of_event': event, 'service_duration_s': service, 'test_duration_s': seconds,
+                 'of_event': event, 'service_duration': service, 'test_duration': seconds,
                  'again': bool(past.services), 'level_db': done.compression.level_db,
-                 'total_db': done.compression.total_db, 'kurtosis': kurtosis,
-                 'extreme_response_db': done.price.largest_db,
+                 'earlier_db': done.compression.total_db - done.compression.level_db,
+                 'compression_db': done.compression.total_db, 'kurtosis': kurtosis,
+                 'price_db': done.price.largest_db,
                  'margins': [_margin_said(each) for each in past.margins],
                  'findings': [each.as_dict() for each in found], 'notes': list(done.notes)}
         called = _write(project, COMPRESS, params, 'margin_duration', {'source': [name]}, made,
