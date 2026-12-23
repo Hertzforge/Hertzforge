@@ -470,6 +470,7 @@ pub const PATH_FORMS: &[(&str, &str)] = &[
     ("mimo_random.identification.load", "path"),       // reads the set
     ("mimo_random.model.store", "path"),               // writes the model
     ("mimo_random.model.load", "path"),                // reads the model
+    ("mimo_random.model.preview", "path"),             // reads the model and its ledger
     ("mimo_mixed.identification.save", "path"),        // writes the set
     ("mimo_mixed.identification.load", "path"),        // reads the set
     ("mimo_random.reference.import", "path"),          // the reference file, and `pair_path`

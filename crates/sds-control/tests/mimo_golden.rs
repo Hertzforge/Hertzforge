@@ -804,6 +804,20 @@ fn the_model_load_golden_is_read_whole() {
 }
 
 #[test]
+fn the_model_preview_golden_asks_with_a_loads_members() {
+    use sds_control::mimo::model::{LOAD_PARAMS, PREVIEW_PARAMS};
+    let parsed =
+        sds_control::protocol::parse_request(&golden("request_mimo_random_model_preview.json"))
+            .unwrap();
+    assert_eq!(parsed.method, "mimo_random.model.preview");
+    assert!(parsed
+        .params
+        .keys()
+        .all(|k| PREVIEW_PARAMS.contains(&k.as_str())));
+    assert!(PREVIEW_PARAMS.iter().all(|k| LOAD_PARAMS.contains(k)));
+}
+
+#[test]
 fn a_prediction_override_names_its_reason() {
     let r = sds_control::protocol::parse_request(&golden(
         "request_mimo_random_override_prediction.json",

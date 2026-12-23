@@ -325,7 +325,20 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	reference_unreadable: 'The Reference Could Not Be Read',
 	not_converged: 'The Level Has Not Met Its Gate',
 	coherence_hold: 'Held at the Coherence Floor',
-	level_zero: 'The Level Is 0 V'
+	level_zero: 'The Level Is 0 V',
+	no_model: 'No Stored Model Is Loaded',
+	model_held: 'The Run Holds a Stored Model',
+	model_incomplete: 'The Model Is Not Complete',
+	model_exists: 'The Folder Is Already There',
+	model_damaged: 'The Model Is Damaged',
+	model_unreadable: 'The Model Could Not Be Read',
+	model_hash_mismatch: 'Another Model Than the One Named',
+	model_mismatch: 'The Model Is Not of This Test',
+	model_grid: 'The Model Does Not Fit This Test\'s Lines',
+	model_incomplete_lines: 'The Model Lacks Lines This Test Needs',
+	start_at_level_refused: 'Start at Level Is Not Allowed Here',
+	refresh_not_built: 'Not Offered',
+	person_only: 'Only a Person Can Do This'
 };
 
 /** Why a live law parameter was not changed (`adjust_refused`'s `why`). */

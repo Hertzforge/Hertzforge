@@ -587,20 +587,7 @@ impl Service {
             })?
             .to_owned();
         let run = self.controlled_mimo(conn).await?;
-        let ctx = {
-            let inner = self.inner.lock().await;
-            StartContext {
-                class: station::class_name(inner.stations.class()),
-                kind: inner.stations.selected().kind(),
-                table: Some(inner.table.table.clone()),
-                selection: inner.stations.selected().clone(),
-                plant: inner.stations.given_plant().cloned(),
-                run_id: run.id.clone(),
-                revision: inner.table.revision,
-                devices: inner.stations.devices().to_vec(),
-                by: inner.session.client_name(conn.id, &conn.peer),
-            }
-        };
+        let ctx = self.model_context(conn, &run.id).await;
         let (params, held) = (params.clone(), run.clone());
         let model = tokio::task::spawn_blocking(move || {
             if load {
@@ -620,6 +607,46 @@ impl Service {
             self.emit("mimo_random.status", run.status().1);
         }
         Ok(json!({ "model": model }))
+    }
+
+    /// The station and the channel table as they stand, for a model to be compared with.
+    async fn model_context(&self, conn: &Conn, run_id: &str) -> StartContext {
+        let inner = self.inner.lock().await;
+        StartContext {
+            class: station::class_name(inner.stations.class()),
+            kind: inner.stations.selected().kind(),
+            table: Some(inner.table.table.clone()),
+            selection: inner.stations.selected().clone(),
+            plant: inner.stations.given_plant().cloned(),
+            run_id: run_id.to_owned(),
+            revision: inner.table.revision,
+            devices: inner.stations.devices().to_vec(),
+            by: inner.session.client_name(conn.id, &conn.peer),
+        }
+    }
+
+    /// `mimo_random.model.preview`: what a stored model is and what a load of it would
+    /// answer, open to every connection. The run is asked for its setup only and not
+    /// held while the model is read; nothing is sent to other clients or kept.
+    pub(super) async fn mimo_model_preview(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        let run = self.inner.lock().await.mimo.clone();
+        let id = run.as_ref().map_or("", |r| r.id.as_str()).to_owned();
+        let ctx = self.model_context(conn, &id).await;
+        let params = params.clone();
+        let preview = tokio::task::spawn_blocking(move || {
+            let target = match run {
+                Some(r) => r.with(|d| d.model_target()),
+                None => Err(crate::mimo::adapter::not_configured()),
+            };
+            crate::mimo::adapter::preview_model(&params, &ctx, target)
+        })
+        .await
+        .map_err(|e| MethodError::internal(format!("the preview task failed: {e}")))??;
+        Ok(json!({ "preview": preview }))
     }
 
     /// `mimo_random.model.check`: play the check burst. It answers once the burst is

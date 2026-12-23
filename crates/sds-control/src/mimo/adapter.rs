@@ -1588,33 +1588,18 @@ impl MimoRunDriver for ServiceDriver {
         params: &Map<String, Value>,
         ctx: &StartContext,
     ) -> Result<Value, MethodError> {
-        let setup = self.setup.clone().ok_or_else(not_configured)?;
-        if self.handle.sender().is_some() {
-            let phase = lock(&self.shared.published).status.phase;
-            return Err(wrong_state(
-                "Loading a model (it is loaded before the run starts)",
-                phase,
-            ));
+        let (setup, not_now) = self.model_target()?;
+        if let Some(e) = not_now {
+            return Err(e);
         }
         let request = LoadRequest::parse(params, &setup.record.article, &ctx.by)?;
-        let invalid = |e: String| {
-            refused(
-                "setup_invalid",
-                format!("The setup could not be used: {e}."),
-            )
-        };
-        let reference = reference_on_grid(&setup).map_err(invalid)?;
-        let table = ctx
-            .table
-            .as_ref()
-            .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?;
-        // The station's calibration is known once the station is built, so it is
-        // compared again as the run arms.
-        let station = station_before_arm(ctx).map_err(invalid)?;
-        let mut blocks = hertzforge_article_model::Blocks::new();
-        let test = model::identity_of(&setup, table, station, &request.stated, &mut blocks)
-            .map_err(invalid)?;
-        let loaded = Arc::new(model::load(request, &setup, &reference.spec, test)?);
+        let front = in_front(setup, ctx, &request.stated)?;
+        let loaded = Arc::new(model::load(
+            request,
+            &front.setup,
+            &front.reference,
+            front.test,
+        )?);
         let shown = ModelRun::new(loaded.clone()).json();
         self.pending_ident = None;
         self.shared.log_line_data(
@@ -1633,6 +1618,18 @@ impl MimoRunDriver for ServiceDriver {
         Ok(shown)
     }
 
+    fn model_target(&self) -> Result<(Arc<MimoSetup>, Option<MethodError>), MethodError> {
+        let setup = self.setup.clone().ok_or_else(not_configured)?;
+        let not_now = self.handle.sender().map(|_| {
+            let phase = lock(&self.shared.published).status.phase;
+            wrong_state(
+                "Loading a model (it is loaded before the run starts)",
+                phase,
+            )
+        });
+        Ok((setup, not_now))
+    }
+
     fn check_model(&mut self, by: &str) -> Result<(), MethodError> {
         let by = by.to_owned();
         self.ask(|reply| Cmd::CheckModel { by, reply }, "Checking a model")
@@ -1647,7 +1644,60 @@ impl MimoRunDriver for ServiceDriver {
     }
 }
 
-fn not_configured() -> MethodError {
+/// The test a model is loaded onto: the setup, its reference on the run's grid, and the
+/// identity of what is on the station. Nothing is opened.
+fn in_front(
+    setup: Arc<MimoSetup>,
+    ctx: &StartContext,
+    stated: &model::Stated,
+) -> Result<model::InFront, MethodError> {
+    let invalid = |e: String| {
+        refused(
+            "setup_invalid",
+            format!("The setup could not be used: {e}."),
+        )
+    };
+    let reference = reference_on_grid(&setup).map_err(invalid)?.spec;
+    let table = ctx
+        .table
+        .as_ref()
+        .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?;
+    // The station's calibration is known once the station is built, so it is
+    // compared again as the run arms.
+    let station = station_before_arm(ctx).map_err(invalid)?;
+    let mut blocks = hertzforge_article_model::Blocks::new();
+    let test = model::identity_of(&setup, table, station, stated, &mut blocks).map_err(invalid)?;
+    Ok(model::InFront {
+        run_id: ctx.run_id.clone(),
+        setup,
+        reference,
+        test,
+    })
+}
+
+/// What a stored model says of itself, and what loading it onto `target` (a driver's
+/// [`MimoRunDriver::model_target`]) would answer. It takes no driver, so a long read
+/// never keeps a run waiting, and it has nothing to change.
+pub fn preview_model(
+    params: &Map<String, Value>,
+    ctx: &StartContext,
+    target: Result<(Arc<MimoSetup>, Option<MethodError>), MethodError>,
+) -> Result<Value, MethodError> {
+    let article = target
+        .as_ref()
+        .map_or("", |(s, _)| s.record.article.as_str());
+    let seen = model::Previewed::open(params, article, &ctx.by)?;
+    let (not_now, front) = match target {
+        Ok((setup, not_now)) => {
+            let front = seen.stated().and_then(|s| in_front(setup, ctx, s));
+            (not_now, front)
+        }
+        Err(e) => (Some(e.clone()), Err(e)),
+    };
+    seen.json(not_now, front)
+}
+
+pub(crate) fn not_configured() -> MethodError {
     refused(
         "not_configured",
         "MIMO Random is not set up; send a setup first.",

@@ -25,6 +25,13 @@ import type {
 	MimoSetup,
 	MimoSetupResult,
 	MimoOverrideReason,
+	MimoModelEvent,
+	MimoModelLoadResult,
+	MimoModelPreview,
+	MimoModelPreviewResult,
+	MimoModelStatus,
+	MimoModelStored,
+	MimoModelStoreResult,
 	MimoStatus,
 	MimoValidation
 } from '$lib/protocol/mimo';
@@ -63,10 +70,13 @@ import {
 	type MimoSection,
 	type ReferenceMethod
 } from './mimoSetup';
+import { comparedKey, defaultModelDraft, identityWhy, loadParams, loadWhy, modelName, previewParams, previewWhy, readModelDraft, remember, saidByPreview, startAtLevelWhy, storeParams, withModel, type ModelDraft, type ModelSaid } from './mimoModel';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
 const HELD_KEY = 'hertzforge.acquire.mimo.held.v1';
+/** What was entered to store or load a stored model. Not part of the setup. */
+const MODEL_KEY = 'hertzforge.acquire.mimo.model.v1';
 
 function storageOf(name: 'localStorage'): Storage | null {
 	try {
@@ -141,7 +151,25 @@ export class MimoState {
 	/** Where the operator is: the setup, the prediction (after identification) or the run. */
 	step = $state<'setup' | 'predict' | 'run'>('setup');
 
+	/** What is entered to start from a stored model, or to store one. */
+	model = $state<ModelDraft>(defaultModelDraft());
+	/**
+	 * The reason given for saying nothing was touched since the model was measured, or null when
+	 * nobody says so. It is said of the setup as it stands today: never kept, and cleared as a run
+	 * starts.
+	 */
+	untouched = $state<string | null>(null);
+
 	// ---- from the service ------------------------------------------------------------------
+	/** The model this screen loaded: the run it is on, and what was sent, as a key. */
+	loadedModel = $state.raw<{ runId: string | null; key: string; hash: string; mode: MimoModelStatus['mode'] } | null>(null);
+	/** What the service said of the model in the folder entered, and what it was asked with. */
+	previewed = $state.raw<{ key: string; preview: MimoModelPreview } | null>(null);
+	/** What the service last said of the setup, and its last refusal of Start at Level. */
+	modelSaid = $state.raw<ModelSaid | null>(null);
+	levelRefused = $state.raw<{ key: string; message: string } | null>(null);
+	/** The model stored from this run. */
+	storedModel = $state.raw<{ runId: string | null; model: MimoModelStored } | null>(null);
 	status = $state.raw<MimoStatus | null>(null);
 	report = $state.raw<MimoReport | null>(null);
 	/** The dry run of the draft's setup. */
@@ -193,6 +221,7 @@ export class MimoState {
 		this.checkDelayMs = options.checkDelayMs ?? 300;
 		this.drafts = options.drafts ?? true;
 		this.setup = loadMimoSetup(read(this.localStore, SETUP_KEY));
+		this.model = readModelDraft(read(this.localStore, MODEL_KEY));
 		const held = read(this.localStore, HELD_KEY);
 		if (held) {
 			try {
@@ -206,6 +235,7 @@ export class MimoState {
 			rate: () => 2
 		});
 		this.control.on(MIMO_TOPICS.status, (d) => this.onStatus(d as unknown as MimoStatus));
+		this.control.on(MIMO_TOPICS.model, (d) => this.onModel(d as unknown as MimoModelEvent));
 		this.control.on(MIMO_TOPICS.report, (d) => (this.report = (d as unknown as MimoReportResult).report ?? null));
 	}
 
@@ -420,17 +450,21 @@ export class MimoState {
 		const status = this.setupStatus;
 		// After a run ends, Apply makes the next run from the same setup: refused as "already held", the
 		// screen had no way to a second run without an edit (HMI pass, 2026-12-14).
-		const apply = gate(!live && !this.acq.isLive, 'apply the setup', this.pending ?? errorWords ?? (status === 'applied' && state !== 'finished' ? 'The service already holds this setup.' : null));
+		const apply = gate(!live && !this.acq.isLive, 'apply the setup', this.pending ?? errorWords ?? (status === 'applied' && state !== 'finished' && !this.modelToRemove ? 'The service already holds this setup.' : null));
 		const changed = status === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null;
 		// The service arms nothing on a table it restored across a restart: say so before Start, not after.
 		const unapplied = this.acq.restored ? TABLE_RESTORED_WAIT : null;
-		const start = gate(state === 'configured', 'start', unapplied ?? changed);
+		const start = gate(state === 'configured', 'start', unapplied ?? changed ?? this.modelStartWhy);
 		const p = s?.prediction ?? null;
 		const proceed = gate(
 			state === 'review',
 			'engage',
 			s?.phase === 'gate_failed'
 				? 'A gate failed at identification. Engage only through an override, on the Predict page.'
+				: s?.phase === 'model_check'
+					? s.model?.waiting === 'acknowledge'
+						? 'The response has changed from the stored model. Acknowledge it on the Predict page, or stop the run.'
+						: 'The run holds for the check of the stored model. Run it on the Predict page.'
 				: s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
 					? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
 					: null
@@ -446,12 +480,222 @@ export class MimoState {
 			case 'finished':
 				return 'apply';
 			case 'configured':
-				return this.setupStatus === 'changed' ? 'apply' : 'start';
+				return this.setupStatus === 'changed' || this.modelToRemove ? 'apply' : 'start';
 			case 'review':
 				return 'proceed';
 			default:
 				return null;
 		}
+	}
+
+	// ---- a stored model (PROTOCOL.md, "MIMO Random Stored Models") ---------------------------
+
+	private get driveChannels(): number[] {
+		return this.channels.drives.map((r) => r.index);
+	}
+
+	private get modelLoad() {
+		return loadParams(this.model, this.untouched, this.driveChannels);
+	}
+
+	/** The service holds a model for the next run and the operator chose to identify. */
+	get modelToRemove(): boolean {
+		return this.status?.state === 'configured' && !!this.status.model && this.model.source === 'identify';
+	}
+
+	/** What is entered differs from what the model on the service was loaded with. */
+	get modelStale(): boolean {
+		const l = this.loadedModel;
+		return !!this.status?.model && !!l && l.runId === this.status.run_id && l.key !== canonical(this.modelLoad);
+	}
+
+	private get previewKey(): string {
+		return canonical(previewParams(this.model, this.untouched, this.driveChannels));
+	}
+
+	/** What is entered differs from what the preview shown was asked with. */
+	get previewStale(): boolean {
+		return !!this.previewed && this.previewed.key !== this.previewKey;
+	}
+
+	/** Another folder: nothing seen of the last one is said of it, its hash least of all. */
+	setModelPath(path: string) {
+		if (path === this.model.path) return;
+		this.model.path = path;
+		this.model.hash = '';
+		this.previewed = null;
+	}
+
+	/** Why the model cannot be previewed, or null. It is open to a screen that is not in control. */
+	get modelPreviewWhy(): string | null {
+		if (this.locked) return 'A model is chosen before the run starts.';
+		if (!this.connected) return 'The control service is not connected.';
+		return (this.busy ? `Waiting for ${this.busy}.` : null) ?? previewWhy(this.model, this.untouched);
+	}
+
+	/** Ask what the model in the folder is and what a load of it would answer. Nothing is loaded. */
+	async previewModel(): Promise<boolean> {
+		if (this.modelPreviewWhy) return false;
+		const params = previewParams(this.model, this.untouched, this.driveChannels);
+		const key = canonical(params);
+		const res = await this.act<MimoModelPreviewResult>('Preview Model', 'mimo_random.model.preview', params as unknown as Record<string, unknown>);
+		// The folder was changed while it was read: the answer is another folder's.
+		if (this.model.path.trim() !== params.path) return false;
+		this.previewed = res ? { key, preview: res.preview } : null;
+		this.model.hash = res?.preview.content_hash ?? '';
+		this.levelRefused = null;
+		// Compared now, with what was sent; what is entered since then is not what the answer is about.
+		const compared = comparedKey({ ...params, content_hash: this.model.hash, mode: 'step' });
+		this.modelSaid = res ? saidByPreview(res.preview, compared) : null;
+		return res !== null;
+	}
+
+	/** Whether the service holds the model that is entered, for the next run. */
+	get modelReady(): boolean {
+		return this.status?.state === 'configured' && !!this.status.model && !this.modelStale;
+	}
+
+	/** Why Start waits for the model, or null: a run never starts another way than the one chosen here. */
+	get modelStartWhy(): string | null {
+		if (this.modelToRemove) return 'The service holds a stored model for this run. Apply the setup again to identify instead.';
+		if (this.model.source !== 'model') return null;
+		if (!this.status?.model) return 'Load the stored model first, on the Control tab.';
+		return this.modelStale ? 'What is entered for the stored model has changed since it was loaded. Load it again, on the Control tab.' : null;
+	}
+
+	/** Why Start at Level cannot be chosen, or null. The service decides it. */
+	get startAtLevelWhy(): string | null {
+		return startAtLevelWhy({ said: this.modelSaid, key: comparedKey(this.modelLoad), manual: this.setup.schedule.mode === 'manual', refused: this.levelRefused });
+	}
+
+	/** A load is made onto the setup and the table the service holds: whether these go first. */
+	get applyBeforeLoad(): boolean {
+		return this.status?.state !== 'configured' || this.setupDiffers;
+	}
+
+	/** Whether the setup or the table on the screen is another than the one the service holds. */
+	get setupDiffers(): boolean {
+		return this.setupStatus !== 'applied' || this.acq.tableDirty;
+	}
+
+	private seatWhy(verb: string): string | null {
+		if (!this.connected) return 'The control service is not connected.';
+		if (!this.isController) return `Take control to ${verb}.`;
+		return this.busy ? `Waiting for ${this.busy}.` : null;
+	}
+
+	get modelLoadWhy(): string | null {
+		if (this.locked) return 'A model is loaded before the run starts.';
+		const own = this.seatWhy('load a model') ?? loadWhy(this.model, this.untouched, this.setup.record.article);
+		if (own) return own;
+		if (this.model.mode === 'start_at_level' && this.startAtLevelWhy) return this.startAtLevelWhy;
+		if (!this.applyBeforeLoad) return null;
+		if (this.pending) return this.pending;
+		const n = this.setupErrorCount;
+		return n > 0 ? `Fix the ${n === 1 ? 'error' : `${n} errors`} in the setup first.` : null;
+	}
+
+	/** Load the model entered, after the setup and the table when the service does not hold them. */
+	async loadModel(): Promise<boolean> {
+		if (this.modelLoadWhy) return false;
+		if (this.applyBeforeLoad) {
+			const ok = this.actions.apply.enabled ? await this.apply() : await this.acq.applyTable();
+			if (!ok) return false;
+		}
+		const params = this.modelLoad;
+		const compared = comparedKey(params);
+		const res = await this.act<MimoModelLoadResult>('Load Model', 'mimo_random.model.load', params as unknown as Record<string, unknown>);
+		if (!res) {
+			if (this.refusal?.reason === 'start_at_level_refused') this.levelRefused = { key: compared, message: this.refusal.message };
+			return false;
+		}
+		const m = res.model;
+		this.levelRefused = null;
+		this.modelSaid = { key: compared, setup: m.identity.setup, because: m.identity.not_same_because };
+		if (this.status) this.status = { ...this.status, model: m };
+		this.loadedModel = { runId: this.status?.run_id ?? null, key: canonical(params), hash: m.content_hash, mode: m.mode };
+		this.model.recent = remember(this.model.recent, { path: m.path, name: modelName(m) });
+		return true;
+	}
+
+	/** Choose a model stored or loaded here before, and look at what its folder holds now. */
+	async useRecent(path: string) {
+		const r = this.model.recent.find((m) => m.path === path);
+		if (!r || this.locked) return;
+		this.setModelPath(r.path);
+		await this.previewModel();
+	}
+
+	/** Why the check waits, or null while the run holds for it. */
+	get modelCheckWhy(): string | null {
+		if (this.status?.phase !== 'model_check') return 'The check is asked for while the run holds for it.';
+		return this.seatWhy('run the check');
+	}
+
+	/** Play the check's low-level burst. The reading comes with the service's next word on the model. */
+	async checkModel(): Promise<boolean> {
+		if (this.modelCheckWhy) return false;
+		const res = await this.act<MimoStatus>('Run the Check', 'mimo_random.model.check');
+		if (res) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** Go on after a check that read Changed, with the operator's reason. */
+	async acknowledgeModel(reason: string): Promise<boolean> {
+		if (!reason.trim() || this.status?.model?.waiting !== 'acknowledge') return false;
+		const res = await this.act<MimoStatus>('Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });
+		if (res) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** A finished run whose own identification can still be stored. */
+	get canStoreModel(): boolean {
+		const s = this.status;
+		return s?.state === 'finished' && !!s.gates && !s.model?.held && !s.excluded?.length && this.isController && this.storedModel?.runId !== s.run_id;
+	}
+
+	/** Why this run's identification cannot be stored now, or null. */
+	get modelStoreWhy(): string | null {
+		const s = this.status;
+		if (!s?.gates) return 'A model is stored from an identification, and this run has none yet.';
+		if (s.model?.held) return 'This run holds a stored model and measured no identification of its own, so there is nothing new to store.';
+		if (s.excluded?.length) return 'Controls were excluded in this run, so its identification does not cover the setup. Identify with every control, then store.';
+		const seat = this.seatWhy('store a model');
+		if (seat) return seat;
+		if (!this.model.store_path.trim()) return 'Give a new folder for the model.';
+		return identityWhy(this.model.identity, this.setup.record.article);
+	}
+
+	/** Store this run's identification as a model in a new folder. */
+	async storeModel(): Promise<boolean> {
+		if (this.modelStoreWhy) return false;
+		const res = await this.act<MimoModelStoreResult>('Store as a Model', 'mimo_random.model.store', storeParams(this.model, this.driveChannels) as unknown as Record<string, unknown>);
+		if (!res) return false;
+		const m = res.model;
+		this.storedModel = { runId: this.status?.run_id ?? null, model: m };
+		this.model.recent = remember(this.model.recent, { path: m.path, name: modelName(m) });
+		return true;
+	}
+
+	private onModel(ev: MimoModelEvent) {
+		const next = withModel(this.status, ev);
+		if (next !== this.status && next) {
+			this.status = next;
+			this.adoptModel(next);
+		}
+	}
+
+	/** A model another client loaded, or one loaded before a reload: the choice shown is the service's. */
+	private adoptModel(s: MimoStatus) {
+		const m: MimoModelStatus | undefined = s.model;
+		if (!m || s.state !== 'configured' || !this.drafts || this.busy === 'Load Model') return;
+		const l = this.loadedModel;
+		if (l && l.runId === s.run_id && l.hash === m.content_hash && l.mode === m.mode) return;
+		if (m.path !== this.model.path) this.previewed = null;
+		this.model = { ...this.model, source: 'model', path: m.path, hash: m.content_hash, mode: m.mode, level_db: m.level.asked_db, check_after: m.check_after };
+		this.untouched = m.declared_by?.reason ?? null;
+		this.modelSaid = { key: comparedKey(this.modelLoad), setup: m.identity.setup, because: m.identity.not_same_because };
+		this.loadedModel = { runId: s.run_id, key: canonical(this.modelLoad), hash: m.content_hash, mode: m.mode };
 	}
 
 	// ---- the refusal, the note and the connection, as the shared notices read them -----------
@@ -530,6 +774,10 @@ export class MimoState {
 				untrack(() => write(this.localStore, SETUP_KEY, JSON.stringify(snapshot, nanOut)));
 			});
 			$effect(() => {
+				const snapshot = $state.snapshot(this.model);
+				untrack(() => write(this.localStore, MODEL_KEY, JSON.stringify(snapshot)));
+			});
+			$effect(() => {
 				// Every drive and control row has its settings; matrices follow the channels.
 				const rows = this.acq.rows;
 				void rows.map((r) => [r.role, r.enabled, r.index]);
@@ -586,10 +834,13 @@ export class MimoState {
 		// A reply older than the run's own word that it finished is not applied.
 		if (regresses(was, s)) return;
 		this.status = s;
+		this.adoptModel(s);
 		// Identification is done and the service waits: the prediction is the next thing to read.
 		if (s.state === 'review' && was?.state !== 'review') this.step = 'predict';
+		// The stored model's check plays and is read on the Predict page, so it stays there.
+		else if (s.phase === 'check_burst') return;
 		// Engaged from the prediction: the run is the next thing to watch.
-		else if (s.state === 'running' && was?.state === 'review') this.step = 'run';
+		else if (s.state === 'running' && (was?.state === 'review' || was?.phase === 'check_burst')) this.step = 'run';
 	}
 
 	private setLaws(res: LawsListResult) {
@@ -805,6 +1056,12 @@ export class MimoState {
 		if (res) {
 			this.status = res;
 			this.step = 'run';
+			// The next run's setup is another moment's: it is said again, and so is the mode it allows.
+			this.untouched = null;
+			this.modelSaid = null;
+			this.previewed = null;
+			this.levelRefused = null;
+			if (this.model.mode === 'start_at_level') this.model.mode = 'step';
 		}
 		return res !== null;
 	}

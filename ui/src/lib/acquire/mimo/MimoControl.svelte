@@ -10,6 +10,7 @@
 	import NumberField from '../NumberField.svelte';
 	import { N_PTS_OPTIONS } from '../setup';
 	import { defaultMimoSetup } from './mimoSetup';
+	import MimoModelSource from './MimoModelSource.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -175,6 +176,7 @@
 
 		<div class="aq-group">
 			<h3>Identification</h3>
+			<MimoModelSource {mimo} />
 			{@render fields(IDENT)}
 			<div class="tog">
 				<label class="aq-switch" for="mc-review">
@@ -232,6 +234,8 @@
 
 <style>
 	.cols {
+		/* The switches' hidden inputs are placed against this, so they stay in the page's own scroll. */
+		position: relative;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: var(--sp-3);

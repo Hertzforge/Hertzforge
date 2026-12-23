@@ -754,6 +754,27 @@
         ]
       },
       {
+        "name": "mimo_random.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
         "name": "mimo_random.model.check",
         "class": "run",
         "min_level": 3,
