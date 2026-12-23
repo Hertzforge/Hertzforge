@@ -386,12 +386,16 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
     With a range (`full_scale` in SI, one for all channels or one each,
     NaN for none; `core.overload.table_full_scales` reads them from a
     channel table), `core.overload.channel_overload` counts the samples
-    on it. Those are clipped, and masked. A peak from `suspect` of the
+    on it. Those are clipped, and masked, unless others lie beyond it: the
+    range stated is then in doubt, every sample at it or beyond is counted
+    in the finding, and the ones at it are clipped only if they pile up
+    there. A peak from `suspect` of the
     range up that does not reach it is reported and not masked: leaving
     out the loudest frames of a record that did not clip would read low.
 
-    A record is also read for a pile of samples at its own extreme, which
-    finds an input that saturated below the stated range. `pile_width`,
+    Whatever the range says, a record is also read for a pile of samples at
+    its own extreme, and at the extreme of what lies inside the range, which
+    finds an input that saturated below it. `pile_width`,
     `pile_samples` and `pile_ratio` set that reading and are this
     project's own. Clipping that a later filter has rounded off leaves no
     pile, and neither reading sees it. Nor does this one see a clipped tone
@@ -421,24 +425,32 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
         clipped = np.zeros(row.size, dtype=bool)
         scale = float(scales[i])
         details: dict[str, Any] = {}
+        # the samples a pile is looked for among: one at the range, or past
+        # it, would hide a pile below as the extreme it is not
+        within = [ok]
         if np.isfinite(scale):
             over = channel_overload(np.where(ok, row, np.nan), read.rate, scale)
             details = {'full_scale': scale,
                        'peak_share': over.peak / scale}
+            size = np.abs(row)
+            at = ok & (size >= (1.0 - RAIL_MARGIN) * scale)
             if over.beyond:
-                past = ok & (np.abs(row) > (1.0 + RAIL_MARGIN) * scale)
+                past = at & (size > (1.0 + RAIL_MARGIN) * scale)
+                within.append(ok & ~past)
                 found.append(read.finding(
-                    'beyond_range', i, runs=runs_of(past),
+                    'beyond_range', i, runs=runs_of(at),
                     measured=100.0 * over.peak / scale,
                     unit='%', measure='of the range at the largest peak',
                     limit=100.0,
                     effect='The range or the sensitivity stated is not the '
                            'one the record was taken with, so its scale is '
-                           'in doubt.', details={'samples': over.beyond}))
+                           'in doubt.',
+                    details={'samples': int(np.count_nonzero(at)),
+                             'samples_past_it': int(np.count_nonzero(past))}))
             elif over.rail:
-                clipped = ok & (np.abs(row) >= (1.0 - RAIL_MARGIN) * scale)
+                clipped = at
             elif over.peak >= suspect * scale:
-                near = ok & (np.abs(row) >= suspect * scale)
+                near = ok & (size >= suspect * scale)
                 found.append(read.finding(
                     'near_range', i, runs=runs_of(near),
                     measured=100.0 * over.peak / scale,
@@ -447,10 +459,13 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
                     effect='If the input clipped, the peaks read low and the '
                            'high frequencies read high.',
                     details={'samples': int(np.count_nonzero(near))}))
-        if not clipped.any():
-            for sign, edge, _count in _piled(held, pile_width, pile_samples,
-                                             pile_ratio):
-                clipped |= ok & (sign * row >= sign * edge)
+            within.append(ok & ~at)
+        for some in within:
+            if not some.any():
+                continue
+            for sign, edge, _count in _piled(row[some], pile_width,
+                                             pile_samples, pile_ratio):
+                clipped |= some & (sign * row >= sign * edge)
         if not clipped.any():
             continue
         mean, std = float(held.mean()), float(held.std())

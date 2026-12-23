@@ -262,6 +262,59 @@ def test_clipping_against_a_known_range():
         'beyond_range', 'clipped']
 
 
+def _saturated(low=None, high=None, seed=7):
+    """Unit noise held between two levels."""
+    x = np.random.default_rng(seed).standard_normal(20000)
+    return np.clip(x, low, high)
+
+
+def _one_channel(x):
+    return TimeHistory(np.arange(x.size) / RATE, x[None],
+                       response_dof=['1Z+'], ordinate_dim=['acceleration'])
+
+
+@pytest.mark.parametrize('low, high', [(-2.0, None), (None, 2.0)])
+@pytest.mark.parametrize('spike', [5.0, 6.0, -5.0, -6.0])
+def test_a_sample_on_the_range_or_past_it_hides_no_saturation(low, high, spike):
+    x = _saturated(low, high)
+    x[777] = spike
+    found, mask = check_clipping(_one_channel(x), full_scale=5.0)
+    past = abs(spike) > 5.0
+    assert kinds(found) == ['beyond_range', 'clipped'] if past else ['clipped']
+    level = low if low is not None else high
+    held = x == level
+    assert held.sum() > 400
+    assert not mask.valid[0, held].any()
+    # nothing is taken with it but a sample or two against the edge, and
+    # the one on the range, which is clipped as well
+    others = ~mask.valid[0] & ~held
+    assert np.count_nonzero(others & (np.abs(x) < 4.9)) <= 5
+    assert others[777] == (not past)
+
+
+def test_all_samples_at_the_range_and_past_it_are_counted():
+    x = _saturated(-2.0, 2.0)
+    x[[10, 20, 30]] = 2.4
+    found, mask = check_clipping(_one_channel(x), full_scale=2.0)
+    beyond, clipped = found
+    at = np.abs(x) >= 2.0 * 0.999
+    assert beyond.kind == 'beyond_range' and beyond.person_only
+    assert beyond.details['samples'] == at.sum() > 800
+    assert beyond.details['samples_past_it'] == 3
+    # the ones past it are in doubt and not called clipped
+    assert not mask.valid[0, np.abs(x) == 2.0].any()
+    assert clipped.details['samples'] <= at.sum() - 3
+    assert mask.valid[0, [10, 20, 30]].all()
+
+
+def test_a_range_stated_too_low_masks_nothing_of_a_sound_record():
+    x = _saturated()
+    found, mask = check_clipping(_one_channel(x), full_scale=2.0)
+    assert kinds(found) == ['beyond_range']
+    assert found[0].details['samples'] == (np.abs(x) >= 2.0 * 0.999).sum()
+    assert mask.valid.all()
+
+
 def test_a_peak_near_the_range_is_suspected_and_not_masked():
     history = synthetic(seed=7)
     peak = np.abs(history.ordinate).max()
