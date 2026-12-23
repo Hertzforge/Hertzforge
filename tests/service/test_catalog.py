@@ -47,7 +47,10 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.expand_modes',
          'project.compare_time_histories', 'project.geometry_from_motion',
          'project.remove_internal_nodes', 'project.octave_bands',
-         'project.combine_sources', 'project.shape_profile'), 'keep')
+         'project.combine_sources', 'project.shape_profile',
+         # mission and damage
+         'project.life_damage', 'project.damage_test', 'project.compress_test',
+         'project.damage_test_margin'), 'keep')
     for op in catalog['operations']:
         named = {param['name']: param for param in op['params']}
         if 'commits' in op:

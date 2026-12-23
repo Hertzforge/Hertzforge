@@ -302,11 +302,8 @@ def below_zero(project: Any, params: Mapping[str, Any], names: Sequence[str],
     found = SpecifyFinding.of('margin_below_zero', record_name=of, measured=float(decibels),
                               unit='dB', measure='of margin', limit=0.0,
                               effect='The test is under the environment it is for.')
-    # the finding without its effect, on one line: the name an issue asks for it by, so the one
-    # acceptance settles both
-    named = ' '.join(found.describe().removesuffix(f'. {found.effect}').split())
     inside = params.get('derivation') or ''
-    held = acceptance_of(project[inside] if inside else None, named)
+    held = acceptance_of(project[inside] if inside else None, found.name)
     if held is None and being_replayed() is not None:
         return found
     if held is None and not inside:
@@ -314,7 +311,7 @@ def below_zero(project: Any, params: Mapping[str, Any], names: Sequence[str],
                       'is taken only as a step of a derivation, where a person accepts it')
     if held is None:
         raise refused(f'a margin of {decibels:g} dB lowers the test under its environment. A '
-                      f'person accepts "{named}" with Accept a Finding first')
+                      f'person accepts "{found.name}" with Accept a Finding first')
     found.details['accepted_by'] = held['by']
     return found
 

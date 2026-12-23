@@ -368,6 +368,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.apply_finding_action': 'edit',
 	'project.suggest_reduction': 'automatic',
 	'project.reduce_data': 'psd',
+	// mission and damage
+	'project.life_damage': 'fatigue',
+	'project.damage_test': 'specification',
+	'project.compress_test': 'fatigue',
+	'project.damage_test_margin': 'ratio',
+	'project.suggest_test_track': 'report',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',

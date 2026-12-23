@@ -407,6 +407,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.apply_finding_action': PLAN,
     'project.suggest_reduction': PLAN,
     'project.reduce_data': PLAN,
+    # mission and damage
+    'project.life_damage': PLAN,
+    'project.damage_test': PLAN,
+    'project.compress_test': PLAN,
+    'project.damage_test_margin': PLAN,
+    'project.suggest_test_track': PLAN,
 }
 
 

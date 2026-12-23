@@ -149,6 +149,10 @@ VERBS = {f'project.{name}': verb for name, verb in {
     # the Screen and Reduce stages (`ops_specify_screen`)
     'screen_data': 'Screen', 'screen_findings': 'Show Findings', 'apply_finding_action': 'Apply Action',
     'suggest_reduction': 'Suggest Settings', 'reduce_data': 'Reduce',
+    # mission and damage
+    'life_damage': 'Life Damage', 'damage_test': 'Damage Test',
+    'compress_test': 'Compress Time', 'damage_test_margin': 'Damage Margin',
+    'suggest_test_track': 'Suggest Track',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

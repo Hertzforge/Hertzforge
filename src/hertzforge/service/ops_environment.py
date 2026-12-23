@@ -550,6 +550,14 @@ STAGE_OPERATIONS['screen'] = (Offered('project.screen_data'),
                               Offered('project.screen_findings'), *STAGE_OPERATIONS['screen'])
 STAGE_OPERATIONS['reduce'] = (Offered('project.suggest_reduction'),
                               Offered('project.reduce_data'), *STAGE_OPERATIONS['reduce'])
+# mission and damage: ahead of Add Step, which stays last
+for _stage, _offers in (
+        ('combine', (Offered('project.life_damage', _DENSITY),)),
+        ('margin_duration', (Offered('project.suggest_test_track', _DENSITY),
+                             Offered('project.damage_test', _DENSITY),
+                             Offered('project.compress_test', _DENSITY),
+                             Offered('project.damage_test_margin', _DENSITY)))):
+    STAGE_OPERATIONS[_stage] = (*STAGE_OPERATIONS[_stage][:-1], *_offers, _BY_HAND)
 
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
 

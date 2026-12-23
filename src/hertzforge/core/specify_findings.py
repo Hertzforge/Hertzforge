@@ -80,6 +80,13 @@ ACTIONS: dict[str, str] = {
     'add_records': 'Add records to the set.',
     'state_scatter': 'State a standard deviation in place of the one estimated.',
     'add_breakpoints': 'Allow more breakpoints.',
+    # mission and damage
+    'replicate': 'Specify the event by itself, by replication.',
+    'fold_in': 'Fold the event into the Gaussian test, with a reason and a '
+               'name.',
+    'carry_on': 'Carry the spectrum on past both ends of its band.',
+    'read_closer': 'Read the life at closer natural frequencies.',
+    'shorten_test': 'Give the test less time, which raises its level.',
 }
 
 #: how much a finding matters, worst first, and what each means
@@ -180,7 +187,19 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                     ('add_records', 'state_scatter'), False),
     'profile_overshoot': ('Profile higher over its limit than wanted', 'keep',
                           ('add_breakpoints',), False),
-    'margin_below_zero': ('Margin under zero', 'review', ('accept_excess',),
+    # mission and damage (`core.mission`)
+    'event_held_out': ('Event held out of the Gaussian test', 'replicate',
+                       ('fold_in',), False),
+    'test_over_caps': ('Level over the caps', 'lengthen_test',
+                       ('accept_excess',), True),
+    'damage_under_target': ('Less damage than asked for', 'carry_on',
+                            ('read_closer', 'keep'), False),
+    'level_below_service': ('Level below service', 'keep',
+                            ('shorten_test',), False),
+    'margins_stacked': ('Margins from more than one preset', 'review',
+                        ('keep',), True),
+    # any margin operation
+    'margin_below_zero': ('Margin below zero', 'review', ('accept_excess',),
                           True),
 }
 

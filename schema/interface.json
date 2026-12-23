@@ -9601,6 +9601,102 @@
         "min_level": 1
       },
       {
+        "id": "project.life_damage",
+        "workspace": "specify",
+        "params": [
+          "b",
+          "q",
+          "basis",
+          "events",
+          "spectra",
+          "records",
+          "together",
+          "steady_gaussian",
+          "kurtosis_threshold",
+          "low",
+          "high",
+          "per_octave",
+          "derivation",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.damage_test",
+        "workspace": "specify",
+        "params": [
+          "test_duration",
+          "allowed_db",
+          "b",
+          "q",
+          "basis",
+          "events",
+          "spectra",
+          "records",
+          "together",
+          "steady_gaussian",
+          "kurtosis_threshold",
+          "low",
+          "high",
+          "per_octave",
+          "form",
+          "damage_factor",
+          "span",
+          "tolerance_db",
+          "name",
+          "derivation",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compress_test",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "record",
+          "test_duration",
+          "exponent",
+          "convention",
+          "q",
+          "basis",
+          "allowed_db",
+          "steady_gaussian",
+          "kurtosis_threshold",
+          "low",
+          "high",
+          "per_octave",
+          "name",
+          "derivation",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.damage_test_margin",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "record",
+          "preset",
+          "decibels",
+          "name",
+          "derivation",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.suggest_test_track",
+        "workspace": "specify",
+        "params": [
+          "test_duration",
+          "environment",
+          "event"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.combine_sources",
         "workspace": "specify",
         "params": [
