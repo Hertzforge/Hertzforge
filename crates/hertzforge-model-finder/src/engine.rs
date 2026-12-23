@@ -15,9 +15,9 @@ use crate::plan::{burst_s, entry_frames, frames_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::shape::{shape, ShapeInput, Shaping};
 use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
-use crate::watch::{referred, scatter_ratio, worst_line, WorstLine};
+use crate::watch::{averages, referred, scatter_ratio, worst_line, WorstLine};
 use hertzforge_article_model::check::{
-    gates_from_repeat, Check, Resonance, Verdict as CheckVerdict,
+    gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
 };
 use hertzforge_article_model::delay::{self, DelayFit};
 use hertzforge_article_model::header::{ChannelRow, Gates, Law, Reading};
@@ -40,6 +40,9 @@ use std::sync::Arc;
 
 /// A law's first solve runs with the drives at zero and may take this long, seconds.
 const LAW_BUDGET_S: f64 = 120.0;
+/// The opening surveys differ from this many times the reading their averaging alone
+/// makes up, the margin the article model's check takes.
+const NOISE_MARGIN: f64 = 1.5;
 /// A line this near the noise floor, dB, says nothing about the prediction.
 const NOISE_MARGIN_DB: f64 = 10.0;
 /// How far the survey is turned down when a short average cuts it, dB.
@@ -166,6 +169,8 @@ pub struct WorstMeasured {
     pub at: WorstLine,
     /// The frames behind the reading. Few frames read high by scatter alone.
     pub frames: usize,
+    /// The level it was read at, dB under the one the burst asked for.
+    pub stage_db: f64,
 }
 
 /// One burst of the climb, played or refused.
@@ -176,6 +181,11 @@ pub struct Burst {
     pub kind: BurstKind,
     pub outcome: BurstOutcome,
     pub shaping: Shaping,
+    /// The drive as shaped, at the level asked for, over the whole grid.
+    pub drive: HermitianStack,
+    /// The levels it was at in turn, dB under the one asked for. Empty when it was
+    /// never played.
+    pub stages_db: Vec<f64>,
     /// Seconds the drives were on, and those as seconds at the ceiling by power.
     pub time_s: f64,
     pub ceiling_s: f64,
@@ -240,6 +250,9 @@ impl Playing {
     fn db(&self) -> f64 {
         self.stages[self.stage]
     }
+    fn reached(&self) -> Vec<f64> {
+        self.stages[..=self.stage].to_vec()
+    }
     fn target(&self) -> HermitianStack {
         at_level(&self.drive, self.db())
     }
@@ -298,6 +311,8 @@ pub struct ModelFinder {
     survey_time: (f64, f64),
     opening: Vec<SurveyRecord>,
     repeat: Option<Reading>,
+    /// What averaging alone makes of its worst third-octave band.
+    repeat_noise: f64,
     gates: Gates,
     closing: Option<(SurveyRecord, Check)>,
     // The climb.
@@ -366,6 +381,7 @@ impl ModelFinder {
             survey_time: (0.0, 0.0),
             opening: Vec::new(),
             repeat: None,
+            repeat_noise: 0.0,
             gates: Gates::default(),
             closing: None,
             tries: 0,
@@ -417,6 +433,11 @@ impl ModelFinder {
     }
     pub fn repeat_reading(&self) -> Option<&Reading> {
         self.repeat.as_ref()
+    }
+
+    /// What the averaging of the two opening surveys alone reads in their worst band.
+    pub fn repeat_noise(&self) -> f64 {
+        self.repeat_noise
     }
     pub fn gates(&self) -> Gates {
         self.gates
@@ -633,6 +654,8 @@ impl ModelFinder {
                 kind: rung.kind,
                 outcome: BurstOutcome::Stopped,
                 shaping,
+                stages_db: p.reached(),
+                drive: p.drive,
                 time_s: p.time_s,
                 ceiling_s: p.ceiling_s,
                 worst: p.worst,
@@ -782,6 +805,7 @@ impl ModelFinder {
                 p.worst.get_or_insert(WorstMeasured {
                     at: w,
                     frames: now.frames,
+                    stage_db: p.stages[p.stage],
                 });
                 return Ok(Heard::Cut(w, CutOn::RunningSpectrum));
             }
@@ -796,7 +820,8 @@ impl ModelFinder {
         let enough = n >= entry_frames(&self.cfg);
         let mut heard = Heard::Going;
         let mut expected = None;
-        if margin_db(n).is_some_and(|m| raw.over_db > m) {
+        let early_db = protect.map_or(0.0, |m| m.early_db);
+        if margin_db(n).is_some_and(|m| raw.over_db > m - early_db) {
             heard = Heard::Cut(raw, CutOn::RunningSpectrum);
         } else if enough && (protect.is_some() || n >= frames) {
             let m = Measured::new(acc.clone(), band).map_err(numbers)?;
@@ -823,7 +848,11 @@ impl ModelFinder {
         if cut || done {
             // The reading a level ends with: the most frames it had.
             if p.worst.is_none_or(|w| raw.over_db > w.at.over_db) {
-                p.worst = Some(WorstMeasured { at: raw, frames: n });
+                p.worst = Some(WorstMeasured {
+                    at: raw,
+                    frames: n,
+                    stage_db: p.db(),
+                });
             }
             if let Some(w) = expected {
                 if p.worst_expected.is_none_or(|e| w.over_db > e.over_db) {
@@ -991,7 +1020,14 @@ impl ModelFinder {
             hand.resonances = self.resonances.clone();
             self.levels[0].response.resonances = self.resonances.clone();
             self.opening.push(record);
-            let changed = reading.worst_third_octave.value > self.gates.changed_above;
+            // What the averaging of two short surveys alone reads is no change.
+            let worst = reading.worst_third_octave.value;
+            let noise = c.worst_band_noise.unwrap_or(0.0);
+            let whole = worst > self.gates.changed_above && worst > NOISE_MARGIN * noise;
+            // One gauge of many hardly moves the worst band of them all.
+            let one = matches!(c.extent, Extent::OneGauge { .. });
+            let changed = whole || one;
+            self.repeat_noise = noise;
             self.repeat = Some(reading);
             if changed {
                 self.hold(Hold::NotRepeatable);
@@ -1145,6 +1181,8 @@ impl ModelFinder {
                 kind: rung.kind,
                 outcome: BurstOutcome::Refused(ready.refused.clone()),
                 shaping: ready.shaping,
+                drive: ready.drive,
+                stages_db: Vec::new(),
                 time_s: 0.0,
                 ceiling_s: 0.0,
                 worst: None,
@@ -1423,6 +1461,8 @@ impl ModelFinder {
             kind: rung.kind,
             outcome,
             shaping: shaping.clone(),
+            drive: p.drive.clone(),
+            stages_db: p.reached(),
             time_s: p.time_s,
             ceiling_s: p.ceiling_s,
             worst: p.worst,
@@ -1469,15 +1509,7 @@ impl ModelFinder {
                     return Ok(());
                 }
                 if matches!(outcome, BurstOutcome::Cut { .. }) {
-                    // Half way from the last level reached, before this one again.
-                    let from = reached.unwrap_or(rung.asked_db - 12.0);
-                    self.rungs.insert(
-                        0,
-                        Rung {
-                            asked_db: 0.5 * (from.min(rung.asked_db) + rung.asked_db),
-                            kind: BurstKind::Retry,
-                        },
-                    );
+                    self.come_down(rung.asked_db + stage_db, reached);
                 } else {
                     self.rungs[0].kind = BurstKind::Retry;
                 }
@@ -1490,6 +1522,26 @@ impl ModelFinder {
         }
         self.next_part();
         Ok(())
+    }
+
+    /// After a burst was cut at `at_db`: no later burst asks for as much, and the next
+    /// one stands half way between the last level reached and the new top.
+    fn come_down(&mut self, at_db: f64, reached: Option<f64>) {
+        let top = at_db - self.cfg.retry_drop_db;
+        self.rungs.retain(|r| r.asked_db < top);
+        let retry = |asked_db| Rung {
+            asked_db,
+            kind: BurstKind::Retry,
+        };
+        let from = reached.unwrap_or(top - 12.0).min(top);
+        if top - from > 2.0 * self.cfg.retry_drop_db {
+            self.rungs.insert(0, retry(0.5 * (from + top)));
+        }
+        self.rungs.push(retry(top));
+        self.note(format!(
+            "A burst was cut at {at_db:.1} dB under the ceiling. The climb goes no higher than \
+             {top:.1} dB."
+        ));
     }
 
     /// Work a burst's averages into the model and give the verdict on the step.
@@ -1520,7 +1572,8 @@ impl ModelFinder {
             .reading
             .ok_or_else(|| numbers("the step gave no reading"))?;
         let controls = self.cfg.controls.len();
-        let error_db = self.error_db(&held, &m, controls);
+        let (error_db, said, found) = self.errors(&held, &m, controls);
+        let scatter_db = self.scatter_db(&held, &m, controls);
         // Which way a resonance goes means something only from one burst to a higher
         // one: the survey's even drive loads each mode differently, and a retry may
         // stand under the burst before it.
@@ -1537,6 +1590,8 @@ impl ModelFinder {
                 df_hz: self.df_hz,
                 controls,
                 error_db: &error_db,
+                scatter_db: &scatter_db,
+                size: (&said, &found),
                 reading: &reading,
                 resonances: &held.resonances,
                 last_way: if rises { &self.last_way } else { &[] },
@@ -1569,17 +1624,27 @@ impl ModelFinder {
         Ok(verdict)
     }
 
-    /// Measured over predicted at each control for the drive as it was played, dB.
-    fn error_db(&self, held: &InHand, m: &Measured, controls: usize) -> Vec<f64> {
+    /// Measured over predicted at each control for the drive as it was played, dB, and
+    /// both of them per unit of drive power.
+    fn errors(
+        &self,
+        held: &InHand,
+        m: &Measured,
+        controls: usize,
+    ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
         let predicted = guards::predict_limits(&held.response, &m.est.g_dd, self.band);
         let g = m.gauges();
         let clear = 10f64.powf(NOISE_MARGIN_DB / 10.0);
         let mut out = Vec::with_capacity((self.band.1 - self.band.0) * controls);
+        let (mut before, mut after) = (out.clone(), out.clone());
         for line in self.band.0..self.band.1 {
+            let drive = m.est.g_dd.trace(line).max(f64::MIN_POSITIVE);
             for i in 0..controls {
                 let at = line * g + i;
                 let noise = self.noise.as_ref().map_or(0.0, |e| e.auto[at]);
                 let (found, said) = (m.est.auto[at], predicted[at]);
+                before.push(said / drive);
+                after.push(found / drive);
                 out.push(if found > clear * noise && said > 0.0 {
                     10.0 * (found / said).log10()
                 } else {
@@ -1587,7 +1652,27 @@ impl ModelFinder {
                 });
             }
         }
-        out
+        (out, before, after)
+    }
+
+    /// One standard deviation of [`Self::errors`] from the averaging of both
+    /// measurements alone, by the article model check's noise formula, dB.
+    fn scatter_db(&self, held: &InHand, m: &Measured, controls: usize) -> Vec<f64> {
+        let (gauges, drives) = (m.gauges(), self.cfg.drives.len() as f64);
+        let relative = |coherence: f64, averages: f64| {
+            let c = coherence.clamp(1e-6, 1.0);
+            drives * (1.0 - c) / ((averages - drives).max(1.0) * c)
+        };
+        let new = averages(m.frames());
+        (0..self.band.1 - self.band.0)
+            .flat_map(|l| (0..controls).map(move |i| l * gauges + i))
+            .map(|at| {
+                let both =
+                    relative(m.coherences()[at], new) + relative(held.coherence[at], held.averages);
+                // Half of the relative error is along the response; 8.69 dB to a neper.
+                8.69 * (0.5 * both).sqrt()
+            })
+            .collect()
     }
 }
 

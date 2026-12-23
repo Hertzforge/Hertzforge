@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{changed, run, Case, Family, Grid, Recipe, Target};
+use common::{changed, run, Case, Changing, Family, Grid, Recipe, Target};
 use hertzforge_article_model::header::{
     ClimbEnd, ClimbOutcome, ClimbStep, Design, MadeBy, Run, Software, Source, Station, Time,
 };
@@ -10,12 +10,13 @@ use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
-    BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderState, Hold, ModelFinder,
+    Burst, BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderState, Hold, ModelFinder,
     PlanPart, ProtectionSet, Stated, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 fn recipe(family: Family) -> Recipe {
     Recipe {
@@ -210,6 +211,66 @@ fn a_large_smooth_step_is_followed_by_a_half_step() {
     );
 }
 
+/// The run up to the climb, or to the hold before it. With `gain`, the response of the
+/// first control changes by that much between the opening surveys.
+fn opened(c: &Case, gain: f64) -> ModelFinder {
+    let mut after = c.structure.clone();
+    for m in &mut after.modes {
+        m.output_shape[0] *= gain;
+    }
+    let both = Changing::new(c.sim(&c.structure), c.sim(&after), f64::INFINITY);
+    let changed = both.switch.clone();
+    let mut f = c.finder_on(c.config(), Box::new(both));
+    while !f.idle() && *f.state() != FinderState::Climb {
+        if *f.state() == FinderState::OpeningSurvey(2) {
+            changed.store(true, Ordering::Relaxed);
+        }
+        f.step(1.7e9).unwrap();
+    }
+    f
+}
+
+#[test]
+fn opening_surveys_that_differ_by_their_scatter_alone_do_not_hold_the_run() {
+    // A built-up structure on six drives: the worst band of two surveys of 39 frames
+    // reads over the gate with nothing changed.
+    let c = Case::new(
+        Recipe {
+            family: Family::KinkLow,
+            target: Target::Service,
+            controls: 6,
+            drives: 6,
+            limit_gauge: false,
+            modes: 48,
+            seed: 3011,
+        },
+        Grid::study(),
+    );
+    let f = opened(&c, 1.0);
+    let worst = &f.repeat_reading().unwrap().worst_third_octave;
+    assert!(worst.value > 0.2, "{worst:?}");
+    assert_eq!(*f.state(), FinderState::Climb, "{}", f.repeat_noise());
+}
+
+#[test]
+fn a_change_between_the_opening_surveys_holds_the_run() {
+    let c = Case::new(
+        Recipe {
+            controls: 3,
+            drives: 2,
+            ..recipe(Family::Unchanged)
+        },
+        Grid::quick(),
+    );
+    let f = opened(&c, 0.5);
+    assert_eq!(*f.state(), FinderState::Held(Hold::NotRepeatable));
+    // And one that is too small for the worst band of all three gauges together.
+    let f = opened(&c, 0.8);
+    assert_eq!(*f.state(), FinderState::Held(Hold::NotRepeatable));
+    let worst = f.repeat_reading().unwrap().worst_third_octave.value;
+    assert!(worst < 0.2, "{worst}");
+}
+
 #[test]
 fn an_abrupt_change_stops_the_climb_until_a_person_decides() {
     let c = case(Family::BreakIn);
@@ -383,6 +444,59 @@ fn the_budget_ends_the_climb_before_a_burst_would_pass_it() {
     assert!((counted - f.exposure_s()).abs() < 1e-9 * counted);
 }
 
+/// The bursts of a run on a structure that jumps, the holds passed.
+fn bursts_past_holds(c: &Case, cfg: FinderConfig) -> Vec<Burst> {
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    for _ in 0..20 {
+        if !matches!(f.state(), FinderState::Held(_)) {
+            break;
+        }
+        f.continue_with("the test looks at every burst").unwrap();
+        run(&mut f);
+    }
+    f.bursts().to_vec()
+}
+
+fn first_cut(bursts: &[Burst]) -> usize {
+    let cut = |b: &Burst| matches!(b.outcome, BurstOutcome::Cut { .. });
+    bursts.iter().position(cut).expect("a burst was cut")
+}
+
+#[test]
+fn no_burst_asks_for_a_level_one_was_cut_at() {
+    let c = jumps(20.0, 2.0);
+    let cfg = c.config();
+    let bursts = bursts_past_holds(&c, cfg.clone());
+    let at = first_cut(&bursts);
+    let BurstOutcome::Cut { stage_db, .. } = bursts[at].outcome else {
+        unreachable!()
+    };
+    let top = bursts[at].asked_db + stage_db - cfg.retry_drop_db;
+    assert!(bursts.len() > at + 1, "the climb went on");
+    for b in &bursts[at + 1..] {
+        assert!(b.asked_db <= top + 1e-9, "{} after a cut", b.asked_db);
+    }
+}
+
+#[test]
+fn the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit() {
+    let c = jumps(3.0, 1.6);
+    let with = |early_db: f64| {
+        let mut cfg = c.config();
+        let m = cfg.protections.measured_limit.as_mut().unwrap();
+        m.early_db = early_db;
+        // Only the running spectrum may cut.
+        m.cut_db = 100.0;
+        m.hold_db = 100.0;
+        let bursts = bursts_past_holds(&c, cfg);
+        bursts[first_cut(&bursts)].time_s
+    };
+    let early = c.config().protections.measured_limit.unwrap().early_db;
+    let (now, before) = (with(early), with(0.0));
+    assert!(now < before, "{now} s against {before} s");
+}
+
 /// A structure whose response jumps by `gain` when the drive first passes a voltage.
 fn jumps(gain: f64, peak_v: f64) -> Case {
     let mut c = case(Family::Unchanged);
@@ -397,8 +511,9 @@ fn jumps(gain: f64, peak_v: f64) -> Case {
 
 #[test]
 fn a_burst_is_cut_when_the_measured_response_passes_the_reference() {
-    // The last level's entry is played at about 0.19 V rms and its level at 0.75.
-    let c = jumps(20.0, 2.0);
+    // The last level's entry is played at up to 0.53 V rms and its level at 0.75, so the
+    // change comes within a few frame lengths of the level.
+    let c = jumps(20.0, 1.6);
     let mut cfg = c.config();
     let frame_s = c.grid.nfft as f64 / c.grid.fs_hz;
     let mut f = c.finder(cfg.clone());
@@ -408,7 +523,9 @@ fn a_burst_is_cut_when_the_measured_response_passes_the_reference() {
         .iter()
         .find(|b| matches!(b.outcome, BurstOutcome::Cut { .. }));
     let cut = cut.expect("a burst was cut").clone();
-    assert!(cut.time_s < 26.0 * frame_s, "{}", cut.time_s);
+    // Six frame lengths at each entry level, and well short of the 18 at its own.
+    let at_most = 6.0 * cfg.burst.entry_db.len() as f64 + 14.0;
+    assert!(cut.time_s < at_most * frame_s, "{}", cut.time_s);
     let short = cut.worst.unwrap().frames < cfg.burst.least_frames;
     assert_eq!(cut.level.is_none(), short, "few frames leave no level");
     // With the protection off the same burst is played to its end.
@@ -525,11 +642,10 @@ fn the_stored_model_holds_the_whole_run() {
         .iter()
         .map(|l| l.reached.overall_db.unwrap())
         .collect();
-    assert!(reached.windows(2).all(|w| w[0] < w[1]), "{reached:?}");
-    assert!(
-        (reached[6] - h.levels[6].asked_db.unwrap()).abs() < 1.5,
-        "{reached:?}"
-    );
+    // The first burst may stand under the survey: its dips take up to 3 dB off it.
+    assert!(reached[1..].windows(2).all(|w| w[0] < w[1]), "{reached:?}");
+    let short = h.levels[6].asked_db.unwrap() - reached[6];
+    assert!((-0.5..2.0).contains(&short), "{reached:?}");
     let climb = h.climb.as_ref().unwrap();
     assert_eq!(climb.ended, ClimbEnd::Completed);
     assert_eq!(climb.bursts.len(), 6);

@@ -845,6 +845,8 @@ hertzforge-model-finder  tests/run.rs  a_burst_predicted_over_a_drives_ceiling_i
 hertzforge-model-finder  tests/run.rs  a_burst_predicted_past_a_shakers_rating_is_not_played  kinematic  a burst past a shaker's rating is refused
 hertzforge-model-finder  tests/run.rs  a_limit_gauge_notches_the_drive_and_is_held  envelope  a limit gauge is held by the prediction
 hertzforge-model-finder  tests/run.rs  a_burst_is_cut_when_the_measured_response_passes_the_reference  envelope  a burst is cut on the measured response
+hertzforge-model-finder  tests/run.rs  the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit  envelope  a short average cuts before it reads its scatter over the limit
+hertzforge-model-finder  tests/run.rs  no_burst_asks_for_a_level_one_was_cut_at  envelope  after a cut the climb comes down
 hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the_next_would_pass_the_reference  envelope  a burst does not go up to a level projected over its limit
 hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
 hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb

@@ -18,6 +18,8 @@ use hertzforge_random::service::engine::{DriveFactor, DriveSynth};
 use hertzforge_random::LoopConfig;
 use hertzforge_sdm::law::Tolerances;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// A small deterministic generator (SplitMix64).
 pub struct Rng(u64);
@@ -291,6 +293,75 @@ pub fn play(
     (e, run.peak_envelope)
 }
 
+/// Where a mode stood: its frequency and damping.
+pub type State = Vec<(f64, f64)>;
+
+/// The state `drive` puts a structure's modes in, over the time an average takes. Each
+/// mode's own acceleration is recorded without noise, and its response to its own force
+/// gives where it stood: `-w^2 / H = w0^2 - w^2 + 2 j z w0 w` on every line. The same with
+/// every mode held at its small-signal values takes out what the averaging itself does.
+pub fn state(s: &JointedPlant, grid: &Grid, drive: &HermitianStack, seed: u64) -> State {
+    let mut still = s.clone();
+    still.modes.iter_mut().for_each(|m| m.level = None);
+    let (read, held) = (
+        stood(s, grid, drive, seed),
+        stood(&still, grid, drive, seed),
+    );
+    s.modes
+        .iter()
+        .zip(read.iter().zip(&held))
+        .map(|(m, (r, h))| (m.f_hz * r.0 / h.0, m.zeta * r.1 / h.1))
+        .collect()
+}
+
+fn stood(s: &JointedPlant, grid: &Grid, drive: &HermitianStack, seed: u64) -> State {
+    let count = s.modes.len();
+    let mut modes = s.modes.clone();
+    for (k, m) in modes.iter_mut().enumerate() {
+        m.output_shape = (0..count).map(|i| f64::from(u8::from(i == k))).collect();
+    }
+    let seen = JointedPlant {
+        n_inputs: count,
+        modes,
+        feedthrough: 0.0,
+        residual: Vec::new(),
+        output_delays_s: Vec::new(),
+        delayed_paths: Vec::new(),
+        ..s.clone()
+    };
+    let (e, _) = play(&seen, drive, grid, 32, seed);
+    let band = grid.band();
+    let one = |(k, m): (usize, &JointedMode)| {
+        let (mut weight, mut square, mut cross) = (0.0, 0.0, 0.0);
+        for l in band.0..band.1 {
+            let w = std::f64::consts::TAU * l as f64 * grid.df();
+            let (mut force, mut both) = (0.0, C64::new(0.0, 0.0));
+            for i in 0..s.n_drives {
+                both += e.g_rd.get(l, k, i) * m.input_shape[i];
+                for j in 0..s.n_drives {
+                    force += m.input_shape[i] * e.g_dd.get(l, i, j).re * m.input_shape[j];
+                }
+            }
+            if force <= 0.0 || both.norm_sqr() == 0.0 {
+                continue;
+            }
+            let h = both / force;
+            let p = -w * w / h;
+            // The response's own power, so the lines at the resonance decide.
+            let at = h.norm_sqr() * force;
+            weight += at;
+            square += at * (p.re + w * w);
+            cross += at * (p.im.abs() / (2.0 * w));
+        }
+        if weight <= 0.0 || square <= 0.0 {
+            return (m.f_hz, m.zeta);
+        }
+        let w0 = (square / weight).sqrt();
+        (w0 / std::f64::consts::TAU, cross / weight / w0)
+    };
+    s.modes.iter().enumerate().map(one).collect()
+}
+
 fn even_drive(grid: &Grid, n: usize) -> HermitianStack {
     let (lo, hi) = grid.band();
     let mut g = HermitianStack::zeros(grid.lines(), n);
@@ -456,7 +527,7 @@ impl Case {
         t
     }
 
-    fn sim(&self, s: &JointedPlant) -> Box<dyn Backend> {
+    pub fn sim(&self, s: &JointedPlant) -> Box<dyn Backend> {
         Box::new(
             SimConfig::new()
                 .sample_rate_hz(self.grid.fs_hz)
@@ -469,13 +540,18 @@ impl Case {
     }
 
     pub fn backend(&self) -> Box<dyn Backend> {
+        self.watched_backend().0
+    }
+
+    /// The backend, and whether its structure has changed for good yet.
+    pub fn watched_backend(&self) -> (Box<dyn Backend>, Arc<AtomicBool>) {
         match &self.after {
-            None => self.sim(&self.structure),
-            Some((after, peak_v)) => Box::new(Changing::new(
-                self.sim(&self.structure),
-                self.sim(after),
-                *peak_v,
-            )),
+            None => (self.sim(&self.structure), Arc::default()),
+            Some((after, peak_v)) => {
+                let both = Changing::new(self.sim(&self.structure), self.sim(after), *peak_v);
+                let changed = both.switch.clone();
+                (Box::new(both), changed)
+            }
         }
     }
 
@@ -505,11 +581,15 @@ impl Case {
     }
 
     pub fn finder(&self, cfg: FinderConfig) -> ModelFinder {
+        self.finder_on(cfg, self.backend())
+    }
+
+    pub fn finder_on(&self, cfg: FinderConfig, backend: Box<dyn Backend>) -> ModelFinder {
         let mut f = ModelFinder::new(
             cfg,
             self.table(),
             self.grid.loop_config(),
-            self.backend(),
+            backend,
             StationClass::HertzforgeSim,
         )
         .unwrap();
@@ -529,14 +609,16 @@ pub fn run(f: &mut ModelFinder) {
 }
 
 /// Two simulators on the same drive. Its inputs are the first's until the first drive
-/// passes a voltage, and the second's from then on: a structure that changes at once
-/// and for good.
+/// passes a voltage or the switch is set, and the second's from then on: a structure
+/// that changes at once and for good.
 pub struct Changing {
     before: Box<dyn Backend>,
     after: Box<dyn Backend>,
     peak_v: f32,
     outputs: usize,
-    passed: bool,
+    /// Set when the change is made. A runner may set it to make the change whatever the
+    /// drive.
+    pub switch: Arc<AtomicBool>,
 }
 
 impl Changing {
@@ -546,7 +628,7 @@ impl Changing {
             after,
             peak_v: peak_v as f32,
             outputs: 1,
-            passed: false,
+            switch: Arc::default(),
         }
     }
 }
@@ -594,16 +676,16 @@ impl Backend for Changing {
             format!("{second:?}"),
             "the two ran apart"
         );
-        if self.passed {
+        if self.switch.load(Ordering::Relaxed) {
             out.copy_from_slice(&other);
         }
         Ok(read)
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
-        self.passed |= drive
-            .iter()
-            .step_by(self.outputs)
-            .any(|v| v.abs() > self.peak_v);
+        let first = drive.iter().step_by(self.outputs);
+        if first.into_iter().any(|v| v.abs() > self.peak_v) {
+            self.switch.store(true, Ordering::Relaxed);
+        }
         self.after.write_drive(drive)?;
         self.before.write_drive(drive)
     }

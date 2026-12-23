@@ -76,6 +76,11 @@ pub struct MeasuredLimit {
     /// The chance that scatter alone cuts a burst whose response is at its limit on
     /// every line. It sets how far over the limit a short average must read.
     pub false_cut: f64,
+    /// The running spectrum is cut on as if the limit were this much lower, dB, so that
+    /// a short average need not read the whole of its scatter over the limit first. At
+    /// the distance of the ceiling under full level the chance above still holds for a
+    /// burst whose response is at its own target on every line.
+    pub early_db: f64,
     /// How far over the limit the response to the drive's expected spectrum must be
     /// to cut the burst, dB. This reading is nearly free of the drive's scatter.
     pub cut_db: f64,
@@ -117,11 +122,12 @@ impl Default for ProtectionSet {
         ProtectionSet {
             measured_limit: Some(MeasuredLimit {
                 false_cut: 0.01,
+                early_db: 2.5,
                 cut_db: 2.0,
                 hold_db: 1.0,
             }),
             widened_dips: Some(WidenedDips {
-                shift: 0.02,
+                shift: 0.04,
                 slack_db: 3.0,
             }),
             neighbor_bound: Some(NeighborBound {
@@ -149,6 +155,9 @@ pub struct VerdictBands {
     /// As predicted: the rms over the band of measured over predicted, dB, at every
     /// control gauge.
     pub as_predicted_db: f64,
+    /// Broad: the change of a control's size over the third-octave bands away from the
+    /// resonances, rms over the bands, dB. Over this the step is abrupt.
+    pub broad_db: f64,
     /// Smooth: the most a resonance moves in a step, as a fraction of its frequency.
     pub smooth_shift: f64,
     /// Smooth: the most a resonance's peak changes in a step, dB.
@@ -157,6 +166,9 @@ pub struct VerdictBands {
     pub first_multiple: f64,
     /// Over this share of a bound, a half step is inserted before the next level.
     pub half_step_share: f64,
+    /// A resonance that turns back from the way it went counts from this share of
+    /// the bound on its move.
+    pub turn_share: f64,
     /// The most a gauge's median coherence may fall in a step.
     pub coherence_drop: f64,
 }
@@ -165,10 +177,12 @@ impl Default for VerdictBands {
     fn default() -> Self {
         VerdictBands {
             as_predicted_db: 1.5,
+            broad_db: 2.0,
             smooth_shift: 0.02,
             smooth_peak_db: 3.0,
             first_multiple: 2.0,
             half_step_share: 0.5,
+            turn_share: 0.25,
             coherence_drop: 0.2,
         }
     }
@@ -201,6 +215,9 @@ pub struct FinderConfig {
     pub exposure_budget_s: Option<f64>,
     /// How often one level may be tried again after a burst was held or cut.
     pub retries: usize,
+    /// After a burst was cut, no later one asks for more than the level it was cut at
+    /// less this, dB.
+    pub retry_drop_db: f64,
     pub article_mass_lb: f64,
     pub crest_factor: f64,
     /// An input at this share of its range is overloaded.
@@ -221,7 +238,7 @@ impl FinderConfig {
             burst: BurstSettings {
                 law: BurstLaw::Series(default_mimo_choice()),
                 frames: 32,
-                entry_db: vec![-12.0, -6.0],
+                entry_db: vec![-12.0, -6.0, -3.0],
                 entry_frames: 8,
                 stop_ramp_s: 1.0,
                 least_frames: 16,
@@ -241,6 +258,7 @@ impl FinderConfig {
             protections: ProtectionSet::default(),
             exposure_budget_s: None,
             retries: 3,
+            retry_drop_db: 1.5,
             article_mass_lb: 0.0,
             crest_factor: 3.0,
             overload_fraction: 0.98,
@@ -476,9 +494,11 @@ impl FinderConfig {
         need(
             [
                 v.as_predicted_db,
+                v.broad_db,
                 v.smooth_shift,
                 v.smooth_peak_db,
                 v.half_step_share,
+                v.turn_share,
                 v.coherence_drop,
             ]
             .into_iter()

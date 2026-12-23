@@ -20,7 +20,9 @@ goes through these parts in order:
 2. **Opening survey, twice.** Independent random on every drive at once, flat over the band, about
    20 dB under the ceiling. The engine finds the level itself, starting low, and turns the drive
    down when any line comes within 6 dB of a response limit. The second survey against the first
-   shows how well this setup repeats, and that sets the gates every later check is judged on. The
+   shows how well this setup repeats, and that sets the gates every later check is judged on. The run
+   waits for a person when the two differ by more than the gate and by more than half as much again as
+   their averaging alone explains, or when one gauge alone changed. The
    first survey also gives the list of resonances.
 3. **The climb.** A ladder of short random bursts, each shaped to the test series and played open
    loop for a fixed length. Before each one the engine predicts it from the model in hand and
@@ -105,26 +107,30 @@ readings.
 
 - *The running spectrum* works from the first frame, and cuts only on more excess than scatter
   explains. The margin starts near 12 dB for one frame, and falls to about 6 dB at eight frames and
-  3 dB at 32.
+  3 dB at 32. It is counted from 2.5 dB under the limit, where the ceiling puts the burst's own
+  target. Counted from the limit itself, a burst of eight frames could not be cut before it read 6 dB
+  over.
 - *The response to the expected drive* takes the scatter of the drive out, since the drive is known
   exactly. It needs eight frames, or twice the number of drives and four more. It cuts at 2 dB over.
 
 **The entry.** Because the first frames can only see a gross excess, a burst does not start at its
-level. It is played first at 12 dB and then 6 dB under it, long enough at each for the second
-reading. If that reading, moved up to the next level, would be more than 1 dB over the limit, the
+level. It is played first at 12 dB, then 6 dB, then 3 dB under it, long enough at each for the second
+reading. A response that stiffens or jumps between two levels is then met in a step of 3 dB and not 6. If that reading, moved up to the next level, would be more than 1 dB over the limit, the
 burst **stays where it is** and measures its full length there.
 
 **What a cut burst leaves.** A burst that is cut with at least 16 frames at its present level leaves
 that level in the model. One with fewer leaves nothing in the model: too few frames would replace a
 good estimate with a poor one. Either way its time, its exposure and its worst line are recorded.
-The engine then tries half way up from the last level reached. After three tries it waits for a
-person.
+**After a cut the climb comes down.** No later burst asks for as much as the level the cut came at: the
+new top is 1.5 dB under it, and the next burst stands half way between the last level reached and that
+top. The run may then end short of its ceiling, and the model says at which level. Going back to the
+level of the cut only repeats the excess. After three tries the engine waits for a person.
 
 ### Widened Dips
 
 The drive on each line is lowered until the response stays within 3 dB of the burst's own target
-even if the resonances move by 2 percent either way. A resonance that has moved still sits inside a
-dip. The burst then under-drives the resonance, which is acceptable: a burst is a measurement and
+even if the resonances move by 4 percent either way. That is twice what a step called smooth may move
+them, so a resonance that has moved as far as the verdict allows still sits well inside a dip. The burst then under-drives the resonance, which is acceptable: a burst is a measurement and
 not a test.
 
 ### The Bound Against Neighboring Lines
@@ -143,11 +149,22 @@ Each step gets a verdict:
 
 | Verdict | When | What follows |
 |---|---|---|
-| As predicted | At every control the rms difference from the prediction over the band is within 1.5 dB | The next level |
+| As predicted | At every control the rms difference from the prediction over the band is within 1.5 dB, and no resonance moved by more than half its bound | The next level |
 | Level dependent and smooth | Over that, and the difference is at the resonances: each moved by at most 2 percent and 3 dB, the way it moved last time | The next level, or a half step first when a change is over half its bound |
-| Abrupt | Anything else: a larger move, a resonance that turned back, appeared or went, a change away from the resonances, a drop in coherence | The run waits for a person |
+| Abrupt | Anything else: a larger move, a resonance that turned back, appeared or went, a change of more than 2 dB away from the resonances, a drop in coherence | The run waits for a person |
 
-The first burst has bounds twice as wide and no direction to agree with. It is compared with a
+A burst is a short average, so each of these is read with the scatter of the frames in hand:
+
+- The 1.5 dB and the 3 dB are widened by one and a half times the scatter that the coherence and the
+  number of frames give, for the burst and for the model it is compared with.
+- The change away from the resonances is the change of the response's size in third-octave bands, not on
+  single lines. A small resonance that the list does not hold moves inside its band and leaves the band's
+  size alone. A gauge that reads 3 dB low, or a joint that let go, does not.
+- A resonance counts as moved only where the measured response differs from the prediction near it; as
+  turned back only from a quarter of its bound; as appeared or gone only when the response there changed
+  by more than a peak may.
+
+The first burst has bounds twice as wide on the resonances and no direction to agree with. It is compared with a
 survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
 one before it is not judged on direction either.
 
