@@ -125,6 +125,26 @@ def test_losses_a_recorder_listed():
         grid_from_losses(100, [(0, 7)], RATE)
 
 
+def test_a_clock_too_coarse_for_the_rate_is_kept_on_the_mask():
+    at = np.r_[0:400, 450:1000]
+    late = history(1.7e9 + at / RATE, np.sin(at / 9.0))
+    placed, mask = on_time_grid(late)
+    assert placed.sample_rate == pytest.approx(RATE, rel=1e-6)
+    assert placed.abscissa[0] == 0.0 and mask.start == 1.7e9
+    assert [(r.first, r.stop) for r in mask.runs()] == [(400, 450)]
+    assert mask.time_of(500) == pytest.approx(1.7e9 + 0.5, abs=1e-6)
+    # losses a recorder listed, on the same clock
+    even = history(1.7e9 + np.arange(950) / RATE, np.sin(at / 9.0))
+    placed, mask = on_time_grid(even, losses=[(400, 50)])
+    assert mask.sample_rate == pytest.approx(RATE, rel=1e-6)
+    assert [(r.first, r.stop) for r in mask.runs()] == [(400, 450)]
+    # an ordinary start stays on the history
+    placed, mask = on_time_grid(history(1000.0 + at / RATE, np.sin(at / 9.0)))
+    assert placed.abscissa[0] == 1000.0 == mask.start
+    with pytest.raises(ValueError):
+        on_time_grid(late, losses=[(400, 50)])
+
+
 def test_flat_runs_from_eight_samples_up():
     row = np.arange(100.0)
     row[10:17] = 3.0                                 # seven: under it

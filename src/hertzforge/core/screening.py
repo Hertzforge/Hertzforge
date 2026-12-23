@@ -98,6 +98,7 @@ from .time_mask import (
     JUMP,
     REASONS,
     TimeMask,
+    coarse_clock,
     flat_samples,
     missing_samples,
     on_time_grid,
@@ -235,8 +236,14 @@ def _mask_for(history: TimeHistory, mask: TimeMask | None) -> TimeMask:
     """`mask` with a row per record of the history, or a new one with
     every sample that is not a number masked."""
     rate = history.sample_rate
+    start = float(history.abscissa[0])
+    if mask is not None and start == 0.0 and coarse_clock(
+            abs(mask.start) + len(history.abscissa) / rate, rate):
+        # `on_time_grid` counts such a record's times from its own start,
+        # and the mask keeps the clock
+        start = mask.start
     empty = TimeMask.empty(len(history.abscissa), rate, history.num_records,
-                           float(history.abscissa[0]))
+                           start)
     full = empty if mask is None else empty.union(mask)
     # whatever the mask says, NaN is not data: one would make a whole
     # spectrum NaN
@@ -1276,6 +1283,7 @@ def noise_floor(history: TimeHistory,
         return [], {}
     signal_mask, over = read.mask, _spanning(averaging, read.mask.samples)
     if hasattr(quiet, 'ordinate'):
+        quiet, gone = on_time_grid(quiet)
         keys = [quiet.channel_key(i) for i in range(quiet.num_records)]
         lacking = [history.record_label(i) for i in live
                    if history.channel_key(i) not in keys]
@@ -1287,7 +1295,7 @@ def noise_floor(history: TimeHistory,
                 f'the quiet record is at {quiet.sample_rate:g} samples a '
                 f'second and the record at {read.rate:g}')
         rows = [keys.index(history.channel_key(i)) for i in live]
-        floor = masked_psds(quiet, None,
+        floor = masked_psds(quiet, gone,
                             _spanning(averaging, len(quiet.abscissa)),
                             channels=rows)
     else:
@@ -1934,8 +1942,8 @@ class Screening:
 
     `records` are the records on their true time, with NaN where samples
     were lost: the ones to compute from, and the ones `masks` fit.
-    A record whose times cannot be read is there as it came, with None
-    for its mask. `bands` holds each record's {channel: bands not valid}.
+    A record whose times cannot be read, or that a check failed on, has
+    None for its mask and no usable channel. `bands` holds each record's {channel: bands not valid}.
     `skipped` says which checks were not run, and why.
     """
 
@@ -1977,6 +1985,71 @@ def _per_record(given: Any, count: int, what: str) -> list[Any]:
     return given
 
 
+def _not_screened(error: Exception, record: int, name: str) -> SpecifyFinding:
+    """The finding that a check failed on a record."""
+    return SpecifyFinding.of(
+        'not_screened', record=record, record_name=name,
+        effect=f'A check failed: {str(error).rstrip(".")}. Nothing about '
+               'this record is known, and none of its channels is used.',
+        details={'error': type(error).__name__})
+
+
+def _screened(history: TimeHistory, mask: TimeMask, *, known: TimeMask | None,
+              averaging: Averaging | None, signal: str, full_scale: Any,
+              quiet: Any, lowest_frequency: float | None, flat: int,
+              record: int, name: str
+              ) -> tuple[list[SpecifyFinding], TimeMask, dict[int, Any]]:
+    """(findings, mask, bands not valid) of one record on its true time."""
+    where = {'record': record, 'name': name}
+    found: list[SpecifyFinding] = []
+    if known is not None:
+        mask = mask.union(known)
+    stretch = (quiet if quiet is not None
+               and not hasattr(quiet, 'ordinate') else None)
+    floor = {}
+    found += check_gaps(history, mask, **where).findings
+    clipped = check_clipping(history, mask, full_scale=full_scale,
+                             signal=signal, **where)
+    # clipping first, so a flat top is not called a held value
+    missing = check_missing(history, mask.union(clipped.mask), flat=flat,
+                            **where)
+    found += missing.findings + clipped.findings
+    mask = mask.union(clipped.mask).union(missing.mask)
+    event = mask if stretch is None else mask.mark_times([stretch])
+    used = averaging if averaging is not None else history.averaging
+    if used is None:
+        used = Averaging(max(min(round(mask.sample_rate), mask.samples), 2),
+                         overlap=0.5, window='hann')
+    fits = used.frame_length <= mask.samples
+    if fits:
+        used = _spanning(used, mask.samples)
+    if quiet is not None:
+        try:
+            said, floor = noise_floor(history, quiet, mask, used, **where)
+        except ValueError as error:
+            said = [_Read.of(history, mask, record, name).not_checked(
+                'noise floor', None, str(error))]
+        found += said
+    found += check_levels(history, event, **where).findings
+    found += check_offset(history, event, signal=signal,
+                          lowest_frequency=lowest_frequency,
+                          **where).findings
+    if signal != 'transient':
+        for check in (check_spikes, check_kurtosis, check_steady):
+            found += check(history, event, **where).findings
+        rejected = {f.channel for f in found
+                    if f.default_action == 'reject_channel'}
+        usable = [i for i in range(history.num_records) if i not in rejected]
+        if fits:
+            found += check_averages(history, event, used, channels=usable,
+                                    **where).findings
+        else:
+            found.append(_Read.of(history, event, record, name).not_checked(
+                'averages', None, f'the record holds {mask.samples} '
+                f'samples and a frame {used.frame_length}'))
+    return found, event, floor
+
+
 def screen(records: TimeHistory | Sequence[TimeHistory], *,
            averaging: Averaging | None = None, signal: str = 'random',
            names: Sequence[str] | None = None,
@@ -1993,7 +2066,9 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
     Lost, missing, flat and clipped samples go into the mask; spikes do
     not, since a person settles them. The checks that follow read only
     what is left. Every per-record argument is a list with an entry for
-    each record, None where there is none.
+    each record, None where there is none. A record that cannot be screened
+    is a finding only a person can settle, and the others are screened all
+    the same.
 
     Parameters
     ----------
@@ -2046,74 +2121,47 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
     found: list[SpecifyFinding] = []
     placed, made, bands = [], [], []
     for k, history in enumerate(records):
-        where = {'record': k, 'name': names[k]}
+        said, mask, floor = [], None, {}
         try:
             history, mask = on_time_grid(history, losses=losses[k], jump=jump)
         except ValueError as error:
-            found.append(SpecifyFinding.of(
+            said.append(SpecifyFinding.of(
                 'time_order', record=k, record_name=names[k],
                 effect=f'{str(error).rstrip(".")}. '
                 'Nothing else about this record was checked.'))
-            placed.append(history)
-            made.append(None)
-            bands.append({})
-            continue
-        if masks[k] is not None:
-            mask = mask.union(masks[k])
-        stretch = (quiet[k] if quiet[k] is not None
-                   and not hasattr(quiet[k], 'ordinate') else None)
-        floor = {}
-        found += check_gaps(history, mask, **where).findings
-        clipped = check_clipping(history, mask, full_scale=full_scales[k],
-                                 signal=signal, **where)
-        # clipping first, so a flat top is not called a held value
-        missing = check_missing(history, mask.union(clipped.mask), flat=flat,
-                                **where)
-        found += missing.findings + clipped.findings
-        mask = mask.union(clipped.mask).union(missing.mask)
-        event = mask if stretch is None else mask.mark_times([stretch])
-        used = averaging if averaging is not None else history.averaging
-        if used is None:
-            used = Averaging(max(min(round(mask.sample_rate), mask.samples), 2),
-                             overlap=0.5, window='hann')
-        fits = used.frame_length <= mask.samples
-        if fits:
-            used = _spanning(used, mask.samples)
-        if quiet[k] is not None:
+        except Exception as error:   # noqa: BLE001
+            # whatever is wrong with one record, the others' findings stand
+            said.append(_not_screened(error, k, names[k]))
+        else:
             try:
-                said, floor = noise_floor(history, quiet[k], mask, used,
-                                          **where)
-            except ValueError as error:
-                said = [_Read.of(history, mask, k, names[k]).not_checked(
-                    'noise floor', None, str(error))]
-            found += said
-        found += check_levels(history, event, **where).findings
-        found += check_offset(history, event, signal=signal,
-                              lowest_frequency=lowest_frequency,
-                              **where).findings
-        if signal != 'transient':
-            for check in (check_spikes, check_kurtosis, check_steady):
-                found += check(history, event, **where).findings
-            rejected = {f.channel for f in found if f.record == k
-                        and f.default_action == 'reject_channel'}
-            usable = [i for i in range(history.num_records)
-                      if i not in rejected]
-            if fits:
-                found += check_averages(history, event, used, channels=usable,
-                                        **where).findings
-            else:
-                found.append(_Read.of(history, event, k, names[k]).not_checked(
-                    'averages', None, f'the record holds {mask.samples} '
-                    f'samples and a frame {used.frame_length}'))
+                said, mask, floor = _screened(
+                    history, mask, known=masks[k], averaging=averaging,
+                    signal=signal, full_scale=full_scales[k], quiet=quiet[k],
+                    lowest_frequency=lowest_frequency, flat=flat, record=k,
+                    name=names[k])
+            except Exception as error:   # noqa: BLE001
+                said, mask = [_not_screened(error, k, names[k])], None
+        found += said
         placed.append(history)
-        made.append(event)
+        made.append(mask)
         bands.append(floor)
     shared = list(shared)
-    # a record whose times cannot be read has a finding that says so
+    # a record that could not be read has a finding that says so
     unread = {k for k, mask in enumerate(made) if mask is None}
-    found += check_timing(
-        placed, [p for p in shared if not {p.first[0], p.second[0]} & unread],
-        made, names=names, top_frequency=top_frequency)
+    for pair in shared:
+        one, two = pair.first[0], pair.second[0]
+        if {one, two} & unread:
+            continue
+        if (max(one, two) < count and min(one, two) >= 0 and not np.isclose(
+                made[one].sample_rate, made[two].sample_rate, rtol=1e-6)):
+            found.append(_Read.of(
+                placed[two], made[two], two, names[two]).not_checked(
+                'timing', None, f'{names[one]} is at '
+                f'{made[one].sample_rate:g} samples a second and '
+                f'{names[two]} at {made[two].sample_rate:g}'))
+            continue
+        found += check_timing(placed, [pair], made, names=names,
+                              top_frequency=top_frequency)
     skipped = []
     if signal == 'transient':
         skipped.append('spikes, kurtosis, steady level and averages: they '

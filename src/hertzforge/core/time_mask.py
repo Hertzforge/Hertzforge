@@ -82,6 +82,19 @@ MOST_JUMPS = 0.1
 GRID_SAMPLES = 50_000_000
 GRID_RATIO = 10
 
+#: a clock whose numbers are rounded by more than this share of a sample
+#: interval is too coarse to keep a record's times on. This project's own.
+CLOCK_ROUNDING = 1e-7
+
+
+def coarse_clock(time: float, sample_rate: float) -> bool:
+    """Whether numbers the size of `time` (seconds) are spaced too far
+    apart to hold a sample's time at this rate: seconds since 1970 are 0.24
+    microseconds apart, so a record on that clock looks unevenly sampled
+    whatever its sampling was."""
+    return bool(np.spacing(abs(float(time))) * float(sample_rate)
+                > CLOCK_ROUNDING)
+
 
 class Segment(NamedTuple):
     """A run of samples, `first` inclusive and `stop` exclusive."""
@@ -483,7 +496,12 @@ class TimeGrid:
     @property
     def times(self) -> np.ndarray:
         """The grid's times, in seconds."""
-        return self.start + np.arange(self.samples) / self.sample_rate
+        return self.start + self.elapsed
+
+    @property
+    def elapsed(self) -> np.ndarray:
+        """The grid's times from its first sample, in seconds."""
+        return np.arange(self.samples) / self.sample_rate
 
     def mask(self, channels: int = 1) -> TimeMask:
         """The mask of the gaps, the same on every channel."""
@@ -638,6 +656,11 @@ def on_time_grid(history: TimeHistory, *,
     history's marks (its averaging, its shocks) and its source are
     carried.
 
+    A record on a clock too coarse for its sample rate (`coarse_clock`;
+    seconds since 1970, say) comes back with its times counted from its own
+    first sample, and the mask's `start` keeps the clock time that was.
+    Everything read from the mask is on the record's own clock still.
+
     Parameters
     ----------
     history : TimeHistory
@@ -660,7 +683,16 @@ def on_time_grid(history: TimeHistory, *,
     channels = history.num_records
     count = len(history.abscissa)
     if losses is not None:
-        grid = grid_from_losses(count, losses, history.sample_rate,
+        try:
+            rate = history.sample_rate
+        except ValueError:
+            even = grid_from_times(history.abscissa, jump=jump,
+                                   sample_interval=sample_interval)
+            if even.lost or not coarse_clock(history.abscissa[-1],
+                                             even.sample_rate):
+                raise
+            rate = even.sample_rate
+        grid = grid_from_losses(count, losses, rate,
                                 start=float(history.abscissa[0]))
     else:
         try:
@@ -671,8 +703,10 @@ def on_time_grid(history: TimeHistory, *,
         else:
             return history, TimeMask.empty(count, rate, channels,
                                            float(history.abscissa[0]))
+    end = max(abs(grid.start), abs(grid.start + grid.elapsed[-1]))
     placed = carrying_marks(history, TimeHistory(
-        grid.times, grid.place(np.real(history.ordinate)),
+        grid.elapsed if coarse_clock(end, grid.sample_rate) else grid.times,
+        grid.place(np.real(history.ordinate)),
         **history.record_fields()))
     placed.source = history.source
     return placed, grid.mask(channels)

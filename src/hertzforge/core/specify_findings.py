@@ -100,6 +100,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                      ('shorten_frames', 'drop_channel', 'keep'), False),
     'skew': ('Skew between channels', 'align',
              ('drop_cross_terms', 'keep'), False),
+    # a check failed on the record, so nothing about it is known
+    'not_screened': ('Record not screened', 'review',
+                     ('reject_record', 'keep'), True),
     'not_checked': ('Check not made', 'review',
                     ('keep', 'reject_channel'), True),
     # a measured shock

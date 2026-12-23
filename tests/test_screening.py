@@ -216,6 +216,87 @@ def test_a_record_whose_times_run_backward_is_a_finding_and_not_a_crash():
     assert result.usable(0) == []
 
 
+EPOCH = 1.7e9
+
+
+@pytest.mark.parametrize('gaps', [(), [(9000, 9100)]])
+def test_a_record_on_a_clock_since_1970_reads_as_one_from_zero(gaps):
+    """Seconds since 1970 are 0.24 microseconds apart, so the steps of the
+    time column scatter; the record under it is the same."""
+    faults = {0: Faults(spikes=((30000, 15.0),)), 1: Faults(clip=2.5)}
+    plain, late = (synthetic(channels=2, seed=3, faults=faults, gaps=gaps)
+                   for _ in range(2))
+    # 2048 a second is exact on any clock, and 2000 is not
+    plain.abscissa = plain.abscissa * RATE / 2000.0
+    late.abscissa = EPOCH + plain.abscissa
+    with pytest.raises(ValueError):
+        late.sample_rate                                 # noqa: B018
+    result = screen([plain, late, synthetic(seed=1)], averaging=FRAMES,
+                    quiet=[(0.0, 2.0), (EPOCH, EPOCH + 2.0), None])
+    first, second = ([f for f in result.findings if f.record == k]
+                     for k in (0, 1))
+    assert kinds(first) == kinds(second) and 'clipped' in kinds(first)
+    for a, b in zip(first, second):
+        if a.measured is not None:
+            assert b.measured == pytest.approx(a.measured, rel=1e-6)
+        assert [t for t, _ in b.times] == pytest.approx(
+            [EPOCH + t for t, _ in a.times], abs=1e-6)
+    one, two = result.masks[:2]
+    np.testing.assert_array_equal(one.codes, two.codes)
+    assert two.start == EPOCH
+    # and it can be computed from
+    averaged = [masked_psds(result.records[k], result.masks[k],
+                            FRAMES.filled(one.samples, 2000.0),
+                            channels=[0]).spectrum for k in (0, 1)]
+    np.testing.assert_allclose(averaged[1].ordinate, averaged[0].ordinate,
+                               rtol=1e-6)
+
+
+def test_a_quiet_record_on_a_clock_since_1970_is_read():
+    quiet, record = synthetic(seed=5, density=1e-6), synthetic(seed=6)
+    quiet.abscissa = EPOCH + quiet.abscissa * RATE / 2000.0
+    record.abscissa = record.abscissa * RATE / 2000.0
+    result = screen(record, averaging=FRAMES, quiet=[quiet])
+    assert result.findings == () and result.bands == ({},)
+
+
+@pytest.mark.parametrize('trouble', [
+    {'masks': [None, TimeMask.empty(7, RATE), None]},
+    {'full_scales': [None, [1.0, 2.0, 3.0], None]}])
+def test_a_record_a_check_fails_on_loses_no_other_records_findings(trouble):
+    good = synthetic(seed=3, faults={0: Faults(offset=1.0)})
+    result = screen([good, synthetic(seed=1), good], averaging=FRAMES,
+                    shared=[SharedSignal((0, 0), (1, 0))], **trouble)
+    assert [(f.kind, f.record) for f in result.findings] == [
+        ('offset', 0), ('not_screened', 1), ('offset', 2)]
+    lost = result.findings[1]
+    assert lost.person_only and lost.default_action == 'review'
+    assert lost.details['error'] == 'ValueError'
+    assert result.masks[1] is None and result.usable(1) == []
+    assert result.usable(2) == [0]
+    json.dumps(result.as_dict(), allow_nan=False)
+
+
+def test_a_check_that_breaks_is_a_finding(monkeypatch):
+    def broken(history, *args, **given):
+        raise IndexError('no such sample')
+    monkeypatch.setattr('hertzforge.core.screening.check_offset', broken)
+    finding, = screen(synthetic(seed=1), averaging=FRAMES).findings
+    assert finding.kind == 'not_screened'
+    assert finding.details['error'] == 'IndexError'
+
+
+def test_a_shared_signal_at_two_rates_is_not_a_crash():
+    slow = TimeHistory(np.arange(20480) / 1024.0,
+                       np.random.default_rng(1).standard_normal((1, 20480)),
+                       response_dof=['1Z+'], ordinate_dim=['acceleration'])
+    result = screen([synthetic(seed=1), slow], averaging=FRAMES,
+                    shared=[SharedSignal((0, 0), (1, 0))])
+    finding, = result.findings
+    assert finding.details['check'] == 'timing'
+    assert '2048' in finding.effect and '1024' in finding.effect
+
+
 def test_a_quiet_lead_in_is_not_read_as_the_event():
     history = synthetic(seed=5)
     history.ordinate[0, :round(8 * RATE)] *= 1e-3
