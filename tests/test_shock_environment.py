@@ -17,6 +17,7 @@ import pytest
 from hertzforge.core import shock_environment as se
 from hertzforge.core.data import HARDWARE, SIM, ShockSpecification, Srs, TimeHistory
 from hertzforge.core.field_limit import field_limit, gather
+from hertzforge.core.mission import Acceptance
 from hertzforge.core.shocks import Shock
 from hertzforge.core.specify_findings import SpecifyFinding
 from hertzforge.units import from_si, to_si
@@ -703,6 +704,47 @@ def test_a_replicated_pulse_keeps_its_timing_and_ends_at_rest():
     assert made.specification.source == HARDWARE
     assert max(made.change_db.values()) < 0.1
     assert not any(c.flagged for c in made.velocity.values())
+
+
+def test_a_clipped_pulse_is_replicated_only_by_a_person():
+    row = _ring(at=AT + 0.05)
+    window = Shock(AT, 0.3)
+    whole = se.replicate(_history(row), window, full_scale=500 * G)
+    assert whole.findings == [] and whole.acceptance is None
+    cut = _history(_ring(at=AT + 0.05), np.clip(row, -40 * G, 40 * G))
+    for scale, kind in ((None, 'flat_top'), (500 * G, 'flat_top'),
+                        ({'2Z+': 40 * G}, 'clipped')):
+        with pytest.raises(ValueError, match=r'2Z\+ is clipped'):
+            se.replicate(cut, window, full_scale=scale)
+        made = se.replicate(cut, window, full_scale=scale,
+                            acceptance=Acceptance('A. Owner', 'only record'))
+        # cutting the peaks leaves a velocity behind as well
+        assert kind in _kinds(made.findings) <= {kind, 'net_velocity'}
+        assert {(f.channel, f.channel_name) for f in made.findings} == {
+            (1, '2Z+')}
+        assert 'accepted by A. Owner (only record)' in (
+            made.specification.comment[1])
+        assert 'clipped' not in made.specification.comment[0]
+    # the channel left out is not judged, and a name nobody has is an error
+    assert se.replicate(cut, window, dofs=['1Z+']).findings == []
+    with pytest.raises(ValueError, match='not a channel read here'):
+        se.replicate(cut, window, full_scale={'9Z+': G})
+    with pytest.raises(ValueError, match='naming who accepted'):
+        se.replicate(cut, window, acceptance='A. Owner')
+
+
+def test_a_zero_shift_is_returned_with_the_pulse_that_has_it():
+    shifted = _ring(at=AT + 0.05) + 2 * G * (_time() > AT + 0.055)
+    made = se.replicate(_history(shifted), Shock(AT, 0.3))
+    assert _kinds(made.findings) == {'zero_shift'}
+    assert 'zero shift' in made.specification.comment[0]
+    # a velocity the event really had is not one
+    drop = _history(_half_sine(at=AT + 0.05))
+    held = se.replicate(drop, Shock(AT, 0.3))
+    assert _kinds(held.findings) == {'net_velocity'}
+    change = 2 * 100 * G * 0.010 / np.pi
+    told = se.replicate(drop, Shock(AT, 0.3), known_change=change)
+    assert told.findings == []
 
 
 def test_replication_refuses_a_gap_a_taper_on_the_pulse_and_a_high_corner():

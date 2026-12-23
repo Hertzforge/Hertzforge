@@ -95,6 +95,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .field_limit import CONFIDENCE, COVERAGE, FieldLimit, field_limit, gather
+from .mission import Acceptance
 from .shock_check import RETURN_SHARE, ShockCheck, check_shock
 from .shocks import Shock
 from .specify_findings import SpecifyFinding
@@ -727,6 +728,29 @@ def _quiet(history: TimeHistory, shock: Shock,
     return max(first - (last - first), max(earlier, default=0), 0), first
 
 
+#: the findings that say a peak was lost
+_CUT_OFF = ('clipped', 'flat_top')
+
+
+def _own(label: str, given: Any, names: Sequence[str]) -> dict[str, Any]:
+    """What is given for each DOF of `names`: one value for all of them,
+    or a mapping, None for one it does not name."""
+    if not isinstance(given, Mapping):
+        return dict.fromkeys(names, given)
+    if set(given) - set(names):
+        raise ValueError(f'a {label} is given for '
+                         f'{", ".join(sorted(set(given) - set(names)))}, '
+                         'which is not a channel read here')
+    return {name: given.get(name) for name in names}
+
+
+def _checked_acceptance(acceptance: Any) -> Acceptance | None:
+    if acceptance is None or isinstance(acceptance, Acceptance):
+        return acceptance
+    raise ValueError('an acceptance is an Acceptance naming who accepted, '
+                     f'not {acceptance!r}')
+
+
 #: samples ahead of the pulse needed to read a noise floor from. This
 #: project's own
 _FEWEST_QUIET = 16
@@ -811,16 +835,8 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
     origin = float(history.abscissa[0])
     start = origin + first / rate
     names = [str(history.response_dof[i]) for i in chosen]
-    for label, given in (('full scale', full_scale),
-                         ('known velocity change', known_change)):
-        if isinstance(given, Mapping) and set(given) - set(names):
-            raise ValueError(f'a {label} is given for '
-                             f'{", ".join(sorted(set(given) - set(names)))}, '
-                             'which is not a channel read here')
-
-    def own(value: Any, dof: str) -> Any:
-        return value.get(dof) if isinstance(value, Mapping) else value
-
+    scales = _own('full scale', full_scale, names)
+    changes = _own('known velocity change', known_change, names)
     rows = {kind: np.full((len(chosen), lines.size), np.nan) for kind in KINDS}
     usable = np.zeros((len(chosen), lines.size), bool)
     floors = np.full((len(chosen), lines.size), np.nan)
@@ -850,12 +866,11 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
                 effect='The channel never moves during the event: it is not '
                 'a measurement.', actions=()))
             continue
-        limit = own(full_scale, dof)
-        findings += find_clipping(cut, rate, full_scale=limit, offset=offset,
-                                  **said)
+        findings += find_clipping(cut, rate, full_scale=scales[dof],
+                                  offset=offset, **said)
         found, velocity[dof] = find_zero_shift(
-            x, rate, known_change=own(known_change, dof),
-            tolerance=return_share, **said)
+            x, rate, known_change=changes[dof], tolerance=return_share,
+            **said)
         findings += found
         for kind, values in spectra(*peaks(x, lines, rate, q=q)).items():
             rows[kind][k] = values
@@ -1633,6 +1648,10 @@ class ReplicatedPulse:
         change_db: The largest change the conditioning made to each
             channel's maximax SRS, in dB, over the lines in `change_band`.
         change_band: (low, high) in Hz.
+        findings: What the measured pulse has that a specification should
+            not: clipping, which only an acceptance lets through, and a
+            velocity that does not come back.
+        acceptance: Who accepted a clipped pulse, when one was.
     """
 
     specification: TransientSpecification
@@ -1642,19 +1661,27 @@ class ReplicatedPulse:
     velocity: dict[str, ShockCheck]
     change_db: dict[str, float]
     change_band: tuple[float, float]
+    findings: list[SpecifyFinding] = field(default_factory=list)
+    acceptance: Acceptance | None = None
 
 
 def replicate(history: TimeHistory, shock: Shock, *,
               dofs: Sequence[str] | None = None,
               valid: ArrayLike | None = None, taper: float = TAPER,
               high_pass: float | None = None, highest: float | None = None,
-              noise: Shock | None = None) -> ReplicatedPulse:
+              noise: Shock | None = None,
+              full_scale: float | Mapping[str, float] | None = None,
+              known_change: float | Mapping[str, float] | None = None,
+              acceptance: Acceptance | None = None) -> ReplicatedPulse:
     """The measured pulse, trimmed to its window and tapered to rest at
     both ends, for time waveform replication.
 
     The channels share one window and one taper, so the timing between
     them is as it was measured. Each one's offset ahead of the pulse is
-    taken off. Nothing is scaled.
+    taken off. Nothing is scaled. Each is checked for clipping
+    (`find_clipping`) and for a velocity that does not come back
+    (`find_zero_shift`) before it is conditioned, and what is found is in
+    `ReplicatedPulse.findings` and in the channel's comment.
 
     Parameters
     ----------
@@ -1662,7 +1689,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
         The record.
     shock : Shock
         The window to keep.
-    dofs, valid, noise
+    dofs, valid, noise, full_scale, known_change
         As for `reduce_event`.
     taper : float, default `TAPER`
         The share of the window under a cosine taper at each end, from 0
@@ -1674,12 +1701,15 @@ def replicate(history: TimeHistory, shock: Shock, *,
     highest : float, optional
         The highest SRS frequency, which sets that ceiling; a tenth of
         the sample rate when omitted.
+    acceptance : Acceptance, optional
+        Who accepted a clipped pulse.
 
     Raises
     ------
     ValueError
         For missing samples inside the window (a gap makes a pulse
-        unusable, not repairable), a taper that reaches the pulse, a
+        unusable, not repairable), a clipped channel with no acceptance,
+        a taper that reaches the pulse, a
         corner over the ceiling, or a high-pass asked of a record with a
         zero shift.
     """
@@ -1711,9 +1741,15 @@ def replicate(history: TimeHistory, shock: Shock, *,
         raise ValueError(f'the window is {size} samples, too short to read a '
                          'spectrum of')
     lines = octave_frequencies(*band)
+    acceptance = _checked_acceptance(acceptance)
+    names = [str(history.response_dof[i]) for i in chosen]
+    scales = _own('full scale', full_scale, names)
+    changes = _own('known velocity change', known_change, names)
+    start = float(history.abscissa[0]) + first / rate
+    findings: list[SpecifyFinding] = []
+    faults: list[str] = []
     rows, velocity, change = [], {}, {}
-    for i in chosen:
-        dof = str(history.response_dof[i])
+    for i, dof in zip(chosen, names, strict=True):
         if not held[i, first:last].all():
             raise ValueError(f'{dof} is missing samples inside the window; a '
                              'pulse with a gap is not replicated')
@@ -1722,9 +1758,27 @@ def replicate(history: TimeHistory, shock: Shock, *,
         x = data[i, first:last] - offset
         if not np.any(x):
             raise ValueError(f'{dof} never moves during the event')
+        found = find_clipping(data[i, first:last], rate, channel=dof,
+                              full_scale=scales[dof], start=start,
+                              offset=offset)
+        fault = ''
+        if any(f.kind in _CUT_OFF for f in found):
+            if acceptance is None:
+                raise ValueError(
+                    f'{dof} is clipped, so what would be replicated is not '
+                    'what happened; leave it out, or give an acceptance naming '
+                    'who accepted')
+            fault = ('; clipped, accepted by ' + acceptance.by
+                     + (f' ({acceptance.reason})' if acceptance.reason else ''))
+        shifted, _check = find_zero_shift(x, rate, channel=dof, start=start,
+                                          known_change=changes[dof])
+        if shifted:
+            fault += (f'; {shifted[0].title.lower()}: '
+                      f'{shifted[0].measured:.4g} m/s at the end')
+        faults.append(fault)
+        findings += [replace(f, channel=i) for f in (*found, *shifted)]
         made = x
         if high_pass is not None:
-            shifted, _check = find_zero_shift(x, rate, channel=dof)
             if any(f.kind == 'zero_shift' for f in shifted):
                 raise ValueError(f'{dof} has a zero shift, which a high-pass '
                                  'hides and does not correct; reject it')
@@ -1747,22 +1801,24 @@ def replicate(history: TimeHistory, shock: Shock, *,
         before, after = (spectra(*peaks(v, lines, rate))['maximax']
                          for v in (x, made))
         change[dof] = float(np.max(np.abs(20.0 * np.log10(after / before))))
-    start = float(history.abscissa[0]) + first / rate
     said = (f'measured pulse from {start:g} s, {1e3 * ramp / rate:.4g} ms '
             'taper at each end'
             + ('' if high_pass is None else f', high-pass at {high_pass:g} Hz'))
     fields = TimeHistory.record_fields(history)
     spec = TransientSpecification(
         np.arange(size) / rate, np.asarray(rows),
-        response_dof=[str(history.response_dof[i]) for i in chosen],
+        response_dof=names,
         ordinate_dim=['acceleration'] * len(chosen),
         ordinate_unit=[fields['ordinate_unit'][i] for i in chosen],
-        comment=[f'{fields["comment"][i]} {said}'.strip() for i in chosen])
+        comment=[f'{fields["comment"][i]} {said}{fault}'.strip()
+                 for i, fault in zip(chosen, faults, strict=True)])
     spec.source = history.source
     return ReplicatedPulse(
         specification=spec, shock=shock, taper=ramp / rate,
         high_pass=high_pass, velocity=velocity, change_db=change,
-        change_band=(float(lines[0]), float(lines[-1])))
+        change_band=(float(lines[0]), float(lines[-1])), findings=findings,
+        acceptance=acceptance if any(
+            f.kind in _CUT_OFF for f in findings) else None)
 
 
 # ---- several controls ------------------------------------------------------
