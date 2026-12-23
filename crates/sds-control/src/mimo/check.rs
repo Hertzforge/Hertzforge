@@ -7,6 +7,7 @@
 //! feasibility verdicts.
 
 use super::driver::LawRef;
+use super::limits::Carried;
 use super::setup::{shape_name, ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{num, opt_num};
 use crate::table::{Item, Report};
@@ -85,6 +86,8 @@ pub struct Validation {
     pub law_admitted: bool,
     /// The virtual limits the run would hold, resolved; empty with none.
     pub virtual_limits: Vec<Value>,
+    /// The limited motions beside the reference file, and whether the setup holds them.
+    pub carried: Option<(Carried, bool)>,
 }
 
 impl Validation {
@@ -126,6 +129,10 @@ impl Validation {
         });
         if !self.virtual_limits.is_empty() {
             out["virtual_limits"] = Value::from(self.virtual_limits.clone());
+        }
+        if let Some((c, held)) = &self.carried {
+            out["reference_motions"] =
+                json!({"sha256": c.sha256, "motions": c.motions, "held": held});
         }
         out
     }
@@ -256,6 +263,7 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
         law,
         law_admitted,
         virtual_limits: Vec::new(),
+        carried: None,
         report,
     }
 }

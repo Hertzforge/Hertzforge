@@ -878,8 +878,7 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
             .collect::<Vec<_>>());
         s["estimation"]["frames_per_loop"] = json!(frames);
         if let Some(m) = physical {
-            s["channels"]["limits"] =
-                json!([{"channel": 5, "ceiling": 1, "abort_margin_db": m}]);
+            s["channels"]["limits"] = json!([{"channel": 5, "ceiling": 1, "abort_margin_db": m}]);
         }
         if let Some(m) = lean {
             s["channels"]["virtual_limits"] = json!([{"label": "Lean", "weights": [1, -1, 0, 0], "ceiling": 1,
@@ -948,4 +947,76 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
         )
         .await;
     assert_eq!(warned(&r, REASON).len(), 2);
+}
+
+/// A reference whose folder carries limited motions says so at the setup check: held, or
+/// left alone in this run and named, never passed over in silence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn limited_motions_a_reference_carries_and_the_setup_does_not_hold_are_named() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, corner_table()).await;
+    let schema = Schema::load();
+    let dir = std::env::temp_dir().join(format!("sds-mimo-table-unheld-{}", std::process::id()));
+    let reference = table_reference(&dir, 40.0);
+    let good = read_json(&dir.join("table_coordinates.json"));
+    let held = table_setup(&dir, &reference);
+    let sha = held["channels"]["reference_limits"]["sha256"].clone();
+    let mut not_held = held.clone();
+    not_held["channels"]["reference_limits"] = Value::Null;
+    const NOT_HELD: &str = "reference_motions_not_held";
+    const UNREAD: &str = "reference_motions_unread";
+
+    let r = c
+        .ok("mimo_random.setup", json!({ "setup": not_held }))
+        .await;
+    schema.assert_valid(&r["validation"], Some("mimoValidation"));
+    let said = warned(&r, NOT_HELD);
+    assert_eq!(said.len(), 1, "{r}");
+    assert!(
+        said[0].contains("RZ")
+            && said[0].contains("carried by the reference, not held in this run"),
+        "{said:?}"
+    );
+    let beside = &r["validation"]["reference_motions"];
+    assert_eq!(beside["motions"], json!(["RZ"]));
+    assert_eq!(beside["sha256"], sha);
+    assert_eq!(beside["held"], false);
+
+    let r = c.ok("mimo_random.setup", json!({ "setup": held })).await;
+    schema.assert_valid(&r["validation"], Some("mimoValidation"));
+    assert!(warned(&r, NOT_HELD).is_empty(), "{r}");
+    assert_eq!(r["validation"]["reference_motions"]["held"], true);
+    assert_eq!(r["validation"]["reference_motions"]["sha256"], sha);
+
+    // Another reference's file, and one that is not a table's motions.
+    type Change = fn(&mut Value);
+    let bad: [Change; 2] = [
+        |m| m["content_hash"] = json!("sha256:00"),
+        |m| m["states"] = json!("none"),
+    ];
+    for change in bad {
+        let mut m = good.clone();
+        change(&mut m);
+        write_motions(&dir, &m);
+        let r = c
+            .ok("mimo_random.setup", json!({ "setup": not_held }))
+            .await;
+        assert_eq!(warned(&r, UNREAD).len(), 1, "{r}");
+        assert!(r["validation"]["reference_motions"].is_null());
+    }
+    // One that limits nothing, and none at all.
+    let mut m = good.clone();
+    m["states"]["RZ"] = json!("free");
+    write_motions(&dir, &m);
+    for _ in 0..2 {
+        let r = c
+            .ok("mimo_random.setup", json!({ "setup": not_held }))
+            .await;
+        assert!(warned(&r, UNREAD).is_empty() && warned(&r, NOT_HELD).is_empty());
+        assert!(r["validation"]["reference_motions"].is_null());
+        std::fs::remove_file(dir.join("table_coordinates.json")).ok();
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }

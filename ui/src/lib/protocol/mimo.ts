@@ -225,6 +225,8 @@ export interface MimoValidation {
 	law: { id: string; name: string; version: string; sha256: string | null; admitted: boolean } | null;
 	/** Present when the setup has any. */
 	virtual_limits?: MimoVirtualLimitInForce[];
+	/** The limited motions in the file beside the reference, when it carries any. */
+	reference_motions?: { sha256: string; motions: string[]; held: boolean };
 }
 
 export interface MimoSetupResult {

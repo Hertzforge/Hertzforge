@@ -374,6 +374,8 @@ with a weight of 1 is the same as a limit channel on that response.
   motion's weights from the sensors' positions and directions, and checks them against the setup's
   own transformation and the weights the file states. A file that does not match is refused before
   arming, and the message names the channels.
+- Limited motions are held only when the setup asks. When a reference carries them and the setup
+  does not, its check warns and names them ("carried by the reference, not held in this run").
 - The setup's check lists every virtual limit as the run would hold it. There is no field for
   them on this page yet: they are sent in the setup by a client of the control service. A setup
   file that has them and is opened here is not carried whole, and the page names what it left out.

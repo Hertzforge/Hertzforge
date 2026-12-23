@@ -541,6 +541,80 @@ impl TableCoordinates {
     }
 }
 
+/// The table's motions beside a reference file, and the SHA-256 of the bytes they were
+/// read from; `None` where the reference has no such file.
+fn table_beside(path: &str) -> Result<Option<(String, TableCoordinates)>, String> {
+    let file = reference_dir(path).join(TABLE_FILE);
+    let shown = file.display();
+    let size = match std::fs::metadata(&file) {
+        Ok(m) => m.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{shown} could not be read ({e})")),
+    };
+    if size > MAX_TABLE_FILE_BYTES {
+        return Err(format!(
+            "{shown} is {size} bytes, more than a table's motions take"
+        ));
+    }
+    let bytes = std::fs::read(&file).map_err(|e| format!("{shown} could not be read ({e})"))?;
+    let hash = hertzforge_reference::native::content_hash(&bytes);
+    let hash = hash.trim_start_matches("sha256:").to_owned();
+    let t = serde_json::from_slice::<Value>(&bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|v| TableCoordinates::read(&v))
+        .map_err(|e| {
+            format!("{shown} is not a table's motions as the reference writer has them ({e})")
+        })?;
+    Ok(Some((hash, t)))
+}
+
+/// Whether the motions were written with the reference of this content hash.
+fn written_with(t: &TableCoordinates, sha256: &str, path: &str) -> Result<(), String> {
+    if t.content_hash
+        .trim_start_matches("sha256:")
+        .eq_ignore_ascii_case(sha256)
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "{} was written for another reference (content hash {}); use the file written with this \
+         one",
+        reference_dir(path).join(TABLE_FILE).display(),
+        t.content_hash
+    ))
+}
+
+/// The limited motions a setup's reference carries beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carried {
+    /// The SHA-256 of the file they are in, as `channels.reference_limits` names it.
+    pub sha256: String,
+    /// Their names, never empty.
+    pub motions: Vec<String>,
+}
+
+/// The limited motions beside the setup's reference file, by name: `None` for a
+/// reference that is not a file, has none, or limits none.
+pub fn carried(setup: &MimoSetup) -> Result<Option<Carried>, String> {
+    let Reference::File { path, sha256 } = &setup.reference else {
+        return Ok(None);
+    };
+    let Some((hash, t)) = table_beside(path)? else {
+        return Ok(None);
+    };
+    written_with(&t, sha256, path)?;
+    let motions: Vec<String> = t
+        .states
+        .iter()
+        .filter(|(_, s)| *s == "limited")
+        .map(|(m, _)| m.clone())
+        .collect();
+    Ok((!motions.is_empty()).then_some(Carried {
+        sha256: hash,
+        motions,
+    }))
+}
+
 /// The limited motions beside the setup's reference file, each with its weights over
 /// the controls and its ceiling.
 fn limited_motions(
@@ -562,17 +636,9 @@ fn limited_motions(
     };
     let file = reference_dir(path).join(TABLE_FILE);
     let shown = file.display();
-    let size = std::fs::metadata(&file)
-        .map_err(|e| format!("{shown} could not be read ({e})"))?
-        .len();
-    if size > MAX_TABLE_FILE_BYTES {
-        return Err(format!(
-            "{shown} is {size} bytes, more than a table's motions take"
-        ));
-    }
-    let bytes = std::fs::read(&file).map_err(|e| format!("{shown} could not be read ({e})"))?;
-    let hash = hertzforge_reference::native::content_hash(&bytes);
-    let hash = hash.trim_start_matches("sha256:");
+    let Some((hash, t)) = table_beside(path)? else {
+        return Err(format!("{shown} could not be read (there is no such file)"));
+    };
     if hash != asked.sha256 {
         return Err(format!(
             "the SHA-256 of {shown} is {hash} but the setup names {}; the file changed after it \
@@ -580,23 +646,7 @@ fn limited_motions(
             asked.sha256
         ));
     }
-    let t = serde_json::from_slice::<Value>(&bytes)
-        .map_err(|e| e.to_string())
-        .and_then(|v| TableCoordinates::read(&v))
-        .map_err(|e| {
-            format!("{shown} is not a table's motions as the reference writer has them ({e})")
-        })?;
-    if !t
-        .content_hash
-        .trim_start_matches("sha256:")
-        .eq_ignore_ascii_case(sha256)
-    {
-        return Err(format!(
-            "{shown} was written for another reference (content hash {}); use the file written \
-             with this one",
-            t.content_hash
-        ));
-    }
+    written_with(&t, sha256, path)?;
     motions(&t, setup, dofs, response)
         .map_err(|e| format!("{shown}: {e}"))
         .map(|rows| {

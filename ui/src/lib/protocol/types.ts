@@ -1322,6 +1322,8 @@ export type ItemReason =
 	| 'virtual_limit_shape'
 	| 'virtual_limit_refused'
 	| 'limit_trips_by_scatter'
+	| 'reference_motions_not_held'
+	| 'reference_motions_unread'
 	| 'drive_abort_under_start'
 	| 'trust_floor_holds_band'
 	| 'max_lines_out_zero'

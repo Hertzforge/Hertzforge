@@ -1648,6 +1648,7 @@
                "limit_unknown_channel", "limit_rows_not_ascending",
                "virtual_limit_shape", "virtual_limit_refused",
                "limit_trips_by_scatter",
+               "reference_motions_not_held", "reference_motions_unread",
                "out_of_range",
                "control_unknown_channel", "drive_unknown_channel", "duplicate_channel",
                "no_drive_channel", "transform_shape", "transform_rank_deficient",
@@ -4051,6 +4052,14 @@
             "message": {"type": "string", "minLength": 1}
           }}},
         "virtual_limits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mimoVirtualLimitInForce"}},
+        "reference_motions": {
+          "type": "object", "required": ["sha256", "motions", "held"], "additionalProperties": false,
+          "properties": {
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "motions": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "held": {"type": "boolean"}
+          }
+        },
         "law": {
           "type": ["object", "null"], "required": ["id", "name", "version", "sha256", "admitted"], "additionalProperties": false,
           "properties": {

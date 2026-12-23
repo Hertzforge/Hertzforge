@@ -1267,6 +1267,39 @@ impl MimoRunDriver for ServiceDriver {
                 )),
             }
         }
+        // The limited motions a reference folder carries and the setup leaves alone are
+        // named, so a reference that relies on them is not run without a word.
+        if v.report.errors.is_empty() {
+            let held = setup.reference_limits.is_some();
+            let field = "setup.channels.reference_limits";
+            match limits::carried(&setup) {
+                Ok(Some(c)) => {
+                    if !held {
+                        v.report.warnings.push(Item::field(
+                            "reference_motions_not_held",
+                            field,
+                            format!(
+                                "Limited motions carried by the reference, not held in this \
+                                 run: {}. Their ceilings are in {} beside the reference; hold \
+                                 them, or accept that nothing limits these motions.",
+                                c.motions.join(", "),
+                                limits::TABLE_FILE
+                            ),
+                        ));
+                    }
+                    v.carried = Some((c, held));
+                }
+                Ok(None) => {}
+                Err(e) => v.report.warnings.push(Item::field(
+                    "reference_motions_unread",
+                    field,
+                    format!(
+                        "Limited motions beside the reference, if it has any, are not held in \
+                         this run: {e}."
+                    ),
+                )),
+            }
+        }
         if let Some(l) = law {
             self.law = l;
         }
