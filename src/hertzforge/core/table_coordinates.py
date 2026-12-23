@@ -40,6 +40,30 @@ resolved when its unit vector is in the row space of A, which is when T
 gives it free of the others. `RigidFit.resolved` lists those, and only they
 can be specified or limited.
 
+**Resolved, but badly.** Gauges nearly on a line have a kinematic matrix of
+rank six and still say almost nothing of the roll about that line: what
+they give is their own noise, raised. So the layout is judged by a
+condition number too (`RigidFit.scaled_condition`), taken with positions
+from the gauges' centroid over their rms distance from it, so that neither
+the length unit nor the reference point enters it. Over a limit, the
+motions that carry it are those whose noise gain times the largest singular
+value is over the limit divided by the root of six. The largest singular
+value over the smallest is no more than that product's root sum of squares
+over the six motions, so at the centroid there is always one. The gain of a
+motion is the root of its noise density over the gauges', for noise that is
+alike and independent at every gauge, relative to the size the motion has
+when the six at the centroid are independent and alike (rotations times the
+rms distance). Such a motion is not specified unless the caller names it,
+and is reported whatever its state.
+
+The limit, `CONDITION_LIMIT`, is this project's own. It is from a
+simulation of 20000 layouts of 6 to 18 gauges, triaxial and single, squashed
+toward a plane, a line or one sensing direction, with noise at every gauge
+of 0.001 of the motions' density (about 3 percent of amplitude, the order of
+an accelerometer's gain and cross-axis errors). Every motion was recovered
+within 1 dB up to a condition number of 28, and within 0.81 dB up to the
+limit. Quieter gauges bear a higher limit, and noisier ones need a lower.
+
 **How rigid the part is.** `fit_quality` takes the residual P G P^H, with
 P = I - A T. The share of a gauge's motion the fit explains is one less the
 residual's autospectrum over the gauge's own. That share reads low on a
@@ -109,6 +133,11 @@ RESIDUAL_THRESHOLD = 0.1
 #: a sensor with less than this left of it in the residual projector is one
 #: the fit depends on entirely, as the controller's own fit has it
 UNCHECKED = 1e-12
+
+#: the condition number (`RigidFit.scaled_condition`) over which a motion can
+#: be too poorly resolved to specify. No published value was found; this is
+#: the project's own, from the simulation in the module's text
+CONDITION_LIMIT = 25.0
 
 #: the file written beside a reference with what its layout has no place for
 GEOMETRY_FILE = 'table_coordinates.json'
@@ -221,6 +250,53 @@ class RigidFit:
         infinite under rank six."""
         return (float(self.singular_values[0] / self.singular_values[-1])
                 if self.rank == len(MOTIONS) else float('inf'))
+
+    def _scaled(self) -> tuple[np.ndarray, np.ndarray]:
+        """The singular values kept, and each motion's noise gain, with
+        positions from the gauges' centroid over their rms distance from it."""
+        a = self.kinematic.copy()
+        points = np.array([s.position for s in self.geometry.sensors])
+        center = points.mean(axis=0)
+        length = float(np.sqrt(np.mean(np.sum((points - center) ** 2, axis=1)))) or 1.0
+        a[:, 3:] = np.cross(points - center, a[:, :3]) / length
+        u, s, vt = np.linalg.svd(a, full_matrices=False)
+        kept = s > max(a.shape) * np.finfo(float).eps * s[0]
+        s = s[kept]
+        t = (vt[kept].T / s) @ u[:, kept].T
+        # to the reference point, whose translations hold the rotations too
+        m = point_change(center / length, np.array(self.geometry.reference_point) / length)
+        return s, np.linalg.norm(m @ t, axis=1) / np.linalg.norm(m, axis=1)
+
+    @property
+    def scaled_condition(self) -> float:
+        """The condition number of the kinematic matrix that depends on the
+        layout alone, not on the length unit or the reference point (see the
+        module's text). Over the singular values that are not zero, so it is
+        finite under rank six too."""
+        s, _gain = self._scaled()
+        return float(s[0] / s[-1])
+
+    @property
+    def noise_gain(self) -> dict[str, float]:
+        """Per resolved motion, how much noise that is alike at every gauge
+        is raised in it: the root of its density in the motion over its
+        density at a gauge, relative to the motion's size (see the module's
+        text)."""
+        _s, gain = self._scaled()
+        return {m: float(g) for m, g in zip(MOTIONS, gain) if m in self.resolved}
+
+    def poorly_resolved(self, limit: float | None = None) -> tuple[str, ...]:
+        """The resolved motions that carry the bad conditioning, when
+        `scaled_condition` is over `limit` (`CONDITION_LIMIT` when omitted);
+        none when it is not."""
+        limit = CONDITION_LIMIT if limit is None else float(limit)
+        if not (np.isfinite(limit) and limit >= 1.0):
+            raise ValueError(f'a condition limit is a number of 1 or more, not {limit:g}')
+        s, gain = self._scaled()
+        if s[0] / s[-1] <= limit:
+            return ()
+        return tuple(m for m, g in zip(MOTIONS, gain)
+                     if m in self.resolved and s[0] * g > limit / np.sqrt(len(MOTIONS)))
 
     @property
     def projector(self) -> np.ndarray:
@@ -470,6 +546,9 @@ class TableReference:
     free: dict[str, np.ndarray] = field(default_factory=dict)
     quality: tuple[FitQuality, ...] = ()
     findings: tuple[dict[str, Any], ...] = ()
+    condition_limit: float = CONDITION_LIMIT
+    #: the motions specified though the layout resolves them poorly
+    accepted: tuple[str, ...] = ()
 
     @property
     def units(self) -> dict[str, str]:
@@ -482,7 +561,9 @@ class TableReference:
         It needs all six motions specified: a rotation that is not known
         changes the translations at the new point by an unknown amount. The
         levels were derived at the old point, so no limit or cap on them is
-        restated, and the notes say where they were set.
+        restated, and the notes say where they were set. A translation that
+        a poorly resolved rotation reaches at the new point is refused, as
+        `derive_table_reference` does, unless it was accepted by name.
         """
         if any(state != 'specified' for state in self.states.values()):
             raise ValueError('moving the reference point needs all six motions specified; '
@@ -493,6 +574,8 @@ class TableReference:
         old = self.reference
         g = m @ old.matrix @ m.T
         fit = fit_rigid(geometry)
+        findings = (*(f for f in self.findings if f['kind'] not in _LAYOUT_FINDINGS),
+                    *_layout_findings(fit, self.states, self.condition_limit, self.accepted))
         said = 'the levels were set with the motions at ({:g}, {:g}, {:g}) {}'.format(
             *self.geometry.reference_point, self.geometry.length_unit)
         reference = replace(
@@ -501,14 +584,16 @@ class TableReference:
             highest=None, levels=(), notes=(*old.notes, said),
             transform=ResponseTransform(fit.rows(MOTIONS, self.rotations), MOTIONS,
                                         old.transform.columns))
-        return replace(self, reference=reference, geometry=geometry, fit=fit)
+        return replace(self, reference=reference, geometry=geometry, fit=fit,
+                       findings=findings)
 
     def assumptions(self) -> list[str]:
         """What the reference file's provenance says of the coordinates."""
         g = self.geometry
         units = self.units
         fitted = (f'rigid-body response transformation over {len(g.sensors)} sensors, condition '
-                  f'{self.fit.condition:.4f}; translations in {units["X"] or "no declared unit"}, '
+                  f'{self.fit.condition:.4f}, {self.fit.scaled_condition:.4g} scaled to the '
+                  f'layout; translations in {units["X"] or "no declared unit"}, '
                   f'rotations in {units["RX"] or "no declared unit"}')
         said = [fitted,
                 'motions at ({:g}, {:g}, {:g}) {}'.format(*g.reference_point, g.length_unit)]
@@ -553,6 +638,40 @@ class TableReference:
         return digest
 
 
+#: the kinds of finding that depend on the layout and the reference point
+#: and not on a record
+_LAYOUT_FINDINGS = ('motions_poorly_resolved',)
+
+
+def _layout_findings(fit: RigidFit, states: Mapping[str, str], limit: float,
+                     accepted: Sequence[str]) -> list[dict[str, Any]]:
+    """What the layout alone puts in doubt. A specified motion it resolves
+    poorly, and not accepted by name, is refused."""
+    poor = fit.poorly_resolved(limit)
+    refused = [m for m in poor if states[m] == 'specified' and m not in accepted]
+    condition, gain = fit.scaled_condition, fit.noise_gain
+    if refused:
+        raise ValueError(
+            f'these sensors do not resolve {", ".join(refused)} well enough to specify: the '
+            f'layout\'s condition number is {condition:.4g}, over the limit of {limit:g}. Add '
+            'sensors off the line or plane the others share, leave the motion free, or accept '
+            'it by name')
+    if condition <= limit:
+        return []
+    named = ', '.join(f'{m} (gauge noise raised {gain[m]:.3g} times)' for m in poor)
+    return [{
+        'kind': 'motions_poorly_resolved',
+        'where': {'motions': list(poor), 'accepted': [m for m in poor if m in accepted]},
+        'size': {'condition': condition, 'limit': float(limit), 'noise_gain': gain},
+        'effect': f'the layout\'s condition number is {condition:.4g}, over the limit of '
+                  f'{limit:g}' + (f'; poorly resolved: {named}, so their levels may be the '
+                                  'gauges\' noise and not the motion' if poor else
+                                  '; no motion at this point carries it'),
+        'default_action': 'leave_free',
+        'actions': ['leave_free', 'add_gauges', 'accept_by_name'],
+        'person_only': True}]
+
+
 def _rule(method: str, settings: Mapping[str, Any], motions: Sequence[str]) -> LevelRule:
     """A method's level rule for some motions; an exponent may be given by
     motion."""
@@ -580,7 +699,8 @@ def derive_table_reference(
         coherence_confidence: float | None = COHERENCE_CONFIDENCE,
         coherence_floor: float = 0.0,
         cross_bands: Sequence[tuple[float, float]] | None = None,
-        repair: str = REPAIRS[0], **settings: Any) -> TableReference:
+        repair: str = REPAIRS[0], condition_limit: float = CONDITION_LIMIT,
+        accept_poorly_resolved: Sequence[str] = (), **settings: Any) -> TableReference:
     """A reference for the motions of a rigid part, from its sensors.
 
     Parameters
@@ -607,8 +727,17 @@ def derive_table_reference(
         not named takes the level the method gives it.
     band, coherence_confidence, coherence_floor, cross_bands, repair
         As for `derive_annex`.
+    condition_limit : float, default `CONDITION_LIMIT`
+        The layout's condition number (`RigidFit.scaled_condition`) over
+        which its poorly resolved motions are refused.
+    accept_poorly_resolved : sequence of str, optional
+        The motions to specify although the layout resolves them poorly.
     """
     states = motion_states(None, **states)
+    accepted = tuple(accept_poorly_resolved)
+    for m in accepted:
+        if m not in MOTIONS:
+            raise ValueError(f'{m!r} is not a motion; one of ' + ', '.join(MOTIONS))
     fit = fit_rigid(geometry)
     by_state = {s: [m for m in MOTIONS if states[m] == s] for s in STATES}
     specified, limited = by_state['specified'], by_state['limited']
@@ -619,6 +748,7 @@ def derive_table_reference(
     if stray:
         raise ValueError(f'a ceiling is given for {", ".join(stray)}, which is not limited')
     fit.rows(specified + limited)             # refuses a motion not resolved
+    in_layout = _layout_findings(fit, states, condition_limit, accepted)
 
     moved = [to_motions(r, fit, rotations) for r in records]
 
@@ -657,6 +787,7 @@ def derive_table_reference(
                             label=r.label or f'record {k + 1}'), fit)
         for k, r in enumerate(records))
     findings = [found for q in quality if (found := q.finding(rigid_share)) is not None]
+    findings += in_layout
     if fit.unresolved:
         findings.append({
             'kind': 'motions_unresolved', 'where': {'motions': list(fit.unresolved)},
@@ -667,7 +798,7 @@ def derive_table_reference(
             'actions': ['specify_resolved', 'add_gauges'],
             'person_only': False})
     return TableReference(reference, geometry, fit, states, rotations, held, free, quality,
-                          tuple(findings))
+                          tuple(findings), float(condition_limit), accepted)
 
 
 def derive_transformed_reference(

@@ -12,6 +12,7 @@ import pytest
 from hertzforge.core.data import SIM
 from hertzforge.core.reference_matrix import RecordMatrix
 from hertzforge.core.table_coordinates import (
+    CONDITION_LIMIT,
     GEOMETRY_FILE,
     MOTIONS,
     RigidGeometry,
@@ -330,3 +331,99 @@ def test_records_that_do_not_match_the_geometry_are_refused():
         to_motions(record, fit_rigid(_plate(unit='m/s**2')))
     with pytest.raises(ValueError, match='direction must not be zero'):
         Sensor('s', (0, 0, 0), (0, 0, 0))
+
+
+# ---- layouts that resolve a motion badly ------------------------------------------
+
+def _line(e, point=(1.5, 0.0, 0.0)):
+    """Four triaxial gauges nearly on a line, `e` meters off it."""
+    places = [(0, 0, 0), (1, e, 0), (2, 0, e), (3, e, e)]
+    return RigidGeometry(tuple(Sensor(f'{k + 1}{"XYZ"[a]}+', p, tuple(np.eye(3)[a]))
+                               for k, p in enumerate(places) for a in range(3)),
+                         point, 'g', 'm')
+
+
+@pytest.mark.parametrize('e', [0.01, 0.001, 0.0001])
+def test_a_layout_near_a_line_does_not_resolve_the_roll_about_it(e):
+    """Unit motions and gauge noise of 0.001 of them: the roll about the
+    line reads 7 to 47 dB high, with a kinematic matrix of rank six."""
+    geometry = _line(e)
+    noise = 1e-3 * np.eye(12)
+    record = _record(np.tile(np.eye(6, dtype=complex), (F.size, 1, 1)), geometry, noise)
+    asked = dict(rigid_share=0.9, **SAME)
+    with pytest.raises(ValueError, match='do not resolve RX well enough'):
+        derive_table_reference([record], geometry, motion_states('6dof'), **asked)
+    made = derive_table_reference([record], geometry, motion_states('6dof'),
+                                  accept_poorly_resolved=['RX'], **asked)
+    level = 10 * np.log10(made.reference.autospectra)
+    assert level[:, 3].min() > 7.0 and np.delete(level, 3, axis=1).max() < 0.05
+    (finding,) = made.findings
+    assert finding['kind'] == 'motions_poorly_resolved'
+    assert finding['where'] == {'motions': ['RX'], 'accepted': ['RX']}
+    assert finding['size']['condition'] > 100 and finding['size']['limit'] == CONDITION_LIMIT
+    # the noise it adds is the gain squared times its density
+    raised = np.real(np.diag(made.fit.transformation @ noise @ made.fit.transformation.T))[3]
+    assert np.allclose(made.reference.autospectra[:, 3], 1 + raised)
+    # left free it is reported and does not stop the others
+    free = derive_table_reference([record], geometry, motion_states('6dof', RX='free'), **asked)
+    assert free.findings[0]['where'] == {'motions': ['RX'], 'accepted': []}
+    assert any(a.startswith('motions_poorly_resolved') for a in free.assumptions())
+    # the limit is the caller's
+    derive_table_reference([record], geometry, motion_states('6dof'), condition_limit=1e9,
+                           **asked)
+    with pytest.raises(ValueError, match="'roll' is not a motion"):
+        derive_table_reference([record], geometry, motion_states('6dof'),
+                               accept_poorly_resolved=['roll'], **asked)
+
+
+def test_the_condition_judged_is_the_layouts_and_not_the_units_or_the_points():
+    metres, far = _plate(), _plate(point=(3.0, -2.0, 5.0))
+    mm = RigidGeometry(
+        tuple(Sensor(s.label, tuple(1000 * v for v in s.position), s.direction)
+              for s in metres.sensors), tuple(1000 * v for v in metres.reference_point),
+        'g', 'mm')
+    want = fit_rigid(metres).scaled_condition
+    assert want < 5
+    for other in (mm, far):
+        assert fit_rigid(other).scaled_condition == pytest.approx(want)
+        assert fit_rigid(other).poorly_resolved() == ()
+    assert fit_rigid(mm).condition > 100 * want
+    # off the line, the roll it cannot see is in the translations as well
+    assert fit_rigid(_line(0.001)).poorly_resolved() == ('RX',)
+    assert fit_rigid(_line(0.001, point=(1.5, 0.0, 1.0))).poorly_resolved() == ('Y', 'RX')
+
+
+def test_every_motion_is_recovered_within_1_db_under_the_condition_limit():
+    """The experiment the limit was chosen by, at a smaller size: gauges at
+    random in a box squashed toward a plane or a line, six independent
+    motions at their centroid (rotations times the rms radius) of unit
+    density, and noise of 0.001 of it at every gauge. The levels are
+    expected values. In 20000 layouts the lowest condition number with an
+    error over 1 dB was 28; over the limit, the motions not named were off
+    by no more than a few tenths."""
+    rng = np.random.default_rng(16)
+    under = over = 0
+    for _ in range(600):
+        squash = 10 ** rng.uniform(-3, 0, 3)
+        squash[rng.integers(3)] = 1.0
+        places = rng.uniform(-0.5, 0.5, (rng.integers(3, 7), 3)) * squash
+        geometry = RigidGeometry(
+            tuple(Sensor(f'{k}{a}', tuple(p), tuple(np.eye(3)[a]))
+                  for k, p in enumerate(places) for a in range(3)),
+            tuple(rng.uniform(-1, 1, 3)), 'g', 'm')
+        fit = fit_rigid(geometry)
+        assert fit.resolved == MOTIONS
+        center = places.mean(axis=0)
+        radius = np.sqrt(((places - center) ** 2).sum(axis=1).mean())
+        move = point_change(center, geometry.reference_point)
+        truth = move @ np.diag([1.0] * 3 + [radius ** -2] * 3) @ move.T
+        noisy = truth + 1e-3 * fit.transformation @ fit.transformation.T
+        error = 10 * np.log10(np.diag(noisy) / np.diag(truth))
+        poor = [m in fit.poorly_resolved() for m in MOTIONS]
+        if fit.scaled_condition <= CONDITION_LIMIT:
+            under += 1
+            assert error.max() < 1.0 and not any(poor)
+        else:
+            over += 1
+            assert error[~np.array(poor)].max() < 1.0
+    assert under > 100 and over > 100
