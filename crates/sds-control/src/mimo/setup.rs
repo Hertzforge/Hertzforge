@@ -68,6 +68,7 @@ pub struct DriveRow {
 pub struct LimitRow {
     pub channel: u32,
     pub label: String,
+    pub unit: String,
     /// The ceiling on the channel's PSD at full level, units squared per hertz.
     pub ceiling: f64,
     /// A measured PSD this many dB above the ceiling on any in-band line aborts.
@@ -920,6 +921,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
                     "A limit's abort margin is above 0 dB.",
                 ));
             }
+            let unit = row_of(channel).map_or_else(String::new, |r| unit_name(&r.units));
             let label = match row_of(channel) {
                 Some(r) if r.enabled && r.role == ChannelRole::Monitor => {
                     if r.description.trim().is_empty() {
@@ -947,6 +949,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             limits.push(LimitRow {
                 channel,
                 label,
+                unit,
                 ceiling,
                 abort_margin_db,
             });

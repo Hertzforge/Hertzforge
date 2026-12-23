@@ -1252,7 +1252,7 @@ impl MimoRunDriver for ServiceDriver {
         {
             let resolved = reference_on_grid(&setup).and_then(|r| {
                 limits::on_grid(&setup, &r)
-                    .map(|l| l.iter().map(|l| l.describe(r.spec.band)).collect())
+                    .map(|l| l.iter().map(|l| l.describe(&setup, r.spec.band)).collect())
             });
             match resolved {
                 Ok(l) => v.virtual_limits = l,
@@ -1266,6 +1266,9 @@ impl MimoRunDriver for ServiceDriver {
                     format!("The virtual limits were not used: {e}."),
                 )),
             }
+        }
+        if v.report.errors.is_empty() {
+            v.limits = limits::channels(&setup);
         }
         // The limited motions a reference folder carries and the setup leaves alone are
         // named, so a reference that relies on them is not run without a word.

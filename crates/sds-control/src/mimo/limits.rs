@@ -111,18 +111,36 @@ impl GridLimit {
         })
     }
 
-    /// What the validation report and the record's setup say of it.
-    pub fn describe(&self, band: (usize, usize)) -> Value {
+    /// What the validation report and the record's setup say of it, with the name of the
+    /// control each weight is for, so a client that did not send the setup can say what
+    /// the limit combines.
+    pub fn describe(&self, setup: &MimoSetup, band: (usize, usize)) -> Value {
         let (lo, hi) = self.range(band);
         let mut m = weights_json(&self.row.weights);
         m.insert("label".into(), json!(self.row.label));
         m.insert("source".into(), json!(self.source));
         m.insert("unit".into(), json!(self.row.unit));
+        m.insert(
+            "controls".into(),
+            setup.controls.iter().map(|c| c.label.as_str()).collect(),
+        );
         m.insert("ceiling_low".into(), num(lo));
         m.insert("ceiling_high".into(), num(hi));
         m.insert("abort_margin_db".into(), num(self.row.abort_margin_db));
         Value::Object(m)
     }
+}
+
+/// The limit channels as the validation report states them.
+pub fn channels(setup: &MimoSetup) -> Vec<Value> {
+    setup
+        .limits
+        .iter()
+        .map(|l| {
+            json!({"channel": l.channel, "label": l.label, "unit": l.unit,
+                   "ceiling": num(l.ceiling), "abort_margin_db": num(l.abort_margin_db)})
+        })
+        .collect()
 }
 
 /// `weights`, and `weights_im` when any weight has an imaginary part.

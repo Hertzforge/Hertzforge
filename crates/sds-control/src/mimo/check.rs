@@ -84,6 +84,8 @@ pub struct Validation {
     pub feasibility: Vec<DriveFeasibility>,
     pub law: Option<LawRef>,
     pub law_admitted: bool,
+    /// The limit channels the run would hold; empty with none, or with a setup refused.
+    pub limits: Vec<Value>,
     /// The virtual limits the run would hold, resolved; empty with none.
     pub virtual_limits: Vec<Value>,
     /// The limited motions beside the reference file, and whether the setup holds them.
@@ -127,6 +129,9 @@ impl Validation {
                 "admitted": self.law_admitted,
             })),
         });
+        if !self.limits.is_empty() {
+            out["limits"] = Value::from(self.limits.clone());
+        }
         if !self.virtual_limits.is_empty() {
             out["virtual_limits"] = Value::from(self.virtual_limits.clone());
         }
@@ -262,6 +267,7 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
         feasibility,
         law,
         law_admitted,
+        limits: Vec::new(),
         virtual_limits: Vec::new(),
         carried: None,
         report,

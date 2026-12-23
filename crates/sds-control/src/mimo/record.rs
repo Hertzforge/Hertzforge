@@ -205,7 +205,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
         out["resolved"]["channels"]["virtual_limits"] = f
             .virtual_limits
             .iter()
-            .map(|l| l.describe(f.band))
+            .map(|l| l.describe(s, f.band))
             .collect();
     }
     out

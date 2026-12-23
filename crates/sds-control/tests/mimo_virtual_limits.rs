@@ -949,6 +949,42 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
     assert_eq!(warned(&r, REASON).len(), 2);
 }
 
+/// A client that did not send the setup is told each limit in force: the limit channels
+/// with their units, and the virtual limits with the controls their weights are for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_client_is_told_the_limits_in_force() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 8, 6)).await;
+    let mut s = setup(false);
+    s["channels"]["drives"] = json!((13..=18)
+        .map(|d| json!({"channel": d, "ceiling_vrms": 5}))
+        .collect::<Vec<_>>());
+    let bare = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    assert!(bare["validation"].get("limits").is_none(), "{bare}");
+    assert!(bare["validation"].get("virtual_limits").is_none(), "{bare}");
+    s["channels"]["limits"] = json!([{"channel": 5, "ceiling": 0.5, "abort_margin_db": 6}]);
+    s["channels"]["virtual_limits"] = json!([{"label": "Lean", "weights": [1, -1, 0, 0],
+        "unit": "g", "ceiling": 0.25, "abort_margin_db": 6}]);
+    let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    let mut other = Client::connect(addr).await;
+    let seen = other.ok("mimo_random.validate", json!({})).await;
+    assert_eq!(seen["validation"], set["validation"]);
+    let v = &seen["validation"];
+    Schema::load().assert_valid(v, Some("mimoValidation"));
+    let rows = table(4, 8, 6);
+    let name = |i: usize| rows[i]["description"].clone();
+    assert_eq!(
+        v["limits"],
+        json!([{"channel": 5, "label": name(4), "unit": "g", "ceiling": 0.5, "abort_margin_db": 6}])
+    );
+    assert_eq!(
+        v["virtual_limits"][0]["controls"],
+        json!([name(0), name(1), name(2), name(3)])
+    );
+}
+
 /// A reference whose folder carries limited motions says so at the setup check: held, or
 /// left alone in this run and named, never passed over in silence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

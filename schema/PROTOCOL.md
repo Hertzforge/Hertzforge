@@ -3697,9 +3697,12 @@ every connection as the `mimo_random.validate` text event (`{"run_id","validatio
 - `feasibility` lists every drive: `verdict` `pass`, `advisory`, `exceeded` or `not_evaluated`.
   Before identification the drive a test needs is not known, so a setup's report says
   `not_evaluated`; the prediction (below) gives the numbers before the loop engages.
+- `limits` is present when the setup has limit channels and no error: each as the run would hold
+  it, `{"channel","label","unit","ceiling","abort_margin_db"}`, `unit` the channel's (the ceiling
+  is in it squared per hertz).
 - `virtual_limits` is present when the setup has any and every one can be used: each as the run
-  would hold it, `{"label","source","unit","weights","weights_im","ceiling_low","ceiling_high",
-  "abort_margin_db"}`, `source` `setup` or `reference` (read beside the reference file), the
+  would hold it, `{"label","source","unit","controls","weights","weights_im","ceiling_low",
+  "ceiling_high","abort_margin_db"}`, `controls` the name of the control each weight is for, `source` `setup` or `reference` (read beside the reference file), the
   ceiling's lowest and highest value on the band, `weights_im` only when a weight has one.
 - `reference_motions` is present when the reference is a file whose folder carries limited motions
   (`table_coordinates.json`): `{"sha256","motions","held"}`, the SHA-256 of that file (what

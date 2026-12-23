@@ -147,10 +147,21 @@ export interface MimoVirtualLimitInForce {
 	label: string;
 	source: 'setup' | 'reference';
 	unit: string;
+	/** The name of the control each weight is for. */
+	controls: string[];
 	weights: number[];
 	weights_im?: number[];
 	ceiling_low: number;
 	ceiling_high: number;
+	abort_margin_db: number;
+}
+
+/** A limit channel as the run would hold it; the ceiling in the channel's unit squared per hertz. */
+export interface MimoLimitInForce {
+	channel: number;
+	label: string;
+	unit: string;
+	ceiling: number;
 	abort_margin_db: number;
 }
 
@@ -223,6 +234,8 @@ export interface MimoValidation {
 		message: string;
 	}[];
 	law: { id: string; name: string; version: string; sha256: string | null; admitted: boolean } | null;
+	/** The limit channels, present when the setup has any and no error. */
+	limits?: MimoLimitInForce[];
 	/** Present when the setup has any. */
 	virtual_limits?: MimoVirtualLimitInForce[];
 	/** The limited motions in the file beside the reference, when it carries any. */
