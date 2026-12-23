@@ -169,6 +169,9 @@ BALANCE = 0.05
 MATCH_SHARE = 0.025
 #: how far apart one family's fundamental may be between records, as a share
 SPEED_SHARE = 0.10
+#: what a tracked tone's level is in a record: the highest along its track,
+#: or that of the whole record
+HIGHEST, RECORD = 'highest', 'record'
 
 
 #: a roll-off: the level falls this many dB within this many octaves and
@@ -1822,7 +1825,8 @@ class MatchedTone:
     widest it was in any record. `present` counts the records it is in, of
     `records`; `values` are the numbers the statistic was taken over, one for
     each. `order` is set where it was matched by order. `simulated` says any
-    of its records was.
+    of its records was. `tracked` says which level of a tracked tone
+    `values` holds, 'highest' or 'record'; None where no record tracked it.
     """
 
     frequency: float
@@ -1839,6 +1843,7 @@ class MatchedTone:
     order: int | None = None
     simulated: bool = False
     notes: tuple[str, ...] = ()
+    tracked: str | None = None
 
     @property
     def amplitude(self) -> float:
@@ -1901,17 +1906,77 @@ def across_records(statistic: str = 'tolerance', *, coverage: float = COVERAGE,
     return limit
 
 
+def _closest_first(items: Sequence[tuple[int, float]], tolerance: float,
+                   together: Sequence[Any] | None = None
+                   ) -> tuple[list[int], dict[int, set[int]]]:
+    """(record, frequency) pairs put in groups of one a record at most.
+
+    The two nearest go together first, then the next two, so of two that
+    would join a third the nearer does. Every pair joined is within
+    `tolerance`, and so is each of a group from the group's mean. `together`
+    names items already in one group (None for the rest), which stay so
+    however far apart; two such groups are never joined.
+
+    Returns the group of each item, and for each group those it has an item
+    within `tolerance` of and was not joined to.
+    """
+    named = list(together) if together is not None else [None] * len(items)
+    groups: dict[int, list[int]] = {}
+    first: dict[Any, int] = {}
+    group = []
+    for i, name in enumerate(named):
+        k = i if name is None else first.setdefault(name, i)
+        # one record's second tone of the same name is its own
+        if k != i and items[i][0] in {items[j][0] for j in groups[k]}:
+            named[i], k = None, i
+        group.append(k)
+        groups.setdefault(k, []).append(i)
+    order = sorted(range(len(items)), key=lambda i: items[i][1])
+    pairs = []
+    for at, i in enumerate(order):
+        for j in order[at + 1:]:
+            apart = 2.0 * (items[j][1] - items[i][1]) / (items[i][1]
+                                                         + items[j][1])
+            if apart > tolerance:
+                break
+            pairs.append((apart, i, j))
+    for _apart, i, j in sorted(pairs):
+        a, b = group[i], group[j]
+        if a == b:
+            continue
+        both = groups[a] + groups[b]
+        fixed = [k for k in both if named[k] is not None]
+        if (len({items[k][0] for k in both}) < len(both)
+                or len({named[k] for k in fixed}) > 1):
+            continue
+        mean = np.mean([items[k][1] for k in both])
+        if any(abs(items[k][1] / mean - 1.0) > tolerance
+               for k in both if named[k] is None):
+            continue
+        groups[a] = both
+        for k in groups.pop(b):
+            group[k] = a
+    left: dict[int, set[int]] = {}
+    for _apart, i, j in pairs:
+        if group[i] != group[j]:
+            left.setdefault(group[i], set()).add(group[j])
+            left.setdefault(group[j], set()).add(group[i])
+    return group, left
+
+
 def match_tones(findings: Sequence[ToneFinding], *,
                 statistic: str | Callable[[np.ndarray], float] = 'envelope',
-                tolerance: float = MATCH_SHARE, speed: float = SPEED_SHARE
-                ) -> list[MatchedTone]:
+                tolerance: float = MATCH_SHARE, speed: float = SPEED_SHARE,
+                tracked: str = HIGHEST) -> list[MatchedTone]:
     """The tones of several records put together, each with one level.
 
     Families come first: two records' families are one when their
     fundamentals are within `speed` of each other, and their tones are then
     matched by order, however far a high order moved. Every other tone goes
-    with the nearest in frequency, within `tolerance`. A record gives one
-    tone to a match at most.
+    with the nearest in frequency, within `tolerance`, the closest two of all
+    first, so the order the records are given in changes nothing. A record
+    gives one tone to a match at most: of two that would go with a third the
+    nearer does, and the other stays a tone of its own and says so.
 
     Parameters
     ----------
@@ -1928,6 +1993,14 @@ def match_tones(findings: Sequence[ToneFinding], *,
     speed : float, default `SPEED_SHARE`
         How far apart two fundamentals of one family may be, as a share.
         Both defaults are this project's own.
+    tracked : {'highest', 'record'}, default 'highest'
+        What a tracked sine's level is in each record: the highest its track
+        reached, which is what a specification of that one record is written
+        at, or its level over the whole record. The first cannot under-state
+        a tone that was large for a part of the record, so it is the default;
+        that choice is this project's own. A record without a track has the
+        whole record's level only, and a note says how many do. A narrow
+        band's level is its density either way.
 
     Returns
     -------
@@ -1944,42 +2017,32 @@ def match_tones(findings: Sequence[ToneFinding], *,
                          f'{sorted(str(u[0]) for u in units)}: their tones have '
                          'no common level')
     take, word = _statistic(statistic)
-    # each group: {record: tone}, and the order it was matched by
-    groups: list[tuple[dict[int, FoundTone], int | None]] = []
-    speeds: list[dict[str, Any]] = []
-    loose: list[tuple[float, int, FoundTone]] = []
-    for r, finding in enumerate(findings):
-        placed = set()
-        for family in finding.families:
-            free = [s for s in speeds if r not in s['records']
-                    and abs(family.fundamental / np.mean(s['fundamentals']) - 1)
-                    <= speed]
-            if free:
-                chosen = min(free, key=lambda s: abs(
-                    family.fundamental - np.mean(s['fundamentals'])))
-            else:
-                chosen = {'records': set(), 'fundamentals': [], 'orders': {}}
-                speeds.append(chosen)
-            chosen['records'].add(r)
-            chosen['fundamentals'].append(family.fundamental)
-            for i, order in family.members:
-                chosen['orders'].setdefault(order, {})[r] = finding.tones[i]
-                placed.add(i)
-        loose += [(tone.frequency, r, tone)
-                  for i, tone in enumerate(finding.tones) if i not in placed]
-    for s in speeds:
-        groups += [(members, order) for order, members in s['orders'].items()]
-    for f, r, tone in sorted(loose, key=lambda item: item[0]):
-        near = [(abs(f / np.mean([t.frequency for t in members.values()]) - 1), k)
-                for k, (members, _order) in enumerate(groups) if r not in members]
-        near = [item for item in near if item[0] <= tolerance]
-        if near:
-            groups[min(near)[1]][0][r] = tone
-        else:
-            groups.append(({r: tone}, None))
+    if tracked not in (HIGHEST, RECORD):
+        raise ValueError(f"a tracked tone's level is its {HIGHEST!r} or its "
+                         f'{RECORD!r}, not {tracked!r}')
+    families = [(r, family) for r, finding in enumerate(findings)
+                for family in finding.families]
+    speeds, _ = _closest_first([(r, family.fundamental)
+                                for r, family in families], speed)
+    # each tone is (record, tone, order, group its family's order puts it in)
+    placed: dict[tuple[int, int], tuple[int, int]] = {}
+    for (r, family), group in zip(families, speeds):
+        for i, order in family.members:
+            placed.setdefault((r, i), (group, order))
+    every = [(r, tone, placed.get((r, i))) for r, finding in enumerate(findings)
+             for i, tone in enumerate(finding.tones)]
+    where, apart = _closest_first(
+        [(r, tone.frequency) for r, tone, _at in every], tolerance,
+        [at for _r, _tone, at in every])
+    groups: dict[int, dict[int, FoundTone]] = {}
+    orders: dict[int, int] = {}
+    for (r, tone, at), group in zip(every, where):
+        groups.setdefault(group, {})[r] = tone
+        if at is not None:
+            orders[group] = at[1]
     simulated = any(f.source == SIM for f in findings)
     made = []
-    for members, order in groups:
+    for group, members in groups.items():
         tones = list(members.values())
         kinds = {t.kind for t in tones}
         kind = kinds.pop() if len(kinds) == 1 else None
@@ -1993,7 +2056,24 @@ def match_tones(findings: Sequence[ToneFinding], *,
         seems = kind or (NARROWBAND if all(
             (t.kind or t.suggestion) == NARROWBAND for t in tones) else SINE)
         band = seems == NARROWBAND
-        values = np.array([t.level if band else t.mean_square for t in tones])
+        followed = sum(t.track is not None for t in tones)
+        highest = tracked == HIGHEST and followed > 0 and not band
+        values = np.array([t.level if band else _amplitude(t) ** 2 / 2.0
+                           if highest else t.mean_square for t in tones])
+        if followed and not highest:
+            notes.append(
+                'its level is over the whole of each record, not the highest '
+                'its track reached')
+        elif highest:
+            notes.append(
+                'its level is the highest each track reached' + (
+                    '' if followed == len(tones) else
+                    f'; {len(tones) - followed} of {len(tones)} records have '
+                    'no track, and count at the level of the whole record'))
+        for other in sorted(apart.get(group, ())):
+            near = np.mean([t.frequency for t in groups[other].values()])
+            notes.append(f'kept apart from the tone near {near:.4g} Hz: a '
+                         'record has both, or a nearer one was matched')
         try:
             value = float(take(values))
         except ValueError as error:
@@ -2015,7 +2095,8 @@ def match_tones(findings: Sequence[ToneFinding], *,
             level=value if band else value / width, width=float(width),
             present=len(tones), records=len(findings),
             values=tuple(float(v) for v in values), statistic=word,
-            order=order, simulated=simulated, notes=tuple(notes)))
+            order=orders.get(group), simulated=simulated, notes=tuple(notes),
+            tracked=None if not followed else HIGHEST if highest else RECORD))
     return sorted(made, key=lambda t: t.frequency)
 
 
@@ -2036,7 +2117,7 @@ def _range(tone: Any) -> tuple[float, float]:
             else (tone.low, tone.high))
 
 
-def _level(tone: Any) -> float:
+def _amplitude(tone: Any) -> float:
     """A sine's amplitude for a specification: a tracked one's largest, since
     the sweep is written at one level."""
     if isinstance(tone, FoundTone) and tone.track is not None:
@@ -2070,7 +2151,7 @@ def _rows(tones: Sequence[Any], seconds: float, mode: int, fixed_hz: float
     for tone in tones:
         low, high = _range(tone)
         sweep = _sweep(low, high, seconds, mode, fixed_hz)
-        rows.append(Tone(low if sweep else tone.frequency, _level(tone),
+        rows.append(Tone(low if sweep else tone.frequency, _amplitude(tone),
                          **sweep))
     return _named(rows)
 

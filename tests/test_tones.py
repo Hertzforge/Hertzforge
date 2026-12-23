@@ -295,6 +295,16 @@ def test_the_range_of_a_drifting_sine_is_found(drifting, how):
     assert np.max(np.abs(track.frequency - truth)) < 0.15
 
 
+def test_the_share_of_a_record_without_the_tone_is_said():
+    """The tone is there for the first 90 of 120 s."""
+    history = _record(_noise(8) + _sine(300.0, 1.0) * (T < 90.0))
+    track = track_tone(history, low=290.0, high=310.0, frame_length=2048)
+    assert track.lost == pytest.approx(0.25, abs=0.02)
+    whole = track_tone(_record(_noise(8) + _sine(300.0, 1.0)), low=290.0,
+                       high=310.0, frame_length=2048)
+    assert whole.lost == 0.0
+
+
 def test_a_seed_stays_with_its_own_tone():
     x = _noise(12) + _sine(100.0, 0.5) + _sine(140.0, 2.0)
     track = track_tone(_record(x), low=80.0, high=160.0, frequency=100.0,
@@ -375,6 +385,18 @@ def test_a_simulated_tone_makes_the_floor_it_left_simulated(mixture):
     marked = [replace(found.tones[0], source=SIM), *found.tones[1:]]
     assert lift_tones(found.psd, marked, averaging=found.averaging
                       ).floor.source == SIM
+
+
+@pytest.mark.parametrize('frequency', [4.0, 1021.0])
+def test_a_tone_at_the_end_of_the_spectrum_is_lifted_to_the_floor(frequency):
+    """No line is left on its outer side, so the floor there is the level."""
+    lifted = _find(_noise(5) + _sine(frequency, 1.0)).lift()
+    end = 1 if frequency < 500 else -2
+    assert lifted.removed[end]
+    floor = lifted.floor.ordinate[0].real[lifted.removed][1:-1]
+    # half the density is at 0 Hz and at half the sample rate
+    assert np.max(np.abs(10.0 * np.log10(floor / FLOOR))) < 1.0
+    assert lifted.balanced
 
 
 def test_a_tone_left_out_of_the_lift_unbalances_nothing_and_stays(mixture):
@@ -478,6 +500,10 @@ def test_bands_are_matched_by_frequency_and_levelled_by_density():
     (band,) = match_tones(found)
     assert band.kind == 'narrowband'
     assert band.level == pytest.approx(0.04, rel=0.08)
+    # and what it holds is that over its width
+    assert band.mean_square == pytest.approx(0.4, rel=0.08)
+    assert band.mean_square == pytest.approx(max(
+        f.tones[0].mean_square for f in found), rel=0.05)
 
 
 def test_records_that_disagree_leave_the_class_open(flights):
@@ -485,6 +511,77 @@ def test_records_that_disagree_leave_the_class_open(flights):
     matched = match_tones([other, *flights[1:]])
     assert matched[0].kind is None and 'confirmed' in matched[0].notes[0]
     assert matched[1].kind == 'sine'
+
+
+def _tones_at(*sizes, seed=60, length=2048):
+    return _find(_noise(seed) + sum(_sine(f, a) for f, a in sizes),
+                 length).confirmed()
+
+
+@pytest.mark.parametrize('turn', [1, -1])
+def test_a_tone_goes_with_its_nearest_neighbor(turn):
+    """Both of the first record's tones are within tolerance of the
+    second's one; only one is it."""
+    found = [_tones_at((400.0, 1.0), (408.0, 5.0)),
+             _tones_at((407.9, 5.0), seed=61)][::turn]
+    low, high = match_tones(found)
+    assert low.frequency == pytest.approx(400.0, abs=0.05)
+    assert (low.present, high.present) == (1, 2)
+    assert low.amplitude == pytest.approx(1.0, rel=0.03)
+    assert high.amplitude == pytest.approx(5.0, rel=0.02)
+    assert high.low > 407.5
+    assert any('kept apart from the tone near 40' in n for n in low.notes)
+
+
+def test_matches_do_not_chain_past_the_tolerance():
+    """Four records whose tone steps by 2 %: the ends are 6 % apart."""
+    found = [_tones_at((f, 1.0), seed=62 + i)
+             for i, f in enumerate((400.0, 408.0, 416.0, 424.0))]
+    for matched in (match_tones(found), match_tones(found[::-1])):
+        assert sum(m.present for m in matched) == 4 and len(matched) >= 2
+        for m in matched:
+            assert m.high / m.frequency - 1 <= 0.025
+            assert 1 - m.low / m.frequency <= 0.025
+
+
+def test_two_families_of_one_record_find_their_own():
+    """Fundamentals 20 and 23 Hz against one of 21.9 Hz, within reach of
+    both."""
+    orders = (1, 2, 3)
+    one = _tones_at(*((f * k, 1.0) for f in (20.0, 23.0) for k in orders),
+                    length=8192)
+    two = _tones_at(*((21.9 * k, 1.0) for k in orders), seed=66,
+                    length=8192)
+    assert len(one.families) == 2
+    for found in ([one, two], [two, one]):
+        matched = match_tones(found)
+        assert [m.present for m in matched] == [1, 2] * 3
+        assert [m.order for m in matched] == [1, 1, 2, 2, 3, 3]
+
+
+def test_a_tracked_tone_keeps_its_highest_level():
+    """0.5 for 100 s and 3.0 for 20 s is 1.31 over the record."""
+    size = np.where(T < 100.0, 0.5, 3.0)
+    history = _record(_noise(67) + size * _sine(300.0, 1.0))
+    found = find_tones(history, averaging=_averaging()).confirmed(['sine'])
+    tone, = found.tones
+    held = tone.with_track(track_tone(history, low=290.0, high=310.0,
+                                      frame_length=2048))
+    loud = replace(found, tones=(held,))
+    plain = _tones_at((300.0, 1.0), seed=68)
+    whole = np.sqrt((100 * 0.5 ** 2 + 20 * 3.0 ** 2) / 120)
+    alone, = tone_specification([held], 60.0, ['1Z+']).tones
+    assert alone.amplitude == pytest.approx(3.0, rel=0.05)
+    matched, = match_tones([loud, plain])
+    # one flight or several, the same level
+    assert matched.amplitude == pytest.approx(alone.amplitude, rel=1e-9)
+    assert matched.tracked == 'highest'
+    assert any('1 of 2 records have no track' in n for n in matched.notes)
+    over, = match_tones([loud, plain], tracked='record')
+    assert over.amplitude == pytest.approx(whole, rel=0.03)
+    assert over.tracked == 'record' and 'whole' in ' '.join(over.notes)
+    with pytest.raises(ValueError, match='highest'):
+        match_tones([loud], tracked='mean')
 
 
 # ---- the specification ------------------------------------------------------------------------
