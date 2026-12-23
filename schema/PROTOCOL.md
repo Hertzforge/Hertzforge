@@ -1373,6 +1373,14 @@ display unit system (the server puts its name in), `si` for the stored values.
 **Export's formats.** The Export row carries `formats`, each `{"value","label","suffix"}`: what that
 object can be written in, `.hforge` first. The desktop app lists them as the save window's file types.
 
+**What a field is, by another's value.** A row may carry `fields`,
+`{param: {value: {field: {"label","unit"?,"step"?}}}}`: while `param` holds `value`, the form shows
+each `field` under that label. A field given a `unit` is a number in that unit and no longer a
+length, so the display system neither labels nor rescales it. The operation is sent the number as
+typed either way. Add Node (`project.add_node`) names its coordinates by `placement_cs`: `x`, `y`
+and `z` are R, θ in degrees and Z in a cylindrical system, and R, θ from Z and φ in a spherical
+one. A geometry whose systems are all cartesian has no `fields`.
+
 **A row's own words.** A row may carry `labels`, `{param: {option value: words}}`, the words its
 form shows for a param's options in place of the descriptor's; the form offers only the options it
 names. For a param with no options of its own, `labels` are the options it offers, valued as the
@@ -1410,7 +1418,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"fields"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting

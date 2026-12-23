@@ -3,7 +3,7 @@
  * component stays thin and the rules are testable on their own.
  */
 
-import type { ParamDescriptor, ParamOption, ProjectObject } from '$lib/protocol/types';
+import type { ActionRow, FieldWords, ParamDescriptor, ParamOption, ProjectObject } from '$lib/protocol/types';
 
 export type ParamValue = number | string | boolean;
 export type ParamValues = Record<string, ParamValue>;
@@ -182,6 +182,20 @@ export function withDisplayLengths(params: ParamDescriptor[], unit: string | nul
 	return params.map((p) =>
 		p.length ? { ...p, unit: p.unit && unit ? unit : undefined, label: p.label.replace(' [m]', unit ? ` [${unit}]` : '') } : p
 	);
+}
+
+/**
+ * The params as a row's `fields` name them for the values the form holds: a field under another
+ * label, and with a unit of its own a number in that unit, which is not a length.
+ */
+export function withFieldWords(params: ParamDescriptor[], fields: ActionRow['fields'], values: ParamValues): ParamDescriptor[] {
+	const words: Record<string, FieldWords> = {};
+	for (const [param, byValue] of Object.entries(fields ?? {})) Object.assign(words, byValue[String(values[param])]);
+	return params.map((p) => {
+		const said = words[p.name];
+		if (!said) return p;
+		return said.unit === undefined ? { ...p, label: said.label } : { ...p, label: said.label, unit: said.unit, step: said.step, length: undefined };
+	});
 }
 
 /** A unit system's unit for a quantity, and what takes it to SI. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ParamDescriptor, ProjectObject } from '$lib/protocol/types';
-import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, parseNumber, rangeHint, reconcile, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withDisplayQuantities, withObjects } from './params';
+import { defaultFor, defaultValues, hasObjectsFor, objectKinds, objectVerb, withSettings, parseNumber, rangeHint, reconcile, rescaled, rescaledQuantities, validate, validateAll, withDisplayLengths, withFieldWords, withDisplayQuantities, withObjects } from './params';
 
 const tol: ParamDescriptor = { name: 'tolerance_db', label: 'Tolerance', type: 'number', unit: 'dB', default: 3, min: 0.5, max: 6, step: 0.5 };
 const avg: ParamDescriptor = { name: 'averages', label: 'Averages', type: 'integer', default: 64, min: 8, max: 512 };
@@ -239,5 +239,30 @@ describe('a quantity typed in the display system', () => {
 		const out = rescaledQuantities([stiffness, plain], { k: 1000, n: 3 }, { 'force/length': 175.1268352464764 });
 		expect(out.k).toBeCloseTo(175126.8352, 3);
 		expect(out.n).toBe(3);
+	});
+});
+
+describe("a row's names for its fields", () => {
+	const length = (name: string, label: string): ParamDescriptor => ({ name, label, type: 'number', unit: 'in', default: 0, step: 0.001, length: true });
+	const params = [length('x', 'X'), length('y', 'Y'), length('z', 'Z'), { name: 'placement_cs', label: 'Placement CS', type: 'integer', default: 0 } as ParamDescriptor];
+	const fields = { placement_cs: { '2': { x: { label: 'R' }, y: { label: 'θ', unit: '°', step: 1 }, z: { label: 'Z' } } } };
+
+	it('are the ones of the value the form holds', () => {
+		const [x, y, z, cs] = withFieldWords(params, fields, { placement_cs: 2 });
+		expect([x.label, y.label, z.label]).toEqual(['R', 'θ', 'Z']);
+		expect([x.unit, y.unit, z.unit]).toEqual(['in', '°', 'in']);
+		expect(y.step).toBe(1);
+		expect(x.step).toBe(0.001);
+		expect(cs).toBe(params[3]);
+	});
+
+	it('leave a value the row does not name, and a row without any, as they were', () => {
+		expect(withFieldWords(params, fields, { placement_cs: 1 })).toEqual(params);
+		expect(withFieldWords(params, undefined, { placement_cs: 2 })).toEqual(params);
+	});
+
+	it('make an angle no length, so a change of units keeps its number', () => {
+		const held = { x: 2, y: 45, z: 1, placement_cs: 2 };
+		expect(rescaled(withFieldWords(params, fields, held), held, 25.4)).toEqual({ x: 50.8, y: 45, z: 25.4, placement_cs: 2 });
 	});
 });
