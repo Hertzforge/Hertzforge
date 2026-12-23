@@ -297,13 +297,14 @@ def below_zero(project: Any, params: Mapping[str, Any], names: Sequence[str],
         return None
     from hertzforge.core.canonical import digest
 
-    of = ', '.join(names)
-    named = (f'Margin of {decibels:g} dB on {of} '
-             f'[{digest([content_hash(project[name]) for name in names])[:8]}]')
+    of = (f'{", ".join(names)} '
+          f'[{digest([content_hash(project[name]) for name in names])[:8]}]')
     found = SpecifyFinding.of('margin_below_zero', record_name=of, measured=float(decibels),
                               unit='dB', measure='of margin', limit=0.0,
-                              effect='The test is under the environment it is for.',
-                              details={'accept': named})
+                              effect='The test is under the environment it is for.')
+    # the finding without its effect, on one line: the name an issue asks for it by, so the one
+    # acceptance settles both
+    named = ' '.join(found.describe().removesuffix(f'. {found.effect}').split())
     if being_replayed() is not None:
         return found
     inside = params.get('derivation') or ''

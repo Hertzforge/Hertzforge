@@ -13,6 +13,7 @@ from hertzforge.core.data import HARDWARE, SIM, Psd, Srs
 from hertzforge.core.derivation import being_replayed
 from hertzforge.core.environment import content_hash
 from hertzforge.core.mission import MARGINS
+from hertzforge.core.specify_findings import SpecifyFinding
 from hertzforge.service import acting, agent_levels, projects
 from hertzforge.service import ops_specify_random as rnd
 from hertzforge.service.protocol import ProtocolError
@@ -491,7 +492,11 @@ def test_a_margin_under_zero_needs_a_persons_acceptance_in_the_record(project, o
     with pytest.raises(ProtocolError, match='-4 dB'):
         make(project, op_id, **more)
     make(project, op_id, **given)
-    assert 'margin_below_zero' in kinds(last(project))
+    # held where an issue looks for it, under the name that was accepted
+    (found,) = [f for e in last(project)['quality'] for f in e.get('findings', ())
+                if f['kind'] == 'margin_below_zero']
+    said = SpecifyFinding.from_dict(found).describe()
+    assert said == f'{accept["finding"]}. {found["effect"]}' and found['person_only']
     assert being_replayed() is None
     if op_id != 'project.scale_specification':       # an edit in place is not run again
         assert replayed(project)
