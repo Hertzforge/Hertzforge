@@ -1,0 +1,309 @@
+"""A derivation's record: its hash, who chose what, its revisions, and
+running it again."""
+
+import json
+
+import numpy as np
+import pytest
+
+from hertzforge import Project
+from hertzforge.core.data import Psd, Specification
+from hertzforge.core.derivation import (
+    DIFFERS,
+    FAILED,
+    MATCHES,
+    NOT_RUN,
+    SCHEMA,
+    DerivationRecord,
+    StageCache,
+    canonical,
+    choice,
+    diff,
+    next_revision,
+    replay,
+)
+
+A, B = 'a' * 64, 'b' * 64
+
+
+def flat(level, kind=Psd):
+    f = np.arange(20.0, 501.0, 5.0)
+    return kind(f, [level * np.ones(f.size)], response_dof=['1Z+'],
+                ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz')
+
+
+class Steps:
+    """Two operations no part of Hertzforge knows, by name, and how often
+    each ran."""
+
+    def __init__(self):
+        self.ran = []
+
+    def __call__(self, project, operation, params):
+        if operation not in ('test.scale', 'test.larger'):
+            raise KeyError(operation)
+        self.ran.append(operation)
+        if operation == 'test.scale':
+            return project.add('Scaled', flat(
+                float(project[params['source']].ordinate[0, 0]) * params['factor']))
+        both = [float(project[name].ordinate[0, 0]) for name in params['sources']]
+        return project.add('Larger', flat(max(both), Specification))
+
+    def record(self, project, record, operation, params, stage='reduce', by='person'):
+        made = self(project, operation, params)
+        reads = params.get('sources') or [params['source']]
+        project.append_step(record, stage, operation, params, dict.fromkeys(params, by),
+                            reads, [made])
+        return made
+
+
+@pytest.fixture
+def worked():
+    """A derivation of three steps: scale one source, scale the other, keep
+    the larger."""
+    p, steps = Project(), Steps()
+    p.add('One', flat(1.0))
+    p.add('Two', flat(3.0))
+    p.new_environment('Life')
+    p['Life'].add_event('Cruise', 'random', 60.0)
+    record = p.start_derivation('Life', 'Cruise')
+    first = steps.record(p, record, 'test.scale', {'source': 'One', 'factor': 2.0})
+    second = steps.record(p, record, 'test.scale', {'source': 'Two', 'factor': 0.5})
+    steps.record(p, record, 'test.larger', {'sources': [first, second]}, 'combine')
+    steps.ran.clear()
+    return p, p[record], steps
+
+
+def open_record():
+    record = DerivationRecord('Life', 'Cruise')
+    record.append_step('sources', 'a.b', {'x': 1, 'y': 'µ'}, {'x': 'person', 'y': 'default'},
+                       [('In', A)], [('Out', B)])
+    return record
+
+
+def test_the_hash_is_of_canonical_json_and_does_not_move():
+    record = open_record()
+    first = record.sha256
+    assert record.sha256 == first
+    assert DerivationRecord.from_json(record.to_json()).sha256 == first
+    # the same content with its keys in another order
+    shuffled = json.dumps(dict(reversed(json.loads(record.to_json()).items())), indent=2)
+    assert DerivationRecord.from_json(shuffled).sha256 == first
+    assert canonical({'b': np.float64(0.1), 'a': (1, np.int64(2))}) == b'{"a":[1,2],"b":0.1}'
+    record.append_step('screen', 'c.d', {}, {})
+    assert record.sha256 != first
+
+
+def test_what_json_cannot_hold_is_refused():
+    record = DerivationRecord()
+    for value, error in ((float('nan'), ValueError), (object(), TypeError)):
+        with pytest.raises(error):
+            record.append_step('screen', 'a.b', {'x': value}, {'x': 'person'})
+    assert record.steps == []
+
+
+def test_every_parameter_says_who_chose_it_and_it_survives():
+    record = DerivationRecord()
+    with pytest.raises(ValueError, match='who chose y'):
+        record.append_step('shape', 'a.b', {'x': 1, 'y': 2}, {'x': 'person'})
+    with pytest.raises(ValueError, match='no parameter z'):
+        record.append_step('shape', 'a.b', {'x': 1}, {'x': 'person', 'z': 'person'})
+    chosen = {'x': choice('person', 'A. Person'), 'y': 'default',
+              'z': choice('agent', 'helper', approved_by='A. Person'),
+              'w': choice('agent', 'helper')}
+    record.append_step('shape', 'a.b', dict.fromkeys(chosen, 1), chosen)
+    held = DerivationRecord.from_json(record.to_json())
+    assert held.steps[0]['chosen'] == {**chosen, 'y': {'by': 'default'}}
+    assert held.unapproved() == [(0, 'w')]
+    with pytest.raises(ValueError, match='only an agent'):
+        choice('person', 'A. Person', approved_by='B. Person')
+
+
+def test_an_issued_record_does_not_change():
+    record = open_record()
+    assert record.issue('A. Person', 'Out', B) == 'A'
+    sealed = record.sha256
+    for change in (lambda: record.append_step('screen', 'c.d', {}, {}),
+                   lambda: record.accept('f', 'A. Person'),
+                   lambda: record.approve('A. Person'),
+                   lambda: record.issue('A. Person', 'Out', B)):
+        with pytest.raises(ValueError, match='revision A was issued'):
+            change()
+    record.steps[0]['params']['x'] = 2                # a copy
+    assert record.sha256 == sealed and record.intact
+
+
+def test_a_changed_issued_record_says_so():
+    record = open_record()
+    record.issue('A. Person', 'Out', B)
+    text = record.to_json().replace('"x":1', '"x":2')
+    assert not DerivationRecord.from_json(text, record.seal).intact
+    assert 'changed since' in DerivationRecord.from_json(text, record.seal).describe()
+    assert DerivationRecord.from_json(record.to_json(), record.seal).intact
+
+
+def test_an_issue_needs_a_step_that_made_it_and_an_approver_for_an_agent():
+    record = open_record()
+    with pytest.raises(ValueError, match='no step'):
+        record.issue('A. Person', 'Other', B)
+    with pytest.raises(ValueError, match='has changed since'):
+        record.issue('A. Person', 'Out', A)
+    record.append_step('shape', 'c.d', {'k': 2}, {'k': choice('agent', 'helper')})
+    with pytest.raises(ValueError, match='an agent chose k in step 2'):
+        record.issue('A. Person', 'Out', B)
+    assert record.approve('A. Person') == 1
+    record.issue('A. Person', 'Out', B)
+    assert record.steps[1]['chosen']['k'] == {'by': 'agent', 'name': 'helper',
+                                              'approved_by': 'A. Person'}
+
+
+def test_an_acceptance_names_its_finding_and_person():
+    record = open_record()
+    record.accept('Low averages', 'A. Person', 'Three flights were all there were.')
+    with pytest.raises(ValueError, match='names the finding'):
+        record.accept('Low averages', '')
+    (held,) = DerivationRecord.from_json(record.to_json()).acceptances
+    assert (held['finding'], held['by'], held['text']) == (
+        'Low averages', 'A. Person', 'Three flights were all there were.')
+
+
+def test_revisions_run_a_to_z_then_aa():
+    assert [next_revision(r) for r in (None, 'A', 'Z', 'AZ', 'ZZ')] == ['A', 'B', 'AA', 'BA',
+                                                                       'AAA']
+    with pytest.raises(ValueError):
+        next_revision('1')
+
+
+def test_a_change_makes_the_next_revision(worked):
+    p, record, steps = worked
+    first = p.name_of(record)
+    assert p.issue_derivation(record, 'A. Person') == 'A'
+    second = p.start_derivation('Life', 'Cruise', revises=first, keep=1)
+    assert len(p[second].steps) == 1
+    made = steps.record(p, second, 'test.scale', {'source': 'Two', 'factor': 0.9})
+    steps.record(p, second, 'test.larger', {'sources': ['Scaled', made]}, 'combine')
+    assert p.issue_derivation(second, 'A. Person') == 'B'
+    (issued,) = p['Life'].specifications
+    assert [each['revision'] for each in issued['revisions']] == ['A', 'B']
+    assert p[second].supersedes == {'specification': 'Larger', 'revision': 'A',
+                                    'sha256': p[first].seal}
+    assert p[first].intact and p[first].revision == 'A'
+    changed = diff(p[first], p[second])
+    assert [(each['change'], each['first'], each['second']) for each in changed] == [
+        ('changed', 1, 1), ('changed', 2, 2)]
+    assert changed[0]['params'] == {'factor': (0.5, 0.9)} and changed[0]['produced']
+    assert not changed[0]['reads']
+
+
+def test_a_step_added_or_removed_is_said_as_one():
+    first, second = open_record(), open_record()
+    assert diff(first, second) == []
+    second.append_step('shape', 'c.d', {}, {})
+    assert [each['change'] for each in diff(first, second)] == ['added']
+    assert [each['change'] for each in diff(second, first)] == ['removed']
+
+
+def test_a_replay_gives_what_was_recorded_and_changes_nothing(worked):
+    p, record, steps = worked
+    before = {name: id(obj) for name, obj in p.items()}
+    said = replay(p, record, steps)
+    assert said['matches'] and [each['status'] for each in said['steps']] == [MATCHES] * 3
+    assert list(said['objects']) == ['Scaled', 'Scaled (2)', 'Larger']
+    assert {name: id(obj) for name, obj in p.items()} == before
+
+
+def test_a_replay_follows_renames_since_the_issue(worked):
+    p, record, steps = worked
+    p.issue_derivation(record, 'A. Person')
+    p.rename('One', 'Flight One')
+    p.add('One', flat(9.0))
+    assert replay(p, record, steps)['matches'], 'the new One is another object'
+
+
+def test_a_replay_says_which_source_changed_and_what_it_reaches(worked):
+    p, record, steps = worked
+    p['Two'].ordinate[:] = 5.0
+    said = replay(p, record, steps)
+    assert not said['matches']
+    assert [(each['name'], each['matches']) for each in said['inputs']] == [
+        ('One', True), ('Two', False)]
+    assert [each['status'] for each in said['steps']] == [MATCHES, DIFFERS, DIFFERS]
+    assert record.invalidated(record.current_inputs(p)) == [1, 2]
+
+
+def test_a_source_that_is_gone_stops_what_reads_it(worked):
+    p, record, steps = worked
+    p.remove('One')
+    said = replay(p, record, steps)
+    assert [each['status'] for each in said['steps']] == [NOT_RUN, MATCHES, NOT_RUN]
+    assert "'One' is not there" in said['steps'][0]['why'] and not said['matches']
+
+
+def test_an_operation_that_fails_or_is_unknown_is_said():
+    p = Project()
+    p.add('One', flat(1.0))
+    record = DerivationRecord()
+    p.add('Record', record)
+    p.append_step('Record', 'reduce', 'gone.away', {}, {}, ['One'], [('Out', A)])
+    p.append_step('Record', 'shape', 'test.scale', {'source': 'One'}, {'source': 'person'},
+                  ['One'], [('Out 2', A)])
+    first, second = replay(p, record, Steps())['steps']
+    assert first['status'] == NOT_RUN and 'no operation' in first['why']
+    assert second['status'] == FAILED and 'factor' in second['why']
+
+
+def test_only_the_steps_a_change_reaches_run_again(worked):
+    p, record, steps = worked
+    cache = StageCache()
+    replay(p, record, steps, cache)
+    assert len(steps.ran) == 3
+    steps.ran.clear()
+    again = replay(p, record, steps, cache)
+    assert steps.ran == [] and again['matches'] and all(e['cached'] for e in again['steps'])
+    p['Two'].ordinate[:] = 5.0
+    said = replay(p, record, steps, cache)
+    assert steps.ran == ['test.scale', 'test.larger']
+    assert [each['cached'] for each in said['steps']] == [True, False, False]
+    assert said['objects']['Larger'].ordinate[0, 0] == 2.5
+
+
+def test_a_cache_holds_the_steps_used_last():
+    cache = StageCache(most=2)
+    for key in 'abc':
+        cache.put(key, [('Out', flat(1.0))])
+    assert cache.get('a') is None and cache.get('c') is not None
+
+
+def test_the_file_keeps_the_seal_and_the_new_names(worked, tmp_path):
+    p, record, steps = worked
+    name = p.name_of(record)
+    p.issue_derivation(record, 'A. Person')
+    p.rename('One', 'Flight One')
+    p.save(tmp_path / 'r.hforge')
+    held = Project.open(tmp_path / 'r.hforge')
+    assert held[name].seal == record.seal and held[name].aliases == {'One': 'Flight One'}
+    assert replay(held, held[name], steps)['matches']
+
+
+@pytest.mark.parametrize('lost', ['a word', 'the hash'])
+def test_a_record_changed_in_its_file_opens_and_says_so(worked, tmp_path, lost):
+    import h5py
+
+    p, record, _steps = worked
+    name = p.name_of(record)
+    p.issue_derivation(record, 'A. Person')
+    p.save(tmp_path / 'r.hforge')
+    assert Project.open(tmp_path / 'r.hforge')[name].intact
+    with h5py.File(tmp_path / 'r.hforge', 'a') as f:
+        (group,) = (g for g in f['objects'].values() if g.attrs['kind'] == 'derivation')
+        if lost == 'the hash':
+            del group.attrs['sha256']
+        else:
+            group['record'][()] = group['record'][()].replace(b'"factor":2.0', b'"factor":3.0')
+    held = Project.open(tmp_path / 'r.hforge')[name]
+    assert held.frozen and not held.intact and 'changed since' in held.describe()
+
+
+def test_another_schema_is_refused():
+    with pytest.raises(ValueError, match=f'not a {SCHEMA} record; it says'):
+        DerivationRecord.from_json('{"schema": "other/1"}')

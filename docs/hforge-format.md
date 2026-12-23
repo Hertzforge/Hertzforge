@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7 or 8   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8 or 9   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -38,7 +38,9 @@ element shape set (`element_shapes/`, below) with its stress stored, which
 is read and no longer written. Schema 7 adds the time comparison (`time_comparison/`, below),
 and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
-stamped 8.
+stamped 8. Schema 9 adds the service life (`environment/`, below) and the
+record of a derivation from one (`derivation/`, below), and only a file
+holding either is stamped 9.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -66,7 +68,8 @@ every earlier file starts with the first release that is not an alpha.
 A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
-`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `element_shapes/` or `scan/`. The loader recognizes the file by
+`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
+`element_shapes/` or `scan/`. The loader recognizes the file by
 the group it finds.
 
 A breakpoint table file is a single-object file too, holding one of a
@@ -95,7 +98,10 @@ root attributes:
                       staleness check compares against. Optional key
                       "source_print", the digest of the source's values
                       when the fingerprint holds settings only; absent,
-                      only the settings are compared
+                      only the settings are compared. Optional key
+                      "others_print", the digest of the values of every
+                      source of a derived specification but the first;
+                      absent, only the first is compared
     projections       optional JSON, how the DOFs of pairs of shape
                       sets on two geometries, or of a shape set and a
                       geometry it is not on, are mapped onto each
@@ -641,6 +647,57 @@ A run record's `setup.config` has the same form, so a setup opened from
 a run and a saved one are read the same way. Opening either fills a
 test's draft only: the draft is checked by the control service as one
 typed in, and nothing is armed by opening it.
+
+## `environment/`
+
+    environment/  attrs: title
+                  dsets (each one UTF-8 string):
+                    events           JSON, a list (below)
+                    specifications   JSON, a list (below)
+                    notes            plain text
+
+A service life: the events an article sees and what was issued from
+them. Each event is `{"name", "kind", "duration_s", "occurrences",
+"location", "sources"}`. `kind` is `random`, `random_and_tones`, `shock`
+or `replication`; `duration_s` is one occurrence. Each source is
+`{"object", "class", "label", "sha256", "weight", "uncertainty_db"}`:
+the object's name in the project, its class (`field`, `lab`, `model` or
+`table`), its measured-or-simulated label (null when not known), and
+the SHA-256 of its content when it was added.
+
+Each specification issued is `{"name", "event", "revisions"}`, each
+revision `{"revision", "specification", "sha256", "record",
+"record_sha256", "by", "at"}`, the specification and its derivation
+record by name in the project and by hash.
+
+An object's SHA-256, here and in `derivation/`, is that of everything
+saving it writes, in a fixed order, its name left out: the digest a test
+setup's `origin` keeps.
+
+## `derivation/`
+
+    derivation/  attrs: schema ("hertzforge-derivation/1"), sha256 (only
+                        when issued)
+                 dsets (each one UTF-8 string):
+                   record    canonical JSON: keys sorted, no spaces
+                   aliases   JSON: {name recorded: name now}, for objects
+                             renamed since the record was issued
+
+`record` holds `schema`, `environment`, `event`, `event_held` (the event as
+the environment held it when issued), `revision` (null until issued), `supersedes`, `specification`, `issued`, `created`, `software`,
+`steps` and `acceptances`. Each step is `{"stage", "operation",
+"params", "chosen", "reads", "produced", "note", "references", "at",
+"software"}`:
+`chosen` says for every parameter who chose it, `{"by": "person",
+"default" or "agent"}` with a `name` and, for an agent, `approved_by`
+when there are any; `reads` and `produced` list objects by `name` and
+`sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also
+with `param`, the parameter that names it. Times
+are ISO 8601, in UTC. A reader does not refuse an operation it does not
+know.
+
+`sha256` is that of `record`'s bytes when it was issued. A record that no
+longer has it opens, and says it was changed.
 
 ## Run Folders and Their Conversion
 

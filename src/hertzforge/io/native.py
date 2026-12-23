@@ -51,6 +51,8 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray
     from ..core.data_index import Reference
+    from ..core.derivation import DerivationRecord
+    from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
     from ..core.photos import Photos
@@ -72,11 +74,11 @@ STAMP = 'hertzforge_schema'
 #: (`MEASURED_POINT`), and for a few days a `scan/` group, which is
 #: still read (as a geometry) and no longer written; schema 6 adds the
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
-#: an element shape set's elasticity in place of its stress. The schema
-#: grows by addition, and a file is stamped with the earliest version that
+#: an element shape set's elasticity in place of its stress; schema 9
+#: adds the service life and the derivation record. The schema grows by addition, and a file is stamped with the earliest version that
 #: holds everything in it, so an older build opens every file that does not
 #: need a later one.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -116,6 +118,10 @@ TIME_COMPARISON_SCHEMA = 7
 #: and each stress point's elasticity stored instead: a build that reads
 #: only up to schema 7 looks for the stress, and is told to update
 STRAIN_SHAPES_SCHEMA = 8
+
+#: the stamp of a file holding a service life (`core.environment`) or the
+#: record of a derivation from one (`core.derivation`)
+ENVIRONMENT_SCHEMA = 9
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -1624,6 +1630,72 @@ def load_test_setup(group: h5py.Group) -> TestSetup:
                      origin=json.loads(held_origin) if held_origin else None)
 
 
+def _text_in(group: h5py.Group, name: str) -> str:
+    raw = group[name][()]
+    return raw.decode('utf-8') if isinstance(raw, bytes) else str(raw)
+
+
+def save_environment(environment: Environment, group: h5py.Group) -> None:
+    """Write an `Environment` into `group`: its title as an attribute, its
+    notes, and its events and issued specifications as JSON, each one
+    UTF-8 string dataset."""
+    import h5py
+
+    from ..core.derivation import canonical
+
+    held = environment.as_dict()
+    group.attrs['title'] = held['title']
+    text = h5py.string_dtype('utf-8')
+    group.create_dataset('notes', data=held['notes'], dtype=text)
+    for name in ('events', 'specifications'):
+        group.create_dataset(name, data=canonical(held[name]).decode('utf-8'), dtype=text)
+
+
+def load_environment(group: h5py.Group) -> Environment:
+    """Read an `Environment` written by `save_environment`."""
+    import json
+
+    from ..core.environment import Environment
+
+    title = group.attrs.get('title', '')
+    return Environment.from_dict({
+        'title': title.decode('utf-8') if isinstance(title, bytes) else str(title),
+        'notes': _text_in(group, 'notes'),
+        **{name: json.loads(_text_in(group, name)) for name in ('events', 'specifications')}})
+
+
+def save_derivation(record: DerivationRecord, group: h5py.Group) -> None:
+    """Write a `DerivationRecord` into `group`: its canonical JSON as one
+    UTF-8 string dataset, the SHA-256 it was issued with as an attribute,
+    and what its objects are called now, which its hash leaves out."""
+    import h5py
+
+    from ..core.derivation import SCHEMA, canonical
+
+    text = h5py.string_dtype('utf-8')
+    group.attrs['schema'] = SCHEMA
+    if record.seal is not None:
+        group.attrs['sha256'] = record.seal
+    group.create_dataset('record', data=record.to_json(), dtype=text)
+    group.create_dataset('aliases', data=canonical(record.aliases).decode('utf-8'), dtype=text)
+
+
+def load_derivation(group: h5py.Group) -> DerivationRecord:
+    """Read a `DerivationRecord` written by `save_derivation`. One whose
+    content no longer has the SHA-256 it was issued with opens and says so
+    (`DerivationRecord.intact`)."""
+    import json
+
+    from ..core.derivation import DerivationRecord
+
+    # an issued record always has one, so a file that lost it does not read as issued intact
+    seal = group.attrs.get('sha256', '')
+    record = DerivationRecord.from_json(
+        _text_in(group, 'record'), seal.decode('utf-8') if isinstance(seal, bytes) else seal)
+    record.aliases = dict(json.loads(_text_in(group, 'aliases')))
+    return record
+
+
 def load_scan(group: h5py.Group) -> Geometry:
     """Read a `scan/` group as a geometry. Schema 5 stored measured points
     as an object of their own for a few days in November 2026; they are a
@@ -1645,7 +1717,9 @@ def load_scan(group: h5py.Group) -> Geometry:
 def _savers():
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray, TimeComparison
+    from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
+    from ..core.environment import Environment
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
     from ..core.photos import Photos
@@ -1661,6 +1735,8 @@ def _savers():
             (StreamedHistory, 'data', save_streamed_history),
             (RunRecord, 'run_record', save_run_record),
             (TestSetup, 'test_setup', save_test_setup),
+            (Environment, 'environment', save_environment),
+            (DerivationRecord, 'derivation', save_derivation),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -1691,7 +1767,9 @@ _LOADERS = {'geometry': load_geometry,
             'predictions': load_predictions,
             'run_log_extract': load_run_log_extract,
             'run_record': load_run_record,
-            'test_setup': load_test_setup}
+            'test_setup': load_test_setup,
+            'environment': load_environment,
+            'derivation': load_derivation}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -1730,6 +1808,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
+        `ENVIRONMENT_SCHEMA` when any is an environment or a derivation
+        record, otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
@@ -1739,6 +1819,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if kinds & {'environment', 'derivation'}:
+        return ENVIRONMENT_SCHEMA
     if 'element_shapes' in kinds:
         return STRAIN_SHAPES_SCHEMA
     if 'time_comparison' in kinds:

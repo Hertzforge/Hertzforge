@@ -417,6 +417,33 @@ def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
                                rtol=1e-9)
 
 
+def test_schema9_holds_a_service_life_and_its_derivation():
+    """The schema 9 file is the schema 8 project plus a service life of one
+    event, and a specification issued from it with its record. The hashes
+    kept then are still those of the objects read now: a save that writes
+    more of an object would change them."""
+    from hertzforge.core.environment import UNCHANGED
+
+    held = native.load(os.path.join(CORPUS, 'schema9.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema8.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema9.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.ENVIRONMENT_SCHEMA
+    assert len(held) == len(older) + 5
+    life, record = held['Environment'], held['Cruise Derivation']
+    (event,) = life.events
+    assert (event['duration_s'], event['occurrences'], event['location']) == (60.0, 10, 'Bay 1')
+    assert [(s['object'], s['label'], s['weight'], s['uncertainty_db'])
+            for s in event['sources']] == [('Flight 1', 'HARDWARE', 1.0, 0.0),
+                                           ('Model 1', 'SIM', 0.5, 1.5)]
+    assert set(life.source_states(held).values()) == {UNCHANGED}
+    assert record.intact and record.revision == 'A' and record.acceptances[0]['by'] == 'A. Person'
+    assert record.steps[0]['chosen']['margin_db'] == {
+        'by': 'agent', 'name': 'helper', 'approved_by': 'A. Person'}
+    (issued,) = life.specifications
+    assert issued['revisions'][0]['record_sha256'] == record.seal
+    assert held[issued['name']].source == 'SIM'
+
+
 def test_schema7_holds_a_time_comparison():
     """The schema 7 file is the schema 6 project plus a time comparison:
     a model half the test's size, one station reversed, scored over 0.1

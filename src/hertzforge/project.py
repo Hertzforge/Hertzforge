@@ -43,7 +43,9 @@ from .core.data import (
 from .core.data_index import DataIndex, IndexEntry, Reference, file_state
 from .core.data_index import digest as digest_file
 from .core.data_index import now as _index_now
+from .core.derivation import DerivationRecord
 from .core.element_shapes import ElementShapeSet
+from .core.environment import Environment
 from .core.field_limit import CONFIDENCE as _FIELD_CONFIDENCE
 from .core.field_limit import COVERAGE as _FIELD_COVERAGE
 from .core.field_limit import MAX_BREAKPOINTS as _FIELD_BREAKPOINTS
@@ -90,7 +92,7 @@ ObjectGroup = dict[str, Any]
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Report)
+              RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -146,7 +148,7 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup)):
+    elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -260,6 +262,10 @@ def retarget(obj: Any, mapping: dict[str, str]) -> None:
                     block[key] = mapping[block[key]]
 
 
+#: what a derivation issues: a requirement of any kind
+_ISSUED_KINDS = (Specification, ShockSpecification, TransientSpecification,
+                 SineSweepSpecification)
+
 #: the recipe params that name other objects, by verb
 _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'transform': ('shapes',), 'expand': ('shapes',),
@@ -351,6 +357,8 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
     ('run_record', 'run_records', RunRecord),
     ('test_setup', 'test_setups', TestSetup),
+    ('environment', 'environments', Environment),
+    ('derivation', 'derivations', DerivationRecord),
     ('report', 'reports', Report),
 )
 
@@ -440,6 +448,10 @@ class Selection:
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        environment: Environment
+        environments: list[Environment]
+        derivation: DerivationRecord
+        derivations: list[DerivationRecord]
         report: Report
         reports: list[Report]
 
@@ -623,6 +635,10 @@ class Project(dict):
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        environment: Environment
+        environments: list[Environment]
+        derivation: DerivationRecord
+        derivations: list[DerivationRecord]
         report: Report
         reports: list[Report]
 
@@ -820,7 +836,8 @@ class Project(dict):
         name is taken. A copy's arrays are its own, so editing one leaves
         the other unchanged. Links and provenance stay with the
         originals: a copy is in no object group and has no record of how
-        it was computed.
+        it was computed. A copied environment lists no specifications, since
+        each belongs to the environment it was issued from.
 
         Parameters
         ----------
@@ -836,7 +853,10 @@ class Project(dict):
         added = []
         for name in names:
             name = self.name_of(name)
-            added.append(self.add(f'{name} copy', copy.deepcopy(self[name])))
+            copied = copy.deepcopy(self[name])
+            if isinstance(copied, Environment):
+                copied.specifications = []
+            added.append(self.add(f'{name} copy', copied))
         return added
 
     def import_file(self, path: str | os.PathLike, *, received: bool = False,
@@ -11591,6 +11611,211 @@ class Project(dict):
                              recipe=('extract_sine', self._with_records(
                                  {'specification': spec_name}, records)))]
 
+    # ---- a service life and what is derived from it ------------------------
+
+    def _of_kind(self, name: Any, cls: type, what: str) -> Any:
+        """(name, object) of an object of one kind, refused by name."""
+        name = self.name_of(name)
+        if not isinstance(self[name], cls):
+            raise ValueError(f'{name!r} is not {what}')  # noqa: TRY004 (refused in words)
+        return name, self[name]
+
+    def new_environment(self, name: str = 'Environment', title: str = '',
+                        notes: str = '') -> str:
+        """Add an empty service life (`core.environment.Environment`). Its
+        events are added with its own `add_event`.
+
+        Parameters
+        ----------
+        name : str, default 'Environment'
+            What to call it in the project.
+        title : str, optional
+            What it is called in words, for a report.
+        notes : str, optional
+            Free text.
+
+        Returns
+        -------
+        str
+            The name it was added under.
+        """
+        return self.add(name, Environment(title, notes))
+
+    def add_source(self, environment: Any, event: str, source: Any, source_class: str,
+                   weight: float = 1.0, uncertainty_db: float = 0.0) -> str:
+        """Name an object of the project as a source of an environment's
+        event (`Environment.add_source`).
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+            The event it describes.
+        source : str or object
+            The object.
+        source_class : str
+            'field', 'lab', 'model' or 'table'.
+        weight : float, default 1
+            Its weight in a combination that weighs its sources.
+        uncertainty_db : float, default 0
+            Decibels a combination adds to it.
+
+        Returns
+        -------
+        str
+            The object's name.
+        """
+        _name, held = self._of_kind(environment, Environment, 'an environment')
+        source = self.name_of(source)
+        if isinstance(self[source], (Environment, DerivationRecord)):
+            raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
+        held.add_source(event, source, self[source], source_class, weight, uncertainty_db)
+        return source
+
+    def start_derivation(self, environment: Any, event: str, name: str | None = None,
+                         revises: Any = None, keep: int = 0) -> str:
+        """Start the record of how a specification is derived for an event
+        (`core.derivation.DerivationRecord`), linked with its environment.
+
+        Parameters
+        ----------
+        environment : str or Environment
+        event : str
+            The event derived for.
+        name : str, optional
+            What to call the record; '<event> Derivation' when omitted.
+        revises : str or DerivationRecord, optional
+            The issued record this one is the next revision of.
+        keep : int, default 0
+            With `revises`, how many of its steps to start with.
+
+        Returns
+        -------
+        str
+            The record's name.
+        """
+        environment, held = self._of_kind(environment, Environment, 'an environment')
+        held.event(event)
+        if revises is None:
+            record = DerivationRecord(environment, event)
+        else:
+            revises, before = self._of_kind(revises, DerivationRecord, 'a derivation record')
+            if not any(revision['record'] == revises for issued in held.specifications
+                       if issued['event'] == event for revision in issued['revisions']):
+                raise ValueError(f'{revises!r} was not issued from {event!r} of {environment!r}')
+            record = before.revise(keep)
+            # the event may have been renamed since that revision was issued
+            record.event = event
+        added = self.add(name or f'{event} Derivation', record)
+        with contextlib.suppress(ValueError):       # a group that will not take it
+            self.link(environment, added)
+        return added
+
+    def append_step(self, derivation: Any, stage: str, operation: str,
+                    params: Mapping[str, Any], chosen: Mapping[str, Any],
+                    reads: Sequence[Any] = (), produced: Sequence[Any] = (),
+                    note: str = '', references: Sequence[str] = ()) -> int:
+        """Add a step to an open derivation
+        (`DerivationRecord.append_step`), its objects given by name and
+        hashed as they are now.
+
+        Parameters
+        ----------
+        derivation : str or DerivationRecord
+        stage, operation, params, chosen, note, references
+            As `DerivationRecord.append_step` takes them.
+        reads, produced : sequence
+            The objects read and made, each by its name, or as
+            `DerivationRecord.append_step` takes one, for an object that
+            has changed since it was read.
+
+        Returns
+        -------
+        int
+            The step's number, from 0.
+        """
+        from .core.environment import content_hash
+
+        _name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
+
+        def entry(each: Any) -> Any:
+            if not isinstance(each, str):
+                return each
+            each = self.name_of(each)
+            return {'name': each, 'sha256': content_hash(self[each]),
+                    'label': getattr(self[each], 'source', None)}
+
+        return record.append_step(stage, operation, params, chosen,
+                                  [entry(each) for each in reads],
+                                  [entry(each) for each in produced], note, references)
+
+    def issue_derivation(self, derivation: Any, by: str,
+                         specification: Any = None, *, approve_agent: bool = False) -> str:
+        """Issue a derivation: freeze its record as a revision and list the
+        specification it gives under its environment.
+
+        The specification leaves the object group of what it was derived
+        from and joins its environment's, so two environments that share a
+        source stay two groups. One already issued from another
+        environment, or as another specification, is refused.
+
+        Parameters
+        ----------
+        derivation : str or DerivationRecord
+        by : str
+            The person who issues it.
+        specification : str or object, optional
+            The specification issued; what the last step produced when
+            omitted.
+        approve_agent : bool, default False
+            Whether `by` approves every value an agent chose; without it, a
+            record holding one is refused.
+
+        Returns
+        -------
+        str
+            The revision issued.
+        """
+        from .core.derivation import next_revision
+        from .core.environment import content_hash
+
+        name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
+        environment, held = self._of_kind(record.environment, Environment, 'an environment')
+        held.event(record.event)
+        if specification is None:
+            steps = record.steps
+            made = steps[-1]['produced'] if steps else []
+            if len(made) != 1:
+                raise ValueError('name the specification to issue: the last step produced '
+                                 f'{len(made)} objects')
+            specification = made[0]['name']
+        specification = self.name_of(specification)
+        if not isinstance(self[specification], _ISSUED_KINDS):
+            raise ValueError(f'{specification!r} is not a specification')  # noqa: TRY004
+        entry = held.entry_of(record.supersedes)
+        for other, obj in self.items():
+            if isinstance(obj, Environment) and any(
+                    revision['specification'] == specification
+                    for each in obj.specifications if each is not entry
+                    for revision in each['revisions']):
+                raise ValueError(f'{specification!r} was already issued from {other!r}, and a '
+                                 'specification belongs to one environment')
+        if approve_agent:
+            # tried on a copy, so a refused issue leaves no approval behind
+            trial = copy.deepcopy(record)
+            trial.approve(by)
+            trial.issue(by, specification, content_hash(self[specification]))
+            record.approve(by)
+        revision = record.issue(
+            by, specification, content_hash(self[specification]),
+            next_revision(None if entry is None else entry['revisions'][-1]['revision']),
+            held.event(record.event))
+        held.list_issued(record, name, entry)
+        self.unlink(specification)
+        with contextlib.suppress(ValueError):       # a group that will not take it
+            self.link(environment, name, specification)
+        return revision
+
     def _carry_label(self, obj: Any, sources: Sequence[str],
                      recipe: tuple[str, Mapping[str, Any]] | None = None) -> None:
         """Label a made object with where its sources' values came from:
@@ -11629,6 +11854,9 @@ class Project(dict):
             values = self._source_values(source, verb)
             if values is not None:
                 self.provenance[added]['source_print'] = values
+            values = self._others_values(source, verb, params)
+            if values is not None:
+                self.provenance[added]['others_print'] = values
         return added
 
     # ---- staleness: what a change to the analysis settings owes ---------
@@ -11697,6 +11925,22 @@ class Project(dict):
                 or self._VERB_READS.get(verb) not in self._READS_VALUES_TOO):
             return None
         return _values_digest(obj)
+
+    def _others_values(self, source: str, verb: str,
+                       params: Mapping[str, Any]) -> str | None:
+        """The digest of the values of every source a specification was
+        derived from but the first, whose own fingerprint follows it; None
+        for one source, for another verb, or when one is gone."""
+        import hashlib
+
+        others = [name for name in dict.fromkeys(_names_read(verb, params)) if name != source]
+        if verb != 'derive_specification' or not others or any(
+                name not in self for name in others):
+            return None
+        digest = hashlib.blake2b(digest_size=16)
+        for name in others:
+            digest.update(_values_digest(self[name]).encode())
+        return digest.hexdigest()
 
     def _analysis_state(self, source: str, verb: str,
                         params: Mapping[str, Any] | None = None) -> Any:
@@ -11847,6 +12091,11 @@ class Project(dict):
                     values[key] = self._source_values(*key)
                 if values[key] not in (None, record['source_print']):
                     out[name] = "its source's values have changed"
+            elif record.get('others_print') is not None:
+                others = self._others_values(record['source'], record['verb'],
+                                             record.get('params') or {})
+                if others not in (None, record['others_print']):
+                    out[name] = "the values of one of its sources have changed"
         return out
 
     def refresh(self, name: Any) -> str:
@@ -11898,6 +12147,10 @@ class Project(dict):
         values = self._source_values(source, verb)
         if values is not None:
             record['source_print'] = values
+        record.pop('others_print', None)
+        values = self._others_values(source, verb, params)
+        if values is not None:
+            record['others_print'] = values
         return name
 
     def refresh_stale(self) -> list[str]:
@@ -12898,6 +13151,7 @@ _JOURNALED_VERBS = (
     'transform_responses', 'follow_averaging',
     'convert_to_specification', 'convert_to_psd',
     'author_specification', 'derive_specification',
+    'new_environment', 'add_source', 'start_derivation', 'append_step', 'issue_derivation',
     'transform', 'expand', 'project_onto_basis', 'set_projection', 'expand_modes',
     'match_modes',
     'extract_sine', 'refresh', 'refresh_stale', 'work_up',
