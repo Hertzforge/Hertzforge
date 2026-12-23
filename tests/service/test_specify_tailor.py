@@ -355,7 +355,8 @@ def test_an_agent_signs_no_policy_and_brings_no_checks(project, tmp_path):
 # ---- the station, the gauges, the model ----------------------------------------------------
 
 
-def test_what_the_station_and_a_gauge_cannot_take_is_said(validate):
+def test_what_the_station_and_a_gauge_cannot_take_is_said(monkeypatch, validate):
+    monkeypatch.setattr(ops, '_from_drives', lambda: None)
     model = article(station={'voltage_peak_v': 0.5},
                     limits=[{'channel': 2, 'statistic': 'band_rms', 'value': 0.1},
                             {'channel': 2, 'statistic': 'psd', 'value': 1e-4}])
