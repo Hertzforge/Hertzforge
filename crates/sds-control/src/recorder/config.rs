@@ -48,16 +48,21 @@ pub enum RecorderStation {
     Sim,
     /// An NI station: the input path's documented group delay.
     Ni,
+    /// A DT9837A: its backend states no group delay, and none has been measured.
+    Dt9837,
 }
 
 impl RecorderStation {
-    /// The input group delay at `fs_hz`, frames, to 0.01.
-    pub fn group_delay_frames(&self, fs_hz: f64) -> f64 {
+    /// The input group delay at `fs_hz`, frames, to 0.01. None when it is not known: a
+    /// zero would say the recording is not late.
+    pub fn group_delay_frames(&self, fs_hz: f64) -> Option<f64> {
         match self {
-            RecorderStation::Sim => 0.0,
-            RecorderStation::Ni => {
-                round(NI_GROUP_DELAY_SAMPLES + NI_GROUP_DELAY_FIXED_S * fs_hz, 2)
-            }
+            RecorderStation::Sim => Some(0.0),
+            RecorderStation::Ni => Some(round(
+                NI_GROUP_DELAY_SAMPLES + NI_GROUP_DELAY_FIXED_S * fs_hz,
+                2,
+            )),
+            RecorderStation::Dt9837 => None,
         }
     }
 }
@@ -173,7 +178,7 @@ pub struct Derived {
     pub fs_hz: f64,
     pub block_frames: usize,
     pub batch_frames: usize,
-    pub group_delay_frames: f64,
+    pub group_delay_frames: Option<f64>,
     /// True once the run has started and the figures are the station's.
     pub actual: bool,
     /// The recorded rows' `index`es, in column order.
@@ -205,7 +210,7 @@ impl Derived {
             "fs_hz": num(self.fs_hz),
             "block_frames": self.block_frames,
             "batch_frames": self.batch_frames,
-            "group_delay_frames": num(self.group_delay_frames),
+            "group_delay_frames": opt_num(self.group_delay_frames),
             "actual": self.actual,
         })
     }

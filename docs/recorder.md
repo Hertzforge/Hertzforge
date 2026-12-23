@@ -202,7 +202,8 @@ recording's first station frame plus its file frame (plus any frames missing bef
 of frames. On the NI input path it is 38.4 frames plus 3.2 millionths of the rate: 38.44 frames
 (3.00 ms) at 12,800 Hz, 38.56 at 51,200 Hz; on the simulator it is 0. An event that reaches the input at
 station time t is recorded at frame t times the rate plus the group delay. Every recording states the
-group delay, so its t = 0 can be placed against another instrument's clock.
+group delay, so its t = 0 can be placed against another instrument's clock. A DT9837A's delay is
+not known, so its recordings hold null and the Recorder shows "Not stated".
 
 ## Marks and the Overload Indicator
 

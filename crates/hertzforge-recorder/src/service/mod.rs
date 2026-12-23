@@ -221,9 +221,9 @@ pub struct RecorderService<B: Backend = Box<dyn Backend>> {
     /// The run's one engine, built when the station is up.
     engine: Option<Engine>,
     /// The input group delay the station states, frames: given by the caller, else
-    /// the station's configured answer, else 0.
+    /// the station's configured answer, else none is stated.
     group_delay_given: Option<f64>,
-    group_delay_frames: f64,
+    group_delay_frames: Option<f64>,
 
     /// The enabled-input slot count (interleave width).
     n_input: usize,
@@ -408,7 +408,7 @@ impl<B: Backend> RecorderService<B> {
             backend_up: false,
             engine: None,
             group_delay_given: None,
-            group_delay_frames: 0.0,
+            group_delay_frames: None,
             n_input,
             analysis,
             frf,
@@ -458,8 +458,9 @@ impl<B: Backend> RecorderService<B> {
 
     /// State the station's input group delay, frames, for every recording's record
     /// (a station's own figure to 0.01 frames, where its configured answer is whole).
-    pub fn with_group_delay_frames(mut self, frames: f64) -> Self {
-        self.group_delay_given = Some(frames);
+    /// None leaves it to the station's configured answer.
+    pub fn with_group_delay_frames(mut self, frames: Option<f64>) -> Self {
+        self.group_delay_given = frames;
         self
     }
 
@@ -474,8 +475,8 @@ impl<B: Backend> RecorderService<B> {
         &self.begun
     }
 
-    /// The input group delay every recording states, frames.
-    pub fn group_delay_frames(&self) -> f64 {
+    /// The input group delay every recording states, frames, if the station states one.
+    pub fn group_delay_frames(&self) -> Option<f64> {
         self.group_delay_frames
     }
 
@@ -1256,7 +1257,7 @@ impl<B: Backend> RecorderService<B> {
         self.fs_hz = actual.actual_rate_hz;
         self.group_delay_frames = self
             .group_delay_given
-            .unwrap_or_else(|| actual.group_delay_frames.map_or(0.0, f64::from));
+            .or_else(|| actual.group_delay_frames.map(f64::from));
 
         // The engine's block cadence, ring depth and scheduling-health budget all
         // come from what the backend ACTUALLY configured, not from the request.

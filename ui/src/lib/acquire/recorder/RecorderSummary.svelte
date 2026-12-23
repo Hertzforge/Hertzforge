@@ -9,7 +9,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { RECORDER_SECTIONS, recorderRows, type RecorderSection } from './recorderSetup';
 	import type { RecorderStore } from './recorderStore.svelte';
-	import { bytesWords, spanWords } from './recorderWords';
+	import { bytesWords, delayWords, spanWords } from './recorderWords';
 
 	interface Props {
 		recorder: RecorderStore;
@@ -45,7 +45,7 @@
 		<h3>From the Control Service</h3>
 		<dl data-testid="recorder-summary-derived">
 			<div><dt>Rate and block</dt><dd class="num" data-testid="recorder-derived-grid">{n(dry.grid.fs_hz, 6)} Hz, {dry.grid.block_frames} frames a block, {dry.grid.batch_frames} a batch{dry.grid.actual ? '' : ', until the station opens'}</dd></div>
-			<div><dt>Group delay</dt><dd class="num" data-testid="recorder-derived-delay">{n(dry.grid.group_delay_frames, 4)} frames</dd></div>
+			<div><dt>Group delay</dt><dd class="num" data-testid="recorder-derived-delay">{delayWords(dry.grid.group_delay_frames)}</dd></div>
 			<div><dt>Outputs</dt><dd data-testid="recorder-derived-outputs">{dry.outputs === 'none' ? 'None: no output is opened' : dry.outputs}</dd></div>
 			<div><dt>Recorded rows</dt><dd class="num">{dry.rows.join(', ')}</dd></div>
 			<div><dt>Analysis</dt><dd class="num" data-testid="recorder-derived-analysis">{n(dry.analysis.df_hz, 4)} Hz lines, {dry.analysis.lines} lines to {n(dry.analysis.span_hz, 5)} Hz; {n(dry.analysis.overlap_pct, 3)}% overlap; the first full average {n(dry.analysis.averages_s, 4)} s after start</dd></div>

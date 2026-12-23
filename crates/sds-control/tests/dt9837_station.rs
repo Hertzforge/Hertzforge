@@ -253,7 +253,17 @@ async fn the_recorder_arms_on_the_dt9837_emulator() {
     .await;
     let cfg = json!({"acquisition": {"fs_hz": 12800}, "trigger": {"mode": "manual", "pre_s": 0.5},
                      "capture": {"run_name": "dt9837"}});
-    c.ok("recorder.configure", json!({"config": cfg})).await;
+    let set = c.ok("recorder.configure", json!({"config": cfg})).await;
+    // The card's delay is not known: no figure, before the station opens or after.
+    let no_delay = |o: &Value| {
+        // `get`, since indexing answers null for a member that is not there.
+        assert_eq!(
+            o["grid"].get("group_delay_frames"),
+            Some(&Value::Null),
+            "{o}"
+        );
+    };
+    no_delay(&set["derived"]);
     c.ok("recorder.start", json!({})).await;
     let armed = c.ok("recorder.arm", json!({})).await;
     assert!(armed["pre_frames"].as_u64().unwrap() > 0, "{armed}");
@@ -263,6 +273,7 @@ async fn the_recorder_arms_on_the_dt9837_emulator() {
         let state = c.ok("recorder.state", json!({})).await;
         assert_eq!(state["source"], "SIM");
         assert_eq!(state["station"]["class"], "dt9837_emulated");
+        no_delay(&state);
         if state["phase"] == "armed" {
             break;
         }
@@ -270,7 +281,51 @@ async fn the_recorder_arms_on_the_dt9837_emulator() {
         c.pump(Duration::from_millis(100)).await;
     }
     c.ok("recorder.disarm", json!({})).await;
+    let state = c.ok("recorder.state", json!({})).await;
+    let folder = std::path::PathBuf::from(state["record"]["folder"].as_str().unwrap());
     c.ok("recorder.stop", json!({})).await;
+    let run = std::fs::read_to_string(folder.join("run.json")).unwrap();
+    no_delay(&serde_json::from_str(&run).unwrap());
+}
+
+/// The Explorer waits out the drive queued ahead and the delay the station states. The
+/// figures it gives before the run are the ones the station then states: two lookaheads,
+/// and nothing for a delay the DT9837A does not state.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_explorer_adds_no_group_delay_on_the_dt9837_emulator() {
+    let emu = emulator();
+    let mut c = client(vec![emu.clone()]).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "dt9837", "devices": [emu.id]}),
+    )
+    .await;
+    bind(
+        &mut c,
+        json!([
+            row(1, "control", &emu.id, "ai0"),
+            row(2, "drive", &emu.id, "ao0")
+        ]),
+    )
+    .await;
+    let config = json!({"acquisition": {"fs_hz": 12800}, "band_hz": [20, 2000], "start_hz": 250,
+                        "max_drive_vpk": 0.5});
+    let set = c.ok("explorer.configure", json!({"config": config})).await;
+    assert_eq!(set["derived"]["grid"]["lookahead_frames"], 512, "{set}");
+    assert_eq!(set["derived"]["pipeline_frames"], 1024, "{set}");
+    c.ok("explorer.start", json!({})).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = c.ok("explorer.state", json!({})).await;
+        if state["state"] == "running" && state["grid"]["actual"] == true {
+            assert_eq!(state["grid"]["lookahead_frames"], 512, "{state}");
+            assert_eq!(state["pipeline_frames"], 1024, "{state}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "never ran: {state}");
+        c.pump(Duration::from_millis(100)).await;
+    }
+    c.ok("explorer.stop", json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -72,6 +72,9 @@ export function recorderOutcomeTone(outcome: RecorderOutcome): Status {
 }
 
 const num = (v: number, sig = 4) => formatNumber(v, sig);
+
+/** The station's input group delay. A station that states none is not one with no delay. */
+export const delayWords = (frames: number | null) => (frames === null ? 'Not stated' : `${num(frames, 4)} frames`);
 const isNum = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 
 /** Seconds to a fixed number of places: "0.42 s". */
@@ -228,7 +231,7 @@ export function recordingFacts(r: RecorderRecording): { label: string; value: st
 		{ label: 'Rate', value: r.fs_hz !== r.requested_fs_hz ? `${rateWords(r.fs_hz)} (asked ${rateWords(r.requested_fs_hz)})` : rateWords(r.fs_hz) },
 		{ label: 'Pre-window', value: r.pre_frames < r.pre_frames_asked ? `${r.pre_frames} of ${r.pre_frames_asked} frames` : `${r.pre_frames} frames` },
 		{ label: 'Station frames', value: `${r.first_station_frame} first, ${r.trigger_station_frame} trigger` },
-		{ label: 'Group delay', value: `${num(r.group_delay_frames, 4)} frames` },
+		{ label: 'Group delay', value: delayWords(r.group_delay_frames) },
 		{ label: 'Gaps', value: r.gap_free ? 'None' : r.gaps.map((g) => `${g.dropped_frames} at ${g.at_frame}`).join(', ') },
 		{ label: 'Marks', value: String(r.marks) },
 		{ label: 'Size', value: bytesWords(r.bytes) }
