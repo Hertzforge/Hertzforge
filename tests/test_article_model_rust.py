@@ -23,23 +23,35 @@ GOLDEN = ROOT / 'schema' / 'golden'
 EXAMPLE = 'model_exchange'
 
 
-def _built(environ=os.environ) -> bool:
-    """Whether the example has been built. A run builds it again when it is out
-    of date, and never from nothing."""
+def _binary(environ=os.environ) -> Path | None:
+    """Where cargo builds the example, or None without cargo."""
     target = _cargo_target(environ)
-    return target is not None and (target / 'debug' / 'examples' / f'{EXAMPLE}{EXE}').is_file()
+    return None if target is None else target / 'debug' / 'examples' / f'{EXAMPLE}{EXE}'
+
+
+#: a run builds the example again when it is out of date, and never from nothing
+BINARY = _binary()
 
 
 pytestmark = [
     pytest.mark.skipif(shutil.which('cargo') is None, reason='no cargo, so no Rust side'),
-    pytest.mark.skipif(not _built(), reason=f'no {EXAMPLE} example (cargo build -p '
-                                            f'hertzforge-article-model --example {EXAMPLE})')]
+    pytest.mark.skipif(BINARY is None or not BINARY.is_file(),
+                       reason=f'no {EXAMPLE} example (cargo build -p hertzforge-article-model '
+                              f'--example {EXAMPLE})')]
+
+
+@pytest.fixture(scope='module', autouse=True)
+def built() -> None:
+    """The example as the checkout has it now, built once for every test here."""
+    done = subprocess.run(['cargo', 'build', '--quiet', '--locked', '-p',
+                           'hertzforge-article-model', '--example', EXAMPLE], cwd=ROOT,
+                          capture_output=True, text=True, check=False, timeout=600)
+    assert done.returncode == 0, done.stderr
 
 
 def _rust(*args) -> dict:
-    done = subprocess.run(['cargo', 'run', '--quiet', '--locked', '-p', 'hertzforge-article-model',
-                           '--example', EXAMPLE, '--', *map(str, args)], cwd=ROOT,
-                          capture_output=True, text=True, check=False, timeout=600)
+    done = subprocess.run([str(BINARY), *map(str, args)], cwd=ROOT,
+                          capture_output=True, text=True, check=False, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
