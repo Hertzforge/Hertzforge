@@ -234,6 +234,41 @@ describe('station and channel table', () => {
 		client.close();
 	});
 
+	it('adds a LAN-XI module by its address, asks once before using it, and gives its rates', async () => {
+		const { acq, client } = await controller();
+		expect(acq.stationRates).toBeNull();
+		// the service writes the address its own way, and the module added is still found
+		expect(await acq.addModule('192.168.1.20:80')).toBe(true);
+		expect(acq.stationDraft).toMatchObject({ kind: 'lanxi', devices: ['192.168.1.20'] });
+		expect(await acq.useStation()).toBe(false);
+		expect(acq.experimentalAsk).toBe('192.168.1.20');
+		expect(await acq.confirmExperimental()).toBe(true);
+		expect(acq.selected).toMatchObject({ kind: 'lanxi', class: 'lanxi_real', acknowledged_experimental: true });
+		expect(acq.stationRates).toEqual([131072, 65536, 32768, 16384, 8192, 4096]);
+		expect(acq.rows[0].physical).toEqual({ device: '192.168.1.20', channel: '192.168.1.20/ai1' });
+		client.close();
+	});
+
+	it('leaves the choice alone when an added module does not answer or is busy, and shows a refusal by name', async () => {
+		const { acq, client } = await controller();
+		expect(await acq.addModule('module.local')).toBe(false);
+		expect(acq.refusal?.reason).toBe('bad_params');
+		expect(acq.stationDraft.kind).toBe('sim');
+		expect(await acq.addModule('192.168.1.21')).toBe(true);
+		expect(acq.stationDraft.devices).toEqual([]);
+		expect(await acq.addModule('192.168.1.22')).toBe(true);
+		expect(acq.stationDraft.devices).toEqual([]);
+		expect(await acq.addModule('127.0.0.1:8090')).toBe(true);
+		expect(acq.stationDraft.devices).toEqual(['127.0.0.1:8090']);
+		// taken off the list, a module is off the draft; with none left, the draft is the station in use
+		expect(await acq.removeModule('127.0.0.1:8090')).toBe(true);
+		expect(acq.stationDraft).toMatchObject({ kind: 'lanxi', devices: [] });
+		expect(await acq.removeModule('192.168.1.21')).toBe(true);
+		expect(await acq.removeModule('192.168.1.22')).toBe(true);
+		expect(acq.stationDraft.kind).toBe('sim');
+		client.close();
+	});
+
 	it('does not offer the remembered NI devices back while a DT9837A is in use', async () => {
 		// the remembered devices live in the window's local storage
 		const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

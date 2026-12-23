@@ -48,8 +48,8 @@ import type {
 	ValidationReport,
 	StationClass
 } from '$lib/protocol/types';
-import { CONTROL_TOPICS as T, dt9837StationOf, niStationOf } from '$lib/protocol/types';
-import type { Dt9837Device, StationKind } from '$lib/protocol/types';
+import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
+import type { Dt9837Device, LanxiDevice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
@@ -234,9 +234,9 @@ export class AcquireState {
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
 	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS } });
 	scanning = $state(false);
-	/** A physical DT9837A waiting for the operator to confirm it is an experimental station, by id. */
+	/** A physical DT9837A or LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
 	experimentalAsk = $state<string | null>(null);
-	/** The DT9837A cards the operator has confirmed as experimental in this window: asked once each. */
+	/** The devices the operator has confirmed as experimental in this window: asked once each. */
 	private experimentalConfirmed = new Set<string>();
 
 	// ---- channel table ----------------------------------------------------------------------
@@ -392,9 +392,21 @@ export class AcquireState {
 		return dt9837StationOf(this.stations)?.devices ?? [];
 	}
 
+	/** The LAN-XI modules that answered at their addresses. */
+	get lanxiDevices(): LanxiDevice[] {
+		return lanxiStationOf(this.stations)?.devices ?? [];
+	}
+
 	/** The scanned devices of a hardware kind; none for the simulator. */
 	devicesOf(kind: StationKind): NiDevice[] {
-		return kind === 'ni' ? this.niDevices : kind === 'dt9837' ? this.dt9837Devices : [];
+		return { sim: [], ni: this.niDevices, dt9837: this.dt9837Devices, lanxi: this.lanxiDevices }[kind];
+	}
+
+	/** The rates the selected station says it runs at and no others, Hz; null on one that takes a request. */
+	get stationRates(): number[] | null {
+		const sel = this.selected;
+		if (sel?.kind !== 'lanxi') return null;
+		return this.lanxiDevices.find((d) => d.id === sel.devices[0])?.sample_rates_hz ?? null;
 	}
 
 	get stationDirty(): boolean {
@@ -762,16 +774,46 @@ export class AcquireState {
 			if (sel?.kind === kind) return [...sel.devices];
 			// the draft's devices are kept only within one kind: an NI id is not a DT9837A's
 			if (this.stationDraft.kind === kind) return [...this.stationDraft.devices];
-			// one DT9837A is a run's station; with one in the scan, it is the choice
-			const dt = this.dt9837Devices;
-			return kind === 'dt9837' && dt.length === 1 ? [dt[0].id] : [];
+			// one DT9837A or one LAN-XI module is a run's station; with one free, it is the choice
+			const free = kind === 'dt9837' ? this.dt9837Devices : kind === 'lanxi' ? this.lanxiDevices.filter((d) => !d.in_use) : [];
+			return free.length === 1 ? [free[0].id] : [];
 		};
 		this.stationDraft = { kind, devices: devices(), simulator: { ...this.stationDraft.simulator } };
 	}
 
-	/** Choose the one DT9837A of the draft. */
-	chooseDt9837(id: string) {
-		this.stationDraft = { ...this.stationDraft, kind: 'dt9837', devices: [id] };
+	/** Choose the one device of a draft whose station is one device. */
+	chooseOnly(kind: 'dt9837' | 'lanxi', id: string) {
+		this.stationDraft = { ...this.stationDraft, kind, devices: [id] };
+	}
+
+	/**
+	 * Add a LAN-XI module by its address. The service checks the address, asks what is there and
+	 * writes it in its own form, so the module added is the one the new list has and the old had not.
+	 */
+	async addModule(address: string): Promise<boolean> {
+		const before = lanxiStationOf(this.stations)?.addresses ?? [];
+		if (!(await this.setModules('Add Module', [...before, address]))) return false;
+		const added = (lanxiStationOf(this.stations)?.addresses ?? []).find((a) => !before.includes(a));
+		this.chooseStation('lanxi');
+		if (this.lanxiDevices.some((d) => d.id === added && !d.in_use)) this.chooseOnly('lanxi', added!);
+		return true;
+	}
+
+	/** Take a LAN-XI module's address off the list, and off the draft. */
+	async removeModule(address: string): Promise<boolean> {
+		const left = (lanxiStationOf(this.stations)?.addresses ?? []).filter((a) => a !== address);
+		if (!(await this.setModules('Remove Module', left))) return false;
+		if (this.stationDraft.kind === 'lanxi') {
+			if (left.length === 0 && this.lanxiDevices.length === 0) this.revertStation();
+			else this.toggleDevice(address, false);
+		}
+		return true;
+	}
+
+	private async setModules(verb: string, addresses: string[]): Promise<boolean> {
+		const list = await this.act<StationList>(verb, 'station.addresses', { kind: 'lanxi', addresses });
+		if (list) this.onStations(list);
+		return !!list;
 	}
 
 	/** Choose a simulator model for the draft: a name from `station.list`, or null for the one of the table's size. */
@@ -873,7 +915,7 @@ export class AcquireState {
 	}
 
 	/**
-	 * Select the drafted station. A physical DT9837A is an experimental station: the first time
+	 * Select the drafted station. A physical DT9837A or LAN-XI module is an experimental station: the first time
 	 * one is used in this window the operator is asked to confirm it (`experimentalAsk`), and the
 	 * selection is sent with the acknowledgment only after `confirmExperimental`.
 	 */
@@ -886,12 +928,12 @@ export class AcquireState {
 		else if (d.kind === 'ni') params = { kind: 'ni', devices: [...d.devices] };
 		else {
 			const id = d.devices[0];
-			const card = this.dt9837Devices.find((x) => x.id === id);
+			const card = [...this.dt9837Devices, ...this.lanxiDevices].find((x) => x.id === id);
 			if (card?.experimental && !this.experimentalConfirmed.has(id)) {
 				this.experimentalAsk = id;
 				return false;
 			}
-			params = { kind: 'dt9837', devices: [id], ...(card?.experimental ? { acknowledge_experimental: true } : {}) };
+			params = { kind: d.kind, devices: [id], ...(card?.experimental ? { acknowledge_experimental: true } : {}) };
 		}
 		const res = await this.act<{ selected: StationSelected }>('Use Station', 'station.select', params);
 		if (!res) return false;
@@ -902,7 +944,7 @@ export class AcquireState {
 		return true;
 	}
 
-	/** The operator confirmed the experimental DT9837A: select it with the acknowledgment. */
+	/** The operator confirmed the experimental station: select it with the acknowledgment. */
 	async confirmExperimental(): Promise<boolean> {
 		const id = this.experimentalAsk;
 		if (!id) return false;
@@ -911,7 +953,7 @@ export class AcquireState {
 		return this.useStation();
 	}
 
-	/** The operator did not confirm the experimental DT9837A: nothing is selected. */
+	/** The operator did not confirm the experimental station: nothing is selected. */
 	cancelExperimental() {
 		this.experimentalAsk = null;
 	}

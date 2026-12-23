@@ -21,7 +21,7 @@ import type {
 	StationList
 } from '../types';
 import { createControlServer, type ControlServerOptions } from './control';
-import { dt9837StationOf, niStationOf } from '../types';
+import { dt9837StationOf, lanxiStationOf, niStationOf } from '../types';
 import { mockSocketFactory, type MockServer } from './socket';
 
 const until = async (cond: () => boolean, ms = 5000) => {
@@ -176,7 +176,7 @@ describe('stations', () => {
 	it('lists the simulator and the NI chassis, and never tags driver-simulated devices HARDWARE', async () => {
 		const { c } = await setup();
 		const list = await c.request<StationList>('station.list');
-		expect(list.stations.map((s) => s.kind)).toEqual(['sim', 'ni', 'dt9837']);
+		expect(list.stations.map((s) => s.kind)).toEqual(['sim', 'ni', 'dt9837', 'lanxi']);
 		expect(list.selected).toMatchObject({ kind: 'sim', class: 'sim', source: 'SIM' });
 		const ni = niStationOf(list)!;
 		expect(ni.devices.map((d) => [d.id, d.parent, d.timing_family, d.simulated])).toEqual([
@@ -230,6 +230,23 @@ describe('stations', () => {
 		expect([refused.reason, refused.detail?.device]).toEqual(['experimental_not_acknowledged', 'DT9837A-1']);
 		const { selected } = await c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'dt9837', devices: ['DT9837A-1'], acknowledge_experimental: true });
 		expect(selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_real', source: 'HARDWARE', experimental: true, acknowledged_experimental: true });
+		c.close();
+	});
+
+	it('asks for LAN-XI modules only at the addresses given, and refuses what is not one address', async () => {
+		const { c } = await setup();
+		const lanxi = lanxiStationOf(await c.request<StationList>('station.list'))!;
+		expect([lanxi.available, lanxi.unavailable?.reason, lanxi.addresses]).toEqual([false, 'no_lanxi_addresses', []]);
+		const set = (addresses: unknown[]) => c.request<StationList>('station.addresses', { kind: 'lanxi', addresses });
+		const now = lanxiStationOf(await set(['192.168.1.20:80', '192.168.1.21']))!;
+		expect(now.addresses).toEqual(['192.168.1.20', '192.168.1.21']);
+		expect(now.devices.map((d) => d.id)).toEqual(['192.168.1.20']);
+		expect(now.unanswered.map((u) => u.address)).toEqual(['192.168.1.21']);
+		for (const wrong of [['module.local'], ['192.168.1.20', '192.168.1.20:80'], ['192.168.1.300']]) expect((await refusal(set(wrong))).reason).toBe('bad_params');
+		expect((await refusal(c.request('station.select', { kind: 'lanxi', devices: ['192.168.1.22'] }))).reason).toBe('hardware_busy');
+		const { selected } = await c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'lanxi', devices: ['192.168.1.20'], acknowledge_experimental: true });
+		expect(selected).toMatchObject({ kind: 'lanxi', class: 'lanxi_real', source: 'HARDWARE', inputs: 4, outputs: 0 });
+		expect((await refusal(set([]))).reason).toBe('bad_params');
 		c.close();
 	});
 });

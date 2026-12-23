@@ -17,6 +17,7 @@ use sds_control::station::NiScanner;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use support::modal;
 use support::schema::Schema;
 use support::{options, serve, sim_config, Client};
 
@@ -412,6 +413,124 @@ async fn a_recording_on_a_lanxi_module_says_what_it_ran_on() {
     let rms = (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
     assert!((rms - 0.5f64.sqrt()).abs() < 1e-3, "{rms} g RMS");
     assert_eq!(e.state(), "Idle", "the module is let go");
+}
+
+/// The Recorder opens at 12,800 Hz, which a module may not have: the refusal gives the
+/// rates it does, and the module is let go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rate_a_lanxi_module_does_not_list_is_refused_with_the_ones_it_does() {
+    let (e, at) = module("3050");
+    let (mut c, _) = client().await;
+    select(&mut c, &at).await;
+    bind(&mut c, json!([row(1, "control", &at, "ai1")])).await;
+    let cfg = json!({"acquisition": {"fs_hz": 12800}, "trigger": {"mode": "start", "record_s": 1}});
+    c.ok("recorder.configure", json!({"config": cfg})).await;
+    let said = c.refused("recorder.start", json!({})).await;
+    let words = said["message"].as_str().unwrap();
+    assert!(words.contains("12800 Hz"), "{said}");
+    assert!(words.contains("16384"), "{said}");
+    assert_eq!(e.state(), "Idle");
+}
+
+/// The 1024 Hz structure under the hammer: a 100 Hz mode that decays within a block.
+const HAMMER_FS: f64 = 1024.0;
+const MODE_W: f64 = std::f64::consts::TAU * 100.0 / HAMMER_FS;
+const MODE_R: f64 = 0.985;
+
+/// A blow of five samples, in volts, once every two seconds from one second on.
+fn blow(n: i64) -> f64 {
+    let k = (n - 1024).rem_euclid(2048);
+    if n >= 1024 && k < 5 {
+        0.5 * (std::f64::consts::PI * (k as f64 + 0.5) / 5.0).sin()
+    } else {
+        0.0
+    }
+}
+
+/// A Modal Test by hammer on a module: the FRF is the structure's, in gain and in phase,
+/// and the run drives nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hammer_test_on_a_lanxi_module_measures_the_structure() {
+    let e = Emulator::start(EmulatorParams {
+        type_number: "3050".into(),
+        firmware: "2.10.0.344".into(),
+        // At 1024 Hz the usual 256 would leave the loop a quarter of a second with none.
+        message_samples: 32,
+        signal: std::sync::Arc::new(|input, sample, _| {
+            let n = sample as i64;
+            if input == 1 {
+                return blow(n);
+            }
+            // The mode's impulse response summed over the last blow's samples.
+            let since = (n - 1024).rem_euclid(2048);
+            (0..5)
+                .filter(|j| since >= *j)
+                .map(|j| {
+                    let k = (since - j) as f64;
+                    blow(n - since + j) * 0.2 * MODE_R.powf(k) * (MODE_W * k).sin()
+                })
+                .sum()
+        }),
+        ..EmulatorParams::default()
+    })
+    .unwrap();
+    let at = e.addr().to_string();
+    let (mut c, _) = client().await;
+    select(&mut c, &at).await;
+    let mut rows = vec![
+        modal::row(1, "lbf", 100.0, 1, "reference"),
+        modal::row(2, "g", 50.0, 4, "response"),
+    ];
+    for (k, r) in rows.iter_mut().enumerate() {
+        r["physical"] = json!({"device": at, "channel": format!("ai{}", k + 1)});
+    }
+    bind(&mut c, json!(rows)).await;
+    let mut cfg = modal::impact_config();
+    cfg["roving"]["points"]["count"] = json!(1);
+    c.ok("modal_test.configure", json!({"config": cfg})).await;
+    let s = c.ok("modal_test.start", json!({})).await;
+    assert_eq!(s["source"], "HARDWARE", "{s}");
+    c.ok("modal_test.arm", json!({})).await;
+    modal::until(&mut c, Duration::from_secs(40), "one point", |s| {
+        s["counts"]["totals"]["points_measured"] == 1
+    })
+    .await;
+    c.ok("modal_test.end", json!({})).await;
+    let fin = modal::until(&mut c, Duration::from_secs(20), "the end", |s| {
+        s["state"] == "finished"
+    })
+    .await;
+    let folder = PathBuf::from(fin["record"]["folder"].as_str().unwrap());
+    modal::record_done(&mut c, &folder).await;
+    assert_eq!(
+        modal::read(&folder.join("run.json"))["station"]["class"],
+        "lanxi_real"
+    );
+    let (_, frf, start, step) = modal::frf_records(&folder);
+    // z^-1 on the unit circle, and the closed form of the impulse response above.
+    for f in [60.0, 95.0, 100.0, 105.0, 200.0] {
+        let line = ((f - start) / step).round() as usize;
+        let w = std::f64::consts::TAU * (start + line as f64 * step) / HAMMER_FS;
+        let z = |k: f64| (((w * k).cos()), -((w * k).sin()));
+        let top = (
+            0.2 * MODE_R * MODE_W.sin() * z(1.0).0,
+            0.2 * MODE_R * MODE_W.sin() * z(1.0).1,
+        );
+        let (a, b) = (-2.0 * MODE_R * MODE_W.cos(), MODE_R * MODE_R);
+        let bottom = (
+            1.0 + a * z(1.0).0 + b * z(2.0).0,
+            a * z(1.0).1 + b * z(2.0).1,
+        );
+        let d = bottom.0.powi(2) + bottom.1.powi(2);
+        let want = (
+            (top.0 * bottom.0 + top.1 * bottom.1) / d,
+            (top.1 * bottom.0 - top.0 * bottom.1) / d,
+        );
+        let got = frf[0][0][0][line];
+        let off = (got.0 - want.0).hypot(got.1 - want.1) / want.0.hypot(want.1);
+        assert!(off < 0.01, "{f} Hz: {got:?} g/lbf, not {want:?}");
+    }
+    assert!(e.commands().iter().all(|c| !c.contains("generator")));
 }
 
 /// A drive row finds no output to bind, and a run that drives is refused by name. Neither
