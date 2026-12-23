@@ -382,6 +382,16 @@ OPERATIONS: dict[str, int | None] = {
     'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
+    # shock events in Specify (`ops_specify_shock`)
+    'project.suggest_shock_settings': PLAN,
+    'project.screen_shocks': PLAN,
+    'project.condition_shocks': PLAN,
+    'project.reduce_shocks': PLAN,
+    'project.limit_shocks': PLAN,
+    'project.shape_shock': PLAN,
+    'project.margin_shock': PLAN,
+    'project.synthesize_shock_pulse': PLAN,
+    'project.replicate_shock': PLAN,
 }
 
 

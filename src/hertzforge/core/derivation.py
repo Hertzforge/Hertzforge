@@ -1012,6 +1012,8 @@ def replay(project: Any, record: DerivationRecord,
         from ..service.ops_environment import run_operation as run
 
     scratch, hashes = _scratch(project, record)
+    # a step may rest on what a person accepted, which is in the record and not in its params
+    scratch.accepted = record.acceptances
 
     def against(name: str, recorded: str) -> dict[str, Any]:
         found = hashes.get(name)

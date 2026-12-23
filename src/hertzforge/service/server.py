@@ -790,6 +790,8 @@ class Connection:
                     scratch = _preview_copy(project, *(
                         values[p.name] for p in op.params
                         if (p.kinds or p.verb) and values.get(p.name) in project))
+                    if op.preview_reads is not None:
+                        op.preview_reads(project, scratch, values)
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)

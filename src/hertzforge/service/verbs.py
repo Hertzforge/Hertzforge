@@ -139,6 +139,11 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_environment_source': 'Remove Source', 'plan_specifications': 'To Issue',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
+    # shock events in Specify (`ops_specify_shock`)
+    'suggest_shock_settings': 'Suggest', 'screen_shocks': 'Screen Shocks',
+    'condition_shocks': 'Condition Shocks', 'reduce_shocks': 'Reduce Shocks',
+    'limit_shocks': 'Shock Limit', 'shape_shock': 'Shape Shock', 'margin_shock': 'Shock Margin',
+    'synthesize_shock_pulse': 'Shock Pulse', 'replicate_shock': 'Replicate Shock',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {
