@@ -384,6 +384,12 @@ When identification has its frames, the outputs ramp to zero and stop. They stay
 the gates, an override and the prediction, however long those take, and start again when the loop
 engages.
 
+Some stations hold the drive for longer than one loop's record before they play it. On those,
+identification plays on until each level it tries is being heard, and measures the delay. The loop
+then waits the same way: the law acts once for each of its drives that has been heard, a new level is
+judged once it is heard, and a controlled stop goes on until the end of its ramp has been played. The
+delay is measured in records, so more points or more frames in a loop make it wait for fewer of them.
+
 ### The Gates and the Override
 
 When identification is done, the Predict step comes forward. **Identification Gates** shows the

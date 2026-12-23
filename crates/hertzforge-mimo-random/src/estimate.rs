@@ -149,17 +149,81 @@ pub fn whitened_lag(
     }
     let n = 1usize << len.ilog2().min(LAG_WINDOW_LOG2);
     let hann = window::hann(n);
-    let spectrum = |x: &[f64]| {
-        let mut z: Vec<(f64, f64)> = x.iter().zip(&hann).map(|(v, w)| (v * w, 0.0)).collect();
+    let y = window_spectra(controls, &hann);
+    let d = window_spectra(&[drive], &hann);
+    let power = whitened_power(&y, &d[0], band, nfft);
+    let mut best = (0usize, 0.0f64);
+    for lag in 0..=max_lag.min(n - 1) {
+        let p = power[(n - lag) % n];
+        if p > best.1 {
+            best = (lag, p);
+        }
+    }
+    best.0
+}
+
+/// [`whitened_lag`] for a station that holds more drive than a record is long: the lag in
+/// `0..=max_lag`, whatever the length of the controls, over as much of `drive` before the
+/// controls' end as is there.
+///
+/// The drive's window is moved back half a window at a time, and a quarter of a window is
+/// read to each side of where it stands, so every lag is read with two thirds of the
+/// windows' weight in common or more. The highest peak of all is the lag. Two transforms for
+/// each control and one for the drive at every half window.
+pub fn long_whitened_lag(
+    controls: &[&[f64]],
+    drive: &[f64],
+    band: (usize, usize),
+    nfft: usize,
+    max_lag: usize,
+) -> usize {
+    let len = controls.first().map(|c| c.len()).unwrap_or(0);
+    if len < 4 || drive.len() < len || nfft == 0 {
+        return 0;
+    }
+    let n = 1usize << len.ilog2().min(LAG_WINDOW_LOG2);
+    let hann = window::hann(n);
+    let y = window_spectra(controls, &hann);
+    let mut best = (0usize, 0.0f64);
+    let mut back = 0;
+    while back <= max_lag + n / 4 && back + n <= drive.len() {
+        let d = window_spectra(&[&drive[..drive.len() - back]], &hann);
+        let power = whitened_power(&y, &d[0], band, nfft);
+        for lag in back.saturating_sub(n / 4)..=(back + n / 4).min(max_lag) {
+            let p = power[(n + back - lag) % n];
+            if p > best.1 {
+                best = (lag, p);
+            }
+        }
+        back += n / 2;
+    }
+    best.0
+}
+
+/// The transform of the last window of each record.
+fn window_spectra(records: &[&[f64]], hann: &[f64]) -> Vec<Vec<fft::Cplx>> {
+    let of = |x: &&[f64]| {
+        let last = &x[x.len() - hann.len()..];
+        let mut z: Vec<fft::Cplx> = last.iter().zip(hann).map(|(v, w)| (v * w, 0.0)).collect();
         fft::fft_in_place(&mut z);
         z
     };
-    let d = spectrum(&drive[drive.len() - n..]);
+    records.iter().map(of).collect()
+}
+
+/// The whitened circular correlation of the controls' transforms with the drive's, in power,
+/// summed over the controls. Index `n - d` is the lag `d`.
+fn whitened_power(
+    controls: &[Vec<fft::Cplx>],
+    d: &[fft::Cplx],
+    band: (usize, usize),
+    nfft: usize,
+) -> Vec<f64> {
+    let n = d.len();
     let lo = band.0 * n / nfft;
     let hi = (band.1 * n / nfft).min(n / 2);
     let mut power = vec![0.0f64; n];
-    for r in controls {
-        let y = spectrum(&r[r.len() - n..]);
+    for y in controls {
         let mut c = vec![(0.0f64, 0.0f64); n];
         for k in lo..hi {
             let v = C64::new(y[k].0, y[k].1) * C64::new(d[k].0, -d[k].1);
@@ -173,14 +237,7 @@ pub fn whitened_lag(
             *p += v.0 * v.0 + v.1 * v.1;
         }
     }
-    let mut best = (0usize, 0.0f64);
-    for lag in 0..=max_lag.min(n - 1) {
-        let p = power[(n - lag) % n];
-        if p > best.1 {
-            best = (lag, p);
-        }
-    }
-    best.0
+    power
 }
 
 /// The time-domain lag search, kept for the MIMO TWR and MIMO Mixed services,
@@ -788,6 +845,31 @@ mod tests {
         let s = lag_scores(&[&x], &drive, 100);
         assert!(s.iter().all(|&v| v == 0.0));
         assert_eq!(best_lag(&[&x], &drive, 100), 0);
+    }
+
+    /// A lag longer than the records, at the edges of the windows the search moves by and
+    /// between them, through noise: found to the frame, and a short lag as well.
+    #[test]
+    fn a_lag_longer_than_the_records_is_found_to_the_frame() {
+        let (len, longest) = (9216, 40_000);
+        let drive = band_noise(len + longest, 21, 25.0, 2000.0);
+        for lag in [0, 40, 2047, 2048, 6144, 9216, 30_760, 39_999] {
+            let end = drive.len() - lag;
+            let from = end.saturating_sub(len);
+            let y: Vec<f64> = drive[from..end]
+                .iter()
+                .zip(noise(len, 22))
+                .map(|(v, n)| 0.5 * v + 0.2 * n)
+                .collect();
+            assert_eq!(y.len(), len);
+            let got = long_whitened_lag(&[&y], &drive, BAND, NFFT, longest);
+            assert_eq!(got, lag);
+        }
+        let silent = vec![0.0; len];
+        assert_eq!(
+            long_whitened_lag(&[&silent], &drive, BAND, NFFT, longest),
+            0
+        );
     }
 
     /// The diagonal equals the workspace's own Welch PSD, and the cross spectrum
