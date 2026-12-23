@@ -110,6 +110,7 @@ crates/hertzforge-dsp               the control math: synthesis, servos, estimat
 crates/hertzforge-sdm               spectral density matrices and the multiple-output law boundary
 crates/hertzforge-breakpoints       references and limit profiles, read from files
 crates/hertzforge-reference         the multiple-output reference, read from files and checked
+crates/hertzforge-article-model     the measured response of a test article, read from files and checked
 crates/hertzforge-channel-table     channel sensitivities, ranges and abort limits, read from files
 crates/hertzforge-shaker-db         shaker ratings the kinematic limits come from
 

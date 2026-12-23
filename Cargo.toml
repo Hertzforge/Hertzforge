@@ -17,6 +17,7 @@ license = "MIT"
 # referenced. The control service reaches only the controller crates on its reviewed
 # list (crates/sds-control/tests/forbidden_deps.rs enforces it).
 [workspace.dependencies]
+hertzforge-article-model = { path = "crates/hertzforge-article-model" }
 hertzforge-breakpoints = { path = "crates/hertzforge-breakpoints" }
 hertzforge-capture = { path = "crates/hertzforge-capture" }
 hertzforge-channel-table = { path = "crates/hertzforge-channel-table" }
