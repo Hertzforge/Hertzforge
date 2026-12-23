@@ -19,7 +19,7 @@ import contextlib
 import copy
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
@@ -244,12 +244,19 @@ def retarget(obj: Any, mapping: dict[str, str]) -> None:
     Matched modes name their two shape sets, and a report's blocks name
     the objects they draw from. When one of those objects is renamed,
     the reference has to be changed with it, or the report figure has
-    nothing to draw. The object is changed in place.
+    nothing to draw. The object is changed in place. The mapping is applied
+    at once: with `X` renamed `X (2)` and `X (2)` renamed `X (3)`, each
+    reference takes one step.
     """
     follow = getattr(obj, 'rename_source', None)
     if callable(follow):                            # MatchedModes
-        for old, new in mapping.items():
-            follow(old, new)
+        # through names nothing has, so one renamed is not taken for another
+        moved = [(old, f'\0{k}', new) for k, (old, new) in enumerate(mapping.items())
+                 if old != new]
+        for old, between, _new in moved:
+            follow(old, between)
+        for _old, between, new in moved:
+            follow(between, new)
     # the type, not the attribute: a Geometry grew a `blocks` of its own
     # (its element groups, now `groups`), and duck-typing walked those instead — a
     # rename then died inside a Qt signal, where the traceback goes
@@ -817,16 +824,29 @@ class Project(dict):
             The name the object was added under, unique within the
             project.
         """
-        unique, n = str(name), 1
-        while unique in self or unique in self.unresolved:
-            n += 1
-            unique = f'{name} ({n})'
+        unique = self._unique(name)
         self[unique] = obj
         # a recipe kept under a removed name is not this object's
         self.provenance.pop(unique, None)
         if self.active_geometry is None and isinstance(obj, Geometry):
             self.active_geometry = unique
         return unique
+
+    def _unique(self, name: str, taken: Collection[str] = ()) -> str:
+        """`name`, numbered when an object has it or it is in `taken`."""
+        unique, n = str(name), 1
+        while unique in self or unique in self.unresolved or unique in taken:
+            n += 1
+            unique = f'{name} ({n})'
+        return unique
+
+    def _both_named(self, old: str, new: str) -> str | None:
+        """The environment or derivation that names both `old` and `new`,
+        one of which is not in the project any more; None when none does.
+        One object would then stand for two."""
+        return next((name for name, obj in self.items()
+                     if isinstance(obj, (Environment, DerivationRecord))
+                     and any({old, new} <= set(names) for names in obj.names_together())), None)
 
     def duplicate(self, *names: Any) -> list[str]:
         """Copy objects and add the copies beside them, as Copy and Paste
@@ -944,7 +964,12 @@ class Project(dict):
                     state[1]))
         self.project_type = project_type_of(str(path)) or self.project_type
         if isinstance(result, Project):
-            mapping = {name: self.add(name, obj)
+            # a name the file's environments and derivations hold for an object it does not
+            # is not given to another, which would then stand for both
+            missing = {each for obj in result.values()
+                       if isinstance(obj, (Environment, DerivationRecord))
+                       for names in obj.names_together() for each in names} - set(result)
+            mapping = {name: self.add(self._unique(name, missing), obj)
                        for name, obj in result.items()}
             self.data_index.adopt(result.data_index, mapping)
             if indexed:
@@ -1127,7 +1152,9 @@ class Project(dict):
         records and the active geometry all refer to objects by name,
         and each is updated so that no report figure is left pointing
         at the old name. An unknown `old` raises KeyError; a `new` that
-        is empty or already in use raises ValueError.
+        is empty or already in use raises ValueError, as does one that an
+        environment or a derivation that names `old` has for another
+        object, no longer in the project.
 
         Parameters
         ----------
@@ -1147,6 +1174,10 @@ class Project(dict):
             raise ValueError(f'name {new!r} is already in use')
         if not str(new).strip():
             raise ValueError('name cannot be empty')
+        both = self._both_named(old, new)
+        if both is not None:
+            raise ValueError(f'{both!r} names both {old!r} and {new!r}, which is not in the '
+                             'project now, so one object would stand for the two')
         # rebuilt rather than popped, so the order the tree shows holds
         items = [(new if name == old else name, obj)
                  for name, obj in self.items()]

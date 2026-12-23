@@ -398,7 +398,8 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     if versions:
         rows.append(v.row('Version', f'Recorded with {", ".join(versions)} and run with '
                                      f'{said["software"]}', None, 'info'))
-    inputs = [[each['name'], _now(each), _largest([each]),
+    inputs = [[each['name'] if each['now_called'] == each['name'] else
+               f'{each["name"]}, now called {each["now_called"]}', _now(each), _largest([each]),
                each['recorded'], each['found'] or ''] for each in said['inputs']]
     steps = [[str(each['step'] + 1), STAGE_LABELS[each['stage']], each['operation'],
               STATUS[each['status']], _largest(each['produced']), each['why'],

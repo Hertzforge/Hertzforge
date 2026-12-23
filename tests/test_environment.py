@@ -6,6 +6,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, SIM, Psd
+from hertzforge.core.derivation import replay
 from hertzforge.core.environment import (
     CHANGED,
     KINDS,
@@ -215,3 +216,73 @@ def test_a_models_result_is_known_by_the_comment_its_reader_gives_it():
     from hertzforge.io.exodus import PREDICTION
 
     assert PREDICTED == PREDICTION
+
+
+def chained():
+    """A project with an environment, an open derivation and an issued one over `X` and
+    `X (2)`."""
+    p = Project('Chained')
+    p.add('X', flight(1.0))
+    p.add('X (2)', flight(2.0))
+    p.new_environment('Life')
+    p['Life'].add_event('Cruise', 'random', 60.0)
+    for name in ('X', 'X (2)'):
+        p.add_source('Life', 'Cruise', name, 'field')
+    for name in ('Issued', 'Open'):
+        step(p, p.start_derivation('Life', 'Cruise', name), ['X', 'X (2)'])
+    p.issue_derivation('Issued', 'A. Person')
+    return p
+
+
+def test_an_import_whose_names_shift_by_one_keeps_two_sources_two(tmp_path):
+    path = chained().save(tmp_path / 'two.hforge')
+    p = Project('Host')
+    p.add('X', flight(8.0))
+    p.import_file(path)
+    assert p['X'] is not p['X (2)'] and p['X'].ordinate[0, 0] == 8.0
+    names = ['X (2)', 'X (2) (2)']
+    assert [s['object'] for s in p['Life'].event('Cruise')['sources']] == names
+    assert set(p['Life'].source_states(p).values()) == {UNCHANGED}
+    assert [e['name'] for e in p['Open'].steps[0]['reads']] == names
+    assert p['Open'].steps[0]['params']['source'] == names[0]
+    assert p['Open'].steps[0]['params']['more'] == names[1]
+    record = p['Issued']
+    assert record.intact and [e['name'] for e in record.steps[0]['reads']] == ['X', 'X (2)']
+    assert record.names_together()[0][:2] == names
+    for each in ('Open', 'Issued'):
+        assert replay(p, p[each])['matches'], each
+
+
+def test_an_import_does_not_take_the_name_of_a_source_that_is_gone(tmp_path):
+    """The file names `X (2)` and does not hold it, and its `X` needs another name here."""
+    p = chained()
+    p.remove('X (2)')
+    path = p.save(tmp_path / 'gone.hforge')
+    host = Project('Host')
+    host.add('X', flight(8.0))
+    host.import_file(path)
+    assert [s['object'] for s in host['Life'].event('Cruise')['sources']] == ['X (3)', 'X (2)']
+    assert host['Life'].source_states(host) == {('Cruise', 'X (3)'): UNCHANGED,
+                                                ('Cruise', 'X (2)'): MISSING}
+
+
+def test_a_rename_does_not_make_two_sources_one():
+    p = chained()
+    p.remove('X (2)')
+    with pytest.raises(ValueError, match=r"names both 'X' and 'X \(2\)'"):
+        p.rename('X', 'X (2)')
+    assert 'X' in p and [s['object'] for s in p['Life'].event('Cruise')['sources']] == [
+        'X', 'X (2)']
+    p.add('Back', flight(2.0))
+    assert p.rename('Back', 'X (2)') == 'X (2)', 'one put back under its name is that source'
+    assert set(p['Life'].source_states(p).values()) == {UNCHANGED}
+
+
+def test_a_replay_says_an_input_of_an_issued_record_is_gone_or_renamed():
+    p = chained()
+    p.rename('X', 'First')
+    p.remove('X (2)')
+    said = replay(p, p['Issued'])
+    assert [(e['name'], e['now_called'], e['found'] is None) for e in said['inputs']] == [
+        ('X', 'First', False), ('X (2)', 'X (2)', True)]
+    assert not said['matches'] and p['Issued'].intact

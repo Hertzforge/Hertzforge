@@ -368,6 +368,13 @@ class Environment:
                     if revision[key] == old:
                         revision[key] = new
 
+    def names_together(self) -> list[list[str]]:
+        """The objects it names, a list for each place where two have to
+        stay two: an event's sources, and what was issued."""
+        return [*([source['object'] for source in event['sources']] for event in self.events),
+                [revision[key] for issued in self.specifications
+                 for revision in issued['revisions'] for key in ('specification', 'record')]]
+
     def describe(self) -> str:
         """A few words on it: how many events, sources and specifications."""
         counts = [(len(self.events), 'event'),

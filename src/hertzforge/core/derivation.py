@@ -289,6 +289,11 @@ class DerivationRecord:
         return list(dict.fromkeys(entry['name'] for step in self._steps
                                   for entry in (*step['reads'], *step['produced'])))
 
+    def names_together(self) -> list[list[str]]:
+        """The objects it names, as they are called now, which have to stay
+        as many as they are."""
+        return [[self.aliases.get(name, name) for name in self.names()]]
+
     def inputs(self) -> dict[str, str]:
         """{name: hash} of what the derivation starts from: every object a
         step read that no step before it produced."""
@@ -736,7 +741,9 @@ def replay(project: Any, record: DerivationRecord,
         confirmed (`UNCONFIRMED`: a record that holds only a sample of the
         values, and the sample agrees). `identical`: true when all
         that was to the bit. `tolerance`, as given. `inputs`: per input,
-        `name`, `recorded` and `found` hashes (None when it is gone),
+        `name`, `now_called` (its name in the project, which a rename
+        since an issue changed), `recorded` and `found` hashes (None when
+        it is gone),
         `matches`, and what `core.fingerprint.compare` says (`verdict`,
         `difference`, `tolerance`, `where`, `added`, `by`), its `by` 'hash'
         where the hash settled it. `steps`: per step, `step` (from 0),
@@ -767,7 +774,8 @@ def replay(project: Any, record: DerivationRecord,
         return {**said, **compare(record.fingerprint(name, recorded), scratch[name], tolerance,
                                   held)}
 
-    inputs = [against(name, recorded) for name, recorded in record.inputs().items()]
+    inputs = [{**against(name, recorded), 'now_called': record.aliases.get(name, name)}
+              for name, recorded in record.inputs().items()]
     for each in inputs:
         each['matches'] = each['verdict'] in (IDENTICAL, WITHIN)
     objects: dict[str, Any] = {}
