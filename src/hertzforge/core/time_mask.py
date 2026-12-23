@@ -233,12 +233,18 @@ class TimeMask:
             runs.append((first, stop))
         return self.mark_runs(runs, reason, channel)
 
-    def clear(self, flags: ArrayLike, channel: int | None = None) -> TimeMask:
-        """This mask with the samples `flags` is True at valid again: for
-        samples a stated repair has put values in."""
+    def clear(self, flags: ArrayLike, channel: int | None = None,
+              reasons: Iterable[str] | None = None) -> TimeMask:
+        """This mask with the marks taken off the samples `flags` is True
+        at: for samples a stated repair has put values in. With `reasons`,
+        only the marks made for those, so a sample masked for another
+        reason too stays masked."""
+        bits = np.uint8(0xFF) if reasons is None else np.uint8(
+            sum(int(_BIT[_reason(r)]) for r in set(reasons)))
         codes = self.codes.copy()
         rows = codes[self._rows(channel)]
-        rows[np.broadcast_to(np.asarray(flags, dtype=bool), rows.shape)] = 0
+        rows[np.broadcast_to(np.asarray(flags, dtype=bool),
+                             rows.shape)] &= ~bits
         return self._with(codes)
 
     def union(self, other: TimeMask) -> TimeMask:

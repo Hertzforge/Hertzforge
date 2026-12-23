@@ -915,6 +915,79 @@ def test_a_repair_that_loses_samples_masks_them():
     assert np.isnan(fixed.ordinate[0, -4:]).all()
 
 
+def _marked_channel():
+    """One channel masked for every reason, at stated samples, with the
+    values gone where a gap and a missing value are."""
+    history = synthetic(seconds=4.0, channels=2, seed=41)
+    row = history.ordinate[0]
+    row[1000:1003] = row[2000:2002] = np.nan
+    mask = TimeMask.empty(row.size, RATE, 2)
+    for reason, run in (('gap', (1000, 1003)), ('missing', (2000, 2002)),
+                        ('clipped', (3000, 3003)), ('flat', (4000, 4020)),
+                        ('spike', (5000, 5001)), ('user', (6000, 6500))):
+        mask = mask.mark_runs([run], reason, 0)
+    return history, mask
+
+
+def _left(before, after):
+    """The reasons that lost a mark, and those that gained one."""
+    names = ('gap', 'missing', 'flat', 'clipped', 'spike', 'user')
+    return ({r for r in names if set(runs(before, r)) - set(runs(after, r))},
+            {r for r in names if set(runs(after, r)) - set(runs(before, r))})
+
+
+@pytest.mark.parametrize('told', [True, False])
+def test_a_filled_gap_clears_only_its_own_marks(told):
+    """Whether or not the repair was told which samples are data."""
+    history, mask = _marked_channel()
+    filled = fill_gap(history.ordinate[0], mask.valid[0] if told else None,
+                      method='linear')
+    _out, after, repair = with_repair(history, mask, 0, filled)
+    assert _left(mask, after) == ({'gap', 'missing'}, set())
+    assert repair.cleared == {'gap': ((1000, 1003),),
+                              'missing': ((2000, 2002),)}
+    assert repair.marked == {}
+    np.testing.assert_array_equal(after.codes[1], mask.codes[1])
+
+
+def test_a_replaced_spike_clears_only_itself():
+    history, mask = _marked_channel()
+    # inside the stretch a person marked, too: that mark stands
+    both = mask.mark_runs([(6100, 6101)], 'spike', 0)
+    done = replace_spikes(history.ordinate[0], [(5000, 5001), (6100, 6101)])
+    _out, after, repair = with_repair(history, both, 0, done)
+    assert _left(both, after) == ({'spike'}, set())
+    assert repair.cleared == {'spike': ((5000, 5001), (6100, 6101))}
+    assert after.valid[0, 5000] and not after.valid[0, 6100]
+    json.dumps(repair.as_dict(), allow_nan=False)
+
+
+def test_a_repair_of_the_whole_channel_clears_nothing():
+    history, mask = _marked_channel()
+    x = np.nan_to_num(history.ordinate[0])
+    for done in (remove_trend(x), high_pass(x, RATE, corner=5.0),
+                 fill_gap(x)):
+        _out, after, repair = with_repair(history, mask, 0, done)
+        np.testing.assert_array_equal(after.codes, mask.codes)
+        assert repair.cleared == {} and repair.marked == {}
+
+
+@pytest.mark.parametrize('late', [3.0, -3.0, 3.4])
+def test_alignment_moves_the_marks_with_the_samples(late):
+    history, mask = _marked_channel()
+    done = align(history.ordinate[0], late / RATE, RATE)
+    out, after, repair = with_repair(history, mask, 0, done)
+    whole, reach = round(late), 32 if late % 1 else 0
+    assert runs(after, 'clipped') == [(3000 - whole - reach,
+                                       3003 - whole + reach)]
+    assert runs(after, 'user') == [(6000 - whole - reach,
+                                    6500 - whole + reach)]
+    # what is valid after holds a number, and the record's end does not
+    assert np.isfinite(out.ordinate[0][after.valid[0]]).all()
+    assert not after.valid[0, -1 if late > 0 else 0]
+    assert repair.marked['user'] and repair.marked['gap']
+
+
 def test_a_missing_sample_in_a_mask_is_not_reported_twice():
     history = synthetic(faults={0: Faults(missing=((100, 103),))})
     mask = TimeMask.empty(history.ordinate.size, RATE).mark_runs(

@@ -96,6 +96,7 @@ from .specify_findings import MOST_LISTED, SpecifyFinding, plain
 from .time_mask import (
     FLAT_SAMPLES,
     JUMP,
+    REASONS,
     TimeMask,
     flat_samples,
     missing_samples,
@@ -823,7 +824,9 @@ class Repair:
     replaced, empty when it changed the whole channel, `samples` how many
     changed, `largest_change` the most any one did, in the channel's own
     units (0 where a masked sample was filled, since nothing was there),
-    and `settings` what it was done with.
+    and `settings` what it was done with. `cleared` and `marked` are what
+    `with_repair` changed in the mask, {reason: (first, stop) runs}: marks
+    taken off and marks put on.
     """
 
     kind: str
@@ -832,6 +835,8 @@ class Repair:
     runs: tuple[tuple[int, int], ...] = ()
     settings: dict[str, Any] = field(default_factory=dict)
     channel: str = ''
+    cleared: dict[str, Any] = field(default_factory=dict)
+    marked: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """The repair as JSON holds it."""
@@ -1806,9 +1811,16 @@ def align(values: ArrayLike, skew: float, sample_rate: float,
 def with_repair(history: TimeHistory, mask: TimeMask | None, channel: int,
                 repaired: Repaired) -> tuple[TimeHistory, TimeMask, Repair]:
     """(history, mask, repair) with one channel's repair put in: a new
-    history, its mask with the samples the repair filled made valid and
-    the ones it could not reach masked as a gap, and the repair naming
-    its channel, for `masked_psds` to carry."""
+    history, its mask, and the repair naming its channel and what it
+    changed in the mask, for `masked_psds` to carry.
+
+    Only the marks a repair answers come off, and only at the samples it
+    replaced (`Repair.runs`): 'gap' and 'missing' where a gap was filled,
+    'spike' where a spike was replaced. A sample that is also clipped, or
+    that a person marked, stays masked. `align` moves the channel's marks
+    with its samples. A sample the repair could not reach is masked as a
+    gap.
+    """
     from .data import TimeHistory
     from .filters import carrying_marks
 
@@ -1819,11 +1831,40 @@ def with_repair(history: TimeHistory, mask: TimeMask | None, channel: int,
     out = carrying_marks(history, TimeHistory(
         history.abscissa, rows, **history.record_fields()))
     out.source = history.source
-    before = full.valid[channel]
-    full = full.clear(repaired.valid, channel).mark(
-        before & ~repaired.valid, 'gap', channel)
-    return out, full, replace(repaired.repair,
-                              channel=history.record_label(channel))
+    repair, held = repaired.repair, full.codes[channel].copy()
+    if repair.kind == 'align':
+        full = _moved(full, channel, repair.settings)
+    elif repair.kind == 'interpolate':
+        filled = np.zeros(full.samples, dtype=bool)
+        for first, stop in repair.runs:
+            filled[first:stop] = True
+        full = full.clear(filled, channel, ('spike',) if repair.settings.get(
+            'of') == 'spikes' else ('gap', 'missing'))
+    full = full.mark(full.valid[channel] & ~repaired.valid, 'gap', channel)
+    now = full.codes[channel]
+    changed = {'cleared': held & ~now, 'marked': now & ~held}
+    return out, full, replace(
+        repair, channel=history.record_label(channel),
+        **{what: {reason: tuple((r.first, r.stop) for r in found)
+                  for k, reason in enumerate(REASONS)
+                  if (found := runs_of(codes & (1 << k)))}
+           for what, codes in changed.items()})
+
+
+def _moved(mask: TimeMask, channel: int, settings: Mapping[str, Any]
+           ) -> TimeMask:
+    """The mask with one channel's marks where `align` moved its samples,
+    each spread over the reach of the interpolation."""
+    whole, size = int(settings['whole_samples']), mask.samples
+    reach = (int(settings['half_width'])
+             if abs(settings['part_sample']) > 1e-6 else 0)
+    out = mask.clear(np.ones(size, dtype=bool), channel)
+    for reason in REASONS:
+        runs = [(max(r.first - whole - reach, 0),
+                 min(r.stop - whole + reach, size))
+                for r in mask.runs(channel, reason)]
+        out = out.mark_runs([r for r in runs if r[0] < r[1]], reason, channel)
+    return out
 
 
 # ---- the whole screen ---------------------------------------------------
