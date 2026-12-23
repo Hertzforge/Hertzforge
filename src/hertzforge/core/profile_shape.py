@@ -58,6 +58,9 @@ The weighting is the project's own construction (see the function).
 
 References
 ----------
+The named levels and the standard deviation assumed for few records are
+those of these documents; the fitting is worked out above.
+
 1. SMC-S-016 (2014), *Test Requirements for Launch, Upper-Stage and
    Space Vehicles*, 3.51 and B.1.1. The P95/50 and P99/90 levels, and a
    standard deviation of 3 dB assumed where data are few.

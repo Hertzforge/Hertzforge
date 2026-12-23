@@ -72,6 +72,21 @@ histories; so the result is one `TransientSpecification` with a record
 per control on one time vector, which that function takes. The
 conditioning is done by then, so it is called with ``remove_mean=False``
 and ``fix_ends=False``.
+
+References
+----------
+The steps are standard conditioning, set out in these; the correction
+that puts a record at rest is worked out above. The filters' own
+references are in `core.filters` and those of the ranking measures in
+`core.fatigue` and `core.averaging`.
+
+1. Boore, D. M., & Bommer, J. J. (2005). "Processing of strong-motion
+   accelerograms: needs, options and consequences." *Soil Dynamics
+   and Earthquake Engineering*. The drift a double integration invents,
+   and what filtering does and does not cure.
+2. Harris, F. J. (1978). "On the Use of Windows for Harmonic Analysis
+   with the Discrete Fourier Transform." *Proceedings of the IEEE*. The
+   tapered cosine window.
 """
 
 from __future__ import annotations

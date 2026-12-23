@@ -53,6 +53,10 @@ for them, and each is an argument.
 
 References
 ----------
+The limits and the reverse arrangements test follow the first; the
+estimators and their random errors are standard and are set out in the
+others. A default taken from one names it where it is defined.
+
 1. Himelblau, H., Wise, J. H., Piersol, A. G., & Grundvig, M. R. (1994).
    *Handbook for Dynamic Data Acquisition and Analysis*, IES-RP 012.1.
    Clipping (4.3.1), spikes beyond four standard deviations (4.3.3), the

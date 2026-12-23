@@ -61,6 +61,10 @@ is the one whose least line has the least area over the limit.
 
 References
 ----------
+The validity checks follow the second and the durations the first; the
+tolerances are the values printed in the document named beside each. The
+shaped line is worked out above.
+
 1. MIL-STD-810H (2019), *Environmental Engineering Considerations and
    Laboratory Tests*, Method 516.8, Shock, and Method 517.3, Pyroshock:
    the velocity check, the spectrum's parameters, the effective

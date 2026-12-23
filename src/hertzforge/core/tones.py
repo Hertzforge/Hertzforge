@@ -68,6 +68,10 @@ Everything is in the units the record is stored in (SI).
 
 References
 ----------
+The signs a sine is told by, and the way its amplitude and its floor are
+read, follow the first; the statistics each test is held against are
+standard and are set out in the others.
+
 1. MIL-STD-810H (2019). *Environmental Engineering Considerations and
    Laboratory Tests*, Method 514.8, Annex F. The width of harmonics and the
    band-passed histogram as signs of a sine, the block-to-block deviation at

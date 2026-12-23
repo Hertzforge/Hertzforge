@@ -31,9 +31,13 @@ flat run, `FLAT_SAMPLES`. Both are arguments.
 
 References
 ----------
+That a stretch with missing samples is left out of an average, and the
+same one for every channel, is what both of these ask for; the grid and
+the mask are bookkeeping of this project's own.
+
 1. Himelblau, H., Wise, J. H., Piersol, A. G., & Grundvig, M. R. (1994).
    *Handbook for Dynamic Data Acquisition and Analysis*, IES-RP 012.1.
-   Section 4.6.4: no transform is taken over a segment holding a
+   Paragraph 4.6.4: no transform is taken over a segment holding a
    discontinuity, and one experiment's channels are analyzed over the
    same segments.
 2. Department of Defense (2019). *MIL-STD-810H, Environmental
