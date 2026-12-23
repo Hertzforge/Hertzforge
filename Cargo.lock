@@ -1121,6 +1121,11 @@ version = "0.1.54"
 [[package]]
 name = "hertzforge-lanxi-proto"
 version = "0.1.54"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "hertzforge-law-band-average-math"

@@ -283,8 +283,9 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// native library is linked. deny.toml lets only the station factory name it.
 ///
 /// `hertzforge-lanxi-proto` was written here as well (2026-12-22), from the vendor's
-/// published guide: the LAN-XI wire protocol. It has no dependencies and opens no
-/// socket, and no crate depends on it yet.
+/// published guide: the LAN-XI wire protocol. Its `[dependencies]` are `httparse`,
+/// `serde` and `serde_json` (all MIT or Apache-2.0). It connects only to the module's
+/// address it is given, and no crate depends on it yet.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-automation",

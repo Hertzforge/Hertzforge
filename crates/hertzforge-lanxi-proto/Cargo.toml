@@ -5,6 +5,10 @@ edition.workspace = true
 license = "MIT"
 publish = false
 
-# The LAN-XI wire protocol with nothing around it: no dependencies, no socket and
-# no thread. Bytes in, checked messages out, so all of it is tested without a module.
+# The LAN-XI wire protocol: the stream's bytes, the module's JSON and the HTTP it is
+# carried over. No thread and no async runtime. `httparse` reads the answer's head and
+# was already in the lock file through the WebSocket library.
 [dependencies]
+httparse = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true

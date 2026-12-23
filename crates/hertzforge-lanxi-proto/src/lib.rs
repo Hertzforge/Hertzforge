@@ -2,8 +2,11 @@
 //!
 //! What a LAN-XI module sends over its streaming socket, decoded and checked:
 //! [`time`] is the protocol's time stamp, [`stream`] turns bytes into messages, and
-//! [`scale`] turns a sample into volts. The crate opens no socket and starts no
-//! thread; the backend owns both.
+//! [`scale`] turns a sample into volts. [`rest`] is the module's commands for recording
+//! its inputs, and [`http`] carries them. A command blocks until its answer or its
+//! timeout, so none is called on the loop's thread. The crate starts no thread and
+//! does not open the streaming socket; the backend owns both. Nothing here drives an
+//! output.
 //!
 //! Written from the vendor's published LAN-XI Open API User Guide, BE 1872-15 (March
 //! 2021), and from nothing else: the vendor's example code states no license and was
@@ -20,14 +23,23 @@
 //!   normalized to full scale (pages 86 and 97). [`scale::VoltScale::resolve`] decides
 //!   from the input range that was asked for, and refuses a factor that fits neither.
 //! - Whether a message's time stamp is the time of its first sample (page 77).
-//! - Which input channel a signal id belongs to. The guide does not number them.
+//! - Which input channel a signal id belongs to. The guide does not number them, so
+//!   each input gets a socket of its own, and the guide does give their order
+//!   (page 48).
 //! - Whether 24-bit samples are followed by padding. None is described (page 79), so a
 //!   message with bytes left over is refused.
+//! - Which members of an input setup may be left out (pages 26 to 30). None is:
+//!   [`rest::input_setup`] fills in the module's own default setup.
+//! - What `inputStatus` says on a module that is not synchronized to others.
 
+pub mod http;
+pub mod rest;
 pub mod scale;
 pub mod stream;
 pub mod time;
 
+pub use http::{Client, HttpError, Refusal, Timeouts};
+pub use rest::{input_setup, Done, InputChannel, ModuleInfo, ModuleState, Recorder, SetupError};
 pub use scale::{ScaleError, VoltScale};
 pub use stream::{
     DataType, Decoder, Descriptor, Message, Quality, SignalBlock, SignalInfo, SignalQuality,
