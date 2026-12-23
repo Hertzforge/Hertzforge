@@ -40,6 +40,7 @@ import difflib
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any, NamedTuple
 
 from .canonical import canonical, checked_choice, digest, now, plain
@@ -1211,6 +1212,48 @@ def _looked_up(scratch: Any, step: Mapping[str, Any]) -> tuple[dict[str, str], l
                     scratch.active_geometry]
 
 
+class Replaying(NamedTuple):
+    """What a replay is running: a record, and the step it is at, from 0."""
+
+    record: DerivationRecord
+    step: int
+
+
+#: what a replay is running now; None outside one
+_REPLAYED: ContextVar[Replaying | None] = ContextVar('replayed', default=None)
+
+
+def being_replayed() -> Replaying | None:
+    """The record and the step being run again on a copy, None outside a
+    replay. A replay runs an operation outside its derivation, so one that
+    needs what its record holds (what a person accepted, what the step used
+    of the environment) asks here. Only `replay` sets it."""
+    return _REPLAYED.get()
+
+
+def acceptance_of(record: DerivationRecord | None, finding: str) -> dict[str, Any] | None:
+    """The first acceptance of `finding`, by its name, in a record; None when
+    nobody accepted it. Without a record, that of the one being replayed: an
+    operation that goes past a rule only on a recorded acceptance asks here,
+    so it does the same when it is run again. The first stands, so a later
+    one does not change what a step gave."""
+    if record is None:
+        replayed = being_replayed()
+        if replayed is None:
+            return None
+        record = replayed.record
+    return next((each for each in record.acceptances if each['finding'] == finding), None)
+
+
+def _run_again(record: DerivationRecord, k: int, run: Callable[[Any, str, dict[str, Any]], Any],
+               scratch: Any, step: Mapping[str, Any]) -> None:
+    held = _REPLAYED.set(Replaying(record, k))
+    try:
+        run(scratch, step['operation'], copy.deepcopy(step['params']))
+    finally:
+        _REPLAYED.reset(held)
+
+
 def replay(project: Any, record: DerivationRecord,
            run: Callable[[Any, str, dict[str, Any]], Any] | None = None,
            cache: StageCache | None = None, tolerance: float = TOLERANCE) -> dict[str, Any]:
@@ -1337,7 +1380,7 @@ def replay(project: Any, record: DerivationRecord,
             before = set(scratch)
             alone = True
             try:
-                run(scratch, step['operation'], copy.deepcopy(step['params']))
+                _run_again(record, k, run, scratch, step)
             except KeyError as error:
                 if error.args[:1] != (step['operation'],):
                     said.update(status=FAILED, why=f'{error}')

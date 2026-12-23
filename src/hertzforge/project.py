@@ -278,7 +278,7 @@ _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'transform': ('shapes',), 'expand': ('shapes',),
     'compute_modal_responses': ('shapes',),
     'extract_sine': ('specification',),
-    'derive_specification': ('sources',),
+    'derive_specification': ('sources', 'weight', 'adder_db'),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
     'element_shapes': ('geometry',)}
@@ -3558,7 +3558,8 @@ class Project(dict):
                     max_overshoot_db: float = _FIELD_OVERSHOOT,
                     rms: str = 'exceed',
                     max_breakpoints: int | None = _FIELD_BREAKPOINTS,
-                    progress: Any = None) -> Any:
+                    progress: Any = None,
+                    weight: Any = None, adder_db: Any = None) -> Any:
         """The statistical limit over a set of measured PSDs or SRSs and
         the straight-line envelope over it (`core.field_limit.derive`),
         without adding anything to the project.
@@ -3578,6 +3579,8 @@ class Project(dict):
             defaults; `max_breakpoints` None for no limit.
         progress : callable, optional
             Called with ``(done, total)``.
+        weight, adder_db : mapping of str to float, optional
+            By source, as `source_limit` takes them.
 
         Returns
         -------
@@ -3587,6 +3590,14 @@ class Project(dict):
         """
         from .core import field_limit as fl
 
+        if weight or adder_db:
+            limit = self.source_limit(
+                sources, records, statistic=statistic, coverage=coverage,
+                confidence=confidence, k=k, sigma_db=sigma_db, band=band,
+                weight=weight, adder_db=adder_db)
+            return fl.fit_envelope(limit, max_overshoot_db, rms,
+                                   max_breakpoints=max_breakpoints,
+                                   progress=progress)
         members, _names = self._field_members(sources, records)
         return fl.derive(
             members, records, statistic=statistic, coverage=coverage,
@@ -3594,6 +3605,53 @@ class Project(dict):
             band=None if band is None else tuple(band),
             max_overshoot_db=max_overshoot_db, rms=rms,
             max_breakpoints=max_breakpoints, progress=progress)
+
+    def source_limit(self, sources: Any, records: Sequence[int] | None = None,
+                     *, statistic: str = 'tolerance',
+                     coverage: float = _FIELD_COVERAGE,
+                     confidence: float = _FIELD_CONFIDENCE,
+                     k: float | None = None, sigma_db: float | None = None,
+                     band: tuple[float, float] | None = None,
+                     weight: Any = None, adder_db: Any = None) -> Any:
+        """The statistical limit alone over records of several sources, each
+        with a weight and an uncertainty of its own
+        (`core.profile_shape.sourced_limit`), without adding anything to the
+        project.
+
+        Parameters
+        ----------
+        sources, records, statistic, coverage, confidence, k, sigma_db, band
+            As `field_limit` takes them.
+        weight : mapping of str to float, optional
+            A source's weight, by its name; one for a source not named.
+        adder_db : mapping of str to float, optional
+            Decibels of uncertainty added to a source's records, zero or
+            more; none for a source not named.
+
+        Returns
+        -------
+        FieldLimit
+            `core.field_limit.field_limit` exactly for equal weights and no
+            uncertainty.
+        """
+        from .core import field_limit as fl
+        from .core.profile_shape import sourced_limit
+
+        members, names = self._field_members(sources, records)
+        if not isinstance(members, list):
+            count = members.num_records if records is None else len(records)
+            per_record = names * count
+        else:
+            called = {id(self[name]): name for name in names}
+            per_record = [called[id(each[0] if isinstance(each, tuple) else each)]
+                          for each in members
+                          for _ in range(1 if isinstance(each, tuple)
+                                         else each.num_records)]
+        return sourced_limit(
+            fl.gather(members, records, band=None if band is None else tuple(band)),
+            statistic, sources=per_record, coverage=coverage,
+            confidence=confidence, k=k, sigma_db=sigma_db,
+            weight=dict(weight or {}), adder_db=dict(adder_db or {}))
 
     def derive_specification(self, sources: Any,
                              records: Sequence[int] | None = None, *,
@@ -3609,7 +3667,8 @@ class Project(dict):
                              margin_db: float = 0.0,
                              dof: str | None = None,
                              name: str | None = None,
-                             progress: Any = None) -> str:
+                             progress: Any = None,
+                             weight: Any = None, adder_db: Any = None) -> str:
         """Write the specification a set of measured PSDs or SRSs gives
         (Derive Specification): the limit over the set, the
         straight-line envelope over the limit, and `margin_db` added,
@@ -3632,6 +3691,8 @@ class Project(dict):
             'Derived Specification' when omitted.
         progress : callable, optional
             Called with ``(done, total)``.
+        weight, adder_db : mapping of str to float, optional
+            By source, as `source_limit` takes them.
 
         Returns
         -------
@@ -3644,6 +3705,12 @@ class Project(dict):
                     'band': None if band is None else list(band),
                     'max_overshoot_db': max_overshoot_db, 'rms': rms,
                     'max_breakpoints': max_breakpoints}
+        # (name, value) pairs, so a renamed source is followed; said only
+        # where there are any, so a recipe without them reads as it did
+        settings.update({key: [[str(each), float(value)] for each, value
+                               in dict(held).items()]
+                         for key, held in (('weight', weight),
+                                           ('adder_db', adder_db)) if held})
         fit = self.field_limit(sources, records, progress=progress,
                                **settings)
         spec = fit.specification(margin_db=margin_db, dof=dof)
@@ -13531,7 +13598,8 @@ def _derived_again(project, params):
     recipe: what `refresh` does when the set's levels have moved."""
     settings = {key: params[key] for key in (
         'statistic', 'coverage', 'confidence', 'k', 'sigma_db', 'band',
-        'max_overshoot_db', 'rms', 'max_breakpoints') if key in params}
+        'max_overshoot_db', 'rms', 'max_breakpoints', 'weight', 'adder_db')
+        if key in params}
     fit = project.field_limit(params['sources'], params.get('records'),
                               **settings)
     return fit.specification(margin_db=params.get('margin_db', 0.0),

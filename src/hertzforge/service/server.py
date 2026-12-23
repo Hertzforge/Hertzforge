@@ -96,6 +96,8 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.duplicate', 'project.refresh',
                    'project.units', 'project.define_units', 'project.children', 'project.entity_rows',
                    'project.mesh_size', 'project.journal',
+                   # combining, shaping and margins for a random event
+                   'project.suggest_breakpoints',
                    'project.show', 'project.element_values', 'project.averaging',
                    'project.truncation',
                    'project.actions',
@@ -718,6 +720,13 @@ class Connection:
         # the Screen and Reduce stages (`ops_specify_screen`): a value and why, for the whole form
         if method in ('project.frame_length', 'project.high_pass_corner'):
             return await call(projects.specify_suggestion, self.project, method, params)
+        # combining, shaping and margins for a random event
+        if method == 'project.suggest_breakpoints':
+            from .ops_specify_random import suggest_breakpoints
+
+            # the whole form comes along; only what shapes the profile is read
+            return await call(lambda state, given: suggest_breakpoints(
+                projects._open(state, method).project, given), self.project, params)
         if method == 'project.entity_rows':
             _only(params, ('geometry', 'kind', 'family', 'groups', 'start', 'count'), method)
             page = await call(projects.entity_rows, self.project, params)

@@ -197,12 +197,17 @@ def test_the_records_of_each_source_are_its_own(project):
     assert [name.split(',')[0] for name in measured] == ['Flight 1', 'Flight 1', 'Flight 2']
 
 
-def test_a_weight_that_was_not_applied_is_said(project):
+def test_a_weight_the_event_states_is_applied_and_said(project):
     run(project, 'project.add_environment_source', event='Cruise', source='Model',
         source_class='model', weight=0.5)
     _added, views = derived(project, more='Model')
-    assert 'Model were not applied' in views[1]['rows'][0]['value']
-    assert 'Model were not applied' in project['Record'].steps[0]['note']
+    (step,) = project['Record'].steps
+    for said in (views[1]['rows'][0]['value'], step['note']):
+        assert 'Weighted as the event states: Flight 1 1, Model 0.5.' in said
+    assert step['params']['weights'] == 'Flight 1: 1.0\nModel: 0.5\n'
+    # the largest record is the largest whatever it weighs, and that is said too
+    derived(project, more='Model', statistic='envelope')
+    assert 'were not applied' in project['Record'].steps[1]['note']
 
 
 def test_a_replay_matches_and_then_names_the_changed_source(project, validate):
@@ -378,7 +383,9 @@ def test_the_report_says_what_the_record_does(project):
     assert {(c['param'], c['by']) for c in held['choices']} >= {('margin_db', 'agent'),
                                                                ('limit', 'person')}
     assert 'coverage' in {c['param'] for c in held['defaults']}
-    assert held['references'] == ['A standard, 2nd edition']
+    # the statistic's own source, then the reference the later step gives
+    assert held['references'] == ['NASA-STD-7001C, 4.5.2; SMC-S-016 (2014), 3.51',
+                                  'A standard, 2nd edition']
     assert 'No step of the stage Data quality was recorded.' in held['limits']
     assert held['reproduce']['sha256'] == project['Record'].seal
     report = project[project.generate_report('specify', name='Report')]

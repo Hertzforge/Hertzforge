@@ -43,6 +43,8 @@ HIDDEN = frozenset(f'project.{name}' for name in (
 ))
 
 VERBS = {f'project.{name}': verb for name, verb in {
+    # combining, shaping and margins for a random event
+    'combine_sources': 'Combine', 'shape_profile': 'Shape', 'add_margin': 'Add Margin',
     'compute_psds': 'Compute PSDs', 'compute_frfs': 'Compute FRFs', 'fit_modes': 'Fit Modes',
     'integrate': 'Integrate', 'differentiate': 'Differentiate', 'filter_data': 'Apply Filter',
     'truncate_data': 'Apply Truncation', 'resample': 'Resample', 'rescale': 'Rescale',

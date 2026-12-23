@@ -62,6 +62,8 @@ METHODS: dict[str, int | None] = {
     # the Screen and Reduce stages (`ops_specify_screen`)
     'project.frame_length': OBSERVE,
     'project.high_pass_corner': OBSERVE,
+    # combining, shaping and margins for a random event
+    'project.suggest_breakpoints': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -178,6 +180,10 @@ OPERATIONS: dict[str, int | None] = {
     'project.align_meshes': PLAN,
     'project.remove_internal_nodes': PLAN,
     'project.derive_specification': PLAN,
+    # combining, shaping and margins for a random event
+    'project.combine_sources': PLAN,
+    'project.shape_profile': PLAN,
+    'project.add_margin': PLAN,
     'project.rms_check': PLAN,
     'project.time_statistics': PLAN,
     'project.overload': PLAN,

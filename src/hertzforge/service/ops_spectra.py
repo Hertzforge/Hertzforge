@@ -17,6 +17,7 @@ from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
+from .ops_environment import INSIDE, step_of
 from .ops_project import COMPONENT, picked_records, picks_param
 from .ops_sine_shock import _record
 from .ops_specify import (
@@ -457,6 +458,7 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.drawing.viz.waterfall import waterfall_group
 
     from .ops_project import chosen_records
+    from .ops_specify_random import statistic_preset, unweighed
 
     name = params['source']
     data = project[name]
@@ -491,6 +493,14 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
                        else f'kept; {fit.below} lines under', None, 'info')]
     if margin:
         rows.append(v.row('Margin', float(margin), 'dB', 'info'))
+    with step_of(project, 'project.field_limit', params, 'combine', {'source': [name]}) as step:
+        step.note = f'{limit.describe()}; {fit.describe()}'
+        if params.get('derivation'):
+            step.presets.append(statistic_preset(limit))
+            told = [*fit.notes, *unweighed(project, params['derivation'], [name])]
+            if told:
+                step.quality.append({'record': name, 'notes': told})
+            rows += v.notes(told[len(fit.notes):], 'warn')
     rows.append(v.row('Rests on', limit.rests_on[0].upper() + limit.rests_on[1:], None,
                       'info'))
     rows += v.notes(fit.notes)
@@ -821,7 +831,7 @@ OPERATIONS = (
                 'straight-line envelope over it, before a specification is derived. '
                 'A stated deviation of 0 is estimated from the records.',
         params=(MEASURED, RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, OVERSHOOT,
-                BREAKPOINTS, RMS, MARGIN),
+                BREAKPOINTS, RMS, MARGIN, INSIDE),
         outputs=('spectrum', 'reading'), run=field_limit),
     Operation(
         id='project.octave_bands', title='Octave Bands', workspace='random',

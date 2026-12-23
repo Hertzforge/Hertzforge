@@ -76,6 +76,10 @@ ACTIONS: dict[str, str] = {
     'choose_another_segment': 'Take another part of the record.',
     'scale': 'Play the record at a lower level.',
     'use_another_station': 'Run it on a station with more reach.',
+    # combining, shaping and margins for a random event
+    'add_records': 'Add records to the set.',
+    'state_scatter': 'State a standard deviation in place of the one estimated.',
+    'add_breakpoints': 'Allow more breakpoints.',
 }
 
 #: how much a finding matters, worst first, and what each means
@@ -171,6 +175,13 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'not_synthesized': ('No pulse meets it', 'review',
                         ('use_another_station',), True),
     'cannot_check': ('Cannot check', 'review', ('keep',), True),
+    # combining, shaping and margins for a random event
+    'few_records': ('Fewer records than the limit needs', 'keep',
+                    ('add_records', 'state_scatter'), False),
+    'profile_overshoot': ('Profile higher over its limit than wanted', 'keep',
+                          ('add_breakpoints',), False),
+    'margin_below_zero': ('Margin under zero', 'review', ('accept_excess',),
+                          True),
 }
 
 
