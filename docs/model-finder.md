@@ -169,8 +169,14 @@ protections in force; the exposure; and what the operator was told. See the sect
 
 ## What Is Not Proven
 
-- **Whether the climb holds single lines under the full level** is the subject of an experiment that
-  has not been recorded yet.
+- **The worst single line of a burst is not shown to be bounded.** On 42 simulated structures, with all
+  three protections on, nine bursts in ten stayed under the full-level limit at every line. The worst read
+  6.9 dB over it, on a spectrum of nine frames, in a burst that was then cut. The pass line set beforehand was
+  6 dB. Without the protections the worst was 17.9 dB. Until this is settled the measurement is not to be run
+  on hardware.
+- **The protections cost model quality** on built-up structures with several shakers. The first full-level
+  loop from the resulting model had a median of 7 percent of its lines outside 3 dB, and 60 percent on the worst
+  structure.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
@@ -180,7 +186,8 @@ protections in force; the exposure; and what the operator was told. See the sect
 - **A sudden change during a burst** is seen only at the end of a frame length, and at first only when
   it is gross. Until then the article takes what the drive gives it.
 - **The bands of the verdicts** (1.5 dB, 2 percent, 3 dB, 0.2 of coherence) are starting values. How
-  often they miss an abrupt change, or stop for a smooth one, has not been measured.
+  often they miss an abrupt change has not been measured. On built-up structures they called many smooth
+  steps abrupt.
 - **Which law should shape the bursts** is not settled.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
