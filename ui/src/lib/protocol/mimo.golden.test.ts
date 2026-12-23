@@ -214,6 +214,8 @@ describe('the stored-model messages match their types', () => {
 		expect([m.identity.setup, m.waiting, m.held]).toEqual(['same', 'acknowledge', true]);
 		const [c] = m.checks;
 		expect([c.verdict, c.reading?.worst_third_octave.value, c.gates.changed_above, c.extent?.kind]).toEqual(['changed', 0.199, 0.1, 'one_band']);
+		expect([c.alarms, c.reading?.worst_gauge?.channel, c.reading?.gauges_not_judged, c.gauges.map((g) => g.judged < 0.5)]).toEqual([{ over_upper_gate: true, common_gain: false, one_gauge: false }, 1, [2], [false, true]]);
+		expect([m.hold?.because, m.bursts.left, m.history.last_own?.verdict]).toEqual([['over_upper_gate'], 2, 'current']);
 		const ack = readJson('request_mimo_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
 		expect(ack.params.reason.length).toBeGreaterThan(0);
 	});

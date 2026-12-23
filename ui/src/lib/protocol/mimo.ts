@@ -431,6 +431,17 @@ export interface MimoModelLedgerEntry {
 	worst_third_octave: { center_hz: number; value: number } | null;
 }
 
+/** What the ledger beside a model says of it. */
+export interface MimoModelLedger {
+	path: string;
+	checks: number;
+	last: MimoModelLedgerEntry | null;
+	/** The last check on the model's own unit and setup: its verdict is the model's. */
+	last_own: MimoModelLedgerEntry | null;
+	/** Why a ledger that is there cannot be used. */
+	problem: string | null;
+}
+
 /** What a load in one mode would answer now. */
 export interface MimoModelModeAnswer {
 	allowed: boolean;
@@ -450,15 +461,7 @@ export interface MimoModelPreview {
 	df_hz: number;
 	levels: { overall_db: number | null; seconds: number }[];
 	level: MimoModelStatus['level'];
-	ledger: {
-		path: string;
-		checks: number;
-		last: MimoModelLedgerEntry | null;
-		/** The last check on the model's own unit and setup: its verdict is the model's. */
-		last_own: MimoModelLedgerEntry | null;
-		/** Why a ledger that is there cannot be used. */
-		problem: string | null;
-	};
+	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
 	modes: Record<MimoModelMode, MimoModelModeAnswer>;
@@ -499,8 +502,12 @@ export interface MimoModelGates {
 export interface MimoModelReading {
 	method: string;
 	whole_band_median: number;
-	/** The figure the gates judge. */
+	/** Over every gauge together; the gates judge the larger of this and the worst gauge's. */
 	worst_third_octave: { center_hz: number; value: number };
+	/** By the model's channel. */
+	worst_gauge?: { channel: number; center_hz: number; value: number };
+	/** Gauges judged on under half of the lines, by the model's channels. */
+	gauges_not_judged?: number[];
 	resonance_shifts: {
 		mode: number;
 		f_before_hz: number;
@@ -531,6 +538,7 @@ export type MimoModelPattern =
 	| 'gauge_missing'
 	| 'gauge_saturated'
 	| 'coherence_lost'
+	| 'gauge_not_judged'
 	| 'unsorted';
 
 export interface MimoModelGauge {
@@ -556,11 +564,31 @@ export interface MimoModelExtent {
 	last_center_hz?: number;
 }
 
+/** What a person looks at before a run goes on, whatever the setup and the verdict are. */
+export interface MimoModelAlarms {
+	over_upper_gate: boolean;
+	common_gain: boolean;
+	one_gauge: boolean;
+}
+
+/** One gauge of the test by itself. */
+export interface MimoModelGaugeReading {
+	channel: number;
+	label: string;
+	/** The share of the band's lines it could be judged on; under half, it was not judged. */
+	judged: number;
+	changed: boolean;
+	worst: { center_hz: number; value: number } | null;
+}
+
 export interface MimoModelCheck {
 	kind: 'before_test' | 'after_test';
 	at_unix: number;
 	verdict: MimoModelVerdict;
 	message: string;
+	alarms: MimoModelAlarms;
+	/** In the test's order; empty when nothing could be read. */
+	gauges: MimoModelGaugeReading[];
 	setup: MimoModelSetupState;
 	/** Null when nothing could be read. */
 	reading: MimoModelReading | null;
@@ -583,11 +611,15 @@ export interface MimoModelCheck {
 	ledger_seq: number | null;
 }
 
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
+
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
 	path: string;
 	content_hash: string;
 	ledger: string;
+	/** What the ledger said when the model was loaded. */
+	history: MimoModelLedger;
 	source: DataSource;
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
@@ -616,6 +648,10 @@ export interface MimoModelStatus {
 		not_same_because: string[];
 	};
 	waiting: 'check' | 'acknowledge' | null;
+	/** Why the last check left the run holding. */
+	hold: { because: MimoModelHoldReason[]; message: string } | null;
+	/** Check bursts this run has played, and may still play. */
+	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
 	acknowledged: { by: string; reason: string } | null;

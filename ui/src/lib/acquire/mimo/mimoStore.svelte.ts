@@ -629,7 +629,16 @@ export class MimoState {
 	/** Why the check waits, or null while the run holds for it. */
 	get modelCheckWhy(): string | null {
 		if (this.status?.phase !== 'model_check') return 'The check is asked for while the run holds for it.';
+		const m = this.status.model;
+		if (m?.waiting === 'acknowledge') return "Another check does not take the place of a person's reason. Go on with one, or stop the run.";
+		if (m && m.bursts.left === 0) return 'This run has played every check burst it may. Stop it, and find out why the check gives no verdict.';
 		return this.seatWhy('run the check');
+	}
+
+	/** Why the run cannot be let go on past its check, or null while it waits for a person's reason. */
+	get modelAcknowledgeWhy(): string | null {
+		if (this.status?.phase !== 'model_check' || this.status.model?.waiting !== 'acknowledge') return 'The run does not wait for a reason.';
+		return this.seatWhy('go on with the change');
 	}
 
 	/** Play the check's low-level burst. The reading comes with the service's next word on the model. */
@@ -640,7 +649,7 @@ export class MimoState {
 		return res !== null;
 	}
 
-	/** Go on after a check that read Changed, with the operator's reason. */
+	/** Go on after a check that holds the run for a person, with the operator's reason. */
 	async acknowledgeModel(reason: string): Promise<boolean> {
 		if (!reason.trim() || this.status?.model?.waiting !== 'acknowledge') return false;
 		const res = await this.act<MimoStatus>('Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });

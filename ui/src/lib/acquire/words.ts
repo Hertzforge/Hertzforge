@@ -338,6 +338,11 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	model_incomplete_lines: 'The Model Lacks Lines This Test Needs',
 	start_at_level_refused: 'Start at Level Is Not Allowed Here',
 	refresh_not_built: 'Not Offered',
+	acknowledgment_awaited: 'A Person Goes On First',
+	check_playing: 'The Check Is Playing',
+	no_check_left: 'No Check Is Left in This Run',
+	model_simulated: 'The Model Is of the Simulator',
+	model_computed: 'The Model Was Not Measured',
 	person_only: 'Only a Person Can Do This'
 };
 

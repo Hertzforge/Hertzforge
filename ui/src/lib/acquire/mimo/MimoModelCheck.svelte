@@ -1,13 +1,14 @@
 <script lang="ts">
 	/**
 	 * The check of a stored model: what the run waits for, and the reading of every check taken.
-	 * The verdict, the reading, the gates and what the change looks like are the service's. After a
-	 * verdict of Changed the run holds until the operator goes on with a reason or stops it.
+	 * The verdict, the reading, the gates and what the change looks like are the service's, and so is
+	 * whether the run holds for a person: on a change it does, whatever the setup is, until the
+	 * operator goes on with a reason or stops it.
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, change, extentWords, gateWords, lastCheck, modelName, sentence, signed, sortingWords } from './mimoModel';
+	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, modelName, sentence, signed, sortingWords, worstGauge } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -23,6 +24,9 @@
 	const playing = $derived(s?.phase === 'check_burst');
 	const blocked = $derived(holding && m?.waiting === 'acknowledge');
 	const why = $derived(mimo.modelCheckWhy);
+	const ackWhy = $derived(mimo.modelAcknowledgeWhy);
+	const worst = $derived(c ? worstGauge(c) : null);
+	const own = $derived(m?.history.last_own ?? null);
 	const verdict = $derived(c ? VERDICT_WORDS[c.verdict] : null);
 	const gate = $derived(c ? gateWords(c) : null);
 	const extent = $derived(extentWords(c?.extent ?? null));
@@ -63,13 +67,36 @@
 							<td class="num">{change(r.worst_third_octave.value)}</td>
 							<td>{gate ?? 'Not judged'}</td>
 						</tr>
+						{#if worst?.worst}
+							{@const w = gaugeReadingWords(worst, c.gates)}
+							<tr class="judged" data-testid="model-worst-gauge">
+								<td>Worst gauge by itself, channel {worst.channel} ({worst.label}), at {formatNumber(worst.worst.center_hz)} Hz</td>
+								<td class="num">{change(worst.worst.value)}</td>
+								<td><MimoModelMark mark={w.mark} word={w.word} /></td>
+							</tr>
+						{/if}
 						<tr data-testid="model-median"><td>Median over the whole band</td><td class="num">{change(r.whole_band_median)}</td><td>Shown</td></tr>
 						<tr data-testid="model-significant"><td>Lines changed by more than noise</td><td class="num">{Math.round(r.significant_line_fraction * 100)}%</td><td>Shown</td></tr>
 					</tbody>
 				</table>
 				<p class="help" data-testid="model-gates">
-					0.05 is five percent of the response. The worst band decides: Current under {formatNumber(c.gates.current_below)}, Changed over {formatNumber(c.gates.changed_above)}, Drifted between. {c.gates.basis === 'repeat' ? "The gates come from the model's own repeated survey." : 'These are the usual gates; the model has no repeated survey to set its own.'}{c.worst_band_noise !== null ? ` Noise alone could make ${change(c.worst_band_noise)} of the worst band.` : ''} {c.lines.compared} of {c.lines.band} lines compared.
+					0.05 is five percent of the response. The larger of the first two decides: Current under {formatNumber(c.gates.current_below)}, Changed over {formatNumber(c.gates.changed_above)}, Drifted between. {c.gates.basis === 'repeat' ? "The gates come from the model's own repeated survey." : 'These are the usual gates; the model has no repeated survey to set its own.'}{c.worst_band_noise !== null ? ` Noise alone could make ${change(c.worst_band_noise)} of the worst band.` : ''} {c.lines.compared} of {c.lines.band} lines compared.
 				</p>
+
+				{#if c.gauges.length}
+					<details open={c.gauges.some((g) => g.changed || g.judged < 0.5)}>
+						<summary>Each Gauge by Itself</summary>
+						<table class="aq-table" data-testid="model-gauges">
+							<thead><tr><th>Gauge</th><th class="num">Worst Band, Hz</th><th class="num">Difference</th><th>Reads</th></tr></thead>
+							<tbody>
+								{#each c.gauges as g (g.channel)}
+									{@const w = gaugeReadingWords(g, c.gates)}
+									<tr data-channel={g.channel}><td>{g.channel}, {g.label}</td><td class="num">{g.worst ? formatNumber(g.worst.center_hz) : '-'}</td><td class="num">{g.worst ? change(g.worst.value) : '-'}</td><td><MimoModelMark mark={w.mark} word={w.word} /></td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</details>
+				{/if}
 
 				<h3>Resonances</h3>
 				{#if r.resonance_shifts.length || r.resonances_appeared.length || r.resonances_gone.length}
@@ -135,6 +162,14 @@
 			{/if}
 		{/if}
 
+		<dl class="facts aq-small">
+			{#if m.mode !== 'compare'}<div><dt>Check bursts</dt><dd class="num" data-testid="model-bursts" data-left={m.bursts.left}>{burstsWords(m.bursts)}</dd></div>{/if}
+			<div>
+				<dt>Last verdict before this run</dt>
+				<dd data-testid="model-history" data-verdict={own?.verdict ?? ''}>{#if own}<MimoModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} />{:else}{m.history.problem ?? 'Not checked before on its own unit and setup'}{/if}</dd>
+			</div>
+		</dl>
+
 		{#if m.mode_in_force !== m.mode}
 			<p class="aq-small" data-testid="model-mode-changed">The run is in {MODE_WORDS[m.mode_in_force].label}, not {MODE_WORDS[m.mode].label}. {m.mode_reason ? sentence(m.mode_reason) : ''}</p>
 		{/if}
@@ -143,15 +178,15 @@
 		{/if}
 
 		{#if blocked}
-			<p class="aq-notice warn aq-small" role="alert" data-testid="model-blocked">The run is blocked. Look at the article, its fixture and the gauges first. To go on anyway takes a person's reason, and the run then keeps the setup's own schedule.</p>
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><strong data-testid="model-hold">The run is blocked: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> Look at the article, its fixture and the gauges first. To go on anyway takes a person's reason, and the run then keeps the setup's own schedule.</p>
 		{/if}
 		{#if holding}
 			<div class="aq-actions">
 				<button class="btn" class:primary={!blocked} disabled={why !== null} title={why ?? undefined} onclick={() => mimo.checkModel()} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>
 				{#if blocked}
-					<button class="btn" disabled={why !== null} title={why ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">Acknowledge the Change</button>
+					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">Acknowledge the Change</button>
 				{/if}
-				{#if why}<span class="aq-small">{why}</span>{/if}
+				{#if why}<span class="aq-small" data-testid="model-check-why">{why}</span>{/if}
 			</div>
 		{/if}
 		<p class="help">The check compares responses at a low level. It does not say that the article is undamaged, and it cannot see what shows only at a higher level.</p>
@@ -163,7 +198,7 @@
 	bind:open={ackOpen}
 	variant={{
 		title: 'Go On With a Changed Response',
-		lead: `The response differs from the stored model by ${r ? change(r.worst_third_octave.value) : '-'} in its worst third-octave band, against an upper gate of ${c ? formatNumber(c.gates.changed_above) : '-'}.`,
+		lead: `The response differs from the stored model by ${r ? change(r.worst_third_octave.value) : '-'} in its worst third-octave band${worst?.worst ? ` and by ${change(worst.worst.value)} at its worst gauge, channel ${worst.channel}` : ''}, against an upper gate of ${c ? formatNumber(c.gates.changed_above) : '-'}.`,
 		verb: 'Going on',
 		confirm: 'Go On With This Reason',
 		send: (text) => mimo.acknowledgeModel(text),

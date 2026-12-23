@@ -13,14 +13,17 @@ import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { refusalTitle } from '../words';
 import {
+	HOLD_WORDS,
 	MODE_WORDS,
 	PATTERN_WORDS,
 	SETUP_WORDS,
 	VERDICT_WORDS,
+	burstsWords,
 	defaultModelDraft,
 	differenceWords,
 	extentWords,
 	gateWords,
+	gaugeReadingWords,
 	identityWhy,
 	ledgerWords,
 	levelWords,
@@ -36,7 +39,8 @@ import {
 	sortingWords,
 	startAtLevelWhy,
 	storeParams,
-	withModel
+	withModel,
+	worstGauge
 } from './mimoModel';
 import { defaultMimoSetup, ensureSettings } from './mimoSetup';
 import { MimoState } from './mimoStore.svelte';
@@ -379,6 +383,21 @@ describe('the store with a stored model', () => {
 		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'The mass is intended' } });
 	});
 
+	it('offers no second check while a person is waited for, and none past the last', async () => {
+		const { mimo, on, sent } = await screen();
+		on({ state: 'review', phase: 'model_check', model: structuredClone(EVENT.model) });
+		expect(mimo.modelCheckWhy).toMatch(/does not take the place of a person's reason/);
+		expect(mimo.modelAcknowledgeWhy).toBeNull();
+		expect(await mimo.checkModel()).toBe(false);
+		on({ model: fresh({ waiting: 'check', bursts: { played: 3, left: 0 } }) });
+		expect(mimo.modelCheckWhy).toMatch(/every check burst/);
+		expect(mimo.modelAcknowledgeWhy).not.toBeNull();
+		expect(await mimo.checkModel()).toBe(false);
+		expect(sent).toEqual([]);
+		on({ model: fresh({ waiting: 'check', bursts: { played: 2, left: 1 } }) });
+		expect(mimo.modelCheckWhy).toBeNull();
+	});
+
 	it('stores only an identification the run measured itself, and lists the model for the next load', async () => {
 		const stored = { path: PATH, content_hash: HASH, ledger: '', design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
 		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }), 'mimo_random.model.preview': () => ({ preview: PREVIEW }) });
@@ -410,7 +429,7 @@ describe('the words of a stored model', () => {
 	});
 
 	it('uses the words of the test floor', () => {
-		const all = JSON.stringify([MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, PATTERN_WORDS]);
+		const all = JSON.stringify([MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, PATTERN_WORDS, HOLD_WORDS]);
 		expect(all).not.toMatch(/\bplant\b|\bshot\b|\brig\b|\u2014/i);
 	});
 
@@ -419,6 +438,18 @@ describe('the words of a stored model', () => {
 		const at = (value: number, verdict: MimoModelVerdict = 'current') => gateWords({ ...c, verdict, reading: { ...c.reading!, worst_third_octave: { center_hz: 500, value } } } as MimoModelCheck);
 		expect([at(0.04), at(0.07), at(0.2)]).toEqual(['Under the lower gate', 'Between the gates', 'Over the upper gate']);
 		expect([at(0.2, 'compared_only'), at(0.2, 'not_judged_setup')]).toEqual([null, null]);
+	});
+
+	it('tells each gauge by a word and a shape, and names the worst', () => {
+		const c = EVENT.model.checks[0];
+		expect(worstGauge(c)?.channel).toBe(1);
+		expect(worstGauge({ gauges: [] })).toBeNull();
+		const [first, second] = c.gauges;
+		const words = [first, { ...first, worst: { center_hz: 500, value: 0.07 } }, second, { ...second, judged: 0.9 }].map((g) => gaugeReadingWords(g, c.gates));
+		expect(words.map((w) => w.word)).toEqual(['Over the upper gate', 'Between the gates', 'Not judged: 42% of the lines', 'Under the lower gate']);
+		expect(new Set(words.map((w) => w.mark)).size).toBe(4);
+		expect(burstsWords({ played: 1, left: 2 })).toBe('1 of 3 played, 2 left');
+		expect(burstsWords({ played: 3, left: 0 })).toBe('3 of 3 played, none left');
 	});
 
 	it('names what the check sorted and where the change is', () => {
@@ -453,7 +484,7 @@ describe('the words of a stored model', () => {
 	});
 
 	it('titles every refusal the model verbs give', () => {
-		for (const r of ['no_model', 'model_held', 'model_incomplete', 'model_exists', 'model_damaged', 'model_unreadable', 'model_hash_mismatch', 'model_mismatch', 'model_grid', 'model_incomplete_lines', 'start_at_level_refused', 'refresh_not_built', 'person_only'])
+		for (const r of ['no_model', 'model_held', 'model_incomplete', 'model_exists', 'model_damaged', 'model_unreadable', 'model_hash_mismatch', 'model_mismatch', 'model_grid', 'model_incomplete_lines', 'start_at_level_refused', 'refresh_not_built', 'acknowledgment_awaited', 'check_playing', 'no_check_left', 'model_simulated', 'model_computed', 'person_only'])
 			expect(refusalTitle(r), r).not.toBe('Not Done');
 	});
 

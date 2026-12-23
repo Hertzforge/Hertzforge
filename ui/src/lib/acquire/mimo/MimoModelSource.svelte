@@ -24,6 +24,8 @@
 	const levelWhy = $derived(mimo.startAtLevelWhy);
 	const loadWhy = $derived(mimo.modelLoadWhy);
 	const loaded = $derived(mimo.status?.state === 'finished' ? null : (mimo.status?.model ?? null));
+	/** What this model's last check on its own unit and setup read, before this load. */
+	const before = $derived(loaded?.history.last_own ?? null);
 	const refusal = $derived(mimo.refusal?.verb === 'Load Model' ? mimo.refusal : null);
 	const p = $derived(mimo.previewed?.preview ?? null);
 	const previewWhy = $derived(mimo.modelPreviewWhy);
@@ -203,6 +205,12 @@
 						<div><dt>Mode</dt><dd>{MODE_WORDS[loaded.mode].label}</dd></div>
 						<div><dt>Lines known</dt><dd class="num">{loaded.lines.known} of {loaded.lines.band}</dd></div>
 						<div><dt>Gates</dt><dd class="num">{formatNumber(loaded.gates.current_below)} and {formatNumber(loaded.gates.changed_above)}, {loaded.gates.basis === 'repeat' ? "from the model's own repeated survey" : 'the usual ones; the model has no repeated survey'}</dd></div>
+						<div>
+							<dt>Last verdict</dt>
+							<dd data-testid="model-loaded-verdict" data-verdict={before?.verdict ?? ''}>
+								{#if before}<MimoModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ?? 'Not checked yet on its own unit and setup.'}{/if}
+							</dd>
+						</div>
 						<div><dt>Content hash</dt><dd class="mono">{loaded.content_hash}</dd></div>
 						<div><dt>Ledger</dt><dd class="mono">{loaded.ledger}</dd></div>
 					</dl>

@@ -9,6 +9,8 @@ import type {
 	MimoModelCheck,
 	MimoModelExtent,
 	MimoModelGauge,
+	MimoModelGaugeReading,
+	MimoModelHoldReason,
 	MimoModelIdentity,
 	MimoModelIdentityItem,
 	MimoModelLoadParams,
@@ -244,11 +246,11 @@ export type Mark = 'pass' | 'warn' | 'fail' | 'unknown' | 'compared';
 /** Each verdict by its own word and its own shape; color only follows. */
 export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark; next: string }> = {
 	current: { word: 'Current', mark: 'pass', next: "The response is the model's." },
-	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates. The run keeps the setup's schedule." },
+	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, or a gauge could not be judged. The run keeps the setup's schedule." },
 	changed: { word: 'Changed', mark: 'fail', next: 'Over the upper gate, or a resonance came or went. The run holds.' },
 	not_judged_setup: { word: 'Not Judged (Setup)', mark: 'unknown', next: 'The input or the setup is at fault, so nothing is said of the article. Correct it and check again.' },
 	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell.' },
-	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is shown and not judged." }
+	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is given no verdict." }
 };
 
 export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark; text: string }> = {
@@ -294,8 +296,41 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 	gauge_missing: 'A gauge is missing',
 	gauge_saturated: 'A gauge clipped',
 	coherence_lost: 'Coherence was lost',
+	gauge_not_judged: 'A gauge could be judged on too few lines',
 	unsorted: 'The change fits none of the known patterns'
 };
+
+/** Why a check left the run holding, each as a short line. */
+export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
+	over_upper_gate: 'Over the upper gate',
+	common_gain: 'One gain on the drives',
+	one_gauge: 'The change is at one gauge',
+	resonance: 'A resonance came or went',
+	over_prediction: 'Far over the prediction',
+	setup_fault: 'A gauge could not be used',
+	burst_not_judged: 'The burst could not be judged'
+};
+
+/** How many check bursts a run may still play. */
+export function burstsWords(b: MimoModelStatus['bursts']): string {
+	const left = b.left === 0 ? 'none left' : `${b.left} left`;
+	return `${b.played} of ${b.played + b.left} played, ${left}`;
+}
+
+/** Under this share of the band's lines the service does not judge a gauge. */
+const GAUGE_JUDGED = 0.5;
+
+/** One gauge of a check by its mark and word, beside how far off it reads. */
+export function gaugeReadingWords(g: MimoModelGaugeReading, gates: MimoModelCheck['gates']): { mark: Mark; word: string } {
+	if (g.changed) return g.worst && g.worst.value > gates.changed_above ? { mark: 'fail', word: 'Over the upper gate' } : { mark: 'warn', word: 'Between the gates' };
+	if (g.judged < GAUGE_JUDGED) return { mark: 'unknown', word: `Not judged: ${Math.round(g.judged * 100)}% of the lines` };
+	return { mark: 'pass', word: 'Under the lower gate' };
+}
+
+/** The gauge that reads the most by itself. */
+export function worstGauge(c: Pick<MimoModelCheck, 'gauges'>): MimoModelGaugeReading | null {
+	return c.gauges.reduce<MimoModelGaugeReading | null>((a, g) => (g.worst && g.worst.value > (a?.worst?.value ?? -1) ? g : a), null);
+}
 
 export function gaugeWords(g: MimoModelGauge): string {
 	return `the model's channel ${g.channel}${g.node !== undefined ? ` at ${g.node}${g.direction ?? ''}` : ''}`;
