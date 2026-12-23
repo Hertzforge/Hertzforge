@@ -437,7 +437,8 @@ describe('the words of a stored model', () => {
 		const c = EVENT.model.checks[0];
 		const at = (value: number, verdict: MimoModelVerdict = 'current') => gateWords({ ...c, verdict, reading: { ...c.reading!, worst_third_octave: { center_hz: 500, value } } } as MimoModelCheck);
 		expect([at(0.04), at(0.07), at(0.2)]).toEqual(['Under the lower gate', 'Between the gates', 'Over the upper gate']);
-		expect([at(0.2, 'compared_only'), at(0.2, 'not_judged_setup')]).toEqual([null, null]);
+		// Over the upper gate the run holds on any setup, so the row says so there too.
+		expect([at(0.2, 'compared_only'), at(0.2, 'not_judged_setup')]).toEqual(['Over the upper gate', null]);
 	});
 
 	it('tells each gauge by a word and a shape, and names the worst', () => {

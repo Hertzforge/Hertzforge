@@ -641,7 +641,7 @@ stored from a test has none.
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
-| Changed | Over the upper gate, or a resonance of the model's table came or went | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Changed | Over the upper gate, a resonance appeared, or one of the model's table is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
 | Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
@@ -657,7 +657,8 @@ change only once the run has taken up the model.
 Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
 disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
 resonance table. A check of one therefore shows a resonance that moved as a difference in the bands
-around it, and does not name the resonance.
+around it, and never as a named resonance that moved or is gone. One that moved far can read as a
+resonance that appeared at its new frequency.
 
 **What is not judged.** The check compares responses at a low level. It does not say that a test
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On

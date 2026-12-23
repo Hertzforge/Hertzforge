@@ -379,7 +379,7 @@ export function change(v: number): string {
 /** Where a reading stands against the gates, in words. */
 export function gateWords(c: Pick<MimoModelCheck, 'reading' | 'gates' | 'verdict'>): string | null {
 	const v = c.reading?.worst_third_octave.value;
-	if (v === undefined || c.verdict === 'compared_only' || c.verdict.startsWith('not_judged')) return null;
+	if (v === undefined || c.verdict.startsWith('not_judged')) return null;
 	if (v < c.gates.current_below) return 'Under the lower gate';
 	return v > c.gates.changed_above ? 'Over the upper gate' : 'Between the gates';
 }

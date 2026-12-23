@@ -269,7 +269,8 @@ within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls ins
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
 was made; an empty one says no resonance was found. A model stored from a test or converted from an
 identification has none. A check of such a model shows a resonance that moved in the worst
-third-octave band, and does not name it.
+third-octave band, and never as a named one that moved or is gone; one that moved far can read as a
+resonance that appeared.
 
 **`sine_windows`** is a list with one entry per window and driven drive. One drive plays at a
 time. Each has `mode` (optional), `f_low_hz`, `f_high_hz`, `drive` (its channel),
