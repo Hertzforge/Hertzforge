@@ -225,7 +225,10 @@ impl MimoRandomService {
         let step_db = CHECK_BURST_STEPS_DB.get(run.step).copied();
         let gain = 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let vrms: Vec<f64> = run.vrms.iter().map(|v| v * gain).collect();
-        if run.step == 0 {
+        // The station starts anew for a burst, and its first segment reaches the
+        // responses sooner than the ones that follow without a gap. The lag is
+        // measured on every rising step, so the record is read by the last one's.
+        if step_db.is_some() {
             self.need_lag = true;
         }
         let factor = self.ident_factor(&vrms);
