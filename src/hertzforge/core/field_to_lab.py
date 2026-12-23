@@ -997,8 +997,11 @@ class ErrorReport:
 
     Over the gauges: `share_within_db`, the share whose `rms_db` is within
     `tolerance_db`, and `share_within_percent`, the share whose overall
-    level is within `tolerance_percent`. Both are of the gauges judged
-    (`judged`), and not a number when there are none.
+    level is within `tolerance_percent`. Both are of the gauges judged at
+    any line (`judged`), and not a number when there are none.
+    `lines_judged` is the share of the lines each gauge was judged on, and
+    one judged on fewer than the share asked is within neither: it is
+    counted as a gauge judged, not as a pass, and noted.
     """
 
     frequency: np.ndarray
@@ -1019,6 +1022,7 @@ class ErrorReport:
     share_within_db: float
     share_within_percent: float
     notes: tuple[str, ...]
+    lines_judged: np.ndarray
 
     def rows(self) -> list[dict[str, Any]]:
         """One row per gauge, for a table."""
@@ -1026,6 +1030,7 @@ class ErrorReport:
                  'mean_db': float(self.mean_db[k]),
                  'cumulative_db': float(self.cumulative_db[k]),
                  'lines_within': float(self.lines_within[k]),
+                 'lines_judged': float(self.lines_judged[k]),
                  'rms_wanted': float(self.rms_wanted[k]),
                  'rms_predicted': float(self.rms_predicted[k]),
                  'level_percent': float(self.level_percent[k])}
@@ -1044,17 +1049,20 @@ def _autospectra(density: Any, lines: int, what: str) -> tuple[np.ndarray, np.nd
 
 def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = None,
                  tolerance_db: float = TOLERANCE_DB,
-                 tolerance_percent: float = TOLERANCE_PERCENT) -> ErrorReport:
+                 tolerance_percent: float = TOLERANCE_PERCENT,
+                 least_lines: float = 1.0) -> ErrorReport:
     """Read a predicted response against the wanted one (`ErrorReport`
     defines every number).
 
     Each is (lines, gauges, gauges), or (lines, gauges) of autospectra
     alone. A line where either has no value is judged at no gauge that
-    lacks it, and its bin counts in neither overall level.
+    lacks it, and its bin counts in neither overall level. `least_lines` is
+    the share of the lines a gauge has to be judged on to count as within a
+    tolerance; the default, all of them, is this project's own.
     """
     from .compliance import rms
 
-    f = _axis(frequency)
+    f, least_lines = _axis(frequency), _least(least_lines)
     got, got_matrix = _autospectra(predicted, len(f), 'the predicted response')
     want, want_matrix = _autospectra(wanted, len(f), 'the wanted response')
     if got.shape != want.shape or not got.shape[1]:
@@ -1086,14 +1094,20 @@ def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = N
         sum_csd = _decibels(np.abs(got_matrix[:, a, b]).sum(axis=1),
                             np.abs(want_matrix[:, a, b]).sum(axis=1))
     judged = int((~none).sum())
+    share = count / len(f)
+    enough = share >= least_lines - 1e-12
     notes = [f'{name} was not judged: no line has a level wanted there and one predicted'
              for name, empty in zip(names, none) if empty]
+    notes += [f'{names[k]} was judged on {count[k]} of {len(f)} lines, fewer than asked, and '
+              'does not count as within the tolerances'
+              for k in np.flatnonzero(~none & ~enough)]
     return ErrorReport(
         f, names, error, rms_db, mean, per_gauge(np.abs(error)), within, rms_want, rms_got,
         percent, sum_asd, sum_csd, float(tolerance_db), float(tolerance_percent), judged,
-        float((rms_db[~none] <= tolerance_db).mean()) if judged else float('nan'),
-        float((np.abs(percent[~none]) <= tolerance_percent).mean()) if judged else float('nan'),
-        (*notes, *CAUTIONS))
+        float((enough & (rms_db <= tolerance_db))[~none].mean()) if judged else float('nan'),
+        float((enough & (np.abs(percent) <= tolerance_percent))[~none].mean())
+        if judged else float('nan'),
+        (*notes, *CAUTIONS), share)
 
 
 # ---- stress and strain ---------------------------------------------------------------
@@ -1301,7 +1315,8 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
                      method: str, *, weight: float = TIKHONOV, iterations: int = ITERATIONS,
                      field: Any = None, gauges: Any = None, drives: Any = None,
                      tolerance_db: float = TOLERANCE_DB,
-                     tolerance_percent: float = TOLERANCE_PERCENT) -> LabPreview:
+                     tolerance_percent: float = TOLERANCE_PERCENT,
+                     least_lines: float = 1.0) -> LabPreview:
     """Estimate the drives for a target and predict every gauge.
 
     Parameters
@@ -1324,7 +1339,7 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
         a gauge the field did not measure.
     gauges, drives : sequence of str, optional
         Labels.
-    tolerance_db, tolerance_percent : float
+    tolerance_db, tolerance_percent, least_lines : float
         As `error_report` takes them.
 
     Raises
@@ -1362,7 +1377,8 @@ def preview_lab_test(frequency: Any, plant: Any, target: Any, controls: Sequence
     sigma = np.linalg.svd(h[:, at], compute_uv=False)
     with np.errstate(divide='ignore', invalid='ignore'):
         condition = np.where(sigma[:, 0] > 0, sigma[:, 0] / sigma[:, -1], np.nan)
-    limits = {'tolerance_db': tolerance_db, 'tolerance_percent': tolerance_percent}
+    limits = {'tolerance_db': tolerance_db, 'tolerance_percent': tolerance_percent,
+              'least_lines': least_lines}
     gauge_error = None
     if field is not None:
         wanted, _full = _autospectra(field, len(f), 'the field')

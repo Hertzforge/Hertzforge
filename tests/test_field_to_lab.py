@@ -715,3 +715,19 @@ def test_a_gauge_judged_on_part_of_a_band_passes_only_above_the_share_asked():
     for bad in (0.0, 1.1, np.nan):
         with pytest.raises(ValueError, match='share of lines'):
             check(least_lines=bad)
+
+
+def test_the_error_report_says_how_much_of_each_gauge_was_judged():
+    wanted = np.full((20, 2), np.nan)
+    wanted[:, 0] = 1.0
+    wanted[0, 1] = 1.0
+    f = np.arange(20.0, 40.0)
+    out = ftl.error_report(f, np.ones((20, 2)), wanted, gauges=['a', 'b'])
+    assert out.lines_judged.tolist() == [1.0, 0.05]
+    assert out.judged == 2 and out.share_within_db == out.share_within_percent == 0.5
+    assert out.rows()[1]['lines_judged'] == 0.05
+    assert any(note.startswith('b was judged on 1 of 20 lines') for note in out.notes)
+    assert ftl.error_report(f, np.ones((20, 2)), wanted, least_lines=0.05).share_within_db == 1.0
+    preview = ftl.preview_lab_test(f, np.ones((20, 2, 1)), np.ones((20, 1, 1)), [0], 'scaled',
+                                   field=wanted, least_lines=0.05)
+    assert preview.gauge_error.share_within_db == 1.0
