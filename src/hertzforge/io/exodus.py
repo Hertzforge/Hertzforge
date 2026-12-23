@@ -159,7 +159,10 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
     keyed 'geometry', 'time' and 'global'. `'frequency'` reads them as a
     `Spectrum`, with `_RE`/`_IM` variable pairs merged into complex
     records, keyed 'geometry', 'spectra' and 'global spectra'. A key is
-    left out when there is nothing for it.
+    left out when there is nothing for it. These records are a model's
+    results, so they are marked as simulated data and each one's comment
+    begins 'model prediction'; those `save` wrote keep the label they had.
+    Mode shapes are not marked.
 
     `nodes` limits the result records, or the shapes' coordinates, to
     those node ids, since a large transient is a record for every node
@@ -629,6 +632,31 @@ def _merge_complex(columns):
     return merged
 
 
+#: how the comment of a record read from a model's results begins
+PREDICTION = 'model prediction'
+#: the title `save` gives a file, by which one written before `_SOURCE` is known
+_OWN_TITLE = 'hertzforge geometry'
+#: the attribute `save` keeps the data's own label in ('' where it has none):
+#: a measured record written on a mesh is not a model's result
+_SOURCE = 'hertzforge_source'
+
+
+def _marked(data, names, ds):
+    """`data`, read from the open file `ds`, saying where it is from. A
+    model's results are simulated, each record's comment naming its
+    variable. What `save` wrote has the label it had, and one of its files
+    that does not keep the label says nothing."""
+    from ..core.data import SIM
+
+    attributes = ds.ncattrs()
+    if _SOURCE in attributes:
+        data.source = str(ds.getncattr(_SOURCE)) or None
+    elif 'title' not in attributes or ds.title != _OWN_TITLE:
+        data.source = SIM
+        data.comment = [f'{PREDICTION}: {name}' for name in names]
+    return data
+
+
 def _read_results(path, node_ids, steps, nodes=None):
     """Nodal and global variables as data records, the axis declared.
 
@@ -637,7 +665,7 @@ def _read_results(path, node_ids, steps, nodes=None):
     global variable has no node: its name is its whole identity, and
     so its DOF (`validate.channel_name`). A name a DOF cannot hold (one
     that starts with a digit, or an axis alone) is carried in `block`
-    instead.
+    instead. Both are marked as a model's prediction (`_marked`).
     """
     import netCDF4
 
@@ -672,7 +700,7 @@ def _read_results(path, node_ids, steps, nodes=None):
                     part = ''      # a time axis has no complex halves
                     base = name    # so the suffix stays in the label
                 columns.append((base, part, (values, direction, hint)))
-            records, dofs, hints = [], [], []
+            records, dofs, hints, named = [], [], [], []
             merged = _merge_complex(
                 [(base, part, values)
                  for base, part, (values, _d, _h) in columns])
@@ -690,14 +718,15 @@ def _read_results(path, node_ids, steps, nodes=None):
                     records.append(row)
                     dofs.append(f'{int(node)}{direction}')
                     hints.append(hint)
+                    named.append(base)
             if records:
-                result[keys[0]] = cls(
+                result[keys[0]] = _marked(cls(
                     abscissa=abscissa,
                     ordinate=np.asarray(records),
                     response_dof=dofs,
                     ordinate_dim=[UNKNOWN] * len(dofs),
                     dimension_hint=hints,
-                )
+                ), named, ds)
 
         if 'name_glo_var' in v and 'vals_glo_var' in v:
             names = _char_names(v['name_glo_var'])
@@ -714,7 +743,7 @@ def _read_results(path, node_ids, steps, nodes=None):
             hints = {base: hint for base, _p, (_v, hint) in columns}
             if merged:
                 named = [channel_name(base) for base, _v in merged]
-                result[keys[1]] = cls(
+                result[keys[1]] = _marked(cls(
                     abscissa=abscissa,
                     ordinate=np.asarray([values for _b, values in merged]),
                     response_dof=[base if ok else ''
@@ -724,7 +753,7 @@ def _read_results(path, node_ids, steps, nodes=None):
                     block=(None if all(named) else
                            ['' if ok else base
                             for (base, _v), ok in zip(merged, named, strict=True)]),
-                )
+                ), [base for base, _v in merged], ds)
     if not result:
         raise ValueError(
             f'{path} carries no nodal or global variables: nothing to '
@@ -757,7 +786,7 @@ _EXODUS_TYPES = {
 }
 
 
-def save(obj: Any, path: str | os.PathLike, title: str = 'hertzforge geometry',
+def save(obj: Any, path: str | os.PathLike, title: str = _OWN_TITLE,
          geometry: Geometry | None = None,
          unit_system: UnitSystem | None = None) -> None:
     """Write a geometry, mode shapes, or a time history or spectrum, as
@@ -771,7 +800,8 @@ def save(obj: Any, path: str | os.PathLike, title: str = 'hertzforge geometry',
     global frame, because an Exodus nodal variable is always global.
     Positions and values are written in `unit_system`, g included,
     where their units are defined, and as stored otherwise. `title` is
-    the file's title.
+    the file's title. Whether data is simulated or measured is kept in
+    the file, for `load`.
     """
     from ..core.data import Spectrum, TimeHistory
     from ..core.shapes import ShapeSet
@@ -855,7 +885,7 @@ def _to_global(shapes, geometry, order, components, values=None):
     return values
 
 
-def _save_geometry(geometry, path, title='hertzforge geometry',
+def _save_geometry(geometry, path, title=_OWN_TITLE,
                    unit_system=None, shapes=None,
                    data=None):
     """Write a geometry as exodus — with mode shapes riding along.
@@ -1150,6 +1180,7 @@ def _write_results(ds, data, geometry, unit_system):
     """The data's records into an open exodus dataset, reader-shaped."""
     from .exporters import data_values
 
+    ds.setncattr(_SOURCE, data.source or '')
     abscissa, ordinate = data_values(data, unit_system)
     named = _result_names(data)
     row_of = {int(node): i for i, node in enumerate(geometry.node_id)}

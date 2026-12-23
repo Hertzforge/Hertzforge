@@ -10,7 +10,7 @@ frequency axis, global variables ride as their own object.
 import numpy as np
 import pytest
 
-from hertzforge.core.data import Spectrum, TimeHistory
+from hertzforge.core.data import HARDWARE, SIM, Spectrum, TimeHistory
 from hertzforge.io import exodus
 from hertzforge.io.exodus import _parse_variable
 from hertzforge.units import UNKNOWN
@@ -394,3 +394,38 @@ def test_shapes_written_in_inches_predict_the_same_frf(tmp_path):
     f = np.linspace(1.0, 40.0, 50)
     np.testing.assert_allclose(back.synthesize_frf(f, ['1X+'], ['1X+']),
                                shapes.synthesize_frf(f, ['1X+'], ['1X+']), rtol=1e-9)
+
+
+@pytest.mark.parametrize(('steps', 'keys'), [('time', ('time', 'global')),
+                                             ('frequency', ('spectra', 'global spectra'))])
+def test_a_models_results_are_marked_as_a_prediction(tmp_path, steps, keys):
+    path = write_exodus(tmp_path / 'run.exo', nodal=[('AccX', ramps())],
+                        global_=[('kinetic', STEPS)], times=STEPS + 1.0)
+    found = exodus.load(path, steps=steps)
+    records, whole = (found[key] for key in keys)
+    assert (records.source, whole.source) == (SIM, SIM)
+    assert records.comment == ['model prediction: AccX'] * 3
+    assert whole.comment == ['model prediction: kinetic']
+
+
+@pytest.mark.parametrize('label', [SIM, HARDWARE, None])
+def test_exported_data_keeps_its_own_label(tmp_path, label):
+    data = TimeHistory(abscissa=STEPS, ordinate=[STEPS], response_dof=['101X+'],
+                       ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    data.source = label
+    path = str(tmp_path / 'measured.exo')
+    exodus.save(data, path, geometry=plate())
+    back = exodus.load(path, steps='time')['time']
+    assert back.source == label and back.comment == ['']
+
+
+def test_an_export_from_before_the_label_was_kept_says_nothing(tmp_path):
+    import netCDF4
+
+    data = TimeHistory(abscissa=STEPS, ordinate=[STEPS], response_dof=['101X+'],
+                       ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    path = str(tmp_path / 'old.exo')
+    exodus.save(data, path, geometry=plate())
+    with netCDF4.Dataset(path, 'a') as ds:
+        ds.delncattr('hertzforge_source')
+    assert exodus.load(path, steps='time')['time'].source is None
