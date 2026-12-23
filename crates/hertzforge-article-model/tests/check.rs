@@ -1,0 +1,757 @@
+//! The check against responses made from known modes: 2 drives, 3 gauges, 20 to 2000 Hz, with
+//! seeded noise of the size a burst of [`AVERAGES`] averages has at a stated coherence.
+//!
+//! Each test prints what it read; `cargo test -- --nocapture` shows it.
+
+use hertzforge_article_model::check::*;
+use num_complex::Complex64;
+use std::f64::consts::PI;
+
+const G: usize = 3;
+const D: usize = 2;
+const AVERAGES: f64 = 38.0;
+const COHERENCE: f64 = 0.998;
+
+#[derive(Clone, Copy)]
+struct Mode {
+    f: f64,
+    z: f64,
+    gauges: [f64; G],
+    drives: [f64; D],
+}
+
+const fn mode(f: f64, z: f64, gauges: [f64; G], drives: [f64; D]) -> Mode {
+    Mode {
+        f,
+        z,
+        gauges,
+        drives,
+    }
+}
+
+const MODES: [Mode; 6] = [
+    mode(80.0, 0.02, [1.0, 0.8, 0.6], [1.0, 0.7]),
+    mode(190.0, 0.015, [0.7, -0.9, 0.5], [0.8, -0.9]),
+    mode(370.0, 0.012, [-0.6, 0.5, 1.0], [0.9, 0.6]),
+    mode(640.0, 0.012, [0.9, 0.7, -0.8], [-0.7, 1.0]),
+    mode(1050.0, 0.01, [0.8, -0.6, 0.7], [1.0, 0.5]),
+    mode(1620.0, 0.01, [-0.5, 1.0, 0.8], [0.6, -1.0]),
+];
+
+/// SplitMix64 and Box-Muller: the same noise on every machine.
+struct Noise(u64);
+
+impl Noise {
+    fn uniform(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Complex Gaussian with `E |x|^2 = 1`.
+    fn complex(&mut self) -> Complex64 {
+        let r = (-(1.0 - self.uniform()).ln()).sqrt();
+        Complex64::from_polar(r, 2.0 * PI * self.uniform())
+    }
+}
+
+fn freqs() -> Vec<f64> {
+    (20..=2000).map(f64::from).collect()
+}
+
+/// Acceleration per volt: `-f^2 / (f_r^2 - f^2 + 2 j z f_r f)` for each mode.
+fn response(modes: &[Mode]) -> Vec<Complex64> {
+    let mut h = Vec::new();
+    for f in freqs() {
+        for g in 0..G {
+            for d in 0..D {
+                h.push(
+                    modes
+                        .iter()
+                        .map(|m| {
+                            let den = Complex64::new(m.f * m.f - f * f, 2.0 * m.z * m.f * f);
+                            -f * f * m.gauges[g] * m.drives[d] / den
+                        })
+                        .sum(),
+                );
+            }
+        }
+    }
+    h
+}
+
+/// The error an H1 estimate has at this coherence, spread evenly over each gauge's row.
+fn noisy(h: &[Complex64], coherence: f64, averages: f64, seed: u64) -> Vec<Complex64> {
+    let mut noise = Noise(seed);
+    let mut out = h.to_vec();
+    for row in out.as_chunks_mut::<D>().0 {
+        let power: f64 = row.iter().map(|x| x.norm_sqr()).sum();
+        let each = (power * (1.0 - coherence) / (coherence * (averages - D as f64))).sqrt();
+        row.iter_mut().for_each(|x| *x += noise.complex() * each);
+    }
+    out
+}
+
+struct Case {
+    freqs: Vec<f64>,
+    stored: Vec<Complex64>,
+    measured: Vec<Complex64>,
+    coherence: Vec<f64>,
+    averages: f64,
+    resonances: Vec<Resonance>,
+    gates: Gates,
+    setup: Setup,
+}
+
+impl Case {
+    /// The stored modes against `now`, each with its own noise.
+    fn new(now: &[Mode]) -> Self {
+        Self::seeded(now, COHERENCE, 1)
+    }
+
+    fn seeded(now: &[Mode], coherence: f64, seed: u64) -> Self {
+        let freqs = freqs();
+        Self {
+            stored: noisy(&response(&MODES), coherence, AVERAGES, 1000 + seed),
+            measured: noisy(&response(now), coherence, AVERAGES, 2000 + seed),
+            coherence: vec![coherence; freqs.len() * G],
+            freqs,
+            averages: AVERAGES,
+            resonances: table(&MODES),
+            gates: Gates::default(),
+            setup: Setup::Same,
+        }
+    }
+
+    fn input(&self) -> CheckInput<'_> {
+        CheckInput {
+            gauges: G,
+            drives: D,
+            freqs_hz: &self.freqs,
+            stored: &self.stored,
+            measured: &self.measured,
+            burst: Uncertainty {
+                coherence: &self.coherence,
+                averages: self.averages,
+            },
+            stored_uncertainty: None,
+            directions: None,
+            conditions: None,
+            resonances: &self.resonances,
+            gates: self.gates,
+            setup: self.setup,
+        }
+    }
+
+    fn check(&self, name: &str) -> Check {
+        show(name, check(&self.input()).unwrap())
+    }
+
+    /// Multiplies the measured elements `pick(line, gauge, drive)` gives a factor for.
+    fn scale(&mut self, pick: impl Fn(usize, usize, usize) -> Complex64) {
+        for (at, h) in self.measured.iter_mut().enumerate() {
+            *h *= pick(at / (G * D), at / D % G, at % D);
+        }
+    }
+}
+
+fn table(modes: &[Mode]) -> Vec<Resonance> {
+    modes
+        .iter()
+        .zip(1..)
+        .map(|(m, mode)| Resonance {
+            mode,
+            f_hz: m.f,
+            damping_ratio: m.z,
+        })
+        .collect()
+}
+
+fn show(name: &str, c: Check) -> Check {
+    if let Some(r) = &c.reading {
+        println!(
+            "{name}: {:?} whole {:.4} worst {:.4} at {} noise {:.4} significant {:.4} delay {:.3e} strength {:.4} {:?}",
+            c.verdict,
+            r.whole_band_median,
+            r.worst_third_octave.value,
+            r.worst_third_octave.center_hz,
+            c.worst_band_noise.unwrap(),
+            r.significant_line_fraction,
+            c.delay.unwrap().fitted_s,
+            c.delay.unwrap().strength,
+            c.extent,
+        );
+        for s in &r.resonance_shifts {
+            println!(
+                "    mode {} {:+.3} % {:+.3} bandwidths {:+.2} dB damping {:.4} to {:.4} moved {}",
+                s.mode,
+                s.shift_percent,
+                s.shift_bandwidths,
+                s.peak_change_db,
+                s.damping_before,
+                s.damping_after,
+                s.moved
+            );
+        }
+    }
+    for f in &c.sorting {
+        println!("    {f:?}");
+    }
+    c
+}
+
+fn reading(c: &Check) -> &Reading {
+    c.reading.as_ref().unwrap()
+}
+
+fn moved(by: impl Fn(usize) -> f64) -> Vec<Mode> {
+    let mut now = MODES.to_vec();
+    for (k, m) in now.iter_mut().enumerate() {
+        m.f *= 1.0 + by(k);
+    }
+    now
+}
+
+fn modes_moved(c: &Check) -> Vec<u32> {
+    c.sorting
+        .iter()
+        .filter(|f| f.pattern == Pattern::ResonanceMoved)
+        .flat_map(|f| f.modes.clone())
+        .collect()
+}
+
+#[test]
+fn an_unchanged_article_reads_current() {
+    for seed in 1..=20 {
+        let c = Case::seeded(&MODES, COHERENCE, seed).check("unchanged");
+        assert_eq!(c.verdict, Verdict::Current);
+        assert!(reading(&c).worst_third_octave.value < 0.6 * c.gates.current_below);
+        assert!(reading(&c).significant_line_fraction < 0.03);
+        assert_eq!(reading(&c).resonance_shifts.len(), MODES.len());
+        assert!(c.sorting.is_empty());
+        assert_eq!(c.extent, Extent::Nowhere);
+    }
+}
+
+#[test]
+fn noise_alone_is_never_sorted_as_a_change() {
+    for coherence in [0.98, 0.9, 0.6] {
+        for seed in 1..=8 {
+            let c = Case::seeded(&MODES, coherence, seed).check("noise alone");
+            assert!(c.sorting.is_empty(), "{coherence} {seed}");
+            assert!(matches!(
+                c.verdict,
+                Verdict::Current | Verdict::NotJudgedBurst
+            ));
+        }
+    }
+}
+
+#[test]
+fn identical_noiseless_responses_read_zero() {
+    let mut case = Case::new(&MODES);
+    case.stored = response(&MODES);
+    case.measured = case.stored.clone();
+    case.coherence.fill(1.0);
+    let c = case.check("identical");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert!(reading(&c).worst_third_octave.value < 1e-6);
+    assert_eq!(reading(&c).significant_line_fraction, 0.0);
+    for (s, m) in reading(&c).resonance_shifts.iter().zip(&MODES) {
+        assert!((s.f_before_hz / m.f - 1.0).abs() < 1e-4, "{s:?}");
+        assert!((s.damping_before / m.z - 1.0).abs() < 0.02, "{s:?}");
+    }
+}
+
+#[test]
+fn a_pure_delay_is_not_a_change_of_the_article() {
+    for delay in [1.3e-3, -4.0e-4] {
+        let mut case = Case::new(&MODES);
+        let freqs = case.freqs.clone();
+        case.scale(|b, _, _| Complex64::from_polar(1.0, -2.0 * PI * freqs[b] * delay));
+        let c = case.check("delay");
+        assert_eq!(c.verdict, Verdict::Current);
+        assert!((c.delay.unwrap().fitted_s - delay).abs() < 1e-6);
+        assert!(c.delay.unwrap().strength > 0.99);
+        assert_eq!(c.sorting.len(), 1);
+        assert_eq!(c.sorting[0].pattern, Pattern::DelayChanged);
+        assert_eq!(c.sorting[0].delay_change_s, Some(c.delay.unwrap().fitted_s));
+    }
+}
+
+#[test]
+fn every_resonance_moved_one_percent_reads_changed() {
+    for by in [0.01, -0.01] {
+        let c = Case::new(&moved(|_| by)).check("all 1 %");
+        assert_eq!(c.verdict, Verdict::Changed);
+        assert_eq!(modes_moved(&c), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(c.sorting.len(), 6, "only the resonances");
+        assert_eq!(c.extent, Extent::Everywhere);
+        for s in &reading(&c).resonance_shifts {
+            assert!((s.shift_percent - 100.0 * by).abs() < 0.1, "{s:?}");
+        }
+    }
+}
+
+/// Why the worst band drives the verdict: the whole band's median would pass this article.
+#[test]
+fn one_resonance_moved_two_percent_reads_changed_at_its_band() {
+    let c = Case::new(&moved(|k| if k == 3 { -0.02 } else { 0.0 })).check("one 2 %");
+    let r = reading(&c);
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert!(r.whole_band_median < c.gates.current_below);
+    assert!(r.worst_third_octave.value > c.gates.changed_above);
+    assert_eq!(r.worst_third_octave.center_hz, 630.0);
+    assert_eq!(modes_moved(&c), [4]);
+    let s = r.resonance_shifts[3];
+    assert!((s.shift_percent + 2.0).abs() < 0.1);
+    assert!((s.shift_bandwidths + 2.0 / 2.4).abs() < 0.05);
+}
+
+/// A shift past the lines first fitted is followed, and is not one resonance lost and one new.
+#[test]
+fn a_resonance_that_moved_far_is_still_the_same_one() {
+    let c = Case::new(&moved(|k| if k == 4 { -0.07 } else { 0.0 })).check("one 7 %");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(modes_moved(&c), [5]);
+    let s = reading(&c).resonance_shifts[4];
+    assert!((s.shift_percent + 7.0).abs() < 0.1, "{s:?}");
+}
+
+#[test]
+fn a_shift_of_three_tenths_of_a_percent_reads_between() {
+    let c = Case::new(&moved(|_| 0.003)).check("all 0.3 %");
+    assert_eq!(c.verdict, Verdict::Drifted);
+    assert!(!modes_moved(&c).is_empty());
+}
+
+#[test]
+fn doubled_damping_is_amplitude_without_frequency() {
+    let mut now = MODES;
+    now[2].z *= 2.0;
+    let c = Case::new(&now).check("damping doubled");
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].detail, Some(Detail::DampingChanged));
+    assert_eq!(c.sorting[0].modes, [3]);
+    let s = reading(&c).resonance_shifts[2];
+    assert!(!s.moved);
+    assert!((s.peak_change_db + 6.0).abs() < 1.0);
+    assert!((s.damping_after / s.damping_before - 2.0).abs() < 0.2);
+}
+
+#[test]
+fn one_gauges_gain_is_sorted_to_that_gauge() {
+    let mut case = Case::new(&MODES);
+    case.scale(|_, g, _| if g == 1 { 1.1.into() } else { 1.0.into() });
+    let c = case.check("one gauge");
+    assert_eq!(c.extent, Extent::OneGauge { gauge: 1 });
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
+    assert_eq!(c.sorting[0].gauges, [1]);
+    assert!((c.sorting[0].gain_change_db.unwrap() - 0.828).abs() < 0.03);
+}
+
+#[test]
+fn every_gauge_scaled_alike_is_the_input() {
+    for gain in [1.2, -1.0] {
+        let mut case = Case::new(&MODES);
+        case.scale(|_, _, _| gain.into());
+        let c = case.check("common gain");
+        assert_eq!(c.verdict, Verdict::NotJudgedSetup);
+        assert_eq!(c.sorting.len(), 1);
+        assert_eq!(c.sorting[0].pattern, Pattern::CommonGain);
+        assert_eq!(c.sorting[0].gauges, [0, 1, 2]);
+        let db = 20.0 * f64::abs(gain).log10();
+        assert!((c.sorting[0].gain_change_db.unwrap() - db).abs() < 0.05);
+        let reversed = c.sorting[0].detail == Some(Detail::PolarityReversed);
+        assert_eq!(reversed, gain < 0.0);
+    }
+    // The same gain with a resonance moved is not the input alone.
+    let mut case = Case::new(&moved(|k| if k == 3 { -0.02 } else { 0.0 }));
+    case.scale(|_, _, _| 1.2.into());
+    let c = case.check("common gain and a shift");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert_eq!(modes_moved(&c), [4]);
+}
+
+#[test]
+fn one_drives_gain_is_sorted_to_that_drive() {
+    let mut case = Case::new(&MODES);
+    case.scale(|_, _, d| if d == 1 { 1.2.into() } else { 1.0.into() });
+    let c = case.check("one drive");
+    assert_eq!(c.verdict, Verdict::NotJudgedSetup);
+    assert_eq!(c.extent, Extent::OneDrive { drive: 1 });
+    assert_eq!(c.sorting[0].pattern, Pattern::CommonGain);
+    assert!((c.sorting[0].gain_change_db.unwrap() - 1.584).abs() < 0.05);
+}
+
+#[test]
+fn gauges_that_disagree_below_the_first_resonance_are_named() {
+    let mut case = Case::new(&MODES);
+    let freqs = case.freqs.clone();
+    case.scale(|b, g, _| match (freqs[b] < 45.0, g) {
+        (true, 0) => 1.3.into(),
+        (true, 2) => 0.7.into(),
+        _ => 1.0.into(),
+    });
+    let c = case.check("low frequency");
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::LowFrequencyDisagreement);
+    assert_eq!(c.sorting[0].gauges, [0, 2]);
+    assert!(matches!(c.extent, Extent::OneBand { .. }));
+}
+
+#[test]
+fn a_new_resonance_and_a_lost_one_read_changed() {
+    let mut more = MODES.to_vec();
+    more.push(mode(820.0, 0.01, [0.8, 0.5, 0.9], [0.9, 0.7]));
+    // Changed whatever the worst band reads: no gate passes a resonance that came or went.
+    let gates = Gates {
+        current_below: 50.0,
+        changed_above: 100.0,
+        basis: GateBasis::Repeat,
+    };
+    let mut case = Case::new(&more);
+    case.gates = gates;
+    let c = case.check("appeared");
+    assert_eq!(c.verdict, Verdict::Changed);
+    let at: Vec<f64> = c
+        .sorting
+        .iter()
+        .filter_map(|f| match f.detail {
+            Some(Detail::ResonanceAppeared { f_hz, .. }) => Some(f_hz),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(at.len(), 1);
+    assert!((at[0] - 820.0).abs() < 1.0);
+
+    let mut fewer = MODES.to_vec();
+    fewer.remove(2);
+    let mut case = Case::new(&fewer);
+    case.gates = gates;
+    let c = case.check("vanished");
+    assert_eq!(c.verdict, Verdict::Changed);
+    let lost: Vec<_> = c
+        .sorting
+        .iter()
+        .filter(|f| f.detail == Some(Detail::ResonanceVanished))
+        .collect();
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].modes, [3]);
+    assert_eq!(reading(&c).resonance_shifts.len(), 5);
+}
+
+#[test]
+fn a_poor_burst_is_not_judged() {
+    let c = Case::seeded(&MODES, 0.3, 1).check("coherence 0.3");
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+    // Coherent enough to read, and still too noisy to tell from the gate.
+    let c = Case::seeded(&MODES, 0.9, 1).check("coherence 0.9");
+    assert!(reading(&c).worst_third_octave.value > c.gates.current_below);
+    assert_eq!(c.verdict, Verdict::NotJudgedBurst);
+    for averages in [6.0, 1.0] {
+        let mut case = Case::new(&MODES);
+        case.averages = averages;
+        assert_eq!(case.check("cut short").verdict, Verdict::NotJudgedBurst);
+    }
+}
+
+#[test]
+fn a_faulty_gauge_is_a_setup_fault() {
+    let fault = |c: &Check| {
+        assert_eq!(c.verdict, Verdict::NotJudgedSetup);
+        assert_eq!(c.sorting.len(), 1);
+        assert_eq!(c.sorting[0].gauges, [2]);
+        // The other gauges are still read.
+        assert!(reading(c).worst_third_octave.value < c.gates.current_below);
+        (c.sorting[0].pattern, c.sorting[0].detail)
+    };
+    for dead in [0.0, f64::NAN] {
+        let mut case = Case::new(&MODES);
+        case.scale(|_, g, _| if g == 2 { dead.into() } else { 1.0.into() });
+        let c = case.check("dead");
+        assert_eq!(fault(&c), (Pattern::GaugeMissing, None));
+        // A setup fault stops a remounted article too.
+        case.setup = Setup::Remounted;
+        fault(&case.check("dead, remounted"));
+    }
+    let mut case = Case::new(&MODES);
+    case.coherence
+        .iter_mut()
+        .skip(2)
+        .step_by(G)
+        .for_each(|c| *c = 0.2);
+    let c = case.check("coherence lost");
+    assert_eq!(fault(&c), (Pattern::CoherenceLost, None));
+
+    let case = Case::new(&MODES);
+    let conditions = [
+        GaugeCondition::Ok,
+        GaugeCondition::Ok,
+        GaugeCondition::Saturated,
+    ];
+    let input = CheckInput {
+        conditions: Some(&conditions),
+        ..case.input()
+    };
+    let c = check(&input).unwrap();
+    assert_eq!(fault(&c), (Pattern::CoherenceLost, Some(Detail::Saturated)));
+}
+
+#[test]
+fn another_setup_is_compared_and_not_judged() {
+    let mut case = Case::new(&moved(|_| 0.01));
+    let judged = case.check("same");
+    for setup in [Setup::Remounted, Setup::OtherUnit, Setup::Partial] {
+        case.setup = setup;
+        let c = case.check("compared");
+        assert_eq!(c.verdict, Verdict::ComparedOnly);
+        assert_eq!(c.reading, judged.reading);
+        assert_eq!(c.sorting, judged.sorting);
+    }
+}
+
+#[test]
+fn the_gates_from_a_repeat_are_held_at_both_ends() {
+    let gates = |value: f64| {
+        gates_from_repeat(&Reading {
+            whole_band_median: 0.0,
+            worst_third_octave: WorstThirdOctave {
+                center_hz: 100.0,
+                value,
+            },
+            resonance_shifts: Vec::new(),
+            significant_line_fraction: 0.0,
+        })
+    };
+    let pair = |g: Gates| (g.current_below, g.changed_above);
+    assert_eq!(pair(gates(0.001)), (0.05, 0.10));
+    assert_eq!(pair(gates(0.5)), (0.10, 0.20));
+    let mid = gates(0.02);
+    assert!((mid.current_below - 0.06).abs() < 1e-12);
+    assert!((mid.changed_above - 0.14).abs() < 1e-12);
+    assert_eq!(mid.basis, GateBasis::Repeat);
+    assert_eq!(gates(f64::NAN), Gates::default());
+    assert_eq!(pair(Gates::default()), (0.05, 0.10));
+    assert_eq!(Gates::default().basis, GateBasis::Floor);
+}
+
+#[test]
+fn only_the_measured_directions_are_compared() {
+    // Drive 1 alone differs, on every line, and the burst did not measure it.
+    let mut case = Case::new(&MODES);
+    case.scale(|_, _, d| if d == 1 { 1.5.into() } else { 1.0.into() });
+    assert_ne!(case.check("no mask").verdict, Verdict::Current);
+    // A burst that plays drive 0 alone has the noise of what drive 0 makes.
+    for (h, seed) in [(&mut case.stored, 1), (&mut case.measured, 2)] {
+        let true_h = response(&MODES);
+        let alone: Vec<Complex64> = true_h
+            .iter()
+            .enumerate()
+            .map(|(at, x)| if at % D == 0 { *x } else { 0.0.into() })
+            .collect();
+        let alone = noisy(&alone, COHERENCE, AVERAGES, seed);
+        h.iter_mut()
+            .step_by(D)
+            .zip(alone.iter().step_by(D))
+            .for_each(|(h, a)| *h = *a);
+    }
+    let mask: Vec<bool> = (0..case.freqs.len()).flat_map(|_| [true, false]).collect();
+    let input = CheckInput {
+        directions: Some(Directions {
+            measured: &mask,
+            vectors: None,
+        }),
+        ..case.input()
+    };
+    let c = show("masked", check(&input).unwrap());
+    assert_eq!(c.verdict, Verdict::Current);
+    assert!(c.sorting.is_empty());
+    assert_eq!(c.extent, Extent::Nowhere);
+    assert!(reading(&c).significant_line_fraction < 0.03);
+
+    // The same of a direction that mixes the drives, with complex weights: the response is
+    // changed by a multiple of v_1^H, which nothing along v_0 can see.
+    let (a, b) = (Complex64::new(0.6, 0.0), Complex64::new(0.0, 0.8));
+    let v = [[a, b], [b, a]]; // rows are drives, columns directions
+    let mut case = Case::new(&MODES);
+    for row in case.measured.as_chunks_mut::<D>().0 {
+        let size = row[0].norm() + row[1].norm();
+        for (d, h) in row.iter_mut().enumerate() {
+            *h += v[d][1].conj() * (0.5 * size);
+        }
+    }
+    let vectors: Vec<Complex64> = case
+        .freqs
+        .iter()
+        .flat_map(|_| [v[0][0], v[0][1], v[1][0], v[1][1]])
+        .collect();
+    let with = |measured: &[bool]| {
+        let input = CheckInput {
+            directions: Some(Directions {
+                measured,
+                vectors: Some(&vectors),
+            }),
+            ..case.input()
+        };
+        show("mixed directions", check(&input).unwrap())
+    };
+    assert_eq!(with(&mask).verdict, Verdict::Current);
+    let all = vec![true; mask.len()];
+    let full = with(&all);
+    assert_ne!(full.verdict, Verdict::Current);
+    // The norm over a full set of directions is the norm over the drives.
+    let plain = case.check("all drives");
+    let (x, y) = (reading(&full), reading(&plain));
+    assert!((x.whole_band_median - y.whole_band_median).abs() < 1e-9);
+}
+
+/// The significance is checked against estimates made the way a burst makes them: frames of
+/// random drive and sensor noise, H1 and multiple coherence from their averages.
+#[test]
+fn significance_trips_one_time_in_a_hundred_on_noise() {
+    const FRAMES: usize = 38;
+    let h = response(&MODES);
+    let freqs = freqs();
+    let mut noise = Noise(7);
+    let mut estimate = || {
+        let (mut est, mut coherence) = (Vec::new(), Vec::new());
+        for line in h.as_chunks::<{ G * D }>().0 {
+            let mut dd = [[Complex64::default(); D]; D];
+            let mut rd = [[Complex64::default(); D]; G];
+            let mut rr = [0.0; G];
+            for _ in 0..FRAMES {
+                let x: [Complex64; D] = std::array::from_fn(|_| noise.complex());
+                for a in 0..D {
+                    for b in 0..D {
+                        dd[a][b] += x[a] * x[b].conj();
+                    }
+                }
+                for g in 0..G {
+                    let row = &line[g * D..][..D];
+                    let size: f64 = row.iter().map(|h| h.norm_sqr()).sum();
+                    let y = row[0] * x[0] + row[1] * x[1] + noise.complex() * (0.05 * size).sqrt();
+                    rr[g] += y.norm_sqr();
+                    for d in 0..D {
+                        rd[g][d] += y * x[d].conj();
+                    }
+                }
+            }
+            let det = dd[0][0] * dd[1][1] - dd[0][1] * dd[1][0];
+            for g in 0..G {
+                let a = (rd[g][0] * dd[1][1] - rd[g][1] * dd[1][0]) / det;
+                let b = (rd[g][1] * dd[0][0] - rd[g][0] * dd[0][1]) / det;
+                est.extend([a, b]);
+                coherence.push((a * rd[g][0].conj() + b * rd[g][1].conj()).re / rr[g]);
+            }
+        }
+        (est, coherence)
+    };
+    let mut fraction = 0.0;
+    for _ in 0..5 {
+        let (stored, c1) = estimate();
+        let (measured, c2) = estimate();
+        let mut case = Case::new(&MODES);
+        case.freqs.clone_from(&freqs);
+        (case.stored, case.measured, case.coherence) = (stored, measured, c2);
+        case.averages = FRAMES as f64;
+        let input = CheckInput {
+            stored_uncertainty: Some(Uncertainty {
+                coherence: &c1,
+                averages: FRAMES as f64,
+            }),
+            ..case.input()
+        };
+        let c = show("H1 from frames", check(&input).unwrap());
+        // The noise the formula expects is the noise there is.
+        let ratio = reading(&c).worst_third_octave.value / c.worst_band_noise.unwrap();
+        assert!((0.8..1.3).contains(&ratio), "{ratio}");
+        fraction += reading(&c).significant_line_fraction / 5.0;
+    }
+    println!("mean significant fraction on noise {fraction:.4}");
+    assert!((0.003..0.025).contains(&fraction), "{fraction}");
+}
+
+#[test]
+fn bad_shapes_and_values_are_refused() {
+    let case = Case::new(&MODES);
+    let good = case.input();
+    let err = |input: CheckInput<'_>| check(&input).unwrap_err();
+    let empty = CheckInput {
+        freqs_hz: &[],
+        stored: &[],
+        measured: &[],
+        ..good
+    };
+    assert_eq!(err(empty), CheckError::Empty);
+    assert_eq!(err(CheckInput { gauges: 0, ..good }), CheckError::Empty);
+    assert_eq!(err(CheckInput { drives: 0, ..good }), CheckError::Empty);
+    let huge = CheckInput {
+        drives: usize::MAX,
+        ..good
+    };
+    assert!(matches!(err(huge), CheckError::Shape { .. }));
+    let short = CheckInput {
+        measured: &case.measured[1..],
+        ..good
+    };
+    assert_eq!(
+        err(short),
+        CheckError::Shape {
+            what: "measured",
+            expected: 1981 * G * D,
+            found: 1981 * G * D - 1
+        }
+    );
+    let conditions = [GaugeCondition::Ok];
+    let few = CheckInput {
+        conditions: Some(&conditions),
+        ..good
+    };
+    assert!(matches!(err(few), CheckError::Shape { .. }));
+    let mut freqs = case.freqs.clone();
+    freqs[5] = freqs[4];
+    let flat = CheckInput {
+        freqs_hz: &freqs,
+        ..good
+    };
+    assert_eq!(err(flat), CheckError::Grid { line: 5 });
+    let mut stored = case.stored.clone();
+    stored[7] = f64::NAN.into();
+    let nan = CheckInput {
+        stored: &stored,
+        ..good
+    };
+    assert_eq!(
+        err(nan),
+        CheckError::Value {
+            what: "stored",
+            index: 7
+        }
+    );
+    let none = vec![false; case.freqs.len() * D];
+    let nothing = CheckInput {
+        directions: Some(Directions {
+            measured: &none,
+            vectors: None,
+        }),
+        ..good
+    };
+    assert_eq!(err(nothing), CheckError::NothingToCompare);
+    // One line is little to compare, and is compared.
+    let one = CheckInput {
+        freqs_hz: &case.freqs[..1],
+        stored: &case.stored[..G * D],
+        measured: &case.measured[..G * D],
+        burst: Uncertainty {
+            coherence: &case.coherence[..G],
+            averages: AVERAGES,
+        },
+        ..good
+    };
+    assert_eq!(check(&one).unwrap().verdict, Verdict::Current);
+}

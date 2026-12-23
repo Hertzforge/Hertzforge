@@ -1,0 +1,9 @@
+[package]
+name = "hertzforge-article-model"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[dependencies]
+num-complex = { version = "0.4", default-features = false, features = ["std"] }
