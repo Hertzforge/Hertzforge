@@ -258,6 +258,13 @@ def remove_source(project: Any, params: dict[str, Any]) -> list[dict]:
     return [_events(project, params['environment'])]
 
 
+def _revision_now(life: Environment, revision: Mapping[str, Any], project: Any) -> str:
+    """Where an issued revision stands: superseded, changed since, or as issued."""
+    later = life.superseded_by(revision)
+    said = [] if later is None else [f'Superseded by revision {later}']
+    return '; '.join([*said, *life.issued_state(revision, project)]) or 'As issued'
+
+
 def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.plan_specifications`: what the environment will issue, a row per event, and
     what it has issued, a row per revision, with whether the specification is still as issued."""
@@ -266,16 +273,16 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     coming = [[each['event'], KINDS[each['kind']][0].upper() + KINDS[each['kind']][1:],
                f'{each["total_s"]:g}', str(each['sources']),
                ', '.join(f'{spec} revision {revision}' for spec, revision in each['issued']),
-               each['needs']] for each in life.plan()]
+               each['status'], each['needs']] for each in life.plan(project)]
     issued = []
     for each in life.specifications:
         for revision in each['revisions']:
             issued.append([each['name'], each['event'], revision['revision'],
                            revision['specification'], revision['record'], revision['by'],
                            revision['at'],
-                           '; '.join(life.issued_state(revision, project)) or 'As issued'])
+                           _revision_now(life, revision, project)])
     return [v.table(f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
-                                           'Issued', 'Needs'), coming),
+                                           'Issued', 'Status', 'Needs'), coming),
             v.table(f'Issued from {name}', ('Specification', 'Event', 'Revision', 'Object',
                                             'Derivation', 'Issued by', 'At', 'Now'), issued)]
 
@@ -516,7 +523,16 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.drive_prediction', _DENSITY),
                     Offered('project.notch_prediction', _DENSITY),
                     Offered('project.accept_derivation_finding'),
-                    Offered('project.issue_derivation'), _BY_HAND),
+                    Offered('project.issue_derivation'), _BY_HAND,
+                    # check and issue (service.ops_specify_issue)
+                    Offered('project.open_findings'), Offered('project.check_feasibility'),
+                    Offered('project.issue_to_random', ('random',)),
+                    Offered('project.issue_to_mimo_random', ('random',)),
+                    Offered('project.issue_to_mixed', _DENSITY),
+                    Offered('project.issue_to_sine'),
+                    Offered('project.issue_to_srs', ('shock',)),
+                    Offered('project.issue_to_classical_shock', ('shock', 'replication')),
+                    Offered('project.issue_to_twr', ('shock', 'replication'))),
 }
 
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'

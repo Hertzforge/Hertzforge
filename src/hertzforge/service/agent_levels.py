@@ -382,6 +382,16 @@ OPERATIONS: dict[str, int | None] = {
     'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
+    # check and issue (service.ops_specify_issue): each only looks
+    'project.open_findings': PLAN,
+    'project.check_feasibility': PLAN,
+    'project.issue_to_random': PLAN,
+    'project.issue_to_sine': PLAN,
+    'project.issue_to_srs': PLAN,
+    'project.issue_to_classical_shock': PLAN,
+    'project.issue_to_twr': PLAN,
+    'project.issue_to_mixed': PLAN,
+    'project.issue_to_mimo_random': PLAN,
 }
 
 

@@ -104,6 +104,84 @@ def _tones_beside(project: Any, name: str) -> str | None:
     return None
 
 
+def issue_of(project: Any, name: str) -> dict[str, Any] | None:
+    """Which issue an object is of, with what is not as it was then.
+
+    Parameters
+    ----------
+    project : Project
+        The open project.
+    name : str
+        The object.
+
+    Returns
+    -------
+    dict or None
+        `environment`, `event`, `revision`, `record`, `record_sha256` and
+        `by`, of the last revision that issued it; `simulated`, whether it
+        or anything its derivation read is simulated; `latest`, the last
+        revision of the same specification; and `state`, what changed since
+        in words (`Environment.issued_state`). None for one no environment
+        lists.
+    """
+    from ..core.data import SIM
+    from ..core.environment import Environment
+
+    for life, held in project.items():
+        if not isinstance(held, Environment):
+            continue
+        for entry in held.specifications:
+            of = [each for each in entry['revisions'] if each['specification'] == name]
+            if of:
+                last = of[-1]
+                steps = getattr(project.get(last['record']), 'steps', [])
+                return {'environment': life, 'event': entry['event'],
+                        **{key: last[key] for key in ('revision', 'record', 'record_sha256',
+                                                      'by')},
+                        'simulated': getattr(project[name], 'source', None) == SIM or any(
+                            each.get('label') == SIM for step in steps for each in step['reads']),
+                        'latest': entry['revisions'][-1]['revision'],
+                        'state': held.issued_state(last, project)}
+    return None
+
+
+def _issue_notes(issue: Mapping[str, Any]) -> list[str]:
+    """What a seed says of the issue its object is of."""
+    out = [(f'issued from {issue["environment"]}, event {issue["event"]}, as revision '
+            f'{issue["revision"]} by {issue["by"]}; the record of its derivation is '
+            f'{issue["record"]}, SHA-256 {issue["record_sha256"]}')]
+    if issue['simulated']:
+        out.append('it rests on simulated data')
+    if issue['latest'] != issue['revision']:
+        out.append(f'superseded by revision {issue["latest"]}')
+    out += [f'not as issued: {each[0].lower()}{each[1:]}' for each in issue['state']]
+    return out
+
+
+def tones_with(project: Any, name: str) -> str | None:
+    """The sine specification a floor's tones are in: for an issued one, the
+    last its derivation made or read that is still as it was then; for any
+    other, the one an object group holds beside it.
+
+    An issued specification leaves the group it was made in for its
+    environment's, where a sine specification is another issue's."""
+    from ..core.environment import content_hash
+    from ..core.sine import SineSweepSpecification
+
+    issue = issue_of(project, name)
+    if issue is None:
+        return _tones_beside(project, name)
+    record = project.get(issue['record'])
+    for step in reversed(getattr(record, 'steps', [])):
+        for entry in [*reversed(step['produced']), *step['reads']]:
+            now = record.aliases.get(entry['name'], entry['name'])
+            obj = project.get(now)
+            if isinstance(obj, SineSweepSpecification) \
+                    and content_hash(obj) == entry['sha256']:
+                return now
+    return None
+
+
 def offers(project: Any, module: str) -> list[dict[str, Any]]:
     """What the open project offers `module` as seeds: each object of a
     kind the module takes, with its kind, what it would fill, the
@@ -122,7 +200,7 @@ def offers(project: Any, module: str) -> list[dict[str, Any]]:
                                  'holds': project_module.describe(obj),
                                  'channels': [str(d) for d in obj.response_dof]}
         if module == 'mixed':
-            tones = _tones_beside(project, name)
+            tones = tones_with(project, name)
             if tones:
                 entry['tones'] = tones
         out.append(entry)
@@ -297,7 +375,9 @@ def seed(project: Any, name: str, module: str, *, channel: str | None = None,
         `{method, params, set}` (a request to the control service whose
         stored reference is then put at `set`); `notes`; and `origin`,
         `{kind: 'seed', object, checksum, fills}` (with `also` naming a
-        second object a Mixed Mode seed read).
+        second object a Mixed Mode seed read, and `issued` the environment,
+        revision and derivation record of an issued one, which the notes
+        say too).
 
     Raises
     ------
@@ -346,6 +426,11 @@ def seed(project: Any, name: str, module: str, *, channel: str | None = None,
             notes = _mixed(obj, other, channel, sets, protective)
     except sc.ConversionRefused as error:
         raise SeedRefused(f'{name}: {error}') from error
+    issue = issue_of(project, name)
+    if issue is not None:
+        origin['issued'] = {key: issue[key] for key in ('environment', 'revision', 'record',
+                                                        'record_sha256')}
+        notes = [*notes, *_issue_notes(issue)]
     return {'module': module, 'sets': sets, 'protective': protective, 'imports': imports,
             'notes': list(notes), 'origin': origin}
 
@@ -387,4 +472,5 @@ def fingerprint_matches(project: Any, origin: Mapping[str, Any]) -> bool:
     return bool(name in project and checksum(project[name]) == origin.get('checksum'))
 
 
-__all__ = ['FILLS', 'SeedRefused', 'apply', 'checksum', 'fingerprint_matches', 'offers', 'seed']
+__all__ = ['FILLS', 'SeedRefused', 'apply', 'checksum', 'fingerprint_matches', 'issue_of', 'offers',
+           'seed', 'tones_with']
