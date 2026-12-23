@@ -51,9 +51,13 @@ no gauge, so one axis of a triaxial gauge is not left out alone: the two
 that stay carry most of the motion of that point, and the error reads far
 too low. It can be asked for by name (`leave_out='channel'`) and is
 labeled optimistic. Leaving out points is not a bound either: it reads the
-error at the points measured, with one point fewer. The model is used up
-to the first band where that error passes the amount the caller gives,
-or where there was no gauge to spare and so nothing was checked. Above
+error at the points measured, with one point fewer. A band passes when
+every gauge in it was predicted, on the share of its lines the caller
+asks for, and each is within the amount the caller gives. Where some
+gauges could not be predicted from the rest the band is 'checked in
+part', which is not a pass: the target may rest on just those. The model
+is used up to the first band that does not pass, unless the caller
+accepts by name one checked in part. Above
 that, `splice_zone_level` puts the caller's zone level at each point,
 with no coherence between them, and labels every line with where it came
 from.
@@ -157,7 +161,10 @@ LEAVE_OUT = {
     'channel': ('one channel was left out at a time, which is optimistic: the other '
                 'channels at its point stayed in')}
 
-#: how the gauges' errors in a band become the one number judged
+#: what the left-out check says of a band
+PASS, FAIL, IN_PART, UNCHECKED = 'pass', 'fail', 'checked in part', 'not checked'
+
+#: how the gauges' errors in a band become the one number reported
 STATISTICS = ('rms', 'worst')
 
 
@@ -286,6 +293,13 @@ def _weight(regularize: float | None) -> float | None:
     return float(regularize)
 
 
+def _least(least_lines: float) -> float:
+    if not 0.0 < least_lines <= 1.0:
+        raise ValueError('the share of lines a gauge is judged on is above 0 and up to 1, not '
+                         f'{least_lines!r}')
+    return float(least_lines)
+
+
 def _decibels(got: Any, wanted: Any) -> np.ndarray:
     """10 log10 of got over wanted; not a number where nothing was wanted,
     minus infinity where something was wanted and nothing came."""
@@ -403,11 +417,20 @@ class LeaveOneOut:
     `error_db` is (lines, gauges), 10 log10 of predicted over measured
     autospectrum, not a number where nothing was predicted or measured.
     `band_db` is its rms over the lines of each band, (bands, gauges), and
-    `rms_db` its rms over every line, per gauge. `judged_db` is the one
-    number per band held against `allowed_db`, by `statistic`. `limit` is
-    the frequency the model is used up to, in Hz, and `reason` why it
-    stops there. A gauge whose absence leaves too few for the band's modes
-    was not checked there, and reads not a number.
+    `rms_db` its rms over every line, per gauge. `judged_db` sums each band
+    up in one number, by `statistic`, over the gauges that were predicted;
+    a band is not passed by it but gauge by gauge. `limit` is the frequency
+    the model is used up to, in Hz, and `reason` why it stops there. A
+    gauge whose absence leaves too few for the band's modes was not checked
+    there, and reads not a number.
+
+    `lines_judged`, (bands, gauges), is the share of the band's lines each
+    gauge was judged on. By band: `status` is `PASS` (every gauge judged on
+    at least the share asked, each `band_db` within `allowed_db`), `FAIL`
+    (a gauge over it), `IN_PART` (none over it, some not judged on enough
+    lines or at all) or `UNCHECKED` (none judged); `unchecked` names the
+    gauges not judged on enough lines, and `unchecked_share` is their share.
+    `accepted` are the bands checked in part that the caller let pass.
     """
 
     frequency: np.ndarray
@@ -423,21 +446,28 @@ class LeaveOneOut:
     reason: str
     leave_out: str
     points: tuple[str, ...]
+    lines_judged: np.ndarray
+    status: tuple[str, ...]
+    unchecked: tuple[tuple[str, ...], ...]
+    unchecked_share: np.ndarray
+    accepted: tuple[tuple[float, float], ...]
 
 
 def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequency: Any,
                   bands: Any, rule: ModeRule, *, allowed_db: float,
                   regularize: float | None = None, statistic: str = 'rms',
                   gauges: Any = None, points: Any = None,
-                  leave_out: str = 'point') -> LeaveOneOut:
+                  leave_out: str = 'point', least_lines: float = 1.0,
+                  accept_in_part: Any = ()) -> LeaveOneOut:
     """Leave each measurement point out in turn, predict its gauges from
     the rest through the modes, and read the error and the frequency the
     model is good to.
 
-    The bands are read upward, and the model stops at the first where the
-    gauges' error passes `allowed_db` or where no gauge could be checked: a
-    band with no evidence is not one the model passed. A higher band that
-    reads well is not used past one that does not.
+    The bands are read upward, and the model stops at the first where a
+    gauge's error passes `allowed_db` or where a gauge could not be
+    checked: a band with no evidence, or with evidence at some gauges
+    alone, is not one the model passed. A higher band that reads well is
+    not used past one that does not.
 
     Parameters
     ----------
@@ -446,8 +476,9 @@ def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequenc
     allowed_db : float
         The error the model may have, in dB. It has no default.
     statistic : {'rms', 'worst'}, default 'rms'
-        How the gauges' band errors become the one number judged: their rms,
-        or the largest. The default is this project's own.
+        How the gauges' band errors become the one number reported for a
+        band: their rms, or the largest. The default is this project's own.
+        A band passes only when every gauge does, whatever this is.
     points : sequence, optional
         The measurement point each gauge is at, one name per channel. Read
         from the labels when omitted (`gauges` as DOFs, 12X+ and 12Y+ at
@@ -455,6 +486,13 @@ def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequenc
     leave_out : {'point', 'channel'}, default 'point'
         What is left out at a time (`LEAVE_OUT`). By channel is optimistic
         wherever a point has more than one.
+    least_lines : float, default 1
+        The share of a band's lines a gauge has to be judged on to pass
+        there. The default, all of them, is this project's own.
+    accept_in_part : sequence of (float, float), optional
+        Bands, by the edges given in `bands`, to pass although some of
+        their gauges could not be checked. A band with a gauge over the
+        allowed error, or with none checked, is not passed by it.
 
     Returns
     -------
@@ -470,21 +508,28 @@ def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequenc
     used[np.concatenate(where)] = True
     s = _matrix(f, density, names, 'the field matrix', used)
     return _left_out(f, s, phi, modes, bands, where, rule, allowed_db, _weight(regularize),
-                     statistic, names, places, leave_out)
+                     statistic, names, places, leave_out, least_lines, accept_in_part)
 
 
 def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statistic, names,
-              places, leave_out):
+              places, leave_out, least_lines, accept_in_part):
     if statistic not in STATISTICS:
         raise ValueError(f'the statistic is {" or ".join(STATISTICS)}, not {statistic!r}')
     if not (np.isfinite(allowed_db) and allowed_db > 0):
         raise ValueError(f'the allowed error is a number of dB above zero, not {allowed_db!r}')
+    least_lines = _least(least_lines)
+    accepted = tuple((float(low), float(high)) for low, high in accept_in_part)
+    for low, high in accepted:
+        if (low, high) not in bands:
+            raise ValueError(f'{low:g} to {high:g} Hz is not one of the bands, so it cannot be '
+                             'accepted')
     count = len(phi)
     at = np.array(places)
     groups = ([np.flatnonzero(at == place) for place in dict.fromkeys(places)]
               if leave_out == 'point' else [np.array([g]) for g in range(count)])
     error = np.full((len(f), count), np.nan)
     band_db = np.full((len(bands), count), np.nan)
+    lines_judged = np.zeros((len(bands), count))
     for b, ((low, high), lines) in enumerate(zip(bands, where)):
         chosen = phi[:, rule.pick(modes, low, high)]
         for left in groups:
@@ -498,23 +543,53 @@ def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statisti
             error[np.ix_(lines, left)] = _decibels(np.maximum(predicted, 0.0),
                                                    s[lines[:, None], left, left])
         band_db[b] = _root_mean_square(error[lines], axis=0)
+        if len(lines):
+            lines_judged[b] = (~np.isnan(error[lines])).mean(axis=0)
     judged = np.full(len(bands), np.nan)
     for b, row in enumerate(band_db):
         read = row[~np.isnan(row)]
         if len(read):
             judged[b] = _root_mean_square(read) if statistic == 'rms' else read.max()
+    status, unchecked, said = [], [], []
+    for (low, high), errors, share in zip(bands, band_db, lines_judged):
+        over = np.flatnonzero(errors > allowed_db)
+        # a rounding short of the share asked is not short of it
+        short = np.flatnonzero(share < least_lines - 1e-12)
+        unchecked.append(tuple(names[g] for g in short))
+        band = f'{low:g} to {high:g} Hz'
+        if not share.any():
+            status.append(UNCHECKED)
+            said.append(f'{band} was not checked: no gauge there could be predicted from the '
+                        'rest')
+        elif len(over):
+            status.append(FAIL)
+            worst = int(np.nanargmax(errors))
+            said.append(f'{band} fails: {len(over)} of {count} gauges are over the '
+                        f'{allowed_db:g} dB allowed, the worst {names[worst]} by an rms error of '
+                        f'{errors[worst]:.3g} dB')
+        elif len(short):
+            status.append(IN_PART)
+            said.append(f'{band} was {IN_PART}: {len(short)} of {count} gauges could not be '
+                        f'judged on {100 * least_lines:.3g} percent of its lines ('
+                        + ', '.join(f'{names[g]}' + (f' on {100 * share[g]:.3g} percent'
+                                                     if share[g] else '') for g in short) + ')')
+        else:
+            status.append(PASS)
+            said.append('')
     limit, reason = bands[-1][1], 'every band is within the allowed error'
-    for (low, high), value in zip(bands, judged):
-        if not value <= allowed_db:
-            limit = low
-            reason = (f'{low:g} to {high:g} Hz was not checked: no gauge there could be '
-                      'predicted from the rest' if np.isnan(value) else
-                      f'the {statistic} error in {low:g} to {high:g} Hz is {value:.3g} dB, '
-                      f'over the {allowed_db:g} dB allowed')
+    let = [words for band, state, words in zip(bands, status, said)
+           if state == IN_PART and band in accepted]
+    if let:
+        reason = ('every band is within the allowed error at the gauges that could be checked; '
+                  + '; '.join(let) + ', and was accepted')
+    for band, state, words in zip(bands, status, said):
+        if state != PASS and not (state == IN_PART and band in accepted):
+            limit, reason = band[0], words
             break
     return LeaveOneOut(f, tuple(bands), names, error, band_db, _root_mean_square(error, axis=0),
                        judged, float(allowed_db), statistic, float(limit), reason, leave_out,
-                       places)
+                       places, lines_judged, tuple(status), tuple(unchecked),
+                       np.array([len(u) / count for u in unchecked]), accepted)
 
 
 @dataclass(frozen=True)
@@ -542,7 +617,8 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
            mode_frequency: Any, bands: Any, rule: ModeRule, *, allowed_db: float,
            regularize: float | None = None, statistic: str = 'rms',
            gauges: Any = None, targets: Any = None, points: Any = None,
-           leave_out: str = 'point') -> Expansion:
+           leave_out: str = 'point', least_lines: float = 1.0,
+           accept_in_part: Any = ()) -> Expansion:
     """Expand a field spectral density matrix to points not measured, band
     by band through the modes, with the leave-one-out check made beside it.
 
@@ -567,7 +643,7 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
         Accept a Tikhonov fit of this weight in a band whose gauges do not
         resolve its modes. Such bands are refused when omitted. A band the
         gauges do resolve is never regularized.
-    statistic, points, leave_out
+    statistic, points, leave_out, least_lines, accept_in_part
         As `leave_one_out` takes them.
     gauges, targets : sequence of str, optional
         Labels.
@@ -616,8 +692,12 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
     notes += [f'{fit.low:g} to {fit.high:g} Hz: a regularized fit, Tikhonov weight '
               f'{fit.weight:g}' for fit in fits if fit.weight is not None]
     check = _left_out(f, s, field, modes, edges, where, rule, allowed_db, weight, statistic,
-                      gauges, places, leave_out)
+                      gauges, places, leave_out, least_lines, accept_in_part)
     notes.append(LEAVE_OUT[leave_out])
+    notes += [f'{low:g} to {high:g} Hz: {100 * share:.3g} percent of the gauges could not be '
+              f'checked ({", ".join(short)})'
+              for (low, high), share, short in zip(edges, check.unchecked_share, check.unchecked)
+              if short]
     notes.append(f'the model is good to {check.limit:g} Hz: {check.reason}')
     return Expansion(f, out, gauges, targets, rule, tuple(fits), check,
                      (*notes, *CAUTIONS))

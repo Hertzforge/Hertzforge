@@ -166,14 +166,16 @@ def test_with_no_point_to_spare_the_check_reads_high_and_not_low(field):
     assert out.check.limit == BANDS[0][0]
 
 
-def test_the_model_stops_at_the_first_band_past_the_allowed_error(field):
-    """The sixth band reads under 3 dB and the fifth does not: the limit is
-    the fifth's low edge, not the last band that passes."""
+def test_the_model_stops_at_the_first_band_with_a_gauge_past_the_allowed_error(field):
+    """The fourth band and the sixth read under 3 dB over their gauges
+    together and hold a gauge that does not: the limit is the fourth's low
+    edge."""
     out, _held = _held_out(field, 8, leave_out='channel')
     judged = out.check.judged_db
-    assert judged[4] > 3.0 > judged[5]
-    assert out.check.limit == BANDS[4][0]
-    assert '800 to 1300' in out.check.reason
+    assert judged[4] > 3.0 > judged[5] and judged[3] < 3.0 < out.check.band_db[3].max()
+    assert out.check.status == ('pass',) * 3 + ('fail',) * 3
+    assert out.check.limit == BANDS[3][0]
+    assert '540 to 800' in out.check.reason
     worst = _held_out(field, 8, leave_out='channel', statistic='worst')[0].check
     assert (worst.judged_db >= judged).all()
 
@@ -629,3 +631,87 @@ def test_a_point_left_out_is_predicted_by_the_other_points_alone():
     with pytest.raises(ValueError, match='left out by'):
         ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
                           allowed_db=3.0, leave_out='axis')
+
+
+def _partly_checked(**options):
+    """Four gauges for three modes, the first two alike: each of those is
+    predicted by the other, and nothing predicts the third or the fourth.
+    The model's shapes at those two are a tenth of the true ones."""
+    rng = np.random.default_rng(13)
+    f = np.arange(5.0, 105.0, 5.0)
+    true = np.array([[1.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    model = true * np.array([1, 1, 0.1, 0.1])[:, None]
+    q = rng.normal(size=(len(f), 3, 9)) + 1j * rng.normal(size=(len(f), 3, 9))
+    x = true @ q
+    s = np.einsum('lak,lbk->lab', x.conj(), x)
+    target = np.array([[0.1, 1.0, 1.0]])
+    out = ftl.expand(f, s, model, target, [10, 20, 30], [(5, 100)], ModeRule(nearest=3),
+                     allowed_db=1.0, gauges=['1X+', '2X+', '3X+', '4X+'], **options)
+    y = target @ q
+    return out, 10 * np.log10(_asd(out.density)[:, 0]
+                              / np.real(np.einsum('lak,lak->l', y.conj(), y)))
+
+
+def test_a_band_checked_at_some_gauges_alone_is_not_a_pass():
+    out, error = _partly_checked()
+    assert error.min() > 19.0                           # the target is 20 dB wrong
+    check = out.check
+    assert check.judged_db[0] < 1e-6                    # and the gauges read are exact
+    assert check.status == ('checked in part',)
+    assert check.unchecked == (('3X+', '4X+'),) and check.unchecked_share[0] == 0.5
+    assert check.limit == 5.0
+    assert 'checked in part' in check.reason and '3X+, 4X+' in check.reason
+    accepted = _partly_checked(accept_in_part=[(5, 100)])[0]
+    assert accepted.check.limit == 100.0 and accepted.check.status == ('checked in part',)
+    assert 'accepted' in accepted.check.reason and '3X+, 4X+' in accepted.check.reason
+    with pytest.raises(ValueError, match='5 to 50 Hz is not one of the bands'):
+        _partly_checked(accept_in_part=[(5, 50)])
+
+
+def test_every_gauge_has_to_pass_and_not_their_mean():
+    """Nine good gauges and one 4 dB wrong: 1.3 dB rms, and not a pass."""
+    rng = np.random.default_rng(14)
+    f = np.arange(10.0, 21.0)
+    phi = np.ones((10, 1))
+    s = np.ones((len(f), 10, 10)) * (1 + 0j)
+    gain = np.ones(10)
+    gain[rng.integers(10)] = 10 ** (-4 / 20)
+    s = s * gain[:, None] * gain
+    out = ftl.leave_one_out(f, s, phi, [15.0], [(10, 20)], ModeRule(nearest=1), allowed_db=3.0,
+                            points=range(10))
+    assert out.judged_db[0] < 1.5 and out.status == ('fail',) and out.limit == 10.0
+    assert f'gauge {np.argmin(gain) + 1}' in out.reason and '1 of 10 gauges' in out.reason
+
+
+def test_the_model_stops_at_the_first_of_two_failing_bands():
+    """Three bands, a passing one between two that no modes explain."""
+    rng = np.random.default_rng(15)
+    f = np.arange(10.0, 41.0)
+    phi = rng.normal(size=(8, 2))
+    s = np.tile(phi @ phi.T, (len(f), 1, 1)).astype(complex)
+    for low, high in ((10, 20), (30, 41)):
+        s[(f >= low) & (f < high)] = np.diag(10.0 ** rng.uniform(-3, 3, 8))
+    out = ftl.leave_one_out(f, s, phi, [15.0, 35.0], [(10, 20), (20, 30), (30, 40)],
+                            ModeRule(nearest=2), allowed_db=3.0, points=range(8))
+    assert out.status == ('fail', 'pass', 'fail')
+    assert out.limit == 10.0 and out.reason.startswith('10 to 20 Hz')
+
+
+def test_a_gauge_judged_on_part_of_a_band_passes_only_above_the_share_asked():
+    f = np.arange(10.0, 20.0)
+    s = np.ones((10, 4, 4), dtype=complex)
+    s[:3, 2] = s[:3, :, 2] = 0.0                        # one gauge silent on 3 of 10 lines
+
+    def check(**options):
+        return ftl.leave_one_out(f, s, np.ones((4, 1)), [15.0], [(10, 20)],
+                                 ModeRule(nearest=1), allowed_db=30.0, points='abcd', **options)
+
+    out = check()
+    assert out.lines_judged[0].tolist() == [1.0, 1.0, 0.7, 1.0]
+    assert out.status == ('checked in part',) and out.limit == 10.0
+    assert out.unchecked == (('gauge 3',),) and '70 percent' in out.reason
+    assert check(least_lines=0.7).status == ('pass',)
+    assert check(least_lines=0.71).status == ('checked in part',)
+    for bad in (0.0, 1.1, np.nan):
+        with pytest.raises(ValueError, match='share of lines'):
+            check(least_lines=bad)
