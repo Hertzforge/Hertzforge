@@ -283,7 +283,8 @@ fn main() {
     let words: Vec<&str> = more.get(1).map_or(vec![""], |w| w.split(',').collect());
     std::fs::create_dir_all(folder).unwrap();
     let mut cases = Vec::new();
-    for family in Family::ALL {
+    // Two structures of every kind and setup.
+    for family in Family::ALL.into_iter().chain(Family::ALL) {
         for (controls, drives, limit_gauge, target, modes) in SETUPS {
             cases.push(Case::new(
                 Recipe {
