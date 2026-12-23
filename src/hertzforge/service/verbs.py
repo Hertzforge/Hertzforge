@@ -166,6 +166,14 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
     'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Points',
     'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',
+    # tailoring to an article model, and the test series (`ops_specify_tailor`)
+    'import_article_model': 'Import Model', 'set_model_ledger': 'Model Checks',
+    'new_tailoring_policy': 'Sign Policy', 'tailor_specification': 'Tailor',
+    'attach_article_model': 'Attach Model', 'tailor_notches': 'Notch',
+    'tailor_feasibility': 'Check Station', 'tailor_response': 'Predict Gauges',
+    'new_test_series': 'New Series', 'add_series_test': 'Add Test',
+    'edit_series_test': 'Edit Test', 'remove_series_test': 'Remove Test',
+    'test_series': 'Test Series',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

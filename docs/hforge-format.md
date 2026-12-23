@@ -40,7 +40,9 @@ and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
 stamped 8. Schema 9 adds the service life (`environment/`, below) and the
 record of a derivation from one (`derivation/`, below), and only a file
-holding either is stamped 9.
+holding either is stamped 9. So is one holding a measured model of a test
+article (`article_model/`), a tailoring policy (`tailoring_policy/`) or a
+test series (`test_series/`), which came with them.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -69,7 +71,8 @@ A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
 `predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
-`element_shapes/` or `scan/`. The loader recognizes the file by
+`article_model/`, `tailoring_policy/`, `test_series/`, `element_shapes/` or
+`scan/`. The loader recognizes the file by
 the group it finds.
 
 A breakpoint table file is a single-object file too, holding one of a
@@ -752,6 +755,45 @@ longer has it opens, and says it was changed. It is a hash and not a
 signature: it shows accidental or casual change, and whoever can write
 the file can write another. It does not prove who issued a record, or that
 the approvals in it were given.
+
+## `article_model/`
+
+    article_model/  dsets:
+                      header  UTF-8 string: the model's `model.json`, keys
+                              sorted, no spaces
+                      block   uint8 (N,): the model's `model.bin`, whole
+                      ledger  UTF-8 string: JSON of the checks since
+
+The header and the block are those of the format `hertzforge-article-model/1`
+(`core.article_model` gives what is read from them), and the reader refuses
+them when they do not have the hashes the header states. `ledger` is a
+`hertzforge-model-ledger/1`: each later check of whether the model still
+describes its article, in order. The SHA-256 an object is recorded by leaves
+the ledger out, since a check changes nothing that was measured.
+
+## `tailoring_policy/`
+
+    tailoring_policy/  dsets: held  UTF-8 string, JSON
+
+`{"format": "hertzforge-tailoring-policy/1", "by", "at", "deepest_db",
+"widest_octaves", "most", "never", "basis"}`: who signed it and when, the
+deepest notch (dB of spectral density), the widest (octaves between its outer
+edges), how many, the bands no notch may reach into (`[[low, high], ...]`,
+Hz) and what the limits rest on.
+
+## `test_series/`
+
+    test_series/  dsets: held  UTF-8 string, JSON
+
+`{"format": "hertzforge-test-series/1", "title", "notes", "environment",
+"created", "software", "tests"}`. A test series saved on its own as JSON holds
+the same. `tests` is in the order they are run, each with every one of `name`,
+`event`, `kind`, `specification` (`{"name", "object", "revision", "sha256"}`),
+`derivation` (`{"name", "sha256"}`), `controls`, `axis`, `control_law`,
+`levels` (`[{"db", "duration_s"}, ...]` in order, dB relative to the
+specification and never above 0), `required_s`, `article_model` (null, or
+`{"name", "model_hash", "level"}`), `pass_conditions` (texts), `source` and
+`note`. What nobody has said is blank: a reader does not fill it in.
 
 ## Run Folders and Their Conversion
 

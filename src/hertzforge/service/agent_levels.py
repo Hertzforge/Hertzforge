@@ -444,6 +444,21 @@ OPERATIONS: dict[str, int | None] = {
     'project.choose_gauges_and_controls': OBSERVE,
     'project.preview_lab_test': OBSERVE,
     'project.write_reference_folder': PREPARE,
+    # tailoring to an article model, and the test series (`ops_specify_tailor`): an agent
+    # notches only inside a policy a person signed, which the operation holds it to
+    'project.import_article_model': PLAN,
+    'project.set_model_ledger': PERSON_ONLY,
+    'project.new_tailoring_policy': PERSON_ONLY,
+    'project.tailor_specification': PLAN,
+    'project.attach_article_model': PLAN,
+    'project.tailor_notches': PLAN,
+    'project.tailor_feasibility': PLAN,
+    'project.tailor_response': PLAN,
+    'project.new_test_series': PLAN,
+    'project.add_series_test': PLAN,
+    'project.edit_series_test': PLAN,
+    'project.remove_series_test': PLAN,
+    'project.test_series': OBSERVE,
 }
 
 

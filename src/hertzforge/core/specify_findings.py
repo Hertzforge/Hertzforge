@@ -253,6 +253,12 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                            ('accept_by_name', 'add_gauges'), False),
     'model_band_unchecked': ('Model not checked', 'stop_model', ('add_gauges',), False),
     'model_limit': ('Model used up to a limit', 'stop_model', ('add_gauges',), False),
+    # tailoring to a measured model of the article (`core.tailoring`)
+    'model_not_current': ('Article model not current', 'review', ('keep',), True),
+    'model_band': ('Lines the article model does not hold', 'review', ('keep',), True),
+    'outside_policy': ('Tailored outside the policy', 'review', ('keep',), True),
+    'over_station': ('Over a station limit', 'use_another_station', ('keep',), False),
+    'over_response': ('Response over its limit', 'keep', (), False),
 }
 
 

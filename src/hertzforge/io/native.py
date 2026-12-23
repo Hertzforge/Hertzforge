@@ -48,6 +48,7 @@ from ..project import Project
 if TYPE_CHECKING:                                    # pragma: no cover
     import h5py
 
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray
     from ..core.data_index import Reference
@@ -62,6 +63,8 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.tailoring import TailoringPolicy
+    from ..core.test_series import TestSeries
     from ..core.test_setup import TestSetup
 
 #: the root attribute every file written here is stamped with
@@ -1735,6 +1738,63 @@ def load_derivation(group: h5py.Group) -> DerivationRecord:
     return record
 
 
+def save_article_model(model: ArticleModel, group: h5py.Group) -> None:
+    """Write an `ArticleModel` into `group`: its header as the canonical JSON
+    its hash is of, its arrays as the one block they came in, and the ledger
+    of its checks. The ledger is left out where the object is read to be
+    hashed (`as_saved`): a check changes nothing that was measured."""
+    import h5py
+
+    text = h5py.string_dtype('utf-8')
+    group.create_dataset('header', data=_json_text(model.header), dtype=text)
+    _write_array(group, 'block', np.frombuffer(model.block, np.uint8))
+    if _beside.get() is None:
+        group.create_dataset('ledger', data=_json_text(model.ledger), dtype=text)
+
+
+def load_article_model(group: h5py.Group) -> ArticleModel:
+    """Read an `ArticleModel` written by `save_article_model`."""
+    import json
+
+    from ..core.article_model import ArticleModel
+
+    return ArticleModel(json.loads(_text_in(group, 'header')), group['block'][()].tobytes(),
+                        json.loads(_text_in(group, 'ledger')))
+
+
+def _json_text(value: Any) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                      separators=(',', ':'))
+
+
+def save_plain(obj: TailoringPolicy | TestSeries, group: h5py.Group) -> None:
+    """Write a `TailoringPolicy` or a `TestSeries` into `group`: what it says
+    as one JSON text."""
+    import h5py
+
+    group.create_dataset('held', data=_json_text(obj.as_dict()), dtype=h5py.string_dtype('utf-8'))
+
+
+def load_tailoring_policy(group: h5py.Group) -> TailoringPolicy:
+    """Read a `TailoringPolicy` written by `save_plain`."""
+    import json
+
+    from ..core.tailoring import TailoringPolicy
+
+    return TailoringPolicy.from_dict(json.loads(_text_in(group, 'held')))
+
+
+def load_test_series(group: h5py.Group) -> TestSeries:
+    """Read a `TestSeries` written by `save_plain`."""
+    import json
+
+    from ..core.test_series import TestSeries
+
+    return TestSeries.from_dict(json.loads(_text_in(group, 'held')))
+
+
 def load_scan(group: h5py.Group) -> Geometry:
     """Read a `scan/` group as a geometry. Schema 5 stored measured points
     as an object of their own for a few days in November 2026; they are a
@@ -1754,6 +1814,7 @@ def load_scan(group: h5py.Group) -> Geometry:
 
 
 def _savers():
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray, TimeComparison
     from ..core.derivation import DerivationRecord
@@ -1768,6 +1829,8 @@ def _savers():
     from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.tailoring import TailoringPolicy
+    from ..core.test_series import TestSeries
     from ..core.test_setup import TestSetup
 
     return [(Geometry, 'geometry', save_geometry),
@@ -1776,6 +1839,9 @@ def _savers():
             (TestSetup, 'test_setup', save_test_setup),
             (Environment, 'environment', save_environment),
             (DerivationRecord, 'derivation', save_derivation),
+            (ArticleModel, 'article_model', save_article_model),
+            (TailoringPolicy, 'tailoring_policy', save_plain),
+            (TestSeries, 'test_series', save_plain),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -1808,7 +1874,10 @@ _LOADERS = {'geometry': load_geometry,
             'run_record': load_run_record,
             'test_setup': load_test_setup,
             'environment': load_environment,
-            'derivation': load_derivation}
+            'derivation': load_derivation,
+            'article_model': load_article_model,
+            'tailoring_policy': load_tailoring_policy,
+            'test_series': load_test_series}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -1847,8 +1916,9 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
-        `ENVIRONMENT_SCHEMA` when any is an environment or a derivation
-        record, otherwise
+        `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
+        record, an article model, a tailoring policy or a test series,
+        otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
@@ -1858,7 +1928,7 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
-    if kinds & {'environment', 'derivation'}:
+    if kinds & {'environment', 'derivation', 'article_model', 'tailoring_policy', 'test_series'}:
         return ENVIRONMENT_SCHEMA
     if 'element_shapes' in kinds:
         return STRAIN_SHAPES_SCHEMA

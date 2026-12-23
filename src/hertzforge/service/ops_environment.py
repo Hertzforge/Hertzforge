@@ -536,6 +536,18 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.replay_derivation'),
                     Offered('project.drive_prediction', _DENSITY),
                     Offered('project.notch_prediction', _DENSITY),
+                    # tailoring to an article model, and the test series (`ops_specify_tailor`)
+                    Offered('project.import_article_model', _DENSITY),
+                    Offered('project.set_model_ledger', _DENSITY),
+                    Offered('project.new_tailoring_policy', _DENSITY),
+                    Offered('project.tailor_specification', _DENSITY),
+                    Offered('project.attach_article_model', _DENSITY),
+                    Offered('project.tailor_notches', _DENSITY),
+                    Offered('project.tailor_feasibility', _DENSITY),
+                    Offered('project.tailor_response', _DENSITY),
+                    Offered('project.new_test_series'), Offered('project.add_series_test'),
+                    Offered('project.edit_series_test'), Offered('project.remove_series_test'),
+                    Offered('project.test_series'),
                     Offered('project.accept_derivation_finding'),
                     Offered('project.issue_derivation'), _BY_HAND,
                     # check and issue (service.ops_specify_issue)

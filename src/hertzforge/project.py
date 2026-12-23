@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
+from .core.article_model import ArticleModel
 from .core.calibration import CalibrationCheck
 from .core.channel_table import ChannelTable
 from .core.data import (
@@ -59,6 +60,8 @@ from .core.run_log_extract import RunLogExtract
 from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
 from .core.sine import SineLevelSet, SineSweepSpecification
+from .core.tailoring import TailoringPolicy
+from .core.test_series import TestSeries
 from .core.test_setup import TestSetup
 from .core.validate import NotFound
 from .names import display_name
@@ -92,7 +95,8 @@ ObjectGroup = dict[str, Any]
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord, Report)
+              RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
+              ArticleModel, TailoringPolicy, TestSeries, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -148,7 +152,8 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord)):
+    elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord, ArticleModel,
+                          TailoringPolicy, TestSeries)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -368,6 +373,9 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('test_setup', 'test_setups', TestSetup),
     ('environment', 'environments', Environment),
     ('derivation', 'derivations', DerivationRecord),
+    ('article_model', 'article_models', ArticleModel),
+    ('tailoring_policy', 'tailoring_policies', TailoringPolicy),
+    ('test_series', 'all_test_series', TestSeries),
     ('report', 'reports', Report),
 )
 
@@ -461,6 +469,12 @@ class Selection:
         environments: list[Environment]
         derivation: DerivationRecord
         derivations: list[DerivationRecord]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
+        tailoring_policy: TailoringPolicy
+        tailoring_policies: list[TailoringPolicy]
+        test_series: TestSeries
+        all_test_series: list[TestSeries]
         report: Report
         reports: list[Report]
 
@@ -648,6 +662,12 @@ class Project(dict):
         environments: list[Environment]
         derivation: DerivationRecord
         derivations: list[DerivationRecord]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
+        tailoring_policy: TailoringPolicy
+        tailoring_policies: list[TailoringPolicy]
+        test_series: TestSeries
+        all_test_series: list[TestSeries]
         report: Report
         reports: list[Report]
 
@@ -11867,7 +11887,8 @@ class Project(dict):
         """
         _name, held = self._of_kind(environment, Environment, 'an environment')
         source = self.name_of(source)
-        if isinstance(self[source], (Environment, DerivationRecord)):
+        if isinstance(self[source], (Environment, DerivationRecord, ArticleModel,
+                                     TailoringPolicy, TestSeries)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
                         self._all_behind(source), by)
