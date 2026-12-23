@@ -14,21 +14,29 @@ The layout is the published one:
   group is filled out where they do not fill it.
 
 ``DELTA_T`` is the step in seconds. ``DESC.CHAN_n`` and ``UNITS.CHAN_n``
-name channel n and its unit. With ``DATA_TYPE`` ``SHORT_INTEGER`` a sample
-is a 16-bit integer that ``SCALE.CHAN_n`` takes to the unit; with
-``FLOATING_POINT`` it is single precision already in the unit, and a scale
-other than 1 is not applied and is noted.
+name channel n and its unit. A sample is a 16-bit integer, and
+``SCALE.CHAN_n`` times it is the value in the unit. The zeros that fill out
+the last group are not data and are left off.
 
-The samples past the last whole count that fill out the last group are
-not data and are left off. A file that ends with its last group short but
-whole channel by channel is read too, since some writers do not fill it.
+**Read**, all as ``DATA_TYPE`` ``SHORT_INTEGER``, which is also what a file
+with no ``DATA_TYPE`` holds:
 
-Refused, each by name: ``FORMAT`` other than ``BINARY_IEEE_LITTLE_ENDIAN``
-or ``BINARY_IEEE_BIG_ENDIAN`` (``BINARY`` is an older machine's own
-floating point, ``ASCII`` holds text), a ``FILE_TYPE`` other than
-``TIME_HISTORY``, ``HALF_FRAMES`` other than 0, a parameter that is missing
-or is not the number it should be, and a file holding another number of
-bytes than its header says.
+- ``FORMAT`` ``BINARY_IEEE_LITTLE_END``;
+- ``FORMAT`` ``BINARY``, which the description processes the same way;
+- ``FORMAT`` ``BINARY_IEEE_BIG_END``, from the description alone: no file
+  from another writer has been tried.
+
+**Refused**, each by name:
+
+- any other ``FORMAT``;
+- ``DATA_TYPE`` ``FLOATING_POINT``, in any byte order: the description does
+  not say whether ``SCALE.CHAN_n`` applies to it, and gives no layout for
+  an older machine's own floating point;
+- ``HALF_FRAMES`` other than 0, and a ``FILE_TYPE`` other than
+  ``TIME_HISTORY``;
+- a last group that is not filled out, or any other number of bytes than
+  the header says;
+- a parameter that is missing or is not the number it should be.
 """
 
 from __future__ import annotations
@@ -42,8 +50,7 @@ from .channel_records import history_of, say, table_of
 
 BLOCK = 512
 KEY, VALUE = 32, 96
-_ORDERS = {'BINARY_IEEE_LITTLE_ENDIAN': '<', 'BINARY_IEEE_BIG_ENDIAN': '>'}
-_TYPES = {'SHORT_INTEGER': 'i2', 'FLOATING_POINT': 'f4'}
+_ORDERS = {'BINARY_IEEE_LITTLE_END': '<', 'BINARY': '<', 'BINARY_IEEE_BIG_END': '>'}
 
 
 def _text(raw: bytes) -> str:
@@ -143,19 +150,21 @@ def _samples(path: str, head: _Header, blocks: int, dtype: np.dtype) -> np.ndarr
     whole, rest = divmod(samples, group)
     unit = channels * dtype.itemsize
     filled = (whole + bool(rest)) * group * unit
-    exact = samples * unit
-    if held not in (filled, exact):
+    if held == samples * unit != filled:
+        raise ValueError(f'the last group is not filled out to PTS_PER_GROUP, {group}: the '
+                         f'file holds {held} bytes after its header where whole groups are '
+                         f'{filled}, and a short last group is not read')
+    if held != filled:
         raise ValueError(f'the header states {samples} samples of {channels} channels, '
                          f'which is {filled} bytes in groups of {group}, and the file '
                          f'holds {held} bytes after its header')
     raw = np.fromfile(path, dtype=dtype, offset=start)
-    last = group if held == filled else rest
     out = np.empty((channels, samples), dtype=np.float64)
     out[:, :whole * group] = (raw[:whole * group * channels]
                               .reshape(whole, channels, group)
                               .transpose(1, 0, 2).reshape(channels, whole * group))
     if rest:
-        tail = raw[whole * group * channels:].reshape(channels, last)
+        tail = raw[whole * group * channels:].reshape(channels, group)
         out[:, whole * group:] = tail[:, :rest]
     return out
 
@@ -189,19 +198,21 @@ def load(path: str | os.PathLike, names: Any = None, units: Any = None,
     base = os.path.basename(path)
     values = header(path)
     head = _Header(values)
-    notes = []
     try:
         form = head.text('FORMAT').upper()
         if form not in _ORDERS:
             raise ValueError(f'FORMAT is {form}, which is not read; '
-                             f'{" and ".join(_ORDERS)} are')
+                             f'{", ".join(_ORDERS)} are')
         kind = head.text('FILE_TYPE').upper()
         if kind != 'TIME_HISTORY':
             raise ValueError(f'FILE_TYPE is {kind}, not TIME_HISTORY')
-        stored = head.text('DATA_TYPE').upper()
-        if stored not in _TYPES:
-            raise ValueError(f'DATA_TYPE is {stored}, which is neither '
-                             f'{" nor ".join(_TYPES)}')
+        # the description's own default where the file states none
+        stored = (values.get('DATA_TYPE') or 'SHORT_INTEGER').upper()
+        if stored == 'FLOATING_POINT':
+            raise ValueError('DATA_TYPE is FLOATING_POINT, which is not read: the format '
+                             'does not say whether SCALE applies to it; SHORT_INTEGER is')
+        if stored != 'SHORT_INTEGER':
+            raise ValueError(f'DATA_TYPE is {stored}, which is not read; SHORT_INTEGER is')
         if head.count('HALF_FRAMES', 0):
             raise ValueError('HALF_FRAMES is not 0, and a file with half frames at its '
                              'ends is not read')
@@ -210,29 +221,24 @@ def load(path: str | os.PathLike, names: Any = None, units: Any = None,
             raise ValueError(f'DELTA_T is {step:g}; a time step is a positive number of '
                              'seconds')
         data = _samples(path, head, head.positive('NUM_HEADER_BLOCKS'),
-                        np.dtype(_ORDERS[form] + _TYPES[stored]))
+                        np.dtype(_ORDERS[form] + 'i2'))
         channels, file_units, comments = [], [], []
         for k in range(len(data)):
             n = k + 1
             channels.append(values.get(f'DESC.CHAN_{n}') or f'channel {n}')
             file_units.append(values.get(f'UNITS.CHAN_{n}') or None)
             comments.append(f'{channels[k]}, channel {n} of {base}')
-            if stored == 'SHORT_INTEGER':
-                data[k] *= head.number(f'SCALE.CHAN_{n}')
-            elif values.get(f'SCALE.CHAN_{n}') and head.number(f'SCALE.CHAN_{n}') != 1.0:
-                notes.append(f'{channels[k]}: SCALE.CHAN_{n} is '
-                             f'{values[f"SCALE.CHAN_{n}"]} on floating point samples, which '
-                             'are already in the unit; it was not applied')
+            data[k] *= head.number(f'SCALE.CHAN_{n}')
         if data.shape[1] < 2:
             raise ValueError('the file holds one sample a channel; a time history needs two')
-        history, _labels, settled, more = history_of(
+        history, _labels, settled, notes = history_of(
             np.arange(data.shape[1]) * step, data, channels=channels, name=base,
             names=names, units=units, quantities=quantities, file_units=file_units,
             comments=comments)
     except ValueError as error:
         said = str(error)
         raise ValueError(said if said.startswith(base) else f'{base}: {said}') from None
-    say(base, notes + more)
+    say(base, notes)
     return {'time_data': history,
             'channel_table': table_of(history.response_dof, settled.units,
                                       settled.quantity, comments)}
