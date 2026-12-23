@@ -122,6 +122,22 @@
         ]
       },
       {
+        "name": "station.addresses",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/stationAddressesParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/stationList"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
         "name": "station.select",
         "class": "person_only",
         "min_level": null,

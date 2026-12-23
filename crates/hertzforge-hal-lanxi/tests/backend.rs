@@ -398,6 +398,27 @@ fn streams_that_do_not_begin_together_are_refused_at_the_arm() {
     assert!(b.start().is_err());
 }
 
+/// The engine ends a run after 4 blocks with no samples, and a message this long is the
+/// only sample there is until the next.
+#[test]
+fn a_module_that_sends_too_much_at_a_time_for_the_loop_is_refused_at_the_arm() {
+    for (samples, taken) in [(2 * BLOCK, true), (2 * BLOCK + 1, false)] {
+        let e = emulator(|p| p.message_samples = samples);
+        let mut b = backend(&e, &[1, 2]);
+        b.open().unwrap();
+        b.configure(&rows(2), &acq()).unwrap();
+        match b.arm() {
+            Ok(()) => assert!(taken, "{samples}"),
+            Err(why) => {
+                let why = why.to_string();
+                assert!(!taken, "{samples}: {why}");
+                assert!(why.contains("sends 513 samples at a time"), "{why}");
+                assert_eq!(e.state(), "RecorderOpened");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_loop_that_falls_behind_gets_an_overrun_not_a_gap() {
     let e = emulator(|_| {});

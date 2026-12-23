@@ -1943,6 +1943,7 @@ dependencies = [
  "hertzforge-explorer-host",
  "hertzforge-hal",
  "hertzforge-hal-dt9837",
+ "hertzforge-hal-lanxi",
  "hertzforge-hal-ni",
  "hertzforge-hal-sim",
  "hertzforge-module-abi",

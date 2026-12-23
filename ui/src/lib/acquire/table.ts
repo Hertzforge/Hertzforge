@@ -4,8 +4,8 @@
  * where each finding belongs, and what changed between two revisions. Pure functions.
  */
 
-import type { ChannelRole, ChannelRow, NiDevice, ReportItem, StationList, ValidationReport } from '$lib/protocol/types';
-import { dt9837StationOf, niStationOf } from '$lib/protocol/types';
+import type { ChannelRole, ChannelRow, NiDevice, ReportItem, StationKind, StationList, ValidationReport } from '$lib/protocol/types';
+import { dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 
 /** A new row as the service makes one: single-ended (IEPE off), unbound, no abort limits. */
 export function newRow(index: number, role: ChannelRole): ChannelRow {
@@ -209,7 +209,7 @@ export function sameRows(a: ChannelRow[], b: ChannelRow[]): boolean {
 // The table sized from the hardware
 
 /** The station the table is sized from: the simulator's channel counts, or the scanned channels. */
-export type Hardware = { kind: 'sim'; inputs: number; outputs: number } | { kind: 'ni' | 'dt9837'; inputs: ChannelChoice[]; outputs: ChannelChoice[] };
+export type Hardware = { kind: 'sim'; inputs: number; outputs: number } | { kind: Exclude<StationKind, 'sim'>; inputs: ChannelChoice[]; outputs: ChannelChoice[] };
 
 /** What the hardware is, as one string: two stations with the same key size a table alike. */
 export function hardwareKey(hw: Hardware | null): string | null {
@@ -223,7 +223,8 @@ export function hardwareOf(stations: StationList | null): Hardware | null {
 	const sel = stations?.selected;
 	if (!stations || !sel) return null;
 	if (sel.kind === 'sim') return { kind: 'sim', inputs: sel.inputs, outputs: sel.outputs };
-	const devices = (sel.kind === 'ni' ? niStationOf(stations) : dt9837StationOf(stations))?.devices ?? [];
+	const stationOf = { ni: niStationOf, dt9837: dt9837StationOf, lanxi: lanxiStationOf }[sel.kind];
+	const devices = stationOf(stations)?.devices ?? [];
 	const flat = (dir: 'input' | 'output') => channelGroups(devices, sel.devices, dir).flatMap((g) => g.channels);
 	return { kind: sel.kind, inputs: flat('input'), outputs: flat('output') };
 }

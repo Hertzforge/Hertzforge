@@ -29,6 +29,8 @@ hertzforge-hal-sim = { path = "../hertzforge-hal-sim" }
 hertzforge-hal-ni = { path = "../hertzforge-hal-ni" }
 # The DT9837A backend, constructed here and nowhere else (deny.toml).
 hertzforge-hal-dt9837 = { path = "../hertzforge-hal-dt9837" }
+# The LAN-XI backend, inputs only; the same rule.
+hertzforge-hal-lanxi = { path = "../hertzforge-hal-lanxi" }
 # `MatrixStack`, the FRF a Sim station can be asked to play (`SimPlant::Frf`).
 hertzforge-sdm = { path = "../hertzforge-sdm" }
 # `StationClass` - the class the factory hands each module's arm gate.

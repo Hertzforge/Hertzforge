@@ -333,7 +333,7 @@ export function createRecorderMock(host: RecorderMockHost): RecorderMock {
 	function figuresAt(fs: number) {
 		const block = blockFramesAt(fs);
 		const kind = host.station().ref.kind;
-		const groupDelay = kind === 'dt9837' ? null : kind === 'ni' ? round(38.4 + 3.2e-6 * fs, 2) : 0;
+		const groupDelay = kind === 'ni' ? round(38.4 + 3.2e-6 * fs, 2) : kind === 'sim' ? 0 : null;
 		return { block, batch: 2 * block, groupDelay };
 	}
 

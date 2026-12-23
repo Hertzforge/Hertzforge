@@ -70,6 +70,10 @@ const MIN_RING_FRAMES: usize = 131_072;
 /// How long a read waits for a block, in blocks and at least.
 const READ_WAIT_BLOCKS: f64 = 2.0;
 const MIN_READ_WAIT_S: f64 = 0.010;
+/// The most a module may send at a time, in blocks. The engine ends a run that has had no
+/// samples for 4 blocks, so a module that sends that many at once is cut off between two
+/// messages. This leaves it half of that for the network.
+const MOST_AT_A_TIME_BLOCKS: usize = 2;
 const READ_POLL: Duration = Duration::from_micros(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,6 +276,24 @@ impl LanXiBackend {
             }
             std::thread::sleep(READ_POLL);
         }
+    }
+
+    /// Refuse a module that sends so many samples at a time that the loop would take the
+    /// wait for the next ones for a lost stream. How many it sends is not in the guide.
+    fn often_enough(&self) -> Result<(), HalError> {
+        let shared = &self.link.as_ref().ok_or(HalError::NotConnected)?.shared;
+        let sent = shared.at_a_time.load(Ordering::Relaxed);
+        if sent <= MOST_AT_A_TIME_BLOCKS * self.block_frames {
+            return Ok(());
+        }
+        Err(HalError::Config(format!(
+            "a LAN-XI module sends {sent} samples at a time, one message every {:.0} ms at {} \
+             Hz. The run reads {} at a time and would take that wait for a lost stream. Use a \
+             higher sample rate",
+            1e3 * sent as f64 / f64::from(self.rate),
+            self.rate,
+            self.block_frames
+        )))
     }
 
     /// Hold the arm until every IEPE input has settled.
@@ -496,6 +518,7 @@ impl Backend for LanXiBackend {
             if self.wait_for(1, wait)? == 0 {
                 return Err(HalError::Io("the LAN-XI module sends no samples".into()));
             }
+            self.often_enough()?;
             self.settle()
         });
         if let Err(e) = armed {

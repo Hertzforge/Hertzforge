@@ -246,12 +246,14 @@ impl Core {
         let id = match self.kind {
             BackendKind::Ni => BackendId::new("ni"),
             BackendKind::Dt9837 => BackendId::new("dt9837"),
+            BackendKind::Lanxi => BackendId::new("lanxi"),
             BackendKind::Sim => BackendId::new("sim"),
         };
         vec![BackendInfo {
             label: match self.kind {
                 BackendKind::Ni => "NI-DAQmx (daemon)".into(),
                 BackendKind::Dt9837 => "DT9837A (daemon)".into(),
+                BackendKind::Lanxi => "LAN-XI (daemon)".into(),
                 BackendKind::Sim => "Hertzforge-Sim (daemon)".into(),
             },
             vendor: "hertzforge-backendd".into(),
@@ -654,6 +656,7 @@ impl Core {
         s.backend = Some(match self.kind {
             BackendKind::Ni => BackendId::new("ni"),
             BackendKind::Dt9837 => BackendId::new("dt9837"),
+            BackendKind::Lanxi => BackendId::new("lanxi"),
             BackendKind::Sim => BackendId::new("sim"),
         });
         if let Some(m) = self.live_module(Claim::Configured) {

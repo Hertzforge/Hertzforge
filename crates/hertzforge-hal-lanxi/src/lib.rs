@@ -9,18 +9,21 @@
 //! - [`plan`]: which channel-table row is on which input, and how it is set.
 //! - [`shown`]: which front-end features have been shown to work, on which module. On a
 //!   real one, none.
+//! - [`look`]: what answers at an address, for the station's list.
 //! - `link`: the thread that owns the sockets.
 //! - `ring`: where that thread leaves the samples for the loop.
 //!
-//! No station builds it yet.
+//! `hertzforge-station` builds it, and nothing else may (deny.toml).
 
 pub mod backend;
 pub mod emulator;
 mod link;
+pub mod look;
 pub mod plan;
 mod ring;
 pub mod shown;
 
 pub use backend::{device_id, LanXiBackend, Limits};
 pub use emulator::{Emulator, EmulatorParams, Fault};
+pub use look::{look, parse_address, LanXiModule, LOOK_TIMEOUTS};
 pub use plan::{plan_from_table, LanXiInput};

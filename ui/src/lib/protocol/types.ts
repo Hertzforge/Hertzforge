@@ -1242,6 +1242,8 @@ export type RefusalReason =
 	| 'device_not_chosen'
 	| 'unsupported_product'
 	| 'experimental_not_acknowledged'
+	| 'no_lanxi_addresses'
+	| 'lanxi_no_answer'
 	| 'mixed_simulated_and_real'
 	| 'mixed_timing_families'
 	| 'not_enough_channels'
@@ -1469,12 +1471,13 @@ export interface SessionChanged extends SeatHoldMembers {
 
 // --- stations ------------------------------------------------------------------------------
 
-export type StationKind = 'sim' | 'ni' | 'dt9837';
+export type StationKind = 'sim' | 'ni' | 'dt9837' | 'lanxi';
 /**
  * `sim`: the simulator's plant. `ni_simulated`: driver-simulated NI devices. `ni_real`: physical.
  * `dt9837_emulated`: the DT9837A emulator. `dt9837_real`: a physical DT9837A.
+ * `lanxi_emulated`: the LAN-XI emulator. `lanxi_real`: a physical LAN-XI module.
  */
-export type StationClass = 'sim' | 'ni_simulated' | 'ni_real' | 'dt9837_emulated' | 'dt9837_real';
+export type StationClass = 'sim' | 'ni_simulated' | 'ni_real' | 'dt9837_emulated' | 'dt9837_real' | 'lanxi_emulated' | 'lanxi_real';
 export type ClockDomain = 'shared' | 'independent' | 'unknown';
 
 export interface DiscoveredChannel {
@@ -1598,6 +1601,27 @@ export interface Dt9837Station {
 	scanned_unix: number | null;
 	devices: Dt9837Device[];
 }
+/** A LAN-XI module that answered at its address, which is its id. It has no outputs here. */
+export interface LanxiDevice extends NiDevice {
+	experimental: boolean;
+	firmware: string;
+	/** The rates the module lists, Hz. It runs at no others. */
+	sample_rates_hz: number[];
+	/** The state it is in when another program has it; null when it is idle. */
+	in_use: string | null;
+}
+export interface LanxiStation {
+	kind: 'lanxi';
+	title: string;
+	experimental: true;
+	available: boolean;
+	unavailable: { reason: 'no_lanxi_addresses' | 'lanxi_no_answer'; message: string } | null;
+	scanned_unix: number | null;
+	/** The addresses asked, and the only ones. */
+	addresses: string[];
+	devices: LanxiDevice[];
+	unanswered: { address: string; message: string }[];
+}
 
 export interface StationSelected {
 	kind: StationKind;
@@ -1609,15 +1633,15 @@ export interface StationSelected {
 	timing_family: string | null;
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
-	/** On the DT9837A only: the device is a physical card, an experimental station. */
+	/** On the DT9837A and LAN-XI only: the device is a physical one, an experimental station. */
 	experimental?: boolean;
-	/** On the DT9837A only: the operator acknowledged the experimental station when selecting it. */
+	/** On the DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it. */
 	acknowledged_experimental?: boolean;
 }
 
 export interface StationList {
 	/** The simulator, then NI, then the DT9837A; a control service that runs simulations only lists the simulator alone. */
-	stations: [SimStation, ...(NiStation | Dt9837Station)[]];
+	stations: [SimStation, ...(NiStation | Dt9837Station | LanxiStation)[]];
 	selected: StationSelected;
 }
 
@@ -1629,6 +1653,11 @@ export function niStationOf(list: StationList | null | undefined): NiStation | n
 /** The DT9837A entry of a station list, found by its kind. */
 export function dt9837StationOf(list: StationList | null | undefined): Dt9837Station | null {
 	return (list?.stations.find((s): s is Dt9837Station => s.kind === 'dt9837') as Dt9837Station | undefined) ?? null;
+}
+
+/** The LAN-XI entry of a station list, found by its kind. */
+export function lanxiStationOf(list: StationList | null | undefined): LanxiStation | null {
+	return (list?.stations.find((s): s is LanxiStation => s.kind === 'lanxi') as LanxiStation | undefined) ?? null;
 }
 
 // --- channel table -------------------------------------------------------------------------

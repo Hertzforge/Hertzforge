@@ -57,7 +57,13 @@
 #![forbid(unsafe_code)]
 
 pub mod calibration;
+mod lanxi;
 pub mod lock;
+
+pub use lanxi::{
+    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_station_from_answer, resolve_lanxi,
+    scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule, LanxiSelection, LANXI_EMULATOR_ENV,
+};
 
 use hertzforge_hal::Backend;
 use hertzforge_hal::DiscoveredDevice;
@@ -113,6 +119,9 @@ pub enum BackendKind {
     /// The DT9837A station (DT9837-EMU or DT9837-REAL - the scan's `simulated`
     /// flag decides which).
     Dt9837,
+    /// The LAN-XI station, inputs only (LANXI-EMU or LANXI-REAL - what the module says
+    /// it is decides which).
+    Lanxi,
 }
 
 /// A constructed station: the backend, the class the arm gate is given, and the
@@ -160,6 +169,10 @@ pub struct ProvenanceBasis {
     /// driver could not give a serial for contributes an empty string rather than
     /// being dropped, so the two lists stay index-aligned.
     pub serials: Vec<String>,
+    /// The devices' firmware, in the same order, for a backend whose devices state one.
+    /// EMPTY for the others: an absence, not an unknown version.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub firmware: Vec<String>,
     /// What the DRIVER says about whether hardware exists behind these devices.
     /// `Some(true)` = every device is driver-simulated, `Some(false)` = every
     /// device is physical, `None` = the question does not apply (HERTZFORGE-SIM: there
@@ -492,15 +505,16 @@ pub fn dt9837_emulator_enabled() -> bool {
 }
 
 /// Whether a station class is EXPERIMENTAL: selectable for inputs, its output refused
-/// by its own backend until bench evidence lifts the label. A physical DT9837A is;
-/// everything else is not. Written as a full match so a class added later is placed.
+/// by its own backend until bench evidence lifts the label. A physical DT9837A and a
+/// physical LAN-XI module are; everything else is not. Written as a full match so a class added later is placed.
 pub fn is_experimental(class: StationClass) -> bool {
     match class {
-        StationClass::Dt9837Real => true,
+        StationClass::Dt9837Real | StationClass::LanxiReal => true,
         StationClass::HertzforgeSim
         | StationClass::NiSimulated
         | StationClass::NiReal
-        | StationClass::Dt9837Emulated => false,
+        | StationClass::Dt9837Emulated
+        | StationClass::LanxiEmulated => false,
     }
 }
 
@@ -523,6 +537,8 @@ pub struct StationSpec {
     pub dt9837: Dt9837Selection,
     /// The block the DT9837A station is built with; `configure` replaces it.
     pub dt9837_block_frames: usize,
+    /// Consulted only when the kind is [`BackendKind::Lanxi`].
+    pub lanxi: LanxiSelection,
 }
 
 // =====================================================================================
@@ -590,6 +606,19 @@ pub enum StationBuildError {
     Dt9837NotAcknowledged { device: String },
     /// The DT9837A backend refused its own construction.
     Dt9837(String),
+    /// What was given is not the address of a LAN-XI module.
+    LanxiAddress(String),
+    /// Nothing at the address answered as a LAN-XI module.
+    LanxiNoAnswer { address: String, why: String },
+    /// The module is not idle: another client has it, or a run ended badly.
+    LanxiInUse { address: String, state: String },
+    /// The table binds an input the module does not have, or one of them twice.
+    LanxiChannels(String),
+    /// The run drives, and the LAN-XI station has no outputs.
+    LanxiInputsOnly { address: String, asked: Vec<String> },
+    /// A physical module is an experimental station, and the selection did not
+    /// acknowledge it.
+    LanxiNotAcknowledged { address: String },
 }
 
 impl std::fmt::Display for StationBuildError {
@@ -689,6 +718,30 @@ impl std::fmt::Display for StationBuildError {
             StationBuildError::Dt9837(m) => {
                 write!(f, "the DT9837A backend refused construction: {m}")
             }
+            StationBuildError::LanxiAddress(m) | StationBuildError::LanxiChannels(m) => {
+                write!(f, "{m}")
+            }
+            StationBuildError::LanxiNoAnswer { why, .. } => write!(
+                f,
+                "{why}. Check that the module is on, and that this computer is on its network."
+            ),
+            StationBuildError::LanxiInUse { address, state } => write!(
+                f,
+                "the LAN-XI module at {address} is in the state {state}, so another program has \
+                 it, or a run on it ended badly. Close that program, or turn the module off and \
+                 on."
+            ),
+            StationBuildError::LanxiInputsOnly { address, asked } => write!(
+                f,
+                "the LAN-XI station reads inputs only, and this run drives {} on the module at \
+                 {address}. Record on it, or drive from another station.",
+                asked.join(", ")
+            ),
+            StationBuildError::LanxiNotAcknowledged { address } => write!(
+                f,
+                "the LAN-XI module at {address} is an experimental station and its selection was \
+                 not acknowledged; select it again and acknowledge it."
+            ),
         }
     }
 }
@@ -961,6 +1014,7 @@ fn build_dt9837(
             backend_kind: "hertzforge-hal-dt9837",
             device_ids: vec![device.id.clone()],
             serials: vec![device.serial.clone()],
+            firmware: Vec::new(),
             driver_simulated: Some(device.simulated),
             core_build: core_build(),
             calibration: cal.stamp,
@@ -993,6 +1047,7 @@ pub fn try_build_station_backend(
             spec.ni_block_frames,
         ),
         BackendKind::Dt9837 => build_dt9837(scan_dt9837(), &spec.dt9837, spec.dt9837_block_frames),
+        BackendKind::Lanxi => lanxi::build_lanxi(&spec.lanxi),
     }
 }
 
@@ -1168,6 +1223,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
             // one in a report.
             device_ids: Vec::new(),
             serials: Vec::new(),
+            firmware: Vec::new(),
             // There is no driver to ask, which is a different answer from "no".
             driver_simulated: None,
             core_build: core_build(),
@@ -1395,6 +1451,7 @@ fn build_ni(
             backend_kind: "hertzforge-hal-ni",
             device_ids,
             serials,
+            firmware: Vec::new(),
             // All-or-None: the mixed case was refused above.
             driver_simulated: Some(station == StationClass::NiSimulated),
             core_build: core_build(),
@@ -2824,15 +2881,17 @@ mod tests {
         assert_eq!(emu.provenance.experimental_acknowledged, None);
     }
 
-    /// Only a physical DT9837A is experimental.
+    /// Only a physical DT9837A and a physical LAN-XI module are experimental.
     #[test]
     fn only_a_physical_dt9837_is_experimental() {
         assert!(is_experimental(StationClass::Dt9837Real));
+        assert!(is_experimental(StationClass::LanxiReal));
         for c in [
             StationClass::HertzforgeSim,
             StationClass::NiSimulated,
             StationClass::NiReal,
             StationClass::Dt9837Emulated,
+            StationClass::LanxiEmulated,
         ] {
             assert!(!is_experimental(c), "{c}");
         }

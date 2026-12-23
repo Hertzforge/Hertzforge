@@ -752,6 +752,15 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
                 "the DT9837A",
             ));
         }
+        // A LAN-XI module lists inputs only, so a drive row finds no channel to bind.
+        Selection::Lanxi { address, .. } => {
+            report.errors.extend(binding_errors(
+                table,
+                std::slice::from_ref(address),
+                ctx.scan,
+                "the LAN-XI module",
+            ));
+        }
     }
     report
 }

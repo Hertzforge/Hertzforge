@@ -16,7 +16,7 @@ use hertzforge_lanxi_proto::{
 };
 use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicI16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -54,6 +54,8 @@ pub struct Shared {
     pub flags: Vec<AtomicI16>,
     /// Those flags since the loop last took them, so one that came and went is seen.
     pub flagged: Vec<AtomicI16>,
+    /// The most samples of an input a message has brought.
+    pub at_a_time: AtomicUsize,
     end: AtomicBool,
 }
 
@@ -85,6 +87,7 @@ impl Link {
             fault: OnceLock::new(),
             flags: zeros(),
             flagged: zeros(),
+            at_a_time: AtomicUsize::new(0),
             end: AtomicBool::new(false),
         });
         for s in &streams {
@@ -252,6 +255,9 @@ fn take_messages(
                         )));
                     }
                     input.samples += block.counts.len() as u64;
+                    shared
+                        .at_a_time
+                        .fetch_max(block.counts.len(), Ordering::Relaxed);
                     input.heard = Instant::now();
                     shared
                         .ring

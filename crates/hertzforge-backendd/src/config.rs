@@ -269,6 +269,14 @@ impl DaemonConfig {
     }
 }
 
+/// The refusal of a LAN-XI station. `validate` accepts no such name, so a daemon is never
+/// configured with one: the control service runs that station.
+pub fn no_lanxi() -> hertzforge_protocol::ProtocolError {
+    hertzforge_protocol::ProtocolError::Refused {
+        message: "this daemon does not run a LAN-XI station; the control service does".into(),
+    }
+}
+
 /// The devices a configured station binds: the NI device ids, or the DT9837A device
 /// and the operator's acknowledgment that a physical card is experimental.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
