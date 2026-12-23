@@ -161,6 +161,10 @@ FLOOR_MARGIN_DB = 10.0
 #: fewer frames than this is reported (reference 3)
 LEAST_FRAMES = 32
 
+#: frames left out this many dB louder than the ones kept are noted, since
+#: the average then reads low. This project's own.
+LOUDER_DB = 1.0
+
 #: a phase error over this many degrees at the top frequency is reported.
 #: This project's own.
 PHASE_LIMIT_DEG = 5.0
@@ -175,6 +179,9 @@ FILL_SAMPLES = 4
 
 #: what a record can be
 SIGNALS = ('random', 'periodic', 'transient')
+
+#: the bit a clipped sample is masked with
+CLIPPED = np.uint8(1 << REASONS.index('clipped'))
 
 # ---- findings -----------------------------------------------------------
 
@@ -280,7 +287,8 @@ def check_missing(history: TimeHistory, mask: TimeMask | None = None, *,
     move (`core.channel_health`).
 
     A flat run is `flat` equal samples (`time_mask.FLAT_SAMPLES`, this
-    project's own default). Samples the mask holds already are not
+    project's own default), and more in a stretch that dithers over a few
+    counts of the record's resolution (`time_mask.flat_samples`). Samples the mask holds already are not
     reported again, so a clipped flat top is reported as clipping when
     that check ran first.
     """
@@ -900,6 +908,15 @@ class SpectrumQuality:
         Anything else a reader needs.
     source : str or None
         The record's source, 'SIM' for a simulated one.
+    frames_available : int
+        How many whole frames the record holds, laid from its beginning,
+        whatever part of it the averaging states.
+    dropped_level_db : float or None
+        The mean square of the frames the mask left out over that of the
+        ones averaged, in dB, and the highest of its channels' for a matrix.
+        It is read from the samples that hold a value: those not masked, and
+        the clipped ones, which read low. None where nothing was left out,
+        or nothing left out holds a value.
     """
 
     channels: tuple[str, ...]
@@ -912,6 +929,8 @@ class SpectrumQuality:
     bands_not_valid: dict[str, Any] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     source: str | None = None
+    frames_available: int = 0
+    dropped_level_db: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The quality as JSON holds it."""
@@ -1014,7 +1033,8 @@ def _framed(history: TimeHistory, mask: TimeMask | None,
         entry = held.setdefault(history.channel_key(i), {
             'label': history.response_dof[i], 'records': [], 'stretches': [],
             'frames': 0, 'whole': 0, 'used': 0, 'valid': 0, 'total': 0,
-            'longest': 0})
+            'longest': 0, 'available': 0, 'more': False, 'stated': averaging.frames,
+            'kept': [0.0, 0], 'dropped': [0.0, 0]})
         entry['records'].append(i)
         entry['stretches'] += _pieces(starts, hop) if starts.size else []
         entry['frames'] += int(starts.size)
@@ -1027,7 +1047,24 @@ def _framed(history: TimeHistory, mask: TimeMask | None,
         entry['total'] += stop - first
         entry['longest'] = max([entry['longest'],
                                 *(s.length for s in common.segments())])
+        every = _spanning(averaging, samples).frames
+        entry['available'] += (every if every <= averaging.frames else
+                               int(common.frame_starts(n, hop).size))
+        entry['more'] |= every > averaging.frames
         row = np.real(np.asarray(history.ordinate[i]))
+        if starts.size < averaging.frames:
+            laid = np.zeros(samples, dtype=bool)
+            for a in first + hop * np.arange(averaging.frames):
+                if not common.valid[0, a:a + n].all():
+                    laid[a:a + n] = True
+            # a clipped sample is there, and reads low
+            there = ((mask.codes[k] & ~CLIPPED) == 0) & np.isfinite(row)
+            center = float(np.mean(row[there])) if there.any() else 0.0
+            for what, where in (('kept', covered), ('dropped',
+                                                    laid & ~covered)):
+                some = row[where & there] - center
+                entry[what][0] += float(np.sum(some ** 2))
+                entry[what][1] += int(some.size)
         rows += [row[a:a + n] for a in starts]
         sources += [i] * int(starts.size)
     for entry in held.values():
@@ -1066,6 +1103,14 @@ def _channel_names(history: TimeHistory) -> list[str]:
     return labels
 
 
+def _dropped_level(entry: Mapping[str, Any]) -> float | None:
+    """The frames left out against the ones averaged, dB."""
+    (kept, many), (dropped, few) = entry['kept'], entry['dropped']
+    if not (many and few and kept > 0.0 and dropped > 0.0):
+        return None
+    return 10.0 * math.log10((dropped / few) / (kept / many))
+
+
 def _joined(spans: Iterable[Sequence[float]]) -> tuple[tuple[float, float], ...]:
     """Spans in order, those that touch as one."""
     out: list[tuple[float, float]] = []
@@ -1091,6 +1136,20 @@ def _quality(entries: Sequence[Mapping[str, Any]], dof: float,
     for i in records:
         if bands and i in bands:
             marked[called[i]] = _joined((*marked.get(called[i], ()), *bands[i]))
+    levels = {called[entry['records'][0]]: level for entry in entries
+              if (level := _dropped_level(entry)) is not None}
+    louder = {name: v for name, v in levels.items() if v > LOUDER_DB}
+    if louder:
+        said = ', '.join(f'{v:.1f} dB in {name}' for name, v in louder.items())
+        said = ('the frames left out were louder than the ones averaged, by '
+                f'{said}: the spectrum reads low')
+        notes += (said,)
+    if head['more'] and head['available'] > head['frames']:
+        said = (f'{head["frames"]} of the {head["available"]} whole frames '
+                'the record holds were averaged: the averaging states '
+                f'{head["stated"]}, and Averaging.filled lays it over the '
+                'whole record')
+        notes += (said,)
     return SpectrumQuality(
         channels=tuple(called[entry['records'][0]] for entry in entries),
         share_used=head['used'] / head['total'],
@@ -1098,7 +1157,9 @@ def _quality(entries: Sequence[Mapping[str, Any]], dof: float,
         frames_unmasked=head['whole'], equivalent_frames=dof / 2.0,
         repairs=tuple(r.as_dict() for r in repairs if (
             tuple(r.key) in keys if r.key else r.channel in names)),
-        bands_not_valid=marked, notes=notes, source=history.source)
+        bands_not_valid=marked, notes=notes, source=history.source,
+        frames_available=max(head['available'], head['frames']),
+        dropped_level_db=max(levels.values(), default=None))
 
 
 def masked_psds(history: TimeHistory, mask: TimeMask | None = None,
@@ -1116,6 +1177,10 @@ def masked_psds(history: TimeHistory, mask: TimeMask | None = None,
     restart after each gap (`TimeMask.frame_starts`). The degrees of
     freedom on the result count the frames there are, with the overlap of
     those that do follow on.
+
+    The quality says what a reader would miss: frames left out that were
+    louder than the ones kept (over `LOUDER_DB`), and a record that holds
+    more whole frames than the averaging states.
 
     Parameters
     ----------
@@ -1965,6 +2030,10 @@ class Screening:
     A record whose times cannot be read, or that a check failed on, has
     None for its mask and no usable channel. `bands` holds each record's {channel: bands not valid}.
     `skipped` says which checks were not run, and why.
+    `averagings` holds the averaging each record's checks were made with,
+    laid over the whole of it (None for a record not screened), and
+    `averaging_from` where it came from: 'given' to the screen, the
+    record's own ('record'), or the 'default'.
     """
 
     findings: tuple[SpecifyFinding, ...]
@@ -1972,6 +2041,8 @@ class Screening:
     masks: tuple[TimeMask | None, ...]
     bands: tuple[dict[int, tuple[tuple[float, float], ...]], ...]
     skipped: tuple[str, ...] = ()
+    averagings: tuple[Averaging | None, ...] = ()
+    averaging_from: tuple[str | None, ...] = ()
 
     def usable(self, record: int = 0) -> list[int]:
         """The channels of a record that no finding rejects by default:
@@ -1991,7 +2062,11 @@ class Screening:
                           for m in self.masks],
                 'bands': [plain(b) for b in self.bands],
                 'sources': [r.source for r in self.records],
-                'skipped': list(self.skipped)}
+                'skipped': list(self.skipped),
+                'averagings': [None if a is None else {**plain(asdict(a)),
+                                                       'from': source}
+                               for a, source in zip(self.averagings,
+                                                    self.averaging_from)]}
 
 
 def _per_record(given: Any, count: int, what: str) -> list[Any]:
@@ -2018,8 +2093,10 @@ def _screened(history: TimeHistory, mask: TimeMask, *, known: TimeMask | None,
               averaging: Averaging | None, signal: str, full_scale: Any,
               quiet: Any, lowest_frequency: float | None, flat: int,
               record: int, name: str
-              ) -> tuple[list[SpecifyFinding], TimeMask, dict[int, Any]]:
-    """(findings, mask, bands not valid) of one record on its true time."""
+              ) -> tuple[list[SpecifyFinding], TimeMask, dict[int, Any],
+                         Averaging]:
+    """(findings, mask, bands not valid, the averaging used) of one record
+    on its true time."""
     where = {'record': record, 'name': name}
     found: list[SpecifyFinding] = []
     if known is not None:
@@ -2067,7 +2144,7 @@ def _screened(history: TimeHistory, mask: TimeMask, *, known: TimeMask | None,
             found.append(_Read.of(history, event, record, name).not_checked(
                 'averages', None, f'the record holds {mask.samples} '
                 f'samples and a frame {used.frame_length}'))
-    return found, event, floor
+    return found, event, floor, used
 
 
 def screen(records: TimeHistory | Sequence[TimeHistory], *,
@@ -2139,9 +2216,9 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
     quiet = _per_record(quiet, count, 'quiet stretches')
     masks = _per_record(masks, count, 'masks')
     found: list[SpecifyFinding] = []
-    placed, made, bands = [], [], []
+    placed, made, bands, averagings = [], [], [], []
     for k, history in enumerate(records):
-        said, mask, floor = [], None, {}
+        said, mask, floor, used = [], None, {}, None
         try:
             history, mask = on_time_grid(history, losses=losses[k], jump=jump)
         except ValueError as error:
@@ -2154,7 +2231,7 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
             said.append(_not_screened(error, k, names[k]))
         else:
             try:
-                said, mask, floor = _screened(
+                said, mask, floor, used = _screened(
                     history, mask, known=masks[k], averaging=averaging,
                     signal=signal, full_scale=full_scales[k], quiet=quiet[k],
                     lowest_frequency=lowest_frequency, flat=flat, record=k,
@@ -2165,6 +2242,7 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
         placed.append(history)
         made.append(mask)
         bands.append(floor)
+        averagings.append(used)
     shared = list(shared)
     # a record that could not be read has a finding that says so
     unread = {k for k, mask in enumerate(made) if mask is None}
@@ -2190,5 +2268,8 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
         skipped.append('noise floor: no quiet stretch was named')
     if not shared:
         skipped.append('timing between channels: no shared signal was named')
+    origin = [None if used is None else 'given' if averaging is not None
+              else 'default' if record.averaging is None else 'record'
+              for used, record in zip(averagings, placed)]
     return Screening(tuple(found), tuple(placed), tuple(made), tuple(bands),
-                     tuple(skipped))
+                     tuple(skipped), tuple(averagings), tuple(origin))

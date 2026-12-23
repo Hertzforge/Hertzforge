@@ -786,6 +786,81 @@ def test_the_captures_of_one_channel_keep_the_bands_of_all():
     assert said.bands_not_valid == {'1Z+': ((0.0, 20.0), (50.0, 60.0))}
 
 
+def test_frames_lost_where_the_record_was_loudest_are_said():
+    """The loss is in the ten seconds that are 12 dB up."""
+    history = synthetic(40.0, channels=2, seed=2)
+    n = history.ordinate.shape[1]
+    loud = slice(round(20 * RATE), round(30 * RATE))
+    history.ordinate[0, loud] *= 4.0
+    hit = np.zeros(n, dtype=bool)
+    hit[loud] = np.arange(hit[loud].size) % 1000 == 0
+    mask = TimeMask.empty(n, RATE, 2).mark(hit, 'gap')
+    first, second = masked_psds(history, mask, FRAMES.filled(n, RATE)).quality
+    assert first.dropped_level_db == pytest.approx(12.0, abs=0.5)
+    note, = first.notes
+    assert 'louder' in note and '1Z+' in note and 'reads low' in note
+    # the other channel lost the same frames, no louder than the rest
+    assert abs(second.dropped_level_db) < 0.3 and second.notes == ()
+    whole, = masked_cpsds(history, mask, FRAMES.filled(n, RATE)).quality
+    assert whole.dropped_level_db == first.dropped_level_db
+    assert '1Z+' in whole.notes[0] and '2Z+' not in whole.notes[0]
+    clean, = masked_psds(history, None, FRAMES.filled(n, RATE),
+                         channels=[0]).quality
+    assert clean.dropped_level_db is None and clean.notes == ()
+
+
+def test_frames_lost_to_clipping_are_louder():
+    history = synthetic(40.0, seed=2)
+    loud = slice(round(20 * RATE), round(24 * RATE))
+    history.ordinate[0, loud] *= 4.0
+    top = 8.0 * math.sqrt(RATE / 2.0)
+    np.clip(history.ordinate, -top, top, out=history.ordinate)
+    _found, mask = check_clipping(history)
+    assert runs(mask, 'clipped')
+    said, = masked_psds(history, mask,
+                        FRAMES.filled(mask.samples, RATE)).quality
+    assert said.dropped_level_db > 9.0 and 'louder' in said.notes[0]
+
+
+def test_an_averaging_that_states_fewer_frames_than_there_are_is_said():
+    history = synthetic(10.0, seed=2)
+    n = history.ordinate.shape[1]
+    said, = masked_psds(history, None, Averaging(1000)).quality
+    assert (said.frames, said.frames_available) == (1, 20)
+    note, = said.notes
+    assert note.startswith('1 of the 20 whole frames') and 'filled' in note
+    full, = masked_psds(history, None, Averaging(1000).filled(n, RATE)).quality
+    assert full.notes == () and full.frames_available == 20
+    # around a gap: what is whole, and not what would have been
+    mask = TimeMask.empty(n, RATE).mark_runs([(5000, 6000)], 'gap')
+    some, = masked_psds(history, mask, Averaging(1000, frames=3)).quality
+    assert (some.frames, some.frames_available) == (3, 19)
+    matrix, = masked_cpsds(history, mask, Averaging(1000, frames=3)).quality
+    assert '3 of the 19' in matrix.notes[0]
+
+
+def test_the_screen_keeps_the_averaging_it_used():
+    own = synthetic(seed=2)
+    own.averaging = Averaging(512, overlap=0.25)
+    bad = synthetic(seed=3)
+    bad.abscissa = bad.abscissa[::-1].copy()
+    result = screen([synthetic(seed=1), own, bad])
+    default, theirs, none = result.averagings
+    assert (default.frame_length, default.overlap, default.window) == (
+        2048, 0.5, 'hann')
+    assert default.frames == 79                          # over all 40 s
+    assert (theirs.frame_length, theirs.overlap) == (512, 0.25)
+    assert none is None
+    assert result.averaging_from == ('default', 'record', None)
+    held = json.loads(json.dumps(result.as_dict(), allow_nan=False))
+    assert held['averagings'][0]['frame_length'] == 2048
+    assert held['averagings'][0]['from'] == 'default'
+    assert held['averagings'][2] is None
+    given = screen(own, averaging=FRAMES)
+    assert given.averagings[0].frame_length == 1024
+    assert given.averaging_from == ('given',)
+
+
 def test_a_pyroshock_is_not_high_passed_over_its_ceiling():
     x = np.random.default_rng(1).standard_normal(100000)
     rate = 100000.0
