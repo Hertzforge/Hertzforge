@@ -24,6 +24,16 @@ pub enum Regularization {
     None,
 }
 
+/// How a band is solved when cross terms are targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CrossSolve {
+    /// Over realizable drives alone, with a price on drive energy.
+    #[default]
+    Direct,
+    /// The regularized fit, its negative eigenvalues dropped.
+    Fit,
+}
+
 /// How an accepted FRF update enters the band sensitivity.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum TfUpdateBlend {
@@ -80,6 +90,15 @@ pub struct Params {
     pub control_to_cross_terms: bool,
     /// Take the cross terms from the system identification's response CPSD.
     pub use_buzz: bool,
+    /// How a band is solved when cross terms are targets. The direct solve uses no
+    /// threshold: the sweep, `drive_reduction`, `condition_number`, `regularization`
+    /// and `constrained_solve` do not act on it.
+    pub cross_solve: CrossSolve,
+    /// The direct solve's weight of each cross term against each level.
+    pub cross_weight: f64,
+    /// The direct solve's price of drive energy: the mean square relative level error
+    /// that the energy of equal, uncorrelated drives is worth.
+    pub drive_price: f64,
 }
 
 impl Default for Params {
@@ -106,6 +125,9 @@ impl Default for Params {
             drive_rms_limit: Some(vec![1.5]),
             control_to_cross_terms: false,
             use_buzz: false,
+            cross_solve: CrossSolve::Direct,
+            cross_weight: 0.1,
+            drive_price: 0.0266,
         }
     }
 }
@@ -183,6 +205,19 @@ impl Params {
                 ))
             }
         };
+        let cross_solve = match get("cross_solve")
+            .unwrap_or("direct")
+            .to_lowercase()
+            .as_str()
+        {
+            "direct" => CrossSolve::Direct,
+            "fit" => CrossSolve::Fit,
+            other => {
+                return Err(format!(
+                    "cross_solve must be 'direct' or 'fit', not '{other}'"
+                ))
+            }
+        };
         let tf_update_blend = match get("tf_update_blend").map(str::to_lowercase) {
             None => TfUpdateBlend::Cumulative,
             Some(v) if v == "cumulative" => TfUpdateBlend::Cumulative,
@@ -239,6 +274,9 @@ impl Params {
             control_to_cross_terms: use_buzz
                 || flag("control_to_cross_terms", d.control_to_cross_terms),
             use_buzz,
+            cross_solve,
+            cross_weight: float("cross_weight", d.cross_weight)?,
+            drive_price: float("drive_price", d.drive_price)?,
         })
     }
 }
@@ -267,7 +305,7 @@ mod tests {
              min_drive_fraction:0.1\nhold_capped_bands:yes\nmin_coherence:0.8\ntf_update_blend:0.2\n\
              n_e_seed:10\nlimit_channel_indices:3, 5\ncondition_number:300\nconstrained_solve:off\n\
              gain_correction:False\ngain_correction_rate:1\nchannel_check_db:none\n\
-             drive_rms_limit:1.0,2.0\nuse_buzz:1\nsomething_unknown:ignored",
+             drive_rms_limit:1.0,2.0\nuse_buzz:1\ncross_solve:FIT\ncross_weight:0.5\ndrive_price:3\nsomething_unknown:ignored",
         )
         .unwrap();
         assert_eq!(p.df, 2.5);
@@ -286,6 +324,8 @@ mod tests {
         assert_eq!(p.channel_check_db, None);
         assert_eq!(p.drive_rms_limit, Some(vec![1.0, 2.0]));
         assert!(p.use_buzz && p.control_to_cross_terms);
+        assert_eq!(p.cross_solve, CrossSolve::Fit);
+        assert_eq!((p.cross_weight, p.drive_price), (0.5, 3.0));
     }
 
     #[test]
@@ -294,6 +334,7 @@ mod tests {
         assert!(Params::parse("df:abc").is_err());
         assert!(Params::parse("df:1\nkappa_rule:best").is_err());
         assert!(Params::parse("df:1\nregularization:lots").is_err());
+        assert!(Params::parse("df:1\ncross_solve:best").is_err());
         assert!(Params::parse("df:1\nlimit_channel_indices:0").is_err());
     }
 }
