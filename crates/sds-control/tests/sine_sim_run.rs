@@ -460,8 +460,8 @@ async fn sim_7_the_template_law_passes_sim_1_and_the_built_in_matches_its_law_fi
             .await;
         ends.push(c.events[i].data()["end"].clone());
     }
-    assert_eq!(ends[0]["outcome"], ends[1]["outcome"]);
-    assert_eq!(ends[0]["at_s"], ends[1]["at_s"]);
+    assert_eq!(ends[0]["outcome"], ends[1]["outcome"], "{ends:?}");
+    assert_eq!(ends[0]["at_s"], ends[1]["at_s"], "{ends:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
