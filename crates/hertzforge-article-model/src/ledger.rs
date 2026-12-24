@@ -334,31 +334,23 @@ impl Ledger {
         entries.find(|e| e.setup == SetupState::Same)
     }
 
-    /// The newest hold that nobody has answered for the unit `serial`: a check that stopped its
-    /// run for a person with something to look at ([`crate::check::Alarms`]), with no later entry
-    /// for the unit in which a person accepted it or the run took the model. A serial number that
-    /// is not stated, here or in an entry, may be any unit's.
-    pub fn open_hold(&self, serial: Option<&str>) -> Option<&Entry> {
-        fn of(e: &Entry) -> Option<&str> {
-            e.checked.unit_serial.as_deref()
-        }
-        let one_unit = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
-        let answers = |e: &Entry, held: &Entry| {
-            use ActionKind::{AcceptedByPerson, BurstRefresh, LadderRun, ModelUsed};
-            matches!(
-                e.action.kind,
-                AcceptedByPerson | ModelUsed | LadderRun | BurstRefresh
-            ) && one_unit(of(e), of(held))
-                && one_unit(of(e), serial)
+    /// The newest hold that no person has answered: a check that stopped its run for a person
+    /// with something to look at ([`crate::check::Alarms`]), with no later entry in which a person
+    /// accepted it. It counts on any unit, since a serial number is only what somebody stated.
+    pub fn open_hold(&self) -> Option<&Entry> {
+        // A check after a run may stop for what changed since the one before it, which the
+        // reading against the model need not show.
+        let changed_in_run = |e: &Entry| {
+            use Verdict::{NotJudgedBurst, NotJudgedSetup};
+            e.kind == CheckKind::AfterTest && !matches!(e.verdict, NotJudgedBurst | NotJudgedSetup)
         };
-        let mut newest = self.entries.iter().enumerate().rev();
-        let open = newest.find(|&(k, held)| {
-            held.action.kind == ActionKind::StoppedForPerson
-                && held.judgment().alarms().any()
-                && one_unit(of(held), serial)
-                && !self.entries[k + 1..].iter().any(|e| answers(e, held))
+        let mut newest = self.entries.iter().rev();
+        let last = newest.find(|e| {
+            let held = e.action.kind == ActionKind::StoppedForPerson;
+            e.action.kind == ActionKind::AcceptedByPerson
+                || (held && (e.judgment().alarms().any() || changed_in_run(e)))
         });
-        open.map(|(_, held)| held)
+        last.filter(|e| e.action.kind == ActionKind::StoppedForPerson)
     }
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's

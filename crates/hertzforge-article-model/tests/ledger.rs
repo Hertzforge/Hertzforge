@@ -277,7 +277,7 @@ fn a_ledger_of_a_later_minor_version_is_read_and_not_written() {
 /// A hold stays open for its unit until a person accepts it or the model is used after it, and
 /// no reading in between closes it.
 #[test]
-fn a_hold_is_open_until_it_is_answered_for_its_unit() {
+fn a_hold_is_open_until_a_person_answers_it_on_any_unit() {
     use ActionKind::*;
     let entry = |serial: Option<&str>, kind: ActionKind, over: bool| {
         let mut e = next();
@@ -288,37 +288,58 @@ fn a_hold_is_open_until_it_is_answered_for_its_unit() {
         e.action.kind = kind;
         e
     };
-    let open = |entries: &[(Option<&str>, ActionKind, bool)], serial: Option<&str>| {
+    let open = |entries: &[(Option<&str>, ActionKind, bool)]| {
         let mut l = Ledger::new(&model()).unwrap();
         for (k, (s, kind, over)) in entries.iter().enumerate() {
             let mut e = entry(*s, *kind, *over);
             e.seq = k as u64 + 1;
             l.entries.push(e);
         }
-        l.open_hold(serial).map(|e| e.seq)
+        l.open_hold().map(|e| e.seq)
     };
-    let (a, b) = (Some("A"), Some("B"));
-    let held = (a, StoppedForPerson, true);
-    assert_eq!(open(&[], a), None);
-    assert_eq!(open(&[held], a), Some(1));
-    // Another unit's is not this one's; a unit nobody named may be either.
-    assert_eq!(open(&[held], b), None);
-    assert_eq!(open(&[held], None), Some(1));
-    assert_eq!(open(&[(None, StoppedForPerson, true)], a), Some(1));
-    // A quiet reading after it that used nothing, or held for the earlier one, closes nothing.
-    for kind in [Recorded, BurstRepeated, StoppedForPerson] {
-        assert_eq!(open(&[held, (a, kind, false)], a), Some(1), "{kind:?}");
-    }
-    for kind in [AcceptedByPerson, ModelUsed, LadderRun, BurstRefresh] {
-        assert_eq!(open(&[held, (a, kind, true)], a), None, "{kind:?}");
-        assert_eq!(open(&[held, (b, kind, true)], a), Some(1), "{kind:?}");
-        assert_eq!(open(&[held, (b, kind, true)], None), Some(1), "{kind:?}");
-        // The unit it was accepted for is not known to be the one held.
-        let nobodys = (None, StoppedForPerson, true);
-        assert_eq!(open(&[nobodys, (b, kind, true)], a), Some(1), "{kind:?}");
+    let held = (Some("A"), StoppedForPerson, true);
+    assert_eq!(open(&[]), None);
+    assert_eq!(open(&[held]), Some(1));
+    for unit in [Some("A"), Some("B"), None] {
+        // A reading that held for the earlier one, or a run that took the model, closes nothing.
+        for kind in [
+            Recorded,
+            BurstRepeated,
+            StoppedForPerson,
+            ModelUsed,
+            LadderRun,
+            BurstRefresh,
+        ] {
+            assert_eq!(open(&[held, (unit, kind, false)]), Some(1), "{kind:?}");
+        }
+        let answer = (unit, AcceptedByPerson, true);
+        assert_eq!(open(&[held, answer]), None);
+        assert_eq!(
+            open(&[held, answer, (unit, StoppedForPerson, true)]),
+            Some(3)
+        );
     }
     // One with nothing to look at is a burst that could not be judged.
-    assert_eq!(open(&[(a, StoppedForPerson, false)], a), None);
+    assert_eq!(open(&[(Some("A"), StoppedForPerson, false)]), None);
+}
+
+#[test]
+fn a_change_during_a_run_is_a_hold_though_the_model_shows_none() {
+    let mut e = next();
+    e.verdict = Verdict::ComparedOnly;
+    e.setup = SetupState::Remounted;
+    e.reading.as_mut().unwrap().worst_third_octave.value = 0.01;
+    e.action.kind = ActionKind::StoppedForPerson;
+    let open = |kind: CheckKind, verdict: Verdict| {
+        let mut e = e.clone();
+        (e.kind, e.verdict) = (kind, verdict);
+        let mut l = Ledger::new(&model()).unwrap();
+        l.entries.push(e);
+        l.open_hold().is_some()
+    };
+    assert!(open(CheckKind::AfterTest, Verdict::ComparedOnly));
+    assert!(!open(CheckKind::BeforeTest, Verdict::ComparedOnly));
+    assert!(!open(CheckKind::AfterTest, Verdict::NotJudgedBurst));
 }
 
 #[test]
