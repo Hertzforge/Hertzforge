@@ -496,13 +496,15 @@ impl Actor {
                         _ => {}
                     }
                 }
-                _ => match rx.recv() {
-                    Ok(cmd) => self.handle(cmd),
-                    Err(_) => {
+                _ => {
+                    let since = Instant::now();
+                    let Ok(cmd) = rx.recv() else {
                         self.abandon();
                         return;
-                    }
-                },
+                    };
+                    self.pace.held(since.elapsed());
+                    self.handle(cmd);
+                }
             }
         }
     }

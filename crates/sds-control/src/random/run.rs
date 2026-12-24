@@ -339,6 +339,7 @@ struct Actor {
     level_by: Option<String>,
     alarm_was: bool,
     sim_frames: Arc<AtomicU64>,
+    pace: Arc<Mutex<Pace>>,
     /// The run's record, from arm until the run ends.
     record: Option<RunRecord>,
     record_status: Option<Arc<RecordStatus>>,
@@ -412,14 +413,11 @@ fn arm_refused(words: impl std::fmt::Display) -> MethodError {
 /// The pacer for the simulator: counts plant frames and, when paced, sleeps whenever
 /// simulated time runs ahead of wall time. It paces the same with a stop or abort
 /// pending: the station signal, not the pacer, is what ends a call early.
-fn pacer(frames: Arc<AtomicU64>, fs_hz: f64, speed: f64) -> BlockObserver {
-    let mut pace = Pace::new(speed);
-    pace.wait(0.0, Instant::now());
-    let pace = Mutex::new(pace);
+fn pacer(frames: Arc<AtomicU64>, fs_hz: f64, pace: Arc<Mutex<Pace>>) -> BlockObserver {
     Arc::new(move |_input: &[f32], n: usize| {
         let total = frames.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-        let mut pace = pace.lock().unwrap_or_else(|e| e.into_inner());
-        std::thread::sleep(pace.wait(total as f64 / fs_hz, Instant::now()));
+        let wait = clock(&pace).wait(total as f64 / fs_hz, Instant::now());
+        std::thread::sleep(wait);
     })
 }
 
@@ -450,6 +448,7 @@ pub fn spawn(
             level_by: None,
             alarm_was: false,
             sim_frames: Arc::new(AtomicU64::new(0)),
+            pace: Arc::new(Mutex::new(Pace::new(0.0))),
             record: None,
             record_status: None,
             drive_stream: None,
@@ -468,6 +467,10 @@ pub fn spawn(
         };
         a.run(rx);
     })
+}
+
+fn clock(pace: &Mutex<Pace>) -> std::sync::MutexGuard<'_, Pace> {
+    pace.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Actor {
@@ -492,13 +495,15 @@ impl Actor {
                         _ => {}
                     }
                 }
-                _ => match rx.recv() {
-                    Ok(cmd) => self.handle(cmd),
-                    Err(_) => {
+                _ => {
+                    let since = Instant::now();
+                    let Ok(cmd) = rx.recv() else {
                         self.abandon();
                         return;
-                    }
-                },
+                    };
+                    clock(&self.pace).held(since.elapsed());
+                    self.handle(cmd);
+                }
             }
         }
     }
@@ -770,10 +775,13 @@ impl Actor {
         .map_err(arm_refused)?;
         svc.set_review_after_sysid(cfg.control.review_after_sysid);
         if !hardware {
+            let mut pace = Pace::new(self.plan.sim_speed);
+            pace.wait(0.0, Instant::now());
+            *clock(&self.pace) = pace;
             svc.set_block_observer(Some(pacer(
                 self.sim_frames.clone(),
                 cfg.fs_hz,
-                self.plan.sim_speed,
+                self.pace.clone(),
             )));
         }
         let feas = svc.assess_feasibility().map_err(arm_refused)?;
