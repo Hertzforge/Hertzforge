@@ -461,6 +461,17 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
         assert!(c.sorting[0].reversed && c.alarms.one_gauge);
     }
+    // Nor does one as strong as the rest together make a delay that is nobody's.
+    for size in [1.5, 2.0, 3.0] {
+        let c = quiet_gauge(size, -1.0).check("strong gauge reversed");
+        assert!(
+            c.delay.unwrap().fitted_s.abs() < 1e-6,
+            "{size}: {:?}",
+            c.delay
+        );
+        assert_eq!(c.sorting.len(), 1, "{size}: {:?}", c.sorting);
+        assert_eq!(c.sorting[0].gauges, [2], "{size}");
+    }
     // Between the gates it is drifted, with the same finding.
     let c = quiet_gauge(0.03, 1.08).check("quiet gauge, 8 percent");
     assert_eq!(c.verdict, Verdict::Drifted);

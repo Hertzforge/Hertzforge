@@ -65,6 +65,8 @@ const MIN_AVERAGES: f64 = 8.0;
 const MIN_AVERAGES_PER_DRIVE: f64 = 2.0;
 /// A gauge whose median coherence is under this has lost it.
 const COHERENCE_FLOOR: f64 = 0.5;
+/// The least strength of a delay that explains the lines.
+const ONE_DELAY: f64 = 0.9;
 /// A value this many times what noise alone would read, or more, is a change.
 const NOISE_MARGIN: f64 = 1.5;
 /// The standard normal deviate exceeded one time in a hundred: the significance of a line.
@@ -983,19 +985,32 @@ impl<'a> Pair<'a> {
     /// Fits the common delay and takes it out of the measured response.
     fn align(&mut self) -> Option<DelayFit> {
         let freqs = self.input.freqs_hz;
-        let line = |&b: &usize| {
-            let both = self.used.iter().flat_map(|&g| {
-                let s = self.row(&self.stored_seen, b, g);
-                s.iter().zip(self.row(&self.measured_seen, b, g))
-            });
-            Some((freqs[b], delay::term(both)?))
-        };
-        let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
         let spacing = freqs
             .windows(2)
             .map(|w| w[1] - w[0])
             .fold(f64::INFINITY, f64::min);
-        let fit = delay::search(&lines, delay::limit_s(spacing))?;
+        let fit_without = |out: Option<usize>| {
+            let line = |&b: &usize| {
+                let gauges = self.used.iter().filter(|g| Some(**g) != out);
+                let both = gauges.flat_map(|&g| {
+                    let s = self.row(&self.stored_seen, b, g);
+                    s.iter().zip(self.row(&self.measured_seen, b, g))
+                });
+                Some((freqs[b], delay::term(both)?))
+            };
+            let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
+            delay::search(&lines, delay::limit_s(spacing))
+        };
+        let mut fit = fit_without(None)?;
+        // One gauge turned round can cancel the rest, and a delay is then found that is no
+        // gauge's and shows every one of them as changed.
+        if fit.strength < ONE_DELAY && self.used.len() > 1 {
+            let rest = self.used.iter().filter_map(|&g| fit_without(Some(g)));
+            let best = rest.max_by(|a, b| a.strength.total_cmp(&b.strength));
+            if let Some(best) = best.filter(|b| b.strength >= ONE_DELAY) {
+                fit = best;
+            }
+        }
         let per_line = self.input.gauges * self.input.drives;
         for h in [&mut self.measured, &mut self.measured_seen] {
             for (row, f) in h.chunks_exact_mut(per_line).zip(freqs) {

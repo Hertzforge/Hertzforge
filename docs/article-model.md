@@ -354,7 +354,9 @@ mean square of the elements of `H_s`, before `V`, over all the gauges with the s
 drives and all complete lines (1 when that is zero). A line with no measured direction, or no stored
 response in one, is not judged. The delay `d` is the fit of the section Delay with `H_s V` for `P`
 and `H_m V` for `G_rd`, after any scaling and over the gauges compared, and is positive when the
-burst's response is the later. With no line to fit, nothing is taken out.
+burst's response is the later. With no line to fit, nothing is taken out. When the fit's strength is
+under 0.9 and leaving one gauge out brings it to 0.9 or more, the delay is the fit without that
+gauge, the one of greatest strength: a gauge turned round can otherwise cancel the rest.
 
 - **Third-octave bands** have centers `10^(k/10)` Hz and edges `10^((k - 1/2)/10)` and
   `10^((k + 1/2)/10)`. A band with fewer than five lines joins the next one up, and what is left at
