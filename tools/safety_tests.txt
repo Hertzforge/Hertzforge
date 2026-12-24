@@ -893,6 +893,30 @@ hertzforge-hal-lanxi    tests/loopback.rs                     with_the_cable_off
 hertzforge-hal-lanxi    tests/loopback.rs                     what_comes_back_and_is_not_the_signal_is_not_sent_louder drive-ceiling  the LAN-XI loopback test gets no louder when what it reads back is not its signal
 hertzforge-hal-lanxi    tests/loopback.rs                     a_reading_over_the_limit_stops_the_output drive-abort  the LAN-XI loopback test stops the output when the input reads too much
 hertzforge-hal-lanxi    tests/loopback.rs                     a_real_module_plays_nothing_without_the_build_and_the_persons_word arm-gate  the LAN-XI loopback test plays nothing on a module unless the build and the person both say so
+hertzforge-hal-lanxi    tests/output.rs                       the_drive_comes_out_from_the_start_in_volts_and_in_step_with_the_inputs checked-input  a LAN-XI drive comes out in volts, every sample once
+hertzforge-hal-lanxi    tests/output.rs                       a_stop_ramps_the_drive_to_zero_before_the_generator_is_stopped stop-ramp  a LAN-XI stop plays its ramp to zero before the output is stopped
+hertzforge-hal-lanxi    tests/output.rs                       an_abort_takes_the_drive_to_zero_within_its_bound       abort-to-zero  a LAN-XI abort is at zero within the time the backend states
+hertzforge-hal-lanxi    tests/output.rs                       an_abort_the_module_does_not_carry_out_ends_in_silence_within_its_bound abort-to-zero  a LAN-XI abort the module ignores is at zero within that time all the same
+hertzforge-hal-lanxi    tests/output.rs                       a_drive_that_runs_dry_ramps_down_and_ends_the_run       underrun  a LAN-XI output is ended with a ramp before the module runs out of samples
+hertzforge-hal-lanxi    tests/output.rs                       a_lost_link_ends_in_the_emergency_stop                  run-thread-failure  a LAN-XI connection lost or stalled mid-run ends with the output at zero
+hertzforge-hal-lanxi    src/backend.rs                        a_socket_thread_that_panics_stops_the_output_first      run-thread-failure  a panic on the thread that sends the LAN-XI drive ends with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_backend_that_is_dropped_mid_run_leaves_the_output_at_zero run-thread-failure  a LAN-XI backend dropped mid-run ends with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_loop_that_falls_behind_is_stopped_with_the_output_at_zero late-tick  a loop too slow for a LAN-XI output is stopped with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_module_that_sends_two_blocks_at_a_time_ticks_the_loop_evenly late-tick  long LAN-XI messages are not taken for a late loop, and no tick is short of samples
+hertzforge-hal-lanxi    src/pace.rs                           a_stream_held_up_for_longer_is_late                     late-tick  a LAN-XI stream late past what is allowed for still counts as a late tick
+hertzforge-hal-lanxi    tests/output.rs                       a_second_client_is_refused_and_the_running_output_plays_on arm-gate  a LAN-XI module that is driving is not taken by a second run
+hertzforge-hal-lanxi    tests/output.rs                       a_command_refused_at_the_arm_ends_it_and_is_not_sent_again arm-gate  a LAN-XI output that refuses its setup is never started
+hertzforge-hal-lanxi    tests/output.rs                       a_real_module_has_no_output_to_drive                    arm-gate  no output of a real LAN-XI module can be driven
+hertzforge-hal-lanxi    src/shown.rs                          no_real_module_has_a_shown_output                       arm-gate  no output is claimed as measured on a real LAN-XI module
+hertzforge-hal-lanxi    tests/output.rs                       each_drive_row_refusal_names_its_row                    arm-gate  a LAN-XI drive row the module cannot do is refused by name
+hertzforge-hal-lanxi    tests/output.rs                       the_gain_is_set_once_and_never_while_the_output_is_on   drive-ceiling  the gain of a LAN-XI output does not change while it drives
+hertzforge-hal-lanxi    tests/output.rs                       a_drive_past_its_limit_is_held_to_it                    drive-ceiling  a LAN-XI drive past its row's limit is held to it, and one that is not a number is zero
+hertzforge-hal-lanxi    tests/outputs.rs                      a_stop_ramps_every_output_to_zero_on_the_same_sample stop-ramp  a LAN-XI stop plays every output's ramp to zero, across modules
+hertzforge-hal-lanxi    tests/outputs.rs                      an_abort_stops_each_module_without_waiting_for_another abort-to-zero  a LAN-XI module slow to stop does not hold up another's abort
+hertzforge-hal-lanxi    tests/outputs.rs                      whatever_is_lost_on_one_module_ends_every_output run-thread-failure  a LAN-XI module lost mid-run ends every output at zero
+hertzforge-hal-lanxi    tests/outputs.rs                      each_output_is_held_to_its_own_rows_limit drive-ceiling  each LAN-XI output is held to its own row's limit
+hertzforge-hal-lanxi    tests/outputs.rs                      a_module_measured_by_itself_is_not_driven_in_a_set arm-gate  a LAN-XI module measured by itself is not driven with others
+hertzforge-hal-lanxi    tests/outputs.rs                      the_outputs_of_one_module_and_of_a_set_play_their_own_rows_in_step checked-input  each LAN-XI output plays its own row, all from one sample
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
@@ -900,6 +924,9 @@ hertzforge-station      src/lanxi.rs                          no_release_is_buil
 hertzforge-station      src/lanxi.rs                          every_lanxi_refusal_is_typed                              arm-gate      a LAN-XI output, a stray input or an unacknowledged module is refused by name
 hertzforge-station      src/lanxi.rs                          a_lanxi_module_another_client_has_is_refused              arm-gate      a LAN-XI module another program has is refused
 hertzforge-station      src/lanxi.rs                          lanxi_modules_that_cannot_be_one_station_are_refused     arm-gate  an emulated LAN-XI module is never in a run with a real one, nor modules with no rate in common
+hertzforge-station      src/lanxi.rs                          only_measured_lanxi_outputs_are_driven_by_one_module_and_by_a_set arm-gate  a driven LAN-XI run is on emulated outputs and nothing else
 sds-control             src/station.rs                        a_lanxi_plan_with_an_output_is_refused_at_the_build       arm-gate      a run that binds a LAN-XI output is refused before the module is opened
 sds-control             tests/lanxi_station.rs                a_run_that_drives_is_refused_on_a_lanxi_module            arm-gate      a run that drives is refused on a LAN-XI module and never simulated
 sds-control             tests/lanxi_station.rs                a_lanxi_address_is_one_modules_and_never_a_name           checked-input a LAN-XI address is one IPv4 address, checked before anything connects
+sds-control             tests/lanxi_drive.rs                  a_module_lost_mid_run_ends_it_on_a_fault_with_the_output_at_zero run-thread-failure  a run whose LAN-XI module is lost ends on a fault with the output at zero
+sds-control             tests/lanxi_drive.rs                  an_unattended_run_ends_with_the_safe_stop_and_the_output_at_zero dropped-controller  a LAN-XI run whose controller goes away is ramped down to zero

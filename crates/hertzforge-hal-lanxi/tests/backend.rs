@@ -244,7 +244,11 @@ fn each_table_refusal_names_its_row() {
         c
     };
     let drive = with(&|c| c.role = ChannelRole::Drive);
-    refused(&[1, 2], vec![row(1), drive], "no outputs");
+    refused(
+        &[1, 2],
+        vec![row(1), drive],
+        "no LAN-XI output was assigned",
+    );
     refused(&[1], vec![row(1), row(7)], "1 input(s) were assigned");
     refused(&[5], vec![row(7)], "no input 5");
     refused(&[2, 2], vec![row(1), row(7)], "already on row 1");

@@ -508,12 +508,11 @@ impl Service {
                     "station calibration does not support the DT9837A station yet",
                 ));
             }
-            // It drives an output, and this station has none.
+            // The same: neither has been tried on it.
             Selection::Lanxi { .. } => {
                 return Err(refused(
                     "plan_refused",
-                    "station calibration does not support the LAN-XI station, which has no \
-                     outputs",
+                    "station calibration does not support the LAN-XI station yet",
                 ));
             }
         };

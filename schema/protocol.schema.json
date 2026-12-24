@@ -3118,7 +3118,7 @@
         "slot": {"type": ["integer", "null"], "minimum": 0},
         "timing_family": {"type": ["string", "null"]},
         "inputs": {"type": "array", "items": {"$ref": "#/$defs/discoveredChannel"}},
-        "outputs": {"type": "array", "maxItems": 0, "description": "The station has no outputs, whatever the module has."},
+        "outputs": {"type": "array", "items": {"$ref": "#/$defs/discoveredChannel"}, "description": "Empty for a physical module, whatever it has: none has had its output measured."},
         "experimental": {"type": "boolean"},
         "firmware": {"type": "string"},
         "sample_rates_hz": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "The rates the module lists. It runs at no others."},
@@ -3126,7 +3126,7 @@
       },
       "if": {"properties": {"simulated": {"const": true}}},
       "then": {"properties": {"experimental": {"const": false}}},
-      "else": {"properties": {"experimental": {"const": true}}}
+      "else": {"properties": {"experimental": {"const": true}, "outputs": {"maxItems": 0}}}
     },
     "lanxiAddress": {
       "type": "string", "pattern": "^[0-9]{1,3}([.][0-9]{1,3}){3}(:[0-9]{1,5})?$",
@@ -3136,7 +3136,7 @@
       "type": "object",
       "required": ["kind", "title", "experimental", "available", "unavailable", "scanned_unix", "addresses", "devices", "unanswered"],
       "additionalProperties": false,
-      "description": "The LAN-XI station: the inputs of one module, or of several kept in step, at addresses the operator gave. It has no outputs. Experimental: selecting a physical module takes acknowledge_experimental.",
+      "description": "The LAN-XI station: the inputs of one module, or of several kept in step, at addresses the operator gave. Only the emulator has outputs. Experimental: selecting a physical module takes acknowledge_experimental.",
       "properties": {
         "kind": {"const": "lanxi"},
         "title": {"type": "string"},

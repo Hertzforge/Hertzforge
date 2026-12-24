@@ -123,34 +123,19 @@ impl Generator {
         Generator { client }
     }
 
-    /// Start the clock if it is not running, and stop and reset this output (page 66).
-    pub fn prepare(&self, output: u32) -> Result<Done, HttpError> {
-        self.put("/rest/rec/generator/prepare", &outputs(output))
+    /// Start the clock if it is not running, and stop and reset these outputs (page 66).
+    pub fn prepare(&self, numbers: &[u32]) -> Result<Done, HttpError> {
+        self.put("/rest/rec/generator/prepare", &outputs(numbers))
     }
 
-    /// Set the output to play a stream, and learn where to send it. No offset is added
-    /// and the second input is off.
-    pub fn set_up(&self, output: &StreamedOutput) -> Result<OutputPort, OutputError> {
-        if !(ATTENUATOR_GAIN..=GAIN_MAX).contains(&output.gain) {
-            return Err(OutputError::Gain(output.gain));
-        }
-        let code = STREAM_RATES
-            .iter()
-            .find(|(rate, _)| *rate == output.rate)
-            .ok_or(OutputError::Rate(output.rate))?
-            .1;
-        let body = json!({"outputs": [{
-            "number": output.number,
-            "gain": output.gain,
-            "offset": 0.0,
-            "floating": false,
-            "inputs": [
-                {"number": 1, "signalType": "stream", "gain": 1.0, "offset": 0.0,
-                 "samplingRate": code},
-                {"number": 2, "signalType": "none"},
-            ],
-        }]})
-        .to_string();
+    /// Set each output to play a stream of its own, and learn where to send it, in the
+    /// order given. No offset is added and the second input is off.
+    pub fn set_up(&self, all: &[StreamedOutput]) -> Result<Vec<OutputPort>, OutputError> {
+        let setup = all.iter().map(setup).collect::<Result<Vec<_>, _>>()?;
+        let body = json!({ "outputs": setup }).to_string();
+        let ports = |body: &[u8]| -> Result<Option<Vec<u16>>, OutputError> {
+            all.iter().map(|o| port_of(body, o.number)).collect()
+        };
         let mut missing = None;
         for path in OUTPUT_PATHS {
             let answer = match self.client.request("PUT", path, body.as_bytes()) {
@@ -165,16 +150,16 @@ impl Generator {
                 }
                 other => other?,
             };
-            // The port is in the answer to either method (page 62).
-            let port = match port_of(&answer.body, output.number)? {
-                Some(port) => Some(port),
-                None => port_of(&self.client.request("GET", path, b"")?.body, output.number)?,
+            // The ports are in the answer to either method (page 62).
+            let found = match ports(&answer.body)? {
+                Some(found) => Some(found),
+                None => ports(&self.client.request("GET", path, b"")?.body)?,
             };
-            return port
-                .map(|port| OutputPort { port, path })
-                .ok_or(OutputError::Http(HttpError::Malformed(
-                    "it has no port for the output's stream",
-                )));
+            let found = found.ok_or(OutputError::Http(HttpError::Malformed(
+                "it has no port for the output's stream",
+            )))?;
+            let at = |port| OutputPort { port, path };
+            return Ok(found.into_iter().map(at).collect());
         }
         Err(missing.map_or(
             OutputError::Http(HttpError::Malformed("no path for the output")),
@@ -182,20 +167,28 @@ impl Generator {
         ))
     }
 
-    /// Start the output. The trigger is part of the command on a module by itself; one of
-    /// several needs another command after it (page 67), which is not here.
-    pub fn start(&self, output: u32) -> Result<Done, HttpError> {
-        self.put("/rest/rec/generator/start", &outputs(output))
+    /// Start these outputs, in sync with each other. On a module by itself that is all; the
+    /// outputs of a set wait for [`Self::apply`] (page 67).
+    pub fn start(&self, numbers: &[u32]) -> Result<Done, HttpError> {
+        self.put("/rest/rec/generator/start", &outputs(numbers))
     }
 
-    pub fn stop(&self, output: u32) -> Result<Done, HttpError> {
-        self.put("/rest/rec/generator/stop", &outputs(output))
+    /// Start every output of a set that has been sent its start command, in sync. For the
+    /// set's trigger master, and only in a set (page 67).
+    pub fn apply(&self) -> Result<Done, HttpError> {
+        self.send("/rest/rec/apply", b"")
+    }
+
+    pub fn stop(&self, numbers: &[u32]) -> Result<Done, HttpError> {
+        self.put("/rest/rec/generator/stop", &outputs(numbers))
     }
 
     fn put(&self, path: &'static str, body: &Value) -> Result<Done, HttpError> {
-        let answer = self
-            .client
-            .request("PUT", path, body.to_string().as_bytes())?;
+        self.send(path, body.to_string().as_bytes())
+    }
+
+    fn send(&self, path: &'static str, body: &[u8]) -> Result<Done, HttpError> {
+        let answer = self.client.request("PUT", path, body)?;
         Ok(if answer.pending {
             Done::Pending
         } else {
@@ -204,8 +197,31 @@ impl Generator {
     }
 }
 
-fn outputs(number: u32) -> Value {
-    json!({"outputs": [{ "number": number }]})
+fn outputs(numbers: &[u32]) -> Value {
+    let all: Vec<Value> = numbers.iter().map(|n| json!({ "number": n })).collect();
+    json!({ "outputs": all })
+}
+
+fn setup(output: &StreamedOutput) -> Result<Value, OutputError> {
+    if !(ATTENUATOR_GAIN..=GAIN_MAX).contains(&output.gain) {
+        return Err(OutputError::Gain(output.gain));
+    }
+    let code = STREAM_RATES
+        .iter()
+        .find(|(rate, _)| *rate == output.rate)
+        .ok_or(OutputError::Rate(output.rate))?
+        .1;
+    Ok(json!({
+        "number": output.number,
+        "gain": output.gain,
+        "offset": 0.0,
+        "floating": false,
+        "inputs": [
+            {"number": 1, "signalType": "stream", "gain": 1.0, "offset": 0.0,
+             "samplingRate": code},
+            {"number": 2, "signalType": "none"},
+        ],
+    }))
 }
 
 /// The port in an answer of the guide's form (page 60). An answer in another form, an

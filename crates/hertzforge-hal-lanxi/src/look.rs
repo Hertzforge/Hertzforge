@@ -4,7 +4,7 @@
 //! Nothing else is looked for: no host name, no scan of a network, no other address.
 
 use crate::backend::{device_id, ALONE};
-use crate::shown::EMULATED_TYPE;
+use crate::shown::{shown_output, EMULATED_TYPE};
 use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
 use hertzforge_lanxi_proto::{http, Client, ModuleInfo, ModuleState, Recorder, Timeouts};
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -29,6 +29,8 @@ pub struct LanXiModule {
     pub in_use: Option<String>,
     /// It is a type that cannot be kept in step with others (page 3).
     pub works_alone: bool,
+    /// Its outputs have been shown to start together with those of others.
+    pub drives_in_set: bool,
 }
 
 /// Read an address: `a.b.c.d`, or `a.b.c.d:port` for one that is not on the module's own
@@ -76,8 +78,14 @@ fn describe(addr: SocketAddrV4, info: &ModuleInfo) -> LanXiModule {
     device.inputs = (1..=info.number_of_input_channels)
         .map(|n| DiscoveredChannel::new(format!("{id}/ai{n}"), format!("ai{n}")))
         .collect();
-    // An output the module has and this backend does not drive is not listed: a channel
-    // in the list is one a table can bind.
+    // An output nobody has measured is not driven and so not listed: a channel in the list
+    // is one a table can bind.
+    let shown = shown_output(&kind.number, &info.module.version.firmware);
+    if let Some(shown) = shown {
+        device.outputs = (1..=info.number_of_output_channels.min(shown.outputs))
+            .map(|n| DiscoveredChannel::new(format!("{id}/ao{n}"), format!("ao{n}")))
+            .collect();
+    }
     LanXiModule {
         device,
         firmware: info.module.version.firmware.clone(),
@@ -85,6 +93,7 @@ fn describe(addr: SocketAddrV4, info: &ModuleInfo) -> LanXiModule {
         in_use: (info.module_state != ModuleState::Idle)
             .then(|| format!("{:?}", info.module_state)),
         works_alone: ALONE.contains(&kind.number.as_str()),
+        drives_in_set: shown.is_some_and(|s| s.start_together_within.is_some()),
     }
 }
 

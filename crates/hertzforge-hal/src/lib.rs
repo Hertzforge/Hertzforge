@@ -503,6 +503,21 @@ pub fn mark_overloads(block: &[f32], full_scale: &[f64], flags: &mut [bool]) -> 
     newly
 }
 
+/// A raised-cosine ramp from `start` to zero over `ms`, the taper a backend writes
+/// at a stop; empty from zero.
+pub fn raised_cosine(start: f32, ms: f64, rate: f64) -> Vec<f32> {
+    let n = ((ms / 1000.0) * rate).round() as usize;
+    if start == 0.0 || n < 2 {
+        return Vec::new();
+    }
+    (0..n)
+        .map(|k| {
+            let w = 0.5 * (1.0 + (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
+            (f64::from(start) * w) as f32
+        })
+        .collect()
+}
+
 /// A boxed backend IS a backend.
 ///
 /// This is what makes `Box<dyn Backend>` usable at every `B: Backend` seam in the

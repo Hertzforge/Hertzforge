@@ -8,7 +8,12 @@
 //!
 //! It also stops the recording and closes the setup when it ends, so that a run's end
 //! never waits for the network.
+//!
+//! With outputs it sends the drive as well ([`crate::output`]). Whatever ends this
+//! thread while they are on, a panic included, aborts them first, without the
+//! run being asked.
 
+use crate::output::{Output, LEAD, LOW};
 use crate::ring::Ring;
 use crate::set::{watch, Member};
 use hertzforge_hal::HalError;
@@ -17,6 +22,7 @@ use hertzforge_lanxi_proto::{
 };
 use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -25,6 +31,9 @@ use std::time::{Duration, Instant};
 /// How long an accepted command may take to be done. This is a limit chosen here; the
 /// guide gives none.
 const DONE_WITHIN: Duration = Duration::from_secs(10);
+/// How long the module is asked to stop its output after the recording should have ended.
+/// The samples have long been silence by then.
+const STOP_WITHIN: Duration = Duration::from_secs(10);
 /// How often the sockets are looked at when none has anything.
 const POLL: Duration = Duration::from_micros(500);
 
@@ -58,6 +67,9 @@ pub struct Shared {
     /// The most samples of an input a message has brought.
     pub at_a_time: AtomicUsize,
     end: AtomicBool,
+    /// Tests only: the thread panics.
+    #[cfg(test)]
+    pub panic: AtomicBool,
 }
 
 /// One input's stream, connected.
@@ -82,6 +94,7 @@ impl Link {
         ring_frames: usize,
         quiet_limit: Duration,
         unsure: Duration,
+        output: Option<Arc<Output>>,
     ) -> std::io::Result<Link> {
         let zeros = || streams.iter().map(|_| AtomicI16::new(0)).collect();
         let shared = Arc::new(Shared {
@@ -91,6 +104,8 @@ impl Link {
             flagged: zeros(),
             at_a_time: AtomicUsize::new(0),
             end: AtomicBool::new(false),
+            #[cfg(test)]
+            panic: AtomicBool::new(false),
         });
         for s in &streams {
             s.socket.set_nonblocking(true)?;
@@ -101,16 +116,37 @@ impl Link {
             .spawn(move || {
                 let inputs = streams.into_iter().map(Input::new).collect();
                 let over = AtomicBool::new(false);
-                thread::scope(|scope| {
+                let stopped = thread::scope(|scope| {
                     if members.len() > 1 {
                         scope.spawn(|| watch(&members, &s, &over, unsure));
                     }
-                    if let Err(f) = receive(&s, inputs, rate, quiet_limit) {
+                    let output = output.as_deref();
+                    if let Some(o) = output {
+                        for k in 0..o.modules().len() {
+                            let over = &over;
+                            scope.spawn(move || o.stop_when_asked(k, over));
+                        }
+                    }
+                    let mut clock = Clock::new(rate);
+                    let ended = catch_unwind(AssertUnwindSafe(|| {
+                        receive(&s, inputs, rate, quiet_limit, output, &mut clock)
+                    }));
+                    let ended = ended.unwrap_or_else(|_| {
+                        Err(StreamFault::Bad("the LAN-XI socket thread panicked".into()))
+                    });
+                    if let Err(f) = ended {
                         let _ = s.fault.set(f);
                     }
+                    let stopped = output.is_none_or(|o| silence(o, &clock));
                     over.store(true, Ordering::Relaxed);
+                    stopped
                 });
-                put_back(&members)
+                let back = put_back(&members);
+                if stopped {
+                    back
+                } else {
+                    Err("one did not take the command to stop its output".into())
+                }
             })?;
         Ok(Link {
             shared,
@@ -162,17 +198,74 @@ impl Input {
     }
 }
 
+/// The input frame that is due, which tells the output's too.
+struct Clock {
+    rate: f64,
+    frame: u64,
+    at: Instant,
+}
+
+impl Clock {
+    fn new(rate: u32) -> Self {
+        Clock {
+            rate: f64::from(rate),
+            frame: 0,
+            at: Instant::now(),
+        }
+    }
+
+    fn see(&mut self, frame: u64) {
+        if frame != self.frame {
+            (self.frame, self.at) = (frame, Instant::now());
+        }
+    }
+
+    /// Frames gone by since the last were seen.
+    fn since(&self) -> u64 {
+        (self.at.elapsed().as_secs_f64() * self.rate) as u64
+    }
+}
+
+/// Bring an output that is still on to zero. With the inputs gone this computer's clock
+/// says when the samples are due.
+fn silence(output: &Output, clock: &Clock) -> bool {
+    output.abort();
+    let until = Instant::now() + STOP_WITHIN;
+    while !output.is_off() {
+        if Instant::now() > until {
+            return false;
+        }
+        let _ = output.pump(clock.frame + clock.since());
+        thread::sleep(POLL);
+    }
+    true
+}
+
 fn receive(
     shared: &Shared,
     mut inputs: Vec<Input>,
     rate: u32,
     quiet_limit: Duration,
+    output: Option<&Output>,
+    clock: &mut Clock,
 ) -> Result<(), StreamFault> {
     let mut piece = vec![0; 65_536];
     // The first sample of the first input heard from. Every input has to begin there.
     let mut origin: Option<TimeStamp> = None;
     // A fault from elsewhere is a set's modules falling out of step.
     while !shared.end.load(Ordering::Relaxed) && shared.fault.get().is_none() {
+        #[cfg(test)]
+        assert!(!shared.panic.load(Ordering::Relaxed), "asked to");
+        if let Some(o) = output {
+            clock.see(shared.ring.complete());
+            let bad = |why: String| StreamFault::Bad(format!("the LAN-XI output: {why}"));
+            o.pump(clock.frame).map_err(bad)?;
+            // The output plays on while the inputs say nothing, so the count of what it
+            // has left is wrong by as much.
+            if !o.is_off() && clock.since() > LEAD - LOW {
+                return Err(bad("the inputs it is timed by have stopped".into()));
+            }
+        }
         let mut idle = true;
         for (k, input) in inputs.iter_mut().enumerate() {
             match input.stream.socket.read(&mut piece) {

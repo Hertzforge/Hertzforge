@@ -1602,7 +1602,7 @@ export interface Dt9837Station {
 	scanned_unix: number | null;
 	devices: Dt9837Device[];
 }
-/** A LAN-XI module that answered at its address, which is its id. It has no outputs here. */
+/** A LAN-XI module that answered at its address, which is its id. An output is listed only when its type has been measured. */
 export interface LanxiDevice extends NiDevice {
 	experimental: boolean;
 	firmware: string;

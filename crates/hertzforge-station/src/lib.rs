@@ -61,9 +61,9 @@ mod lanxi;
 pub mod lock;
 
 pub use lanxi::{
-    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_station_from_answers, resolve_lanxi,
-    scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule, LanxiSelection, LanxiSwitch, LanxiSync,
-    LANXI_EMULATOR_ENV, LANXI_HARDWARE,
+    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_lookahead_frames,
+    lanxi_station_from_answers, resolve_lanxi, scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule,
+    LanxiSelection, LanxiSwitch, LanxiSync, LANXI_EMULATOR_ENV, LANXI_HARDWARE,
 };
 
 use hertzforge_hal::Backend;
@@ -120,8 +120,8 @@ pub enum BackendKind {
     /// The DT9837A station (DT9837-EMU or DT9837-REAL - the scan's `simulated`
     /// flag decides which).
     Dt9837,
-    /// The LAN-XI station, inputs only (LANXI-EMU or LANXI-REAL - what the module says
-    /// it is decides which).
+    /// The LAN-XI station (LANXI-EMU or LANXI-REAL - what the module says it is decides
+    /// which). Inputs only, but for the outputs of the emulator.
     Lanxi,
 }
 
@@ -632,7 +632,8 @@ pub enum StationBuildError {
     LanxiChannels(String),
     /// The modules cannot sample as one, or how they were to is not a way there is.
     LanxiSet(String),
-    /// The run drives, and the LAN-XI station has no outputs.
+    /// The run drives an output of a LAN-XI module that has not been measured, or one of
+    /// several modules that has been measured by itself only.
     LanxiInputsOnly { address: String, asked: Vec<String> },
     /// A physical module is an experimental station, and the selection did not
     /// acknowledge it.
@@ -756,8 +757,10 @@ impl std::fmt::Display for StationBuildError {
             ),
             StationBuildError::LanxiInputsOnly { address, asked } => write!(
                 f,
-                "the LAN-XI station reads inputs only, and this run drives {} on the module at \
-                 {address}. Record on it, or drive from another station.",
+                "this run drives {}, and the LAN-XI station at {address} does not have every one \
+                 of them to drive. An output is driven once its module's type has been measured, \
+                 and one of several modules once such a set has been (docs/lanxi.md). Record on \
+                 it, or drive from another station.",
                 asked.join(", ")
             ),
             StationBuildError::LanxiNotAcknowledged { address } => write!(

@@ -2738,10 +2738,11 @@ by name instead.
   asks every address again, except while a run is on: the last answers stand until it ends. Each
   device also carries its `firmware`, the `sample_rates_hz` it lists, which are the only ones it
   runs at, and `in_use`, the state it is in when another program has it, null when it is idle.
-- The LAN-XI station reads the inputs of one module or of several, bound as `<address>/ai1` and up. It has no
-  outputs, so `outputs` is empty whatever the module has, a drive row finds no channel to bind,
-  and a run that drives is refused. It is experimental, as the DT9837A station is, and has been
-  run against its emulator only. The emulator (`simulated: true`) is a module played on this
+- The LAN-XI station reads the inputs of one module or of several, bound as `<address>/ai1` and up. No
+  physical module has had its output measured, so `outputs` is empty whatever the module has, a drive
+  row finds no channel to bind, and a run that drives is refused. The emulator lists its outputs,
+  `<address>/ao1` and up, and one emulated module or several can be driven. The station is
+  experimental, as the DT9837A station is, and has been run against its emulator only. The emulator (`simulated: true`) is a module played on this
   computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it, and with a
   number up to 4 it starts that many, which can be selected together.
 - Several LAN-XI modules sample as one by PTP, the precision time protocol. The first of `devices`

@@ -74,7 +74,7 @@
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
 			const clock = sel.ptp ? ` Kept in step by PTP, on the clock of ${sel.ptp.master}.` : '';
-			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, no outputs.${clock}`;
+			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, ${sel.outputs || 'no'} ${sel.outputs === 1 ? 'output' : 'outputs'}.${clock}`;
 		}
 		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}

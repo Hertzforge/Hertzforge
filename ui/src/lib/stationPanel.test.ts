@@ -107,6 +107,19 @@ describe('the station panel', () => {
 		expect(panel(acqWith(NI, lanxi, { ...draft, isController: true }))).not.toContain('data-testid="lanxi-claim"');
 	});
 
+	it('says in Configure how many outputs the station in use has', () => {
+		const tests = { configureFrom: 'chooser', type: () => undefined, takeFocus: () => false, fromConfigure() {} };
+		const line = (cls: string, outputs: number) => {
+			const acq = new AcquireState(fakeControl() as never, { session: null, local: null, drafts: false });
+			const selected = { kind: 'lanxi', class: cls, devices: ['127.0.0.1:8090'], inputs: 4, outputs, ptp: null };
+			acq.stations = { stations: [{ kind: 'sim', title: 'Simulator', available: true, class: 'sim', inputs: 4, outputs: 1 }], selected } as never;
+			return render(ConfigureScreen, { props: { app: { acquire: acq, tests, config: { embed: true } } as never } }).body;
+		};
+		expect(line('lanxi_real', 0)).toContain('LAN-XI (experimental station): 127.0.0.1:8090. 4 inputs, no outputs.');
+		expect(line('lanxi_emulated', 1)).toContain('LAN-XI (emulator): 127.0.0.1:8090. 4 inputs, 1 output.');
+		expect(line('lanxi_emulated', 2)).toContain('4 inputs, 2 outputs.');
+	});
+
 	it('says in Configure why the service refused a station or an address', () => {
 		const acq = new AcquireState(fakeControl() as never, { session: null, local: null, drafts: false });
 		acq.refusal = { verb: 'Add Module', reason: 'bad_params', code: 'bad_request', title: 'Not Valid', message: '"module.local" is not an address', facts: [], detail: undefined };
