@@ -46,6 +46,7 @@ TEMPLATE_LABELS = (('modal', 'Modal test'), ('random', 'Random vibration'), ('sh
                    ('model', 'Model'), ('specify', 'Specification'), ('signals', 'Signals'),
                    ('mixed_mode', 'Mixed Mode'), ('explorer', 'Explorer run'),
                    ('recorder', 'Recording'), ('mimo_shock', 'MIMO shock'),
+                   ('article_model', 'Article model'),
                    ('run', "The recorded run's test"), ('empty', 'Empty'))
 TEMPLATES = tuple(template for template, _label in TEMPLATE_LABELS)
 
@@ -81,11 +82,13 @@ def default_template(project: Any, module: str | None, test: str | None = None) 
     workspace the person came from) and, from Acquire & Control, `test`
     (its test, by the name a run's manifest gives it). A project holding a
     run record starts from 'run', except from a module whose report is not
-    a test's; a test or a module with no template of its own starts from
+    a test's. One that holds article models and nothing else starts from
+    theirs. A test or a module with no template of its own starts from
     'modal'."""
     from typing import get_args
 
-    from hertzforge.core.report import TEST_TEMPLATES
+    from hertzforge.core.article_model import ArticleModel
+    from hertzforge.core.report import TEST_TEMPLATES, Report
     from hertzforge.core.run_record import RunRecord
     from hertzforge.core.test_setup import MODULES
 
@@ -97,6 +100,9 @@ def default_template(project: Any, module: str | None, test: str | None = None) 
         raise bad_request(f'report.templates "test" is one of {", ".join(MODULES)}')
     if module not in NOT_A_TEST and any(isinstance(obj, RunRecord) for obj in project.values()):
         return 'run'
+    measured = [obj for obj in project.values() if not isinstance(obj, Report)]
+    if measured and all(isinstance(obj, ArticleModel) for obj in measured):
+        return 'article_model'
     if module == 'acquire':
         return TEST_TEMPLATES.get(test or '', 'modal')
     return MODULE_TEMPLATES.get(module or '', 'modal')

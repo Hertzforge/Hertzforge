@@ -195,6 +195,16 @@ def _imported_name(key: str, obj: Any) -> str:
     return f'{kind} - {which}' if dash and which else kind
 
 
+def _single_name(obj: Any) -> str:
+    """The name the one object of a file takes: what it is, and for an
+    article model the article it is of, so two models are told apart."""
+    if isinstance(obj, ArticleModel) and obj.refusal is None:
+        design = str(obj.header['identity']['design']['name']).strip()
+        if design and '/' not in design:
+            return f'{design} Model'
+    return display_name(type(obj).__name__)
+
+
 def holds_of_names(project: Mapping[str, Any], names: Sequence[str]) -> str:
     """`holds` for the objects of `project` called `names`; refuses an
     empty selection, since an index entry has to say what it holds."""
@@ -973,7 +983,7 @@ class Project(dict):
                 with contextlib.suppress(ValueError):
                     self.link(*added, name=os.path.basename(str(path)))
         else:
-            added = [self.add(display_name(type(result).__name__), result)]
+            added = [self.add(_single_name(result), result)]
             if large:
                 refer(added[0], '')
         self._index_import(local, result, added, checksum, received)

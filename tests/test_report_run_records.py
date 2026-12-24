@@ -255,7 +255,7 @@ def test_the_mimo_shock_template_says_what_waits_for_its_record(projects):
                for b in outline.blocks)
 
 
-@pytest.mark.parametrize('key', ['mixed_mode', 'explorer', 'recorder', 'mimo_shock'])
+@pytest.mark.parametrize('key', ['mixed_mode', 'explorer', 'recorder', 'mimo_shock', 'article_model'])
 def test_the_new_templates_are_registered(key):
     from hertzforge.service import reports
 
@@ -272,6 +272,20 @@ def test_the_service_picks_the_template_of_the_run(projects):
     assert project[name].title == 'Recording Report'
     with pytest.raises(ProtocolError, match='no run record'):
         reports.generate(Project(), {'template': 'run'})
+
+
+def test_a_model_finder_run_is_reported_as_its_model_and_never_as_a_modal_test(tmp_path):
+    from hertzforge.service import reports
+
+    folder = str(tmp_path / 'smooth')
+    shutil.copytree(os.path.join(GOLDEN, 'model_finder', 'smooth'), folder)
+    project = Project.open(run_convert.convert(folder).path)
+    name = reports.generate(project, {'template': 'run'})
+    assert project[name].title == 'Article Model Report'
+    text = '\n'.join(b.get('text', '') for b in project[name].blocks)
+    assert 'Not in this project' in text and '## The Run' in text
+    _html, _blocks, page = _page(project, project[name])
+    assert '[no value' not in page and 'Modal Test' not in page
 
 
 @pytest.mark.parametrize('name, title', [('mimo_sine', 'Sine Sweep Test Report'),

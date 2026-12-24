@@ -42,7 +42,7 @@ def held(ledger=True):
 def test_a_model_is_imported_with_its_ledger_and_saved_whole(tmp_path):
     project = Project('Bracket')
     (name,) = project.import_file(folder_at(tmp_path) / 'model.json')
-    assert name == 'Article Model'
+    assert name == 'Example Bracket Model'
     model = project[name]
     assert model == held() and len(model.ledger['entries']) == 4
     assert project.article_model is model

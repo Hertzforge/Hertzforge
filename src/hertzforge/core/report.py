@@ -3811,14 +3811,15 @@ def signals_template(objects: Mapping[str, Any],
 #: A multiple-input sine, transient or mixed run is reported as its
 #: single-input counterpart is (its controls against their references),
 #: since no template reads those runs' matrices yet. A Playback run is its
-#: time histories, as Signals reports them; a Modal Test's FRFs, and a
-#: Model Finder's, are reported as the modal fit reports them.
+#: time histories, as Signals reports them; a Modal Test's FRFs are
+#: reported as the modal fit reports them, and a Model Finder run as the
+#: model it stored.
 TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
                   'mixed': 'mixed_mode', 'classical_shock': 'shock', 'srs': 'shock',
                   'twr': 'transient', 'mimo_shock': 'mimo_shock',
                   'mimo_sine': 'sine', 'mimo_twr': 'transient', 'mimo_mixed': 'mixed_mode',
                   'explorer': 'explorer', 'recorder': 'recorder', 'playback': 'signals',
-                  'modal_test': 'modal', 'model_finder': 'modal'}
+                  'modal_test': 'modal', 'model_finder': 'article_model'}
 
 #: the binding of the project's run record
 RUN_RECORD = '@basis:RunRecord'
@@ -4029,6 +4030,38 @@ def explorer_template(objects: Mapping[str, Any],
     ]), objects, object_groups)
 
 
+def article_model_template(objects: Mapping[str, Any],
+                           object_groups: Sequence[Mapping[str, Any]] | None = None
+                           ) -> Report:
+    """An article model's report, and a Model Finder run's: every model the
+    project holds, and the run when its record is there.
+
+    A Model Finder run's folder holds its model in a folder of its own, so a
+    project opened from the run alone has none; the report then says where
+    the model is, and nothing is read in its place.
+    """
+    from .article_model import ArticleModel
+
+    held = [name for name, obj in objects.items() if isinstance(obj, ArticleModel)]
+    blocks: list[dict[str, Any]] = [
+        {'kind': 'text', 'text':
+            '## Summary\n\nThe article was measured at rising levels to find how its '
+            'response depends on level. This report gives what was measured, how the '
+            'climb went, each resonance against level and the checks made of the model '
+            'since. It is not a test to a specification and has no pass or fail.'},
+        *_recorded_run(objects, object_groups),
+        *({'kind': 'article_model', 'source': name, 'gauge': '', 'drive': '',
+           'caption': '' if len(held) == 1 else name} for name in held)]
+    if not held:
+        blocks.append({'kind': 'text', 'text':
+                       '## The Model\n\n**Not in this project.** Import the `model.json` '
+                       'of the model from the `model` folder inside the run\'s folder, or '
+                       'open the model from the run\'s end card, and generate this report '
+                       'again. A run that ended early may have stored no model; its '
+                       'outcome says so.'})
+    return Report('Article Model Report', blocks)
+
+
 def recorder_template(objects: Mapping[str, Any],
                       object_groups: Sequence[Mapping[str, Any]] | None = None
                       ) -> Report:
@@ -4148,4 +4181,5 @@ TEMPLATE_BUILDERS = {'modal': modal_template, 'random': random_template,
                      'model': model_template, 'specify': specify_template,
                      'signals': signals_template, 'mixed_mode': mixed_template,
                      'explorer': explorer_template, 'recorder': recorder_template,
-                     'mimo_shock': mimo_shock_template}
+                     'mimo_shock': mimo_shock_template,
+                     'article_model': article_model_template}
