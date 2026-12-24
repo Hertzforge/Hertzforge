@@ -671,27 +671,43 @@ change only once the run has taken up the model.
 the next run that would use the model holds for a person after its check, whatever the check reads
 and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
 The preview and the load say that a hold is open before the run starts, and name the unit and the run
-it was raised on. It closes when a person acknowledges it, or when another model is stored and used
-instead. Compare uses nothing of the model and does not hold. The run says that it is an earlier hold
+it was raised on, and the folder that run had the model from. Only a person's acknowledgment closes it.
+Compare uses nothing of the model and does not hold. The run says that it is an earlier hold
 that awaits a person, and what it was for. That stays so when the cause has been put right since, a
 gain on the drives for one: the check then reads Current, and a person still answers the hold. A
 check that was not judged and found nothing to look at, such as a lost gauge, leaves no hold open,
 because the next run plays its own burst and finds it again.
 
-**A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
-it. The model's folder remembers that it was checked, so the next run that would use the model holds
-for a person after its check when the ledger is damaged, is another model's, has lost entries, was
-deleted, or was not copied along with the folder. The run says what is wrong. Stop it and put the
-right ledger back, or go on with a reason: that starts a new ledger, whose entry says that the
-earlier history could not be read, and the old file is kept beside it under another name. To copy a
-model, copy the folder and the ledger beside it, `<folder>.ledger.json`, and give both the new name.
-A link to a folder uses the ledger of the folder itself.
+**What a hold follows.** A hold belongs to the measurement and not to the folder. The service keeps it
+in the ledger beside the model and in a register of its own, in `model_holds` under its data root, and
+every folder with the same measurement meets it: an identification stored twice, also with another
+serial number or other words, a copy made before the first check or after it, and a link. A hold raised
+on a copy holds the original too, and stays when the copy is deleted. The words of the hold name the
+folder and the run that raised it, and a person's acknowledgment in any of the folders closes it for
+all. An identification may be stored more than once, and the answer then says where it already is. A
+model measured after the hold is another measurement and does not carry it.
 
-**A hold that cannot be written.** When the ledger cannot be written, the disk being full or the
-folder read-only, the run still holds and says that the hold could not be recorded. A person's
-acknowledgment is refused, and so is every load in Step or Start at Level, until it can be written.
-The service tries again at each of them and keeps the hold for as long as it runs. Compare is still
-offered.
+**A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
+it. The model's folder has a mark, `checked.json`, that it was checked. So the next run that would use
+the model holds for a person after its check when the ledger is damaged, is another model's, has lost
+entries, was deleted, or was not copied along with the folder. It holds as well when the mark itself is
+damaged or another model's, and when the service's register cannot be read. The run says what is wrong.
+Stop it and put the right file back, or go on with a reason: that starts a new ledger, whose entry says
+that the earlier history could not be read, and the old file is kept beside it under another name. To
+copy a model, copy the folder and the ledger beside it, `<folder>.ledger.json`, and give both the new
+name. A link to a folder uses the ledger of the folder itself.
+
+**A folder that cannot be written.** When the ledger cannot be written, the disk being full or the
+folder read-only, the service's register keeps the hold, also when the service is started again. A
+person's acknowledgment is taken when the register has it, and the run says which files it was recorded
+in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
+register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
+is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
+could be written nowhere is kept for as long as the service runs. Compare is still offered.
+
+**What the service cannot see.** The ledger, the mark and the register are plain files. Somebody with
+access to the disk who edits both the ledger and the register can remove a hold. The record of the run
+that raised it remains in that run's folder.
 
 **When no check could be judged.** Once the three bursts are spent without a verdict, a person may
 stop the run, or give a reason and let it identify in its own way. The model is then only compared

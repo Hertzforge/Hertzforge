@@ -754,15 +754,43 @@ that is not the ledger's `model`.
 **The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
 an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
 `hertzforge-model-checked/1`, `model` the content hash, and `entries` how many the ledger now has. A
-mark of another model says nothing, and one that cannot be read is still a mark. A folder with no
-mark and no ledger was never checked. The ledger cannot be used when it cannot be read, when it is of
-another model, when the folder is marked and it is not there, or when it has fewer entries than the
-mark. A copy of the folder takes the mark along, so the ledger is copied with it, under the copy's
-name; from then on each has its own history.
+mark that is another model's or cannot be read says that the model was used and that how often is not
+known; a program that adds an entry leaves it as it is. A folder with no mark and no ledger was never
+checked. The ledger cannot be used when it cannot be read, when it is of another model, when the
+folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
+one of the two that say the history is not known. A copy of the folder takes the mark along, so the
+ledger is copied with it, under the copy's name. From then on each has a ledger of its own, and they
+still have their open holds in common, by the register below.
 
 A run that would use a model whose ledger cannot be used holds for a person. The person's
 acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
 why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
+
+**The register of holds.** A hold is about what was measured and not about a folder, and a ledger is
+known to one folder only. So the control service also keeps every open hold itself, under its data
+root, in `model_holds/`: one file for each measurement, named by a digest of the run that measured
+it (`provenance.run.run_uid`) and the SHA-256 of `model.bin`. Models with one `content_hash` have
+these in common, and so has the same identification stored with other words about the article. The
+file has each hold with its ledger entry, the folder and the run it was raised on, and each
+acknowledgment with who gave it, the reason, the folder and the run.
+
+- A hold is written to the ledger and to the register. Before a run uses a model the service looks in
+  both, so any folder of the measurement meets the hold: one stored a second time, a copy made before
+  the first check or after it, a folder that links to the files. It stays when the folder it was raised
+  on is deleted.
+- A person's acknowledgment in any of these folders closes the hold for all of them. It is taken only
+  when the register has it, and it goes into the ledger of that folder too when that can be written.
+- When the ledger cannot be written, the register alone has the hold. While the register cannot be
+  written, the service starts nothing from any stored model, since it could not keep a hold.
+- A register that cannot be read holds the run for a person, as a ledger that cannot be used does. It
+  is kept under another name when the new one is started.
+- A model measured again is another measurement and has no holds yet.
+
+The register is of one data root. A service with another one, on another computer for instance, knows
+only what the ledger beside the folder says. The mark and the register guard against what is lost,
+copied or stored twice. They are plain files: somebody with access to the disk who edits both the
+ledger and the register can remove a hold, and the service cannot see that. The record of the run that
+raised it stays in that run's folder.
 
 Each entry:
 
