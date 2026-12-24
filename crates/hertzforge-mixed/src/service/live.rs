@@ -222,11 +222,7 @@ impl MixedService {
             let rt = self.rt.as_mut().expect("armed");
             let got = match rt.probe(v, &weights, trust, &cancel) {
                 Ok(g) => g,
-                Err(e) => {
-                    self.set_state(MixedState::Aborted);
-                    self.outcome = Some(MixedOutcome::Aborted);
-                    return Err(e);
-                }
+                Err(e) => return Err(self.sysid_failed(e)),
             };
             probes.push(format!("{v:.3e} V rms read {got:.3e} g"));
             let off_db = 20.0 * (got.max(f64::MIN_POSITIVE) / target_g).log10();
@@ -273,12 +269,20 @@ impl MixedService {
                 self.set_state(MixedState::CoherenceGate);
                 Ok(())
             }
-            Err(e) => {
-                self.set_state(MixedState::Aborted);
-                self.outcome = Some(MixedOutcome::Aborted);
-                Err(e)
-            }
+            Err(e) => Err(self.sysid_failed(e)),
         }
+    }
+
+    /// The identification ended on `e`: the run is aborted, on the protection that
+    /// tripped when one did.
+    fn sysid_failed(&mut self, e: MixedError) -> MixedError {
+        if let Some(t) = self.rt.as_mut().and_then(|rt| rt.take_step_trip()) {
+            let part = t.part.map(|i| self.cfg.parts[i].id.clone());
+            self.latch_trip(t.kind, part);
+        }
+        self.set_state(MixedState::Aborted);
+        self.outcome = Some(MixedOutcome::Aborted);
+        e
     }
 
     /// Judge the identification's band coherence against

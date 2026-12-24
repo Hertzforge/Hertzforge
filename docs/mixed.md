@@ -130,7 +130,8 @@ starting drive and at most a capped drive, and must reach the coherence floor. I
 of the response, not of the drive: short probes, each a few seconds, read the article's gain and
 step the drive up (at most 20 dB a probe) until the response is at its level, and the log names each
 probe. The station starts when identification begins, not when the run arms; with the review hold
-on, nothing plays until the operator proceeds. The review states the pre-run checks: the tones'
+on, nothing plays until the operator proceeds. A protection that trips while the
+test identifies (a shaker rating on a channel) ends the run there and names its trip. The review states the pre-run checks: the tones'
 distortion products that would land on the floor's lines, and the summed drive's headroom (the
 drive peak the identification predicts at full level, the random part at its crest factor plus every
 tone, against the drive ceiling, and a warning when it reaches the abort, where the run would end).

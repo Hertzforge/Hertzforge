@@ -692,6 +692,7 @@ impl Runtime {
             }
             if let Some(t) = self.run_batch()? {
                 self.emergency();
+                self.step.mode = StepMode::Silent;
                 let text = format!("identification stopped: {t:?}");
                 self.step.trip.get_or_insert(StepTrip {
                     kind: t,
