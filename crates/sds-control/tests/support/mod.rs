@@ -624,10 +624,27 @@ pub fn sim_config(mode: &str, levels: Value, full_level_s: f64) -> Value {
 /// its drives are at `5Z+` to `8Z+`. Answers the file's path and the SHA-256 of its
 /// bytes, as `station.select` takes them under `simulator.plant`.
 pub fn plant_file(dir: &std::path::Path) -> (String, String) {
+    write_plant(
+        &dir.join("four-by-four.json"),
+        "Four by four",
+        hertzforge_hal_sim::plants::StandardPlant::Modal4x4,
+        &[1, 2, 3, 4].map(|k| format!("{k}X+")),
+        &[5, 6, 7, 8].map(|k| format!("{k}Z+")),
+    )
+}
+
+/// One of the simulator's standard modal plants as a plant file at `path`, its outputs
+/// in g and its drives in V at the degrees of freedom given. Answers as [`plant_file`].
+pub fn write_plant(
+    path: &std::path::Path,
+    name: &str,
+    plant: hertzforge_hal_sim::plants::StandardPlant,
+    outputs: &[String],
+    drives: &[String],
+) -> (String, String) {
     use sha2::{Digest, Sha256};
-    let built = hertzforge_hal_sim::plants::StandardPlant::Modal4x4.build();
-    let hertzforge_hal_sim::PlantModel::Modal(plant) = built.model else {
-        panic!("the standard 4 by 4 plant is modal");
+    let hertzforge_hal_sim::PlantModel::Modal(plant) = plant.build().model else {
+        panic!("the plant is modal");
     };
     assert!(
         plant.softening.is_none()
@@ -647,20 +664,18 @@ pub fn plant_file(dir: &std::path::Path) -> (String, String) {
         })
         .collect();
     let text = json!({
-        "kind": "modal", "name": "Four by four",
-        "outputs": (1..=4).map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
-                                          "unit": "g"})).collect::<Vec<_>>(),
-        "drives": (5..=8).map(|k| json!({"dof": format!("{k}Z+"), "unit": "V"}))
-            .collect::<Vec<_>>(),
+        "kind": "modal", "name": name,
+        "outputs": outputs.iter().map(|d| json!({"dof": d, "quantity": "acceleration",
+                                                 "unit": "g"})).collect::<Vec<_>>(),
+        "drives": drives.iter().map(|d| json!({"dof": d, "unit": "V"})).collect::<Vec<_>>(),
         "modes": modes,
         "feedthrough": plant.feedthrough,
         "residual": plant.residual,
         "transport_delay_samples": plant.transport_delay_samples,
     })
     .to_string();
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join("four-by-four.json");
-    std::fs::write(&path, &text).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, &text).unwrap();
     let sha256 = Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))

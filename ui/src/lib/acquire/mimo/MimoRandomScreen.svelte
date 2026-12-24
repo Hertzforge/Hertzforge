@@ -27,6 +27,7 @@
 	import MimoRunView from './views/MimoRunView.svelte';
 	import MimoSpace from './MimoSpace.svelte';
 	import MimoSummary from './MimoSummary.svelte';
+	import MimoVirtualLimits from './MimoVirtualLimits.svelte';
 	import type { MimoSection } from './mimoSetup';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import StationChip from '../screen/StationChip.svelte';
@@ -204,6 +205,7 @@
 							</section>
 							<MimoChannels {mimo} />
 							<MimoSpace {mimo} />
+							<MimoVirtualLimits {mimo} />
 							<ChannelTable acq={mimo.acq} />
 							<MimoFeasibility {mimo} />
 						</div>
@@ -245,7 +247,7 @@
 		</div>
 	{:else}
 		<div class="body fit" bind:this={body} data-testid="run-view">
-			<MimoRunView views={app.mimoViews} onpopout={(id) => app.openDisplayWindow(id, 'mimo_random')} {geometry} bands={runBands} diagnostics={mimo.law?.diagnostics ?? []} opener={app.mimoRunOpen}>
+			<MimoRunView views={app.mimoViews} onpopout={(id) => app.openDisplayWindow(id, 'mimo_random')} {geometry} bands={runBands} diagnostics={mimo.law?.diagnostics ?? []} limits={mimo.heldCheck} opener={app.mimoRunOpen}>
 				{#snippet end()}
 					{#if mimo.canStoreModel}
 						<button class="btn sm" data-testid="to-model-store" onclick={() => (mimo.step = 'predict')} title="Keep this run's identification for a later test of the same article, on the Predict page.">Store as a Model</button>

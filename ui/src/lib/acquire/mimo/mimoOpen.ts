@@ -44,6 +44,21 @@ export function fromMimoSetup(s: MimoSetup): { draft: MimoDraft; reference: Mimo
 		};
 	}
 	for (const l of s.channels.limits ?? []) d.limits[String(l.channel)] = { ceiling: l.ceiling, abort_margin_db: l.abort_margin_db ?? 3 };
+	// Every limit the setup holds is kept, the imaginary parts too: a limit lost on opening is one the
+	// next run would not have.
+	const byRow = (w: number[] | undefined) => Object.fromEntries((w ?? []).map((x, i) => [String(s.channels.controls[i]?.channel), x]));
+	d.virtual_limits = (s.channels.virtual_limits ?? []).map((l) => ({
+		label: l.label,
+		unit: l.unit ?? '',
+		weights: byRow(l.weights),
+		weights_im: byRow(l.weights_im),
+		ceiling_as: typeof l.ceiling === 'number' ? ('number' as const) : ('spectrum' as const),
+		ceiling: typeof l.ceiling === 'number' ? l.ceiling : NaN,
+		points: typeof l.ceiling === 'number' ? [] : l.ceiling.map(([freq_hz, value]) => ({ freq_hz, value })),
+		abort_margin_db: l.abort_margin_db ?? 3
+	}));
+	const held = s.channels.reference_limits;
+	d.reference_limits = held ? { sha256: held.sha256, abort_margin_db: held.abort_margin_db ?? 3 } : null;
 	d.article_mass_lb = s.channels.article_mass_lb ?? 0;
 	const space = s.space;
 	if (space?.kind === 'virtual') {

@@ -777,12 +777,14 @@ was armed with and has not gone on from, so that a hold only the ledger could ta
 
 **The rule.** A hold follows the article on its setup, and the measurement it was raised for. The setup
 is the station's channels the test uses: its controls, limit channels and drives. What the channel table
-calls them is no part of it, and tests that share a channel are on one setup. While a hold is open:
+calls them is no part of it, and tests that share a channel are on one setup. The service cannot see
+which article is on them, so the next article on those channels meets the hold too, until a person
+acknowledges it. While a hold is open:
 
 - A run in Step or Start at Level holds for a person after its check, from any folder of the
   measurement (one stored a second time, a copy made before the first check or after it, a folder that
   links to the files) and from any other model on the setup, measured before the hold or since.
-- A run with a saved identification set holds for a person before anything is driven at level.
+- A run with a saved identification set, however old, holds for a person before anything is driven at level.
 - A run that identifies from scratch is not held for it, since it measures the article as it is. Its
   status says that the hold is open and why. It closes nothing. When it compares that identification with
   a model (Compare) and finds the change at one gauge, or at a channel whose row states the other
@@ -801,8 +803,6 @@ What a hold does not follow:
   mode, which has its own under `simulate/`, knows only what the ledger beside the folder says.
 - Somebody with access to the disk who edits both the ledger and the register. They are plain files, and
   the service cannot see that. The record of the run that raised the hold stays in that run's folder.
-
-The other way round, another article put on the same channels meets the hold until a person answers it.
 
 **When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
 the register cannot be written, the ledger alone has it, and the hold is entered in the register at the

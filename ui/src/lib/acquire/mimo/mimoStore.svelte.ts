@@ -51,6 +51,7 @@ import {
 	canonical,
 	channelErrors,
 	controlledLabels,
+	defaultLimit,
 	defaultMimoSetup,
 	ensureSettings,
 	lawParamError,
@@ -121,6 +122,7 @@ export function loadMimoSetup(raw: string | null): MimoDraft {
 		out.control = { ...base.control, ...(saved.control ?? {}) };
 		out.law = { ...base.law, ...(saved.law ?? {}) };
 		out.record = { ...base.record, ...(saved.record ?? {}) };
+		if (!Array.isArray(out.virtual_limits)) out.virtual_limits = [];
 		if (!Array.isArray(out.schedule?.levels)) out.schedule = base.schedule;
 		return out;
 	} catch {
@@ -174,6 +176,11 @@ export class MimoState {
 	report = $state.raw<MimoReport | null>(null);
 	/** The dry run of the draft's setup. */
 	check = $state.raw<MimoValidation | null>(null);
+	/**
+	 * What the service said of the setup it holds, whichever client sent it: the limits a run would
+	 * hold are read from here, never from this screen's draft.
+	 */
+	heldCheck = $state.raw<MimoValidation | null>(null);
 	checking = $state(false);
 	/** The key of the setup the dry run checked. */
 	checkedKey = $state('');
@@ -236,6 +243,7 @@ export class MimoState {
 		});
 		this.control.on(MIMO_TOPICS.status, (d) => this.onStatus(d as unknown as MimoStatus));
 		this.control.on(MIMO_TOPICS.model, (d) => this.onModel(d as unknown as MimoModelEvent));
+		this.control.on(MIMO_TOPICS.validate, (d) => (this.heldCheck = (d as unknown as { validation: MimoValidation | null }).validation ?? null));
 		this.control.on(MIMO_TOPICS.report, (d) => (this.report = (d as unknown as MimoReportResult).report ?? null));
 	}
 
@@ -844,12 +852,14 @@ export class MimoState {
 	async sync(): Promise<void> {
 		const c = this.control;
 		try {
-			const [status, laws, report] = await Promise.all([
+			const [status, laws, report, held] = await Promise.all([
 				c.request<MimoStatus>('mimo_random.status'),
 				c.request<LawsListResult>('laws.list', { world: 'mimo' }),
-				c.request<MimoReportResult>('mimo_random.report')
+				c.request<MimoReportResult>('mimo_random.report'),
+				c.request<{ validation: MimoValidation | null }>('mimo_random.validate')
 			]);
 			this.syncError = null;
+			this.heldCheck = held.validation;
 			this.onStatus(status);
 			this.setLaws(laws);
 			this.report = report.report;
@@ -979,6 +989,18 @@ export class MimoState {
 		}
 	}
 
+	/** The limited motions beside the draft's reference, as the dry run for the setup as it stands read them. */
+	get motions(): MimoValidation['reference_motions'] | null {
+		return this.check && this.checkedKey === this.key ? (this.check.reference_motions ?? null) : null;
+	}
+
+	/** Hold the limited motions the reference carries, by the hash of the file they are in, or none. */
+	holdMotions(on: boolean) {
+		if (this.locked) return;
+		if (!on) this.setup.reference_limits = null;
+		else if (this.motions) this.setup.reference_limits = { sha256: this.motions.sha256, abort_margin_db: defaultLimit().abort_margin_db };
+	}
+
 	/** Choose how the reference is made. */
 	setMethod(m: ReferenceMethod) {
 		if (this.locked) return;
@@ -1077,6 +1099,7 @@ export class MimoState {
 		}
 		this.check = res.validation;
 		this.checkedKey = key;
+		this.heldCheck = res.validation;
 		this.status = res.state;
 		this.setHeld({ runId: res.state.run_id, key });
 		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };

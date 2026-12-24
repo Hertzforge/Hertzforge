@@ -18,3 +18,5 @@ schema/golden/article_model*/model.json -text
 schema/golden/article_model_bad.json -text
 schema/golden/canonical_json.json -text
 schema/golden/model_ledger.json -text
+# reference folders are read by the SHA-256 of their files: never converted to CRLF on checkout
+crates/sds-control/tests/fixtures/table_references/*/* -text
