@@ -185,6 +185,10 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
             json!({"protection": "measured_limit", "on": true, "reason": "Back on"}),
         ),
         (
+            "model_finder.set_narrow_dips",
+            json!({"on": true, "reason": "One more burst"}),
+        ),
+        (
             "model_finder.set_ceiling",
             json!({"ceiling_percent": 90, "reason": "Higher"}),
         ),
@@ -242,6 +246,7 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
     // What it may do: read, plan and configure the person's own settings again.
     b.agent.ok("model_finder.validate", json!({})).await;
     b.agent.ok("model_finder.status", json!({})).await;
+    b.agent.ok("model_finder.live", json!({"gauge": 1})).await;
     b.agent
         .ok(
             "model_finder.configure",

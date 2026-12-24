@@ -6,6 +6,7 @@
 
 use crate::config::{NeighborBound, WidenedDips};
 use crate::level::median;
+use crate::watch::WorstLine;
 use hertzforge_mimo_random::guards;
 use hertzforge_mimo_random::pool;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
@@ -70,9 +71,14 @@ pub struct ShapeInput<'a> {
     pub band: (usize, usize),
     pub neighbor_bound: Option<NeighborBound>,
     pub widened_dips: Option<WidenedDips>,
+    /// Each line's own share of the shift, in place of the one of the dips.
+    pub dip_widths: Option<&'a [f64]>,
     /// The last burst's drive at the level it reached, and how far one line may grow
     /// from it, dB. `None` for the first burst, which has no burst before it.
     pub last: Option<(&'a HermitianStack, f64)>,
+    /// The most drive power of each line, all drives together: what a burst that was cut
+    /// had there, less the drop.
+    pub most: Option<&'a [f64]>,
 }
 
 /// Lower the drive `g` where a shaper says so.
@@ -92,8 +98,19 @@ pub fn shape(g: &mut HermitianStack, input: &ShapeInput<'_>) -> Shaping {
         act(g, Shaper::WidenedDips, f);
         limited_by = by;
     }
-    if let Some((last, up_db)) = input.last {
-        let f = growth_factors(g, last, up_db, input.band);
+    if input.last.is_some() || input.most.is_some() {
+        let mut f = vec![1.0; g.lines()];
+        if let Some((last, up_db)) = input.last {
+            f = growth_factors(g, last, up_db, input.band);
+        }
+        if let Some(most) = input.most {
+            for line in input.band.0..input.band.1 {
+                let now = g.trace(line);
+                if now > most[line] {
+                    f[line] = f[line].min(most[line] / now);
+                }
+            }
+        }
         act(g, Shaper::GrowthCap, f);
     }
     out.limited_by = limited_by;
@@ -148,7 +165,8 @@ fn dip_factors(
     let parts = pool::par_map(input.band, |range| {
         let mut part = Vec::with_capacity(range.len());
         for line in range {
-            let reach = (line as f64 * w.shift).ceil() as usize;
+            let reach =
+                (line as f64 * input.dip_widths.map_or(w.shift, |s| s[line])).ceil() as usize;
             let (mut factor, mut by) = (1.0f64, None);
             for beside in line.saturating_sub(reach).max(lo)..(line + reach + 1).min(hi) {
                 let h = input.response.line(beside);
@@ -176,6 +194,45 @@ fn dip_factors(
         out.1[line] = by;
     }
     out
+}
+
+/// The worst line of the response `g` gives where every resonance may have moved by up to
+/// `shift` from where `response` has it.
+pub fn moved_worst(
+    response: &MatrixStack,
+    g: &HermitianStack,
+    limit: &[f64],
+    watched: usize,
+    band: (usize, usize),
+    shift: f64,
+) -> WorstLine {
+    let d = g.n();
+    let parts = pool::par_map(band, |range| {
+        let mut worst = (0.0f64, 0, range.start);
+        for line in range {
+            let reach = (line as f64 * shift).ceil() as usize;
+            for beside in line.saturating_sub(reach).max(band.0)..(line + reach + 1).min(band.1) {
+                let h = response.line(beside);
+                for i in 0..watched {
+                    let full = limit[line * watched + i];
+                    let ratio = quadratic(&h[i * d..(i + 1) * d], g, line) / full;
+                    if ratio > worst.0 {
+                        worst = (ratio, i, line);
+                    }
+                }
+            }
+        }
+        worst
+    });
+    let first = (0.0, 0, band.0);
+    let worst = parts
+        .into_iter()
+        .fold(first, |a, b| if b.0 > a.0 { b } else { a });
+    WorstLine {
+        over_db: 10.0 * worst.0.log10(),
+        gauge: worst.1,
+        line: worst.2,
+    }
 }
 
 /// `h G h^H` for one row.
@@ -235,7 +292,9 @@ mod tests {
             band: (1, target.len()),
             neighbor_bound: None,
             widened_dips: None,
+            dip_widths: None,
             last: None,
+            most: None,
         }
     }
 

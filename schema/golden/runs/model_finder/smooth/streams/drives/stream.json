@@ -1,1 +1,1 @@
-{"kind":"drives","fs_hz":4096,"channels":[{"index":3,"unit":"V","description":"drive 5Z+"}],"first_station_frame":0,"output_latency_frames":{"frames":4,"how":"declared"},"name":"drives","frames":256,"gaps":[],"complete":true,"fault":null,"cut_from_frames":183352}
+{"kind":"drives","fs_hz":4096,"channels":[{"index":3,"unit":"V","description":"drive 5Z+"}],"first_station_frame":0,"output_latency_frames":{"frames":4,"how":"declared"},"name":"drives","frames":128,"gaps":[],"complete":true,"fault":null,"cut_from_frames":205880}

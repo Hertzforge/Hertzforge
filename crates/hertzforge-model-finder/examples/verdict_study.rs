@@ -2,11 +2,15 @@
 //! often a real change is not called abrupt, and how often a step or a pair of surveys
 //! without one is.
 //!
-//!     verdict_study run <set> <folder> [threads] [structures]
+//!     verdict_study run <set> <folder> [threads] [structures] [changes]
 //!
-//! `<set>` is `development` or `scored`. `<folder>` receives `steps.csv`, one row for each
-//! step judged, and `surveys.csv`, one for each pair of opening surveys. The same set
-//! gives the same files. `[structures]` keeps the ones whose name holds one of the words.
+//! `<set>` is `within` for the comparison of a burst's parts, or one that settings may be
+//! tried on: `development`, `breaks`, which holds only structures that break in, or
+//! `scored`, which an earlier experiment scored. `<folder>` receives `steps.csv`, one row for each
+//! step judged, and `surveys.csv`, one for each pair of opening surveys, `stopped` where the run ended before it had them. The same set
+//! gives the same files. `[structures]` keeps the ones whose name holds one of the words, and
+//! `[changes]` the changes named, `none` among them; `drop_3@` keeps only those made during
+//! a burst.
 //!
 //! What a step really was comes from the simulator: where each mode stood in the burst and
 //! in the level before it, played again from the drives as they were measured.
@@ -16,7 +20,7 @@ mod common;
 
 use common::{changed, state, Case, Changing, Family, Grid, Recipe, State, Target};
 use hertzforge_hal_sim::jointed::JointedPlant;
-use hertzforge_model_finder::{FinderState, Hold, LevelRecord};
+use hertzforge_model_finder::{FinderState, Hold, LevelRecord, ModelFinder};
 use hertzforge_sdm::HermitianStack;
 use std::fmt::Write;
 use std::path::Path;
@@ -43,6 +47,11 @@ const CHANGES: [&str; 6] = [
 /// Where a change is made: between the opening surveys, or at the start of the first
 /// burst or of one half way up.
 const AT: [Option<usize>; 3] = [None, Some(0), Some(3)];
+
+/// The changes also made during a burst, the one half way up, and the frames measured at
+/// its level by then, of 32.
+const DURING: [&str; 3] = ["drop_3", "drop_8", "gauge_3db"];
+const FRAMES: [usize; 4] = [8, 16, 24, 29];
 
 fn apply(change: &str, s: &JointedPlant) -> Option<JointedPlant> {
     // A drop of the first mode with the others at half of it; the damping as it was.
@@ -121,7 +130,12 @@ fn largest_shift(
     most
 }
 
-fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
+fn scored(
+    case: &Case,
+    change: &str,
+    at: Option<usize>,
+    after_frames: Option<usize>,
+) -> (String, String) {
     let cfg = case.config();
     let bands = cfg.bands;
     let after = match apply(change, &case.structure) {
@@ -135,7 +149,11 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
     let backend = Changing::new(case.sim(&case.structure), case.sim(&after), volts);
     let switch = backend.switch.clone();
     let mut f = case.finder_on(cfg, Box::new(backend));
-    let place = at.map_or("survey".to_owned(), |b| b.to_string());
+    let place = match (at, after_frames) {
+        (None, _) => "survey".to_owned(),
+        (Some(b), None) => b.to_string(),
+        (Some(b), Some(n)) => format!("{b}@{n}"),
+    };
     let about = format!(
         "{},{},{},{},{},{change},{}",
         case.name,
@@ -147,7 +165,16 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
     );
     // Whether the structure had changed for good when each level was measured.
     let mut switched: Vec<bool> = Vec::new();
+    // Where it came: the burst, the level in it, dB under its own, and the frames
+    // measured there before the frame length it came in.
+    let mut came: Option<(usize, f64, usize)> = None;
     let (mut holds, mut survey) = (0, String::new());
+    // An engine that stops for a cause it names ends the run, which its state then says.
+    let step = |f: &mut ModelFinder| {
+        if let Err(e) = f.step(1.7e9) {
+            eprintln!("stopped: {e}");
+        }
+    };
     loop {
         let judged = f.bursts().len().checked_sub(1);
         let past = at.is_some_and(|at| judged.is_some_and(|b| b >= at));
@@ -172,18 +199,32 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
                 if at.is_none() && change != "none" {
                     break;
                 }
-                if change != "none" && f.bursts().len() >= at.unwrap() {
+                let place = f.playing_at();
+                let burst = f.bursts().len();
+                let due = after_frames
+                    .is_none_or(|n| place.is_some_and(|(db, frames)| db == 0.0 && frames >= n));
+                if change != "none" && burst >= at.unwrap() && due {
                     switch.store(true, Ordering::Relaxed);
+                    came.get_or_insert((
+                        burst,
+                        place.map_or(0.0, |p| p.0),
+                        place.map_or(0, |p| p.1),
+                    ));
                 }
-                f.step(1.7e9).unwrap();
+                step(&mut f);
+                if came.is_none() && switch.load(Ordering::Relaxed) {
+                    let now = f.playing_at().or(place).unwrap_or((0.0, 0));
+                    let frames = place.filter(|p| p.0 == now.0).map_or(0, |p| p.1);
+                    came = Some((burst, now.0, frames));
+                }
             }
             FinderState::OpeningSurvey(n) => {
                 if *n == 2 && at.is_none() && change != "none" {
                     switch.store(true, Ordering::Relaxed);
                 }
-                f.step(1.7e9).unwrap();
+                step(&mut f);
             }
-            FinderState::Noise => f.step(1.7e9).map(|_| ()).unwrap(),
+            FinderState::Noise => step(&mut f),
             _ => break,
         }
         while switched.len() < f.levels().len() {
@@ -202,10 +243,10 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
     let reading = reading.unwrap_or(f64::NAN);
     let surveys = format!(
         "{about},{},{reading:.4},{:.4}\n",
-        if survey.is_empty() {
-            "matched"
-        } else {
-            &survey
+        match (survey.as_str(), f.state()) {
+            ("", FinderState::Done(_)) if reading.is_nan() => "stopped",
+            ("", _) => "matched",
+            (held, _) => held,
         },
         f.repeat_noise(),
     );
@@ -250,7 +291,7 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
         let reasons: Vec<String> = v.reasons.iter().map(name).collect();
         writeln!(
             steps,
-            "{about},{i},{first},{:.3},{:.2},{},{},{:?},{:.3},{:.3},{:.4},{}",
+            "{about},{i},{first},{:.3},{:.2},{},{},{:?},{:.3},{:.3},{:.4},{},{},{},{}",
             b.asked_db,
             100.0 * shift,
             u8::from(changed_now),
@@ -260,6 +301,16 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
             most(&v.away_rms_db),
             v.share_of_bound,
             reasons.join(" "),
+            came.filter(|c| c.0 == i)
+                .map_or(String::new(), |c| format!("{}@{}", c.1, c.2)),
+            b.within
+                .map_or(String::new(), |w| format!("{:.4}", w.ratio)),
+            b.within.map_or(String::new(), |w| {
+                format!(
+                    "{:.4} {} {:.0} {}/{}",
+                    w.share, w.gauge, w.center_hz, w.frames.0, w.frames.1
+                )
+            }),
         )
         .unwrap();
         before = Some((l, now));
@@ -273,14 +324,17 @@ fn main() {
     let (set, folder, more) = match args[..] {
         ["run", set, folder, ref more @ ..] => (set, Path::new(folder), more),
         _ => {
-            eprintln!("usage: verdict_study run <set> <folder> [threads] [structures]");
+            eprintln!("usage: verdict_study run <set> <folder> [threads] [structures] [changes]");
             std::process::exit(2);
         }
     };
-    let first = match set {
-        "development" => 3000,
-        "scored" => 7000,
-        _ => panic!("the set is `development` or `scored`"),
+    // The first seed, the rounds of every kind, and the rounds of break-ins alone.
+    let (first, rounds, breaks) = match set {
+        "development" => (3000, 2, 0),
+        "breaks" => (1000, 0, 10),
+        "scored" => (7000, 2, 0),
+        "within" => (9000, 2, 5),
+        _ => panic!("there is no set {set}"),
     };
     let threads: usize = more
         .first()
@@ -288,8 +342,9 @@ fn main() {
     let words: Vec<&str> = more.get(1).map_or(vec![""], |w| w.split(',').collect());
     std::fs::create_dir_all(folder).unwrap();
     let mut cases = Vec::new();
-    // Two structures of every kind and setup.
-    for family in Family::ALL.into_iter().chain(Family::ALL) {
+    let every = Family::ALL.repeat(rounds);
+    let all_kinds = every.len() * SETUPS.len();
+    for family in every.into_iter().chain(vec![Family::BreakIn; breaks]) {
         for (controls, drives, limit_gauge, target, modes) in SETUPS {
             cases.push(Case::new(
                 Recipe {
@@ -305,24 +360,40 @@ fn main() {
             ));
         }
     }
+    // The break-ins alone have nothing else changed.
+    let only_itself = |c: &Case| c.seed >= first + all_kinds as u64;
     cases.retain(|c: &Case| words.iter().any(|w| c.name.contains(w)));
     let mut tasks = Vec::new();
-    for c in 0..cases.len() {
-        tasks.push((c, "none", None));
+    for (c, case) in cases.iter().enumerate() {
+        tasks.push((c, "none", None, None));
+        if only_itself(case) {
+            continue;
+        }
         for change in &CHANGES[1..] {
-            AT.iter().for_each(|&at| tasks.push((c, *change, at)));
+            AT.iter().for_each(|&at| tasks.push((c, *change, at, None)));
+        }
+        for change in DURING {
+            FRAMES
+                .iter()
+                .for_each(|&n| tasks.push((c, change, Some(3), Some(n))));
         }
     }
+    let kept: Vec<&str> = more.get(2).map_or(Vec::new(), |w| w.split(',').collect());
+    let named = |t: &(usize, &str, Option<usize>, Option<usize>)| {
+        let during = |w: &&str| t.3.is_some() && w.strip_suffix('@') == Some(t.1);
+        kept.contains(&t.1) || kept.iter().any(during)
+    };
+    tasks.retain(|t| kept.is_empty() || named(t));
     let next = AtomicUsize::new(0);
     let done = Mutex::new(vec![(String::new(), String::new()); tasks.len()]);
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(c, change, at)) = tasks.get(i) else {
+                let Some(&(c, change, at, frames)) = tasks.get(i) else {
                     break;
                 };
-                let rows = scored(&cases[c], change, at);
+                let rows = scored(&cases[c], change, at, frames);
                 done.lock().unwrap()[i] = rows;
                 eprintln!("{} of {}", i + 1, tasks.len());
             });
@@ -332,7 +403,7 @@ fn main() {
     let mut surveys = format!("{about},result,worst_band,noise\n");
     let mut steps = format!(
         "{about},burst,first,asked_db,true_shift_percent,changed_for_good,truly_abrupt,verdict,\
-error_rms_db,away_rms_db,share_of_bound,reasons\n"
+error_rms_db,away_rms_db,share_of_bound,reasons,change_came,within,within_at\n"
     );
     for (survey, step) in done.into_inner().unwrap() {
         surveys.push_str(&survey);

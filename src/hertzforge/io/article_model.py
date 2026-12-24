@@ -1155,6 +1155,10 @@ def _check_climb(model: ArticleModel) -> None:
               f'{where}.level is not a random level')
         if 'worst' in burst:
             _roles([burst['worst']['channel']], gauges, f'{where}.worst', 'gauge')
+        if 'over_limit' in burst:
+            over = burst['over_limit']
+            _length(over['equivalent_s'], len(over['exponents']),
+                    f'{where}.over_limit.equivalent_s')
         if 'verdict' in burst:
             _length(burst['verdict']['error_db'], controls, f'{where}.verdict.error_db')
         if 'shaped' in burst:

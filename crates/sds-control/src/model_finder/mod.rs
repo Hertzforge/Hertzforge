@@ -13,6 +13,8 @@
 pub mod config;
 pub mod records;
 pub mod run;
+#[cfg(test)]
+mod run_tests;
 pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};

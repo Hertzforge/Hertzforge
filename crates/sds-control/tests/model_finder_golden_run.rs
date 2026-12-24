@@ -23,7 +23,7 @@ use support::record_log;
 
 /// The most a golden folder may hold, bytes.
 const MOST_BYTES: usize = 64 * 1024;
-const CUT_FRAMES: usize = 256;
+const CUT_FRAMES: usize = 128;
 const START_UNIX: f64 = 1_794_240_000.25;
 const UTC_OFFSET_S: i64 = -25_200;
 const UID: &str = "golden-smooth";
@@ -57,6 +57,7 @@ fn fix(v: &mut Value, text: &dyn Fn(&str) -> String) {
                     "at_unix" | "unix" | "started_unix" | "stored_unix" | "since_unix"
                     | "measured_unix" => *x = json!(START_UNIX),
                     "utc_offset_s" => *x = json!(UTC_OFFSET_S),
+                    "elapsed_s" => *x = json!(60.0),
                     "run_uid" => *x = json!(UID),
                     _ => fix(x, text),
                 }

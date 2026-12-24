@@ -7,7 +7,7 @@
 //! The station's wrapper takes the drives to zero when it is dropped, so a thread that
 //! ends any way at all leaves nothing playing.
 
-use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
+use super::config::{narrow_dips_json, protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
 use crate::mimo::adapter::RunStation;
@@ -21,7 +21,9 @@ use crate::record::{LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::station;
 use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_model_finder::{Ending, FinderState, Hold, ModelFinder, Stated, Trip};
+use hertzforge_model_finder::{
+    Ending, FinderState, Hold, ModelFinder, Prediction, Stated, StoppedAt, Trip,
+};
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
 use hertzforge_station::{BackendKind, SimPlantSpec, StationSpec};
@@ -154,7 +156,15 @@ pub struct FinderRun {
     cmds: Mutex<Option<mpsc::Sender<Cmd>>>,
     request: Mutex<Option<EndRequest>>,
     publishing: Mutex<()>,
+    /// Put around the simulator as the run opens it, so that a test can act on what the
+    /// run reads and watch what it drives.
+    #[cfg(test)]
+    pub(super) around: Mutex<Option<Around>>,
 }
+
+#[cfg(test)]
+pub(super) type Around =
+    Box<dyn FnOnce(Box<dyn hertzforge_hal::Backend>) -> Box<dyn hertzforge_hal::Backend> + Send>;
 
 /// What a run is configured from.
 pub struct Configured {
@@ -179,11 +189,16 @@ pub fn configured_view(run_id: &str, c: &Configured) -> FinderView {
     let mut v = json!({
         "run_id": run_id, "title": c.wire.title, "source": c.source, "station_class": c.class,
         "state": "configured", "part": null, "plan": c.check["plan"],
+        "identity": {"design": c.wire.stated.design, "unit": c.wire.stated.unit},
         "ceiling": ceiling_json(&c.ready, &c.overrides),
         "protections": protections_json(&c.overrides),
+        "narrow_dips": narrow_dips_json(&c.overrides),
         "hold": null, "model": null, "model_problem": null, "record": null, "end": null,
     });
-    merge(&mut v, view::unmeasured_json(&facts));
+    merge(
+        &mut v,
+        view::unmeasured_json(&facts, c.overrides.narrow_dips_on()),
+    );
     FinderView {
         state: "configured",
         json: v,
@@ -225,6 +240,8 @@ impl FinderRun {
             cmds: Mutex::new(None),
             request: Mutex::new(None),
             publishing: Mutex::new(()),
+            #[cfg(test)]
+            around: Mutex::new(None),
         }
     }
 
@@ -334,6 +351,11 @@ impl FinderRun {
         (k < s.bursts.len()).then(|| view::burst_spectra_json(&self.facts, &s, k, gauge))
     }
 
+    /// `model_finder.live` for the gauge at place `gauge`.
+    pub fn live(&self, gauge: usize) -> Value {
+        view::live_json(&self.facts, &lock(&self.spectra), gauge)
+    }
+
     // ---- the arm ----------------------------------------------------------------------
 
     /// Open the station and the record on the run's own thread and wait until it is
@@ -434,7 +456,13 @@ impl FinderRun {
         let built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
             .map_err(station::build_refusal)?;
         super::simulator_only(built.station)?;
-        let caps = built.backend.caps();
+        let station = built.backend;
+        #[cfg(test)]
+        let station = match lock(&self.around).take() {
+            Some(around) => around(station),
+            None => station,
+        };
+        let caps = station.caps();
         let streams_off = if !self.wire.first().record.streams {
             Some("switched off in the setup".to_owned())
         } else {
@@ -456,7 +484,7 @@ impl FinderRun {
         let (drives_tap, drives_link) = tap(rrec::drive_rows(&table).len());
         self.shared.station_frame.store(0, Ordering::SeqCst);
         let recorded = Recording::wrap(
-            built.backend,
+            station,
             inputs_tap,
             drives_tap,
             self.shared.station_frame.clone(),
@@ -492,6 +520,7 @@ impl FinderRun {
                 check: &self.check,
                 ceiling: ceiling_json(&self.ready, &self.overrides),
                 protections: protections_json(&self.overrides),
+                narrow_dips: narrow_dips_json(&self.overrides),
                 table: &table,
                 revision: ctx.revision,
                 class: built.station,
@@ -593,6 +622,7 @@ impl FinderRun {
             sent: Instant::now(),
             seen: None,
             part: String::new(),
+            started: None,
         })
     }
 
@@ -613,6 +643,7 @@ impl FinderRun {
                         format!("started by {by}"),
                         Some(json!({"action": "start", "by": by})),
                     );
+                    live.started = Some((Instant::now(), now_unix()));
                     self.tell(live, "running", true);
                     let _ = reply.send(Ok(()));
                     break;
@@ -644,11 +675,7 @@ impl FinderRun {
                 live.finder.abort("the run could not go on");
                 return match self.requested() {
                     Some(r) if r.outcome == "aborted" => aborted_end(&r),
-                    _ => End::new(
-                        "failed",
-                        super::config::sentence(&format!("the run could not go on: {e}")),
-                        true,
-                    ),
+                    _ => failed_end(&e.to_string()),
                 };
             }
             match live.finder.state() {
@@ -709,7 +736,8 @@ impl FinderRun {
         let hold_json = json!({"what": what, "message": message, "reasons": reasons, "part": part,
                                "since_unix": num(now_unix()),
                                "actions": actions.iter().map(|a| a.name()).collect::<Vec<_>>()});
-        let mut v = self.read(live, "held");
+        lock(&self.spectra).live = None;
+        let mut v = self.read(live, "held", None);
         v.json["part"] = Value::from(part);
         v.json["hold"] = hold_json;
         self.publish(v);
@@ -737,7 +765,7 @@ impl FinderRun {
                     }
                     let done = match action {
                         Release::Continue => live.finder.continue_with(&reason),
-                        Release::EndClimb => live.finder.end_climb(),
+                        Release::EndClimb => live.finder.end_climb_because(&reason),
                     };
                     if let Err(e) = done {
                         let _ = reply.send(Err(MethodError::internal(e.to_string())));
@@ -799,9 +827,10 @@ impl FinderRun {
             Ending::Completed => {
                 let top = view::highest_db(&live.finder, &self.facts);
                 let message = match top {
-                    Some(db) if db < -1e-6 => format!(
-                        "The climb ended {:.1} dB under its ceiling, the highest level reached.",
-                        -db
+                    // Less than the tenth it is written to is at the ceiling.
+                    Some(db) if db < -0.05 => format!(
+                        "The climb ended {}, the highest level reached.",
+                        view::under_ceiling(db)
                     ),
                     Some(_) => "Every level was measured.".to_owned(),
                     None => "No level was reached; the model holds the survey alone.".to_owned(),
@@ -810,7 +839,8 @@ impl FinderRun {
             }
             Ending::Budget => End::new(
                 "budget",
-                "The next level would have passed the exposure budget, so the climb ended.",
+                "The next level would have passed the exposure budget or the most bursts a run \
+                 may play, so the climb ended.",
                 false,
             ),
             Ending::Refused(why) => End::new(
@@ -825,9 +855,18 @@ impl FinderRun {
                 Some(r) if r.outcome == "aborted" => aborted_end(&r),
                 Some(r) => stopped_end(&r, "the drives were ramped down"),
                 None => {
-                    let by = live.released.last().and_then(|r| r["by"].as_str());
-                    let mut end = End::new("climb_ended", "The climb was ended at a hold.", false);
-                    end.by = by.map(str::to_owned);
+                    // The hold that ended it: a later one is of the closing survey.
+                    let last = live.released.iter().find(|r| {
+                        r["action"] == Release::EndClimb.name() || r["hold"] == "far_over"
+                    });
+                    let words = match last {
+                        Some(r) if r["action"] == Release::Continue.name() => {
+                            "A burst read far over a response limit, so no higher level was played."
+                        }
+                        _ => "The climb was ended at a hold.",
+                    };
+                    let mut end = End::new("climb_ended", words, false);
+                    end.by = last.and_then(|r| r["by"].as_str()).map(str::to_owned);
                     end
                 }
             },
@@ -852,9 +891,9 @@ impl FinderRun {
             self.shared.add_log_data(
                 "burst",
                 format!(
-                    "burst {} at {} dB under the ceiling: {}{}",
+                    "burst {} {}: {}{}",
                     k + 1,
-                    num((-m.bursts()[k].asked_db * 100.0).round() / 100.0),
+                    view::under_ceiling(m.bursts()[k].asked_db),
                     line["outcome"]["message"].as_str().unwrap_or(""),
                     verdict.map_or(String::new(), |v| format!(" {v}.")),
                 ),
@@ -868,13 +907,20 @@ impl FinderRun {
             let s = view::level_spectra(m, f, k);
             lock(&self.spectra).levels.push(s);
         }
+        for part in ["opening_survey_2", "closing_survey"] {
+            let mut s = lock(&self.spectra);
+            if s.surveys.iter().all(|(p, _)| *p != part) {
+                s.surveys
+                    .extend(view::survey_spectra(m, f, part).map(|x| (part, x)));
+            }
+        }
         for words in m.notes().iter().skip(live.notes) {
             self.shared.add_log("note", words.clone());
         }
         live.notes = m.notes().len();
     }
 
-    fn read(&self, live: &Live, state: &'static str) -> FinderView {
+    fn read(&self, live: &Live, state: &'static str, next: Option<&Prediction>) -> FinderView {
         let over = state == "finished";
         let mut v = (*self.view()).clone();
         merge(
@@ -889,6 +935,12 @@ impl FinderRun {
             FinderState::ClosingSurvey => Value::from("closing_survey"),
             _ => Value::Null,
         };
+        v.json["next"] = next.map_or(Value::Null, |p| view::prediction_json(&self.facts, p));
+        let (elapsed, unix) = live.started.map_or((0.0, None), |(at, unix)| {
+            (at.elapsed().as_secs_f64(), Some(unix))
+        });
+        v.json["clock"]["elapsed_s"] = num(elapsed);
+        v.json["clock"]["started_unix"] = unix.map_or(Value::Null, num);
         v.json["hold"] = Value::Null;
         v.json["record"] = live.record_json();
         v.set(state);
@@ -910,8 +962,18 @@ impl FinderRun {
         }
         live.seen = Some(mark);
         live.sent = Instant::now();
-        let v = self.read(live, state);
+        // A burst that cannot be worked out ends the run at its own step, by name.
+        let next = live.finder.next_burst().ok().flatten();
+        let v = self.read(live, state, next.as_ref());
         let part = v.json["part"].clone();
+        let part_now = match live.finder.state() {
+            FinderState::Noise => "noise",
+            FinderState::OpeningSurvey(n) => view::survey_part(*n),
+            FinderState::ClosingSurvey => "closing_survey",
+            _ => "climb",
+        };
+        lock(&self.spectra).live =
+            view::live_spectra(&live.finder, &self.facts, part_now, next.as_ref());
         if let Some((name, words)) = part.as_str().zip(part_words(&part)) {
             if live.part != name {
                 live.part = name.to_owned();
@@ -927,7 +989,9 @@ impl FinderRun {
         if !live.finder.idle() {
             live.finder.abort("the run ended");
         }
-        let mut v = self.read(&live, "finished");
+        end.stopped_at = live.finder.stopped_at();
+        lock(&self.spectra).live = None;
+        let mut v = self.read(&live, "finished", None);
         let (model, problem) = match guarded(|| self.store(&live, &end)) {
             Ok(Ok(m)) => (m, Value::Null),
             Ok(Err(why)) => (Value::Null, Value::from(why)),
@@ -1038,6 +1102,8 @@ struct Live {
     seen: Option<Mark>,
     /// The part the log last named.
     part: String,
+    /// When a person started it: on this process's clock, and in Unix seconds.
+    started: Option<(Instant, f64)>,
 }
 
 impl Live {
@@ -1051,27 +1117,59 @@ impl Live {
 #[derive(Debug, Clone, PartialEq)]
 struct End {
     outcome: &'static str,
+    /// What the engine refused to go on for, when it is one the protocol names.
+    reason: Option<&'static str>,
     message: String,
     emergency_stop: bool,
     by: Option<String>,
     at_unix: f64,
+    /// Where in its frame the station was when the drives went to zero at once.
+    stopped_at: Option<StoppedAt>,
 }
 
 impl End {
     fn new(outcome: &'static str, message: impl Into<String>, emergency_stop: bool) -> End {
         End {
             outcome,
+            reason: None,
             message: message.into(),
             emergency_stop,
             by: None,
             at_unix: 0.0,
+            stopped_at: None,
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({"outcome": self.outcome, "message": self.message,
-               "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix)})
+        json!({"outcome": self.outcome, "reason": self.reason, "message": self.message,
+               "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix),
+               "stopped_at": self.stopped_at.map(|s| json!({"samples": s.samples, "of": s.of}))})
     }
+}
+
+/// The engine's refusals the protocol names, by how each begins. The engine gives words
+/// alone, so this is the one place that reads them.
+fn refusal_name(words: &str) -> Option<&'static str> {
+    let has = |s: &str| words.contains(s);
+    if has("The gauges do not follow the drives") {
+        Some("poor_coherence")
+    } else if has("against its limit at") && has("with the drives at zero") {
+        Some("limit_in_noise")
+    } else if has("Control gauge ") {
+        Some("control_gauge")
+    } else if has("The survey stays ") || has("The survey reached ") {
+        Some("survey_too_low")
+    } else {
+        None
+    }
+}
+
+/// The end of a run the engine could not go on with.
+fn failed_end(words: &str) -> End {
+    let message = super::config::sentence(&format!("the run could not go on: {words}"));
+    let mut end = End::new("failed", message, true);
+    end.reason = refusal_name(words);
+    end
 }
 
 fn aborted_end(r: &EndRequest) -> End {

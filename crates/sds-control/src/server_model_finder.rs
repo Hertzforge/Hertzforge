@@ -1,5 +1,6 @@
 //! The `model_finder.*` methods (schema/PROTOCOL.md, "Model Finder"): configure and its
-//! check, what a person alone changes (the ceiling and the protections), arm, start, the
+//! check, what a person alone changes (the ceiling, the protections and the last burst with
+//! narrow dips), arm, start, the
 //! release of a hold, stop and abort, the state, the log and the spectra, and the run's
 //! `model_finder.status` and `model_finder.log` events.
 //!
@@ -353,6 +354,35 @@ impl Service {
         .await
     }
 
+    /// `model_finder.set_narrow_dips`: whether the climb ends with the burst with narrow
+    /// dips.
+    pub(super) async fn model_finder_set_narrow_dips(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["on", "reason"])?;
+        let on = protocol::param_bool(params, "on")?
+            .ok_or_else(|| MethodError::bad_params("on", "\"on\" is true or false."))?;
+        let reason = reason_param(params)?;
+        self.finder_change(
+            conn,
+            "set_narrow_dips",
+            move |o, c| {
+                o.narrow_dips = Some((on, c));
+                (
+                    format!(
+                        "last burst with narrow dips turned {}",
+                        if on { "on" } else { "off" }
+                    ),
+                    json!({"action": "set_narrow_dips", "on": on}),
+                )
+            },
+            reason,
+        )
+        .await
+    }
+
     pub(super) async fn model_finder_arm(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = {
             let inner = self.inner.lock().await;
@@ -581,19 +611,18 @@ impl Service {
         )
     }
 
-    /// `model_finder.frf` and `model_finder.burst`.
+    /// `model_finder.frf`, `model_finder.burst` and `model_finder.live`.
     pub(super) async fn model_finder_spectra(
         &self,
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        let burst = method == "burst";
         MethodError::only_params(
             params,
-            if burst {
-                &["burst", "gauge"]
-            } else {
-                &["gauge", "drive"]
+            match method {
+                "burst" => &["burst", "gauge"],
+                "live" => &["gauge"],
+                _ => &["gauge", "drive"],
             },
         )?;
         let number = |k: &str| {
@@ -614,7 +643,9 @@ impl Service {
         };
         let f = &run.facts;
         let gauge = place("gauge", f.gauges.iter().map(|g| g.0).collect())?;
-        let mut out = if burst {
+        let mut out = if method == "live" {
+            run.live(gauge)
+        } else if method == "burst" {
             let n = number("burst")?;
             run.burst(n, gauge).ok_or_else(|| {
                 refuse(

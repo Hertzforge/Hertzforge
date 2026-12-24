@@ -99,6 +99,7 @@
    },
    "growth_cap_db": 3.0,
    "budget_s": 120.0,
+   "budget_from": "configuration",
    "rows": [
     {
      "part": "opening_survey_1",
@@ -226,6 +227,16 @@
    "ceiling_s": 41.0,
    "monitors_without_limit": []
   },
+  "identity": {
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "B"
+   },
+   "unit": {
+    "serial": "0007"
+   }
+  },
   "ceiling": {
    "percent": 75.0,
    "changed": null
@@ -238,7 +249,9 @@
      "cut_db": 2.0,
      "hold_db": 1.0,
      "early_db": 2.5,
-     "false_cut_percent": 1.0
+     "false_cut_percent": 1.0,
+     "move_shift_percent": 2.0,
+     "move_db": 3.0
     },
     "changed": null
    },
@@ -261,6 +274,31 @@
     "changed": null
    }
   },
+  "narrow_dips": {
+   "on": false,
+   "label": "Last Burst with Narrow Dips",
+   "settings": {
+    "least_shift_percent": 1.0,
+    "carried_share": 1.0,
+    "growth_cap_db": 12.0
+   },
+   "changed": null
+  },
+  "clock": {
+   "started_unix": 1699999995.0,
+   "elapsed_s": 135.0,
+   "driven_s": 118.0,
+   "left_s": 59.0
+  },
+  "playing": null,
+  "next": null,
+  "upcoming": [
+   {
+    "asked_db": 0.0,
+    "response_db": -2.5,
+    "kind": "ladder"
+   }
+  ],
   "progress": {
    "next_db": 0.0,
    "levels_done": 2,
@@ -364,10 +402,30 @@
      "frames": 32,
      "stage_db": 0.0
     },
+    "highest": {
+     "over_db": -4.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 2,
+     "stage_db": 0.0
+    },
     "worst_expected": {
      "over_db": -6.5,
      "channel": 1,
      "hz": 143.0
+    },
+    "over_limit": {
+     "time_s": 0.0,
+     "equivalents": [
+      {
+       "exponent": 4.0,
+       "seconds": 0.0
+      },
+      {
+       "exponent": 8.0,
+       "seconds": 0.0
+      }
+     ]
     },
     "lowered_lines": {
      "neighbor_bound": 4,
@@ -380,7 +438,7 @@
      "label": "Level Dependent and Smooth",
      "message": "The response changed with level, smoothly and within its bounds.",
      "reasons": [
-      "A resonance moved from 143.0 Hz to 141.0 Hz."
+      "Resonance 1 moved -1.40 percent; one step may move it 2 percent."
      ],
      "error_rms_db": [
       0.75,
@@ -469,10 +527,30 @@
      "frames": 32,
      "stage_db": 0.0
     },
+    "highest": {
+     "over_db": -1.0,
+     "channel": 1,
+     "hz": 143.0,
+     "frames": 2,
+     "stage_db": 0.0
+    },
     "worst_expected": {
      "over_db": -3.5,
      "channel": 1,
      "hz": 143.0
+    },
+    "over_limit": {
+     "time_s": 0.0,
+     "equivalents": [
+      {
+       "exponent": 4.0,
+       "seconds": 0.0
+      },
+      {
+       "exponent": 8.0,
+       "seconds": 0.0
+      }
+     ]
     },
     "lowered_lines": {
      "neighbor_bound": 4,
@@ -485,7 +563,7 @@
      "label": "Abrupt",
      "message": "The response changed by more than a smooth change with level explains.",
      "reasons": [
-      "A resonance moved from 141.0 Hz to 134.0 Hz."
+      "Resonance 1 moved -4.96 percent in one step."
      ],
      "error_rms_db": [
       0.75,
@@ -552,7 +630,7 @@
    "what": "abrupt",
    "message": "The last step was abrupt. The drives are at zero until a person releases the run.",
    "reasons": [
-    "A resonance moved from 141.0 Hz to 134.0 Hz."
+    "Resonance 1 moved -4.96 percent in one step."
    ],
    "part": "climb",
    "since_unix": 1700000130.0,
