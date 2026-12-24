@@ -24,7 +24,7 @@ use hertzforge_article_model::check::{
     gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
 };
 use hertzforge_article_model::delay::{self, DelayFit};
-use hertzforge_article_model::header::{ChannelRow, Gates, Law, Reading};
+use hertzforge_article_model::header::{ChannelRow, ClimbPart, Gates, Law, Reading};
 use hertzforge_breakpoints::LineSpectrum;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::Backend;
@@ -407,8 +407,11 @@ pub struct ModelFinder {
     /// How far the search has raised the drives, dB.
     survey_rise_db: f64,
     survey_set: bool,
+    /// What the first survey drove before the play that measured it.
     survey_time: (f64, f64),
     opening: Vec<SurveyRecord>,
+    /// Every later survey that was cut, overloaded or stopped, by its part.
+    unfinished: Vec<(ClimbPart, SurveyRecord)>,
     repeat: Option<Reading>,
     /// What averaging alone makes of its worst third-octave band.
     repeat_noise: f64,
@@ -428,6 +431,7 @@ pub struct ModelFinder {
     levels: Vec<LevelRecord>,
     bursts: Vec<Burst>,
     ending: Option<Ending>,
+    driven_s: f64,
     exposure_s: f64,
     notes: Vec<String>,
 }
@@ -491,6 +495,7 @@ impl ModelFinder {
             survey_set: false,
             survey_time: (0.0, 0.0),
             opening: Vec::new(),
+            unfinished: Vec::new(),
             repeat: None,
             repeat_noise: 0.0,
             gates: Gates::default(),
@@ -505,6 +510,7 @@ impl ModelFinder {
             levels: Vec::new(),
             bursts: Vec::new(),
             ending: None,
+            driven_s: 0.0,
             exposure_s: 0.0,
             notes: Vec::new(),
             cfg,
@@ -583,6 +589,20 @@ impl ModelFinder {
         self.plan.budget_s
     }
 
+    /// The surveys that drove the article and gave no result, by the part they belong to.
+    /// What the first survey drove before it was measured is in its own record.
+    pub fn unfinished(&self) -> &[(ClimbPart, SurveyRecord)] {
+        &self.unfinished
+    }
+
+    /// Seconds the drives have been on, whatever came of what they played.
+    pub fn driven_s(&self) -> f64 {
+        self.driven_s
+    }
+    /// Those of the burst or the survey in progress.
+    pub fn playing_s(&self) -> f64 {
+        self.playing.as_ref().map_or(0.0, |p| p.time_s)
+    }
     /// Seconds at the ceiling so far, by power, as measured.
     pub fn exposure_s(&self) -> f64 {
         self.exposure_s
@@ -944,7 +964,10 @@ impl ModelFinder {
     /// Keep what a stopped burst was, so that its exposure is not lost.
     fn finish_stopped(&mut self) {
         self.ending = Some(Ending::Stopped);
-        if let (Some(p), Some((rung, shaping, _))) = (self.playing.take(), self.pending.take()) {
+        let Some((rung, shaping, _)) = self.pending.take() else {
+            return self.set_aside();
+        };
+        if let Some(p) = self.playing.take() {
             self.bursts.push(Burst {
                 asked_db: rung.asked_db,
                 kind: rung.kind,
@@ -963,6 +986,28 @@ impl ModelFinder {
                 level: None,
             });
         }
+    }
+
+    /// Keep what a survey that gives no result drove.
+    fn set_aside(&mut self) {
+        let Some(p) = self.playing.take() else {
+            return;
+        };
+        let part = match self.opening.len() {
+            0 => {
+                self.survey_time.0 += p.time_s;
+                self.survey_time.1 += p.ceiling_s;
+                return;
+            }
+            1 => ClimbPart::OpeningSurvey,
+            _ => ClimbPart::ClosingSurvey,
+        };
+        let record = SurveyRecord {
+            started_unix: p.started_unix,
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+        };
+        self.unfinished.push((part, record));
     }
 
     /// Play a chunk; a trip ends the run and gives `None`.
@@ -1111,6 +1156,7 @@ impl ModelFinder {
         let ceiling_s = seconds * share / self.cfg.ceiling_share.powi(2);
         p.time_s += seconds;
         p.ceiling_s += ceiling_s;
+        self.driven_s += seconds;
         self.exposure_s += ceiling_s;
     }
 
@@ -1365,7 +1411,6 @@ impl ModelFinder {
         let s = self.cfg.survey;
         if self.playing.is_none() {
             if first && self.survey_steps == 0 {
-                self.survey_time = (0.0, 0.0);
                 self.player()?.find_lag();
             }
             let drive = self.survey_drive();
@@ -1390,8 +1435,7 @@ impl ModelFinder {
         if let Some(db) = near {
             self.survey_steps += 1;
             if self.survey_steps <= s.max_steps + 4 {
-                self.survey_time.0 += p.time_s;
-                self.survey_time.1 += p.ceiling_s;
+                self.set_aside();
                 self.turn_survey(db - 0.5);
                 self.note(format!(
                     "The survey came within {:.0} dB of a response limit on a line and was turned \
@@ -1405,11 +1449,13 @@ impl ModelFinder {
         match heard {
             Heard::Going => return Ok(()),
             Heard::Cut(at, _) => {
+                self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::SurveyOverLimit(at));
                 return Ok(());
             }
             Heard::Overloaded(channels) => {
+                self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::Overloaded(channels));
                 return Ok(());
@@ -1570,6 +1616,8 @@ impl ModelFinder {
         self.count(&mut p, chunk.seconds, &chunk.mean_square);
         if !chunk.overloads.is_empty() {
             let channels = chunk.overloads;
+            self.playing = Some(p);
+            self.set_aside();
             self.stop_drives()?;
             self.hold(Hold::Overloaded(channels));
             return Ok(());

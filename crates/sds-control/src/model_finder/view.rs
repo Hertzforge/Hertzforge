@@ -596,9 +596,6 @@ pub fn measured_json(
         .enumerate()
         .map(|(i, s)| survey_json(survey_part(i as u8 + 1), s))
         .collect();
-    let mut driven: f64 = m.opening().iter().map(|s| s.time_s).sum();
-    driven += m.bursts().iter().map(|b| b.time_s).sum::<f64>();
-    driven += m.closings().iter().map(|(s, _)| s.time_s).sum::<f64>();
     if let Some(c) = m.closing() {
         surveys.push(survey_json("closing_survey", &c.last().0));
     }
@@ -620,20 +617,20 @@ pub fn measured_json(
         "progress".into(),
         json!({"next_db": to_come.first().filter(|_| climbing).map(|x| rounded(*x)),
                "levels_done": f.ladder_db.len() - to_come.len(), "levels_planned": f.ladder_db.len(),
-               "driven_s": num(driven), "left_s": num(left)}),
+               "driven_s": num(m.driven_s() - m.playing_s()), "left_s": num(left)}),
     );
     let playing = m.playing().filter(|_| !over);
     let coming = if over { Vec::new() } else { m.upcoming() };
-    let (played, rest) = playing.as_ref().map_or((0.0, 0.0), |p| {
-        (p.time_s, (f.planned_s.1 - p.time_s).max(0.0))
-    });
+    let rest = playing
+        .as_ref()
+        .map_or(0.0, |p| (f.planned_s.1 - p.time_s).max(0.0));
     let surveys_left = match over {
         true => 0.0,
         false => surveys_left_s(m, f),
     };
     out.insert(
         "clock".into(),
-        json!({"driven_s": num(driven + played),
+        json!({"driven_s": num(m.driven_s()),
                "left_s": num(surveys_left + rest + coming.len() as f64 * f.planned_s.1)}),
     );
     out.insert(
@@ -663,7 +660,7 @@ pub fn measured_json(
     let channels: Vec<u32> = f.gauges.iter().map(|g| g.0).collect();
     out.insert(
         "exposure".into(),
-        json!({"driven_s": num(driven), "ceiling_s": num(m.exposure_s()),
+        json!({"driven_s": num(m.driven_s()), "ceiling_s": num(m.exposure_s()),
                "budget_s": num(f.budget_s),
                "left_s": num((f.budget_s - m.exposure_s()).max(0.0)),
                "highest": if m.levels().is_empty() { json!([]) } else { per_channel(&channels, most) }}),

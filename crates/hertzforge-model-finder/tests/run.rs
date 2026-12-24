@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Recipe, Target};
+use common::{
+    changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Overloading, Recipe, Target,
+};
 use hertzforge_article_model::check::Verdict as CheckVerdict;
 use hertzforge_article_model::header::{
     ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software, Source, Station,
@@ -1808,5 +1810,74 @@ fn a_structure_that_does_not_change_is_not_held_for_scatter() {
             let held = matches!(b.outcome, BurstOutcome::Held { .. });
             assert!(!held, "{seed}: {:?}", b.outcome);
         }
+    }
+}
+
+/// Go on until `due`, which must come before the run is over.
+fn until(f: &mut ModelFinder, due: impl Fn(&ModelFinder) -> bool) {
+    while !due(f) {
+        assert!(!f.idle(), "{:?}", f.state());
+        f.step(1.7e9).unwrap();
+    }
+}
+
+/// Every second of drive is in the run's record, whatever became of the survey it was for.
+#[test]
+fn a_survey_that_gives_no_result_is_in_the_exposure() {
+    let c = case(Family::Unchanged);
+    // In the search for the survey's level, in the second survey and in the closing one.
+    let at: [fn(&ModelFinder) -> bool; 3] = [
+        |f| f.survey_steps() > 0,
+        |f| f.opening().len() == 1 && f.playing_s() > 2.0,
+        |f| f.ending().is_some() && f.playing_s() > 2.0,
+    ];
+    let whole = |f: &ModelFinder| {
+        let taken = f
+            .opening()
+            .iter()
+            .chain(f.closings().iter().map(|(s, _)| s));
+        let taken = taken.chain(f.unfinished().iter().map(|(_, s)| s));
+        let surveys = taken.fold((0.0, 0.0), |a, s| (a.0 + s.time_s, a.1 + s.ceiling_s));
+        let bursts = f.bursts().iter();
+        bursts.fold(surveys, |a, b| (a.0 + b.time_s, a.1 + b.ceiling_s))
+    };
+    for (k, due) in at.into_iter().enumerate() {
+        let station = Overloading {
+            inner: c.backend(),
+            now: Arc::default(),
+        };
+        let now = station.now.clone();
+        let mut f = c.finder_on(c.config(), Box::new(station));
+        until(&mut f, due);
+        now.store(true, Ordering::SeqCst);
+        f.step(1.7e9).unwrap();
+        assert!(matches!(f.state(), FinderState::Held(Hold::Overloaded(_))));
+        now.store(false, Ordering::SeqCst);
+        let lost_s = f.driven_s();
+        assert!(lost_s > 0.0 && f.playing_s() == 0.0, "{k}");
+        f.continue_with("the gauge's range was raised").unwrap();
+        run(&mut f);
+        done(&f);
+        let (time_s, ceiling_s) = whole(&f);
+        assert!((time_s - f.driven_s()).abs() < 1e-9, "{k}: {time_s}");
+        assert!((ceiling_s / f.exposure_s() - 1.0).abs() < 1e-2, "{k}");
+        let (m, _folder) = stored(&f, &format!("overloaded survey {k}"));
+        let listed = &m.header().climb.as_ref().unwrap().exposure;
+        let listed: f64 = listed.iter().map(|e| e.time_s).sum();
+        assert!((listed - f.driven_s()).abs() < 1e-9, "{k}: {listed}");
+    }
+    // Stopped or aborted in a survey: the seconds stay.
+    for abort in [false, true] {
+        let mut f = c.finder(c.config());
+        until(&mut f, at[1]);
+        let before = f.driven_s();
+        if abort {
+            f.abort("asked");
+        } else {
+            f.drive_ramp().unwrap().request_stop();
+            run(&mut f);
+        }
+        assert!(f.driven_s() >= before);
+        assert!((whole(&f).0 - f.driven_s()).abs() < 1e-9);
     }
 }
