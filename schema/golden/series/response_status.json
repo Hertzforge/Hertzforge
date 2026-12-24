@@ -4,7 +4,7 @@
   "result": {
     "state": "waiting_for_signature",
     "name": "Bracket, vertical",
-    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
     "step": 2,
     "steps": [
       {
@@ -62,10 +62,11 @@
     },
     "stops": 0,
     "model": "aaaa",
+    "untouched": null,
     "stop": null,
     "to_sign": {
       "phase": "setups",
-      "digest": "7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1",
+      "digest": "0af5eaf61982f8beffba832bf25db837d6c5f7a5f394454f0b5e1f4bdb8f5b86",
       "shown": {
         "model": "aaaa",
         "tests": [
@@ -82,7 +83,7 @@
               "2Z"
             ],
             "control_law": "each control by itself",
-            "start": "start_at_level",
+            "start_mode": "at_level",
             "setup": "332dce067b2e257cb0b3821077de51cffa3dc7d169f31715b4c493686a79c766",
             "changes": [
               {
@@ -106,7 +107,7 @@
         "phase": "series",
         "by": "A. Engineer",
         "at_unix": 10.0,
-        "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5"
+        "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64"
       }
     ]
   }

@@ -49,6 +49,10 @@ pub enum Act {
         module: String,
         setup: Value,
         model_hash: String,
+        /// The most the test may start in. A reading only lowers it.
+        most: Start,
+        /// A person's word that nobody touched the setup since the model was measured.
+        untouched: Option<Word>,
     },
     /// Run the test from the model and judge it by its recipes.
     RunTest {
@@ -61,6 +65,14 @@ pub enum Act {
         level: u32,
         start: Start,
     },
+}
+
+/// What a person said, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Word {
+    pub by: String,
+    pub reason: String,
 }
 
 /// What a step came to.
@@ -275,7 +287,7 @@ pub struct Decision {
     pub kind: Option<String>,
     pub test: Option<String>,
     /// A rule's name, or `signed_series`, `signed_setups`, `started`, `stop_asked`,
-    /// `released`, `series_completed`.
+    /// `released`, `declared_untouched`, `series_completed`.
     pub rule: String,
     pub by: Actor,
     pub saw: Value,
@@ -327,6 +339,9 @@ struct Memory {
     step_next: bool,
     /// The start mode of the test whose check before has passed.
     start: Option<Start>,
+    /// That the setup is as the model was measured on it. The next signature or release
+    /// gives it again or drops it: whoever was at the article may have touched it.
+    untouched: Option<Word>,
     /// The step a person or a caller was given and has not answered.
     under_way: bool,
     stop_asked: Option<Actor>,
@@ -390,6 +405,7 @@ impl Runner {
                 last_entry: 0,
                 step_next: false,
                 start: None,
+                untouched: None,
                 under_way: false,
                 stop_asked: None,
                 stop: None,
@@ -593,6 +609,15 @@ impl Runner {
                 module: module(i),
                 setup: kept(i).setup.clone(),
                 model_hash: model(),
+                most: self.most(
+                    i,
+                    if self.m.step_next {
+                        Start::Step
+                    } else {
+                        Start::AtLevel
+                    },
+                ),
+                untouched: self.m.untouched.clone(),
             },
             Step::Run(i) => {
                 let t = kept(i);
@@ -611,17 +636,22 @@ impl Runner {
 
     /// The mode test `i` starts in: the lowest anything allows.
     fn start_allowed(&self, i: usize) -> Start {
+        self.most(i, self.m.start.unwrap_or_default())
+    }
+
+    /// The lowest of `checked`, what was signed, and Step unless the model is of this very
+    /// unit and a person says nobody has touched it since.
+    fn most(&self, i: usize, checked: Start) -> Start {
         let own_unit = self
             .m
             .model
             .as_ref()
             .is_some_and(|m| m.unit.as_deref() == Some(self.given.unit.as_str()));
-        if own_unit {
-            self.given.tests[i]
-                .start
-                .min(self.m.start.unwrap_or_default())
+        let most = self.given.tests[i].start_mode.min(checked);
+        if own_unit && self.m.untouched.is_some() {
+            most
         } else {
-            Start::Step
+            most.min(Start::Step)
         }
     }
 
@@ -833,18 +863,16 @@ impl Runner {
     fn judge_check(&mut self, i: usize, when: When, model_hash: &str, e: &Entry) -> Does {
         let before = when == When::Before;
         let pick = |b: Rule, a: Rule| if before { b } else { a };
-        let kind = if before {
-            CheckKind::BeforeTest
-        } else {
-            CheckKind::AfterTest
-        };
+        // A module plays its check after a run once. One more is a check of its own, before
+        // no test, which the ledger calls a check before one.
+        let kind = e.kind == CheckKind::BeforeTest || (!before && e.kind == CheckKind::AfterTest);
         let other_unit = e
             .checked
             .unit_serial
             .as_ref()
             .is_some_and(|u| *u != self.given.unit);
         if model_hash != self.model()
-            || e.kind != kind
+            || !kind
             || e.source != Source::Sim
             || other_unit
             || e.seq <= self.m.last_entry
@@ -913,11 +941,7 @@ impl Runner {
     /// A check before a test let it go on, in Step or as high as the test may.
     fn checked(&mut self, to_step: bool) {
         let step = std::mem::take(&mut self.m.step_next) || to_step;
-        self.m.start = Some(if step {
-            Start::Step
-        } else {
-            Start::StartAtLevel
-        });
+        self.m.start = Some(if step { Start::Step } else { Start::AtLevel });
     }
 
     fn judge_run(&self, i: usize, r: &RunReport) -> Does {
@@ -932,7 +956,7 @@ impl Runner {
                 ),
             );
         }
-        let recipes = &self.given.tests[i].confirm;
+        let recipes = &self.given.tests[i].recipes;
         let mut passed = Vec::new();
         let mut failed = Vec::new();
         for (n, recipe) in recipes.iter().enumerate() {
@@ -1037,16 +1061,14 @@ impl Runner {
     }
 
     fn stop_for(&mut self, by: &Actor, at_unix: f64) {
+        self.stop_between(format!("{} asked for a stop.", by.name()), at_unix);
+    }
+
+    fn stop_between(&mut self, why: String, at_unix: f64) {
         let at = self.current().unwrap_or(0);
         // Whatever the step had done is done again, and a check before is not relied on.
         self.fresh_part();
-        self.stop_at(
-            at,
-            Rule::PersonStopped,
-            vec![format!("{} asked for a stop.", by.name())],
-            Value::Null,
-            at_unix,
-        );
+        self.stop_at(at, Rule::PersonStopped, vec![why], Value::Null, at_unix);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1135,6 +1157,7 @@ impl Runner {
                 "The digest signed is not that of what is to be signed now. Read it again.",
             ));
         }
+        self.m.untouched = None;
         self.m.signatures.push(Signature {
             phase,
             by: person,
@@ -1159,6 +1182,38 @@ impl Runner {
         if let Some(at) = step {
             self.finish(at, did);
         }
+        Ok(())
+    }
+
+    /// A person's word that nobody has touched the article or its setup since the model was
+    /// measured. It is given with a signature or a release and stands until the next one.
+    pub fn declare_untouched(
+        &mut self,
+        by: &Actor,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let by_name = by.person("Saying that the setup is untouched")?.to_owned();
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(Refused::new(
+                "no_reason",
+                "That the setup is untouched is said with its reason.",
+            ));
+        }
+        self.m.untouched = Some(Word {
+            by: by_name,
+            reason: reason.to_owned(),
+        });
+        self.record(
+            at_unix,
+            None,
+            "declared_untouched",
+            by.clone(),
+            Value::Null,
+            "Says the setup is as the model was measured on it".to_owned(),
+            Some(reason.to_owned()),
+        );
         Ok(())
     }
 
@@ -1259,6 +1314,7 @@ impl Runner {
             (!reason.is_empty()).then(|| reason.to_owned()),
         );
         self.m.stop = None;
+        self.m.untouched = None;
         let step = self.m.steps[stop.step].at;
         match choice {
             Choice::End => self.m.ended = true,
@@ -1365,6 +1421,15 @@ impl Runner {
         Ok(r)
     }
 
+    /// Stop a series read back between two steps: a run held for the next one ended with the
+    /// service, and nobody is known to be at the station.
+    pub fn interrupted(&mut self, at_unix: f64) {
+        if self.state() == State::Running && !self.m.under_way {
+            let why = "The service restarted between two steps.";
+            self.stop_between(why.to_owned(), at_unix);
+        }
+    }
+
     /// The series for the Series board.
     pub fn status(&self) -> Value {
         let stopped_at = self.m.stop.as_ref().map(|s| s.step);
@@ -1411,6 +1476,7 @@ impl Runner {
                 .filter(|d| Rule::ALL.iter().any(|r| r.name() == d.rule && !r.choices().is_empty()))
                 .count(),
             "model": self.m.model.as_ref().map(|m| &m.content_hash),
+            "untouched": self.m.untouched,
             "stop": self.m.stop,
             "to_sign": match state {
                 State::Unsigned | State::WaitingForSignature => self.to_sign().ok(),

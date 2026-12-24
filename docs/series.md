@@ -6,6 +6,10 @@ test tailored to the measurement, checks the article before and after every test
 tests. It uses no AI. Every choice it makes is a rule in the table below, and wherever no rule lets
 it go on, it stops for a person.
 
+Its answer to a change in the article is graded. A large change, or a resonance that has come or
+gone, always stops for a person, and so does a gauge moved, added or missing. What a small one does
+is a term of the series that a person signs ("The Terms a Person Signs").
+
 ## What Is Built
 
 The rules, as a library: `crates/sds-control/src/series/`. It decides; it carries nothing out. It is
@@ -33,13 +37,63 @@ The runner takes one JSON object, `hertzforge-series-run/1`:
 | `source` | `SIM` |
 | `design`, `unit` | The article's design and the unit's serial number |
 | `model` | `{"find": {"setup", "ceiling_percent"}}` to measure the article, or `{"stored": {"content_hash"}}` to use a stored model |
-| `on_drifted` | `person` (the default) or `step`: what a Drifted check does |
-| `on_compared` | `person` (the default) or `step`: what a Compared Only check does, on a second unit or a re-mounted setup |
-| `tests` | One for each test of `series`, in its order: `name`, `module`, `setup` (untailored), `start` (`step` or `start_at_level`), `issued` (the reference at each control gauge, as issued) and `confirm` (the recipes that judge the run) |
+| `on_drifted` | `step` or `person`: what a Drifted check that raises no alarm does. A series that does not say is read as `person` |
+| `on_compared` | The same for a Compared Only check, on a second unit or a re-mounted setup |
+| `run_by` | `runner`, or left out. A series marked `person` is refused |
+| `identity` | What is on the station, as a run's own model load takes it (`schema/PROTOCOL.md`): `design`, `unit`, `fixture`, `mounting`. Left out: the design's name and the serial number alone |
+| `tests` | One for each test of `series`, in its order: `name`, `module`, `setup` (untailored), `start_mode` (`compare`, `step` or `at_level`), `issued` (the reference at each control gauge, as issued) and `recipes` (those that judge the run, each `name`, `version`, `digest` and its `parameters`) |
 
 A test whose series states pass conditions and that names no recipe is refused: nothing would judge
 them. Only a MIMO Random setup may be changed by tailoring. A test of any other module runs on its
 setup exactly as signed.
+
+A MIMO Random setup must hold for review (`identification.review`, which is on unless a setup turns
+it off): the hold is where the series' rules decide on the check before the test drives anything
+more. A series with one that does not is refused, `no_review_hold`.
+
+The formats `hertzforge-test-series/2` and `hertzforge-tailoring-policy/3` will carry these terms
+themselves. They are not read yet and are refused by name. The hashes of a specification, a
+derivation and a revision are Specify's: they are compared as text and never worked out here.
+
+## The Terms a Person Signs
+
+These are the words a person is shown.
+
+- **`on_drifted: step`.** "If the low-level check before or after a test reads Drifted (the response
+  has moved by more than the lower gate and less than the upper gate, with no alarm), the series goes
+  on without a person. The test that follows does not start at level: it starts from the stored model
+  and climbs its own start-up schedule under its own control and aborts. The stored model is not
+  changed. The reading, its worst band and its worst gauge are recorded."
+- **`on_drifted: person`.** "A Drifted reading stops the series for a person, who may go on (in Step),
+  repeat the check, leave the test out, or end the series."
+- **`on_compared: step`.** "If the unit on the table is not the unit the model was measured on, or the
+  setup was not declared untouched since, the check can only compare and gives no verdict. With no
+  alarm, the series goes on without a person, and every test starts from the stored model and climbs
+  its own start-up schedule. No test starts at level."
+- **`on_compared: person`.** "A compare-only check stops the series for a person, who may go on (in
+  Step), repeat the check, leave the test out, or end the series."
+
+Whatever the terms say, the series stops for a person when a check reads Changed; when it raises an
+alarm (the reading over the upper gate, one gain that explains the difference, or one gauge that
+differs from the rest); when a gauge has moved, been added or is missing; and when a check cannot be
+judged twice running. After a test there is no test left to leave out, so that release is not offered.
+
+A test's `start_mode`:
+
+- **`compare`.** The model is checked and shown, and the test identifies the system itself in its usual
+  way. The model takes no part in the control.
+- **`step`.** The stored model is the test's starting identification. The test climbs its own start-up
+  schedule. Allowed after a check that reads Current or Drifted, or a compare-only check with no alarm.
+- **`at_level`.** The test skips its start-up schedule and engages at 6 dB under full level with the
+  stored model, compares the response with the model there, and falls back to its own schedule if more
+  than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads
+  Current, on the unit the model was measured on, with the setup declared untouched by a person. The
+  runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode
+  above the one signed.
+
+**That the setup is untouched** is a person's word, given with a signature or a release and with its
+reason. It stands until the next signature or release, which gives it again or drops it, because
+whoever was at the article may have touched it. Without it a check can only compare.
 
 ## The States of a Series
 
@@ -134,7 +188,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `after_burst` | check_after | Not Judged (Burst), again | Stops | `go_on`, `again`, `end` |
 | `after_not_this` | check_after | As `before_not_this` | Stops | `again`, `end` |
 | `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `again`, `end` |
-| `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for | Stops | `resume`, `end` |
+| `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `resume`, `end` |
 
 What no acceptance allows, `tailored_refused`:
 
@@ -174,12 +228,13 @@ series stops at once. Otherwise no further step begins. The runner does not end 
 the caller is told that a step is under way and sends the module's own stop.
 
 **After a restart.** The runner's state is written out and read back whole. A step that was under
-way is not taken as done: its outcome is not known, so the series stops there.
+way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
+stops as well, and a test that had been checked and not started is checked again.
 
 ## What Is Never Raised
 
-The start mode given to a test is the lowest of the signed one and whatever the checks and the
-model's unit allow. No release raises it. A drift never changes the signed setup or the model: the
+The start mode given to a test is the lowest of the signed one and whatever the checks, the model's
+unit and a person's word that the setup is untouched allow. No release raises it. A drift never changes the signed setup or the model: the
 model a test ends on is recorded and offered to nobody by itself. To use it, a person tailors again
 and signs again.
 
@@ -189,7 +244,7 @@ One entry for each decision, in order and never changed: its number, the time, t
 the rule, who acted (`the rules`, or a person or an agent by name), what the step answered, what was
 done, and the reason a person gave. Signatures, starts, stops, releases and the end are entries too.
 Their names, beside the rules above, are `signed_series`, `signed_setups`, `started`,
-`stop_asked`, `released` and `series_completed`.
+`stop_asked`, `released`, `declared_untouched` and `series_completed`.
 
 What each step answered is kept in the entry whole, so a reader needs nothing else to see why the
 series did what it did. The entries are not yet written to a file or read by the analysis side; that

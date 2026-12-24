@@ -3124,7 +3124,9 @@
             "format": {"const": "hertzforge-series-run/1"},
             "source": {"const": "SIM"},
             "on_drifted": {"enum": ["person", "step"]},
-            "on_compared": {"enum": ["person", "step"]}
+            "on_compared": {"enum": ["person", "step"]},
+            "run_by": {"enum": ["person", "runner"]},
+            "identity": {"type": "object"}
           }
         }
       }
@@ -3149,7 +3151,7 @@
     "seriesStatus": {
       "type": "object",
       "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
-                   "to_sign", "started_unix", "started_by", "signatures"],
+                   "to_sign", "started_unix", "started_by", "signatures", "untouched"],
       "additionalProperties": false,
       "properties": {
         "state": {"enum": ["none", "unsigned", "ready", "running", "waiting_for_signature",
@@ -3180,6 +3182,16 @@
         },
         "stops": {"type": "integer", "minimum": 0},
         "model": {"type": ["string", "null"]},
+        "untouched": {
+          "description": "A person's word that nobody has touched the setup since the model was measured, or null.",
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["by", "reason"], "additionalProperties": false,
+              "properties": {"by": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}
+            }
+          ]
+        },
         "stop": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesStop"}]},
         "to_sign": {
           "oneOf": [
@@ -3247,7 +3259,7 @@
           "oneOf": [
             {"$ref": "#/$defs/seriesRule"},
             {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
-                      "series_completed"]}
+                      "declared_untouched", "series_completed"]}
           ]
         },
         "by": {"$ref": "#/$defs/seriesActor"},

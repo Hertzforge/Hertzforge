@@ -4,7 +4,7 @@
   "result": {
     "state": "unsigned",
     "name": "Bracket, vertical",
-    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
     "step": null,
     "steps": [
       {
@@ -62,10 +62,11 @@
     },
     "stops": 0,
     "model": null,
+    "untouched": null,
     "stop": null,
     "to_sign": {
       "phase": "series",
-      "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+      "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
       "shown": {
         "format": "hertzforge-series-run/1",
         "name": "Bracket, vertical",
@@ -230,7 +231,7 @@
                 "full_level_s": 60
               }
             },
-            "start": "start_at_level",
+            "start_mode": "at_level",
             "issued": [
               {
                 "gauge": "1Z",
@@ -267,7 +268,7 @@
                 ]
               }
             ],
-            "confirm": [
+            "recipes": [
               {
                 "name": "random.within_tolerance",
                 "version": 1

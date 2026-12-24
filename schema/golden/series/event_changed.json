@@ -5,7 +5,7 @@
   "data": {
     "state": "stopped",
     "name": "Bracket, vertical",
-    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
     "step": 3,
     "steps": [
       {
@@ -30,7 +30,7 @@
         "by": "person",
         "state": "done",
         "test": null,
-        "detail": "Signed 7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1"
+        "detail": "Signed 0af5eaf61982f8beffba832bf25db837d6c5f7a5f394454f0b5e1f4bdb8f5b86"
       },
       {
         "index": 3,
@@ -63,6 +63,10 @@
     },
     "stops": 1,
     "model": "aaaa",
+    "untouched": {
+      "by": "A. Engineer",
+      "reason": "Nobody was at the station"
+    },
     "stop": {
       "rule": "before_changed",
       "step": 3,
@@ -130,13 +134,13 @@
         "phase": "series",
         "by": "A. Engineer",
         "at_unix": 10.0,
-        "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5"
+        "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64"
       },
       {
         "phase": "setups",
         "by": "A. Engineer",
         "at_unix": 12.0,
-        "digest": "7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1"
+        "digest": "0af5eaf61982f8beffba832bf25db837d6c5f7a5f394454f0b5e1f4bdb8f5b86"
       }
     ]
   }

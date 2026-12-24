@@ -104,7 +104,7 @@ pub fn setup_entry(given: &Given, i: usize, kept: &Kept) -> Value {
         "level": t.level,
         "controls": t.controls,
         "control_law": t.control_law,
-        "start": test.start.name(),
+        "start_mode": test.start_mode.name(),
         "setup": crate::approvals::digest(&test.module, &t.setup),
     })
 }
@@ -118,11 +118,13 @@ pub fn sequence_of(given: &Given, kept: &[(usize, &Value)]) -> Result<Sequence, 
         let test = &given.tests[*i];
         steps
             .push(json!({"step": "run", "module": test.module, "name": test.name, "setup": setup}));
-        for c in &test.confirm {
-            steps.push(
-                json!({"step": "confirm", "name": c.name, "version": c.version,
-                              "parameters": c.parameters}),
-            );
+        for c in &test.recipes {
+            let mut step = json!({"step": "confirm", "name": c.name, "version": c.version,
+                                  "parameters": c.parameters});
+            if let Some(d) = &c.digest {
+                step["digest"] = json!(d);
+            }
+            steps.push(step);
         }
     }
     let file = json!({"format": sequence::FORMAT, "name": given.name, "steps": steps});

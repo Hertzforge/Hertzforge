@@ -167,7 +167,7 @@
               "full_level_s": 60
             }
           },
-          "start": "start_at_level",
+          "start_mode": "at_level",
           "issued": [
             {
               "gauge": "1Z",
@@ -204,7 +204,7 @@
               ]
             }
           ],
-          "confirm": [
+          "recipes": [
             {
               "name": "random.within_tolerance",
               "version": 1

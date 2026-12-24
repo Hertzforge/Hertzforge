@@ -5,6 +5,94 @@
     "entries": [
       {
         "seq": 7,
+        "at_unix": 1004.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "revision_as_signed",
+        "by": "rules",
+        "saw": {
+          "outcome": "tailored",
+          "revision": {
+            "revision": "B-t1",
+            "issued_sha256": "A B",
+            "specification_sha256": "A B-t1",
+            "derivation_sha256": "derived",
+            "model_hash": "aaaa",
+            "level": 3,
+            "controls": [
+              "1Z",
+              "2Z"
+            ],
+            "control_law": "each control by itself",
+            "changes": [
+              {
+                "class": "notches",
+                "start_hz": 350.0,
+                "stop_hz": 450.0,
+                "depth_db": 3.1
+              }
+            ],
+            "outside": [],
+            "setup": {
+              "title": "Random",
+              "channels": {
+                "controls": [
+                  {
+                    "channel": 1,
+                    "abort_db": [
+                      6,
+                      6
+                    ]
+                  },
+                  {
+                    "channel": 2,
+                    "abort_db": [
+                      6,
+                      6
+                    ]
+                  }
+                ],
+                "drives": [
+                  {
+                    "channel": 5,
+                    "ceiling_vrms": 2
+                  }
+                ],
+                "limits": [
+                  {
+                    "channel": 3,
+                    "ceiling": 1.0
+                  }
+                ]
+              },
+              "reference": {
+                "kind": "file",
+                "path": "tailored",
+                "sha256": "tailored"
+              },
+              "law": {
+                "id": "pinv_closed"
+              },
+              "schedule": {
+                "levels": [
+                  {
+                    "db": -6
+                  },
+                  {
+                    "db": 0
+                  }
+                ],
+                "full_level_s": 60
+              }
+            }
+          }
+        },
+        "did": "B-t1 is as signed; checks the article",
+        "reason": null
+      },
+      {
+        "seq": 8,
         "at_unix": 1005.0,
         "step": 3,
         "kind": "check_before",
@@ -58,7 +146,7 @@
         "reason": null
       },
       {
-        "seq": 8,
+        "seq": 9,
         "at_unix": 30.0,
         "step": 3,
         "kind": "check_before",
@@ -75,7 +163,7 @@
         "reason": "A bolt was tightened"
       },
       {
-        "seq": 9,
+        "seq": 10,
         "at_unix": 1006.0,
         "step": 4,
         "kind": "run",
@@ -113,7 +201,7 @@
         "reason": null
       },
       {
-        "seq": 10,
+        "seq": 11,
         "at_unix": 1007.0,
         "step": 5,
         "kind": "check_after",
@@ -167,7 +255,7 @@
         "reason": null
       },
       {
-        "seq": 11,
+        "seq": 12,
         "at_unix": 1007.0,
         "step": null,
         "kind": null,
@@ -179,6 +267,6 @@
         "reason": null
       }
     ],
-    "last": 11
+    "last": 12
   }
 }

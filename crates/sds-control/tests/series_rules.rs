@@ -75,9 +75,9 @@ fn series(names: &[&str]) -> Value {
         "on_drifted": "step", "on_compared": "step",
         "tests": names.iter().map(|n| json!({
             "name": n, "module": "mimo_random", "setup": setup("issued"),
-            "start": "start_at_level",
+            "start_mode": "at_level",
             "issued": [curve("1Z", [0.04; 5]), curve("2Z", [0.02; 5])],
-            "confirm": [{"name": "random.within_tolerance", "version": 1}],
+            "recipes": [{"name": "random.within_tolerance", "version": 1}],
         })).collect::<Vec<_>>(),
     })
 }
@@ -309,7 +309,11 @@ fn go(r: &mut Runner, s: &mut Script) -> Next {
                 phase: Phase::Setups,
                 digest,
                 ..
-            } => r.sign(&person(), &digest, 12.0).unwrap(),
+            } => {
+                r.sign(&person(), &digest, 12.0).unwrap();
+                r.declare_untouched(&person(), "Nobody was at the station", 12.0)
+                    .unwrap();
+            }
             next => return next,
         }
     }
@@ -442,7 +446,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
         Rule::BeforeNotThis => (one, s().with("before A", check(After, "current"))),
         Rule::RunRecipe => (
             one,
-            s().with("run A", completed(Start::StartAtLevel, "not_judged")),
+            s().with("run A", completed(Start::AtLevel, "not_judged")),
         ),
         Rule::RunNotStarted => (
             one,
@@ -466,7 +470,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
         Rule::RunAbove => (
             one,
             s().with("before A", check(Before, "drifted"))
-                .with("run A", completed(Start::StartAtLevel, "pass")),
+                .with("run A", completed(Start::AtLevel, "pass")),
         ),
         Rule::AfterDriftedStep => (one, s().with("after A", check(After, "drifted"))),
         Rule::AfterDrifted => (asks_person, s().with("after A", check(After, "drifted"))),
@@ -484,7 +488,11 @@ fn script_for(rule: Rule) -> (Value, Script) {
             s().with("after A", burst(After))
                 .with("after A", burst(After)),
         ),
-        Rule::AfterNotThis => (one, s().with("after A", check(Before, "current"))),
+        Rule::AfterNotThis => {
+            let mut e = entry(After, "current", 0.02);
+            e["kind"] = json!("closing");
+            (one, s().with("after A", checked(e)))
+        }
         Rule::StepFailed => (one, s().with("predict A", failed())),
         // Played by hand: nothing the station answers makes it.
         Rule::PersonStopped => (one, s()),
@@ -595,15 +603,23 @@ fn a_series_all_current_and_inside_policy_needs_a_person_only_to_sign() {
             "after B",
         ]
     );
-    assert_eq!(s.starts("A"), [Start::StartAtLevel]);
-    assert_eq!(s.starts("B"), [Start::StartAtLevel]);
+    assert_eq!(s.starts("A"), [Start::AtLevel]);
+    assert_eq!(s.starts("B"), [Start::AtLevel]);
     let by_people: Vec<&str> = r
         .decisions()
         .iter()
         .filter(|d| d.by != Actor::Rules)
         .map(|d| d.rule.as_str())
         .collect();
-    assert_eq!(by_people, ["signed_series", "started", "signed_setups"]);
+    assert_eq!(
+        by_people,
+        [
+            "signed_series",
+            "started",
+            "signed_setups",
+            "declared_untouched"
+        ]
+    );
     let seqs: Vec<u64> = r.decisions().iter().map(|d| d.seq).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
     let status = r.status();
@@ -616,7 +632,7 @@ fn a_series_all_current_and_inside_policy_needs_a_person_only_to_sign() {
 fn the_highest_a_run_may_go_is_what_was_signed_and_what_every_check_allows() {
     // Signed to start in Step, a Current check does not raise it.
     let mut raw = series(&["A"]);
-    raw["tests"][0]["start"] = json!("step");
+    raw["tests"][0]["start_mode"] = json!("step");
     let (_, s, _) = run(&raw, Script::default());
     assert_eq!(s.starts("A"), [Start::Step]);
 
@@ -626,13 +642,13 @@ fn the_highest_a_run_may_go_is_what_was_signed_and_what_every_check_allows() {
     assert_eq!(next, Next::Completed);
     assert_eq!(
         (s.starts("A"), s.starts("B")),
-        (vec![Start::Step], vec![Start::StartAtLevel])
+        (vec![Start::Step], vec![Start::AtLevel])
     );
 
     // Drifted after a test: the next in Step though its own check is Current.
     let (_, s, _) = run(&series(&["A", "B", "C"]), drifted("after A", When::After));
     assert_eq!(s.starts("B"), [Start::Step]);
-    assert_eq!(s.starts("C"), [Start::StartAtLevel]);
+    assert_eq!(s.starts("C"), [Start::AtLevel]);
 
     // A drift changes neither the setup nor the model.
     let models: BTreeSet<_> = s
@@ -644,6 +660,60 @@ fn the_highest_a_run_may_go_is_what_was_signed_and_what_every_check_allows() {
         })
         .collect();
     assert_eq!(models, BTreeSet::from([MODEL.to_owned()]));
+}
+
+/// At level takes a person's word that nobody touched the setup, and the word ends with the
+/// next act of a person at the series.
+#[test]
+fn no_test_starts_at_level_without_a_persons_word_that_the_setup_is_untouched() {
+    let raw = series(&["A", "B"]);
+    let mut r = started(&raw);
+    let mut s = Script::default().with("after A", check(When::After, "changed"));
+    let agent = Actor::Agent("Bench agent".into());
+    let refused = r.declare_untouched(&agent, "x", 1.0).unwrap_err();
+    assert_eq!(refused.reason, "person_only");
+    let refused = r.declare_untouched(&person(), "  ", 1.0).unwrap_err();
+    assert_eq!(refused.reason, "no_reason");
+    go(&mut r, &mut s);
+    assert_eq!(s.starts("A"), [Start::AtLevel]);
+    assert_eq!(r.status()["untouched"]["by"], "A. Engineer");
+    r.release(&person(), Choice::GoOn, "a washer was replaced", 30.0)
+        .unwrap();
+    assert_eq!(r.status()["untouched"], Value::Null);
+    // The check is told so too: its most is Step, and it carries no word.
+    let Next::Act(act) = r.begin() else { panic!() };
+    r.answer(s.carry_out(&act), 31.0).unwrap();
+    let Next::Act(act) = r.begin() else { panic!() };
+    assert!(matches!(
+        *act,
+        Act::Check {
+            most: Start::Step,
+            untouched: None,
+            ..
+        }
+    ));
+    r.answer(s.carry_out(&act), 32.0).unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(s.starts("B"), [Start::Step]);
+
+    // Nobody said it at the second signature: the same.
+    let (mut r, mut s) = (started(&series(&["A"])), Script::default());
+    drive(&mut r, &mut s).unwrap();
+    sign(&mut r, Phase::Setups);
+    assert_eq!(drive(&mut r, &mut s).unwrap(), Next::Completed);
+    assert_eq!(s.starts("A"), [Start::Step]);
+}
+
+#[test]
+fn a_test_signed_to_compare_never_takes_the_model() {
+    let mut raw = series(&["A"]);
+    raw["tests"][0]["start_mode"] = json!("compare");
+    let s = Script::default().with("run A", completed(Start::Compare, "pass"));
+    let (_, s, next) = run(&raw, s);
+    assert_eq!(next, Next::Completed);
+    assert_eq!(s.starts("A"), [Start::Compare]);
+    let s = Script::default().with("run A", completed(Start::Step, "pass"));
+    assert_eq!(stopped_by(&run(&raw, s).0), Rule::RunAbove);
 }
 
 #[test]
@@ -806,8 +876,8 @@ fn a_second_unit_never_starts_at_level_on_the_first_units_model() {
     let (_, s, _) = run(&raw, odd);
     assert_eq!(s.starts("A"), [Start::Step]);
 
-    // Left to itself the series asks a person about each such check.
-    raw.as_object_mut().unwrap().remove("on_compared");
+    // A series may ask for a person at each such check.
+    raw["on_compared"] = json!("person");
     let (r, s, _) = run(&raw, script());
     assert_eq!(stopped_by(&r), Rule::BeforeCompared);
     assert_eq!(s.count("run A"), 0);
@@ -822,15 +892,78 @@ fn a_second_unit_never_starts_at_level_on_the_first_units_model() {
 }
 
 #[test]
-fn a_drifted_check_stops_unless_the_series_says_otherwise() {
+fn a_drifted_check_stops_where_the_series_says_so() {
     let mut raw = series(&["A"]);
-    raw.as_object_mut().unwrap().remove("on_drifted");
+    raw["on_drifted"] = json!("person");
     for (k, when, rule) in [
         ("before A", When::Before, Rule::BeforeDrifted),
         ("after A", When::After, Rule::AfterDrifted),
     ] {
         let (r, _, _) = run(&raw, Script::default().with(k, check(when, "drifted")));
         assert_eq!(stopped_by(&r), rule);
+    }
+}
+
+#[test]
+fn a_series_that_does_not_say_stops_for_a_person_at_a_small_change() {
+    let mut raw = series(&["A"]);
+    for k in ["on_drifted", "on_compared"] {
+        raw.as_object_mut().unwrap().remove(k);
+    }
+    for (verdict, rule) in [
+        ("drifted", Rule::BeforeDrifted),
+        ("compared_only", Rule::BeforeCompared),
+    ] {
+        let s = Script::default().with("before A", check(When::Before, verdict));
+        assert_eq!(stopped_by(&run(&raw, s).0), rule);
+    }
+}
+
+#[test]
+fn under_step_a_small_change_is_recorded_and_a_large_one_still_stops() {
+    let raw = series(&["A", "B"]);
+    // Small: recorded, and what follows is in Step.
+    for (verdict, before, after) in [
+        ("drifted", "before_drifted_step", "after_drifted_step"),
+        (
+            "compared_only",
+            "before_compared_step",
+            "after_compared_step",
+        ),
+    ] {
+        let of = |when| {
+            let mut e = entry(when, verdict, 0.08);
+            if verdict == "compared_only" {
+                e["setup"] = json!("remounted");
+            }
+            checked(e)
+        };
+        let s = Script::default()
+            .with("before A", of(When::Before))
+            .with("after A", of(When::After));
+        let (r, s, next) = run(&raw, s);
+        assert_eq!(next, Next::Completed, "{:?}", rules(&r));
+        assert!(rules(&r).contains(&before) && rules(&r).contains(&after));
+        assert_eq!(
+            (s.starts("A"), s.starts("B")),
+            (vec![Start::Step], vec![Start::Step])
+        );
+    }
+    // Large: a person's, whatever the terms say.
+    for (when, k) in [(When::Before, "before A"), (When::After, "after A")] {
+        let mut alarmed = entry(when, "drifted", 0.08);
+        alarmed["sorting"] = json!([{"pattern": "one_gauge"}]);
+        let mut partial = entry(when, "compared_only", 0.08);
+        partial["setup"] = json!("partial");
+        let changed = entry(when, "changed", 0.4);
+        let rules = match when {
+            When::Before => [Rule::BeforeAlarm, Rule::BeforeCompared, Rule::BeforeChanged],
+            When::After => [Rule::AfterAlarm, Rule::AfterCompared, Rule::AfterChanged],
+        };
+        for (e, rule) in [alarmed, partial, changed].into_iter().zip(rules) {
+            let (r, _, _) = run(&raw, Script::default().with(k, checked(e)));
+            assert_eq!(stopped_by(&r), rule);
+        }
     }
 }
 
@@ -1206,7 +1339,7 @@ fn the_first_signature_covers_every_member_of_the_series() {
     let raw = series(&["A"]);
     let r = started(&raw);
     for (path, value) in [
-        ("/tests/0/start", json!("step")),
+        ("/tests/0/start_mode", json!("step")),
         ("/tests/0/issued/0/psd/0", json!(0.05)),
         ("/tests/0/setup/schedule/full_level_s", json!(61)),
         ("/policy/classes/notches/bands/0/deepest_db", json!(12.0)),
@@ -1341,7 +1474,11 @@ fn a_series_saved_and_restored_between_steps_goes_the_same_way() {
                 let o = s.carry_out(&act);
                 r.answer(o, s.now()).unwrap();
             }
-            Next::Sign { digest, .. } => r.sign(&person(), &digest, 12.0).unwrap(),
+            Next::Sign { digest, .. } => {
+                r.sign(&person(), &digest, 12.0).unwrap();
+                r.declare_untouched(&person(), "Nobody was at the station", 12.0)
+                    .unwrap();
+            }
             Next::Completed => break,
             other => panic!("{other:?}"),
         }
@@ -1375,6 +1512,29 @@ fn a_restart_during_a_step_stops_there_and_a_run_is_not_taken_as_done() {
             .unwrap();
         assert_eq!(go(&mut back, &mut s), Next::Completed, "{during}");
     }
+}
+
+/// Between two steps a restart stops the series too: a run held for the next step ended with
+/// the service.
+#[test]
+fn a_restart_between_steps_stops_and_the_test_is_checked_again() {
+    let (mut r, mut s) = (started(&series(&["A"])), Script::default());
+    drive(&mut r, &mut s).unwrap();
+    sign(&mut r, Phase::Setups);
+    while s.count("before A") == 0 {
+        let Next::Act(act) = r.begin() else { panic!() };
+        r.answer(s.carry_out(&act), 20.0).unwrap();
+    }
+    let mut back = Runner::restore(&r.save(), 40.0).unwrap();
+    back.interrupted(40.0);
+    assert_eq!(stopped_by(&back), Rule::PersonStopped);
+    back.release(&person(), Choice::Resume, "", 41.0).unwrap();
+    assert_eq!(go(&mut back, &mut s), Next::Completed);
+    assert_eq!((s.count("before A"), s.count("run A")), (2, 1));
+    // Nothing is stopped that waits for a person or is over.
+    let was = back.clone();
+    back.interrupted(42.0);
+    assert_eq!(back, was);
 }
 
 #[test]
@@ -1446,6 +1606,23 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
             "bad_format",
         ),
         (
+            "/policy/format",
+            json!("hertzforge-tailoring-policy/3"),
+            "format_not_read_yet",
+        ),
+        (
+            "/series/format",
+            json!("hertzforge-test-series/2"),
+            "format_not_read_yet",
+        ),
+        ("/run_by", json!("person"), "run_by_person"),
+        ("/identity/unit/serial", json!("SN 8"), "other_identity"),
+        (
+            "/tests/0/setup/identification",
+            json!({"review": false}),
+            "no_review_hold",
+        ),
+        (
             "/policy/classes/reshape/state",
             json!("without_person"),
             "bad_policy",
@@ -1453,12 +1630,16 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
         ("/model/find/ceiling_percent", json!(110.0), "bad_ceiling"),
         ("/tests", json!([]), "no_tests"),
         ("/tests/0/name", json!("Z"), "other_tests"),
-        ("/tests/0/confirm", json!([]), "pass_condition_not_judged"),
+        ("/tests/0/recipes", json!([]), "pass_condition_not_judged"),
         ("/tests/0/issued", json!([]), "no_issued_reference"),
         ("/tests/0/module", json!("model_finder"), "not_a_sequence"),
         ("/tests/0/setup", json!(3), "not_a_sequence"),
     ] {
         let mut raw = series(&["A"]);
+        raw["run_by"] = json!("runner");
+        raw["identity"] = json!({"design": {"name": "Bracket"}, "unit": {"serial": "SN 7"}});
+        raw["tests"][0]["setup"]["identification"] = json!({});
+        assert!(Runner::new(&raw).is_ok());
         *raw.pointer_mut(path).unwrap() = value;
         let problems = Runner::new(&raw).unwrap_err();
         assert!(

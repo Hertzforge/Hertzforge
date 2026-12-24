@@ -7,31 +7,48 @@ use super::tailored::Curve;
 use crate::mimo::model::Mode;
 use crate::sequence::{ConfirmStep, Problem};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 pub const FORMAT: &str = "hertzforge-series-run/1";
 pub const SERIES_FORMAT: &str = "hertzforge-test-series/1";
 pub const POLICY_FORMAT: &str = "hertzforge-tailoring-policy/2";
 
-/// How a test starts from the model, the lower first.
+/// A test's `start_mode`: how much of the model its start takes, the least first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Start {
+    /// The model is compared, and the test identifies the system itself.
+    Compare,
+    /// The model is the starting identification, and the test climbs its own schedule.
     #[default]
     Step,
-    StartAtLevel,
+    /// The start-up schedule is skipped.
+    AtLevel,
 }
 
 impl Start {
     pub fn mode(self) -> Mode {
         match self {
+            Start::Compare => Mode::Compare,
             Start::Step => Mode::Step,
-            Start::StartAtLevel => Mode::StartAtLevel,
+            Start::AtLevel => Mode::StartAtLevel,
+        }
+    }
+
+    pub fn of(mode: Mode) -> Start {
+        match mode {
+            Mode::Compare => Start::Compare,
+            Mode::Step => Start::Step,
+            Mode::StartAtLevel => Start::AtLevel,
         }
     }
 
     pub fn name(self) -> &'static str {
-        self.mode().name()
+        match self {
+            Start::Compare => "compare",
+            Start::Step => "step",
+            Start::AtLevel => "at_level",
+        }
     }
 }
 
@@ -39,10 +56,11 @@ impl Start {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnFinding {
-    /// Stop for a person.
+    /// Stop for a person: what a series that does not say is read as, since nobody was
+    /// shown the other.
     #[default]
     Person,
-    /// Go on in Step.
+    /// Record it and go on in Step.
     Step,
 }
 
@@ -64,6 +82,9 @@ pub enum ModelFrom {
 pub struct Recipe {
     pub name: String,
     pub version: u64,
+    /// The recipe's digest: a verdict of another is not taken.
+    #[serde(default)]
+    pub digest: Option<String>,
     #[serde(default)]
     pub parameters: Map<String, Value>,
 }
@@ -75,7 +96,7 @@ impl Recipe {
             name: self.name.clone(),
             criteria: Value::Null,
             version: Some(self.version),
-            digest: None,
+            digest: self.digest.clone(),
             run: None,
             inputs: Vec::new(),
             parameters: self.parameters.clone(),
@@ -90,10 +111,10 @@ pub struct Test {
     pub name: String,
     pub module: String,
     pub setup: Value,
-    pub start: Start,
+    pub start_mode: Start,
     /// The reference at each control gauge, as issued.
     pub issued: Vec<Curve>,
-    pub confirm: Vec<Recipe>,
+    pub recipes: Vec<Recipe>,
     pub specification_sha256: String,
     pub control_law: String,
 }
@@ -108,6 +129,10 @@ struct File {
     source: String,
     design: String,
     unit: String,
+    #[serde(default)]
+    identity: Option<Value>,
+    #[serde(default)]
+    run_by: Option<RunBy>,
     model: ModelFrom,
     #[serde(default)]
     on_drifted: OnFinding,
@@ -123,13 +148,31 @@ struct TestFile {
     module: String,
     setup: Value,
     #[serde(default)]
-    start: Start,
+    start_mode: Start,
     issued: Vec<Curve>,
     #[serde(default)]
-    confirm: Vec<Recipe>,
+    recipes: Vec<Recipe>,
+}
+
+/// Who runs a series: a term of it that a person signs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RunBy {
+    Person,
+    Runner,
 }
 
 // ---- the Specify workspace's files -----------------------------------------------------
+//
+// `hertzforge-test-series/2` and `hertzforge-tailoring-policy/3` are read here when they are
+// on a branch this can be tested against. Version 2 carries `on_drifted`, `on_compared` and
+// `run_by` itself, and `module`, `start_mode`, `setup` and `recipes` on each of its tests: this
+// is where they take the place of the members of `File` and `TestFile` of the same names, and
+// the only place. The hashes of a specification, a derivation and an issued revision are
+// Specify's own: they are compared as text and never worked out here.
+
+/// The formats to come, refused by name until then.
+const NOT_READ_YET: [&str; 2] = ["hertzforge-test-series/2", "hertzforge-tailoring-policy/3"];
 
 #[derive(Deserialize)]
 struct TestSeries {
@@ -252,6 +295,8 @@ pub struct Given {
     pub policy: Policy,
     pub design: String,
     pub unit: String,
+    /// What is on the station, as a run's own model load is told it.
+    pub identity: Value,
     pub model: ModelFrom,
     pub on_drifted: OnFinding,
     pub on_compared: OnFinding,
@@ -283,11 +328,19 @@ impl Given {
             (&policy.format, POLICY_FORMAT),
         ] {
             if found != wanted {
-                out.push(problem(
-                    None,
-                    "bad_format",
-                    format!("It is \"{found}\", not \"{wanted}\"."),
-                ));
+                out.push(if NOT_READ_YET.contains(&found.as_str()) {
+                    problem(
+                        None,
+                        "format_not_read_yet",
+                        format!("\"{found}\" is not read yet, only \"{wanted}\"."),
+                    )
+                } else {
+                    problem(
+                        None,
+                        "bad_format",
+                        format!("It is \"{found}\", not \"{wanted}\"."),
+                    )
+                });
             }
         }
         if f.source != "SIM" {
@@ -302,6 +355,25 @@ impl Given {
                 None,
                 "no_name",
                 "A series names itself, the article's design and the unit.",
+            ));
+        }
+        if f.run_by == Some(RunBy::Person) {
+            out.push(problem(
+                None,
+                "run_by_person",
+                "The series says a person runs it (run_by), so the runner does not.",
+            ));
+        }
+        let identity = f
+            .identity
+            .unwrap_or_else(|| json!({"design": {"name": f.design}, "unit": {"serial": f.unit}}));
+        if identity["design"]["name"] != f.design.as_str()
+            || identity["unit"]["serial"] != f.unit.as_str()
+        {
+            out.push(problem(
+                None,
+                "other_identity",
+                "Its identity names another design or unit than the series does.",
             ));
         }
         if policy.classes.reshape.state == Allowed::WithoutPerson {
@@ -341,7 +413,7 @@ impl Given {
             if ours_twice(&theirs, i) {
                 out.push(problem(Some(i), "other_tests", "Two tests have one name."));
             }
-            if !said.pass_conditions.is_empty() && t.confirm.is_empty() {
+            if !said.pass_conditions.is_empty() && t.recipes.is_empty() {
                 out.push(problem(
                     Some(i),
                     "pass_condition_not_judged",
@@ -358,13 +430,24 @@ impl Given {
                     format!("{} does not state its issued reference whole.", t.name),
                 ));
             }
+            if t.module == "mimo_random" && t.setup["identification"]["review"] == false {
+                out.push(problem(
+                    Some(i),
+                    "no_review_hold",
+                    format!(
+                        "{}'s setup does not hold for review (identification.review), so the \
+                         test would start before the check was judged by the series' rules.",
+                        t.name
+                    ),
+                ));
+            }
             tests.push(Test {
                 name: t.name,
                 module: t.module,
                 setup: t.setup,
-                start: t.start,
+                start_mode: t.start_mode,
                 issued: t.issued,
-                confirm: t.confirm,
+                recipes: t.recipes,
                 specification_sha256: said.specification.sha256.clone(),
                 control_law: said.control_law.clone(),
             });
@@ -375,6 +458,7 @@ impl Given {
             policy,
             design: f.design,
             unit: f.unit,
+            identity,
             model: f.model,
             on_drifted: f.on_drifted,
             on_compared: f.on_compared,
