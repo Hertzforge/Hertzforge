@@ -333,48 +333,19 @@ fn stopped_by(r: &Runner) -> Rule {
 
 // ---- the table --------------------------------------------------------------------------
 
-/// The rows of the guide's table: rule, step, releases.
-fn guide() -> Vec<(String, String, Vec<String>)> {
-    let text = include_str!("../../../docs/series.md");
-    let part = text.split("\n## The Rules\n").nth(1).unwrap();
-    let part = part.split("\n## ").next().unwrap();
-    part.lines()
-        .filter(|l| l.starts_with("| `"))
-        .map(|l| {
-            let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
-            assert_eq!(cells.len(), 5, "{l}");
-            let named = |c: &str| {
-                c.split('`')
-                    .skip(1)
-                    .step_by(2)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            };
-            (
-                named(cells[0])[0].clone(),
-                cells[1].to_owned(),
-                named(cells[4]),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn the_guide_and_the_code_have_the_same_rules_and_releases() {
-    let code: Vec<(String, BTreeSet<String>)> = Rule::ALL
-        .iter()
-        .map(|r| {
-            (
-                r.name().to_owned(),
-                r.choices().iter().map(|c| c.name().to_owned()).collect(),
-            )
-        })
-        .collect();
-    let guide: Vec<(String, BTreeSet<String>)> = guide()
-        .into_iter()
-        .map(|(r, _, c)| (r, c.into_iter().collect()))
-        .collect();
-    assert_eq!(guide, code);
+/// Hold `value` to `schema/golden/<name>`. Run with `HERTZFORGE_WRITE_SERIES_GOLDEN=1` to
+/// write it.
+fn golden(name: &str, value: &Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schema/golden")
+        .join(name);
+    if std::env::var_os("HERTZFORGE_WRITE_SERIES_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = serde_json::to_string_pretty(value).unwrap() + "\n";
+        std::fs::write(&path, text).unwrap();
+    }
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held, *value, "{name}");
 }
 
 /// One script for each rule of the table, and the series it is played on.
@@ -522,7 +493,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
 
 #[test]
 fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
-    let steps: HashMap<String, String> = guide().into_iter().map(|(r, s, _)| (r, s)).collect();
+    let mut table = Vec::new();
     for rule in Rule::ALL.iter().copied() {
         let (raw, script) = script_for(rule);
         let mut r = started(&raw);
@@ -536,14 +507,15 @@ fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
         assert_eq!(made.len(), 1, "{name}: {:?}", rules(&r));
         assert_eq!(made[0].by, Actor::Rules, "{name}");
         assert!(!made[0].did.is_empty(), "{name}");
-        // The step is the one the guide gives.
-        if !steps[name].starts_with("any") {
-            assert_eq!(
-                made[0].kind.as_deref(),
-                Some(steps[name].as_str()),
-                "{name}"
-            );
-        }
+        table.push(json!({
+            "rule": name,
+            "step": match rule {
+                Rule::StepFailed => Some("any but run"),
+                Rule::PersonStopped => Some("any"),
+                _ => made[0].kind.as_deref(),
+            },
+            "choices": rule.choices(),
+        }));
         if rule.choices().is_empty() {
             assert_eq!(next, Next::Completed, "{name}: {:?}", rules(&r));
         } else {
@@ -564,6 +536,8 @@ fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
             );
         }
     }
+    // `tests/test_series_schema.py` holds the guide's table to this file.
+    golden("series_rules.json", &json!(table));
 }
 
 /// Every release of every stop, from every rule: the series goes on to its end or ends.
@@ -1544,4 +1518,71 @@ fn the_rules_reach_nothing_outside_themselves() {
         }
     }
     assert_eq!(read, 6);
+}
+
+// ---- the protocol's examples --------------------------------------------------------------
+
+/// `schema/golden/series/`: the frames of the contract (schema/PROTOCOL.md, "Series Run by
+/// Rules"), each status and record as the runner makes it.
+#[test]
+fn the_golden_frames_are_what_the_runner_says() {
+    let mut raw = series(&["A"]);
+    raw["on_drifted"] = json!("person");
+    let mut ids = 0..;
+    let mut frames: Vec<(&str, Value)> = Vec::new();
+    let mut request = |method: &str, params: Value| json!({"type": "request", "id": ids.next().unwrap(), "method": method, "params": params});
+    let answer =
+        |to: &Value, result: Value| json!({"type": "response", "id": to["id"], "result": result});
+
+    let mut r = Runner::new(&raw).unwrap();
+    let load = request("series.load", json!({"series": raw}));
+    frames.push(("response_load", answer(&load, r.status())));
+    frames.push(("request_load", load));
+    let digest = r.status()["to_sign"]["digest"].clone();
+    let sign_it = request("series.sign", json!({"digest": digest}));
+    let refused = r
+        .sign(
+            &Actor::Agent("Bench agent".into()),
+            digest.as_str().unwrap(),
+            9.0,
+        )
+        .unwrap_err();
+    frames.push((
+        "response_sign_refused",
+        json!({"type": "response", "id": sign_it["id"],
+               "error": {"code": refused.reason, "message": refused.message}}),
+    ));
+    frames.push(("request_sign", sign_it));
+    sign(&mut r, Phase::Series);
+    r.start(&Actor::Agent("Bench agent".into()), 11.0).unwrap();
+    frames.push(("request_start", request("series.start", json!({}))));
+
+    let mut s = Script::default().with("before A", check(When::Before, "changed"));
+    drive(&mut r, &mut s).unwrap();
+    let status = request("series.status", json!({}));
+    frames.push(("response_status", answer(&status, r.status())));
+    frames.push(("request_status", status));
+    go(&mut r, &mut s);
+    frames.push((
+        "event_changed",
+        json!({"type": "event", "topic": "series.changed", "seq": 1, "data": r.status()}),
+    ));
+    let choice = json!({"choice": "go_on", "reason": "A bolt was tightened"});
+    frames.push(("request_release", request("series.release", choice)));
+    r.release(&person(), Choice::GoOn, "A bolt was tightened", 30.0)
+        .unwrap();
+    frames.push(("request_stop", request("series.stop", json!({}))));
+    go(&mut r, &mut s);
+    let record = request("series.record", json!({"after": 6}));
+    let last = r.decisions().len();
+    let after: Vec<_> = r.decisions().iter().filter(|d| d.seq > 6).collect();
+    frames.push((
+        "response_record",
+        answer(&record, json!({"entries": after, "last": last})),
+    ));
+    frames.push(("request_record", record));
+
+    for (name, frame) in &frames {
+        golden(&format!("series/{name}.json"), frame);
+    }
 }

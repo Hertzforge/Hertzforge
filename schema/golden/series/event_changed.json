@@ -1,0 +1,143 @@
+{
+  "type": "event",
+  "topic": "series.changed",
+  "seq": 1,
+  "data": {
+    "state": "stopped",
+    "name": "Bracket, vertical",
+    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "step": 3,
+    "steps": [
+      {
+        "index": 0,
+        "step": "model",
+        "by": "run",
+        "state": "done",
+        "test": null,
+        "detail": "uses model aaaa"
+      },
+      {
+        "index": 1,
+        "step": "tailor",
+        "by": "rule",
+        "state": "done",
+        "test": "A",
+        "detail": "keeps B-t1 with 1 changes"
+      },
+      {
+        "index": 2,
+        "step": "sign",
+        "by": "person",
+        "state": "done",
+        "test": null,
+        "detail": "Signed 7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1"
+      },
+      {
+        "index": 3,
+        "step": "check_before",
+        "by": "run",
+        "state": "stopped",
+        "test": "A",
+        "detail": "Stops for a person. The check read Changed (0.300)."
+      },
+      {
+        "index": 4,
+        "step": "run",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 5,
+        "step": "check_after",
+        "by": "code",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      }
+    ],
+    "runs": {
+      "done": 0,
+      "of": 1
+    },
+    "stops": 1,
+    "model": "aaaa",
+    "stop": {
+      "rule": "before_changed",
+      "step": 3,
+      "test": "A",
+      "why": [
+        "The check read Changed (0.300)."
+      ],
+      "saw": {
+        "outcome": "checked",
+        "model_hash": "aaaa",
+        "entry": {
+          "seq": 1,
+          "time": {
+            "unix": 1.0
+          },
+          "kind": "before_test",
+          "source": "SIM",
+          "run": {
+            "run_uid": "r",
+            "test": "mimo_random"
+          },
+          "checked": {
+            "unit_serial": "SN 7",
+            "setup_sha256": "s"
+          },
+          "setup": "same",
+          "reading": {
+            "method": "m/1",
+            "whole_band_median": 0.3,
+            "worst_third_octave": {
+              "center_hz": 400.0,
+              "value": 0.3
+            },
+            "resonance_shifts": [],
+            "resonances_appeared": [],
+            "resonances_gone": [],
+            "significant_line_fraction": 1.0
+          },
+          "gates": {
+            "current_below": 0.05,
+            "changed_above": 0.1,
+            "basis": "floor"
+          },
+          "verdict": "changed",
+          "sorting": [],
+          "action": {
+            "kind": "recorded"
+          }
+        }
+      },
+      "choices": [
+        "go_on",
+        "again",
+        "leave_out",
+        "end"
+      ]
+    },
+    "to_sign": null,
+    "started_unix": 11.0,
+    "started_by": {
+      "agent": "Bench agent"
+    },
+    "signatures": [
+      {
+        "phase": "series",
+        "by": "A. Engineer",
+        "at_unix": 10.0,
+        "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5"
+      },
+      {
+        "phase": "setups",
+        "by": "A. Engineer",
+        "at_unix": 12.0,
+        "digest": "7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1"
+      }
+    ]
+  }
+}

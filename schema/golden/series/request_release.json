@@ -1,0 +1,9 @@
+{
+  "type": "request",
+  "id": 4,
+  "method": "series.release",
+  "params": {
+    "choice": "go_on",
+    "reason": "A bolt was tightened"
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "type": "response",
+  "id": 6,
+  "result": {
+    "entries": [
+      {
+        "seq": 7,
+        "at_unix": 1005.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "before_changed",
+        "by": "rules",
+        "saw": {
+          "outcome": "checked",
+          "model_hash": "aaaa",
+          "entry": {
+            "seq": 1,
+            "time": {
+              "unix": 1.0
+            },
+            "kind": "before_test",
+            "source": "SIM",
+            "run": {
+              "run_uid": "r",
+              "test": "mimo_random"
+            },
+            "checked": {
+              "unit_serial": "SN 7",
+              "setup_sha256": "s"
+            },
+            "setup": "same",
+            "reading": {
+              "method": "m/1",
+              "whole_band_median": 0.3,
+              "worst_third_octave": {
+                "center_hz": 400.0,
+                "value": 0.3
+              },
+              "resonance_shifts": [],
+              "resonances_appeared": [],
+              "resonances_gone": [],
+              "significant_line_fraction": 1.0
+            },
+            "gates": {
+              "current_below": 0.05,
+              "changed_above": 0.1,
+              "basis": "floor"
+            },
+            "verdict": "changed",
+            "sorting": [],
+            "action": {
+              "kind": "recorded"
+            }
+          }
+        },
+        "did": "Stops for a person. The check read Changed (0.300).",
+        "reason": null
+      },
+      {
+        "seq": 8,
+        "at_unix": 30.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "released",
+        "by": {
+          "person": "A. Engineer"
+        },
+        "saw": {
+          "rule": "before_changed",
+          "choice": "go_on"
+        },
+        "did": "Releases the stop: go_on",
+        "reason": "A bolt was tightened"
+      },
+      {
+        "seq": 9,
+        "at_unix": 1006.0,
+        "step": 4,
+        "kind": "run",
+        "test": "A",
+        "rule": "run_completed",
+        "by": "rules",
+        "saw": {
+          "outcome": "completed",
+          "run_uid": "r1",
+          "folder": "2026-12-23_r1",
+          "started": "step",
+          "child_model": null,
+          "verdicts": [
+            {
+              "seal": "sealed",
+              "verdict": "pass",
+              "limits": "as_recipe",
+              "departures": [],
+              "recipe": {
+                "id": "random.within_tolerance",
+                "version": 1,
+                "digest": "d"
+              },
+              "counts": {
+                "passed": 1,
+                "failed": 0,
+                "not_judged": 0
+              },
+              "reasons": [],
+              "checks": []
+            }
+          ]
+        },
+        "did": "The run completed; random.within_tolerance passed (1 passed, 0 failed, 0 not judged). Checks the article again",
+        "reason": null
+      },
+      {
+        "seq": 10,
+        "at_unix": 1007.0,
+        "step": 5,
+        "kind": "check_after",
+        "test": "A",
+        "rule": "after_current",
+        "by": "rules",
+        "saw": {
+          "outcome": "checked",
+          "model_hash": "aaaa",
+          "entry": {
+            "seq": 2,
+            "time": {
+              "unix": 1.0
+            },
+            "kind": "after_test",
+            "source": "SIM",
+            "run": {
+              "run_uid": "r",
+              "test": "mimo_random"
+            },
+            "checked": {
+              "unit_serial": "SN 7",
+              "setup_sha256": "s"
+            },
+            "setup": "same",
+            "reading": {
+              "method": "m/1",
+              "whole_band_median": 0.02,
+              "worst_third_octave": {
+                "center_hz": 400.0,
+                "value": 0.02
+              },
+              "resonance_shifts": [],
+              "resonances_appeared": [],
+              "resonances_gone": [],
+              "significant_line_fraction": 1.0
+            },
+            "gates": {
+              "current_below": 0.05,
+              "changed_above": 0.1,
+              "basis": "floor"
+            },
+            "verdict": "current",
+            "sorting": [],
+            "action": {
+              "kind": "recorded"
+            }
+          }
+        },
+        "did": "The check read Current (0.020).",
+        "reason": null
+      },
+      {
+        "seq": 11,
+        "at_unix": 1007.0,
+        "step": null,
+        "kind": null,
+        "test": null,
+        "rule": "series_completed",
+        "by": "rules",
+        "saw": null,
+        "did": "The series is complete",
+        "reason": null
+      }
+    ],
+    "last": 11
+  }
+}

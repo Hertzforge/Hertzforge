@@ -1,0 +1,113 @@
+{
+  "type": "response",
+  "id": 3,
+  "result": {
+    "state": "waiting_for_signature",
+    "name": "Bracket, vertical",
+    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "step": 2,
+    "steps": [
+      {
+        "index": 0,
+        "step": "model",
+        "by": "run",
+        "state": "done",
+        "test": null,
+        "detail": "uses model aaaa"
+      },
+      {
+        "index": 1,
+        "step": "tailor",
+        "by": "rule",
+        "state": "done",
+        "test": "A",
+        "detail": "keeps B-t1 with 1 changes"
+      },
+      {
+        "index": 2,
+        "step": "sign",
+        "by": "person",
+        "state": "pending",
+        "test": null,
+        "detail": ""
+      },
+      {
+        "index": 3,
+        "step": "check_before",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 4,
+        "step": "run",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 5,
+        "step": "check_after",
+        "by": "code",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      }
+    ],
+    "runs": {
+      "done": 0,
+      "of": 1
+    },
+    "stops": 0,
+    "model": "aaaa",
+    "stop": null,
+    "to_sign": {
+      "phase": "setups",
+      "digest": "7928b01952ede7bd0f06098bf48c3185d2372259e66c328eec0b4c1afe6043c1",
+      "shown": {
+        "model": "aaaa",
+        "tests": [
+          {
+            "test": "A",
+            "module": "mimo_random",
+            "revision": "B-t1",
+            "specification_sha256": "A B-t1",
+            "derivation_sha256": "derived",
+            "model": "aaaa",
+            "level": 3,
+            "controls": [
+              "1Z",
+              "2Z"
+            ],
+            "control_law": "each control by itself",
+            "start": "start_at_level",
+            "setup": "332dce067b2e257cb0b3821077de51cffa3dc7d169f31715b4c493686a79c766",
+            "changes": [
+              {
+                "class": "notches",
+                "start_hz": 350.0,
+                "stop_hz": 450.0,
+                "depth_db": 3.1
+              }
+            ],
+            "accepted_by": null
+          }
+        ]
+      }
+    },
+    "started_unix": 11.0,
+    "started_by": {
+      "agent": "Bench agent"
+    },
+    "signatures": [
+      {
+        "phase": "series",
+        "by": "A. Engineer",
+        "at_unix": 10.0,
+        "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5"
+      }
+    ]
+  }
+}

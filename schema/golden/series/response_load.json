@@ -1,0 +1,284 @@
+{
+  "type": "response",
+  "id": 0,
+  "result": {
+    "state": "unsigned",
+    "name": "Bracket, vertical",
+    "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+    "step": null,
+    "steps": [
+      {
+        "index": 0,
+        "step": "model",
+        "by": "run",
+        "state": "pending",
+        "test": null,
+        "detail": ""
+      },
+      {
+        "index": 1,
+        "step": "tailor",
+        "by": "rule",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 2,
+        "step": "sign",
+        "by": "person",
+        "state": "pending",
+        "test": null,
+        "detail": ""
+      },
+      {
+        "index": 3,
+        "step": "check_before",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 4,
+        "step": "run",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 5,
+        "step": "check_after",
+        "by": "code",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      }
+    ],
+    "runs": {
+      "done": 0,
+      "of": 1
+    },
+    "stops": 0,
+    "model": null,
+    "stop": null,
+    "to_sign": {
+      "phase": "series",
+      "digest": "1d35415d47dad21053c58f0c72fa5bf5b1ab2da0151b8a6482925cf89d551fe5",
+      "shown": {
+        "format": "hertzforge-series-run/1",
+        "name": "Bracket, vertical",
+        "series": {
+          "format": "hertzforge-test-series/1",
+          "title": "",
+          "notes": "",
+          "environment": "Life",
+          "tests": [
+            {
+              "name": "A",
+              "control_law": "each control by itself",
+              "pass_conditions": [
+                "within 3 dB"
+              ],
+              "specification": {
+                "name": "A",
+                "object": "A",
+                "revision": "B",
+                "sha256": "A B"
+              }
+            }
+          ]
+        },
+        "policy": {
+          "format": "hertzforge-tailoring-policy/2",
+          "by": "A. Engineer",
+          "at": "2026-12-23",
+          "basis": "notch agreement 4",
+          "classes": {
+            "feasibility": {
+              "state": "without_person",
+              "gauges": [
+                "1Z",
+                "2Z"
+              ],
+              "response_share": 0.9,
+              "drive_share": 0.8
+            },
+            "notches": {
+              "state": "without_person",
+              "most": 2,
+              "never": [
+                [
+                  700.0,
+                  900.0
+                ]
+              ],
+              "bands": [
+                {
+                  "low": 150.0,
+                  "high": 1000.0,
+                  "owner": "A. Engineer",
+                  "limit_channel": "9X",
+                  "deepest_db": 9.0,
+                  "widest_octaves": 1.0,
+                  "basis": "agreed"
+                }
+              ]
+            },
+            "reference": {
+              "state": "without_person",
+              "bands": [
+                {
+                  "low": 100.0,
+                  "high": 1600.0,
+                  "coherence": [
+                    0.0,
+                    0.3
+                  ],
+                  "phase_deg": [
+                    -180.0,
+                    180.0
+                  ]
+                }
+              ]
+            },
+            "reshape": {
+              "state": "with_person",
+              "gauges": [
+                "1Z"
+              ],
+              "bands": [
+                {
+                  "low": 100.0,
+                  "high": 250.0,
+                  "up_db": 3.0,
+                  "down_db": 3.0
+                }
+              ]
+            }
+          }
+        },
+        "source": "SIM",
+        "design": "Bracket",
+        "unit": "SN 7",
+        "model": {
+          "find": {
+            "setup": {
+              "drives": [
+                5
+              ]
+            },
+            "ceiling_percent": 75.0
+          }
+        },
+        "on_drifted": "person",
+        "on_compared": "step",
+        "tests": [
+          {
+            "name": "A",
+            "module": "mimo_random",
+            "setup": {
+              "title": "Random",
+              "channels": {
+                "controls": [
+                  {
+                    "channel": 1,
+                    "abort_db": [
+                      6,
+                      6
+                    ]
+                  },
+                  {
+                    "channel": 2,
+                    "abort_db": [
+                      6,
+                      6
+                    ]
+                  }
+                ],
+                "drives": [
+                  {
+                    "channel": 5,
+                    "ceiling_vrms": 2
+                  }
+                ],
+                "limits": [
+                  {
+                    "channel": 3,
+                    "ceiling": 1.0
+                  }
+                ]
+              },
+              "reference": {
+                "kind": "file",
+                "path": "issued",
+                "sha256": "issued"
+              },
+              "law": {
+                "id": "pinv_closed"
+              },
+              "schedule": {
+                "levels": [
+                  {
+                    "db": -6
+                  },
+                  {
+                    "db": 0
+                  }
+                ],
+                "full_level_s": 60
+              }
+            },
+            "start": "start_at_level",
+            "issued": [
+              {
+                "gauge": "1Z",
+                "frequency_hz": [
+                  100.0,
+                  200.0,
+                  400.0,
+                  800.0,
+                  1600.0
+                ],
+                "psd": [
+                  0.04,
+                  0.04,
+                  0.04,
+                  0.04,
+                  0.04
+                ]
+              },
+              {
+                "gauge": "2Z",
+                "frequency_hz": [
+                  100.0,
+                  200.0,
+                  400.0,
+                  800.0,
+                  1600.0
+                ],
+                "psd": [
+                  0.02,
+                  0.02,
+                  0.02,
+                  0.02,
+                  0.02
+                ]
+              }
+            ],
+            "confirm": [
+              {
+                "name": "random.within_tolerance",
+                "version": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "started_unix": null,
+    "started_by": null,
+    "signatures": []
+  }
+}

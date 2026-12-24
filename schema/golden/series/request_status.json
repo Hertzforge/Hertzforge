@@ -1,0 +1,6 @@
+{
+  "type": "request",
+  "id": 3,
+  "method": "series.status",
+  "params": {}
+}

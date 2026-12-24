@@ -3076,6 +3076,186 @@
         }
       }
     },
+    "seriesDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "seriesRule": {
+      "description": "A rule of docs/series.md (The Rules).",
+      "enum": [
+        "model_current", "model_other_unit", "model_closing", "model_abrupt", "model_not_the_one",
+        "model_ended", "tailored_inside", "tailored_for_person", "tailored_refused", "not_tailored",
+        "revision_as_signed", "revision_changed", "before_current", "before_drifted_step",
+        "before_drifted", "before_compared_step", "before_compared", "before_alarm", "before_changed",
+        "before_setup_fault", "before_burst_again", "before_burst", "before_not_this", "run_completed",
+        "run_recipe", "run_not_started", "run_held", "run_ended", "run_above", "after_current",
+        "after_drifted_step", "after_drifted", "after_compared_step", "after_compared", "after_alarm",
+        "after_changed", "after_setup_fault", "after_burst_again", "after_burst", "after_not_this",
+        "step_failed", "person_stopped"
+      ]
+    },
+    "seriesChoice": {
+      "description": "What a person may release a stop of a series with.",
+      "enum": ["again", "go_on", "tailor_again", "leave_out", "resume", "end"]
+    },
+    "seriesPhase": {
+      "description": "The signature before the article is measured, or the one on the exact tailored setups.",
+      "enum": ["series", "setups"]
+    },
+    "seriesActor": {
+      "description": "Who acted, by the seat: a person or an agent by name, or the runner's own rules.",
+      "oneOf": [
+        {"const": "rules"},
+        {
+          "type": "object", "required": ["person"], "additionalProperties": false,
+          "properties": {"person": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "required": ["agent"], "additionalProperties": false,
+          "properties": {"agent": {"type": "string", "minLength": 1}}
+        }
+      ]
+    },
+    "seriesLoadParams": {
+      "type": "object", "required": ["series"], "additionalProperties": false,
+      "properties": {
+        "series": {
+          "type": "object",
+          "description": "A hertzforge-series-run/1 object (docs/series.md, What a Series Holds). Its reader refuses it by name.",
+          "required": ["format", "name", "series", "policy", "source", "design", "unit", "model", "tests"],
+          "properties": {
+            "format": {"const": "hertzforge-series-run/1"},
+            "source": {"const": "SIM"},
+            "on_drifted": {"enum": ["person", "step"]},
+            "on_compared": {"enum": ["person", "step"]}
+          }
+        }
+      }
+    },
+    "seriesSignParams": {
+      "type": "object", "required": ["digest"], "additionalProperties": false,
+      "description": "A person's alone (person_only): the digest of the status's to_sign, as it was shown.",
+      "properties": {"digest": {"$ref": "#/$defs/seriesDigest"}}
+    },
+    "seriesReleaseParams": {
+      "type": "object", "required": ["choice"], "additionalProperties": false,
+      "description": "A person's alone (person_only). go_on at a Changed check is the acceptance of it.",
+      "properties": {
+        "choice": {"$ref": "#/$defs/seriesChoice"},
+        "reason": {"type": "string", "description": "Required for every choice but resume (no_reason)."}
+      }
+    },
+    "seriesRecordParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"after": {"type": "integer", "minimum": 0}}
+    },
+    "seriesStatus": {
+      "type": "object",
+      "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
+                   "to_sign", "started_unix", "started_by", "signatures"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"enum": ["none", "unsigned", "ready", "running", "waiting_for_signature",
+                           "stopped", "completed", "ended"]},
+        "name": {"type": ["string", "null"]},
+        "digest": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesDigest"}]},
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["index", "step", "by", "state", "test", "detail"],
+            "additionalProperties": false,
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "step": {"enum": ["model", "tailor", "sign", "check_before", "run", "check_after"]},
+              "by": {"enum": ["person", "run", "rule", "code"]},
+              "state": {"enum": ["pending", "running", "done", "stopped", "left_out"]},
+              "test": {"type": ["string", "null"]},
+              "detail": {"type": "string"}
+            }
+          }
+        },
+        "runs": {
+          "type": "object", "required": ["done", "of"], "additionalProperties": false,
+          "properties": {
+            "done": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 0}
+          }
+        },
+        "stops": {"type": "integer", "minimum": 0},
+        "model": {"type": ["string", "null"]},
+        "stop": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesStop"}]},
+        "to_sign": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["phase", "digest", "shown"], "additionalProperties": false,
+              "properties": {
+                "phase": {"$ref": "#/$defs/seriesPhase"},
+                "digest": {"$ref": "#/$defs/seriesDigest"},
+                "shown": {"type": "object"}
+              }
+            }
+          ]
+        },
+        "started_unix": {"type": ["number", "null"]},
+        "started_by": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesActor"}]},
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["phase", "by", "at_unix", "digest"],
+            "additionalProperties": false,
+            "properties": {
+              "phase": {"$ref": "#/$defs/seriesPhase"},
+              "by": {"type": "string", "minLength": 1, "description": "A person's name."},
+              "at_unix": {"type": "number"},
+              "digest": {"$ref": "#/$defs/seriesDigest"}
+            }
+          }
+        }
+      }
+    },
+    "seriesStop": {
+      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {"$ref": "#/$defs/seriesRule"},
+        "step": {"type": "integer", "minimum": 0},
+        "test": {"type": ["string", "null"]},
+        "why": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "saw": {
+          "description": "The step's answer, whole, its kind in `outcome`; null when nothing answered.",
+          "type": ["object", "null"]
+        },
+        "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}}
+      }
+    },
+    "seriesRecordResult": {
+      "type": "object", "required": ["entries", "last"], "additionalProperties": false,
+      "properties": {
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/seriesDecision"}},
+        "last": {"type": "integer", "minimum": 0}
+      }
+    },
+    "seriesDecision": {
+      "type": "object",
+      "required": ["seq", "at_unix", "step", "kind", "test", "rule", "by", "saw", "did", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "at_unix": {"type": "number"},
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "kind": {"type": ["string", "null"]},
+        "test": {"type": ["string", "null"]},
+        "rule": {
+          "oneOf": [
+            {"$ref": "#/$defs/seriesRule"},
+            {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
+                      "series_completed"]}
+          ]
+        },
+        "by": {"$ref": "#/$defs/seriesActor"},
+        "saw": {"type": ["object", "null"]},
+        "did": {"type": "string", "minLength": 1},
+        "reason": {"type": ["string", "null"]}
+      }
+    },
     "discoveredChannel": {
       "type": "object", "required": ["id", "label"], "additionalProperties": false,
       "properties": {"id": {"type": "string", "minLength": 1}, "label": {"type": "string"}}

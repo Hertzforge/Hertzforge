@@ -1,0 +1,8 @@
+{
+  "type": "request",
+  "id": 6,
+  "method": "series.record",
+  "params": {
+    "after": 6
+  }
+}

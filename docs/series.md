@@ -13,7 +13,8 @@ tested against a scripted stand-in for the station, not against the simulator or
 
 Not built: the part of the control service that carries out the runner's steps, any protocol method
 or screen for it, Model Finder itself, and a signature that covers a range of setups rather than the
-exact ones. A series marked `HARDWARE` is refused by name.
+exact ones. A series marked `HARDWARE` is refused by name. The methods and event it will be reached by
+are written down in `schema/PROTOCOL.md` ("Series Run by Rules"), and none is served.
 
 The library sits beside the sequence code (`sequence.rs`) and uses it. The signed tests are put in a
 sequence file and read by the sequence reader. Setups are named by the digest approvals use, recipe

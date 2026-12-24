@@ -2621,6 +2621,67 @@ folder judged) and `verdict` (the sealed verdict, whole, or null when none came)
 appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `data.action`
 `confirmation`, after its `end.json`.
 
+### Series Run by Rules
+
+**Not served yet.** This is the contract for the part of the control service that will carry out
+the runner of `docs/series.md`; no method or event of this section answers today, and none is in
+`schema/interface.json`. The rules it runs by are built and tested. The shapes are the `series...`
+definitions of `schema/protocol.schema.json`; the examples in `schema/golden/series/` are written by
+the runner itself, on a scripted station.
+
+A series here is a signed list of tests on one article, with a policy for tailoring them. A sequence
+(above) is a list of steps with nothing to decide. The two never run at once.
+
+| Method | Class | Params | Refused |
+|---|---|---|---|
+| `series.load` | prepare | `{"series"}`, a `hertzforge-series-run/1` object | `bad_series` with its `problems`, `series_running`, `sequence_running` |
+| `series.sign` | person_only | `{"digest"}` | `person_only`, `no_series`, `nothing_to_sign`, `not_what_is_signed` |
+| `series.start` | run | `{}` | `no_series`, `not_signed`, `already_started`, `sequence_running` |
+| `series.status` | read | `{}` | |
+| `series.stop` | stop | `{}` | `not_running` |
+| `series.release` | person_only | `{"choice", "reason"}` | `person_only`, `not_stopped`, `not_offered`, `no_reason` |
+| `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
+
+Every method but `series.record` answers the status, which the event `series.changed` also carries at
+each change.
+
+**A person's alone.** Three acts are never an agent's, at any level, nor the service's own; an agent
+is refused each by name, `person_only`:
+
+- signing, both times (`series.sign`);
+- releasing a stop, every one of them (`series.release`);
+- accepting a Changed check, which is `series.release` with `go_on` at a stop whose `rule` is
+  `before_changed` or `after_changed`. It has no other form in a series: the run's own
+  `mimo_random.model.acknowledge` is refused while one is under way, and the service passes the
+  release on to the run.
+
+`series.start` may be an agent's at the run level, once a person has signed. `series.stop` may be
+anybody's and is refused only when nothing runs. A client never says who it is: the name in a
+signature or a release is the seat's.
+
+**The status.**
+
+- `state`: `none` (no series is loaded: every other member null, empty or 0), `unsigned`, `ready`,
+  `running`, `waiting_for_signature`, `stopped`, `completed` or `ended`.
+- `name`; `digest`, what the first signature signs; `signatures`, each `{"phase", "by", "at_unix",
+  "digest"}`, `phase` `series` or `setups`.
+- `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
+  "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
+  `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
+  `stopped` or `left_out`; `detail` what it came to, in words.
+- `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
+- `model`, the content hash of the article model in use.
+- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown"}`. `shown` is what the
+  person must be shown before signing: the whole series, or each test's revision, changes, start mode
+  and setup digest and who accepted it. `series.sign` sends the `digest` back.
+- `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices"}`. `rule` is a rule of
+  `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, and `choices` the
+  releases that may be sent.
+- `started_unix` and `started_by`, null before the start.
+
+**The record.** `series.record` answers `{"entries", "last"}`: each decision after `after`, in order, as
+`docs/series.md` ("What It Records") lists them, and the last number there is.
+
 ### Instruments
 
 The station's external instruments (a climatic chamber, a supply, anything spoken to in SCPI) are
