@@ -4,13 +4,22 @@
 mod common;
 use common::*;
 use hertzforge_channel_table::ChannelTable;
+use hertzforge_hal::Backend;
 use hertzforge_mixed::{MixedError, MixedService, MixedState, MixedTripKind};
+use std::sync::atomic::Ordering;
 
 fn identify(table: ChannelTable) -> (MixedService, Result<(), MixedError>) {
+    identify_on(station(DELAY), table)
+}
+
+fn identify_on(
+    station: Box<dyn Backend>,
+    table: ChannelTable,
+) -> (MixedService, Result<(), MixedError>) {
     let mut s = MixedService::new(
         config(vec![floor(0.01), tone("t1", fixed(250.0), 0.8)]),
         table,
-        station(DELAY),
+        station,
         hertzforge_module_abi::StationClass::HertzforgeSim,
         1,
         None,
@@ -48,6 +57,31 @@ fn an_input_overload_ends_the_identification_and_is_named() {
     let at = s.trip().unwrap().t_s;
     assert!(at < 5.0, "ended {at} s into the identification");
     assert_ended(&mut s, r);
+}
+
+/// The record is in and the noise is on its way out, down to its last block: an abort's own
+/// ramp may then still be running when the noise has ended.
+#[test]
+fn an_input_overload_as_the_noise_ends_is_not_passed_over() {
+    let mut t = table();
+    t.channels[0].range_max = 1e3;
+    let (plain, taps) = tapped(None);
+    let (_, r) = identify_on(Box::new(plain), t.clone());
+    r.unwrap();
+    let frames = taps.read.load(Ordering::Relaxed);
+    for before_the_end in [900, 500, 200, 100, 50, 10] {
+        let (spiked, _) = tapped(Some(frames - before_the_end));
+        let (mut s, r) = identify_on(Box::new(spiked), t.clone());
+        let trip = s.trip();
+        assert!(
+            matches!(
+                trip.map(|t| &t.kind),
+                Some(MixedTripKind::Overload { channel_index: 0 })
+            ),
+            "{before_the_end} frames before the end: {trip:?}"
+        );
+        assert_ended(&mut s, r);
+    }
 }
 
 #[test]

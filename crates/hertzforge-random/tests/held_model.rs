@@ -309,6 +309,31 @@ fn a_held_model_is_not_changed_by_the_run() {
     assert!(s.start_checks().is_empty() && !s.starts_at_level());
 }
 
+/// A run ends with its shutdown ramp, 40 dB down, and the station stops there. The burst
+/// starts it again and comes up from nothing.
+#[test]
+fn a_burst_after_a_run_starts_from_zero_drive() {
+    let m = stored();
+    let mut cfg = config();
+    cfg.shutdown_ramp_s = 3.0;
+    let (mut s, drive) = armed_and_tapped(structure(150.0, 1.0), 11, cfg);
+    let b = recorded(&mut s, &m);
+    s.adopt_model(&m, &b).expect("taken");
+    assert!(s.coherence_gate().expect("gate"));
+    drive.lock().unwrap().clear();
+    while s.loop_tick().expect("tick") {}
+    assert_eq!(s.state(), RunState::Stopped);
+    let run = std::mem::take(&mut *drive.lock().unwrap());
+    s.begin_check_burst(&m).expect("begins");
+    s.check_burst_step().expect("plays");
+    let after = drive.lock().unwrap().clone();
+    let peak = |of: &[f32]| of.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+    let (last, first) = (peak(&run[run.len() - 16..]), peak(&after[..4]));
+    println!("{last} V, then {first} V, up to {} V", peak(&after));
+    assert!(last < 0.01 * peak(&run), "the run ends at {last} V");
+    assert!(first < 0.05 * peak(&after), "the burst starts at {first} V");
+}
+
 #[test]
 fn a_burst_after_a_run_starts_as_quietly_as_one_before_it() {
     let m = stored();
