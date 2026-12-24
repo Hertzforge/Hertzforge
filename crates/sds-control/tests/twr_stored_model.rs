@@ -394,3 +394,21 @@ async fn a_plain_run_between_two_tests_ends_what_a_check_said() {
     c.done("stop", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }
+
+/// A test far under the noise: its peak is a millionth of a g.
+fn silent() -> Value {
+    let mut c = config();
+    c["schedule"]["levels_db"] = json!([-60]);
+    c
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test() {
+    stored_model::a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test(&TWR, config)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_too_quiet_to_judge_is_not_raised() {
+    stored_model::a_burst_too_quiet_to_judge_is_not_raised(&TWR, silent).await;
+}

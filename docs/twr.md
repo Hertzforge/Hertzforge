@@ -133,11 +133,19 @@ play the whole record near full level on a drive no play has judged. What a comp
 be for a transient is a design question that is still open.
 
 **The check burst** plays the identification's band-limited random, also in a test that identifies
-with a chirp, at the identification's drive or the drive the model was measured with, whichever is
-lower. Each of its four plays (three steps and the recording) is one start and one stop of the
+with a chirp. It is never louder than the identification, in rms and in peak, the drive the model was
+measured with, the limit on the drive, or the test: the stored model says how large the response will
+be, and its peak is held to the largest value of the reference at full level, at the control and at
+every channel with a limit. A TWR reference is short and noise is not, so at the same peak the
+burst's rms can be above the test's, and it is far longer than a play. The load and the card say so
+before it is played: its rms and peak, both against the test in dB, how long it takes, and how many
+plays of the test it is in rms squared times seconds. Each of its four plays (three steps and the recording) is one start and one stop of the
 station, so each measures the output lag again. A TWR drive has to be right in time, and a model has
 the delay of the day it was measured: the delay between the model and the burst is fitted, and the
 model's phase is turned by it.
+
+A burst held under a quiet test may be too near the noise to judge. It is not raised and not
+repeated. The run holds, and a person lets it identify in its own way or stops it.
 
 **The lines** are the identification's own, set by its block length, and need not be the model's.
 Lines closer than the model's are read between them where every resonance is wide enough for the
@@ -155,7 +163,7 @@ check after the test before, and it is spent either way.
 | Start | To First Play, With the Burst | Without It | First Drive, Peak | First Play, -12 dB | Second Play, -6 dB | First Play at Full Level |
 |---|---|---|---|---|---|---|
 | From scratch | 4.25 s | 4.25 s | 0.111 V | 2.07 % | 1.37 % | 1.35 % |
-| Step | 53.75 s | 1.00 s | 0.111 V | 1.57 % | 1.38 % | 1.35 % |
+| Step | 53.75 s | 1.00 s | 0.111 V | 1.51 % | 1.39 % | 1.36 % |
 
 The percentages are each play's rms error. **A model costs a single TWR test time:** the check burst
 takes about 53 s where this test's own identification takes 4 s. What it offers is a first drive from a model

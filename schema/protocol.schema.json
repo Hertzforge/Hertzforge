@@ -4385,8 +4385,10 @@
             "response_rms": {"type": "array", "items": {
               "type": "object", "required": ["channel", "label", "unit", "rms"], "additionalProperties": false,
               "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"},
-                             "unit": {"type": "string", "minLength": 1}, "rms": {"type": ["number", "null"], "minimum": 0}}}},
-            "drive_rms_v": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}}
+                             "unit": {"type": "string", "minLength": 1}, "rms": {"type": ["number", "null"], "minimum": 0},
+                             "peak": {"type": ["number", "null"], "minimum": 0}}}},
+            "drive_rms_v": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}},
+            "drive_peak_v": {"type": "array", "items": {"type": "number", "minimum": 0}}
           }
         },
         "action": {
@@ -4433,6 +4435,28 @@
         "default_mode": {"$ref": "#/$defs/mimoModelMode"}, "message": {"type": "string", "minLength": 1}
       }
     },
+    "modelLoudness": {
+      "type": "object", "required": ["rms", "peak"], "additionalProperties": false,
+      "properties": {"rms": {"type": "number", "minimum": 0}, "peak": {"type": "number", "minimum": 0}}
+    },
+    "modelBurst": {
+      "description": "How loud the check burst made from this model is on this test, said before it is played; null when none can be made from it.",
+      "type": ["object", "null"],
+      "required": ["seconds", "at_level_s", "drive_v", "capped_by", "channels", "plays", "above_test", "message"], "additionalProperties": false,
+      "properties": {
+        "seconds": {"type": "number", "exclusiveMinimum": 0}, "at_level_s": {"type": "number", "exclusiveMinimum": 0},
+        "drive_v": {"$ref": "#/$defs/modelLoudness"},
+        "capped_by": {"enum": ["model", "identification", "drive_limit", "test"]},
+        "channels": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["channel", "label", "unit", "burst", "test", "rms_db", "peak_db"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"}, "unit": {"type": "string", "minLength": 1},
+                         "burst": {"$ref": "#/$defs/modelLoudness"}, "test": {"$ref": "#/$defs/modelLoudness"},
+                         "rms_db": {"type": ["number", "null"]}, "peak_db": {"type": ["number", "null"]}}}},
+        "plays": {"type": ["number", "null"], "minimum": 0},
+        "above_test": {"type": "boolean"},
+        "message": {"type": "string", "minLength": 1}
+      }
+    },
     "mimoModel": {
       "type": "object",
       "required": ["path", "content_hash", "ledger", "history", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
@@ -4475,6 +4499,7 @@
         "held": {"type": "boolean"},
         "check_after": {"type": "boolean"},
         "time": {"$ref": "#/$defs/modelTimes"},
+        "burst": {"$ref": "#/$defs/modelBurst"},
         "declared_by": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
         "identity": {
@@ -4640,6 +4665,7 @@
           },
           "ledger": {"$ref": "#/$defs/mimoModelLedger"},
           "time": {"$ref": "#/$defs/modelTimes"},
+          "burst": {"$ref": "#/$defs/modelBurst"},
           "comparison": {
             "type": ["object", "null"], "required": ["run_id", "identity", "cannot_stand_in_because", "lines", "outside"], "additionalProperties": false,
             "properties": {

@@ -146,7 +146,8 @@ itself. Storing, loading, the three modes, the check, its verdicts and what only
 Random's: see [random.md](random.md), "Starting From a Stored Model". So are the holds, the check
 after the run, and the one check that serves between two tests of a series. A person's words are a
 person's here too, a run plays three check bursts at most, and the check burst is the
-identification's noise alone, with no tone on it, before a run and after it.
+identification's noise alone, with no tone on it, before a run and after it. Its peak is held to the
+floor's at full level, with nothing counted for the tones.
 
 **Compare is what a load gets when it names no mode**, wherever the check burst takes longer than the
 test's own identification, which is the usual case here. The test then identifies in its own way, the

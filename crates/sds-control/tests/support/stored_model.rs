@@ -1129,3 +1129,104 @@ pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: f
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }
+
+/// How loud the burst will be is said before it is played, beside the test; it is never
+/// louder than the test, here one `quiet` enough for that to be what holds it down; and
+/// what it came to, the peaks too, is in the record.
+pub async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test(
+    kind: &'static Kind,
+    quiet: fn() -> Value,
+) {
+    let b = Bench::new(kind, "loudness");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure).await;
+    c.configure(quiet()).await;
+    let load = b.load(&hash, "step");
+    let seen = c.done("model.preview", preview_of(&load)).await;
+    b.schema.assert_valid(&seen, Some("mimoModelPreviewResult"));
+    let r = c.done("model.load", load).await;
+    let said = r["model"]["burst"].clone();
+    println!("{said:#}");
+    assert_eq!(seen["preview"]["burst"], said, "a preview says the same");
+    assert_eq!(said["capped_by"], "test", "{said}");
+    let of = |v: &Value| v.as_f64().unwrap();
+    for channel in said["channels"].as_array().unwrap() {
+        let (burst, test) = (&channel["burst"], &channel["test"]);
+        assert!(
+            of(&burst["peak"]) <= of(&test["peak"]) * 1.000_001,
+            "{channel}"
+        );
+        let db = 20.0 * (of(&burst["rms"]) / of(&test["rms"])).log10();
+        assert!((db - of(&channel["rms_db"])).abs() < 1e-6, "{channel}");
+    }
+    let message = said["message"].as_str().unwrap();
+    assert!(message.contains("rms") && message.contains("peak of"));
+    assert!(!message.contains("low"), "{message}");
+    assert_eq!(
+        message.contains("above the test's own"),
+        said["above_test"] == true,
+        "{message}"
+    );
+
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    let played = &check["exposure"];
+    println!("{} {played}", check["verdict"]);
+    let near = |played: &Value, said: &Value| (of(played) / of(said) - 1.0).abs() < 0.1;
+    assert!(near(&played["drive_rms_v"][0], &said["drive_v"]["rms"]));
+    let peak = of(&played["drive_peak_v"][0]);
+    assert!(peak > 3.0 * of(&played["drive_rms_v"][0]));
+    assert!(peak <= 1.02 * of(&said["drive_v"]["peak"]), "{peak}");
+    assert!((of(&played["seconds"]) / of(&said["seconds"]) - 1.0).abs() < 0.1);
+    for (played, said) in (played["response_rms"].as_array().unwrap().iter())
+        .zip(said["channels"].as_array().unwrap())
+    {
+        assert!(near(&played["rms"], &said["burst"]["rms"]), "{played}");
+        assert!(of(&played["peak"]) <= of(&said["test"]["peak"]), "{played}");
+    }
+    c.done("abort", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    let kept = (0..100).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::read_to_string(folder.join("end.json")).ok()
+    });
+    let kept: Value = serde_json::from_str(&kept.expect("an end")).unwrap();
+    assert_eq!(kept["model"]["checks"][0]["exposure"], *played);
+    assert_eq!(kept["model"]["burst"], said);
+}
+
+/// A test so quiet that a burst under it is lost in the noise: it is not played louder nor
+/// played again, the reading says why, and a person has two ways on.
+pub async fn a_burst_too_quiet_to_judge_is_not_raised(kind: &'static Kind, silent: fn() -> Value) {
+    let b = Bench::new(kind, "silent");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure).await;
+    c.configure(silent()).await;
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    assert_eq!(r["model"]["burst"]["capped_by"], "test", "{r}");
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    println!("{} {}", check["reading"], check["message"]);
+    assert_eq!(check["verdict"], "not_judged_burst", "{check}");
+    assert_eq!(m["bursts"], json!({"played": 1, "left": 2}), "no repeat");
+    assert_eq!(m["waiting"], "identify", "{m}");
+    assert_eq!(m["hold"]["because"], json!(["burst_not_judged"]), "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    for said in [
+        "the check burst had to stay under the test's level and the response was too near the noise",
+        "identify in its own way",
+        "loaded in compare",
+    ] {
+        assert!(words.contains(said), "{words}");
+    }
+    let go_on = json!({"reason": "Let it identify"});
+    c.done("model.acknowledge", go_on).await;
+    wait(&mut c, "its own identification", |d| d["phase"] == "sysid").await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}

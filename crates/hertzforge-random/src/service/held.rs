@@ -2,8 +2,8 @@
 //! before the model is used, the model's frequency response adopted and held for the
 //! whole run, and the shortened start-up.
 //!
-//! The burst is the identification's own excitation, never above the
-//! identification's level or its drive limit, and every segment of it is an
+//! The burst is the identification's own excitation, never above the identification's
+//! level, its drive limit or the test itself ([`burst_plan`]), and every segment of it is an
 //! identification segment ([`RandomService::sysid_segment`]) with every protection
 //! that has. A held model is never updated by the loop, and it changes no limit: the
 //! drive ceiling and abort, the envelope, the coherence gate, the change cap and the
@@ -62,11 +62,84 @@ pub fn check_times(lc: &LoopConfig, referenced: bool, segments: usize) -> CheckT
         0.0
     };
     let own = segments.max(1) as f64 * lc.segment_seconds();
+    let record = whole((CHECK_BURST_S * lc.fs_hz).max(blocks(CHECK_BURST_MIN_FRAMES)));
     CheckTimes {
         identification_s: found + own.max(whole(lc.fs_hz + 8.0 * lc.nfft as f64)),
-        burst_s: CHECK_BURST_STEPS_DB.len() as f64 * step
-            + whole((CHECK_BURST_S * lc.fs_hz).max(blocks(CHECK_BURST_MIN_FRAMES))),
+        burst_s: CHECK_BURST_STEPS_DB.len() as f64 * step + record,
+        at_level_s: step + record,
     }
+}
+
+/// How loud a check burst from the model `m` is. It plays what the model was measured at,
+/// or less: the model predicts the controls together no higher than the identification
+/// level, and no channel over its peak in the test at full level; and the drive is within
+/// the identification's limit.
+pub fn burst_plan(
+    cfg: &config::RandomTestConfig,
+    lc: &LoopConfig,
+    m: &StoredResponse,
+) -> Result<BurstPlan, ServiceError> {
+    let grid = Grid::derive(cfg, lc)?;
+    let (band, df_hz) = (grid.band, grid.df_hz);
+    let (shape, unit) = RandomService::sysid_shape_of(cfg, &grid.full_target, band, df_hz);
+    if unit <= 0.0 {
+        return Err(blocked("the identification has no excitation in the band"));
+    }
+    // The controls together for 1 V^2/Hz on every line; off the band the model may know
+    // nothing.
+    let gains: Vec<Vec<f64>> = (m.h.iter().take(cfg.control.channels.len()))
+        .map(|h| {
+            let lines = h.iter().enumerate();
+            lines
+                .map(|(l, h)| {
+                    if (band.0..band.1).contains(&l) {
+                        h.0 * h.0 + h.1 * h.1
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let composite = composite_psd(&gains, &cfg.control.weights(), cfg.control.mode)
+        .map_err(|e| ServiceError::Config(ConfigError::BadControl(e.to_string())))?;
+    let mut limit = cfg.drive_ceiling_vrms;
+    if let Some(most) = cfg.pretest_max_vrms {
+        limit = limit.min(most);
+    }
+    let own = match cfg.pretest_reference_db {
+        Some(db) => {
+            let on: Vec<f64> = composite.iter().zip(&shape).map(|(c, p)| c * p).collect();
+            let gain = RandomService::inband_rms(&on, band, df_hz);
+            RandomService::inband_rms(&grid.full_target, band, df_hz) * 10f64.powf(db / 20.0) / gain
+        }
+        None => RandomService::legacy_sysid_drive_of(cfg, unit).1,
+    };
+    let crest = noise_crest(band.1 as f64 * df_hz, check_times(lc, true, 1).at_level_s);
+    let full = 10f64.powf(cfg.schedule.table_db.last().copied().unwrap_or(0.0) / 10.0);
+    let target: Vec<f64> = grid.full_target.iter().map(|t| t * full).collect();
+    let ceilings: Vec<(u32, Vec<f64>)> = (cfg.limit_profiles.iter())
+        .map(|p| (p.channel_index, p.resp_ceiling.clone()))
+        .collect();
+    let test = at_full_level(m, &composite, &target, &ceilings, band, df_hz, crest);
+    let noise = BurstNoise {
+        shape,
+        band,
+        df_hz,
+        drive_crest: crest,
+        response_crest: crest,
+    };
+    let caps = [
+        (m.drive_vrms, BurstCap::Model),
+        (own, BurstCap::Identification),
+        (limit, BurstCap::DriveLimit),
+    ];
+    noise.plan(m, &caps, test).ok_or_else(|| {
+        blocked(
+            "the model predicts no response to its own drive, so no check burst can be made \
+             from it",
+        )
+    })
 }
 
 impl RandomService {
@@ -112,11 +185,9 @@ impl RandomService {
         Ok(())
     }
 
-    /// Set up a check burst from the model's response. It plays what the model was
-    /// measured at, or less: the level is lowered until the model predicts the control
-    /// no higher than the identification level, and the drive is within the
-    /// identification's limit. It is never raised. It is played before the model is
-    /// used, and may be played again once a test has ended by itself.
+    /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
+    /// is played before the model is used, and may be played again once a test has ended by
+    /// itself.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), ServiceError> {
         let ended = self.state == RunState::Stopped && self.trip.is_none();
         if !(self.state == RunState::SysId || ended) || self.burst.is_some() {
@@ -126,51 +197,10 @@ impl RandomService {
             )));
         }
         self.fits(m)?;
-        let (shape, unit) = self.sysid_shape();
-        if unit <= 0.0 {
-            return Err(blocked("the identification has no excitation in the band"));
-        }
-        let density = |v: f64| -> Vec<Vec<f64>> {
-            m.h.iter()
-                .map(|h| {
-                    let lines = h.iter().zip(&shape);
-                    // Off the band nothing is played and the model may know nothing.
-                    lines
-                        .map(|(h, p)| {
-                            if *p > 0.0 {
-                                (h.0 * h.0 + h.1 * h.1) * p * v * v
-                            } else {
-                                0.0
-                            }
-                        })
-                        .collect()
-                })
-                .collect()
-        };
-        let mut vrms = m.drive_vrms.min(self.cfg.drive_ceiling_vrms);
-        if let Some(most) = self.cfg.pretest_max_vrms {
-            vrms = vrms.min(most);
-        }
-        match self.cfg.pretest_reference_db {
-            Some(db) => {
-                let of = density(1.0);
-                let composite = self.composite_of(&of[..self.cfg.control.channels.len()])?;
-                let gain = Self::inband_rms(&composite, self.band, self.df_hz);
-                let most = self.full_target_grms() * 10f64.powf(db / 20.0);
-                vrms = vrms.min(most / gain);
-            }
-            None => vrms = vrms.min(self.legacy_sysid_drive_vrms(unit)),
-        }
-        if !(vrms.is_finite() && vrms > 0.0) {
-            return Err(blocked(
-                "the model predicts no response to its own drive, so no check burst can be made \
-                 from it",
-            ));
-        }
-        let predicted = density(vrms)
-            .iter()
-            .map(|p| Self::inband_rms(p, self.band, self.df_hz))
-            .collect();
+        let plan = burst_plan(&self.cfg, &self.loop_cfg, m)?;
+        let (shape, _) = self.sysid_shape();
+        let vrms = plan.drive.rms;
+        let predicted = plan.burst.iter().map(|b| b.rms).collect();
         self.schedule_level_db = self
             .cfg
             .pretest_reference_db
@@ -266,6 +296,8 @@ impl RandomService {
             lag_frames,
             drive_rms: spectra.drive_rms(self.band),
             response_rms: spectra.response_rms(self.band),
+            drive_peak: peak_of(&run.drive),
+            response_peak: run.responses.iter().map(|r| peak_of(r)).collect(),
             seconds: run.seconds,
             overloaded,
             spectra,
@@ -294,6 +326,8 @@ impl RandomService {
                 step_db,
                 drive_rms: spectra.drive_rms(self.band),
                 response_rms: read.response_rms,
+                drive_peak: peak_of(&run.drive),
+                response_peak: run.responses.iter().map(|r| peak_of(r)).collect(),
                 seconds: run.seconds,
             }));
         }

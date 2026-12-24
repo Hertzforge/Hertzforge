@@ -7,7 +7,9 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimBackend, SimConfig, C64};
-use hertzforge_random::service::config::{LevelSchedule, RandomTestConfig, RunMode};
+use hertzforge_random::service::config::{
+    LevelSchedule, LimitKind, LimitProfile, RandomTestConfig, RunMode,
+};
 use hertzforge_random::service::held::{BurstEnd, CheckBurst, StoredResponse, CHECK_BURST_S};
 use hertzforge_random::service::report::RunState;
 use hertzforge_random::service::RandomService;
@@ -245,6 +247,35 @@ fn a_burst_is_never_louder_than_the_model_or_the_identification() {
 fn config_level() -> f64 {
     let s = armed(structure(150.0, 1.0), 11, config());
     s.status().target_grms / 10f64.powf(s.schedule_level_db() / 20.0) * 0.1
+}
+
+/// A test that ends under the identification's level, or a channel limit under it, holds
+/// the burst down with it.
+#[test]
+fn a_burst_is_never_louder_than_the_test_at_full_level() {
+    let m = stored();
+    let level = config_level();
+    let mut low = config();
+    low.schedule.table_db = vec![-40.0, -30.0];
+    low.schedule.dwell_s = vec![8.0];
+    low.schedule.start_db = -40.0;
+    let mut limited = config();
+    // 30 dB under the reference on every line.
+    limited.limit_profiles = vec![LimitProfile {
+        channel_index: 1,
+        kind: LimitKind::Response,
+        resp_ceiling: vec![1e-6; loop_cfg().nbins()],
+    }];
+    for cfg in [low, limited] {
+        let mut s = armed(structure(150.0, 1.0), 11, cfg);
+        let b = recorded(&mut s, &m);
+        let db = 20.0 * (b.response_rms[0] / level).log10();
+        assert!(
+            (db + 10.0).abs() < 0.5,
+            "{db:.2} dB from the identification's level"
+        );
+        assert!(b.response_peak[0] > 3.0 * b.response_rms[0]);
+    }
 }
 
 #[test]

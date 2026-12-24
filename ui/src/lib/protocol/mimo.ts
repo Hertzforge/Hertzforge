@@ -430,6 +430,31 @@ export interface ModelTimes {
 	message: string;
 }
 
+export interface ModelLoudness {
+	rms: number;
+	peak: number;
+}
+
+/** What set how loud a check burst is: the drive the model was measured with, the test's own
+ * identification, a limit on the drive, or the test itself. */
+export type ModelBurstCap = 'model' | 'identification' | 'drive_limit' | 'test';
+
+/** A check burst before it is played, beside the test at full level. */
+export interface ModelBurst {
+	/** How long it drives, and how much of that at its own level, about. */
+	seconds: number;
+	at_level_s: number;
+	drive_v: ModelLoudness;
+	capped_by: ModelBurstCap;
+	/** What the model predicts at each gauge, and what the test asks there. */
+	channels: { channel: number; label: string; unit: string; burst: ModelLoudness; test: ModelLoudness; rms_db: number | null; peak_db: number | null }[];
+	/** How many plays of the test it is in rms squared times seconds; null for a test that dwells. */
+	plays: number | null;
+	/** Its rms is above the test's at some gauge. */
+	above_test: boolean;
+	message: string;
+}
+
 export interface MimoModelAcknowledgeParams {
 	reason: string;
 }
@@ -486,6 +511,7 @@ export interface MimoModelPreview {
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
 	/** A single-shaker test's; null when the test cannot be compared. */
 	time?: ModelTimes | null;
+	burst?: ModelBurst | null;
 	modes: Record<MimoModelMode, MimoModelModeAnswer>;
 }
 
@@ -643,8 +669,10 @@ export interface MimoModelCheck {
 	overall_db: number | null;
 	exposure: {
 		seconds: number;
-		response_rms: { channel: number; label: string; unit: string; rms: number | null }[];
+		/** `peak` and `drive_peak_v` are a single-shaker test's burst's. */
+		response_rms: { channel: number; label: string; unit: string; rms: number | null; peak?: number | null }[];
 		drive_rms_v: number[] | null;
+		drive_peak_v?: number[];
 	};
 	action: { kind: string; person?: string; note?: string; child_model?: string };
 	/** Null when the ledger could not be written. */
@@ -693,6 +721,7 @@ export interface MimoModelStatus {
 	check_after: boolean;
 	/** A single-shaker test's. */
 	time?: ModelTimes;
+	burst?: ModelBurst | null;
 	declared_by: { by: string; reason: string } | null;
 	identity: {
 		setup: MimoModelSetupState;

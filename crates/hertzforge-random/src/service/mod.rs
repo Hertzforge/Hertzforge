@@ -1618,11 +1618,19 @@ impl RandomService {
     /// unit a line. Flat in band, or (operator knob) proportional to the reference in
     /// band so a resonant article gets its energy where the run will put it.
     fn sysid_shape(&self) -> (Vec<f64>, f64) {
-        let band = self.band;
-        let mut pretest_psd = vec![0.0f64; self.loop_cfg.nbins()];
-        if self.cfg.shaped_pretest {
+        Self::sysid_shape_of(&self.cfg, &self.full_target, self.band, self.df_hz)
+    }
+
+    fn sysid_shape_of(
+        cfg: &RandomTestConfig,
+        full_target: &[f64],
+        band: (usize, usize),
+        df_hz: f64,
+    ) -> (Vec<f64>, f64) {
+        let mut pretest_psd = vec![0.0f64; full_target.len()];
+        if cfg.shaped_pretest {
             let mean = {
-                let sl = &self.full_target[band.0..band.1.min(self.full_target.len())];
+                let sl = &full_target[band.0..band.1.min(full_target.len())];
                 let m = sl.iter().sum::<f64>() / sl.len().max(1) as f64;
                 if m > 0.0 {
                     m
@@ -1632,7 +1640,7 @@ impl RandomService {
             };
             for (p, &t) in pretest_psd[band.0..band.1]
                 .iter_mut()
-                .zip(self.full_target[band.0..].iter())
+                .zip(full_target[band.0..].iter())
             {
                 *p = (t / mean).max(0.0);
             }
@@ -1641,7 +1649,7 @@ impl RandomService {
                 *p = 1.0;
             }
         }
-        let unit_vrms = Self::psd_vrms(&pretest_psd, self.df_hz);
+        let unit_vrms = Self::psd_vrms(&pretest_psd, df_hz);
         if unit_vrms > 0.0 {
             let k = 1.0 / (unit_vrms * unit_vrms);
             for p in pretest_psd.iter_mut() {
@@ -1656,22 +1664,9 @@ impl RandomService {
     /// then the operator's Vrms floor and ceiling (the ceiling applied last, so
     /// it always wins). Unchanged arithmetic from before the referenced mode.
     fn legacy_sysid_drive_vrms(&mut self, unit_vrms: f64) -> f64 {
-        let base = 0.05f64; // pretest drive amplitude base (matches the demo)
-        let amp = base * 10f64.powf(self.cfg.sysid_level_db / 20.0);
-        let vrms = amp * unit_vrms;
+        let (vrms, out) = Self::legacy_sysid_drive_of(&self.cfg, unit_vrms);
         if vrms <= 0.0 {
             return vrms;
-        }
-        let mut out = vrms;
-        if let Some(mn) = self.cfg.pretest_min_vrms {
-            if out < mn {
-                out = mn;
-            }
-        }
-        if let Some(mx) = self.cfg.pretest_max_vrms {
-            if out > mx {
-                out = mx;
-            }
         }
         if (out / vrms - 1.0).abs() > 1e-12 {
             self.log.push(EventKind::Note {
@@ -1683,6 +1678,15 @@ impl RandomService {
             });
         }
         out
+    }
+
+    /// [`Self::legacy_sysid_drive_vrms`] before and after its floor and ceiling.
+    fn legacy_sysid_drive_of(cfg: &RandomTestConfig, unit_vrms: f64) -> (f64, f64) {
+        let base = 0.05f64; // pretest drive amplitude base (matches the demo)
+        let amp = base * 10f64.powf(cfg.sysid_level_db / 20.0);
+        let vrms = amp * unit_vrms;
+        let floored = vrms.max(cfg.pretest_min_vrms.unwrap_or(vrms));
+        (vrms, floored.min(cfg.pretest_max_vrms.unwrap_or(floored)))
     }
 
     /// The referenced identification's drive, V rms: step the drive until the

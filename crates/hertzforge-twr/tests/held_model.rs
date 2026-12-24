@@ -4,11 +4,12 @@
 mod common;
 
 use common::{config, player, sim_backend, Tapped, Twisted, FS};
-use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, StoredResponse};
+use hertzforge_dsp::check_burst::{peak_of, BurstEnd, CheckBurst, StoredResponse};
 use hertzforge_hal::Backend;
 use hertzforge_twr::player::BackendReferencePlayer;
 use hertzforge_twr::service::Advanced;
-use hertzforge_twr::{TripKind, TwrConfig, TwrService, TwrState};
+use hertzforge_twr::sysid::Excitation;
+use hertzforge_twr::{identification_drive, TripKind, TwrConfig, TwrService, TwrState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -120,18 +121,42 @@ fn each_play_of_the_burst_measures_the_lag_afresh() {
     assert_eq!(s.lag_frames(), Some(first + 30));
 }
 
+/// Not in rms alone: the burst is far longer than the identification, and noise goes far
+/// further over its rms than a chirp does.
 #[test]
-fn a_burst_is_never_louder_than_the_model_or_the_identification() {
-    let own = config().sysid.drive_rms;
-    for (model_vrms, want) in [(0.4 * own, 0.4 * own), (3.0 * own, own)] {
-        let mut m = model();
-        m.drive_vrms = model_vrms;
-        let mut s = service(sim_backend(), config());
-        let b = burst(&mut s, &m);
-        assert!((b.drive_rms / want - 1.0).abs() < 0.05, "{}", b.drive_rms);
-        let (rms, peak) = s.burst_drive().unwrap();
-        assert_eq!(rms, b.drive_rms);
-        assert!(peak > rms);
+fn a_burst_is_never_louder_than_the_model_the_identification_or_the_test() {
+    let quiet = 0.05 * config().sysid.drive_rms;
+    for excitation in [Excitation::Random, Excitation::LogChirp] {
+        for (model_vrms, want) in [(quiet, Some(quiet)), (3.0, None)] {
+            for scale in [1.0, 20.0] {
+                let mut m = model();
+                m.drive_vrms = model_vrms;
+                let mut cfg = config();
+                cfg.sysid.excitation = excitation;
+                cfg.reference.samples.iter_mut().for_each(|v| *v *= scale);
+                let own = identification_drive(&cfg.sysid, FS);
+                let mut s = service(sim_backend(), cfg);
+                let test = peak_of(&s.prepared_reference().samples);
+                let b = burst(&mut s, &m);
+                let (rms, peak) = s.burst_drive().unwrap();
+                assert_eq!((rms, peak), (b.drive_rms, b.drive_peak));
+                if let Some(want) = want {
+                    assert!((rms / want - 1.0).abs() < 0.05, "{rms}");
+                }
+                println!(
+                    "{excitation:?} test x{scale}: drive {rms:.4} V rms {peak:.4} V peak, own \
+                     {:.4} and {:.4}; response peak {:.3} g, the test's {test:.3} g",
+                    own.rms, own.peak, b.response_peak[0]
+                );
+                assert!(rms <= 1.01 * own.rms && peak <= 1.001 * own.peak);
+                assert!(b.response_peak[0] <= test);
+                if want.is_none() && scale > 1.0 {
+                    // Far under so loud a test, the identification's own level is played.
+                    let of = (rms / own.rms).max(peak / own.peak);
+                    assert!(of > 0.95, "{of}");
+                }
+            }
+        }
     }
 }
 
@@ -154,7 +179,7 @@ fn a_protection_ends_the_run_during_a_burst() {
     let m = model();
     let mut cfg = config();
     // Over the first steps' peaks and under the record's.
-    cfg.limits.max_drive_vpk = Some(0.3);
+    cfg.limits.max_drive_vpk = Some(0.6 * some_burst(&m).drive_peak);
     let mut s = service(sim_backend(), cfg);
     s.arm_station().unwrap();
     s.begin_check_burst(&m).unwrap();

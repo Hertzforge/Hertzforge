@@ -3,7 +3,7 @@
 //! and keeps to itself the states of its run and the playing of the burst.
 
 use super::{
-    refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun, Own,
+    refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun, Own, Peaks,
     TestSetup, Written,
 };
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
@@ -364,6 +364,8 @@ impl Seat {
                 predicted_rms,
                 drive_rms,
                 response_rms,
+                drive_peak,
+                response_peak,
                 seconds,
                 ..
             } => {
@@ -376,7 +378,11 @@ impl Seat {
                     drive_rms: vec![drive_rms],
                     response_rms,
                 };
-                (Burst::Over(words, exposure), None)
+                let peaks = Peaks {
+                    drive: drive_peak,
+                    response: response_peak,
+                };
+                (Burst::Over(words, exposure, peaks), None)
             }
         };
         match m.over(burst, take) {

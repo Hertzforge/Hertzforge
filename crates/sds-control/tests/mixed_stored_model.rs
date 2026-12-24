@@ -240,3 +240,31 @@ async fn many_small_drifts_add_up_to_a_change() {
 async fn a_load_that_names_no_mode_costs_no_time() {
     stored_model::a_load_that_names_no_mode_costs_no_time(&MIXED, "compare").await;
 }
+
+/// A test that ends 30 dB under its reference, and so under the identification's level.
+fn quiet() -> Value {
+    let mut c = config();
+    c["schedule"]["levels"] = json!([{"db": -36, "dwell_s": 8}, {"db": -30}]);
+    c
+}
+
+/// The same far under the noise.
+fn silent() -> Value {
+    let mut c = config();
+    for k in 0..2 {
+        c["parts"][0]["breakpoints"][k]["psd_g2_hz"] = json!(1e-7);
+    }
+    c["schedule"]["levels"] = json!([{"db": -60}]);
+    c
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test() {
+    stored_model::a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test(&MIXED, quiet)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_too_quiet_to_judge_is_not_raised() {
+    stored_model::a_burst_too_quiet_to_judge_is_not_raised(&MIXED, silent).await;
+}

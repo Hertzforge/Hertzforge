@@ -25,6 +25,164 @@ pub const USUAL_LEVEL_STEPS: usize = 4;
 pub struct CheckTimes {
     pub identification_s: f64,
     pub burst_s: f64,
+    /// How much of `burst_s` is played at the burst's own level: the last step, and the
+    /// record.
+    pub at_level_s: f64,
+}
+
+// ---- how loud a burst is --------------------------------------------------------------
+
+/// What set how loud a check burst is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BurstCap {
+    /// The drive the model was measured with.
+    Model,
+    /// The level of the test's own identification.
+    Identification,
+    /// A limit on the drive.
+    DriveLimit,
+    /// The test itself, at full level.
+    Test,
+}
+
+impl BurstCap {
+    pub fn name(self) -> &'static str {
+        match self {
+            BurstCap::Model => "model",
+            BurstCap::Identification => "identification",
+            BurstCap::DriveLimit => "drive_limit",
+            BurstCap::Test => "test",
+        }
+    }
+}
+
+/// A response's rms and the peak it is expected to reach, its own units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loudness {
+    pub rms: f64,
+    pub peak: f64,
+}
+
+/// A check burst before it is played.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstPlan {
+    /// The drive, V rms, and the peak it is expected to reach.
+    pub drive: Loudness,
+    /// Each channel of the model at the burst's level, by the model; zero where the model
+    /// has none of it.
+    pub burst: Vec<Loudness>,
+    /// The same channels in the test at full level.
+    pub test: Vec<Loudness>,
+    pub capped_by: BurstCap,
+}
+
+/// The peak over the rms of Gaussian noise under `f_hi_hz` that `seconds` of it goes past
+/// once in a hundred times.
+pub fn noise_crest(f_hi_hz: f64, seconds: f64) -> f64 {
+    let peaks = (2.0 * f_hi_hz * seconds).max(1.0);
+    (2.0 * (100.0 * peaks).ln()).sqrt()
+}
+
+/// What a burst is made of: its noise at 1 V rms, and the crest factors its peaks are
+/// taken by.
+#[derive(Debug, Clone)]
+pub struct BurstNoise {
+    /// The drive's density at 1 V rms, over the whole grid.
+    pub shape: Vec<f64>,
+    pub band: (usize, usize),
+    pub df_hz: f64,
+    pub drive_crest: f64,
+    pub response_crest: f64,
+}
+
+impl BurstNoise {
+    /// Each channel's rms by the model `m` for 1 V rms of drive.
+    pub fn gains(&self, m: &StoredResponse) -> Vec<f64> {
+        let on = |h: &Vec<_>| predicted_rms(h, &self.shape, 1.0, self.band, self.df_hz);
+        m.h.iter().map(on).collect()
+    }
+
+    /// The burst from the model `m`: the lowest of `caps`, V rms, and no louder than the
+    /// `test` at full level: on no channel is a higher peak predicted than the test's own.
+    /// `None` when the model predicts no response, so no burst can be made from it.
+    pub fn plan(
+        &self,
+        m: &StoredResponse,
+        caps: &[(f64, BurstCap)],
+        test: Vec<Loudness>,
+    ) -> Option<BurstPlan> {
+        let gains = self.gains(m);
+        let by_test = (gains.iter().zip(&test))
+            .filter(|(gain, _)| **gain > 0.0)
+            .map(|(gain, t)| (t.peak / (gain * self.response_crest), BurstCap::Test));
+        let (vrms, capped_by) = caps
+            .iter()
+            .copied()
+            .chain(by_test)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let some = gains.iter().any(|g| *g > 0.0) && gains.iter().all(|g| g.is_finite());
+        (some && vrms.is_finite() && vrms > 0.0).then(|| BurstPlan {
+            drive: Loudness {
+                rms: vrms,
+                peak: vrms * self.drive_crest,
+            },
+            burst: (gains.iter())
+                .map(|g| Loudness {
+                    rms: g * vrms,
+                    peak: g * vrms * self.response_crest,
+                })
+                .collect(),
+            test,
+            capped_by,
+        })
+    }
+}
+
+/// Each channel of `m` in a random test at full level, over `band`: the drive that brings
+/// the controls together, `composite` of their densities at 1 V^2/Hz, to `target`, held
+/// down where a channel's `ceilings` would hold it. Peaks are `crest` times the rms.
+pub fn at_full_level(
+    m: &StoredResponse,
+    composite: &[f64],
+    target: &[f64],
+    ceilings: &[(u32, Vec<f64>)],
+    band: (usize, usize),
+    df_hz: f64,
+    crest: f64,
+) -> Vec<Loudness> {
+    let power = |i: usize, l: usize| {
+        let h = m.h[i][l];
+        h.0 * h.0 + h.1 * h.1
+    };
+    let drive: Vec<f64> = (band.0..band.1)
+        .map(|l| {
+            if composite[l] <= 0.0 {
+                return 0.0;
+            }
+            let mut d = target[l].max(0.0) / composite[l];
+            for (channel, ceiling) in ceilings {
+                let at = m.channels.iter().position(|c| c == channel);
+                let p = at.map_or(0.0, |i| power(i, l));
+                if let Some(c) = ceiling.get(l).filter(|c| c.is_finite() && p > 0.0) {
+                    d = d.min(c / p);
+                }
+            }
+            d
+        })
+        .collect();
+    (0..m.channels.len())
+        .map(|i| {
+            let on = drive
+                .iter()
+                .enumerate()
+                .map(|(k, d)| d * power(i, band.0 + k));
+            let rms = (on.sum::<f64>() * df_hz).sqrt();
+            Loudness {
+                rms,
+                peak: rms * crest,
+            }
+        })
+        .collect()
 }
 
 /// The level a start at level begins at, dB.
@@ -256,10 +414,18 @@ pub struct CheckBurst {
     pub drive_rms: f64,
     /// Each channel's rms over the band, its own units.
     pub response_rms: Vec<f64>,
+    /// The drive's largest value, volts, and each channel's, its own units.
+    pub drive_peak: f64,
+    pub response_peak: Vec<f64>,
     /// How long the drive played, the steps included, seconds.
     pub seconds: f64,
     /// The channels that clipped during the burst.
     pub overloaded: Vec<u32>,
+}
+
+/// The largest value of a record, whatever its sign.
+pub fn peak_of(x: &[f64]) -> f64 {
+    x.iter().fold(0.0, |m, v| m.max(v.abs()))
 }
 
 /// How a burst ended.
@@ -275,6 +441,9 @@ pub enum BurstEnd {
         step_db: f64,
         drive_rms: f64,
         response_rms: Vec<f64>,
+        /// The drive's largest value in the step, volts, and each channel's, its own units.
+        drive_peak: f64,
+        response_peak: Vec<f64>,
         seconds: f64,
     },
 }
@@ -396,6 +565,59 @@ mod tests {
             g_cc: vec![(e + r, 0.0)],
         };
         read_step(&s, (0, 1), &[predicted], noise).over.is_some()
+    }
+
+    #[test]
+    fn a_burst_is_never_louder_than_the_test() {
+        // A control that answers 2 g/V and a limit channel that answers 6 g/V, flat over
+        // 100 lines of 1 Hz.
+        let m = StoredResponse {
+            channels: vec![1, 2],
+            h: vec![vec![(2.0, 0.0); 100], vec![(0.0, 6.0); 100]],
+            coherence: vec![None, None],
+            drive_vrms: 1.0,
+        };
+        let noise = BurstNoise {
+            shape: vec![0.01; 100],
+            band: (0, 100),
+            df_hz: 1.0,
+            drive_crest: 5.0,
+            response_crest: 5.0,
+        };
+        let full = |target: f64, ceilings: &[(u32, Vec<f64>)]| {
+            let composite = vec![4.0; 100];
+            at_full_level(&m, &composite, &[target; 100], ceilings, (0, 100), 1.0, 5.0)
+        };
+        let caps = [
+            (1.0, BurstCap::Model),
+            (0.5, BurstCap::Identification),
+            (2.0, BurstCap::DriveLimit),
+        ];
+        // 2 g rms at the control and 6 g at the limit channel is 1 V: over every cap.
+        let test = full(0.04, &[]);
+        assert!((test[0].rms - 2.0).abs() < 1e-9 && (test[1].peak - 30.0).abs() < 1e-9);
+        let plan = noise.plan(&m, &caps, test).unwrap();
+        assert_eq!(plan.capped_by, BurstCap::Identification);
+        assert!((plan.burst[1].rms - 3.0).abs() < 1e-9 && plan.drive.peak == 2.5);
+        // The limit channel held to 0.6 g rms holds the whole test down, and the burst.
+        let plan = noise
+            .plan(&m, &caps, full(0.04, &[(2, vec![0.0036; 100])]))
+            .unwrap();
+        assert_eq!(plan.capped_by, BurstCap::Test);
+        assert!((plan.drive.rms - 0.1).abs() < 1e-9);
+        for (b, t) in plan.burst.iter().zip(&plan.test) {
+            assert!((b.peak - t.peak).abs() < 1e-9);
+        }
+        // Another channel's test peak may be over its rms by less than noise is.
+        let short = |rms, peak| Loudness { rms, peak };
+        let plan = noise
+            .plan(&m, &caps, vec![short(1.0, 1.5), short(9.0, 90.0)])
+            .unwrap();
+        assert!((plan.burst[0].peak - 1.5).abs() < 1e-9 && plan.burst[0].rms < 1.0);
+        // Nothing to make a burst from.
+        let mut none = m.clone();
+        none.h.iter_mut().flatten().for_each(|h| *h = (0.0, 0.0));
+        assert!(noise.plan(&none, &caps, full(0.04, &[])).is_none());
     }
 
     #[test]

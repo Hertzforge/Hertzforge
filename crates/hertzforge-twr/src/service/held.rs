@@ -1,8 +1,8 @@
 //! A stored model in place of the identification: the check burst that is played before
 //! the model is used, and the model's frequency response taken for the run.
 //!
-//! The burst is the identification's own random excitation, never above its drive or the
-//! drive the model was measured with, under the same clip, ceilings and cancel. Each of
+//! The burst is the identification's own random excitation, and never louder than the
+//! identification or the test ([`burst_plan`]), under the same clip, ceilings and cancel. Each of
 //! its plays measures the station's lag afresh; the lag of the last one stays in force for
 //! the test's own plays, so the response taken is turned to stand at that lag. The first
 //! drive and the corrections follow as they do after an identification.
@@ -58,7 +58,61 @@ pub fn check_times(cfg: &SysIdConfig, fs_hz: f64) -> CheckTimes {
     CheckTimes {
         identification_s: cfg.duration_s,
         burst_s: (steps * hop) as f64 / fs_hz,
+        at_level_s: ((STEP_BLOCKS + 1 + record_hops(fs_hz, hop)) * hop) as f64 / fs_hz,
     }
+}
+
+/// The burst's drive at 1 V rms for `hops` half frames.
+fn noise_of(cfg: &SysIdConfig, fs_hz: f64, hops: usize) -> SysIdConfig {
+    SysIdConfig {
+        excitation: Excitation::Random,
+        drive_rms: 1.0,
+        duration_s: (hops * (cfg.nfft / 2)) as f64 / fs_hz,
+        ..cfg.clone()
+    }
+}
+
+/// How loud the test's own identification is on the drive, volts: the record it plays.
+pub fn identification_drive(cfg: &SysIdConfig, fs_hz: f64) -> Loudness {
+    Loudness {
+        rms: cfg.drive_rms,
+        peak: peak_of(&cfg.build_excitation(fs_hz)),
+    }
+}
+
+/// How loud a check burst from the model `m` is. Its drive is never above the one the
+/// model was measured with, nor above the identification's in rms or in peak; and by the
+/// model it brings the control to no higher peak than `test`, the test at full level.
+pub fn burst_plan(
+    cfg: &SysIdConfig,
+    fs_hz: f64,
+    test: Loudness,
+    m: &StoredResponse,
+) -> Result<BurstPlan, TwrError> {
+    let (band, hop) = (identification_lines(cfg, fs_hz), cfg.nfft / 2);
+    let df_hz = fs_hz / cfg.nfft as f64;
+    let played = noise_of(cfg, fs_hz, record_hops(fs_hz, hop)).build_excitation(fs_hz);
+    let noise = BurstNoise {
+        shape: vec![1.0 / ((band.1 - band.0) as f64 * df_hz); cfg.nfft / 2 + 1],
+        band,
+        df_hz,
+        drive_crest: peak_of(&played),
+        response_crest: noise_crest(cfg.f_hi_hz, check_times(cfg, fs_hz).at_level_s),
+    };
+    let own = identification_drive(cfg, fs_hz);
+    let caps = [
+        (m.drive_vrms, BurstCap::Model),
+        (
+            own.rms.min(own.peak / noise.drive_crest),
+            BurstCap::Identification,
+        ),
+    ];
+    noise.plan(m, &caps, vec![test]).ok_or_else(|| {
+        blocked(
+            "the model predicts no response to its own drive, so no check burst can be made \
+             from it",
+        )
+    })
 }
 
 /// The hops a burst's record takes.
@@ -125,9 +179,21 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
     }
 
-    /// Set up a check burst from the model's response: the identification's drive, or
-    /// what the model was measured with where that is less. It is never raised. It is
-    /// played before the model is used, and may be played again once a test is complete.
+    /// The control in the test at full level: the section's rms and largest value.
+    fn full_level(&self) -> Loudness {
+        let target = &self.prepared.target_full;
+        let samples = (self.prepared.section_s * self.player.fs_hz()).max(1.0);
+        let last = self.config.schedule.table_db.last().copied();
+        let gain = 10f64.powf(last.unwrap_or(0.0) / 20.0);
+        Loudness {
+            rms: gain * (target.iter().map(|v| v * v).sum::<f64>() / samples).sqrt(),
+            peak: gain * peak_of(target),
+        }
+    }
+
+    /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
+    /// is played before the model is used, and may be played again once a test is
+    /// complete.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), TwrError> {
         if !matches!(self.state, TwrState::Configured | TwrState::Complete)
             || self.held.burst.is_some()
@@ -138,18 +204,9 @@ impl<P: ReferencePlayer> TwrService<P> {
             )));
         }
         self.fits(m)?;
-        let (band, sysid) = (self.identification_band(), &self.config.sysid);
-        let sysid = sysid.clone();
-        let df = self.player.fs_hz() / sysid.nfft as f64;
-        let shape = vec![1.0 / ((band.1 - band.0) as f64 * df); sysid.nfft / 2 + 1];
-        let vrms = m.drive_vrms.min(sysid.drive_rms);
-        let predicted = predicted_rms(&m.h[0], &shape, vrms, band, df);
-        if !(vrms > 0.0 && predicted.is_finite() && predicted > 0.0) {
-            return Err(blocked(
-                "the model predicts no response to its own drive, so no check burst can be made \
-                 from it",
-            ));
-        }
+        let (sysid, fs) = (&self.config.sysid, self.player.fs_hz());
+        let plan = burst_plan(sysid, fs, self.full_level(), m)?;
+        let (vrms, predicted) = (plan.drive.rms, plan.burst[0].rms);
         self.arm_player()?;
         self.held.burst = Some(BurstRun {
             vrms,
@@ -179,10 +236,8 @@ impl<P: ReferencePlayer> TwrService<P> {
         };
         let gain = 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let mut drive = SysIdConfig {
-            excitation: Excitation::Random,
             drive_rms: run.vrms * gain,
-            duration_s: (hops * hop) as f64 / fs,
-            ..self.config.sysid.clone()
+            ..noise_of(&self.config.sysid, fs, hops)
         }
         .build_excitation(fs);
         self.player.measure_lag_afresh();
@@ -194,18 +249,21 @@ impl<P: ReferencePlayer> TwrService<P> {
         if step_db.is_none() {
             self.lag_is_known()?;
         }
+        let response_peak = peak_of(&response);
         let Some(found) = self.spectra_of(&drive, response) else {
             return Err(blocked("the station names no control channel"));
         };
         let (band, spectra) = (self.identification_band(), found.spectra);
         let Some(step_db) = step_db else {
             let drive_rms = spectra.drive_rms(band);
-            let peak = drive.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            self.held.played = Some((drive_rms, peak));
+            let drive_peak = peak_of(&drive);
+            self.held.played = Some((drive_rms, drive_peak));
             return Ok(Some(BurstEnd::Recorded(Box::new(CheckBurst {
                 lag_frames: found.lag_frames,
                 drive_rms,
                 response_rms: spectra.response_rms(band),
+                drive_peak,
+                response_peak: vec![response_peak],
                 seconds: run.seconds,
                 // An overloaded input ends the run, so a recorded burst has none.
                 overloaded: Vec::new(),
@@ -221,6 +279,8 @@ impl<P: ReferencePlayer> TwrService<P> {
                 step_db,
                 drive_rms: spectra.drive_rms(band),
                 response_rms: read.response_rms,
+                drive_peak: peak_of(&drive),
+                response_peak: vec![response_peak],
                 seconds: run.seconds,
             }));
         }

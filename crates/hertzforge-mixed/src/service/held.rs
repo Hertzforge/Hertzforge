@@ -184,7 +184,67 @@ pub fn check_times(cfg: &MixedConfig, fs_hz: f64) -> CheckTimes {
             + played(super::run::SYSID_FRAMES),
         burst_s: CHECK_BURST_STEPS_DB.len() as f64 * played(PRETEST_STEP_MIN_BLOCKS)
             + played(record),
+        at_level_s: played(PRETEST_STEP_MIN_BLOCKS) + played(record),
     }
+}
+
+/// How loud a check burst from the model `m` is. It plays what the model was measured at,
+/// or less: the model predicts the controls together no higher than the identification
+/// level, and no channel over its peak in the test's background at full level (the tones
+/// only add to it); and the drive is within the identification's limit.
+pub fn burst_plan(
+    cfg: &MixedConfig,
+    fs_hz: f64,
+    m: &StoredResponse,
+) -> Result<BurstPlan, MixedError> {
+    let (nfft, band) = line_grid(cfg, fs_hz);
+    let (lines, df_hz) = (nfft / 2 + 1, fs_hz / nfft as f64);
+    let floor = cfg
+        .floor()
+        .ok_or_else(|| blocked("the test has no background"))?;
+    let floor = floor
+        .breakpoints
+        .interpolate(df_hz, (lines - 1) as f64 * df_hz);
+    let floor = floor.map_err(|e| blocked(e.to_string()))?;
+    let full = 10f64.powf(cfg.schedule.table_db.last().copied().unwrap_or(0.0) / 10.0);
+    let target: Vec<f64> = (0..lines)
+        .map(|l| full * floor.psd.get(l).copied().unwrap_or(0.0))
+        .collect();
+    let crest = noise_crest(band.1 as f64 * df_hz, check_times(cfg, fs_hz).at_level_s);
+    let noise = BurstNoise {
+        shape: vec![1.0 / ((band.1 - band.0) as f64 * df_hz); lines],
+        band,
+        df_hz,
+        drive_crest: crest,
+        response_crest: crest,
+    };
+    // The controls together, as the identification's level is read.
+    let weights: Vec<f64> = cfg.control.channels.iter().map(|c| c.weight).collect();
+    let sum = weights.iter().sum::<f64>().max(1e-300);
+    let gains = noise.gains(m);
+    let square: f64 = weights.iter().zip(&gains).map(|(w, u)| w * u * u).sum();
+    let composite: Vec<f64> = (0..lines)
+        .map(|l| {
+            let of = |(w, h): (&f64, &Vec<(f64, f64)>)| w * (h[l].0 * h[l].0 + h[l].1 * h[l].1);
+            weights.iter().zip(&m.h).map(of).sum::<f64>() / sum
+        })
+        .collect();
+    let ceilings: Vec<(u32, Vec<f64>)> = (cfg.limits.limit_profiles.iter())
+        .map(|p| (p.channel_index, p.resp_ceiling.clone()))
+        .collect();
+    let test = at_full_level(m, &composite, &target, &ceilings, band, df_hz, crest);
+    let (target_g, _, limit) = super::live::identification_level(cfg);
+    let caps = [
+        (m.drive_vrms, BurstCap::Model),
+        (target_g / (square / sum).sqrt(), BurstCap::Identification),
+        (limit, BurstCap::DriveLimit),
+    ];
+    noise.plan(m, &caps, test).ok_or_else(|| {
+        blocked(
+            "the model predicts no response to its own drive, so no check burst can be made \
+             from it",
+        )
+    })
 }
 
 impl MixedService {
@@ -230,11 +290,9 @@ impl MixedService {
         Ok(rt)
     }
 
-    /// Set up a check burst from the model's response. It plays what the model was
-    /// measured at, or less: the level is lowered until the model predicts the control
-    /// no higher than the identification level, and the drive is within the
-    /// identification's limit. It is never raised. It is played before the model is
-    /// used, and may be played again once a test has ended by itself.
+    /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
+    /// is played before the model is used, and may be played again once a test has ended by
+    /// itself.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), MixedError> {
         let ended = self.state == MixedState::Stopped
             && self.outcome == Some(MixedOutcome::Completed)
@@ -246,29 +304,12 @@ impl MixedService {
                 self.state.name()
             )));
         }
-        let (target_g, _, cap) = self.identification_level();
-        let rt = self.fits(m)?;
-        let (lo, hi) = rt.band;
-        let shape = vec![1.0 / ((hi - lo) as f64 * rt.df); rt.lines];
-        let unit: Vec<f64> =
-            m.h.iter()
-                .map(|h| predicted_rms(h, &shape, 1.0, rt.band, rt.df))
-                .collect();
-        // The controls together, as the identification's level is read.
-        let weights = self.cfg.control.channels.iter().map(|c| c.weight);
-        let sum: f64 = weights.clone().sum();
-        let square: f64 = weights.zip(&unit).map(|(w, u)| w * u * u).sum();
-        let gain = (square / sum.max(1e-300)).sqrt();
-        let vrms = m.drive_vrms.min(cap).min(target_g / gain);
-        if !(vrms.is_finite() && vrms > 0.0) {
-            return Err(blocked(
-                "the model predicts no response to its own drive, so no check burst can be made \
-                 from it",
-            ));
-        }
+        let fs = self.fits(m)?.fs;
+        let plan = burst_plan(&self.cfg, fs, m)?;
+        let vrms = plan.drive.rms;
         self.burst = Some(BurstRun {
             vrms,
-            predicted: unit.iter().map(|u| u * vrms).collect(),
+            predicted: plan.burst.iter().map(|b| b.rms).collect(),
             step: 0,
             noise: Vec::new(),
             seconds: 0.0,
@@ -339,11 +380,17 @@ impl MixedService {
         );
         let found = rt.spectra_of(&played, 0, lag);
         let (band, spectra) = (rt.band, found.spectra);
+        let response_peak = || {
+            let all = played.controls.iter().chain(&played.limits);
+            all.map(|r| peak_of(r)).collect()
+        };
         let Some(step_db) = step_db else {
             return Ok(Some(BurstEnd::Recorded(Box::new(CheckBurst {
                 lag_frames: lag,
                 drive_rms: spectra.drive_rms(band),
                 response_rms: spectra.response_rms(band),
+                drive_peak: peak_of(&played.drive),
+                response_peak: response_peak(),
                 seconds: run.seconds,
                 overloaded: rt.step.overloads.clone(),
                 spectra,
@@ -359,6 +406,8 @@ impl MixedService {
                 step_db,
                 drive_rms: spectra.drive_rms(band),
                 response_rms: read.response_rms,
+                drive_peak: peak_of(&played.drive),
+                response_peak: response_peak(),
                 seconds: run.seconds,
             }));
         }

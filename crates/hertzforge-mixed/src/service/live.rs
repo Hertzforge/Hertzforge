@@ -11,7 +11,7 @@ use super::status::{
     MixedStatus, MixedTotals, MixedTrip, MixedTripKind, RoleTally,
 };
 use super::{LawRole, MixedAdjustRefusal, MixedError, MixedReport, MixedService};
-use crate::parts::{PartBody, PartSchedule, SweepLaw};
+use crate::parts::{MixedConfig, PartBody, PartSchedule, SweepLaw};
 use hertzforge_capture::Mark;
 use hertzforge_random::RunMode;
 use std::path::PathBuf;
@@ -87,6 +87,28 @@ fn db(g: f64) -> f64 {
     } else {
         f64::NEG_INFINITY
     }
+}
+
+/// The control's rms the identification is played at, g; that level against the
+/// floor's reference, dB; and the most drive it may take, V rms.
+pub(super) fn identification_level(cfg: &MixedConfig) -> (f64, f64, f64) {
+    let id = &cfg.identification;
+    let grms = cfg
+        .floor()
+        .and_then(|f| f.breakpoints.grms_of_table().ok())
+        .unwrap_or(1.0);
+    // The identification's level is a response level: the floor's
+    // reference rms, `db` under it. The drive that reaches it depends on
+    // the article, so it is found by probing up from a small drive on the
+    // gain each probe reads (Random's referenced identification), never set
+    // from the reference's g as if they were volts.
+    let db = id.pretest_reference_db.unwrap_or(id.sysid_level_db);
+    let target_g = grms * 10f64.powf(db / 20.0);
+    let mut cap = cfg.limits.drive_vpk_ceiling / 5.0;
+    if let Some(m) = id.pretest_max_vrms {
+        cap = cap.min(m);
+    }
+    (target_g, db, cap)
 }
 
 impl MixedService {
@@ -170,29 +192,6 @@ impl MixedService {
         Ok(())
     }
 
-    /// The control's rms the identification is played at, g; that level against the
-    /// floor's reference, dB; and the most drive it may take, V rms.
-    pub(super) fn identification_level(&self) -> (f64, f64, f64) {
-        let id = &self.cfg.identification;
-        let grms = self
-            .cfg
-            .floor()
-            .and_then(|f| f.breakpoints.grms_of_table().ok())
-            .unwrap_or(1.0);
-        // The identification's level is a response level: the floor's
-        // reference rms, `db` under it. The drive that reaches it depends on
-        // the article, so it is found by probing up from a small drive on the
-        // gain each probe reads (Random's referenced identification), never set
-        // from the reference's g as if they were volts.
-        let db = id.pretest_reference_db.unwrap_or(id.sysid_level_db);
-        let target_g = grms * 10f64.powf(db / 20.0);
-        let mut cap = self.cfg.limits.drive_vpk_ceiling / 5.0;
-        if let Some(m) = id.pretest_max_vrms {
-            cap = cap.min(m);
-        }
-        (target_g, db, cap)
-    }
-
     /// Run Random's broadband pretest at the identification level: `|H|^2`,
     /// coherence and the pipeline lag on the line grid. `pretest_frames` 0
     /// takes the length the grid and the target degrees of freedom need. State
@@ -206,7 +205,7 @@ impl MixedService {
             return Err(MixedError::BadState("identify after arm".into()));
         }
         self.set_state(MixedState::SysId);
-        let (target_g, db, cap) = self.identification_level();
+        let (target_g, db, cap) = identification_level(&self.cfg);
         let id = &self.cfg.identification;
         let floor_v = id.pretest_min_vrms.unwrap_or(0.0).min(cap);
         let start = id

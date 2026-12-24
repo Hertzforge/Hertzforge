@@ -52,7 +52,7 @@ use crate::TwrError;
 
 pub use closed::{TwrCallPayload, TwrCallRecord};
 pub use config::TwrConfig;
-pub use held::{check_times, identification_lines};
+pub use held::{burst_plan, check_times, identification_drive, identification_lines};
 pub use plays::{PlayLawCall, PlayRow};
 
 /// The service state machine.

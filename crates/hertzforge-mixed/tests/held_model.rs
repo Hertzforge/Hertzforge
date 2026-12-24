@@ -11,7 +11,7 @@ use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimBackend, SimConfi
 use hertzforge_mixed::{
     MixedConfig, MixedPhase, MixedService, MixedState, MixedTripKind, PartBody,
 };
-use hertzforge_random::service::config::LevelSchedule;
+use hertzforge_random::service::config::{LevelSchedule, LimitKind, LimitProfile};
 use hertzforge_random::RunMode;
 
 const TABLE: [f64; 4] = [-18.0, -12.0, -6.0, 0.0];
@@ -171,6 +171,32 @@ fn a_burst_is_never_louder_than_the_model_or_the_identification() {
     let mut s = armed(structure(300.0, 1.0), 11, cfg);
     let b = recorded(&mut s, &m);
     assert!(b.drive_rms < 0.105 * m.drive_vrms);
+}
+
+/// A test that ends under the identification's level, or a channel limit under it, holds
+/// the burst down with it.
+#[test]
+fn a_burst_is_never_louder_than_the_test_at_full_level() {
+    let m = stored();
+    let c = setup();
+    let grms = c.floor().unwrap().breakpoints.grms_of_table().unwrap();
+    let mut low = setup();
+    low.schedule.table_db = vec![-40.0, -30.0];
+    low.schedule.start_db = -40.0;
+    let mut limited = setup();
+    // 30 dB under the background on every line.
+    limited.limits.limit_profiles = vec![LimitProfile {
+        channel_index: c.control.channels[0].channel_index,
+        kind: LimitKind::Response,
+        resp_ceiling: vec![1e-5; 4096],
+    }];
+    for cfg in [low, limited] {
+        let mut s = armed(structure(300.0, 1.0), 11, cfg);
+        let b = recorded(&mut s, &m);
+        let db = 20.0 * (b.response_rms[0] / grms).log10();
+        assert!((db + 30.0).abs() < 0.5, "{db:.2} dB from full level");
+        assert!(b.response_peak[0] > 3.0 * b.response_rms[0]);
+    }
 }
 
 #[test]

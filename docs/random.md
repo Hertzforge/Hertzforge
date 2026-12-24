@@ -86,8 +86,11 @@ measures it coherent, as after an identification.
 ### The Check
 
 Before it uses the model the run holds, with nothing driven. `random.model.check` plays the check
-burst: the identification's own noise, at the identification's level or the drive the model was
-measured with, whichever is lower. The burst rises to that in three steps, 20 dB below, 10 dB below
+burst: the identification's own noise. It is never louder than the identification, the drive the
+model was measured with, the limit on the drive, or the test: the stored model says how large the
+response will be, and its peak is held to the test's own at full level, on every control and limit
+channel. The load says its level before it is played, in rms and peak and in dB against the test, and
+how long it takes. The burst rises to that in three steps, 20 dB below, 10 dB below
 and there, and then records for 40 s. A response more than 10 dB over the model's prediction at a
 step ends the burst before the next. Every protection of an identification
 applies, and Stop and Abort end the run.
@@ -101,7 +104,7 @@ The reading and its verdicts are those of MIMO Random
 | Drifted | Goes on in Step |
 | Changed | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | Holds. Correct the setup and check again. |
-| Not Judged (Burst) | Plays the burst once more, then holds |
+| Not Judged (Burst) | Plays the burst once more, then holds. A burst that had to stay under a quiet test is not repeated: a person lets the test identify in its own way, or stops the run. |
 | Compared Only | The unit or the setup is not the model's own: goes on in Step, or holds as below |
 
 On any setup, Compared Only included, the run holds for a person when the reading is over the upper

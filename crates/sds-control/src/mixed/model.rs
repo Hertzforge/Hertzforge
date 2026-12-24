@@ -4,12 +4,12 @@
 
 use crate::mimo::model::Stated;
 use crate::random::model::short_start;
-use crate::stored_model::{self, one_drive, Test};
+use crate::stored_model::{self, one_drive, Bursts, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::SPECTRA_OVERLAP;
-use hertzforge_mixed::{check_times, line_grid, MixedConfig};
+use hertzforge_mixed::{burst_plan, check_times, line_grid, MixedConfig};
 use std::sync::Arc;
 
 /// Whether a run on a hardware station may take a model in place of its own
@@ -46,6 +46,7 @@ impl stored_model::TestSetup for Setup {
         let rms = (cfg.floor())
             .and_then(|f| f.breakpoints.grms_of_table().ok())
             .ok_or("the test has no background profile to read the model onto")?;
+        let (core, fs_hz) = (cfg.clone(), self.fs_hz);
         let full_db = cfg.schedule.table_db.last().copied().unwrap_or(0.0);
         Ok(Test {
             run_id: run_id.to_owned(),
@@ -64,6 +65,7 @@ impl stored_model::TestSetup for Setup {
             short_start: short_start(cfg.schedule.mode, full_db),
             on_hardware: ON_HARDWARE,
             times: check_times(cfg, self.fs_hz),
+            bursts: Bursts::new(move |m| burst_plan(&core, fs_hz, m), None),
             identity,
         })
     }

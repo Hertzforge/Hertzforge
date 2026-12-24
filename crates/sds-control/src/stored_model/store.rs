@@ -137,6 +137,7 @@ fn measured(s: &Spectra, overloaded: Vec<u32>, exposure: Exposure) -> Measured {
         frames: s.frames,
         overloaded,
         exposure,
+        peaks: None,
     }
 }
 
@@ -148,6 +149,7 @@ impl Measured {
             response_rms: b.response_rms.clone(),
         };
         measured(&b.spectra, b.overloaded.clone(), exposure)
+            .with_peaks(b.drive_peak, &b.response_peak)
     }
 
     /// The test's own identification. It is no check of its own, so it states no time.

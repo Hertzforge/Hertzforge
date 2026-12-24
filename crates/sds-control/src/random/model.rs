@@ -4,12 +4,12 @@
 use super::config::WireConfig;
 use super::view::lines_on;
 use crate::mimo::model::Stated;
-use crate::stored_model::{self, one_drive, ShortStart, Test};
+use crate::stored_model::{self, one_drive, Bursts, ShortStart, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{SPECTRA_OVERLAP, START_AT_LEVEL_DB};
-use hertzforge_random::service::held::check_times;
+use hertzforge_random::service::held::{burst_plan, check_times};
 use hertzforge_random::{LoopConfig, RunMode};
 
 /// Whether a run on a hardware station may take a model in place of its own
@@ -63,6 +63,9 @@ impl stored_model::TestSetup for Setup {
         let on = one_drive(&controls, cfg.limits.iter().map(|l| l.channel), table)?;
         let identity = stored_model::identity_of(&on.rows, table, station, stated)?;
         let df = lc.df();
+        // The setup's own faults are configure's to name.
+        let built = cfg.build(table).map_err(|e| e.message)?.test;
+        let on_grid = lc.clone();
         let rms = (lines_on(lc, cfg).reference.iter().sum::<f64>() * df).sqrt();
         Ok(Test {
             run_id: run_id.to_owned(),
@@ -81,6 +84,7 @@ impl stored_model::TestSetup for Setup {
             short_start: short_start(cfg.mode, cfg.levels.last().map_or(0.0, |l| l.0)),
             on_hardware: ON_HARDWARE,
             times: check_times(lc, true, cfg.control.pretest_averages.max(1) as usize),
+            bursts: Bursts::new(move |m| burst_plan(&built, &on_grid, m), None),
             identity,
         })
     }

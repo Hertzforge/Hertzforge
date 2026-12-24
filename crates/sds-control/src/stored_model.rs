@@ -22,7 +22,7 @@ use hertzforge_article_model::hold::{Decision, Hold, Mode, Outcome, Reading as H
 use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
-use hertzforge_dsp::check_burst::CheckTimes;
+use hertzforge_dsp::check_burst::{BurstPlan, CheckTimes};
 use hertzforge_sdm::MatrixStack;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -30,11 +30,13 @@ use std::sync::Arc;
 
 use refreshed::Refreshes;
 
+mod burst;
 mod desk;
 mod refreshed;
 mod seat;
 mod store;
 
+pub use burst::{Bursts, Peaks};
 pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
     as_model, not_acknowledged, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next, Programmed,
@@ -78,6 +80,8 @@ pub struct Test {
     pub on_hardware: bool,
     /// What a check burst costs beside the test's own identification.
     pub times: CheckTimes,
+    /// How loud a check burst is.
+    pub bursts: Bursts,
     pub identity: IdentityRecord,
 }
 
@@ -116,6 +120,7 @@ impl Test {
         let CheckTimes {
             identification_s: own,
             burst_s: burst,
+            ..
         } = self.times;
         let mode = self.default_mode();
         let message = if !self.may_play() {
@@ -286,6 +291,8 @@ pub struct Loaded {
     history: Value,
     /// What has been kept beside the model since it was measured.
     refreshes: Refreshes,
+    /// The burst made from it on this test, once it was asked for.
+    burst: std::sync::OnceLock<Option<BurstPlan>>,
 }
 
 /// Each frame's worth of independent averages, for Welch frames of `window` that
@@ -616,6 +623,7 @@ impl Loaded {
             control_reference,
             history: ledger_json(&request.path, m.content_hash()),
             refreshes: Refreshes::default(),
+            burst: std::sync::OnceLock::new(),
             own,
             standing: st,
             test,
@@ -826,6 +834,7 @@ impl Loaded {
             as_the_model: self.reads_as_the_model(j),
             earlier_hold: self.earlier_hold(),
             both: None,
+            too_quiet: false,
         }
     }
 
@@ -918,6 +927,7 @@ impl Loaded {
             "held": self.mode() != Mode::Compare,
             "check_after": self.request.check_after,
             "time": self.test.times_json(),
+            "burst": self.burst_json(),
             "declared_by": self.request.untouched.as_ref().map(|why| json!({
                 "by": self.request.by, "reason": why})),
             "identity": comparison_json(&self.standing),
@@ -991,13 +1001,15 @@ pub struct Measured {
     /// Channels that clipped.
     pub overloaded: Vec<u32>,
     pub exposure: Exposure,
+    /// Of a burst; an identification keeps none.
+    pub peaks: Option<Peaks>,
 }
 
 /// How a burst came out.
 pub enum Burst {
     Measured(Measured),
     /// A response read far over the model's prediction and ended it: why, in words.
-    Over(String, Exposure),
+    Over(String, Exposure, Peaks),
 }
 
 /// A check written down: what the run says of it, and what kept the ledger from it.
@@ -1015,6 +1027,8 @@ pub struct ModelRun<B> {
     checks: Vec<Value>,
     /// The last check's reading and what it asked of the test article.
     last: Option<(Read, Exposure)>,
+    /// The peaks of the burst that is written next.
+    peaks: Option<Peaks>,
     /// What the run was judged by before it drove: its check burst, or in compare mode its
     /// own identification.
     before: Option<Measured>,
@@ -1034,6 +1048,7 @@ impl<B> ModelRun<B> {
             loaded,
             checks: Vec::new(),
             last: None,
+            peaks: None,
             before: None,
             compared: false,
             beside: Map::new(),
@@ -1046,22 +1061,32 @@ impl<B> ModelRun<B> {
     pub fn over(&mut self, burst: Burst, take: Option<B>) -> Decision<B> {
         let after = self.hold.checking_after();
         let mut measured = None;
+        let mut too_quiet = false;
         let (read, exposure, over, failed) = match burst {
             Burst::Measured(m) => {
-                let (read, failed) = match self.loaded.judge(&m) {
+                let (read, mut failed) = match self.loaded.judge(&m) {
                     Ok(r) => (r, None),
                     Err(e) => (self.loaded.not_judged(Verdict::NotJudgedBurst), Some(e)),
                 };
+                // Its level is not raised, so another like it would read no better.
+                too_quiet = read.judged.judgment.verdict == Verdict::NotJudgedBurst
+                    && self.loaded.too_quiet(&m);
+                if too_quiet {
+                    failed = Some(burst::TOO_QUIET.into());
+                }
+                self.peaks = m.peaks.clone();
                 let exposure = m.exposure.clone();
                 measured = Some(m);
                 (read, exposure, None, failed)
             }
-            Burst::Over(why, exposure) => {
+            Burst::Over(why, exposure, peaks) => {
+                self.peaks = Some(peaks);
                 let r = self.loaded.not_judged(Verdict::NotJudgedSetup);
                 (r, exposure, Some(why), None)
             }
         };
-        let reading = self.loaded.reading(&read, over, failed);
+        let mut reading = self.loaded.reading(&read, over, failed);
+        reading.too_quiet = too_quiet;
         let reading = self.by_both(reading, measured.as_ref());
         self.last = Some((read, exposure));
         if !after {
@@ -1186,6 +1211,9 @@ impl<B> ModelRun<B> {
         let mut shown = result.json();
         shown["would_read"] = json!(would_read);
         shown["alarms"] = alarms;
+        if let Some(peaks) = self.peaks.take() {
+            peaks.beside(&mut shown);
+        }
         for (k, v) in std::mem::take(&mut self.beside) {
             shown[k] = v;
         }
@@ -1394,6 +1422,7 @@ impl Previewed {
                       "asked_db": self.level_db},
             "ledger": ledger_json(&self.path, m.content_hash()),
             "time": front.as_ref().ok().map(|t| t.times_json()),
+            "burst": taken.map_or(Value::Null, Loaded::burst_json),
             "comparison": comparison,
             "modes": modes,
         }))

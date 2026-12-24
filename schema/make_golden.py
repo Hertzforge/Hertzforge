@@ -1078,10 +1078,25 @@ MODEL_TIMES = {
     'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
                'step takes about 54 s.'}
 
+#: How loud that burst is, beside the test.
+MODEL_BURST = {
+    'seconds': 54, 'at_level_s': 46, 'drive_v': {'rms': 0.0454, 'peak': 0.241},
+    'capped_by': 'identification',
+    'channels': [
+        {'channel': 1, 'label': 'Control X', 'unit': 'g', 'burst': {'rms': 0.282, 'peak': 1.49},
+         'test': {'rms': 2.82, 'peak': 14.9}, 'rms_db': -20, 'peak_db': -20},
+        {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'burst': {'rms': 0.187, 'peak': 0.99},
+         'test': {'rms': 1.87, 'peak': 9.9}, 'rms_db': -20, 'peak_db': -20}],
+    'plays': None, 'above_test': False,
+    'message': 'The check burst drives the test article with random noise for about 54 s, 46 s of '
+               'it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel '
+               '1 (Control X), the most of any channel against the test: -20.0 dB in rms and '
+               '-20.0 dB in peak against the test at full level.'}
+
 #: The same model in a Random run that completed: it took an earlier run's check for its
 #: own, and the check after it renewed the model.
 MODEL_AFTER = {
-    **MODEL_LOADED, 'time': MODEL_TIMES, 'mode': 'step', 'mode_in_force': 'step',
+    **MODEL_LOADED, 'time': MODEL_TIMES, 'burst': MODEL_BURST, 'mode': 'step', 'mode_in_force': 'step',
     'waiting': None, 'hold': None, 'bursts': {'played': 1, 'left': 2},
     'checks': [
         {**MODEL_LOADED['checks'][0], 'verdict': 'current', 'would_read': None,
@@ -1095,6 +1110,9 @@ MODEL_AFTER = {
                                                   'stands for this one'},
          'ledger_seq': 5},
         {**MODEL_LOADED['checks'][0], 'kind': 'after_test', 'at_unix': 1794750900,
+         'exposure': {'seconds': 54, 'drive_rms_v': [0.0454], 'drive_peak_v': [0.229],
+                      'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g',
+                                        'rms': 0.282, 'peak': 1.31}]},
          'verdict': 'drifted', 'would_read': None,
          'message': 'The response has drifted a little from the model.',
          'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,

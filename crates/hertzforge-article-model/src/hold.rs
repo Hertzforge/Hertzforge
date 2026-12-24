@@ -116,6 +116,9 @@ pub struct Reading {
     pub over_prediction: Option<String>,
     /// Why the burst could not be judged, in words, when it could not.
     pub not_judged: Option<String>,
+    /// The burst could not be judged because it may be no louder, so another reads no
+    /// better.
+    pub too_quiet: bool,
     /// What a reading that was only compared would have read on the model's own setup.
     pub would_read: Option<Verdict>,
     /// Nothing that was judged is over the lower gate, so only a gauge that could not be
@@ -500,6 +503,10 @@ impl<B> Hold<B> {
         let mut kind = ActionKind::StoppedForPerson;
         let mut again = false;
         let message = match r.verdict {
+            Verdict::NotJudgedBurst if r.too_quiet => {
+                "The burst could not be judged, and it is not played louder than the test. Another \
+                 would read no better."
+            }
             Verdict::NotJudgedBurst if !asked.repeat && left => {
                 (kind, again) = (ActionKind::BurstRepeated, true);
                 "The burst could not be judged, so it is played once more."
@@ -559,8 +566,13 @@ impl<B> Hold<B> {
             message = and_both(message, &both);
             note.push_str(&format!("; {b}"));
         }
-        self.spent = not_judged && !again && !left;
-        if self.spent {
+        self.spent = not_judged && !again && (!left || r.too_quiet);
+        if self.spent && r.too_quiet {
+            message.push_str(
+                " A person may let the run identify in its own way, with a reason; the model is \
+                 then only compared, as it is when it is loaded in compare. Or stop the run.",
+            );
+        } else if self.spent {
             message.push_str(
                 " No check burst is left in this run. A person may let the run identify in its \
                  own way, with a reason; the model is then only compared.",
@@ -633,7 +645,11 @@ impl<B> Hold<B> {
                 found.push(unjudged(&r));
             }
             let note = in_words(&found);
-            if r.verdict == Verdict::NotJudgedBurst && !repeat && self.one_left().is_ok() {
+            if r.verdict == Verdict::NotJudgedBurst
+                && !r.too_quiet
+                && !repeat
+                && self.one_left().is_ok()
+            {
                 self.burst = Some(Asked {
                     after: true,
                     repeat: true,
@@ -849,6 +865,10 @@ fn unjudged(r: &Reading) -> HoldReason {
 
 fn reasons(r: &Reading) -> Vec<HoldReason> {
     let mut out: Vec<HoldReason> = Vec::new();
+    if r.too_quiet {
+        // What noise alone reads like is no sign of anything.
+        return vec![unjudged(r)];
+    }
     if r.alarms.over_upper_gate {
         out.push((
             "over_upper_gate",
@@ -945,6 +965,7 @@ mod tests {
             gauges_short: None,
             over_prediction: None,
             not_judged: None,
+            too_quiet: false,
             would_read: None,
             as_the_model: false,
             earlier_hold: None,
@@ -1112,6 +1133,29 @@ mod tests {
         };
         assert_eq!(out.kind, CheckKind::AfterTest);
         out
+    }
+
+    #[test]
+    fn a_burst_that_had_to_be_too_quiet_is_not_played_again() {
+        let mut h: Hold<u8> = Hold::new(Mode::Step, SetupState::Same, false);
+        h.begun();
+        // Noise alone reads over a gate, which says nothing of the article.
+        let over = Alarms {
+            over_upper_gate: true,
+            ..NONE
+        };
+        let quiet = Reading {
+            too_quiet: true,
+            ..read(Verdict::NotJudgedBurst, over)
+        };
+        let Decision::Write(out) = h.judged(quiet, Some(1)) else {
+            panic!("it is not repeated")
+        };
+        assert_eq!(out.action.kind, ActionKind::StoppedForPerson);
+        assert!(out.message.contains("not played louder than the test"));
+        assert_eq!(h.waiting(), Some("identify"));
+        assert_eq!(h.bursts(), (1, 2));
+        assert_eq!(h.because().unwrap().0[0].0, "burst_not_judged");
     }
 
     #[test]

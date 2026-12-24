@@ -3377,7 +3377,22 @@ the `model` of the `random.model` text event (`{"run_id","model"}`), sent to eve
 load and at each change of it. It and the preview also have `time`,
 `{"identification_s","check_burst_s","default_mode","message"}`: about how long the drive plays in
 this test's own identification and in a check burst, the mode a load without one takes, and both in
-plain words. The holds are those of MIMO Random with these besides, on every setup:
+plain words. They have `burst` as well: how loud the check burst made from the model is on this
+test, said before it is played, or null when none can be made from it.
+
+| Member of `burst` | What it is |
+|---|---|
+| `seconds`, `at_level_s` | How long it drives, and how much of that at its own level, about |
+| `drive_v` | The drive's `rms` and the `peak` it is expected to reach, V |
+| `capped_by` | What set its level: `model` (the drive the model was measured with), `identification`, `drive_limit` or `test`, whichever is lowest |
+| `channels` | For each gauge, `burst` and `test`, each `{"rms","peak"}`: what the model predicts of the burst and of the test at full level; and the burst against the test, `rms_db` and `peak_db` |
+| `plays` | How many plays of the test the burst is in rms squared times seconds; null for a test that dwells at its level |
+| `above_test` | Whether its rms is above the test's at a gauge. Its predicted peak never is |
+| `message` | The same in plain words |
+
+A burst that is not to be louder than the test may be too quiet to judge. It then reads
+`not_judged_burst`, is not repeated, and `waiting` is `identify` though bursts are left. A check's
+`exposure` also has each gauge's `peak` and `drive_peak_v`, as measured. The holds are those of MIMO Random with these besides, on every setup:
 
 - A reading whose `would_read` is `changed` holds. `would_read` is what a `compared_only` reading
   would have read on the model's own setup, and null for any other verdict.
