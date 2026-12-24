@@ -1,7 +1,6 @@
 //! What a run will put on the article, worked out before anything is driven.
 
 use crate::config::FinderConfig;
-use crate::words;
 use hertzforge_random::LoopConfig;
 
 /// One row of the plan: a survey or a level of the climb.
@@ -162,9 +161,8 @@ impl Plan {
         if let Some(budget) = cfg.exposure_budget_s {
             if ceiling_s > budget {
                 warnings.push(format!(
-                    "The plan is {} at the ceiling and the budget is {budget:.0}: the climb will \
-                     stop before its last level.",
-                    words::seconds(ceiling_s)
+                    "The plan is {ceiling_s:.1} seconds at the ceiling and the budget is \
+                     {budget:.1}: the climb will stop before its last level.",
                 ));
             }
         }

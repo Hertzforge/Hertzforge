@@ -1140,7 +1140,7 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         assert!(said(change).is_err(), "setting {i}");
     }
     let usual = said(|_| {}).unwrap();
-    let named: [(Change, &str); 6] = [
+    let named: [(Change, &str); 7] = [
         (|c| c.growth_cap_db = 1000.0, "growth cap"),
         (
             |c| c.protections.measured_limit.as_mut().unwrap().cut_db = 5.0,
@@ -1156,6 +1156,7 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         ),
         (|c| c.burst.entry_db = vec![-12.0], "last entry level"),
         (|c| c.bands.smooth_shift = 0.05, "resonance may move"),
+        (|c| c.exposure_budget_s = Some(0.3), "the budget is 0.3:"),
     ];
     for (change, words) in named {
         let now = said(change).unwrap();
