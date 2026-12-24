@@ -1739,7 +1739,8 @@
 	onDestroy(() => {
 		if (spanTimer) clearTimeout(spanTimer);
 		if (drawFrame !== null) cancelAnimationFrame(drawFrame);
-		if (view.link) cursors.clear(view.link, paneId);
+		// not `view`: see `cleanups.test.ts`
+		if (subscribedLink) cursors.clear(subscribedLink, paneId);
 		unsubscribeCursor?.();
 		unsubscribePlayhead?.();
 		destroyPlot();

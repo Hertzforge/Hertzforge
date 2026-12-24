@@ -314,11 +314,15 @@ try {
 
 	// ---- 3. Sine-on-random ---------------------------------------------------------------------------
 	await section(a, 'parts');
-	await clearTable(a, 'tones');
-	await clearTable(a, 'bands');
-	await addPart(a, 'tones', 0, { name: 'Blade pass', freq: 120, amp: 0.3 });
-	await addPart(a, 'tones', 1, { name: 'Rotor', kind: 'sweep', lo: 400, hi: 600, rate: 1, amp: 0.3 });
-	await checkedClean(a);
+	// Twice: a table emptied while its preview was drawn, and filled again at once, was once checked
+	// and would have been applied as the floor alone.
+	for (let n = 0; n < 2; n++) {
+		await clearTable(a, 'tones');
+		await clearTable(a, 'bands');
+		await addPart(a, 'tones', 0, { name: 'Blade pass', freq: 120, amp: 0.3 });
+		await addPart(a, 'tones', 1, { name: 'Rotor', kind: 'sweep', lo: 400, hi: 600, rate: 1, amp: 0.3 });
+		await checkedClean(a);
+	}
 	check('the summary says sine-on-random', /Sine on random/.test(await text(a, 'mixed-summary-kind')));
 	check("the service's derived values: each part's mean square and motion", (await a.locator('[data-testid="mixed-summary-parts"] tr[data-part]').count()) === 3, await text(a, 'mixed-summary-parts'));
 	await shot(a, 'setup_sine_on_random');
