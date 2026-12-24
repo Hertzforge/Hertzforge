@@ -132,6 +132,9 @@ def test_the_run_record_holds_the_setup_the_log_and_the_outcome(converted):
         log = [json.loads(line) for line in f]
     assert record.log == log
     assert [e['seq'] for e in record.log] == list(range(len(log)))
+    # An alarm is kept from its beginning to its end.
+    alarms = [e['data']['event'] for e in record.log if e['kind'] == 'alarm']
+    assert alarms == ['alarm', 'alarm_cleared'] * 2
     assert record.complete and record.outcome == 'completed' == _json('end.json')['end'][
         'outcome']
     assert record.source == 'SIM' and record.test == 'random'

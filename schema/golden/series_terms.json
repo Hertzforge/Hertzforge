@@ -33,5 +33,10 @@
     "start_mode",
     "at_level",
     "The test skips its start-up schedule and engages at 6 dB under full level with the stored model, compares the response with the model there, and falls back to its own schedule if more than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads Current, on the unit the model was measured on, with the setup declared untouched by a person. The runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode above the one signed."
+  ],
+  [
+    "record_inputs",
+    "on",
+    "The test records its inputs, because whether a limit gauge stayed inside its limit is read from them. Where the prepared setup, or its tailored revision, has the recording off, the series turns it on, and the setup signed here has it on. Recording changes nothing that is played."
   ]
 ]

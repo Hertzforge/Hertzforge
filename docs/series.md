@@ -118,6 +118,16 @@ A test's `start_mode`:
   runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode
   above the one signed.
 
+A test's recording:
+
+- **`record_inputs: on`.** "The test records its inputs, because whether a limit gauge stayed inside its
+  limit is read from them. Where the prepared setup, or its tailored revision, has the recording off,
+  the series turns it on, and the setup signed here has it on. Recording changes nothing that is
+  played."
+
+This last term is there for a MIMO Random test judged by `run.pass_conditions` that has a limit gauge,
+or whose policy lets tailoring add one. It is worked out, not written in the file.
+
 **That the setup is untouched** is a person's word, given with a signature or a release and with its
 reason. It stands until the next signature or release, which gives it again or drops it, because
 whoever was at the article may have touched it. Without it a check can only compare.
@@ -248,8 +258,8 @@ never passed.
 | Time at full level | `full_level_s`, or the run's own schedule | The time at full level is at least that | Neither states a time |
 | Control inside tolerance, each control | `lines_percent`, 100 when it is left out | At least that percent of the lines are inside the alarm lines | No line of it was judged |
 | Control inside tolerance over time | `time_percent` | For at least that percent of the time at full level, every control has `lines_percent` of its lines inside | The record does not hold the spectra or the inputs |
-| Limit gauge inside its limit, each gauge | `limit_over_db`, 0 when it is left out, at most 6 | No line is over the limit by more | The inputs of a MIMO run were not recorded, or the gauge has no reading |
-| No alarm at full level | `alarms` `none` | No alarm began at full level | The log cannot be read, or an alarm of a Random run began before full level, whose log does not say when it ended |
+| Limit gauge inside its limit, each gauge | `limit_over_db`, 0 when it is left out, at most 6 | No line is over the limit by more | The inputs of a MIMO run were not recorded whole; the reason names the gauge, its channel and what was missing. Or the gauge has no reading |
+| No alarm at full level | `alarms` `none` | No alarm began at full level, and none stood when it was reached | The log cannot be read, or it is of a Random run from before an alarm's end was written and an alarm began before full level |
 
 `time_percent` left out is not judged for, and alarms left out or `recorded` are counted and shown and
 do not fail a run. The verdict names both under `not_asked`. One failed condition fails the run. With

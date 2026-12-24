@@ -3476,8 +3476,8 @@
       "items": {
         "type": "object", "required": ["term", "value", "test", "words"], "additionalProperties": false,
         "properties": {
-          "term": {"enum": ["on_drifted", "on_compared", "start_mode"]},
-          "value": {"enum": ["person", "compare", "step", "at_level"]},
+          "term": {"enum": ["on_drifted", "on_compared", "start_mode", "record_inputs"]},
+          "value": {"enum": ["person", "compare", "step", "at_level", "on"]},
           "test": {"type": ["string", "null"]},
           "words": {"type": "string", "minLength": 1}
         }

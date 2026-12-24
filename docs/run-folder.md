@@ -117,7 +117,9 @@ guards it runs under. A law that is a file has its bytes beside it.
 One JSON object per line, in order, each appended as the entry is made: `seq`,
 `at_unix`, `frame` (the station frame, or null before the station has
 delivered one), `kind`, `text` (the words the operator saw) and, where it has
-any, `data`: the level of a level change, an alarm's lines and worst excursion,
+any, `data`: the level of a level change, an alarm's lines and worst excursion
+(in a Random run also `event`: `alarm` where the alarm begins and
+`alarm_cleared` where it ends; one with no end stood until the run ended),
 a trip's facts, an overload's channel, an acknowledgement's words, the action
 an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action

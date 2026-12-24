@@ -40,6 +40,7 @@ fn good() -> Facts {
         alarms: Ok(Alarms {
             at_level: 0,
             before: 0,
+            ..Alarms::default()
         }),
     }
 }
@@ -283,6 +284,7 @@ fn an_alarm_is_counted_and_fails_only_where_none_was_allowed() {
         f.alarms = Ok(Alarms {
             at_level: 1,
             before: 0,
+            ..Alarms::default()
         })
     };
     case(
@@ -302,18 +304,18 @@ fn an_alarm_is_counted_and_fails_only_where_none_was_allowed() {
 fn an_alarm_on_the_way_up_is_not_one_at_full_level() {
     let before = |f: &mut Facts| {
         f.alarms = Ok(Alarms {
-            at_level: 0,
             before: 3,
+            ..Alarms::default()
         })
     };
     case(before, json!({"alarms": "none"}), ALARM, "pass", "pass");
-    // Random's log says when an alarm began and not when it ended.
-    let random = |f: &mut Facts| {
+    // The log of a Random run from before an alarm's end was written.
+    let old = |f: &mut Facts| {
         before(f);
-        f.module = "random".into();
+        f.alarms.as_mut().unwrap().unknown = true;
     };
     case(
-        random,
+        old,
         json!({"alarms": "none"}),
         ALARM,
         "not_judged",
@@ -680,17 +682,84 @@ fn a_mimo_limit_gauge_without_whole_inputs_is_not_judged() {
         let f = read(&m.dir, &Terms::read(&Map::new()).unwrap()).unwrap();
         f.limits[0].over_db.clone().unwrap_err()
     };
+    // Each names the gauge and the input it lacked.
+    let whole = |w: &str| {
+        assert!(
+            why().contains(&format!("of Mast (channel 2): {w}")),
+            "{}",
+            why()
+        )
+    };
     let x = [vec![0.0; TO + 100], vec![0.0; TO + 100]];
     m.stream(&x, json!({"gaps": [[100, 5]]}));
-    assert!(why().contains("gap"), "{}", why());
+    whole("the recorded inputs have a gap");
     m.stream(&x, json!({"complete": false}));
-    assert!(why().contains("not whole"), "{}", why());
+    whole("the recorded inputs are not whole");
     m.stream(&x[..1], json!({}));
-    assert!(why().contains("channel 2"), "{}", why());
+    whole("the recorded inputs do not have channel 2");
     m.stream(&[vec![0.0; TO - 1], vec![0.0; TO - 1]], json!({}));
-    assert!(why().contains("do not cover"), "{}", why());
+    whole("the recorded inputs do not cover the time at full level");
     std::fs::remove_dir_all(m.at("streams")).unwrap();
-    assert!(why().contains("did not record"), "{}", why());
+    whole("the run did not record its inputs");
+    let v = verdict_of(&m.dir, json!({}));
+    assert_eq!(v["verdict"], "not_judged", "{v:#}");
+    let reasons = v["reasons"].to_string();
+    assert!(reasons.contains("Mast (channel 2)"), "{reasons}");
+}
+
+/// Random's log has an alarm's beginning and its end: one that ended before full level is not
+/// one there, and one that stood when full level was reached is.
+#[test]
+fn a_random_alarm_is_judged_by_when_it_ended() {
+    let m = Made::random("alarms", &[vec![0.0; 10]], json!({}));
+    let state = |from: &str, to: &str, frame: usize| json!({"kind": "state", "frame": frame, "data": {"from": from, "to": to}});
+    let alarm = |event: Value, frame: usize| json!({"kind": "alarm", "frame": frame, "data": {"event": event, "kind": "envelope"}});
+    let (begins, ends) = (json!("alarm"), json!("alarm_cleared"));
+    let none = json!({"alarms": "none"});
+    let judged = |entries: &[Value]| {
+        let mut log = vec![
+            state("idle", "engaged", 10),
+            state("engaged", "full_level", FROM),
+            state("full_level", "stopped", TO),
+        ];
+        log.extend_from_slice(entries);
+        // At one frame the state's entry is written first.
+        log.sort_by_key(|e| e["frame"].as_u64());
+        let text: Vec<String> = log.iter().map(Value::to_string).collect();
+        std::fs::write(m.at("log.jsonl"), text.join("\n") + "\n").unwrap();
+        let v = verdict_of(&m.dir, none.clone());
+        let n = v["alarms"]["at_level"].as_u64().unwrap();
+        (result(&v, ALARM).to_owned(), n)
+    };
+    let says = |r: &str, n: u64| (r.to_owned(), n);
+    let before = alarm(begins.clone(), 100);
+    assert_eq!(judged(&[]), says("pass", 0));
+    assert_eq!(
+        judged(&[before.clone(), alarm(ends.clone(), 200)]),
+        says("pass", 0)
+    );
+    assert_eq!(
+        judged(&[before.clone(), alarm(ends.clone(), FROM)]),
+        says("pass", 0),
+        "the loop that reached full level judged it clear"
+    );
+    assert_eq!(
+        judged(&[before.clone(), alarm(ends.clone(), FROM + 1)]),
+        says("fail", 1)
+    );
+    assert_eq!(judged(std::slice::from_ref(&before)), says("fail", 1), "it never ended");
+    assert_eq!(
+        judged(&[
+            before,
+            alarm(ends.clone(), 200),
+            alarm(begins, FROM + 5),
+            alarm(ends, FROM + 6)
+        ]),
+        says("fail", 1)
+    );
+    // A log from before the end was written.
+    assert_eq!(judged(&[alarm(Value::Null, 100)]), says("not_judged", 0));
+    assert_eq!(judged(&[alarm(Value::Null, FROM + 5)]), says("fail", 1));
 }
 
 /// Four loops of two controls and two lines: the third has one line out, and the one before

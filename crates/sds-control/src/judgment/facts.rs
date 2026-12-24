@@ -78,7 +78,10 @@ pub fn read(folder: &Path, terms: &Terms) -> Result<Facts, String> {
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|l| full_level(l));
-    f.alarms = log.as_ref().map_err(Clone::clone).map(|l| alarms(l));
+    f.alarms = log
+        .as_ref()
+        .map_err(Clone::clone)
+        .map(|l| alarms(l, f.module == "random"));
     if f.module == "mimo_random" {
         if terms.time_percent.is_some() {
             (f.stretches, f.stretch) = (mimo_stretches(folder), "one control loop".into());
@@ -139,26 +142,47 @@ fn full_level(log: &[Value]) -> Result<Vec<(u64, u64)>, String> {
     Ok(out)
 }
 
-fn alarms(log: &[Value]) -> Alarms {
-    let (mut a, mut at) = (
-        Alarms {
-            at_level: 0,
-            before: 0,
-        },
-        false,
-    );
-    let mut reached = false;
+/// The alarms of a log. A log that writes an alarm's end (`event`) has an entry where one
+/// begins and one where it ends, and an alarm that stood when full level was reached is one
+/// at full level. A MIMO log has an entry for each loop in alarm instead.
+fn alarms(log: &[Value], ends: bool) -> Alarms {
+    let mut a = Alarms::default();
+    let (mut at, mut reached) = (false, false);
+    // An alarm that stands, and whether its log writes the end.
+    let mut stands = None;
+    // The frame full level was reached at with an alarm standing.
+    let mut stood = None;
     for e in log {
         if let Some(on) = turns(e) {
+            if on && !at {
+                match stands {
+                    Some(true) => {
+                        a.at_level += 1;
+                        stood = Some(&e["frame"]);
+                    }
+                    Some(false) => a.unknown = true,
+                    None => {}
+                }
+            }
             at = on;
             reached |= on;
         }
-        if e["kind"] == "alarm" {
-            if at {
-                a.at_level += 1;
-            } else if !reached {
-                a.before += 1;
+        if e["kind"] != "alarm" {
+            continue;
+        }
+        if e["data"]["event"] == "alarm_cleared" {
+            // Judged clear by the loop that reached full level.
+            if stands.take().is_some() && at && stood == Some(&e["frame"]) {
+                a.at_level -= 1;
             }
+            stood = None;
+            continue;
+        }
+        stands = ends.then(|| e["data"]["event"] == "alarm");
+        if at {
+            a.at_level += 1;
+        } else if !reached {
+            a.before += 1;
         }
     }
     a
@@ -300,6 +324,9 @@ fn mimo_limits(
         .flatten()
         .map(|l| {
             let channel = l["channel"].as_u64().unwrap_or(0) as u32;
+            let label = l["label"]
+                .as_str()
+                .map_or_else(|| format!("channel {channel}"), str::to_owned);
             let read = || {
                 let e = &setup["resolved"]["estimation"];
                 let n = e["n_pts"]
@@ -347,14 +374,21 @@ fn mimo_limits(
                 over_db(&band, std::iter::repeat(ceiling))
             };
             Limit {
-                label: l["label"]
-                    .as_str()
-                    .map_or_else(|| format!("channel {channel}"), str::to_owned),
+                over_db: read().map_err(|why| lacks(&label, channel, &why)),
+                label,
                 channel,
-                over_db: read(),
             }
         })
         .collect()
+}
+
+/// Which input a limit gauge's judgment lacked, and why.
+fn lacks(label: &str, channel: u32, why: &str) -> String {
+    if label == format!("channel {channel}") {
+        format!("it needs the recorded input of channel {channel}: {why}")
+    } else {
+        format!("it needs the recorded input of {label} (channel {channel}): {why}")
+    }
 }
 
 fn window_of(name: &Value, n: usize) -> Result<Vec<f64>, String> {

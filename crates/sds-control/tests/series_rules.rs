@@ -1416,6 +1416,67 @@ fn the_first_signature_covers_every_member_of_the_series() {
     }
 }
 
+/// A test whose limit gauges are judged records its inputs: the series turns the recording on
+/// in the setup that is signed, says so in the terms, and does it to the tailored revision.
+#[test]
+fn a_judged_limit_gauge_turns_the_recording_on_in_what_is_signed() {
+    let off = |v: &mut Value| v["record"] = json!({"streams": false, "operator": "A. Engineer"});
+    let mut raw = series(&["A"]);
+    off(&mut raw["tests"][0]["setup"]);
+    let on = |r: &Runner| {
+        let s = r.status();
+        let said = s["to_sign"]["terms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["term"] == "record_inputs" && t["test"] == "A" && !t["words"].is_null());
+        let streams = &s["to_sign"]["shown"]["tests"][0]["setup"]["record"]["streams"];
+        assert_eq!(said, *streams == true, "{s:#}");
+        said
+    };
+    // Judged by another recipe: left as it was prepared.
+    assert!(!on(&Runner::new(&raw).unwrap()));
+    raw["tests"][0]["recipes"] =
+        json!([{"name": "run.pass_conditions", "version": 1, "parameters": {}}]);
+    let r = Runner::new(&raw).unwrap();
+    assert!(on(&r));
+    // Saved and read again, it is the same series and its signature stands.
+    let r = started(&raw);
+    let back = Runner::restore(&r.save(), 5.0).unwrap();
+    assert_ne!(back.state(), State::Unsigned);
+
+    let mut b = revision("A");
+    off(&mut b["setup"]);
+    let mut recorded = b.clone();
+    recorded["setup"]["record"]["streams"] = json!(true);
+    let s = Script::default()
+        .with("tailor A", tailored(&b))
+        .with("read A", tailored(&b))
+        .with("run A", {
+            let mut v = verdict("pass");
+            v["recipe"]["id"] = json!("run.pass_conditions");
+            let Outcome::Completed(mut report) = completed(Start::AtLevel, "pass") else {
+                unreachable!()
+            };
+            report.verdicts = vec![v];
+            Outcome::Completed(report)
+        });
+    let (r, s, _) = run(&raw, s);
+    assert_eq!(r.state(), State::Completed, "{:?}", rules(&r));
+    let ran = s.acts.iter().find_map(|a| match a {
+        Act::RunTest { setup, .. } => Some(setup.clone()),
+        _ => None,
+    });
+    assert_eq!(ran.unwrap(), recorded["setup"]);
+
+    // No limit gauge, and a policy that allows none to be added: nothing to record for.
+    raw["tests"][0]["setup"]["channels"]["limits"] = json!([]);
+    assert!(on(&Runner::new(&raw).unwrap()), "one may be added");
+    raw["policy"]["classes"]["notches"]["bands"][0]["limit_channel"] = Value::Null;
+    name_policy(&mut raw);
+    assert!(!on(&Runner::new(&raw).unwrap()));
+}
+
 #[test]
 fn a_revision_changed_after_signing_does_not_run_until_it_is_signed_again() {
     let mut later = revision("A");

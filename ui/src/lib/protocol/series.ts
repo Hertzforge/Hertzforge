@@ -75,8 +75,8 @@ export interface SeriesSignature {
 
 /** One thing being signed: `words` is shown as it is, and a client writes none of its own. */
 export interface SeriesTerm {
-	term: 'on_drifted' | 'on_compared' | 'start_mode';
-	value: 'person' | 'compare' | 'step' | 'at_level';
+	term: 'on_drifted' | 'on_compared' | 'start_mode' | 'record_inputs';
+	value: 'person' | 'compare' | 'step' | 'at_level' | 'on';
 	/** null: of the whole series. */
 	test: string | null;
 	words: string;

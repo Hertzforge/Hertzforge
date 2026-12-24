@@ -189,9 +189,9 @@ export const STOP_WORDS = 'Stop the series: a test under way gets its controlled
 
 // --- what is signed --------------------------------------------------------------------------
 
-export const TERM_WORDS: Record<SeriesTerm['term'], string> = { on_drifted: 'If a Check Reads Drifted', on_compared: 'If a Check Can Only Compare', start_mode: 'How It Starts' };
+export const TERM_WORDS: Record<SeriesTerm['term'], string> = { on_drifted: 'If a Check Reads Drifted', on_compared: 'If a Check Can Only Compare', start_mode: 'How It Starts', record_inputs: 'Recording of Its Inputs' };
 
-export const VALUE_WORDS: Record<SeriesTerm['value'], string> = { person: 'Stop for a Person', compare: 'Compare', step: 'Step', at_level: 'Start at Level' };
+export const VALUE_WORDS: Record<SeriesTerm['value'], string> = { person: 'Stop for a Person', compare: 'Compare', step: 'Step', at_level: 'Start at Level', on: 'On' };
 
 /** A term's value beside its name: "go on in Step" for a finding, the mode for a start. */
 export function termValue(t: SeriesTerm): string {

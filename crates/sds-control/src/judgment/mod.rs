@@ -105,12 +105,15 @@ pub struct Limit {
 /// One stretch of the time at full level: the least share of lines inside of any control.
 pub type Stretches = Result<Vec<f64>, String>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Alarms {
     /// At full level.
     pub at_level: u64,
     /// On the way there.
     pub before: u64,
+    /// One began on the way there, and the log, of a run before an alarm's end was
+    /// written, does not say whether it stood at full level.
+    pub unknown: bool,
 }
 
 /// What a run's record says, as far as the conditions ask.
@@ -299,13 +302,10 @@ pub fn judge(f: &Facts, terms: &Terms, stated: &Map<String, Value>) -> Value {
             "at most",
             json!(0),
             f.alarms.clone().and_then(|a| {
-                if a.at_level == 0 && a.before > 0 && f.module == "random" {
-                    // Random's log has an alarm's beginning and not its end.
-                    return Err(
-                        "an alarm began before full level, and the run's log does not \
-                                say when it ended"
-                            .into(),
-                    );
+                if a.at_level == 0 && a.unknown {
+                    return Err("an alarm began before full level, and the run's log, from \
+                                before an alarm's end was written, does not say when it ended"
+                        .into());
                 }
                 Ok((a.at_level == 0, json!(a.at_level)))
             }),

@@ -61,6 +61,7 @@ crates/sds-control/src/sine         Sine's setup and run on the wire
 crates/sds-control/src/srs          SRS shock's setup and run on the wire
 crates/sds-control/src/twr          waveform replication's setup and run on the wire
 crates/sds-control/src/server.rs    the methods that accept a Random setup and report its run
+crates/sds-control/src/judgment     what a run's judgment reads from its folder: the log, the end, the results and the streams
 crates/sds-control/src/series       a signed series' form, decisions and saved state
 crates/sds-control/src/series_record.rs  a series' folder: its record and saved state
 crates/sds-control/src/series_parts.rs   where a series' model and tailored revisions are read from

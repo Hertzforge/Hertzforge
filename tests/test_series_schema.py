@@ -101,7 +101,7 @@ def test_the_words_signed_are_the_guides():
         term, _, value = name.rpartition(': ')
         words[term or 'start_mode', value] = ' '.join(text.split()).strip('"')
     held = json.loads((ROOT / 'schema' / 'golden' / 'series_terms.json').read_text(encoding='utf-8'))
-    assert words == {(t, v): w for t, v, w in held} and len(words) == 7
+    assert words == {(t, v): w for t, v, w in held} and len(words) == 8
 
 
 def test_a_prepared_series_keeps_to_its_definition():

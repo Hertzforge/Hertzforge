@@ -192,6 +192,15 @@ describe('the first signature', () => {
 		expect(sign).toContain('1 of 2, before the article is measured');
 	});
 
+	it('shows that a test records its inputs, where its limit gauge is judged from them', async () => {
+		const s = first();
+		const words_ = 'The test records its inputs, because whether a limit gauge stayed inside its limit is read from them.';
+		s.to_sign!.terms.push({ term: 'record_inputs', value: 'on', test: 'A', words: words_ });
+		const sign = words(part((await board(s)).html(), 'series-sign'));
+		expect(sign).toContain('A: recording of its inputs On');
+		expect(sign).toContain(words_);
+	});
+
 	it("is a person's act: the board says why an agent cannot, and offers nothing before it is read", async () => {
 		const html = (await board(first())).html();
 		expect(words(part(html, 'sign-no-agent'))).toContain(NO_AGENT_SIGNS);

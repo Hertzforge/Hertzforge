@@ -699,12 +699,17 @@ impl Runner {
 
     /// Take a step's outcome at `at_unix`. An outcome that does not answer the act given
     /// is refused and changes nothing.
-    pub fn answer(&mut self, outcome: Outcome, at_unix: f64) -> Result<(), Refused> {
+    pub fn answer(&mut self, mut outcome: Outcome, at_unix: f64) -> Result<(), Refused> {
         if !self.m.under_way {
             return Err(Refused::new("not_running", "No step is under way."));
         }
         let at = self.current().expect("a step is under way");
         let step = self.m.steps[at].at;
+        if let (Outcome::Tailored { revision }, Step::Tailor(i) | Step::CheckBefore(i)) =
+            (&mut outcome, step)
+        {
+            revision.setup = self.given.tests[i].as_run(revision.setup.take());
+        }
         let saw = serde_json::to_value(&outcome).unwrap_or(Value::Null);
         let does = self.judge(step, outcome)?;
         self.m.under_way = false;

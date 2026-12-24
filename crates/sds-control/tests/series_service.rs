@@ -1228,3 +1228,38 @@ async fn a_run_is_judged_by_the_pass_conditions_the_series_was_signed_with() {
     let e = a.refused("run.judge", json!({"folder": "/"})).await;
     assert_eq!(e["reason"], "path_outside_data_root", "{e}");
 }
+
+/// A judged limit gauge is read from the run's recorded inputs, so a series that asks for it
+/// records them, though the prepared setup and its tailored revision both had it off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_judged_limit_gauge_is_recorded_though_the_setups_had_the_recording_off() {
+    // A limit far above what the gauge reads.
+    let b = Bench::on("recorded", &["step"], &five_gauges(), Some(1000.0)).await;
+    let off = json!({"streams": false});
+    let mut series = b.given();
+    series["tests"][0]["recipes"] = json!([{"name": "run.pass_conditions", "version": 1,
+                "parameters": {"lines_percent": 90, "alarms": "recorded"}}]);
+    series["tests"][0]["setup"]["record"] = off.clone();
+    b.write("series.json", &series);
+    let path = b.prepared().join("revisions/1.json");
+    let mut revision: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    revision["setup"]["record"] = off;
+    b.write("revisions/1.json", &revision);
+
+    let (mut c, _a) = b.service(0).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    let record = entries(&mut c).await;
+    let ran = record
+        .iter()
+        .find(|e| e["rule"] == "run_completed")
+        .unwrap();
+    let checks = ran["saw"]["verdicts"][0]["checks"].as_array().unwrap();
+    let limit = checks
+        .iter()
+        .find(|k| k["criterion"] == "limit gauge inside its limit")
+        .unwrap_or_else(|| panic!("{checks:?}"));
+    assert_eq!(limit["result"], "pass", "{limit}");
+}

@@ -128,6 +128,42 @@ pub struct Test {
     pub recipes: Vec<Recipe>,
     pub specification_sha256: String,
     pub control_law: String,
+    /// Whether the run records its inputs because a pass condition is read from them.
+    pub records_inputs: bool,
+}
+
+impl Test {
+    /// `setup` as the series runs it: with its recording on where the test needs it.
+    pub(super) fn as_run(&self, mut setup: Value) -> Value {
+        if self.records_inputs {
+            record_inputs(&mut setup);
+        }
+        setup
+    }
+}
+
+/// Turn a setup's recording on (`record.streams`, on when it is left out).
+fn record_inputs(setup: &mut Value) {
+    if let Some(streams) = setup.pointer_mut("/record/streams") {
+        *streams = Value::Bool(true);
+    }
+}
+
+/// Whether a test's limit gauges are judged, or may be once the test is tailored: the
+/// control service reads a MIMO Random run's from its recorded inputs.
+fn judges_limits(t: &TestFile, policy: &Policy) -> bool {
+    let has = t.setup["channels"]["limits"]
+        .as_array()
+        .is_some_and(|l| !l.is_empty());
+    let may = policy
+        .classes
+        .notches
+        .bands
+        .iter()
+        .any(|b| b.limit_channel.is_some());
+    t.module == "mimo_random"
+        && (has || may)
+        && t.recipes.iter().any(|r| r.name == judgment::RECIPE)
 }
 
 #[derive(Deserialize)]
@@ -398,7 +434,7 @@ pub struct ReshapeBand {
 
 /// What each term of a series means, in the words a person signs: its name, its value and
 /// the words (docs/series.md, "The Terms a Person Signs").
-pub const TERMS: [(&str, &str, &str); 7] = [
+pub const TERMS: [(&str, &str, &str); 8] = [
     (
         "on_drifted",
         "step",
@@ -453,6 +489,14 @@ pub const TERMS: [(&str, &str, &str); 7] = [
                  `step` by rule when any of those does not hold, and never raises a mode above the \
                  one signed.",
     ),
+    (
+        "record_inputs",
+        "on",
+        "The test records its inputs, because whether a limit gauge stayed inside its limit is \
+                 read from them. Where the prepared setup, or its tailored revision, has the \
+                 recording off, the series turns it on, and the setup signed here has it on. \
+                 Recording changes nothing that is played.",
+    ),
 ];
 
 // ---- the whole --------------------------------------------------------------------------
@@ -460,8 +504,8 @@ pub const TERMS: [(&str, &str, &str); 7] = [
 /// A series the runner can carry out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Given {
-    /// As it was given: what the first signature covers, members no reader here knows
-    /// included.
+    /// As it was given, with the recording on where a test needs it: what the first
+    /// signature covers, members no reader here knows included.
     pub raw: Value,
     pub name: String,
     pub policy: Policy,
@@ -499,6 +543,9 @@ impl Given {
         ];
         for t in &self.tests {
             all.push(term(Some(&t.name), "start_mode", t.start_mode.name()));
+            if t.records_inputs {
+                all.push(term(Some(&t.name), "record_inputs", "on"));
+            }
         }
         Value::from(all)
     }
@@ -614,7 +661,8 @@ impl Given {
             ));
         }
         let mut tests = Vec::new();
-        for (i, (t, said)) in f.tests.into_iter().zip(&series.tests).enumerate() {
+        let mut signed = raw.clone();
+        for (i, (mut t, said)) in f.tests.into_iter().zip(&series.tests).enumerate() {
             if ours_twice(&theirs, i) {
                 out.push(problem(Some(i), "other_tests", "Two tests have one name."));
             }
@@ -673,7 +721,13 @@ impl Given {
                     ),
                 ));
             }
+            let records_inputs = judges_limits(&t, &policy);
+            if records_inputs {
+                record_inputs(&mut t.setup);
+                record_inputs(&mut signed["tests"][i]["setup"]);
+            }
             tests.push(Test {
+                records_inputs,
                 name: t.name,
                 module: t.module,
                 setup: t.setup,
@@ -685,7 +739,7 @@ impl Given {
             });
         }
         let given = Given {
-            raw: raw.clone(),
+            raw: signed,
             name: f.name,
             policy,
             design: f.design,
