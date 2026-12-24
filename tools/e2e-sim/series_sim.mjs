@@ -349,7 +349,22 @@ async function takeControl(p) {
 
 async function sign(p, phase, untouched) {
 	await until(p, `the ${phase} signature`, async () => (await attr(p, 'series-sign', 'data-phase')) === phase, 120_000);
+	if (phase === 'setups') {
+		// The curves come a moment later, and nothing below them may move when they do.
+		const rooms = p.locator('[data-testid="series-sign"] [data-testid="curves-room"]');
+		const tall = () => rooms.evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().height)));
+		const before = await tall();
+		await until(p, 'the curves', async () => (await p.locator('[data-testid="series-sign"] [data-testid="curves-words"]').count()) === (await rooms.count()), 20_000);
+		const after = await tall();
+		if (before.join() !== after.join()) throw new Error(`the curves moved what is below them: ${before} to ${after}`);
+	}
 	if (untouched) {
+		await tid(p, 'sign-untouched').focus();
+		const seen = await tid(p, 'sign-untouched').evaluate((e) => {
+			const r = e.getBoundingClientRect();
+			return r.top >= 0 && r.bottom <= innerHeight;
+		});
+		if (!seen) throw new Error('the switch has the focus and is out of view');
 		await tid(p, 'sign-untouched').check({ force: true });
 		await fill(tid(p, 'sign-untouched-reason'), untouched);
 	}
@@ -605,25 +620,29 @@ try {
 	await stoppedBy(a, 'run_ended', 15_000);
 	check('the abort key ends the test from the board', /abort/i.test(await text(a, 'stop-why')), `${keys}: ${await text(a, 'stop-why')}`);
 
-	await agent.call('series.propose', { choice: 'go_on', reason: 'The response was inside its bands to the end' });
-	await agent.call('series.propose', { choice: 'again', reason: 'The abort was a key press, and no gauge was over its limit' });
 	const proposals = a.locator('[data-testid^="proposal-"][data-taken]');
-	await until(a, 'the proposals', async () => (await proposals.count()) === (await agent.call('series.status')).stop.proposals.length, 10_000);
-	const standing = (await agent.call('series.status')).stop.proposals;
-	check("an agent's proposal is shown as an agent's, by word and by mark", (await proposals.count()) === standing.length && /An Agent Proposes/.test((await proposals.last().textContent()) ?? '') && (await proposals.last().locator('[data-mark="agent"]').count()) === 1, `${standing.length} standing`);
+	const propose = async (choice, reason) => {
+		await agent.call('series.propose', { choice, reason });
+		const { proposals: standing } = (await agent.call('series.status')).stop;
+		await until(a, 'the proposal', async (p) => standing.length === 1 && (await proposals.count()) === 1 && (await tid(p, `proposal-${standing[0].seq}`).isVisible()), 10_000);
+		return standing[0];
+	};
+	const first = await propose('go_on', 'The response was inside its bands to the end');
+	check("an agent's proposal is shown as an agent's, by word and by mark", /An Agent Proposes/.test((await proposals.textContent()) ?? '') && (await proposals.locator('[data-mark="agent"]').count()) === 1);
 	check('it releases nothing and chooses nothing', (await stateOf(a)) === 'stopped' && (await chosen(a)) === 0);
-	check('the agent cannot release the stop, nor put a proposal aside', (await refusedAs('series.release', { choice: 'again', reason: 'x', operator: 'x' })) === 'person_only' && (await refusedAs('series.put_aside', { proposal: standing.at(-1).seq, operator: 'x' })) === 'person_only');
+	check('the agent cannot release the stop, nor put a proposal aside', (await refusedAs('series.release', { choice: 'go_on', reason: 'x', operator: 'x' })) === 'person_only' && (await refusedAs('series.put_aside', { proposal: first.seq, operator: 'x' })) === 'person_only');
 	await shot(a, '17_agent_proposes');
-	const again = standing.find((p) => p.choice === 'again');
-	for (const other of standing.filter((p) => p !== again)) {
-		await tid(a, `proposal-aside-${other.seq}`).click();
-		await until(a, 'the proposal put aside', async (p) => !(await tid(p, `proposal-${other.seq}`).isVisible()), 10_000);
-	}
-	check('a proposal put aside goes, and the stop stays', (await stateOf(a)) === 'stopped' && (await text(a, 'series-record')).includes('put_aside'));
+	await tid(a, `proposal-aside-${first.seq}`).click();
+	await until(a, 'the proposal put aside', async () => (await proposals.count()) === 0, 10_000);
+	check('a proposal put aside goes, and the stop stays', (await stateOf(a)) === 'stopped' && JSON.stringify(await agent.call('series.record', {})).includes('"put_aside"'));
+	const again = await propose('again', 'The abort was a key press, and no gauge was over its limit');
 	await tid(a, `proposal-take-${again.seq}`).click();
 	check('taking one chooses its release, and still waits for the person\'s own reason', (await tid(a, 'release-again').locator('input').isChecked()) && (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /reason/.test(await text(a, 'release-why')));
+	await tid(a, 'release-untouched').check({ force: true });
+	await fill(tid(a, 'release-untouched-reason'), 'Nobody went near it');
 	await tid(a, 'release-reason').fill('Agreed, the key was pressed on purpose');
 	await tid(a, 'release-act').click();
+	await until(a, 'the release to be taken', async (p) => (await stateOf(p)) !== 'stopped');
 	await reached(a, 'running');
 	check('the record says whose proposal was taken, and who released', (await agent.call('series.read')).stops.at(-1).release.proposal === again.seq && (await agent.call('series.read')).stops.at(-1).release.by === PERSON);
 	await testRuns(a);
@@ -655,7 +674,12 @@ try {
 	await tid(h, 'series-path').fill(whole);
 	await tid(h, 'series-load-act').click({ force: true });
 	await h.waitForTimeout(1000);
-	check('and no series is loaded on it', (await stateOf(h)) === 'none');
+	{
+		const c = await connect(at.people);
+		const held = await c.call('series.status');
+		c.close();
+		check('and no series is loaded on it: the last one stays, ended', held.state === 'ended' && held.name === 'Bracket, Proposed' && (await stateOf(h)) === 'ended', `${held.name}, ${held.state}`);
+	}
 	await shot(h, '18_simulator_only');
 } catch (err) {
 	failed = err;

@@ -41,6 +41,8 @@
 
 <details bind:open data-testid="curves-{test}">
 	<summary>Issued and Tailored</summary>
+	<!-- the room the plot takes, kept from the start: what is below must not move under a person's hand -->
+	<div class="room" data-testid="curves-room">
 	{#if curves}
 		{#if curves.gauges.length > 1}
 			<label class="pick">Gauge
@@ -54,11 +56,16 @@
 	{:else}
 		<p class="aq-small">{got ?? 'Reading the curves.'}</p>
 	{/if}
+	</div>
 </details>
 
 <style>
 	details {
 		margin-top: var(--sp-2);
+	}
+
+	.room {
+		min-height: 330px;
 	}
 
 	summary {
