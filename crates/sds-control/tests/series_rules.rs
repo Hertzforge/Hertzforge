@@ -1304,6 +1304,51 @@ fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
     }
 }
 
+/// Notches add where they lie over one another, so a deep or a wide one could be written as
+/// two that are each inside the policy.
+#[test]
+fn notches_that_make_one_together_are_judged_as_the_one_they_make() {
+    let notches = |list: &'static [(f64, f64, f64)]| {
+        move |r: &mut Value| {
+            r["changes"] = list
+                .iter()
+                .map(|(low, high, db)| {
+                    json!({"class": "notches", "start_hz": low, "stop_hz": high, "depth_db": db})
+                })
+                .collect();
+        }
+    };
+    let raw = series(&["A"]);
+    for (list, words) in [
+        (
+            &[(350.0, 450.0, 6.0), (390.0, 460.0, 6.0)][..],
+            "together: 12.00 dB deep",
+        ),
+        (
+            &[(200.0, 390.0, 3.1), (390.0, 690.0, 3.1)][..],
+            "octaves wide",
+        ),
+        // No line of the reference lies between 401 and 402 Hz.
+        (
+            &[(210.0, 401.0, 3.1), (402.0, 690.0, 3.1)][..],
+            "octaves wide",
+        ),
+    ] {
+        let (r, _) = tailoring(&raw, &notches(list), &|_| ());
+        assert_eq!(stopped_by(&r), Rule::TailoredForPerson, "{list:?}");
+        let why = &r.stopped().unwrap().why;
+        assert!(why.iter().any(|w| w.contains(words)), "{list:?}: {why:?}");
+    }
+    // Together still inside, and two with a line between them.
+    for list in [
+        &[(350.0, 450.0, 4.5), (390.0, 460.0, 4.5)][..],
+        &[(155.0, 195.0, 6.0), (210.0, 410.0, 6.0)][..],
+    ] {
+        let (r, _) = tailoring(&raw, &notches(list), &|_| ());
+        assert!(rules(&r).contains(&"tailored_inside"), "{:?}", r.stopped());
+    }
+}
+
 #[test]
 fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
     let raw = series(&["A"]);

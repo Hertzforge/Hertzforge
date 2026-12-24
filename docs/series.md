@@ -234,6 +234,9 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `end`, `again` |
 | `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `end`, `resume` |
 
+Notches that lie over one another, or beside one another with no line of the reference between them, are
+one notch to this rule: as deep as they are together and as wide as all of them.
+
 What no acceptance allows, `tailored_refused`:
 
 - a class the policy does not allow;

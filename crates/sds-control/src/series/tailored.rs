@@ -5,7 +5,7 @@
 //! policy, and the reference the control service reads out of the setup is held,
 //! line by line, to the issued reference under the first signature.
 
-use super::given::{Allowed, Given, Test};
+use super::given::{Allowed, Given, Notches, Test};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -179,7 +179,7 @@ pub fn judge(given: &Given, test: &Test, model: &str, t: &Tailored, p: &Predicti
             .push("The prediction is not of this setup on this model.".to_owned());
         return j;
     }
-    changes(given, t, &mut j);
+    changes(given, test, t, &mut j);
     setup(given, test, t, p, &mut j);
     reference(given, test, t, p, &mut j);
     shares(given, t, p, &mut j);
@@ -191,10 +191,80 @@ fn over(value: f64, bound: f64) -> bool {
     value.is_nan() || value > bound * (1.0 + ROUNDING)
 }
 
+/// What of a notch is past the band agreed for it. Nothing when one agreed band holds all of
+/// it, at its depth and width.
+fn past_agreed(c: &Notches, what: &str, start: f64, stop: f64, depth_db: f64) -> Vec<String> {
+    let octaves = (stop / start).log2();
+    c.bands
+        .iter()
+        .filter(|b| b.low <= start && b.high.is_none_or(|h| stop <= h))
+        .map(|b| {
+            let mut out = Vec::new();
+            if over(depth_db, b.deepest_db) {
+                out.push(format!(
+                    "{what}: {depth_db:.2} dB deep, and the policy allows {} dB.",
+                    b.deepest_db
+                ));
+            }
+            if over(octaves, b.widest_octaves) {
+                out.push(format!(
+                    "{what}: {octaves:.3} octaves wide, and the policy allows {}.",
+                    b.widest_octaves
+                ));
+            }
+            out
+        })
+        .min_by_key(Vec::len)
+        .unwrap_or_else(|| {
+            vec![format!(
+                "{what}: not inside a band the policy agrees notches in."
+            )]
+        })
+}
+
+/// The notches that lie over one another, or beside one another with no line between them, as
+/// the one notch they make: its band, and its depth where they add the most.
+fn joined(test: &Test, mut notches: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
+    notches.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let line_between = |from: f64, to: f64| {
+        test.issued
+            .iter()
+            .flat_map(|c| &c.frequency_hz)
+            .any(|f| from < *f && *f < to)
+    };
+    let mut groups: Vec<(f64, Vec<(f64, f64, f64)>)> = Vec::new();
+    for n in notches {
+        match groups.last_mut() {
+            Some((stop, group)) if n.0 <= *stop || !line_between(*stop, n.0) => {
+                *stop = stop.max(n.1);
+                group.push(n);
+            }
+            _ => groups.push((n.1, vec![n])),
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|(_, group)| group.len() > 1)
+        .map(|(stop, group)| {
+            // The depth changes only where a notch starts or stops, so it is most at a start.
+            let depth = |f: f64| -> f64 {
+                group
+                    .iter()
+                    .filter(|n| n.0 <= f && f <= n.1)
+                    .map(|n| n.2)
+                    .sum()
+            };
+            let deepest = group.iter().map(|n| depth(n.0)).fold(0.0, f64::max);
+            (group[0].0, stop, deepest)
+        })
+        .collect()
+}
+
 /// What the revision says it changed, against the policy's bounds.
-fn changes(given: &Given, t: &Tailored, j: &mut Judged) {
+fn changes(given: &Given, test: &Test, t: &Tailored, j: &mut Judged) {
     let c = &given.policy.classes;
     let mut notches = 0;
+    let mut sound = Vec::new();
     for change in &t.changes {
         match change {
             Change::Notches {
@@ -208,35 +278,8 @@ fn changes(given: &Given, t: &Tailored, j: &mut Judged) {
                     j.refused.push(format!("{what} is not a band lowered."));
                     continue;
                 }
-                let octaves = (stop_hz / start_hz).log2();
-                // Inside when one agreed band holds all of it, at its depth and width.
-                let best = c
-                    .notches
-                    .bands
-                    .iter()
-                    .filter(|b| b.low <= *start_hz && b.high.is_none_or(|h| *stop_hz <= h))
-                    .map(|b| {
-                        let mut out = Vec::new();
-                        if over(*depth_db, b.deepest_db) {
-                            out.push(format!(
-                                "{what} is {depth_db:.2} dB deep, and the policy allows {} dB.",
-                                b.deepest_db
-                            ));
-                        }
-                        if over(octaves, b.widest_octaves) {
-                            out.push(format!(
-                                "{what} is {octaves:.3} octaves wide, and the policy allows {}.",
-                                b.widest_octaves
-                            ));
-                        }
-                        out
-                    })
-                    .min_by_key(Vec::len);
-                let mut outside = best.unwrap_or_else(|| {
-                    vec![format!(
-                        "{what} is not inside a band the policy agrees notches in."
-                    )]
-                });
+                sound.push((*start_hz, *stop_hz, *depth_db));
+                let mut outside = past_agreed(&c.notches, &what, *start_hz, *stop_hz, *depth_db);
                 for [low, high] in &c.notches.never {
                     if start_hz < high && stop_hz > low {
                         outside.push(format!(
@@ -293,6 +336,13 @@ fn changes(given: &Given, t: &Tailored, j: &mut Judged) {
                 };
                 j.class(c.reshape.state, &what, outside);
             }
+        }
+    }
+    if c.notches.state != Allowed::NotAllowed {
+        for (start, stop, depth) in joined(test, sound) {
+            let what = format!("The notches at {start:.4} to {stop:.4} Hz together");
+            j.person
+                .extend(past_agreed(&c.notches, &what, start, stop, depth));
         }
     }
     if c.notches.most.is_some_and(|most| notches > most) {
