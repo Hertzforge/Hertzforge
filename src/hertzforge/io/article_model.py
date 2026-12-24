@@ -24,7 +24,6 @@ same in both.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import hashlib
 import json
@@ -1505,15 +1504,21 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
 
 def _mark_checked(path: str, name: str, entries: int) -> None:
     """Mark the model's folder as checked when the ledger is the one beside it, so that a ledger
-    that is lost is missed. A mark of more entries is kept: the ledger is then short of some."""
+    that is lost is missed. A mark of more entries is kept: the ledger is then short of some. So
+    is one that is damaged or another model's, which says that the history is not known."""
     folder = path.removesuffix('.ledger.json')
     if folder == path or not os.path.isfile(os.path.join(folder, HEADER_FILE)):
         return
     mark = os.path.join(folder, CHECKED_FILE)
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
-        with open(mark, encoding='utf-8') as f:
-            old = json.load(f)
-        if old['model'] == name and old['entries'] >= entries:
+    if os.path.lexists(mark):
+        try:
+            with open(mark, encoding='utf-8') as f:
+                old = json.load(f)
+            known = (old['format'] == CHECKED_FORMAT and old['model'] == name
+                     and old['entries'] < entries)
+        except (OSError, ValueError, TypeError, KeyError):
+            known = False
+        if not known:
             return
     _put_file(mark, _json_bytes({'format': CHECKED_FORMAT, 'model': name, 'entries': entries}))
 
