@@ -21,8 +21,11 @@
 	const check = $derived(lastReading(m));
 	const at = $derived(check ? deciding(check) : null);
 	const ended = $derived(model.status?.state === 'finished');
+	const forReason = $derived(m?.waiting === 'acknowledge' || m?.waiting === 'identify');
 	/** Held for a person, not the routine check every run from a model waits for. */
-	const forPerson = $derived(model.holding && (m?.waiting === 'acknowledge' || m?.waiting === 'identify'));
+	const forPerson = $derived(model.holding && forReason);
+	/** The run went on with the model: one stopped at its check never did. */
+	const used = $derived(!!m && !m.hold && m.checks.length > 0);
 	const verdict = $derived(check ? VERDICT_WORDS[check.verdict] : null);
 	const canStore = $derived(model.nothingToStore === null && model.host.isController);
 </script>
@@ -30,11 +33,11 @@
 {#if !compact}<ModelBeside {model} />{/if}
 {#if m}
 	<section class="held" class:waits={model.holding} class:person={forPerson} aria-label="Stored model" data-testid="model-run" data-held={m.held}>
-		<h3>{forPerson ? 'Holding for a Person' : model.holding ? 'Holding for Its Check' : m.held ? 'Stored Model Held' : 'Compared With a Stored Model'}</h3>
+		<h3>{forPerson ? 'Holding for a Person' : model.holding ? 'Holding for Its Check' : m.held ? (ended && !used ? 'Stored Model Not Used' : 'Stored Model Held') : 'Compared With a Stored Model'}</h3>
 		{#if model.holding}<p role="status" data-testid="model-run-waits">{model.holdWhy}</p>{/if}
 		<p>{modelName(m)}</p>
 		{#if !compact && !model.holding && !model.playing}
-			<p class="more">{m.held ? `The run ${ended ? 'used' : 'uses'} the stored FRF, unchanged throughout.` : `The run ${ended ? 'used' : 'uses'} its own identification and nothing of the model.`}</p>
+			<p class="more">{m.held && ended && !used ? `The run ended before it used the model.${forReason ? ' The hold stays open for the next run.' : ''}` : m.held ? `The run ${ended ? 'used' : 'uses'} the stored FRF, unchanged throughout.` : `The run ${ended ? 'used' : 'uses'} its own identification and nothing of the model.`}</p>
 		{/if}
 		<dl>
 			<div><dt>Mode</dt><dd>{MODE_WORDS[m.mode_in_force].label}{m.mode_in_force !== m.mode ? `, asked for ${MODE_WORDS[m.mode].label}` : ''}</dd></div>

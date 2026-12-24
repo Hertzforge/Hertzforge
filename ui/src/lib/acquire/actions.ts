@@ -138,6 +138,8 @@ export interface RunHead {
 	end: import('$lib/protocol/types').RunEnd | null;
 	/** The run's record, from arm on, for a test type whose runs leave a run folder. */
 	record?: import('$lib/protocol/types').RunRecordRef | null;
+	/** What the run's stored model waits for, for a test type that can start from one. */
+	model?: { waiting: string | null } | null;
 }
 
 /**

@@ -474,8 +474,12 @@ try {
 	check('the state says what the run holds for', /Holding for the Model Check/.test(await text(a, 'run-state')), await text(a, 'run-state'));
 	await shot(a, 'check_hold');
 	await tid(a, 'model-check-go').click();
-	await until(a, 'the burst playing', () => tid(a, 'model-check-playing').isVisible(), 30_000);
-	await shot(a, 'check_playing');
+	if (TYPE !== 'mixed') {
+		// Mixed Mode's simulator paces its control loop alone: the burst is over at once.
+		await until(a, 'the burst playing', () => tid(a, 'model-check-playing').isVisible(), 30_000);
+		check('a playing burst says its part and the time left', /part \d of 4, .*\d s left/.test(await text(a, 'model-check-playing')), await text(a, 'model-check-playing'));
+		await shot(a, 'check_playing');
+	}
 	await until(a, 'the run going on', goesOn, 180_000);
 	check('the plots come back as the run goes on', !(await tid(a, 'model-page').isVisible()), await text(a, 'model-run'));
 	await shot(a, 'run_held');
@@ -515,7 +519,9 @@ try {
 	await runCheck(a);
 	check('a moved resonance reads Changed, and the run waits for a person', (await attr(a, 'model-check', 'data-verdict')) === 'changed' && (await waiting(a)) === 'acknowledge' && (await run(a)) === 'review', await text(a, 'model-hold'));
 	check('the verdict is a word and a shape', /Changed/.test(await text(a, 'model-verdict')) && (await tid(a, 'model-verdict').locator('[data-mark="fail"]').isVisible()));
-	check('no other check is offered while a reason is awaited', await tid(a, 'model-check-go').isDisabled(), await text(a, 'model-check-why'));
+	check('the state says it is held for a person', /Holding for a Person/.test(await text(a, 'run-state')), await text(a, 'run-state'));
+	check('no other check is offered while a reason is awaited', !(await tid(a, 'model-check-go').isVisible()));
+	check('stopping stands before going on', (await tid(a, 'model-stop').boundingBox()).x < (await tid(a, 'model-acknowledge').boundingBox()).x && (await tid(a, 'model-stop').boundingBox()).y < 900);
 	const refused = await ask(a, 'check');
 	check('and the service refuses one by name', refused === 'acknowledgment_awaited', refused);
 	await shot(a, 'check_changed');
@@ -524,11 +530,14 @@ try {
 	await tid(a, 'model-reason-text').press('Escape');
 	check('Escape leaves the dialog, and the run still waits', !(await tid(a, 'model-reason-text').isVisible()) && (await waiting(a)) === 'acknowledge');
 	await stop(a);
+	check('a run stopped at its check does not say it used the model', /ended before it used the model/.test(await text(a, 'model-run')) && /stays open/.test(await text(a, 'model-run')), await text(a, 'model-run'));
+	await shot(a, 'stopped_at_hold');
 	await leave(a);
 
 	// ---- 5: nobody answered that hold, and the structure is as it was ---------------------------------
 	await station(servicePort, structure('bracket-again', 420));
 	a = await openScreen(ctx, URL_);
+	await card(a);
 	await toRun(a);
 	check('a hold is said beside Start before a run is started', /Open Hold/.test(await text(a, 'model-beside-start')), await text(a, 'model-beside-start'));
 	await shot(a, 'beside_start');
@@ -564,4 +573,7 @@ try {
 }
 
 console.log(`\n${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots`);
-if (failed) process.exit(1);
+if (failed) {
+	console.log('stopped before the end: the checks after this one were not made');
+	process.exit(1);
+}

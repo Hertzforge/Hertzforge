@@ -493,7 +493,8 @@ export class TwrStore {
 			at_level_s: null,
 			remaining_at_level_s: null,
 			end: s.end as unknown as RunHead['end'],
-			record: s.record ?? null
+			record: s.record ?? null,
+			model: s.model ?? null
 		};
 	}
 

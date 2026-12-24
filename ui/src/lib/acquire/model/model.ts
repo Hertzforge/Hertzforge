@@ -366,17 +366,17 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | 'over_predictio
 
 /** Why a check left the run holding, each as a short line. */
 export const HOLD_WORDS: Record<HoldReason, string> = {
-	over_upper_gate: 'Over the upper gate',
-	common_gain: 'One gain on the drives',
-	one_gauge: 'One gauge reads apart from the rest',
-	resonance: 'A resonance came or went',
-	over_prediction: 'A gauge read far over the prediction',
-	changed_in_run: 'The response changed during the last run',
-	added_up: 'Small changes have added up since the measurement',
-	setup_fault: 'A gauge could not be used',
-	burst_not_judged: 'The burst could not be judged',
-	earlier_hold: 'An earlier hold was not acknowledged',
-	ledger_unusable: "The model's ledger cannot be used"
+	over_upper_gate: 'over the upper gate',
+	common_gain: 'one gain on the drives',
+	one_gauge: 'one gauge reads apart from the rest',
+	resonance: 'a resonance came or went',
+	over_prediction: 'a gauge read far over the prediction',
+	changed_in_run: 'the response changed during the last run',
+	added_up: 'small changes have added up since the measurement',
+	setup_fault: 'a gauge could not be used',
+	burst_not_judged: 'the burst could not be judged',
+	earlier_hold: 'an earlier hold was not acknowledged',
+	ledger_unusable: "the model's ledger cannot be used"
 };
 
 /** A day and time as the screen's reader writes them, to the minute. */
@@ -718,7 +718,7 @@ export function bannerWords(m: ModelStatus | null | undefined, state: string | n
 		const w = deciding(c);
 		return { head: a.verdict === 'changed' ? 'Changed Since the Model' : 'Would Read Changed', text: `The response differs from the stored model's${w ? ` by ${change(w.value)} at ${hz(w.center_hz)} Hz` : ''}. ${uses} ${ended ? 'Find' : 'Stop and find'} out why before trusting ${ended ? 'the test' : 'the article to it'}.` };
 	}
-	if (m.review) return { head: HOLD_WORDS.one_gauge, text: `${oneGaugeWords(c)} ${uses}` };
+	if (m.review) return { head: 'One Gauge Reads Apart From the Rest', text: `${oneGaugeWords(c)} ${uses}` };
 	return null;
 }
 

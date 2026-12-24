@@ -492,7 +492,8 @@ export class MixedStore {
 			at_level_s: s.at_level_s,
 			remaining_at_level_s: s.remaining_at_level_s,
 			end: s.end as unknown as RunHead['end'],
-			record: s.record ?? null
+			record: s.record ?? null,
+			model: s.model ?? null
 		};
 	}
 
