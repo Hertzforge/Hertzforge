@@ -739,6 +739,7 @@ impl LoadRequest {
         };
         refuse_refresh(params)?;
         let path = need("path", "Name the model's folder with \"path\".")?;
+        full_path(Path::new(&path))?;
         let content_hash = need(
             "content_hash",
             "Give the \"content_hash\" of the model that is meant, sha256: and its digest.",
@@ -2031,6 +2032,22 @@ pub fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
         )),
         _ => Ok(Some(l)),
     }
+}
+
+/// Refuse a model's folder that is not named by its full path: it would be looked for, or
+/// made, under the folder the service happened to be started in.
+pub fn full_path(path: &Path) -> Result<(), MethodError> {
+    if path.is_absolute() {
+        return Ok(());
+    }
+    Err(bad(
+        "path",
+        format!(
+            "The model's folder is named by its full path on the computer that runs the test, \
+             not \"{}\".",
+            path.display()
+        ),
+    ))
 }
 
 /// Refuse a folder that was given another model since this one was read from it: the ledger

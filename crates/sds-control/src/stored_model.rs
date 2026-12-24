@@ -8,8 +8,8 @@
 //! the ones MIMO Random settled on.
 
 use crate::mimo::model::{
-    append, comparison_json, ledger_path, read_ledger, real_folder, set_aside, standing, ArmedRun,
-    CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
+    append, comparison_json, full_path, ledger_path, read_ledger, real_folder, set_aside, standing,
+    ArmedRun, CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
 };
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::adapt::{AdaptError, ModuleGrid, WantedLevel};
@@ -1353,6 +1353,7 @@ impl Previewed {
             .ok_or_else(|| {
                 MethodError::bad_params("path", "Name the model's folder with \"path\".")
             })?;
+        full_path(&path)?;
         let model = ArticleModel::read(&path).map_err(unreadable)?;
         let mut load = params.clone();
         load.insert("content_hash".into(), model.content_hash().into());

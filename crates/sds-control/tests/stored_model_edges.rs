@@ -292,3 +292,29 @@ async fn a_model_no_burst_can_be_made_from_says_why() {
     assert_eq!(s["phase"], "model_check", "{s}");
     assert_eq!(s["model"]["bursts"]["played"], 0, "{s}");
 }
+
+/// A folder that is not named by its full path would be looked for, or made, in the
+/// folder the service was started in, and the answer would not say where that is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_models_folder_is_named_by_its_full_path() {
+    let b = Bench::new(&RANDOM, "relative");
+    let hash = b.store(&b.original()).await;
+    let mut c = b.service(&b.original()).await;
+    for path in ["a-model-by-half-a-name", "~/Models/Bracket", "../Bracket"] {
+        let mut load = b.load(&hash, "step");
+        load["path"] = json!(path);
+        for (verb, params) in [
+            ("model.load", load.clone()),
+            ("model.preview", stored_model::preview_of(&load)),
+            (
+                "model.store",
+                json!({"path": path, "identity": load["identity"]}),
+            ),
+        ] {
+            let e = c.not_done(verb, params).await;
+            let words = e["message"].as_str().unwrap();
+            assert_eq!(e["reason"], "bad_params", "{verb}: {e}");
+            assert!(words.contains("by its full path"), "{verb}: {e}");
+        }
+    }
+}

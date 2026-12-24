@@ -5,7 +5,7 @@
 
 use super::{Conn, Inner, Service};
 use crate::mimo::model::{
-    refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
+    full_path, refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
 };
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::stored_model::{self, refused, InFront, Loaded, ModelCmd, ModelSlot, LOAD_NOT_NOW};
@@ -224,6 +224,7 @@ impl Service {
             "path",
             "Name the model's folder with \"path\".",
         )?);
+        full_path(&path)?;
         let run = self.controlled_slot(conn, module).await?;
         let Some(own) = run.own() else {
             let held = run.model().is_some_and(|m| m["held"] == true);
