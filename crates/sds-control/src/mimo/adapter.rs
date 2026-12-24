@@ -31,8 +31,8 @@ use super::driver::{
     QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
     UNDER_OWN_ABORT,
 };
-use super::holds::Holds;
-use super::model::{self, Judged, LoadRequest, LoadedModel, Measured, Mode};
+use super::holds::{channels_of, Holds};
+use super::model::{self, Judged, LoadRequest, LoadedModel, Measured, Mode, SetupHold};
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
@@ -1132,6 +1132,7 @@ fn idle_status(law: LawRef) -> MimoStatus {
         streaming: false,
         record: None,
         model: None,
+        setup_hold: None,
     }
 }
 
@@ -1310,6 +1311,7 @@ impl MimoRunDriver for ServiceDriver {
             pending_ident: self.pending_ident.clone(),
             pending_model: self.pending_model.clone(),
             model: None,
+            setup_hold: None,
             kept: None,
             keep: None,
         };
@@ -1446,8 +1448,7 @@ impl MimoRunDriver for ServiceDriver {
     fn load_identification(
         &mut self,
         path: &Path,
-        table: &ChannelTable,
-        by: &str,
+        ctx: &StartContext,
     ) -> Result<IdentificationInfo, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
@@ -1462,6 +1463,9 @@ impl MimoRunDriver for ServiceDriver {
                 phase,
             ));
         }
+        let table = ctx.table.as_ref().ok_or_else(|| {
+            MethodError::internal("no channel table to load an identification set onto")
+        })?;
         let set = hertzforge_mimo_random::records::read_identification(path).map_err(|e| {
             MethodError::bad_params(
                 "path",
@@ -1502,11 +1506,16 @@ impl MimoRunDriver for ServiceDriver {
         }
         self.pending_ident = Some(path.to_path_buf());
         self.pending_model = None;
-        lock(&self.shared.published).status.model = None;
+        let hold = setup_hold(&self.opts, &setup, table, ctx, Some(path));
+        {
+            let mut p = lock(&self.shared.published);
+            p.status.model = None;
+            p.status.setup_hold = hold.map(|h| h.json());
+        }
         self.shared.log_line_data(
             "operator",
             format!("identification to load from {}", path.display()),
-            Some(json!({"action": "load_identification", "by": by})),
+            Some(json!({"action": "load_identification", "by": ctx.by})),
         );
         Ok(info_of(path, &set))
     }
@@ -1584,11 +1593,11 @@ impl MimoRunDriver for ServiceDriver {
                         "content_hash": m.content_hash()}),
             ),
         );
-        let measured = Holds::of(&self.opts.data_root, &m);
+        let measured = Holds::of(&self.opts.data_root, &m, Vec::new());
         let same = self
             .stored
             .iter()
-            .filter(|(h, p)| *h == measured && p.is_dir());
+            .filter(|(h, p)| h.same_measurement(&measured) && p.is_dir());
         let before: Vec<PathBuf> = same.map(|(_, p)| p.clone()).collect();
         self.stored.push((measured, path.to_owned()));
         Ok(model::stored_json(path, &m, &before))
@@ -1605,13 +1614,7 @@ impl MimoRunDriver for ServiceDriver {
         }
         let request = LoadRequest::parse(params, &setup.record.article, &ctx.by)?;
         let front = in_front(setup, ctx, &request.stated)?;
-        let loaded = Arc::new(model::load(
-            request,
-            &front.setup,
-            &front.reference,
-            front.test,
-            &self.opts.data_root,
-        )?);
+        let loaded = Arc::new(model::load(request, &front, &self.opts.data_root)?);
         let shown = ModelRun::new(loaded.clone()).json();
         self.pending_ident = None;
         self.shared.log_line_data(
@@ -1626,7 +1629,10 @@ impl MimoRunDriver for ServiceDriver {
             Some(json!({"action": "load_model", "by": ctx.by, "model": shown})),
         );
         self.pending_model = Some(loaded);
-        lock(&self.shared.published).status.model = Some(shown.clone());
+        let mut p = lock(&self.shared.published);
+        p.status.model = Some(shown.clone());
+        p.status.setup_hold = None;
+        drop(p);
         Ok(shown)
     }
 
@@ -1680,11 +1686,25 @@ fn in_front(
     let mut blocks = hertzforge_article_model::Blocks::new();
     let test = model::identity_of(&setup, table, station, stated, &mut blocks).map_err(invalid)?;
     Ok(model::InFront {
+        channels: channels_of(&setup, table, ctx),
         run_id: ctx.run_id.clone(),
         setup,
         reference,
         test,
     })
+}
+
+/// What is held on the setup of a run that uses no stored model; `set` is the folder of the
+/// identification set it was given, when it was.
+fn setup_hold(
+    opts: &AdapterOptions,
+    setup: &MimoSetup,
+    table: &ChannelTable,
+    ctx: &StartContext,
+    set: Option<&Path>,
+) -> Option<SetupHold> {
+    let on = Holds::on(&opts.data_root, channels_of(setup, table, ctx));
+    SetupHold::met(on, set.map(Path::to_owned))
 }
 
 /// What a stored model says of itself, and what loading it onto `target` (a driver's
@@ -2148,6 +2168,8 @@ struct Actor {
     /// A stored model to give the run once armed, and the run's use of it.
     pending_model: Option<Arc<LoadedModel>>,
     model: Option<ModelRun>,
+    /// A hold that is open on the setup of a run that uses no stored model.
+    setup_hold: Option<SetupHold>,
     /// The setup's control positions the run still controls, after some were
     /// excluded at the gate (`None`: every one).
     kept: Option<Vec<usize>>,
@@ -2376,10 +2398,29 @@ impl Actor {
             | MimoState::FullLevel
             | MimoState::Stopped
             | MimoState::Aborted => true,
+            MimoState::Gate | MimoState::Predict if self.setup_waits() => false,
             MimoState::Gate => svc.gate().is_some_and(|g| g.passed),
             MimoState::Predict => !self.review && !self.prediction_breach(),
             MimoState::Idle | MimoState::Feasibility => false,
         }
+    }
+
+    /// Whether the run holds for a person, by a hold that is open on its setup.
+    fn setup_waits(&self) -> bool {
+        self.setup_hold.as_ref().is_some_and(|h| h.waiting)
+    }
+
+    /// Nothing but a person's acknowledgment takes a run past a hold on its setup.
+    fn past_setup_hold(&self) -> Result<(), MethodError> {
+        if !self.setup_waits() {
+            return Ok(());
+        }
+        Err(refused(
+            "acknowledgment_awaited",
+            "An earlier hold is open on this setup, so the run waits for a person's \
+             acknowledgment before the loaded identification set is used; acknowledge it with a \
+             reason, or stop the run.",
+        ))
     }
 
     fn prediction_breach(&self) -> bool {
@@ -2797,8 +2838,27 @@ impl Actor {
                     format!("started: {}", reference.source),
                     Some(json!({"action": "start", "by": ctx.by})),
                 );
+                // A run that measures the article anew goes on and says that a hold is open; one
+                // that would skip that waits for a person.
+                if self
+                    .model
+                    .as_ref()
+                    .is_none_or(|m| m.in_force == Mode::Compare)
+                {
+                    let set = pending.as_deref();
+                    self.setup_hold = setup_hold(&self.opts, &setup, &table_armed, ctx, set);
+                }
+                if let Some(h) = self.setup_hold.as_mut() {
+                    h.waiting = pending.is_some();
+                    self.shared
+                        .log_line_data("model", h.message(), Some(h.json()));
+                }
                 if let Some(dir) = pending {
+                    let waits = self.setup_waits();
                     let loaded = self.load_cmd(&dir).and_then(|()| {
+                        if waits {
+                            return Ok(());
+                        }
                         // Straight on to the prediction when the loaded set passes
                         // its gates, so the start answers at the review hold.
                         let passed = self
@@ -3281,7 +3341,10 @@ impl Actor {
                 &mut blocks,
             )
             .map_err(could)?;
-            self.model = Some(ModelRun::new(Arc::new(loaded.at_arm(armed)?)));
+            let channels = channels_of(&self.setup, a.table, a.ctx);
+            let loaded = loaded.at_arm(armed, channels)?;
+            loaded.begin()?;
+            self.model = Some(ModelRun::new(Arc::new(loaded)));
         }
         Ok(station)
     }
@@ -3789,7 +3852,10 @@ impl Actor {
             Ok(())
         });
         match r {
-            Ok(Some(Ok(()))) => true,
+            Ok(Some(Ok(()))) => {
+                loaded.went_on();
+                true
+            }
             Ok(Some(Err(e))) => {
                 self.after_error(e);
                 false
@@ -3821,7 +3887,25 @@ impl Actor {
         Ok(())
     }
 
+    /// A person lets a run use its loaded identification set past a hold on the setup.
+    fn acknowledge_setup(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let run_uid = self.run_uid();
+        let Some(h) = self.setup_hold.as_mut() else {
+            return Err(MethodError::internal("no hold on the setup"));
+        };
+        h.answered(by, reason, &run_uid)?;
+        self.shared.log_line_data(
+            "model",
+            format!("{by} went on past a hold on this setup: {reason}"),
+            Some(json!({"action": "acknowledge", "by": by, "reason": reason, "hold": h.json()})),
+        );
+        Ok(())
+    }
+
     fn acknowledge_cmd(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        if self.setup_waits() {
+            return self.acknowledge_setup(reason, by);
+        }
         let phase = self.review_phase();
         if self.model.as_ref().is_some_and(|m| m.burst.is_some()) {
             return Err(refused(
@@ -3869,7 +3953,7 @@ impl Actor {
         }
         // The ledger and the run say accepted only once the run has taken the model.
         if !self.hold_model(&burst) {
-            if let Some(Err(e)) = before.map(|r| loaded.holds.put_back(&r)) {
+            if let Some(Err(e)) = before.as_ref().map(Holds::put_back) {
                 self.faults.push(Fault {
                     kind: "records",
                     message: format!("The service's register of holds was not written: {e}"),
@@ -3897,7 +3981,7 @@ impl Actor {
             true => model::set_aside(&loaded.request.path, &loaded.content_hash),
             false => Ok(None),
         };
-        let lost = before.and_then(|r| r.lost);
+        let lost = before.as_ref().and_then(|r| r.lost());
         let note = match aside {
             Ok(None) => lost.map_or_else(|| reason.to_owned(), |why| format!("{reason} ({why})")),
             Ok(Some((why, kept))) => {
@@ -3927,7 +4011,7 @@ impl Actor {
             drive_rms: burst.drive_rms.clone(),
             seconds: 0.0,
         };
-        let mut kept_in = vec![loaded.holds.path()];
+        let mut kept_in = before.map_or(Vec::new(), |r| r.paths());
         // Not in a ledger that is still not to be used: the next run holds for it again.
         let kept = self.write_check(
             &loaded,
@@ -4038,6 +4122,7 @@ impl Actor {
     }
 
     fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+        self.past_setup_hold()?;
         match self.svc_state() {
             Some(MimoState::Predict) => {}
             Some(MimoState::Gate) => {
@@ -4077,6 +4162,7 @@ impl Actor {
         by: &str,
         reason: Option<OverrideReason>,
     ) -> Result<(), MethodError> {
+        self.past_setup_hold()?;
         let st = self.svc_state();
         let gate_failed = st == Some(MimoState::Gate) && !self.gate_passed();
         let breach = st == Some(MimoState::Predict) && self.prediction_breach();
@@ -4182,6 +4268,7 @@ impl Actor {
     }
 
     fn exclude_cmd(&mut self, positions: &[usize], ack: &str, by: &str) -> Result<(), MethodError> {
+        self.past_setup_hold()?;
         let st = self.svc_state();
         if st != Some(MimoState::Gate) || self.gate_passed() {
             return Err(refused(
@@ -4386,6 +4473,9 @@ impl Actor {
                 Some(m) if !m.plays() => (State::Review, "model_check"),
                 _ => (State::Running, "sysid"),
             },
+            MimoState::Gate | MimoState::Predict if self.setup_waits() => {
+                (State::Review, "earlier_hold")
+            }
             MimoState::Gate => {
                 if svc.gate().is_some_and(|g| g.passed) {
                     (State::Running, "sysid")
@@ -4490,6 +4580,7 @@ impl Actor {
             streaming: true,
             record: None,
             model: self.model.as_ref().map(ModelRun::json),
+            setup_hold: self.setup_hold.as_ref().map(SetupHold::json),
         };
         let own = !svc.identification_loaded() && !svc.model_held() && self.kept.is_none();
         let ident = if p.ident.is_none() {

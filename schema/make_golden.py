@@ -1306,6 +1306,21 @@ MIMO_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
         'data': {'run_id': 'm-0003', 'model': MODEL_LOADED},
     },
+    # A saved identification set loaded onto a setup that a hold is open on: the run waits.
+    'event_mimo_random_setup_hold': {
+        'type': 'event', 'topic': 'mimo_random.status', 'seq': 418, 'data': _mimo_state(
+            state='review', phase='earlier_hold', elapsed_s=0, gates=MIMO_GATES,
+            setup_hold={
+                'open_hold': MODEL_OPEN_HOLD, 'because': ['earlier_hold'],
+                'message': 'A loaded identification set does not measure the article as it is now, '
+                           'so the run holds until a person acknowledges it with a reason, or '
+                           "stops it. Here, an earlier hold still awaits a person's "
+                           'acknowledgment: a check on serial SN 1 of the model in '
+                           '/home/operator/hertzforge/models/bracket held its run '
+                           '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading is over the '
+                           'upper gate.',
+                'waiting': True, 'acknowledged': None}),
+    },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
         'type': 'request', 'id': 37, 'method': 'mimo_random.subscribe',

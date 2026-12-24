@@ -1115,8 +1115,15 @@ async fn a_change_holds_the_run_for_a_person_whatever_the_setup_is_said_to_be() 
         assert!(last["action"]["note"].is_string(), "{last}");
     }
 
-    // With nothing to look at the run goes on in step, and nobody has to say so. A model
-    // measured since the hold is another measurement, and does not carry it.
+    // A person's word answers all of them.
+    let mut c = b.service(&original, rows()).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+
+    // With nothing to look at the run goes on in step, and nobody has to say so.
     b.forget_model();
     let hash = b.store(&original).await;
     let mut load = b.load(&hash, "step");
@@ -2020,6 +2027,267 @@ async fn a_hold_is_met_in_every_folder_of_the_same_measurement() {
         let r = c.ok("mimo_random.model.preview", load).await;
         assert_eq!(r["preview"]["ledger"]["open_hold"], Value::Null, "{r}");
     }
+}
+
+/// The bench's structure, with one resonance moved so far that a check reads it over the gate at
+/// -20 dB and under it at -23 dB; and the setup that checks it there.
+fn near_the_gate(b: &Bench) -> ((String, String), Value) {
+    let mut near = softening(StandardPlant::Modal4x4.build());
+    near.modes[MOVED_MODE].f_hz *= 0.9898;
+    let mut quieter = setup();
+    quieter["identification"]["level_db"] = json!(-23);
+    (structure_file(&b.dir, "near", &near), quieter)
+}
+
+/// The model without a word that the setup was left alone.
+fn unsaid(b: &Bench, dir: &Path, hash: &str) -> Value {
+    let mut load = load_from(b, dir, hash, "step");
+    load.as_object_mut().unwrap().remove("untouched");
+    load
+}
+
+/// An agent's run from the model in `dir` holds on what its check read, and the agent stops it.
+/// Answers the run that raised the hold.
+async fn an_agent_is_held(b: &Bench, on: &(String, String), dir: &Path, hash: &str) -> Value {
+    let (mut p, mut a) = b.service_and_agent(on, rows()).await;
+    agent_loads(&mut p, &mut a, &unsaid(b, dir, hash)).await;
+    let m = start_and_check(&mut a).await;
+    assert_eq!(because(&m), ["over_upper_gate"], "{m}");
+    end_by(&mut a, "stop").await;
+    let r = p
+        .ok(
+            "mimo_random.model.preview",
+            preview_of(&unsaid(b, dir, hash)),
+        )
+        .await;
+    r["preview"]["ledger"]["open_hold"]["run_uid"].clone()
+}
+
+/// What changed is the article on its setup. An agent that starts from another measurement of
+/// it, older or newer, or with other words in the channel table, meets the hold too; a run that
+/// identifies says that it is open and goes on, and only a person's word closes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_is_met_by_every_measurement_on_the_same_setup() {
+    let b = Bench::new("setup-held");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, quieter) = near_the_gate(&b);
+    let second = b.dir.join("models/second");
+    let second_hash = b.store(&same).await;
+    std::fs::rename(b.model(), &second).unwrap();
+    let hash = b.store(&same).await;
+    let raised_on = an_agent_is_held(&b, &near, &b.model(), &hash).await;
+    assert!(raised_on.is_string());
+    let open = |r: &Value| r["preview"]["ledger"]["open_hold"]["run_uid"].clone();
+
+    // The second model has never been checked, and its own check reads under the gate.
+    let mut reworded = rows();
+    for r in reworded.as_array_mut().unwrap() {
+        r["description"] = json!(format!("Another name {}", r["index"]));
+    }
+    let load = unsaid(&b, &second, &second_hash);
+    for rows in [rows(), reworded] {
+        let (mut p, mut a) = b.service_with(&near, rows, quieter.clone()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        assert_eq!(open(&r), raised_on, "{r}");
+        agent_loads(&mut p, &mut a, &load).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(m["checks"][0]["alarms"]["over_upper_gate"], false, "{m}");
+        assert_eq!(because(&m), ["earlier_hold"], "{m}");
+        assert_holds(&mut a, &m).await;
+        let go_on = json!({"reason": "Go on"});
+        let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        end_by(&mut a, "stop").await;
+        b.assert_statuses(&a);
+    }
+
+    // A run that identifies measures the article as it is. It says that a hold is open, goes on,
+    // and closes nothing.
+    let (mut c, _) = b.service_with(&near, rows(), setup()).await;
+    let s = c.ok("mimo_random.start", json!({})).await;
+    let notice = &s["setup_hold"];
+    assert_eq!(notice["open_hold"]["run_uid"], raised_on, "{s}");
+    assert_eq!(notice["waiting"], false, "{s}");
+    let words = notice["message"].as_str().unwrap();
+    assert!(words.contains("so it is not held"), "{words}");
+    assert!(words.contains("over the upper gate"), "{words}");
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let e = c
+        .refused("mimo_random.model.acknowledge", json!({"reason": "Seen"}))
+        .await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    // A model measured since is on the same setup.
+    let newer = b.dir.join("models/newer");
+    let params = json!({"path": newer, "identity": identity("SN 3")});
+    let r = c.ok("mimo_random.model.store", params).await;
+    let newer_hash = r["model"]["content_hash"].as_str().unwrap().to_owned();
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    c.ok("mimo_random.setup", json!({"setup": quieter})).await;
+    let newer = unsaid(&b, &newer, &newer_hash);
+    let r = c.ok("mimo_random.model.preview", preview_of(&newer)).await;
+    assert_eq!(open(&r), raised_on, "{r}");
+
+    // A person's word on any of them closes it for the setup.
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    for load in [&load, &newer, &unsaid(&b, &b.model(), &hash)] {
+        let r = c.ok("mimo_random.model.preview", preview_of(load)).await;
+        assert_eq!(open(&r), Value::Null, "{r}");
+    }
+    let s = c.ok("mimo_random.start", json!({})).await;
+    assert_eq!(s.get("setup_hold"), None, "{s}");
+    end_by(&mut c, "abort").await;
+}
+
+/// A saved identification set skips the identification as a stored model does. With a hold open
+/// on the setup a run that loads one waits for a person, and with none it goes on by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
+    let b = Bench::new("set-held");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, _) = near_the_gate(&b);
+    let hash = b.store(&same).await;
+    let set = json!({"path": b.dir.join("saved-set")});
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.identification.save", set.clone()).await;
+    end_by(&mut c, "stop").await;
+    let goes_on = |c: Client, set: Value| async move {
+        let mut c = c;
+        c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+        c.ok("mimo_random.identification.load", set).await;
+        let s = c.ok("mimo_random.start", json!({})).await;
+        assert_eq!(s.get("setup_hold"), None, "{s}");
+        wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+        end_by(&mut c, "stop").await;
+    };
+    goes_on(c, set.clone()).await;
+
+    let raised_on = an_agent_is_held(&b, &near, &b.model(), &hash).await;
+    let (mut p, mut a) = b.service_and_agent(&near, rows()).await;
+    let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": []});
+    p.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+    a.ok("mimo_random.identification.load", set.clone()).await;
+    // Told before a person approves the run.
+    let s = p.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["setup_hold"]["open_hold"]["run_uid"], raised_on, "{s}");
+    let ask = json!({"kind": "run", "module": "mimo_random"});
+    let r = a.ok("seat.request", ask).await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    a.ok("mimo_random.start", json!({})).await;
+    let s = wait(&mut a, "the hold", |d| d["phase"] == "earlier_hold").await;
+    assert_eq!(s["state"], "review", "{s}");
+    assert_eq!(s["setup_hold"]["waiting"], true, "{s}");
+    assert_eq!(s["setup_hold"]["because"], json!(["earlier_hold"]), "{s}");
+    let e = a.refused("mimo_random.proceed", json!({})).await;
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+    let go_on = json!({"reason": "Go on"});
+    let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    a.pump(Duration::from_millis(500)).await;
+    let s = a.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
+    end_by(&mut a, "stop").await;
+    b.assert_statuses(&a);
+
+    // A person is not taken past it by going on either, but by a reason.
+    let (mut c, _) = b.service_and_agent(&near, rows()).await;
+    c.ok("mimo_random.identification.load", set.clone()).await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait(&mut c, "the hold", |d| d["phase"] == "earlier_hold").await;
+    let e = c.refused("mimo_random.proceed", json!({})).await;
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+    let why = json!({"reason": "The bracket was looked at"});
+    c.ok("mimo_random.model.acknowledge", why).await;
+    let s = wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let word = &s["setup_hold"]["acknowledged"];
+    assert_eq!(word["by"], "Shell (controller)", "{s}");
+    assert_eq!(word["reason"], "The bracket was looked at", "{s}");
+    assert_eq!(word["recorded_in"], json!(b.registers()), "{s}");
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+    goes_on(c, set).await;
+}
+
+/// The register could not be written when the hold was raised, so only the ledger beside the
+/// one folder has it. A service started later finds it there, whichever model it loads first.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_only_the_ledger_took_is_met_after_a_restart() {
+    let b = Bench::new("restart");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, quieter) = near_the_gate(&b);
+    let second = b.dir.join("models/second");
+    let second_hash = b.store(&same).await;
+    std::fs::rename(b.model(), &second).unwrap();
+    let hash = b.store(&same).await;
+    let (mut c, _) = b.service_and_agent(&near, rows()).await;
+    c.ok("mimo_random.model.load", unsaid(&b, &b.model(), &hash))
+        .await;
+    start(&mut c).await;
+    b.register_writable(false);
+    let m = check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    assert_eq!(m["checks"][0]["ledger_seq"], 1, "{m}");
+    end_by(&mut c, "stop").await;
+    let raised_on = b.ledger()[0]["run"]["run_uid"].clone();
+    b.register_writable(true);
+
+    // This process still remembers the hold for the data root it was raised under. A service
+    // started later does not, which another name of the same folder shows.
+    let again = Bench {
+        dir: b.dir.with_extension("again"),
+        schema: Schema::load(),
+    };
+    std::fs::remove_file(&again.dir).ok();
+    std::os::unix::fs::symlink(&b.dir, &again.dir).unwrap();
+    let (mut c, _) = again.service_with(&near, rows(), quieter).await;
+    // While that ledger cannot be used, whether it has a hold is not known, and the setup is held.
+    let ledger = b.dir.join("models/bracket.ledger.json");
+    let whole = std::fs::read(&ledger).unwrap();
+    std::fs::write(&ledger, &whole[..200]).unwrap();
+    let look = preview_of(&unsaid(&again, &second, &second_hash));
+    let r = c.ok("mimo_random.model.preview", look).await;
+    let problem = r["preview"]["ledger"]["problem"].as_str().unwrap();
+    assert!(problem.contains("could not be read"), "{problem}");
+    std::fs::write(&ledger, &whole).unwrap();
+    let r = c
+        .ok(
+            "mimo_random.model.load",
+            unsaid(&again, &second, &second_hash),
+        )
+        .await;
+    let open = &r["model"]["history"]["open_hold"];
+    assert_eq!(open["run_uid"], raised_on, "{r}");
+    // It is in the register from now on, though the ledger goes.
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::remove_dir_all(b.model()).unwrap();
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    assert_holds(&mut c, &m).await;
+    end_by(&mut c, "stop").await;
+    again.assert_statuses(&c);
 }
 
 /// A hold raised on a copy is the original's too, and stays when the copy is deleted until a

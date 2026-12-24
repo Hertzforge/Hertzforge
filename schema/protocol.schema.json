@@ -4630,6 +4630,21 @@
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }
     },
+    "mimoSetupHold": {
+      "description": "A hold that no person has answered on the setup of a run that uses no stored model. waiting is true while the run holds for it, which only a run with a loaded identification set does.",
+      "type": "object",
+      "required": ["open_hold", "because", "message", "waiting", "acknowledged"],
+      "additionalProperties": false,
+      "properties": {
+        "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
+        "because": {"type": "array", "minItems": 1, "items": {"enum": ["ledger_unusable", "earlier_hold"]}},
+        "message": {"type": "string", "minLength": 1},
+        "waiting": {"type": "boolean"},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason", "recorded_in"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1},
+                                        "recorded_in": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
+      }
+    },
     "mimoModelModeAnswer": {
       "type": "object", "required": ["allowed", "refusal"], "additionalProperties": false,
       "properties": {
@@ -4773,7 +4788,7 @@
     },
     "mimoPhase": {"enum": ["idle", "starting", "armed", "sysid_noise", "sysid", "awaiting_review", "gate_failed",
                            "prediction_exceeded", "engaged", "full_level", "ramping_down", "stopped", "aborted",
-                           "model_check", "check_burst"]},
+                           "model_check", "check_burst", "earlier_hold"]},
     "mimoGates": {
       "type": ["object", "null"],
       "required": ["coherence_min", "coherence_floor", "condition_max", "condition_limit", "passed"],
@@ -4850,7 +4865,8 @@
         "excluded": {"type": "array", "items": {"$ref": "#/$defs/mimoPosition"}},
         "end": {"$ref": "#/$defs/runEnd"},
         "record": {"oneOf": [{"$ref": "#/$defs/runRecordRef"}, {"type": "null"}]},
-        "model": {"$ref": "#/$defs/mimoModel"}
+        "model": {"$ref": "#/$defs/mimoModel"},
+        "setup_hold": {"$ref": "#/$defs/mimoSetupHold"}
       },
       "allOf": [
         {"if": {"properties": {"state": {"const": "finished"}}},

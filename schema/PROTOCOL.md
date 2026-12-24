@@ -2140,7 +2140,7 @@ plain words: it never names a protocol method.
 | `model_incomplete_lines` | `refused` | `mimo_random.model.load`: the model does not know the response on every line of the test | |
 | `start_at_level_refused` | `refused` | `mimo_random.model.load` (or the start that uses it) with mode `start_at_level` on another unit, a setup that is not the model's own, or a manual schedule | `identity` |
 | `refresh_not_built` | `refused` | `mimo_random.model.load` or `mimo_random.model.check` with `refresh` | |
-| `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place | |
+| `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place; or `proceed`, `override` or `exclude` while the run holds at `earlier_hold` | |
 | `check_playing` | `refused` | `mimo_random.model.acknowledge` while a check burst plays: there is no reading to acknowledge yet | |
 | `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts; a person may acknowledge with a reason, and the run identifies in its own way | |
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
@@ -3740,7 +3740,7 @@ what every index on the wire counts.
 | `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured` | `{"model"}` |
 | `mimo_random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mimo_random.model.check` | `{}` | `review`, `model_check` | status |
-| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | status |
+| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` or `earlier_hold` | status |
 | `mimo_random.reference.build_breakpoints` | see "MIMO Random Reference" | any | the reference result |
 | `mimo_random.reference.build_rigid_body` | as there | any | the rigid-body result |
 | `mimo_random.reference.validate` | as there | any | the reference result |
@@ -3756,7 +3756,9 @@ a saved set before `mimo_random.start`: it is checked against the setup and the 
 they stand (the channels, their sensitivities, the transformations and the grid), refused
 `identification_mismatch` when they differ, and the start that follows skips the noise floor and
 identification and goes to the gates. `{"identification"}` is
-`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's.
+`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's. When a check of
+a stored model left a hold open on this setup, the run holds at `earlier_hold` once the set is loaded,
+until `mimo_random.model.acknowledge`; see `setup_hold` under "MIMO Random Stored Models".
 
 ### MIMO Random Stored Models
 
@@ -3813,17 +3815,33 @@ reading whose `would_read` is `changed` always has one. A check that is not judg
 check, and once no burst is left `waiting` is `identify`. Below that, `compared_only` goes on in
 `step`.
 
-A hold nobody acknowledged carries over. While the ledger's `open_hold` is not null, the next run that
-uses the model holds for acknowledgment after its check, whatever the check reads and whatever serial
-number is stated (`earlier_hold`). A hold belongs to the measurement: `open_hold` is the newest one in
-the ledger beside the folder or in the register the service keeps under its data root, whichever folder
-of the measurement it was raised on. Only a person's acknowledgment closes it, for all of them. While
-the ledger's `problem` is not null the next run holds in the same way (`ledger_unusable`): the ledger,
-the mark in the model's folder or the register cannot be used. The acknowledgment starts a new one, the
-old file kept beside it. The acknowledgment is refused, `model_hold_not_recorded`, unless the register
-has it. While the register cannot be written, a load or an arm in `step` or `start_at_level` is refused
-by the same name, for any stored model. The preview's `ledger` and the load's `history` have it before
-the start, in `not_recorded`.
+A hold nobody acknowledged carries over, to its measurement and to its setup. A setup is known by the
+station's channels that the test uses (its controls, limit channels and drives), which an agent cannot
+change; what the table calls them is no part of it, and two setups that share a channel are one here.
+While a hold is open for either, the next run in `step` or `start_at_level` holds for acknowledgment
+after its check, whichever model it uses, whatever the check reads and whatever serial number is stated
+(`earlier_hold`), and a run with a loaded identification set holds at `earlier_hold` before anything is
+driven at level. A run that identifies is not held; its status says that the hold is open. `open_hold`
+is the newest hold, in the ledger beside the folder or in the register the service keeps under its data
+root, whichever folder it was raised on. Only a person's acknowledgment closes the holds, all of those
+of the measurement and of the setup. While the ledger's `problem` is not null the next run holds in the
+same way (`ledger_unusable`): the ledger, the mark in the model's folder or the register cannot be used.
+The acknowledgment starts a new one, the old file kept beside it. The acknowledgment is refused,
+`model_hold_not_recorded`, unless the register has it. While the register cannot be written, a load or an
+arm in `step` or `start_at_level` is refused by the same name, for any stored model. The preview's
+`ledger` and the load's `history` have it before the start, in `not_recorded`. A hold that only a ledger
+took is entered in the register at the next load of any stored model on that setup.
+
+The status's `setup_hold` is present only in a run that uses no stored model (or only compares with
+one) while a hold is open on its setup, and from the load of an identification set on:
+
+| Member | Meaning |
+|---|---|
+| `open_hold` | The newest open hold, as in a preview's `ledger`, or null when only a register or a ledger that cannot be used is the reason |
+| `because` | `earlier_hold`, `ledger_unusable`, or both |
+| `message` | What the run does about it and why, in words |
+| `waiting` | True while the run holds for it at `earlier_hold`; always false in a run that identifies |
+| `acknowledged` | `{"by","reason","recorded_in"}` or null, as in `model` |
 
 The `preview`:
 
@@ -3834,7 +3852,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder or of any other with the same measurement, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
@@ -3983,6 +4001,7 @@ alarm, faults or prediction.
 | `running` | `sysid_noise`, `sysid`, `engaged`, `full_level` | Driving: the noise floor with the drives off, identification, the ladder, full level |
 | `running` | `check_burst` | The check burst of a stored model is playing |
 | `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `review` | `earlier_hold` | The run was given a saved identification set while a hold is open on its setup, and waits for a person's acknowledgment (`setup_hold`); nothing drives |
 | `review` | `awaiting_review`, `gate_failed`, `prediction_exceeded` | Identification is done; nothing drives until `proceed` (gates passed, prediction within every ceiling) or an `override` of what holds the run (a failed gate, or a prediction over a ceiling) |
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the level down |
 | `stopping` | `check_burst` | The run has completed and the check asked for after it is playing |
