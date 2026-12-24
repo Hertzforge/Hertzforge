@@ -874,3 +874,4 @@ sds-control             tests/series_service.rs                a_setup_whose_pre
 sds-control             tests/series_rules.rs                 a_policy_with_a_band_or_a_bound_that_cannot_be_meant_is_refused  checked-input  a series' band written the wrong way round, which would keep nothing out, is refused
 sds-control             tests/series_rules.rs                 notches_that_make_one_together_are_judged_as_the_one_they_make  envelope  notches laid over one another do not pass a limit their sum passes
 sds-control             tests/series_rules.rs                 two_controls_of_one_name_are_refused  checked-input  no control of a tailored test goes uncompared because it has the name of another
+sds-control             src/series_predict.rs                 an_abort_line_moved_from_the_reference_is_seen_and_a_notch_is_not  envelope  a tailored reference with alarm or abort lines moved wider is refused in a series

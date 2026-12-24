@@ -114,6 +114,10 @@ pub struct Prediction {
     /// Whether the coherence or phase between any two controls differs from the untailored
     /// setup's. A notch lowers cross terms with the levels and changes neither.
     pub cross_terms_changed: bool,
+    /// Whether the alarm and abort lines lie at another distance from the reference than the
+    /// untailored setup's do: a reference file brings its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tolerances_changed: bool,
     pub responses: Vec<Share>,
     pub drives: Vec<Share>,
 }
@@ -558,6 +562,12 @@ fn reference(given: &Given, test: &Test, t: &Tailored, p: &Prediction, j: &mut J
                  than any change it declares."
             ));
         }
+    }
+    if p.tolerances_changed {
+        j.refused.push(
+            "Its alarm or abort lines are not at the signed distance from its reference."
+                .to_owned(),
+        );
     }
     if p.cross_terms_changed
         && !t

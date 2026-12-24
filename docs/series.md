@@ -245,6 +245,8 @@ What no acceptance allows, `tailored_refused`:
 - a changed control law, a changed specification, or a setup changed anywhere but in its reference,
   its controls (some of the signed ones, unchanged) and its limits (the signed ones, unchanged, and
   added ones only for a gauge the policy names as a limit channel);
+- alarm or abort lines at another distance from the reference than the untailored setup has them, which
+  a reference file could bring;
 - another model than the series';
 - a predicted response or drive over its limit, or a prediction that leaves out a gauge or is not
   of this setup.

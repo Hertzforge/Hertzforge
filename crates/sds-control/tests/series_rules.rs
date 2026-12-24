@@ -1129,6 +1129,11 @@ fn what_no_acceptance_allows_is_refused_and_never_kept() {
             Box::new(|p| p["drives"][0]["share"] = json!(1.2)),
         ),
         (
+            "alarm or abort lines",
+            same(),
+            Box::new(|p| p["tolerances_changed"] = json!(true)),
+        ),
+        (
             "leaves out gauge 3Z",
             same(),
             Box::new(|p| {
