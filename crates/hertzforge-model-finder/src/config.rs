@@ -14,6 +14,9 @@ use hertzforge_sdm::HermitianStack;
 pub const DEFAULT_LADDER_DB: [f64; 6] = [-18.0, -12.0, -9.0, -6.0, -3.0, 0.0];
 /// The ceiling as a share of the highest response asked for, in amplitude.
 pub const DEFAULT_CEILING_SHARE: f64 = 0.75;
+/// How far a limit gauge may read under its prediction, dB, and the bounds of it.
+pub const DEFAULT_LIMIT_GAUGE_DROP_DB: f64 = 10.0;
+pub const LIMIT_GAUGE_DROP_DB: std::ops::RangeInclusive<f64> = 3.0..=20.0;
 
 /// One test of the series: its name in words and its reference at full level.
 #[derive(Debug, Clone)]
@@ -179,6 +182,34 @@ impl ProtectionSet {
     }
 }
 
+/// Settings of the climb that an experiment has yet to score. All of them are off, and with
+/// them off the climb is what it is without them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Trial {
+    pub repeat: Option<RepeatLevel>,
+    pub quick_cut: Option<QuickCut>,
+}
+
+/// A level is played again from rest with other signals before it is accepted: an article
+/// that can stand in two states on one drive may answer another signal in the other one.
+/// When one of them is cut the level is refused, no model of it is kept and the climb is over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RepeatLevel {
+    /// How many more signals.
+    pub signals: usize,
+    /// Only at this level under the ceiling and higher, dB.
+    pub from_db: f64,
+    /// The frames of each at the level itself, after the entry levels.
+    pub frames: usize,
+}
+
+/// The response to the drive's expected spectrum is read from fewer frames than an entry
+/// level takes, twice the drives and two, and cuts from there at a wider margin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuickCut {
+    pub over_db: f64,
+}
+
 /// The bands a step's verdict is given by.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VerdictBands {
@@ -250,6 +281,10 @@ pub struct FinderConfig {
     pub growth_cap_db: f64,
     pub bands: VerdictBands,
     pub protections: ProtectionSet,
+    pub trial: Trial,
+    /// A gauge with a response limit that reads this far under its prediction after a
+    /// burst, dB, no longer protects anything, and the climb waits for a person.
+    pub limit_gauge_drop_db: f64,
     /// The most the run may put on the article, in seconds at the ceiling. `None` allows
     /// three times what the plan comes to.
     pub exposure_budget_s: Option<f64>,
@@ -302,8 +337,10 @@ impl FinderConfig {
                 closing_allowance_s: 300.0,
             },
             growth_cap_db: 3.0,
+            limit_gauge_drop_db: DEFAULT_LIMIT_GAUGE_DROP_DB,
             bands: VerdictBands::default(),
             protections: ProtectionSet::default(),
+            trial: Trial::default(),
             exposure_budget_s: None,
             most_bursts: 24,
             least_step_db: 0.75,
@@ -477,6 +514,12 @@ impl FinderConfig {
             self.ceiling_share > 0.0 && self.ceiling_share <= 1.0,
             "the ceiling is a share of the highest response asked for, above 0 and at most 1",
         )?;
+        // Exposure is a power over the ceiling's; so near zero it can not be worked out, and
+        // a budget that is not a number holds nothing back.
+        need(
+            self.ceiling_share.powi(4).is_normal(),
+            "the ceiling is too low to plan a run at it; raise it",
+        )?;
         need(
             !self.ladder_db.is_empty()
                 && self.ladder_db.iter().all(|x| x.is_finite() && *x <= 0.0)
@@ -494,8 +537,17 @@ impl FinderConfig {
             finite(b.stop_ramp_s) && b.stop_ramp_s <= frame_s,
             "the stop ramp must be above zero and no longer than one frame",
         )?;
+        let fewest = 2 * self.drives.len() + 4;
         need(
-            b.least_frames >= 2 * self.drives.len() + 4 && b.frames >= b.least_frames,
+            b.frames >= fewest,
+            &format!(
+                "a burst of {} frames can not tell {} drives apart; it averages at least {fewest}",
+                b.frames,
+                self.drives.len()
+            ),
+        )?;
+        need(
+            b.least_frames >= fewest && b.frames >= b.least_frames,
             "a level needs at least twice as many frames as drives and four more, and a burst at \
              least as many as the fewest a cut burst is kept with",
         )?;
@@ -530,6 +582,10 @@ impl FinderConfig {
         need(
             self.growth_cap_db.is_finite() && self.growth_cap_db >= 0.0,
             "the growth cap is a number of dB, 0 or more",
+        )?;
+        need(
+            LIMIT_GAUGE_DROP_DB.contains(&self.limit_gauge_drop_db),
+            "a limit gauge may read 3 to 20 dB under its prediction before the climb waits",
         )?;
         need(
             (0.5..=12.0).contains(&self.retry_drop_db) && self.retries <= 10,

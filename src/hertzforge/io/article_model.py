@@ -1167,6 +1167,15 @@ def _check_climb(model: ArticleModel) -> None:
     for row in climb['exposure']:
         _need(row.get('burst', -1) < len(climb['bursts']),
               'climb.exposure names a burst that is not there')
+    state = climb.get('closing_state')
+    if state is not None:
+        surveys = model.header['surveys']
+        _need('closing_reading' in surveys, 'climb.closing_state: there is no closing survey')
+        current = _judged(surveys['closing_reading'], surveys['gates']) == 'current'
+        _need(state not in ('unchanged', 'not_back', 'different')
+              or (state == 'unchanged') == current,
+              f'climb.closing_state is "{state}", which surveys.closing_reading and the gates do '
+              f'not give')
 
 
 def _check_random(model: ArticleModel, level: int, where: str, n_b: int, n_g: int,
@@ -1595,6 +1604,21 @@ def _check_same_unit(entry: Mapping[str, Any], model: ArticleModel) -> None:
           'the entry\'s setup is "same", and the unit checked is not known to be the model\'s')
 
 
+def _worst_value(reading: Mapping[str, Any]) -> float:
+    """The worst third octave of the whole or of one gauge, which counts as the whole does."""
+    return max(reading['worst_third_octave']['value'],
+               reading.get('worst_gauge', {'value': 0})['value'])
+
+
+def _judged(reading: Mapping[str, Any], gates: Mapping[str, Any]) -> str:
+    """The verdict the gates give a reading. A gauge that was not judged is never current."""
+    value = _worst_value(reading)
+    other_table = reading['resonances_appeared'] or reading['resonances_gone']
+    return ('changed' if other_table or value > gates['changed_above'] else
+            'current' if value < gates['current_below']
+            and 'gauges_not_judged' not in reading else 'drifted')
+
+
 def _check_judged(entry: Mapping[str, Any]) -> None:
     """The verdict is the one the reading and the gates give, and a setup is
     the same only with the unit known."""
@@ -1607,15 +1631,9 @@ def _check_judged(entry: Mapping[str, Any]) -> None:
     if verdict not in ('current', 'drifted', 'changed'):
         return
     reading = entry['reading']
-    # a gauge by itself counts as the whole does, and one that was not judged is never current
-    value = max(reading['worst_third_octave']['value'],
-                reading.get('worst_gauge', {'value': 0})['value'])
-    other_table = reading['resonances_appeared'] or reading['resonances_gone']
-    found = ('changed' if other_table or value > gates['changed_above'] else
-             'current' if value < gates['current_below']
-             and 'gauges_not_judged' not in reading else 'drifted')
-    _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, {value} in '
-                            f'the worst third octave of the whole or of one gauge, gives "{found}"')
+    found = _judged(reading, gates)
+    _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, '
+                            f'{_worst_value(reading)} in the worst third octave of the whole or of one gauge, gives "{found}"')
     came_or_went = {'resonance_appeared', 'resonance_gone'}
     _need(verdict == 'changed' or not came_or_went & {x['pattern'] for x in entry['sorting']},
           'a resonance that appeared or went is "changed"')

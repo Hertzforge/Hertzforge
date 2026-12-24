@@ -183,6 +183,7 @@ impl Service {
         if dry_run {
             return Ok(json!({"check": c.json()}));
         }
+        let by = self.sender(conn).await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -204,6 +205,17 @@ impl Service {
                 .with_detail(json!({"fields": ["levels.ceiling_percent"]})));
             }
         }
+        // Each limit the configuration before had and this one has not, with those taken out
+        // since a run was last armed: the record of the run says who did it.
+        let mut limits_out = Vec::new();
+        if let Some(r) = &inner.model_finder {
+            if r.view().json["record"].is_null() {
+                limits_out.clone_from(&r.limits_out);
+            }
+            limits_out.extend(r.wire.limits().into_iter().map(|g| (g, by.clone())));
+        }
+        let kept = c.wire.limits();
+        limits_out.retain(|(g, _)| !kept.contains(g));
         inner.model_finder_runs += 1;
         let id = format!("model-finder-{:04}", inner.model_finder_runs);
         let first = configured_view(&id, &c);
@@ -212,7 +224,16 @@ impl Service {
             "state",
             format!("configured \"{}\" on {}", c.wire.title, c.class),
         );
-        let run = Arc::new(FinderRun::new(id, shared, c));
+        for (g, by) in &limits_out {
+            shared.add_log_data(
+                "operator",
+                format!("the response limit on gauge {g} was taken out by {by}"),
+                Some(json!({"action": "limit_removed", "channel": g, "by": by})),
+            );
+        }
+        let mut run = FinderRun::new(id, shared, c);
+        run.limits_out = limits_out;
+        let run = Arc::new(run);
         inner.model_finder = Some(run.clone());
         run.shared.publish(&run.id, first);
         Ok(json!({"state": state_json(Some(&run.view())), "check": run.check}))
@@ -299,7 +320,9 @@ impl Service {
                 data["reason"] = Value::from(change.reason);
                 Some(data)
             });
-        let next = Arc::new(FinderRun::new(run.id.clone(), run.shared.clone(), c));
+        let mut next = FinderRun::new(run.id.clone(), run.shared.clone(), c);
+        next.limits_out.clone_from(&run.limits_out);
+        let next = Arc::new(next);
         inner.model_finder = Some(next.clone());
         if verb == "set_ceiling" {
             inner.model_finder_ceiling = next.overrides.ceiling.as_ref().map(|(p, _)| *p);
@@ -380,11 +403,17 @@ impl Service {
 
     pub(super) async fn model_finder_arm(&self, conn: &Conn) -> Result<Value, MethodError> {
         let (run, ctx) = self.finder_arm_context(conn).await?;
-        let r = run.clone();
-        tokio::task::spawn_blocking(move || r.arm(ctx))
-            .await
-            .map_err(|e| MethodError::internal(format!("the arm failed: {e}")))??;
-        Ok(state_json(Some(&run.view())))
+        self.finder_call(run, move |r| r.arm(ctx)).await
+    }
+
+    /// `model_finder.survey_again`: a person's word to look once more at an article that did
+    /// not match at the end of its run.
+    pub(super) async fn model_finder_survey_again(
+        &self,
+        conn: &Conn,
+    ) -> Result<Value, MethodError> {
+        let (run, ctx) = self.finder_context(conn, "survey_again").await?;
+        self.finder_call(run, move |r| r.survey_again(ctx)).await
     }
 
     /// The configured run, taken to be armed, and what it needs for that. A caller that
@@ -393,24 +422,47 @@ impl Service {
         &self,
         conn: &Conn,
     ) -> Result<(Arc<FinderRun>, ArmContext), MethodError> {
+        self.finder_context(conn, "arm").await
+    }
+
+    /// What `verb`, `arm` or `survey_again`, needs to open the station, with the run marked
+    /// as starting.
+    async fn finder_context(
+        &self,
+        conn: &Conn,
+        verb: &'static str,
+    ) -> Result<(Arc<FinderRun>, ArmContext), MethodError> {
+        let again = verb == "survey_again";
+        let from = if again { "finished" } else { "configured" };
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             model_finder::simulator_only(inner.stations.class())?;
-            Self::finder_in(&inner, conn, "arm", "configured")?
+            Self::finder_in(&inner, conn, verb, from)?
         };
-        // A law file is resolved before the run is taken, off the service's lock.
-        let (factory, law) = self.finder_law(&run).await?;
+        // A law file is resolved before the run is taken, off the service's lock. A survey
+        // is not shaped by a law.
+        let (factory, law) = match again {
+            true => (None, None),
+            false => self.finder_law(&run).await?,
+        };
         let by = self.sender(conn).await;
         let ctx = {
             let inner = self.inner.lock().await;
             // The station and the run as they are now, in one look with the arm.
             model_finder::simulator_only(inner.stations.class())?;
-            let now = Self::finder_in(&inner, conn, "arm", "configured")?;
+            let now = Self::finder_in(&inner, conn, verb, from)?;
             if !Arc::ptr_eq(&now, &run) {
                 return Err(refuse(
                     "wrong_state",
                     "The run was configured again meanwhile; look at it and arm again.",
+                ));
+            }
+            if again && !run.may_survey_again() {
+                return Err(refuse(
+                    "nothing_to_survey",
+                    "There is nothing to survey again: this run has no closing survey, or its \
+                     article matches the opening one.",
                 ));
             }
             inner.run_active()?;
@@ -428,12 +480,21 @@ impl Service {
                 report.errors.push(Item::field(
                     "table_changed",
                     "config",
-                    "The channel table has changed since the run was configured; configure it \
-                     again.",
+                    if again {
+                        "The channel table has changed since the run, so a survey now cannot be \
+                         compared with its opening one."
+                    } else {
+                        "The channel table has changed since the run was configured; configure it \
+                         again."
+                    },
                 ));
                 return Err(crate::playback::config::config_invalid(&report, None));
             }
-            run.mark_starting();
+            if again {
+                run.mark_again();
+            } else {
+                run.mark_starting();
+            }
             ArmContext {
                 table: tbl,
                 plant: inner.stations.given_plant().cloned(),
@@ -536,7 +597,7 @@ impl Service {
     async fn finder_call(
         &self,
         run: Arc<FinderRun>,
-        call: impl FnOnce(&FinderRun) -> Result<(), MethodError> + Send + 'static,
+        call: impl FnOnce(&Arc<FinderRun>) -> Result<(), MethodError> + Send + 'static,
     ) -> Result<Value, MethodError> {
         let r = run.clone();
         tokio::task::spawn_blocking(move || call(&r))

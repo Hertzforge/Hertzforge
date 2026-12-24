@@ -7304,7 +7304,7 @@ MODEL_FINDER_PLAN = {
                 'control_rms': _mf_rms(_MF_FULL_RMS), 'shaped_to': True}],
     'ceiling_percent': 75.0, 'ceiling_db': _MF_CEILING_DB,
     'burst': {'frames': 32, 'time_s': 37.0, 'entry_db': [-12.0, -6.0, -3.0]},
-    'growth_cap_db': 3.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
+    'growth_cap_db': 3.0, 'limit_gauge_drop_db': 10.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
     'time_s': sum(r['time_s'] for r in _MF_ROWS),
     'full_level_s': sum(r['full_level_s'] for r in _MF_ROWS),
     'ceiling_s': sum(r['ceiling_s'] for r in _MF_ROWS),
@@ -7476,6 +7476,16 @@ MODEL_FINDER_FAILED = {
             'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None},
 }
 
+#: The reading of closing surveys that did not match.
+_MF_DIFFERENT = {
+    'verdict': 'different', 'size': 'changed', 'label': 'Different at the End of the Run',
+    'message': 'The closing survey does not match the opening one. It differs by 24.0% in the worst '
+               'third octave, Changed against the gates of 5.0% and 10.0%. The closing surveys ran '
+               'for 44 s and did not see it coming back; a low-level survey later will show whether '
+               'it recovers.',
+    'reading': 24.0,
+}
+
 #: The same run finished after a person ended the climb, its model stored.
 MODEL_FINDER_FINISHED = {
     **MODEL_FINDER_HELD, 'state': 'finished', 'part': None, 'hold': None,
@@ -7489,11 +7499,8 @@ MODEL_FINDER_FINISHED = {
     'released': [{'hold': 'abrupt', 'asked_db': -3.0, 'action': 'end_climb',
                   'reason': 'The bracket may have slipped', 'by': 'Shell',
                   'at_unix': _MF_START + 199}],
-    'closing': {'verdict': 'changed', 'label': 'Changed by This Run',
-                'message': 'The closing survey does not match the opening one: the climb changed '
-                           'the article or its setup.',
-                'reading': 24.0, 'current_below': 5.0, 'changed_above': 10.0, 'surveys': 2,
-                'after_s': 22.0},
+    'closing': {**_MF_DIFFERENT, 'current_below': 5.0, 'changed_above': 10.0, 'surveys': 2,
+                'after_s': 22.0, 'original': None, 'again': [], 'may_survey_again': True, 'set_aside': []},
     'model': {'folder': '/home/operator/Hertzforge_Data/'
                         '20231114-221320_model_finder_model-finder-0001/model',
               'content_hash': 'sha256:' + '0f' * 32, 'made_by': 'model_finder',
@@ -7504,6 +7511,33 @@ MODEL_FINDER_FINISHED = {
             'message': 'The climb was ended at a hold.',
             'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
             'stopped_at': None},
+}
+
+_MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0,
+            'message': 'A survey taken 25 min after the run matches the opening one.'}
+
+#: That run once two surveys taken again were done: the second one matches.
+MODEL_FINDER_CAME_BACK = {
+    **MODEL_FINDER_FINISHED,
+    'progress': {**MODEL_FINDER_FINISHED['progress'], 'driven_s': 184.0},
+    'clock': {**MODEL_FINDER_FINISHED['clock'], 'driven_s': 184.0},
+    'surveys': [*MODEL_FINDER_FINISHED['surveys'],
+                *({'part': 'survey_again', 'started_unix': _MF_START + at, 'time_s': 22.0,
+                   'ceiling_s': 0.25} for at in (344, 1724))],
+    'exposure': {**MODEL_FINDER_FINISHED['exposure'], 'driven_s': 184.0, 'ceiling_s': 18.5,
+                 'left_s': 101.5},
+    'closing': {**MODEL_FINDER_FINISHED['closing'], **_MF_BACK, 'verdict': 'came_back',
+                'original': _MF_DIFFERENT, 'may_survey_again': False,
+                'again': [{'verdict': 'different', 'size': 'drifted',
+                           'label': 'Still Different After 2 min',
+                           'message': 'A survey taken 2 min after the run does not match the opening '
+                                      'one. It differs by 8.0% in the worst third octave, Drifted '
+                                      'against the gates of 5.0% and 10.0%.',
+                           'reading': 8.0, 'started_unix': _MF_START + 344, 'since_run_s': 120.0,
+                           'time_s': 22.0, 'ceiling_s': 0.25, 'by': 'Shell'},
+                          {**_MF_BACK, 'verdict': 'current', 'started_unix': _MF_START + 1724,
+                           'since_run_s': 1500.0, 'time_s': 22.0, 'ceiling_s': 0.25,
+                           'by': 'Shell'}]},
 }
 
 _MF_LINES = [100.0, 143.0, 200.0]
@@ -7600,6 +7634,12 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_finished': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 431, 'data': MODEL_FINDER_FINISHED,
+    },
+    'request_model_finder_survey_again': {
+        'type': 'request', 'id': 234, 'method': 'model_finder.survey_again', 'params': {},
+    },
+    'event_model_finder_came_back': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 447, 'data': MODEL_FINDER_CAME_BACK,
     },
     'response_error_model_finder_simulator_only': {
         'type': 'response', 'id': 230,

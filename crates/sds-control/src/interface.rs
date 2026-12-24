@@ -399,6 +399,11 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("modal_test.sim_hit", "result", &["modalTestCallResult"]),
     ("model_finder.arm", "params", &["modelFinderEmptyParams"]),
     ("model_finder.start", "params", &["modelFinderEmptyParams"]),
+    (
+        "model_finder.survey_again",
+        "params",
+        &["modelFinderEmptyParams"],
+    ),
     ("model_finder.stop", "params", &["modelFinderEmptyParams"]),
     ("model_finder.abort", "params", &["modelFinderEmptyParams"]),
     ("model_finder.reset", "params", &["modelFinderEmptyParams"]),
@@ -408,6 +413,11 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("model_finder.arm", "result", &["modelFinderStatus"]),
     ("model_finder.start", "result", &["modelFinderStatus"]),
     ("model_finder.release", "result", &["modelFinderStatus"]),
+    (
+        "model_finder.survey_again",
+        "result",
+        &["modelFinderStatus"],
+    ),
     ("model_finder.stop", "result", &["modelFinderStatus"]),
     ("model_finder.abort", "result", &["modelFinderStatus"]),
     ("model_finder.reset", "result", &["modelFinderStatus"]),

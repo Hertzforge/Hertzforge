@@ -538,7 +538,7 @@ def climb_model() -> tuple[dict, bytes]:
                      {'part': 'burst', 'burst': 0, 'time_s': 4.125, 'ceiling_s': 1.0625},
                      {'part': 'burst', 'burst': 1, 'time_s': 2.25, 'ceiling_s': 0.3125},
                      {'part': 'closing_survey', 'time_s': 4.125, 'ceiling_s': 0.0425}],
-        'ended': 'refused', 'notes': ['The next level was over a drive ceiling.']}
+        'ended': 'refused', 'closing_state': 'unchanged', 'notes': ['The next level was over a drive ceiling.']}
     raw = bytes(blocks.data)
     header['binary'] = {'file': 'model.bin', 'bytes': len(raw),
                         'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}
@@ -678,6 +678,14 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a negative margin for the first frames',
          {'base': 'article_model_climb',
           'set': {'/climb/protections/measured_limit/early_db': -1}}),
+        ('a closing state its reading does not give',
+         {'base': 'article_model_climb', 'set': {'/climb/closing_state': 'different'}}),
+        ('an unchanged article whose closing reading is over the gates',
+         {'base': 'article_model_climb',
+          'set': {'/surveys/closing_reading/worst_third_octave/value': 0.5}}),
+        ('a closing state with no closing survey',
+         {'base': 'article_model_climb',
+          'remove': ['/surveys/closing', '/surveys/closing_reading']}),
         ('a measured direction with no power',
          {'base': 'article_model_partial',
           'bytes': [[kept['direction_source']['offset'] + 8, i4(1)]]}),

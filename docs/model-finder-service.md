@@ -12,7 +12,8 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 
 1. **Channels.** Set the channel table: at least one enabled `control` row and one enabled `drive`
    row. A gauge with a response limit is an enabled `monitor` row that the configuration names under
-   `channels.limits`. Every other enabled input is measured and stored with the model.
+   `channels.limits`. Every other enabled input is measured and stored with the model. A gauge with a
+   limit has to answer the drives: see The Limit Gauges.
 2. **Configure** (`model_finder.configure`). The configuration names the controls and drives, the
    frame, and the series of tests the model is for. With `dry_run` it is judged and not kept. The
    answer has the check and the plan.
@@ -95,7 +96,8 @@ was refused before it was played, or an input overloaded. `outcome.message` give
 
 **The exposure.** `exposure.ceiling_s` is the time spent so far as seconds at the ceiling, by power
 as measured. `budget_s` is the budget in force and `left_s` what remains of it. Without one
-configured it is three times the plan.
+configured it is three times the plan. While a control gives readings that are not numbers, the drive
+is counted at the ceiling.
 
 **The model.** `model` has the folder and the content hash once the run has stored it.
 
@@ -113,9 +115,45 @@ and `closing.after_s` how many seconds after the climb the last one began.
 | `closing.verdict` | Label | Meaning |
 |---|---|---|
 | `current` | Unchanged by This Run | The last survey matches the opening one. When it took several, the message says how long the article needed |
-| `coming_back` | Not Back Within the Time Allowed | None matched, and the article is not shown to be changed: it moved toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again |
-| `drifted`, `changed` | Drifted, Changed by This Run | None matched in all the time allowed, and the article did not come nearer in it |
+| `coming_back` | Not Back Within the Time Allowed | None matched. The article moved toward what it was, or the exposure budget ended the wait early. Let it rest and survey it again |
+| `different` | Different at the End of the Run | None matched in all the time allowed, and the article did not come nearer in it. A low-level survey later will show whether it recovers |
+| `came_back` | Came Back After N min | A survey taken again after the run matches the opening one |
 | `not_judged_setup`, `not_judged_burst` | Not Judged | An input or a drive changed, or the averages scatter as much as the difference read |
+
+For an article that differs, `closing.size` is `drifted` or `changed`: how large the difference is
+against the two gates. No verdict names a cause. An article that recovers slowly and one that is changed for good can read
+alike for as long as the closing surveys run.
+
+**A gauge that is set aside.** A gauge that fell out, came loose or lost its cable reads low, and that says
+nothing of the article. A closing survey does not count a gauge that reads more than
+`levels.limit_gauge_drop_db` (10 dB unless set) under what the opening survey predicts for the same drive, and
+that much under the others as well, or that reads only its noise floor while the others do not. When
+every gauge falls together none is set aside. `closing.set_aside` names each one with how far it fell, and
+the message says so.
+
+- When the other gauges differ from the opening survey, the verdict is theirs.
+- When they match, the run is Not Judged, since nothing is known of the article at the gauge set aside. The
+  survey is not repeated for the gauge's sake.
+- A gauge set aside stays out for the rest of that run's closing surveys. A survey taken again starts with every gauge.
+
+A resonance seen by one gauge alone can move out of the band and look the same. Check the gauge first,
+then survey again.
+
+**Surveying again.** `model_finder.survey_again` takes one more low-level survey of a finished run's
+article and compares it with the opening one. It is for a run whose closing survey did not match, while
+`closing.may_survey_again` is true, and a person has to ask for it. Leave the article mounted as it was,
+give it time, and ask as often as needed. The drives come on as soon as it is asked for. It can be
+stopped or aborted like a run.
+
+- One that matches moves the reading to Came Back After N min, counted from the end of the run. The
+  reading the run ended with stays in `closing.original`.
+- One that does not match is kept as Still Different After N min and changes nothing else.
+- Each is in `closing.again`, with its drive in the exposure, and is appended to the log in the run's
+  folder. The model says in `climb.closing_state` how the closing surveys read when it was stored, and
+  that is not changed later.
+- The channel table must be as it was for the run. Configuring, resetting or clearing the run, or closing the
+  service, ends the chance to survey it again.
+- The simulator starts afresh for each survey, so a simulated article is always found rested.
 
 ## Holds
 
@@ -128,13 +166,29 @@ takes.
 | `abrupt` | The last step changed more than a smooth level dependence explains | Goes to the next level | Goes to the closing survey |
 | `not_judged` | The averages of the last step scatter too much to judge it | Goes to the next level | Goes to the closing survey |
 | `far_over` | A burst read far over a response limit | Goes to the closing survey: no higher level is played | The same |
+| `limit_gauge` | A limit gauge read far under its prediction | Goes to the closing survey: no higher level is played | The same |
 | `not_reached` | A level was tried as often as allowed | Goes to the closing survey | The same |
-| `overloaded` | An input overloaded | Plays the part again | Goes to the closing survey |
+| `overloaded` | An input overloaded, or gave a reading that is not a number | Plays the part again | Goes to the closing survey |
 | `survey_over_limit` | A survey passed a limit | Plays the part again | Goes to the closing survey |
 
 `hold.actions` says which of the two the run takes now. `end_climb` is not offered until both opening
 surveys are measured, since there is nothing yet for a closing survey to be compared with. The reason
 a person gives is kept with their name, in the log and the record, and in the stored model.
+
+## The Limit Gauges
+
+A gauge with a response limit protects the article only while it works. The service checks it:
+
+- **In the opening surveys.** A limit gauge that reads only its noise floor ends the run before any
+  burst is played: `failed`, reason `limit_gauge`. Check the gauge, its cable and its input and run
+  again, or take it out of the limits. Only a person may take it out, and the next run's log says who did.
+- **After every burst.** Each limit gauge is compared with what the levels before it predict. When one
+  reads more than `levels.limit_gauge_drop_db` under that (10 dB unless set, 3 to 20), or falls into
+  its noise floor, the run holds and no higher level is played. The run then ends `climb_ended`,
+  reason `limit_gauge`. The margin is in the plan and in the record.
+
+This is a check on the gauge, not on the article. A resonance that moves out of the band can also make
+a gauge read low, so look at both before the next run. The control gauges are watched the same way.
 
 ## Stopping
 
@@ -169,11 +223,11 @@ are stored.
 | `configure`, `reset`, `clear` | May, at the level that prepares tests |
 | `arm`, `start` | May, at the level that runs tests and with the run approved |
 | `stop`, `abort` | May at every level, while it holds the seat |
-| `release`, `set_ceiling`, `set_protection` | Refused `person_only`, at every level |
+| `release`, `set_ceiling`, `set_protection`, `survey_again` | Refused `person_only`, at every level |
 
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
-configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap
-or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
+configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap,
+the drop a limit gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
 until a person configures or clears.
 `docs/agent-seat.md` explains the levels.
 
@@ -181,7 +235,7 @@ until a person configures or clears.
 
 | `reason` | When |
 |---|---|
-| `simulator_only` | `arm`, `start` or `release` with hardware selected |
+| `simulator_only` | `arm`, `start`, `release` or `survey_again` with hardware selected |
 | `person_only`, `protected_setting` | An agent asked for what is a person's |
 | `config_invalid` | The configuration has errors, or the channel table changed since it was accepted. `detail` has each |
 | `ceiling_needs_person` | A configuration asks for a ceiling over 75 percent. It is an error of the check |
@@ -191,6 +245,7 @@ until a person configures or clears.
 | `arm_refused` | The station or the law could not be opened |
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
+| `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
 | `nothing_measured`, `no_such_channel`, `no_such_burst` | A spectrum that does not exist was asked for |
 
 A run that has started can also end by name, before its climb. Its `end.outcome` is then `failed`, the
@@ -200,18 +255,24 @@ drives are at zero, no model is stored, and `end.message` says what to check:
 |---|---|
 | `poor_coherence` | The gauges do not follow the drives in the first survey: its median coherence is under one half |
 | `limit_in_noise` | A gauge's noise is too near its limit for the limit to be watched |
+| `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `control_gauge` | A control gauge does not answer the drives, or reads far too low |
 | `survey_too_low` | The survey did not reach its level |
 | `law_failed`, `not_worked_out`, `station_failed` | The control law, the arithmetic or the station failed |
 
 A climb that ends early has a name as well: `exposure_budget` or `most_bursts` for `budget`,
-`drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold` or `far_over`
-for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
+`drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold`, `far_over`
+or `limit_gauge` for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
+
+A run whose folder is deleted, or can no longer be written, ends `failed` with the reason
+`record_incomplete` at any point. Its drives are ramped down and no model is stored. `end.message` and
+`record.problem` say what failed, and `exposure` still has everything that was driven: note it by hand,
+since the folder may not have it.
 
 ## Where It Runs
 
 Model Finder runs only with the simulator selected. With any other station, real or a driver's
-simulated devices, `arm`, `start` and `release` are refused `simulator_only`. No configuration,
+simulated devices, `arm`, `start`, `release` and `survey_again` are refused `simulator_only`. No configuration,
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 
@@ -240,9 +301,44 @@ keep the run folder for those.
 
 ## The Frame
 
+A frame is a power of two from 64 to 1,048,576 points. Any other length is refused.
+
 A frame may be shorter than the station's delay: the delay is found on a stretch of samples of its
 own, however short the frame. There is no separate refusal for a short frame. When the delay is too
 long to be found the first survey does not follow the drives, and the run ends `poor_coherence`.
+
+## Changes to the Messages
+
+What a client written for the first version of these messages has to change. Each is described above or in
+`schema/PROTOCOL.md`.
+
+| Where | Was | Is |
+|---|---|---|
+| Verb | | `model_finder.survey_again`, parameters `{}`, a person's, from `finished` while `closing.may_survey_again` is true. The button is Survey Again |
+| Refusal | | `nothing_to_survey`, for that verb |
+| `part`, and `part` of an entry in `surveys` | | `survey_again`: the state goes `starting`, `running`, `finished` again |
+| `closing.verdict` | `drifted`, `changed` | `different`, with `closing.size` `drifted` or `changed` |
+| `closing.verdict` | | `came_back`, after a survey taken again |
+| `closing.label` | Still Coming Back | Not Back Within the Time Allowed (`coming_back`) |
+| `closing.label` | Drifted, Changed by This Run | Different at the End of the Run |
+| `closing`, new members | | `size`, `set_aside`, `original`, `again`, `may_survey_again` |
+| `closing.again` entries | | Verdict `not_measured` besides the others. Labels Came Back After N min, Still Different After N min, Not Measured, Not Judged |
+| `closing.surveys` | Up to 6 | Up to 300 seconds of drive, three surveys at least |
+| `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
+| `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
+| `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |
+| `model.reached_db`, always there | | The highest response measured. `model.highest_db` is the highest level asked for: show the reached one as reached |
+| `end.message` | The climb ended LEVEL, the highest level reached | The climb ended with the level LEVEL, the highest that was measured |
+| `resonances[].by_level` | An entry at every level | Only the levels it was found at, inside the measured band |
+| `record.problem` | | Also says that the folder is gone, or that a survey taken again is not in the log |
+| `plan`, new members | | `longest_s`, `limit_gauge_drop_db` |
+| Setting | | `levels.limit_gauge_drop_db`, 10 dB unless set, 3 to 20 |
+| `estimation.n_pts` | From 64 | 64 to 1,048,576. Every number but the seed is under 2^53 |
+| Error of the check | At the arm | `plant_unknown`, field `config.channels`: the simulator has no structure for the table. It now has one for 1 by 1 and 2 by 1 |
+| `clock.left_s` | One closing survey | The most its repeats may still take, once one did not match |
+| A tripped drive's message | Three decimals | Four |
+| The log | | An entry of kind `survey_again` in the run's folder. An `operator` entry with action `limit_removed` when a person takes a limit gauge out after it was dead |
+| The stored model | | `climb.closing_state` (`unchanged`, `not_back`, `different`, `not_judged`); a hold's note ends with who released it; a level lists only the resonances found in it |
 
 ## What Is Not Built
 

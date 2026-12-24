@@ -201,7 +201,7 @@ pub fn two_modes() -> (Value, Value, Value) {
         r["channel_type"] = json!("acceleration");
     }
     rows.push(plant_row(3, "drive", 5, "Z+"));
-    let freqs: Vec<f64> = (16..=44).map(|k| f64::from(k) * 4.0).collect();
+    let freqs: Vec<f64> = (16..=43).map(|k| f64::from(k) * 4.0).collect();
     let flat = |g2: f64| {
         json!({"kind": "inline", "freqs_hz": freqs, "n": 1, "re": vec![g2; freqs.len()],
                "im": vec![0.0; freqs.len()]})
@@ -243,6 +243,14 @@ impl Bench {
     pub async fn new(name: &str, fraction: f64, speed: f64) -> Bench {
         let plant = softening(StandardPlant::Modal4x4.build(), fraction);
         Bench::on(name, &structure(&plant), rows(), speed, LONG).await
+    }
+
+    /// [`Bench::new`], unpaced, with a structure that is still coming back when the closing
+    /// surveys end.
+    pub async fn slow(name: &str, fraction: f64) -> Bench {
+        let mut plant = softening(StandardPlant::Modal4x4.build(), fraction);
+        plant.softening.as_mut().unwrap().smoothing = 0.004;
+        Bench::on(name, &structure(&plant), rows(), 0.0, LONG).await
     }
 
     /// On the structure of the plant file `plant`, with the table `rows`; a run nobody

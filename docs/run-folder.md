@@ -403,6 +403,10 @@ gives it as the run's "Against its tolerances" line.
   fault, the log has a `record` entry, and the state's `record.problem` says it
   in words. A log line or a result that cannot be written is reported the same
   way. The run goes on: recording never stops, stalls or aborts a control run.
+  Model Finder is the exception, since its record is what it is run for: when
+  its folder is gone or a result cannot be written, it ramps its drives down and
+  ends `record_incomplete`. Its `end.json` then has `record_problem`, and
+  `run.json` keeps `complete: false`.
 - **The end.** When `end.json` cannot be written, the folder keeps
   `complete: false`, and the reader says the run did not end cleanly.
 - **A Recorder run** refuses its start under its own free-space floor
@@ -1289,6 +1293,12 @@ The log has an entry for each change a person made to the ceiling or a
 protection (`operator`, with `data.by` and `data.reason`), the arm and the
 start, each part and each burst with its verdict, each hold and its release,
 a stop or an abort and who asked, the stored model and the outcome.
+
+An entry of kind `survey_again` is a survey a person took again after the run
+(`model_finder.survey_again`), appended after `end.json` with the next `seq`:
+its `data` is the entry of `closing.again` in schema/PROTOCOL.md, with the time
+since the run, the reading and the drive it took. Its samples are not kept, and
+the rest of the folder, the closing reading and the model with it, is unchanged.
 
 The analysis side opens the folder as a random vibration run: the inputs and
 drives as time histories with their channel table, and the results as arrays in

@@ -62,6 +62,14 @@ pub(crate) struct Chunk {
     pub overloads: Vec<u32>,
 }
 
+/// What a trip left of the frame length it met.
+pub(crate) struct CutShort {
+    /// Seconds of drive up to the trip, with what fed the output before it.
+    pub seconds: f64,
+    /// Each gauge's mean square over them.
+    pub mean_square: Vec<f64>,
+}
+
 pub(crate) struct Player {
     plant: PlantLoop,
     synth: DriveSynth,
@@ -83,6 +91,7 @@ pub(crate) struct Player {
     /// The end of what the first controls read since the drives came on, to find it on.
     heard: Signals,
     stopped: Option<StoppedAt>,
+    cut_short: Option<CutShort>,
     /// The end of the last steady chunk, for the frame that straddles two.
     overlap: Option<(Signals, Signals)>,
 }
@@ -160,6 +169,7 @@ impl Player {
             need_lag: false,
             heard: vec![Vec::new(); cfg.controls.len().min(4)],
             stopped: None,
+            cut_short: None,
             overlap: None,
             plant,
             lc,
@@ -198,6 +208,11 @@ impl Player {
     /// Where in its frame a trip or an abort stopped the run.
     pub fn stopped_at(&self) -> Option<StoppedAt> {
         self.stopped
+    }
+
+    /// What the frame length a trip ended had driven, once.
+    pub fn take_cut_short(&mut self) -> Option<CutShort> {
+        self.cut_short.take()
     }
 
     /// The drives are taken to zero between two frames.
@@ -268,15 +283,22 @@ impl Player {
         self.plant.set_drive_ramp(Some((self.ramp.clone(), 0.0)));
         let seg = self.plant.run_segment(leadin, record);
         self.plant.keep_fed(filler);
+        let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
+        let played = (seg.interleaved.len() / seg.n_ch.max(1)).min(frames);
+        let fs_hz = self.lc.fs_hz;
+        let cut_short = |heard: usize| CutShort {
+            seconds: (driven - frames + heard) as f64 / fs_hz,
+            mean_square: responses.iter().map(|r| mean_square(r)).collect(),
+        };
         if let Err(trip) = self.protect(before.as_deref(), &seg) {
             self.plant.suspend();
             self.stopped = Some(StoppedAt {
-                samples: (seg.interleaved.len() / seg.n_ch.max(1)).min(frames),
+                samples: played,
                 of: frames,
             });
+            self.cut_short = Some(cut_short(played));
             return Err(trip);
         }
-        let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
         for (k, h) in self.heard.iter_mut().enumerate() {
             let slot = self.slots[k];
             if let Some(x) = &before {
@@ -309,6 +331,7 @@ impl Player {
                     samples: frames,
                     of: frames,
                 });
+                self.cut_short = Some(cut_short(frames));
                 return Err(Trip::DriveRms {
                     channel: *channel,
                     rms_v,
@@ -370,8 +393,9 @@ impl Player {
         let station = self.plant.input_overloads();
         let over = |slot: usize, range: f64| {
             let one = seg.interleaved.iter().skip(slot).step_by(seg.n_ch.max(1));
+            // A reading that is not a number is no more use than one past the range.
             one.into_iter()
-                .any(|x| x.abs() >= self.overload_fraction * range)
+                .any(|x| x.is_nan() || x.abs() >= self.overload_fraction * range)
         };
         let rows = self.inputs.iter().enumerate();
         rows.filter(|(slot, (_, range))| {

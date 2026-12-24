@@ -435,6 +435,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `bursts` | list | yes | Every burst in the order played, the refused ones included |
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
+| `closing_state` | string | no | How the closing survey read when the model was stored: `unchanged`; `not_back` (it differed from the opening survey and was coming nearer, or the exposure allowed ran out); `different` (it differed for as long as the closing surveys went on); `not_judged`. It says what was measured and not why. Its size is `surveys.closing_reading` against `surveys.gates`. A survey taken after the model was stored does not change it. Absent when there was no closing survey, or when the writer did not say |
 | `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
 
 A burst has:
@@ -718,7 +719,9 @@ these does not hold:
 - `validity.highest` holds the largest `reached` values of the random levels;
 - a `climb` is in a model of minor version 1 or later, every `level` in it is a random level, every
   `worst.channel` is a gauge, `error_db` has one value per control, `shaped` holds only 0 and 1, and
-  every `burst` its exposure names is there.
+  every `burst` its exposure names is there;
+- a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
+  `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either.
 
 `schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
 models, and says how to apply them. Every reader must refuse every one of its `cases`. Its

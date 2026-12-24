@@ -2,11 +2,13 @@
 
 mod common;
 
-use common::{changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Recipe, Target};
+use common::{
+    changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Overloading, Recipe, Target,
+};
 use hertzforge_article_model::check::Verdict as CheckVerdict;
 use hertzforge_article_model::header::{
-    ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software, Source, Station,
-    Time,
+    ClimbClosing, ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software,
+    Source, Station, Time,
 };
 use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
@@ -14,8 +16,8 @@ use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
     Burst, BurstKind, BurstLaw, BurstOutcome, BurstRefusal, CutOn, Ending, FinderConfig,
-    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, Reason, Refusal, Stated,
-    Trip, Verdict,
+    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, QuickCut, Reason,
+    Refusal, RepeatLevel, Stated, Trip, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -1032,6 +1034,34 @@ fn a_drive_over_its_abort_level_ends_the_run_at_once() {
         "{:?}",
         f.state()
     );
+    // The frame it was read over is one the article was driven for.
+    assert!(f.exposure_s() > 0.0);
+}
+
+/// The survey started at 0.01 V rms whatever the drive's own ceiling was.
+#[test]
+fn a_survey_starts_no_higher_than_the_drive_may_go() {
+    for (ceiling, pretest) in [(0.002, 0.1), (1.0, 0.002)] {
+        let c = case(Family::Unchanged);
+        let mut cfg = c.config();
+        cfg.drives[0].ceiling_vrms = ceiling;
+        cfg.drives[0].pretest_max_vrms = pretest;
+        // Loud enough to pass if it is asked for.
+        cfg.drives[0].peak_v = 1.0;
+        cfg.drives[0].abort_vrms = Some(0.004);
+        let mut f = c.finder(cfg);
+        while !f.idle() {
+            if let Err(why) = f.step(0.0) {
+                assert!(matches!(why, FinderError::Refused(_)), "{why}");
+            }
+        }
+        assert!(f.driven_s() > 0.0);
+        assert!(
+            !matches!(f.state(), FinderState::Aborted(_)),
+            "{:?}",
+            f.state()
+        );
+    }
 }
 
 #[test]
@@ -1115,7 +1145,7 @@ fn said(change: impl Fn(&mut FinderConfig)) -> Result<Vec<String>, String> {
 #[test]
 fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
     type Change = fn(&mut FinderConfig);
-    let refused: [Change; 13] = [
+    let refused: [Change; 15] = [
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = f64::NAN,
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = -100.0,
         |c| c.protections.measured_limit.as_mut().unwrap().cut_db = f64::INFINITY,
@@ -1129,12 +1159,14 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         |c| c.retry_drop_db = -20.0,
         |c| c.bands.most_widening = f64::INFINITY,
         |c| c.survey.most_rise_db = f64::NAN,
+        |c| c.ceiling_share = 1e-160,
+        |c| c.ceiling_share = 1e-302,
     ];
     for (i, change) in refused.into_iter().enumerate() {
         assert!(said(change).is_err(), "setting {i}");
     }
     let usual = said(|_| {}).unwrap();
-    let named: [(Change, &str); 6] = [
+    let named: [(Change, &str); 7] = [
         (|c| c.growth_cap_db = 1000.0, "growth cap"),
         (
             |c| c.protections.measured_limit.as_mut().unwrap().cut_db = 5.0,
@@ -1150,6 +1182,7 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         ),
         (|c| c.burst.entry_db = vec![-12.0], "last entry level"),
         (|c| c.bands.smooth_shift = 0.05, "resonance may move"),
+        (|c| c.exposure_budget_s = Some(0.3), "the budget is 0.3:"),
     ];
     for (change, words) in named {
         let now = said(change).unwrap();
@@ -1399,9 +1432,8 @@ fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
     assert!(f.idle());
 }
 
-/// A structure that softens and comes back in `memory_s`, climbed to the end.
-fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
-    let recipe = Recipe {
+fn recipe_that_comes_back() -> Recipe {
+    Recipe {
         family: Family::Unchanged,
         target: Target::Own,
         controls: 1,
@@ -1409,8 +1441,12 @@ fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
         limit_gauge: false,
         modes: 3,
         seed: 21,
-    };
-    let mut c = Case::new(recipe, Grid::quick());
+    }
+}
+
+/// A structure that softens and comes back in `memory_s`, climbed to the end.
+fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
+    let mut c = Case::new(recipe_that_comes_back(), Grid::quick());
     let backend = with_memory(&mut c, 0.08, memory_s, from);
     let mut cfg = c.config();
     cfg.survey.closing_allowance_s = allowance_s;
@@ -1510,7 +1546,105 @@ fn a_structure_changed_for_good_is_called_changed_when_the_time_allowed_is_over(
     let driven = c.after_s() + c.last().0.time_s;
     assert!(driven <= 300.0 && driven + one > 300.0, "{driven}");
     let notes = f.notes().join(" ");
-    assert!(notes.contains("the climb changed the article"), "{notes}");
+    assert!(
+        notes.contains("different at the end of the run")
+            && notes.contains("did not see it coming back")
+            && !notes.contains("the climb changed"),
+        "{notes}"
+    );
+}
+
+/// What a run was, to be the same after a survey was taken again.
+fn as_it_ended(f: &ModelFinder) -> (String, usize, usize, Vec<String>) {
+    let c = f.closing().unwrap();
+    let state = format!("{:?} {:?} {}", f.state(), c.last().1.verdict, c.coming_back);
+    (state, c.taken.len(), f.bursts().len(), f.notes().to_vec())
+}
+
+/// Play the survey that was begun, and say what it came to.
+fn surveyed_again(f: &mut ModelFinder) -> Result<CheckVerdict, String> {
+    assert!(matches!(f.state(), FinderState::SurveyAgain));
+    run(f);
+    let last = f.surveys_again().last().unwrap();
+    last.outcome
+        .as_ref()
+        .map(|c| c.verdict)
+        .map_err(Clone::clone)
+}
+
+#[test]
+fn a_survey_taken_again_shows_an_article_that_came_back_and_leaves_the_run_as_it_was() {
+    let mut f = that_comes_back(40.0, 1.0, 1.0);
+    let (m, _folder) = stored(&f, "not-back");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::NotBack));
+    let (was, spent) = (as_it_ended(&f), f.exposure_s());
+    f.release_station();
+    assert!(f.may_survey_again());
+    // The same structure after a rest.
+    let mut c = Case::new(recipe_that_comes_back(), Grid::quick());
+    let mut rested = || with_memory(&mut c, 0.08, 40.0, 1.0);
+    f.survey_again(rested(), 1.8e9).unwrap();
+    assert_eq!(surveyed_again(&mut f), Ok(CheckVerdict::Current));
+    assert_eq!(as_it_ended(&f), was, "the run itself is as it ended");
+    let survey = f.surveys_again()[0].survey;
+    assert_eq!(survey.started_unix, 1.8e9);
+    let opening = f.opening()[1];
+    assert!(survey.time_s >= opening.time_s && survey.ceiling_s < 2.0 * opening.ceiling_s);
+    assert!((f.exposure_s() - spent - survey.ceiling_s).abs() < 1e-9);
+    // It matched: there is nothing left to look for.
+    assert!(!f.may_survey_again());
+    let again = f.survey_again(rested(), 1.9e9);
+    assert!(matches!(again, Err(FinderError::BadState(_))));
+}
+
+#[test]
+fn a_survey_taken_again_still_reads_a_lasting_change_and_may_be_stopped() {
+    let mut f = changed_for_good(None, 1.0);
+    let (m, _folder) = stored(&f, "different");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::Different));
+    let was = as_it_ended(&f);
+    let c = case(Family::Unchanged);
+    let after = changed(&c.structure, 0.04, 0.0);
+    f.survey_again(Box::new(c.sim(&after)), 1.8e9).unwrap();
+    assert_eq!(surveyed_again(&mut f), Ok(CheckVerdict::Changed));
+    assert!(f.may_survey_again());
+    // Stopped by a person, by the ramp and at once: what was driven is counted.
+    for abort in [false, true] {
+        let spent = f.exposure_s();
+        f.survey_again(Box::new(c.sim(&after)), 1.8e9).unwrap();
+        for _ in 0..4 {
+            f.step(1.8e9).unwrap();
+        }
+        if abort {
+            f.abort("abort asked");
+        } else {
+            f.drive_ramp().unwrap().request_stop();
+            f.step(1.8e9).unwrap();
+        }
+        assert!(
+            f.idle() && f.drive_ramp().is_none(),
+            "the station is let go of"
+        );
+        let last = f.surveys_again().last().unwrap();
+        assert!(last.outcome.is_err() && last.survey.time_s > 0.0);
+        assert!((f.exposure_s() - spent - last.survey.ceiling_s).abs() < 1e-9);
+        assert_eq!(as_it_ended(&f), was);
+        assert!(f.may_survey_again());
+    }
+}
+
+#[test]
+fn an_article_that_matched_is_not_surveyed_again() {
+    let mut f = that_comes_back(5.0, 1.0, 300.0);
+    let (m, _folder) = stored(&f, "matched");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::Unchanged));
+    assert!(!f.may_survey_again());
+    let c = case(Family::Unchanged);
+    let again = f.survey_again(Box::new(c.sim(&c.structure)), 1.8e9);
+    assert!(matches!(again, Err(FinderError::BadState(_))));
 }
 
 #[test]
@@ -1688,9 +1822,9 @@ fn a_climb_ended_with_a_reason_keeps_it_in_the_model() {
         .any(|n| n.contains("the joint has to be looked at")));
 }
 
-/// A run that is aborted `after` samples into a frame of its first burst, and whether
-/// anything was driven after that.
-fn aborted_inside(after: usize) -> (ModelFinder, f32) {
+/// A run that is aborted `after` samples into a frame of its first burst, the most that was
+/// driven after that, and the seconds of the frame its burst counts.
+fn aborted_inside(after: usize) -> (ModelFinder, f32, f64) {
     let c = case(Family::Unchanged);
     let (ask, driven) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0.0)));
     let station = Aborting {
@@ -1705,20 +1839,24 @@ fn aborted_inside(after: usize) -> (ModelFinder, f32) {
         f.step(0.0).unwrap();
     }
     assert!(f.stopped_at().is_none());
+    let (time_s, exposure_s) = (f.playing().unwrap().time_s, f.exposure_s());
     ask.store(true, Ordering::SeqCst);
     f.step(0.0).unwrap();
     let most = *driven.lock().unwrap();
-    (f, most)
+    assert!(f.exposure_s() > exposure_s, "what it drove is counted");
+    let more_s = f.bursts().last().unwrap().time_s - time_s;
+    (f, most, more_s)
 }
 
 #[test]
 fn an_abort_inside_a_frame_stops_the_drives_there() {
     for after in [256, 1024] {
-        let (f, driven) = aborted_inside(after);
+        let (f, driven, more_s) = aborted_inside(after);
         assert!(matches!(f.state(), FinderState::Aborted(Trip::Station(_))));
         let at = f.stopped_at().expect("a frame was playing");
         assert!(at.inside_a_frame(), "{at:?}");
         assert_eq!((at.samples, at.of), (after, 2048));
+        assert_eq!(more_s, after as f64 / 2048.0, "the part it played counts");
         assert_eq!(driven, 0.0, "nothing is driven after the stop");
         assert!(f.idle());
         assert_eq!(f.bursts().last().unwrap().outcome, BurstOutcome::Stopped);
@@ -1803,4 +1941,193 @@ fn a_structure_that_does_not_change_is_not_held_for_scatter() {
             assert!(!held, "{seed}: {:?}", b.outcome);
         }
     }
+}
+
+/// `c` with the change of its structure made once, where `when` says so of the level the
+/// burst is at and the one before it.
+fn with_change(
+    c: &Case,
+    cfg: FinderConfig,
+    mut when: impl FnMut(&ModelFinder, f64, f64) -> bool,
+) -> ModelFinder {
+    let (backend, switch) = c.watched_backend();
+    let mut f = c.finder_on(cfg, backend);
+    let (mut last, mut burst) = (f64::NEG_INFINITY, 0);
+    while !f.idle() {
+        if f.bursts().len() > burst {
+            (last, burst) = (f64::NEG_INFINITY, f.bursts().len());
+        }
+        if let Some((db, _)) = f.playing_at() {
+            if when(&f, last, db) {
+                switch.store(true, Ordering::Relaxed);
+            }
+            last = db;
+        }
+        f.step(1.7e9).unwrap();
+    }
+    f
+}
+
+#[test]
+fn a_level_played_again_with_other_signals_gives_the_same_model() {
+    let c = case(Family::Hardening);
+    let mut cfg = c.config();
+    let mut once = c.finder(cfg.clone());
+    run(&mut once);
+    cfg.trial.repeat = Some(RepeatLevel {
+        signals: 2,
+        from_db: -6.0,
+        frames: 16,
+    });
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    assert_eq!(f.state(), once.state());
+    for b in f.bursts() {
+        let asked = b.asked_db + b.stages_db.last().unwrap();
+        assert_eq!(b.signals, if asked < -6.0 { 1 } else { 3 }, "{asked}");
+    }
+    assert!(f.exposure_s() > 1.5 * once.exposure_s());
+    // The first level played again is still measured from its first signal alone.
+    let at = |f: &ModelFinder| {
+        let b = f.bursts().iter().find(|b| b.asked_db >= -6.0).unwrap();
+        f.levels()[b.level.unwrap()].measured.est.auto.clone()
+    };
+    assert_eq!(at(&f), at(&once));
+}
+
+#[test]
+fn a_level_that_another_signal_finds_unsafe_is_refused_and_ends_the_climb() {
+    let c = jumps(20.0, f64::INFINITY);
+    let mut cfg = c.config();
+    cfg.trial.repeat = Some(RepeatLevel {
+        signals: 1,
+        from_db: -6.0,
+        frames: 32,
+    });
+    // The other state is there once the level has read well and the drives come up again.
+    let f = with_change(&c, cfg, |f, last, now| {
+        f.levels().len() > 2 && last == 0.0 && now < last && f.playing().unwrap().asked_db >= -6.0
+    });
+    let FinderState::Held(Hold::FarOver(_)) = f.state() else {
+        panic!("{:?}", f.state());
+    };
+    let b = f.bursts().last().unwrap();
+    assert!(matches!(b.outcome, BurstOutcome::Cut { .. }));
+    assert_eq!((b.signals, b.level), (2, None));
+    assert!(b.verdict.is_none());
+    let highest = f.levels().iter().filter_map(|l| l.asked_db);
+    let highest = highest.fold(f64::NEG_INFINITY, f64::max);
+    assert!(highest < f.config().ceiling_db() + b.asked_db - 1.0);
+    assert!(f.upcoming().is_empty());
+}
+
+#[test]
+fn a_moderate_excess_is_cut_sooner_with_the_quick_cut() {
+    // Up to 4 dB over the limit from the start of the last level on. A larger jump passes
+    // the margin of the running spectrum in as few frames.
+    let c = jumps(1.4, f64::INFINITY);
+    let cut = |quick| {
+        let mut cfg = c.config();
+        cfg.trial.quick_cut = quick;
+        let f = with_change(&c, cfg, |f, last, now| {
+            f.playing().unwrap().asked_db == 0.0 && last < 0.0 && now == 0.0
+        });
+        let b = f.bursts().iter().find(|b| b.asked_db == 0.0).unwrap();
+        let BurstOutcome::Cut { from, .. } = b.outcome else {
+            panic!("{:?}", b.outcome);
+        };
+        (b.time_s, from)
+    };
+    let (slow, quick) = (cut(None), cut(Some(QuickCut { over_db: 3.0 })));
+    assert_eq!(quick.1, CutOn::ExpectedDrive);
+    assert!(quick.0 <= slow.0 - 2.0, "{quick:?} {slow:?}");
+}
+
+/// Go on until `due`, which must come before the run is over.
+fn until(f: &mut ModelFinder, due: impl Fn(&ModelFinder) -> bool) {
+    while !due(f) {
+        assert!(!f.idle(), "{:?}", f.state());
+        f.step(1.7e9).unwrap();
+    }
+}
+
+/// Every second of drive is in the run's record, whatever became of the survey it was for.
+#[test]
+fn a_survey_that_gives_no_result_is_in_the_exposure() {
+    let c = case(Family::Unchanged);
+    // In the search for the survey's level, in the second survey and in the closing one.
+    let at: [fn(&ModelFinder) -> bool; 3] = [
+        |f| f.survey_steps() > 0,
+        |f| f.opening().len() == 1 && f.playing_s() > 2.0,
+        |f| f.ending().is_some() && f.playing_s() > 2.0,
+    ];
+    let whole = |f: &ModelFinder| {
+        let taken = f
+            .opening()
+            .iter()
+            .chain(f.closings().iter().map(|(s, _)| s));
+        let taken = taken.chain(f.unfinished().iter().map(|(_, s)| s));
+        let surveys = taken.fold((0.0, 0.0), |a, s| (a.0 + s.time_s, a.1 + s.ceiling_s));
+        let bursts = f.bursts().iter();
+        bursts.fold(surveys, |a, b| (a.0 + b.time_s, a.1 + b.ceiling_s))
+    };
+    for (k, due) in at.into_iter().enumerate() {
+        let station = Overloading {
+            inner: c.backend(),
+            now: Arc::default(),
+        };
+        let now = station.now.clone();
+        let mut f = c.finder_on(c.config(), Box::new(station));
+        until(&mut f, due);
+        now.store(true, Ordering::SeqCst);
+        f.step(1.7e9).unwrap();
+        assert!(matches!(f.state(), FinderState::Held(Hold::Overloaded(_))));
+        now.store(false, Ordering::SeqCst);
+        let lost_s = f.driven_s();
+        assert!(lost_s > 0.0 && f.playing_s() == 0.0, "{k}");
+        f.continue_with("the gauge's range was raised").unwrap();
+        run(&mut f);
+        done(&f);
+        let (time_s, ceiling_s) = whole(&f);
+        assert!((time_s - f.driven_s()).abs() < 1e-9, "{k}: {time_s}");
+        assert!((ceiling_s / f.exposure_s() - 1.0).abs() < 1e-2, "{k}");
+        let (m, _folder) = stored(&f, &format!("overloaded survey {k}"));
+        let listed = &m.header().climb.as_ref().unwrap().exposure;
+        let listed: f64 = listed.iter().map(|e| e.time_s).sum();
+        assert!((listed - f.driven_s()).abs() < 1e-9, "{k}: {listed}");
+    }
+    // Stopped or aborted in a survey: the seconds stay.
+    for abort in [false, true] {
+        let mut f = c.finder(c.config());
+        until(&mut f, at[1]);
+        let before = f.driven_s();
+        if abort {
+            f.abort("asked");
+        } else {
+            f.drive_ramp().unwrap().request_stop();
+            run(&mut f);
+        }
+        assert!(f.driven_s() >= before);
+        assert!((whole(&f).0 - f.driven_s()).abs() < 1e-9);
+    }
+}
+
+/// A burst is made ready with the drives at zero. A stop that comes before its first
+/// frame leaves them there.
+#[test]
+fn a_stop_before_a_bursts_first_frame_drives_nothing() {
+    let c = case(Family::Unchanged);
+    let backend = Changing::new(c.sim(&c.structure), c.sim(&c.structure), f64::INFINITY);
+    let (peaks, running) = (backend.peaks.clone(), backend.running.clone());
+    let mut f = c.finder_on(c.config(), Box::new(backend));
+    until(&mut f, |f| f.playing().is_some());
+    assert_eq!(f.playing().unwrap().time_s, 0.0);
+    assert!(!running.load(Ordering::Relaxed), "the drives are off");
+    *peaks.lock().unwrap().last_mut().unwrap() = 0.0;
+    let before = f.driven_s();
+    f.drive_ramp().unwrap().request_stop();
+    f.step(1.7e9).unwrap();
+    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    assert_eq!(*peaks.lock().unwrap().last().unwrap(), 0.0);
+    assert_eq!(f.driven_s(), before);
 }

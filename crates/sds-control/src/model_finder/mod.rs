@@ -13,6 +13,9 @@
 
 pub mod caller;
 pub mod config;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod fault_injection;
 pub mod records;
 pub mod run;
 #[cfg(test)]

@@ -3872,7 +3872,7 @@ each change of it:
 | `space` | physical | `{"kind":"physical"}`: control the channels themselves. `{"kind":"virtual","dofs":[names],"response_transform","drive_transform","dof_bands"}`: control the named degrees of freedom; `response_transform` is degrees of freedom by control channels, `drive_transform` (optional) drives by virtual drives. A transformation is `{"rows","cols","values"}`, real, row by row. `dof_bands` (optional) gives one `{"alarm_db","abort_db"}` per degree of freedom, in their order (defaults `[3,3]` and `[6,6]`): under virtual control the reference and its tolerances are in the control space, so the bands are the degrees of freedom's and the control rows' own bands are not used for tolerance |
 | `reference` | (required) | Inline, for a small reference: `{"kind":"inline","freqs_hz","n","re","im"}`, the packed matrices of `n` channels (or degrees of freedom) on the lines `freqs_hz` (at least 8, rising), at most 262,144 values; lines off the run's grid are interpolated onto it, each packed element linearly between the two reference lines around a grid line (a mix of two positive semi-definite matrices stays one), so a programmatic client need not build on the grid. By file, for a large one (which must already be on the run's line spacing, from 0 Hz; it may stop below the top of the run's grid, as the files the reference methods write stop at the analysis bandwidth `fs / 2.56`, and the lines above it then hold nothing; a file on another spacing, or one with lines past the top of the grid, is refused): `{"kind":"file","path","sha256"}`, a native reference file on the computer that runs the test, named with the SHA-256 of its bytes; the run reads it when it starts and refuses a file whose hash differs |
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
-| `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
+| `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64 to 1,048,576), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
 | `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
@@ -9777,8 +9777,8 @@ with its prediction. `docs/model-finder-service.md` is the guide to this test ty
 `docs/model-finder.md` the guide to the measurement.
 
 **It runs only on the simulator.** With hardware selected, `model_finder.arm`,
-`model_finder.start` and `model_finder.release` are refused `simulator_only`, and no setting changes
-that. Configuring, validating and reading work on any station.
+`model_finder.start`, `model_finder.release` and `model_finder.survey_again` are refused
+`simulator_only`, and no setting changes that. Configuring, validating and reading work on any station.
 
 The run is one test like any other: it and any other live run refuse each other `run_active`.
 **Any connected screen may stop or abort** (`model_finder.stop`, `model_finder.abort`); every other
@@ -9794,6 +9794,7 @@ verb that acts needs control; everything that only reads is open to every connec
 | `model_finder.arm` | run | `{}` | `configured` | state |
 | `model_finder.start` | run | `{}` | `armed` | state |
 | `model_finder.release` | person only | `{"action","reason"}` | `held` | state |
+| `model_finder.survey_again` | person only | `{}` | `finished` | state |
 | `model_finder.stop` | stop | `{}` | any | state |
 | `model_finder.abort` | stop | `{}` | any | state |
 | `model_finder.reset`, `model_finder.clear` | prepare | `{}` | any but live | state |
@@ -9819,6 +9820,17 @@ event.
 - **`model_finder.stop`** ramps the drives down 40 dB in one frame or one second, the shorter, at any
   time, and ends the run: no closing survey is played. At a hold or before the start the drives are
   already at zero. **`model_finder.abort`** takes the drives to zero at once with the emergency stop.
+- **`model_finder.survey_again`** takes one more survey at the opening survey's level on a finished
+  run while `closing.may_survey_again` is true, and compares it with the opening one. It passes the
+  arm gate, opens the station and drives at once: the state goes to `starting` and `running` with
+  `part` `survey_again`, and back to `finished`. A stop, an abort or the safe stop ends the survey and
+  not the run, which has ended. Each survey is appended to `closing.again`, to `surveys` and to the
+  log in the run's folder, and its drive is added to `exposure`. One that matches moves the closing
+  reading to `came_back`, and `closing.original` keeps the one the run ended with. `end`, the stored
+  model and the rest of the record are unchanged. Refused `nothing_to_survey` when there was no
+  closing survey or the article matches the opening one, `config_invalid` when the channel table has
+  changed since the run, and `not_configured` once the run is cleared: what it measured is then gone,
+  as it is when the service closes.
 - **`model_finder.set_ceiling`** changes the climb's ceiling, above 0 to 100 percent of the highest
   test. **`model_finder.set_protection`** turns one of `measured_limit`, `widened_dips` and
   `neighbor_bound` off or on again. Each is a person's, needs a `reason`, and is kept with who and
@@ -9828,7 +9840,7 @@ Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_se
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
+`nothing_to_survey`, `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -9857,6 +9869,7 @@ exposure budget, or would go over a ceiling a person set with `model_finder.set_
 | `levels.ladder_db` | -18, -12, -9, -6, -3, 0 | The levels, dB under the ceiling, rising |
 | `levels.burst_frames` | 32 | Half-overlapped frames averaged at each level |
 | `levels.growth_cap_db` | 3 | How far one line of the drive may grow from burst to burst beyond the step |
+| `levels.limit_gauge_drop_db` | 10 | How far a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB |
 | `levels.exposure_budget_s` | three times the plan's | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
 | `identity` | none | What a person states of the article for its model, as in `mimo_random.model.store`. The design's name is `article` when it is not given |
 | `seed` | 1296433153 | The bursts' seed |
@@ -9867,7 +9880,8 @@ not in the configuration, so a saved setup never carries one turned off.
 
 A configuration whose shape is wrong is refused `bad_params` naming the field. Its content is
 judged in `check`; a `configure` with errors is refused `config_invalid` with the check as `detail`
-and replaces nothing.
+and replaces nothing. Every number but the seed is under 2^53 in size, the most a stored
+model holds.
 
 ```
 {"ok":true,"errors":[],"warnings":[{"reason":"plan_note","message":"..."}],
@@ -9891,7 +9905,7 @@ the station.
 | `series` | Each test: `name`, `below_highest_db` (0 for the highest), `control_rms` (`{"channel","rms"}` over the band), `shaped_to` (true for the one the bursts are shaped to) |
 | `ceiling_percent`, `ceiling_db` | The ceiling against the highest test, in amplitude and in dB |
 | `burst` | `frames`, `time_s` (one burst with its entry levels and ramps), `entry_db` (the levels a burst enters by, dB under its own) |
-| `growth_cap_db` | As configured |
+| `growth_cap_db`, `limit_gauge_drop_db` | As configured |
 | `budget_s`, `budget_from` | The exposure budget in force, seconds at the ceiling, and where it is from: `configuration`, or `plan` (three times the plan's own) without one configured |
 | `rows` | What will be played, in order (below) |
 | `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
@@ -9920,7 +9934,7 @@ again after each burst. A level that has been played keeps the last one.
 |---|---|
 | `run_id`, `title`, `source`, `station_class` | The run, `SIM` or `HARDWARE`, and the station's class |
 | `state` | `configured`, `starting` (the station is being opened), `armed`, `running`, `held`, `stopping`, `finished` |
-| `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`; null before the start and after the end |
+| `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`, `survey_again` (on a run that is over); null before the start and after the end |
 | `plan` | The plan, as above |
 | `identity` | `design` (`name` and, as stated, `part_number` and `revision`) and `unit`, null or its members. There from the configuration on, whether or not a model is stored |
 | `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
@@ -9936,12 +9950,12 @@ again after each burst. A level that has been played keeps the last one.
 | `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at in the measured band, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey. A level it was not found at has no entry |
 | `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s`, the budget in force, and `left_s`; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
-| `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
-| `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`, `coming_back`), `label`, `message`, `reading`, `current_below`, `changed_above`, `surveys` and `after_s`. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `drifted` and `changed` that it did not come nearer in all that time. The verdict is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. Null before |
+| `closing` | After the closing survey: `verdict` (`current`, `coming_back`, `different`, `came_back`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `size`, `label`, `message`, `reading`, `current_below`, `changed_above`, `set_aside`, `surveys`, `after_s`, `original`, `again` and `may_survey_again`. `set_aside` lists the gauges the last closing survey did not count, below. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. It says what was measured and never why. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `different` that it did not come nearer in all that time, which does not tell an article that recovers slowly from one changed for good. With either, `size` is `drifted` or `changed`, the difference against the two gates; it is null with any other verdict. The size is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. `may_survey_again` is true when `model_finder.survey_again` has something to look at; `again` and `original` are what it adds (below). Null before |
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
 | `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at"}`, below |
+| `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 
 Every gauge and drive is named by its channel table `index`.
 
@@ -10022,7 +10036,10 @@ from predicts it:
 scatter too much to judge it; `continue` goes to the next level), `far_over` (a burst read far over a
 response limit; `continue` goes to the closing survey and no higher level is played), `not_repeatable` (the two opening surveys
 differ), `not_reached` (a level was tried as often as allowed; `continue` goes to the closing
-survey), `overloaded` or `survey_over_limit` (`continue` plays the part again). Every hold has the
+survey), `limit_gauge` (a gauge with a response limit read more
+than `limit_gauge_drop_db` under its prediction, or fell into its noise floor; `continue` goes to the
+closing survey and no higher level is played), `overloaded` or `survey_over_limit` (`continue` plays
+the part again). Every hold has the
 drives at zero and is a person's to release.
 
 **`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
@@ -10036,7 +10053,7 @@ run stores none.
 **`end.outcome`**: `completed`; `budget` (the exposure budget, or the most bursts a run may play,
 ended the climb); `refused_level` (the
 next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold, or
-released a `far_over` one);
+released a `far_over` or `limit_gauge` one);
 `operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
 `failed`.
 
@@ -10053,13 +10070,32 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `refused_level` | `shaker_rating` | It was predicted past a shaker's rating. `end.message` has every refusal, `reason` the first |
 | `climb_ended` | `ended_at_hold` | A person ended the climb at a hold |
 | `climb_ended` | `far_over` | A burst read far over a response limit, so no higher level was played |
+| `climb_ended` | `limit_gauge` | A limit gauge fell far under its prediction, so no higher level was played |
 | `failed` | `poor_coherence` | The gauges do not follow the drives in the first survey: its median coherence is under one half. A station delay too long to be found reads the same way |
 | `failed` | `limit_in_noise` | A gauge's noise with the drives at zero is too near its limit for the limit to be watched |
+| `failed` | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `failed` | `control_gauge` | A control gauge does not answer the drives, or reads far under the others or its reference while another gauge is near its limit |
 | `failed` | `survey_too_low` | The survey did not reach its level |
 | `failed` | `law_failed` | The control law could not work out a burst's drive |
 | `failed` | `not_worked_out` | A result could not be worked out from what was measured |
 | `failed` | `station_failed` | The station refused or failed a read or a write |
+| `failed` | `record_incomplete` | The run's folder was deleted or could not be written while the run went. The drives were ramped down, no model is stored, and `end.message` and `record.problem` say why. `exposure` still has all that was driven. A stop, an abort or a trip that came first keeps its outcome and has this reason |
+
+An entry of **`closing.again`** is one survey taken again: `verdict` (`current`, `different`,
+`not_judged_setup`, `not_judged_burst`, `compared_only`, or `not_measured` when it was stopped or could
+not be measured), `size`, `label`, `message`, `reading` and `set_aside` as in `closing`, `started_unix`,
+`since_run_s` (from the end of the run to the start of the survey), `time_s` and `ceiling_s` (its
+drive, and as seconds at the ceiling) and `by`. **`closing.original`** is the `verdict`, `size`,
+`label`, `message`, `reading` and `set_aside` the run ended with, once a survey taken again has moved them; null
+until then.
+
+An entry of **`set_aside`** is a gauge whose reading fell out from under the others, so that it says
+nothing of the article: `channel`, `under_db` (its power over the band under what the opening survey
+predicts for the same drive), `others_db` (the same of the middle one of the other gauges) and `silent`
+(it reads only its noise floor). It is set aside when it is more than `limit_gauge_drop_db` down, and
+that much under the others too, or silent while they are not. The verdict is of the other gauges
+when they differ, and `not_judged_setup` when they match. `message` names each gauge. Empty when every
+gauge counted.
 
 **`end.stopped_at`** is where in its frame an aborted or tripped run was when the drives went to zero:
 `{"samples","of"}`, the samples of that frame the station had returned and the samples of a whole one.

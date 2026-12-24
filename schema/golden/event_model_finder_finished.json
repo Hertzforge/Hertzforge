@@ -98,6 +98,7 @@
     ]
    },
    "growth_cap_db": 3.0,
+   "limit_gauge_drop_db": 10.0,
    "budget_s": 120.0,
    "budget_from": "configuration",
    "rows": [
@@ -635,14 +636,19 @@
    }
   ],
   "closing": {
-   "verdict": "changed",
-   "label": "Changed by This Run",
-   "message": "The closing survey does not match the opening one: the climb changed the article or its setup.",
+   "verdict": "different",
+   "size": "changed",
+   "label": "Different at the End of the Run",
+   "message": "The closing survey does not match the opening one. It differs by 24.0% in the worst third octave, Changed against the gates of 5.0% and 10.0%. The closing surveys ran for 44 s and did not see it coming back; a low-level survey later will show whether it recovers.",
    "reading": 24.0,
    "current_below": 5.0,
    "changed_above": 10.0,
    "surveys": 2,
-   "after_s": 22.0
+   "after_s": 22.0,
+   "original": null,
+   "again": [],
+   "may_survey_again": true,
+   "set_aside": []
   },
   "model": {
    "folder": "/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001/model",
