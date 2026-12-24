@@ -161,6 +161,7 @@ impl Service {
         if dry_run {
             return Ok(json!({"check": c.json()}));
         }
+        let by = self.sender(conn).await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -182,6 +183,17 @@ impl Service {
                 .with_detail(json!({"fields": ["levels.ceiling_percent"]})));
             }
         }
+        // Each limit the configuration before had and this one has not, with those taken out
+        // since a run was last armed: the record of the run says who did it.
+        let mut limits_out = Vec::new();
+        if let Some(r) = &inner.model_finder {
+            if r.view().json["record"].is_null() {
+                limits_out.clone_from(&r.limits_out);
+            }
+            limits_out.extend(r.wire.limits().into_iter().map(|g| (g, by.clone())));
+        }
+        let kept = c.wire.limits();
+        limits_out.retain(|(g, _)| !kept.contains(g));
         inner.model_finder_runs += 1;
         let id = format!("model-finder-{:04}", inner.model_finder_runs);
         let first = configured_view(&id, &c);
@@ -190,7 +202,16 @@ impl Service {
             "state",
             format!("configured \"{}\" on {}", c.wire.title, c.class),
         );
-        let run = Arc::new(FinderRun::new(id, shared, c));
+        for (g, by) in &limits_out {
+            shared.add_log_data(
+                "operator",
+                format!("the response limit on gauge {g} was taken out by {by}"),
+                Some(json!({"action": "limit_removed", "channel": g, "by": by})),
+            );
+        }
+        let mut run = FinderRun::new(id, shared, c);
+        run.limits_out = limits_out;
+        let run = Arc::new(run);
         inner.model_finder = Some(run.clone());
         run.shared.publish(&run.id, first);
         Ok(json!({"state": state_json(Some(&run.view())), "check": run.check}))
@@ -277,7 +298,9 @@ impl Service {
                 data["reason"] = Value::from(change.reason);
                 Some(data)
             });
-        let next = Arc::new(FinderRun::new(run.id.clone(), run.shared.clone(), c));
+        let mut next = FinderRun::new(run.id.clone(), run.shared.clone(), c);
+        next.limits_out.clone_from(&run.limits_out);
+        let next = Arc::new(next);
         inner.model_finder = Some(next.clone());
         if verb == "set_ceiling" {
             inner.model_finder_ceiling = next.overrides.ceiling.as_ref().map(|(p, _)| *p);

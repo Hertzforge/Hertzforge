@@ -13,7 +13,9 @@ use crate::protocol::{num, MethodError};
 use crate::shock::config::Obj;
 use crate::table::{At, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_model_finder::config::DEFAULT_LADDER_DB;
+use hertzforge_model_finder::config::{
+    DEFAULT_LADDER_DB, DEFAULT_LIMIT_GAUGE_DROP_DB, LIMIT_GAUGE_DROP_DB,
+};
 use hertzforge_model_finder::{BurstLaw, FinderConfig, Plan, ProtectionSet, SeriesReference};
 use hertzforge_random::LoopConfig;
 use hertzforge_random_laws::LawChoice;
@@ -22,6 +24,8 @@ use serde_json::{json, Map, Value};
 /// The highest ceiling a configuration may ask for, percent of the highest test in
 /// amplitude. A person raises it further with `model_finder.set_ceiling`.
 pub const CEILING_PERCENT: f64 = 75.0;
+/// A model's file refuses a number of 2^53 or more in size.
+const LARGEST: f64 = 9_007_199_254_740_992.0;
 /// The controlled stop's longest ramp, seconds. The engine holds it inside one frame.
 pub const STOP_RAMP_S: f64 = 1.0;
 /// The per-line pseudo-inverse drops singular values under this share of the largest.
@@ -169,6 +173,7 @@ pub struct Levels {
     pub ladder_db: Vec<f64>,
     pub burst_frames: usize,
     pub growth_cap_db: f64,
+    pub limit_gauge_drop_db: f64,
     pub exposure_budget_s: Option<f64>,
 }
 
@@ -191,6 +196,11 @@ impl WireFinder {
     /// The setup whose channels, grid and words are the run's.
     pub fn first(&self) -> &MimoSetup {
         &self.series[0].1
+    }
+
+    /// The gauges with a response limit.
+    pub fn limits(&self) -> Vec<u32> {
+        self.first().limits.iter().map(|l| l.channel).collect()
     }
 }
 
@@ -358,6 +368,10 @@ pub fn parse(
     }
 
     let levels = levels(&c, &mut report)?;
+    // The seed is kept as text; every other number goes into the model's file as it is.
+    for (key, v) in c.m.iter().filter(|(k, _)| *k != "seed") {
+        too_large(v, &format!("config.{key}"), &mut report);
+    }
     let article = series[0].1.record.article.clone();
     let mut id = Map::new();
     if let Some(v) = c.m.get("identity") {
@@ -391,6 +405,31 @@ pub fn parse(
     Ok((w, report))
 }
 
+/// Name the numbers a model's file does not take. A run with one would climb to its end
+/// and store nothing.
+fn too_large(v: &Value, at: &str, report: &mut Report) {
+    match v {
+        Value::Number(n) if n.as_f64().is_some_and(|x| x.abs() >= LARGEST) => {
+            report.errors.push(Item::field(
+                "out_of_range",
+                at,
+                format!("\"{at}\" is {n}; a number is under {LARGEST} in size."),
+            ));
+        }
+        Value::Array(list) => {
+            for (i, x) in list.iter().enumerate() {
+                too_large(x, &format!("{at}[{i}]"), report);
+            }
+        }
+        Value::Object(m) => {
+            for (k, x) in m {
+                too_large(x, &format!("{at}.{k}"), report);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
     let empty = Map::new();
     let l = c.opt_obj("levels")?.unwrap_or(Obj {
@@ -404,6 +443,7 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
             "ladder_db",
             "burst_frames",
             "growth_cap_db",
+            "limit_gauge_drop_db",
             "exposure_budget_s",
         ],
     )?;
@@ -460,6 +500,14 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
             "The growth cap is 0 to 20 dB.",
         ));
     }
+    let limit_gauge_drop_db = l.f64_or("limit_gauge_drop_db", DEFAULT_LIMIT_GAUGE_DROP_DB)?;
+    if !LIMIT_GAUGE_DROP_DB.contains(&limit_gauge_drop_db) {
+        report.errors.push(Item::field(
+            "out_of_range",
+            l.at("limit_gauge_drop_db"),
+            "The most a limit gauge may read under its prediction is 3 to 20 dB.",
+        ));
+    }
     let exposure_budget_s = l.opt_f64("exposure_budget_s")?;
     if exposure_budget_s.is_some_and(|b| b <= 0.0) {
         report.errors.push(Item::field(
@@ -473,6 +521,7 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
         ladder_db,
         burst_frames,
         growth_cap_db,
+        limit_gauge_drop_db,
         exposure_budget_s,
     })
 }
@@ -562,6 +611,7 @@ pub fn ready(
     };
     cfg.burst.stop_ramp_s = STOP_RAMP_S.min(lc.nfft as f64 / lc.fs_hz);
     cfg.growth_cap_db = w.levels.growth_cap_db;
+    cfg.limit_gauge_drop_db = w.levels.limit_gauge_drop_db;
     cfg.exposure_budget_s = w.levels.exposure_budget_s;
     cfg.protections = o.set();
     if let Some(seed) = w.seed {

@@ -23,7 +23,7 @@
 use crate::codec::Arrays;
 use crate::mimo::display::decimated_series;
 use crate::mimo::driver::Curve;
-use crate::mimo::setup::MAX_INLINE_VALUES;
+use crate::mimo::setup::{MAX_INLINE_VALUES, MAX_N_PTS};
 use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
 use crate::views::{self, Axis, Role, Scale, Series};
@@ -142,8 +142,11 @@ pub fn grid_of(params: &Map<String, Value>) -> Result<Grid, MethodError> {
     if !(256.0..=204_800.0).contains(&fs) {
         return Err(bad("grid.fs_hz", "\"fs_hz\" is from 256 to 204800"));
     }
-    if !n_pts.is_power_of_two() || n_pts < 64 {
-        return Err(bad("grid.n_pts", "\"n_pts\" is a power of two from 64"));
+    if !n_pts.is_power_of_two() || !(64..=MAX_N_PTS).contains(&n_pts) {
+        return Err(bad(
+            "grid.n_pts",
+            "\"n_pts\" is a power of two from 64 to 1048576",
+        ));
     }
     let df = fs / n_pts as f64;
     let lines = ((fs / 2.56) / df + 1e-9).floor() as usize + 1;

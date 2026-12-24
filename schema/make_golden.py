@@ -7179,7 +7179,7 @@ MODEL_FINDER_PLAN = {
                 'control_rms': _mf_rms(_MF_FULL_RMS), 'shaped_to': True}],
     'ceiling_percent': 75.0, 'ceiling_db': _MF_CEILING_DB,
     'burst': {'frames': 32, 'time_s': 37.0, 'entry_db': [-12.0, -6.0, -3.0]},
-    'growth_cap_db': 3.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
+    'growth_cap_db': 3.0, 'limit_gauge_drop_db': 10.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
     'time_s': sum(r['time_s'] for r in _MF_ROWS),
     'full_level_s': sum(r['full_level_s'] for r in _MF_ROWS),
     'ceiling_s': sum(r['ceiling_s'] for r in _MF_ROWS),
@@ -7372,7 +7372,7 @@ MODEL_FINDER_FINISHED = {
                  'ceiling_s': 0.25}],
     'exposure': {**MODEL_FINDER_HELD['exposure'], 'driven_s': 140.0, 'ceiling_s': 18.0, 'left_s': 102.0},
     'closing': {**_MF_DIFFERENT, 'current_below': 5.0, 'changed_above': 10.0, 'surveys': 2,
-                'after_s': 22.0, 'original': None, 'again': [], 'may_survey_again': True},
+                'after_s': 22.0, 'original': None, 'again': [], 'may_survey_again': True, 'set_aside': []},
     'model': {'folder': '/home/operator/Hertzforge_Data/'
                         '20231114-221320_model_finder_model-finder-0001/model',
               'content_hash': 'sha256:' + '0f' * 32, 'made_by': 'model_finder',

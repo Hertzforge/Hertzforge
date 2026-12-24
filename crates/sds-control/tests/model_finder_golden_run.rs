@@ -23,7 +23,7 @@ use support::record_log;
 
 /// The most a golden folder may hold, bytes.
 const MOST_BYTES: usize = 64 * 1024;
-const CUT_FRAMES: usize = 16;
+const CUT_FRAMES: usize = 8;
 const START_UNIX: f64 = 1_794_240_000.25;
 const UTC_OFFSET_S: i64 = -25_200;
 const UID: &str = "golden-smooth";

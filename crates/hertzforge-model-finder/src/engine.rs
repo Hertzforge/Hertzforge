@@ -21,16 +21,16 @@ use crate::watch::{averages, referred, scatter_ratio, worst_line, Dose, DoseSum,
 use crate::within::{self, Within};
 use crate::words;
 use hertzforge_article_model::check::{
-    gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
+    gates_from_repeat, Check, Extent, GaugeCondition, Resonance, Verdict as CheckVerdict,
 };
 use hertzforge_article_model::delay::{self, DelayFit};
-use hertzforge_article_model::header::{ChannelRow, ClimbClosing, Gates, Law, Reading};
+use hertzforge_article_model::header::{ChannelRow, ClimbClosing, ClimbPart, Gates, Law, Reading};
 use hertzforge_breakpoints::LineSpectrum;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::estimate::{rows, Estimate};
 use hertzforge_mimo_random::law::{builtin_factory, guarded_call};
-use hertzforge_mimo_random::{guards, pool, ConfigError};
+use hertzforge_mimo_random::{guards, pool, ConfigError, DriveSpec};
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::engine::{DriveFactor, LoopConfig};
 use hertzforge_random::service::law::{LawClock, MonotonicClock};
@@ -55,6 +55,8 @@ const SURVEY_BACK_OFF_DB: f64 = 10.0;
 const SURVEY_FALSE_STOP: f64 = 0.01;
 /// A control this far under the others against its reference has a wrong sensitivity, dB.
 const LOW_CONTROL_DB: f64 = 30.0;
+/// A gauge under this many times its noise floor's power gives no answer to the drives.
+const SILENT_UNDER: f64 = 4.0;
 /// After a cut the next part waits with the drives at zero until every gauge is this far
 /// under its limit, dB, or for this many frame lengths.
 const AT_REST_DB: f64 = -20.0;
@@ -130,10 +132,23 @@ pub enum Hold {
     /// A burst was cut with its response so far over a limit that the article is not the
     /// one the model describes. No higher level is played.
     FarOver(WorstMeasured),
+    /// A gauge with a response limit fell far under what the last level predicts of it, so
+    /// its limit protects nothing. No higher level is played.
+    LimitGauge(GaugeFell),
     /// An input was overloaded, so what it measured cannot be used.
     Overloaded(Vec<u32>),
     /// A survey ran into a response limit.
     SurveyOverLimit(WorstLine),
+}
+
+/// A limit gauge that reads far under its prediction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GaugeFell {
+    pub channel: u32,
+    /// How far under it the gauge's power over the band is, dB.
+    pub under_db: f64,
+    /// It reads no more than its noise floor.
+    pub silent: bool,
 }
 
 /// Why a level is played.
@@ -243,6 +258,29 @@ pub struct LevelRecord {
 
 /// The fewest lines across a resonance's half-power width that measure its peak.
 const LEAST_WIDTH_LINES: f64 = 2.0;
+/// The most a survey may give a drive, V rms, however low the drive's own ceiling is.
+fn survey_most(d: &DriveSpec) -> f64 {
+    d.pretest_max_vrms.min(d.ceiling_vrms)
+}
+
+/// A silent gauge fell out when it is this much further under its prediction than the
+/// others are, dB.
+const SILENT_PAST_DB: f64 = 3.0;
+
+/// A gauge whose reading a survey after the climb does not count: against the opening
+/// survey it fell far under the others. That is the gauge, its cable or its input, and says
+/// nothing of the article.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GaugeAside {
+    pub channel: u32,
+    /// How far under what the opening survey predicts its power over the band is, dB.
+    pub under_db: f64,
+    /// The same of the middle one of the other gauges.
+    pub others_db: f64,
+    /// It reads no more than its noise floor.
+    pub silent: bool,
+}
+
 /// The closing surveys the budget is kept for: the one that is planned, and one more to
 /// see whether an article that does not match is on its way back.
 const KEPT_CLOSINGS: f64 = 2.0;
@@ -265,6 +303,8 @@ pub struct Closing {
     /// None matched, and the article moved toward what it was, or the exposure budget ended
     /// the wait before the time allowed was over.
     pub coming_back: bool,
+    /// The gauges that were not counted.
+    pub set_aside: Vec<GaugeAside>,
 }
 
 impl Closing {
@@ -304,6 +344,8 @@ pub struct SurveyAgain {
     /// Judged against the first survey of the run on the opening's gates, or why it could
     /// not be taken to its end.
     pub outcome: Result<Check, String>,
+    /// The gauges that were not counted.
+    pub set_aside: Vec<GaugeAside>,
 }
 
 /// The survey now being taken again, and what the run goes back to.
@@ -456,8 +498,13 @@ pub struct ModelFinder {
     /// How far the search has raised the drives, dB.
     survey_rise_db: f64,
     survey_set: bool,
+    /// What the first survey drove before the play that measured it.
     survey_time: (f64, f64),
     opening: Vec<SurveyRecord>,
+    /// Every later survey that was cut, overloaded or stopped, by its part.
+    unfinished: Vec<(ClimbPart, SurveyRecord)>,
+    /// The gauges the surveys after the climb do not count.
+    aside: Vec<GaugeAside>,
     repeat: Option<Reading>,
     /// What averaging alone makes of its worst third-octave band.
     repeat_noise: f64,
@@ -479,6 +526,7 @@ pub struct ModelFinder {
     levels: Vec<LevelRecord>,
     bursts: Vec<Burst>,
     ending: Option<Ending>,
+    driven_s: f64,
     exposure_s: f64,
     notes: Vec<String>,
 }
@@ -514,7 +562,11 @@ impl ModelFinder {
             rows: crate::store::rows(&cfg, &table),
             limit: cfg.full_level_limit(),
             reference_ms: (0..cfg.controls.len()).map(mean_square).collect(),
-            survey_vrms: vec![cfg.survey.start_vrms; cfg.drives.len()],
+            survey_vrms: cfg
+                .drives
+                .iter()
+                .map(|d| cfg.survey.start_vrms.min(survey_most(d)))
+                .collect(),
             rungs: rungs.collect(),
             band,
             df_hz,
@@ -542,6 +594,8 @@ impl ModelFinder {
             survey_set: false,
             survey_time: (0.0, 0.0),
             opening: Vec::new(),
+            unfinished: Vec::new(),
+            aside: Vec::new(),
             repeat: None,
             repeat_noise: 0.0,
             gates: Gates::default(),
@@ -558,6 +612,7 @@ impl ModelFinder {
             levels: Vec::new(),
             bursts: Vec::new(),
             ending: None,
+            driven_s: 0.0,
             exposure_s: 0.0,
             notes: Vec::new(),
             cfg,
@@ -636,6 +691,20 @@ impl ModelFinder {
         self.plan.budget_s
     }
 
+    /// The surveys that drove the article and gave no result, by the part they belong to.
+    /// What the first survey drove before it was measured is in its own record.
+    pub fn unfinished(&self) -> &[(ClimbPart, SurveyRecord)] {
+        &self.unfinished
+    }
+
+    /// Seconds the drives have been on, whatever came of what they played.
+    pub fn driven_s(&self) -> f64 {
+        self.driven_s
+    }
+    /// Those of the burst or the survey in progress.
+    pub fn playing_s(&self) -> f64 {
+        self.playing.as_ref().map_or(0.0, |p| p.time_s)
+    }
     /// Seconds at the ceiling so far, by power, as measured.
     pub fn exposure_s(&self) -> f64 {
         self.exposure_s
@@ -863,6 +932,10 @@ impl ModelFinder {
                 self.rungs.clear();
                 self.next_part();
             }
+            Hold::LimitGauge(fell) => {
+                self.ending = Some(Ending::LimitGauge(fell));
+                self.next_part();
+            }
             Hold::SurveyOverLimit(_) | Hold::Overloaded(_) => {
                 self.state = match (self.opening.len(), self.ending.is_some()) {
                     (0, _) => FinderState::OpeningSurvey(1),
@@ -987,6 +1060,7 @@ impl ModelFinder {
         self.surveys_again.push(SurveyAgain {
             survey: again.survey,
             outcome,
+            set_aside: std::mem::take(&mut self.aside),
         });
         self.state = FinderState::Done(again.ending);
     }
@@ -1003,7 +1077,11 @@ impl ModelFinder {
             self.state = FinderState::Done(ending.clone());
             return Ok(());
         }
-        self.ending = Some(Ending::EndedAtHold);
+        self.ending = Some(match self.state {
+            // What stopped the climb is the gauge, whichever way the person goes on.
+            FinderState::Held(Hold::LimitGauge(fell)) => Ending::LimitGauge(fell),
+            _ => Ending::EndedAtHold,
+        });
         self.state = FinderState::ClosingSurvey;
         Ok(())
     }
@@ -1051,7 +1129,8 @@ impl ModelFinder {
         }
         let ramp = self.drive_ramp();
         if let Some(ramp) = ramp.filter(|r| r.stop_requested().is_some() && !self.idle()) {
-            if self.playing.is_some() && ramp.moving() {
+            // A burst that has not played its first frame has its drives at zero.
+            if self.playing_s() > 0.0 && ramp.moving() {
                 // Play on while the drives come down; what is heard is only counted.
                 self.play_out()?;
                 if self.idle() {
@@ -1117,7 +1196,10 @@ impl ModelFinder {
             return;
         }
         self.ending = Some(Ending::Stopped);
-        if let (Some(p), Some((rung, shaping, _))) = (self.playing.take(), self.pending.take()) {
+        let Some((rung, shaping, _)) = self.pending.take() else {
+            return self.set_aside();
+        };
+        if let Some(p) = self.playing.take() {
             self.bursts.push(Burst {
                 asked_db: rung.asked_db,
                 kind: rung.kind,
@@ -1137,6 +1219,32 @@ impl ModelFinder {
                 signals: p.repeats + 1,
             });
         }
+    }
+
+    /// Keep what a survey that gives no result drove.
+    fn set_aside(&mut self) {
+        let Some(p) = self.playing.take() else {
+            return;
+        };
+        if self.again.is_some() {
+            // It has a record of its own.
+            return;
+        }
+        let part = match self.opening.len() {
+            0 => {
+                self.survey_time.0 += p.time_s;
+                self.survey_time.1 += p.ceiling_s;
+                return;
+            }
+            1 => ClimbPart::OpeningSurvey,
+            _ => ClimbPart::ClosingSurvey,
+        };
+        let record = SurveyRecord {
+            started_unix: p.started_unix,
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+        };
+        self.unfinished.push((part, record));
     }
 
     /// Play a chunk; a trip ends the run and gives `None`.
@@ -1262,28 +1370,42 @@ impl ModelFinder {
         };
         match self.player()?.play(&p.factor) {
             Ok(chunk) => {
-                self.count(&mut p, &chunk);
+                self.count(&mut p, chunk.seconds, &chunk.mean_square);
                 self.playing = Some(p);
             }
-            Err(trip) => {
-                self.playing = Some(p);
-                self.finish_stopped();
-                self.state = FinderState::Aborted(trip);
-            }
+            Err(trip) => self.tripped(p, trip),
         }
         Ok(())
     }
 
-    /// Add a chunk to the exposure of its play and of the run.
-    fn count(&mut self, p: &mut Playing, chunk: &Chunk) {
-        let share = chunk.mean_square.iter().zip(&self.reference_ms);
-        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
-        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
-        p.time_s += chunk.seconds;
+    /// A trip while `p` played: what the frame had driven by then counts, and the run ends.
+    fn tripped(&mut self, mut p: Playing, trip: Trip) {
+        if let Some(c) = self.player.as_mut().and_then(Player::take_cut_short) {
+            self.count(&mut p, c.seconds, &c.mean_square);
+        }
+        self.playing = Some(p);
+        self.finish_stopped();
+        self.state = FinderState::Aborted(trip);
+    }
+
+    /// Add `seconds` of drive to the exposure of its play and of the run.
+    fn count(&mut self, p: &mut Playing, seconds: f64, mean_square: &[f64]) {
+        let at_ceiling = self.cfg.ceiling_share.powi(2);
+        let share = mean_square
+            .iter()
+            .zip(&self.reference_ms)
+            .map(|(m, r)| m / r);
+        // What a control that gives no number took is not known: it is counted at the
+        // ceiling, so that the run's exposure and its budget still hold.
+        let share = share.map(|s| if s.is_finite() { s } else { at_ceiling });
+        let share = share.sum::<f64>() / self.reference_ms.len() as f64;
+        let ceiling_s = seconds * share / at_ceiling;
+        p.time_s += seconds;
         p.ceiling_s += ceiling_s;
+        self.driven_s += seconds;
         self.exposure_s += ceiling_s;
         if let Some(again) = &mut self.again {
-            again.survey.time_s += chunk.seconds;
+            again.survey.time_s += seconds;
             again.survey.ceiling_s += ceiling_s;
         }
     }
@@ -1301,13 +1423,11 @@ impl ModelFinder {
         let chunk = match self.player()?.play(&p.factor) {
             Ok(chunk) => chunk,
             Err(trip) => {
-                self.playing = Some(p);
-                self.finish_stopped();
-                self.state = FinderState::Aborted(trip);
+                self.tripped(p, trip);
                 return Ok(None);
             }
         };
-        self.count(&mut p, &chunk);
+        self.count(&mut p, chunk.seconds, &chunk.mean_square);
         let heard = self.read(&mut p, chunk, frames);
         self.playing = Some(p);
         heard.map(Some)
@@ -1549,7 +1669,7 @@ impl ModelFinder {
         let gain = 10f64.powf(db / 20.0);
         let mut moved = false;
         for (v, d) in self.survey_vrms.iter_mut().zip(&self.cfg.drives) {
-            let to = (*v * gain).min(d.pretest_max_vrms);
+            let to = (*v * gain).min(survey_most(d));
             moved |= (to / *v - 1.0).abs() > 1e-9;
             *v = to;
         }
@@ -1562,7 +1682,6 @@ impl ModelFinder {
         let s = self.cfg.survey;
         if self.playing.is_none() {
             if first && self.survey_steps == 0 {
-                self.survey_time = (0.0, 0.0);
                 self.player()?.find_lag();
             }
             let drive = self.survey_drive();
@@ -1587,8 +1706,7 @@ impl ModelFinder {
         if let Some(db) = near {
             self.survey_steps += 1;
             if self.survey_steps <= s.max_steps + 4 {
-                self.survey_time.0 += p.time_s;
-                self.survey_time.1 += p.ceiling_s;
+                self.set_aside();
                 self.turn_survey(db - 0.5);
                 self.note(format!(
                     "The survey came within {:.0} dB of a response limit on a line and was turned \
@@ -1602,11 +1720,13 @@ impl ModelFinder {
         match heard {
             Heard::Going => return Ok(()),
             Heard::Cut(at, _) => {
+                self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::SurveyOverLimit(at));
                 return Ok(());
             }
             Heard::Overloaded(channels) => {
+                self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::Overloaded(channels));
                 return Ok(());
@@ -1626,6 +1746,9 @@ impl ModelFinder {
         };
         let acc = p.acc.take().expect("a complete play has averages");
         let measured = Measured::new(acc, self.band).map_err(numbers)?;
+        if opening.is_some() {
+            self.limit_gauges_answer(&measured.est.auto, measured.gauges())?;
+        }
         if first {
             let mut coherence = measured.median_coherence();
             coherence.sort_by(f64::total_cmp);
@@ -1699,7 +1822,8 @@ impl ModelFinder {
                 self.next_part();
             }
         } else {
-            let c = self.against(&stored, &again, self.gates)?;
+            self.fall_out(&measured.est);
+            let c = self.against_uncounted(&stored, &again)?;
             if self.again.is_some() {
                 self.end_again(Ok(c));
                 return Ok(());
@@ -1723,7 +1847,19 @@ impl ModelFinder {
             };
             self.closing_survey = closing;
             let taken = std::mem::take(&mut self.closings);
-            let c = Closing { coming_back, taken };
+            let set_aside = std::mem::take(&mut self.aside);
+            for g in &set_aside {
+                self.note(format!(
+                    "Gauge {} is not counted in the closing survey: it read {:.0} dB under what the \
+                     opening one predicts, and the others did not.",
+                    g.channel, g.under_db
+                ));
+            }
+            let c = Closing {
+                coming_back,
+                taken,
+                set_aside,
+            };
             match c.last().1.verdict {
                 _ if c.coming_back => self.note(format!(
                     "The article was not back within the time allowed: no closing survey up to \
@@ -1762,17 +1898,18 @@ impl ModelFinder {
         let s = self.cfg.survey;
         let target = self.cfg.ceiling_db() - s.below_ceiling_db;
         let mut p = self.playing.take().expect("playing");
-        let Some(chunk) = self.play(&p.factor)? else {
-            return Ok(());
+        let chunk = match self.player()?.play(&p.factor) {
+            Ok(chunk) => chunk,
+            Err(trip) => {
+                self.tripped(p, trip);
+                return Ok(());
+            }
         };
-        let share = chunk.mean_square.iter().zip(&self.reference_ms);
-        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
-        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
-        self.exposure_s += ceiling_s;
-        self.survey_time.0 += chunk.seconds;
-        self.survey_time.1 += ceiling_s;
+        self.count(&mut p, chunk.seconds, &chunk.mean_square);
         if !chunk.overloads.is_empty() {
             let channels = chunk.overloads;
+            self.playing = Some(p);
+            self.set_aside();
             self.stop_drives()?;
             self.hold(Hold::Overloaded(channels));
             return Ok(());
@@ -1817,6 +1954,7 @@ impl ModelFinder {
                     at.line as f64 * self.df_hz
                 ));
             }
+            self.limit_gauges_answer(&e.auto, gauges)?;
             self.survey_set = true;
             // The delay again, now that the response is well over the noise.
             self.player()?.find_lag();
@@ -1866,6 +2004,74 @@ impl ModelFinder {
         })
     }
 
+    /// Gauge `g`'s power over the band against its noise floor.
+    fn over_noise(&self, auto: &[f64], gauges: usize, g: usize) -> f64 {
+        let noise = self.noise.as_ref().expect("measured before any drive");
+        let power =
+            |of: &[f64]| -> f64 { (self.band.0..self.band.1).map(|l| of[l * gauges + g]).sum() };
+        power(auto) / power(&noise.auto).max(f64::MIN_POSITIVE)
+    }
+
+    /// The places of the gauges with a response limit, controls among them.
+    fn limited(&self) -> impl Iterator<Item = usize> + '_ {
+        let limits = self.cfg.limits.iter().map(|l| l.channel_index);
+        (0..self.cfg.n_watched()).filter(move |g| {
+            let channel = self.cfg.gauges()[*g];
+            limits.clone().any(|c| c == channel)
+        })
+    }
+
+    /// Refused when a gauge with a response limit does not rise out of its noise floor at
+    /// the survey's level, where the controls do: its limit could never cut a burst.
+    fn limit_gauges_answer(&self, auto: &[f64], gauges: usize) -> Result<(), FinderError> {
+        let over = |g: usize| self.over_noise(auto, gauges, g);
+        let silent = |g: &usize| over(*g).is_nan() || over(*g) < SILENT_UNDER;
+        match self.limited().find(silent) {
+            Some(g) => Err(FinderError::Refused(Refusal::LimitGaugeSilent {
+                channel: self.cfg.gauges()[g],
+            })),
+            None => Ok(()),
+        }
+    }
+
+    /// The gauge with a response limit that fell furthest under its prediction in a burst
+    /// that measured `e`, when that is over the margin. A check on the gauge: its power
+    /// over the band against what the response in hand gives for the drive as played. One
+    /// that reads its noise floor alone is held against the first survey's response as
+    /// well, since a response measured on a dead gauge predicts nothing of it.
+    fn limit_gauge_fell(&self, e: &Estimate) -> Option<GaugeFell> {
+        let n = e.g_rd.rows();
+        let sum = |of: &[f64], g: usize| -> f64 {
+            (self.band.0..self.band.1).map(|l| of[l * n + g]).sum()
+        };
+        let said = |by: &InHand| guards::predict_limits(&by.response, &e.g_dd, self.band);
+        let last = said(self.hand.as_ref()?);
+        let survey = said(&self.levels.first()?.response);
+        let noise = &self.noise.as_ref()?.auto;
+        let fell = |g: usize| {
+            let (found, floor) = (sum(&e.auto, g), SILENT_UNDER * sum(noise, g));
+            let silent = found < floor;
+            let under = |said: f64| -10.0 * (found / said).max(1e-20).log10();
+            let clear = |said: f64, times: f64| said > times * floor && said > 0.0;
+            let mut under_db = 0.0;
+            if clear(sum(&last, g), 1.0) {
+                under_db = under(sum(&last, g));
+            }
+            let past = under_db > self.cfg.limit_gauge_drop_db;
+            let gone = silent && clear(sum(&survey, g), 2.0);
+            if gone {
+                under_db = under_db.max(under(sum(&survey, g)));
+            }
+            (past || gone).then_some(GaugeFell {
+                channel: self.cfg.gauges()[g],
+                under_db,
+                silent,
+            })
+        };
+        let fallen = self.limited().filter_map(fell);
+        fallen.max_by(|a, b| a.under_db.total_cmp(&b.under_db))
+    }
+
     /// Refused when a control does not rise out of its noise floor while the drives rise,
     /// or reads far under the others. `at_end` is the last look, when the drives go no
     /// higher.
@@ -1876,16 +2082,12 @@ impl ModelFinder {
         at_end: bool,
     ) -> Result<(), FinderError> {
         let names = self.cfg.gauges();
-        let noise = self.noise.as_ref().expect("measured before any drive");
-        let power = |of: &[f64], g: usize| -> f64 {
-            (self.band.0..self.band.1).map(|l| of[l * gauges + g]).sum()
-        };
-        let over = |g: usize| power(auto, g) / power(&noise.auto, g).max(f64::MIN_POSITIVE);
+        let over = |g: usize| self.over_noise(auto, gauges, g);
         // Another gauge well out of its noise shows that the drives do drive the article.
         let answered = (0..self.cfg.n_watched()).any(|g| over(g) > 100.0);
         let mut controls = 0..self.cfg.controls.len();
         if at_end || (answered && self.survey_rise_db >= 2.0 * self.cfg.survey.most_step_db) {
-            let silent = |g: &usize| over(*g).is_nan() || over(*g) < 4.0;
+            let silent = |g: &usize| over(*g).is_nan() || over(*g) < SILENT_UNDER;
             if let Some(g) = controls.clone().find(silent) {
                 return Err(FinderError::Refused(Refusal::ControlSilent {
                     control: names[g],
@@ -1948,7 +2150,85 @@ impl ModelFinder {
     }
 
     fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
-        compare(&self.rows, self.band, self.df_hz, old, new, gates).map_err(numbers)
+        compare(&self.rows, self.band, self.df_hz, old, new, gates, None).map_err(numbers)
+    }
+
+    /// A survey after the climb against another, on the run's gates, without the gauges set
+    /// aside. When the others match, the article is not said to: a part of it was not
+    /// looked at.
+    fn against_uncounted(&self, old: &InHand, new: &InHand) -> Result<Check, FinderError> {
+        if self.aside.is_empty() {
+            return self.against(old, new, self.gates);
+        }
+        let gauges = self.cfg.gauges();
+        let but = |of: GaugeCondition| -> Result<Check, FinderError> {
+            let aside = |c: &u32| self.aside.iter().any(|g| g.channel == *c);
+            let conditions: Vec<_> = gauges
+                .iter()
+                .map(|c| if aside(c) { of } else { GaugeCondition::Ok })
+                .collect();
+            let (rows, gates) = (&self.rows, self.gates);
+            compare(
+                rows,
+                self.band,
+                self.df_hz,
+                old,
+                new,
+                gates,
+                Some(&conditions),
+            )
+            .map_err(numbers)
+        };
+        let mut c = but(GaugeCondition::LeftOut)?;
+        if c.verdict == CheckVerdict::Current {
+            c = but(GaugeCondition::Missing)?;
+        }
+        if let Some(r) = &mut c.reading {
+            let not_judged = r.gauges_not_judged.get_or_insert_default();
+            not_judged.extend(self.aside.iter().map(|g| g.channel));
+            not_judged.sort_unstable();
+            not_judged.dedup();
+        }
+        Ok(c)
+    }
+
+    /// Set aside each gauge that fell out from under the others in a survey after the
+    /// climb. One that did stays out of the surveys that follow.
+    fn fall_out(&mut self, e: &Estimate) {
+        let n = e.g_rd.rows();
+        let Some(noise) = self.noise.as_ref().filter(|_| n > 1) else {
+            return;
+        };
+        let sum = |of: &[f64], g: usize| -> f64 {
+            (self.band.0..self.band.1).map(|l| of[l * n + g]).sum()
+        };
+        let first = &self.levels[0].response.response;
+        let said = guards::predict_limits(first, &e.g_dd, self.band);
+        let under: Vec<f64> = (0..n)
+            .map(|g| -10.0 * (sum(&e.auto, g) / sum(&said, g)).max(1e-20).log10())
+            .collect();
+        let fell = |g: usize| {
+            let mut others = under.clone();
+            others.remove(g);
+            others.sort_by(f64::total_cmp);
+            let others_db = others[(others.len() - 1) / 2];
+            let floor = SILENT_UNDER * sum(&noise.auto, g);
+            let silent = sum(&e.auto, g) < floor && sum(&said, g) > 2.0 * floor;
+            // It fell itself, and is not only under others that rose.
+            let past = under[g].min(under[g] - others_db);
+            let out = past > self.cfg.limit_gauge_drop_db || (silent && past > SILENT_PAST_DB);
+            out.then_some(GaugeAside {
+                channel: self.cfg.gauges()[g],
+                under_db: under[g],
+                others_db,
+                silent,
+            })
+        };
+        let new: Vec<GaugeAside> = (0..n).filter_map(fell).collect();
+        self.aside
+            .retain(|was| new.iter().all(|g| g.channel != was.channel));
+        self.aside.extend(new);
+        self.aside.sort_by_key(|g| g.channel);
     }
 
     // ---- the climb ----------------------------------------------------------------------
@@ -1981,7 +2261,7 @@ impl ModelFinder {
         let Some(first) = &self.first_closing else {
             return Ok(false);
         };
-        let moved = self.against(first, last, self.gates)?.verdict;
+        let moved = self.against_uncounted(first, last)?.verdict;
         let read = |at: Option<&(SurveyRecord, Check)>| {
             let r = at.and_then(|(_, c)| c.reading.as_ref());
             r.map_or(0.0, |r| r.worst_third_octave.value)
@@ -2423,6 +2703,8 @@ impl ModelFinder {
 
     fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
+        // Against the response in hand, before this burst is worked into it.
+        let fell = p.acc.as_ref().and_then(|e| self.limit_gauge_fell(e));
         let stage_db = p.db();
         let kept = p.acc.take().filter(|e| match heard {
             Heard::Complete => true,
@@ -2486,6 +2768,11 @@ impl ModelFinder {
         let far = p.highest.filter(|(_, over)| *over > FAR_OVER_DB);
         self.bursts.push(burst);
         let reached = self.last.as_ref().map(|(_, db)| *db);
+        if let Some(fell) = fell.filter(|_| !matches!(outcome, BurstOutcome::Overloaded(_))) {
+            self.rungs.clear();
+            self.hold(Hold::LimitGauge(fell));
+            return Ok(());
+        }
         match outcome {
             BurstOutcome::Completed => {
                 self.rungs.remove(0);

@@ -1,7 +1,7 @@
 //! What a run or a burst is refused for, and what ended a climb, each as a type of its own.
 //! The words are made from the type; nothing reads them back.
 
-use crate::engine::{FinderError, WorstMeasured};
+use crate::engine::{FinderError, GaugeFell, WorstMeasured};
 use crate::words;
 use std::fmt;
 
@@ -24,6 +24,8 @@ pub enum Refusal {
     },
     /// A control reads its noise floor while the drives rise.
     ControlSilent { control: u32, rise_db: f64 },
+    /// A gauge with a response limit reads its noise floor in an opening survey.
+    LimitGaugeSilent { channel: u32 },
     /// A control reads far under the others.
     ControlLow { control: u32, under_db: f64 },
     /// The survey did not come to its level.
@@ -41,6 +43,13 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Refusal::LimitInNoise {
+                channel, over_db, ..
+            } if !over_db.is_finite() => write!(
+                f,
+                "Gauge {channel} gives readings that are not numbers with the drives at zero. \
+                 Check the gauge, its cable and its input."
+            ),
             Refusal::LimitInNoise {
                 channel,
                 over_db,
@@ -63,11 +72,24 @@ impl fmt::Display for Refusal {
                  {channel} is near its limit at {hz:.1} Hz. The survey search stopped. Check the \
                  control's sensitivity and wiring, and the limit."
             ),
+            Refusal::ControlSilent { control, rise_db } if *rise_db <= 0.0 => write!(
+                f,
+                "Control gauge {control} reads only its noise floor at the survey's level. Raise \
+                 the ceiling, which the survey stands under, or lower the gauge's noise."
+            ),
             Refusal::ControlSilent { control, rise_db } => write!(
                 f,
                 "Control gauge {control} does not respond to the drives: it reads its noise floor \
                  after a rise of {rise_db:.0} dB. The survey search stopped. Check the gauge, its \
                  cable and its input."
+            ),
+            Refusal::LimitGaugeSilent { channel } => write!(
+                f,
+                "Limit gauge {channel} reads only its noise floor in the opening survey while \
+                 the controls respond, so its limit can not protect anything. Check the gauge, \
+                 its cable and its input and run the surveys again. If little moves where it \
+                 stands, a person takes it out of the limits and configures again; the record \
+                 keeps that."
             ),
             Refusal::ControlLow { control, under_db } => write!(
                 f,
@@ -162,6 +184,8 @@ pub enum Ending {
     NotReached { asked_db: f64 },
     /// A person went on from a burst that read far over a limit.
     FarOver(WorstMeasured),
+    /// A limit gauge fell far under its prediction.
+    LimitGauge(GaugeFell),
     /// A person ended the climb at a hold.
     EndedAtHold,
     /// A stop or an abort, or a protection of the station, ended the run.

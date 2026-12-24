@@ -2,7 +2,7 @@
 
 use crate::watch::averages;
 use hertzforge_article_model::check::{
-    check, scaled, unit_scales, Check, CheckInput, Gates, Resonance, Uncertainty,
+    check, scaled, unit_scales, Check, CheckInput, Gates, GaugeCondition, Resonance, Uncertainty,
 };
 use hertzforge_article_model::header::{ChannelRow, Reading};
 use hertzforge_article_model::ledger::SetupState;
@@ -302,6 +302,7 @@ pub fn compare(
     old: &InHand,
     new: &InHand,
     gates: Gates,
+    conditions: Option<&[GaugeCondition]>,
 ) -> Result<Check, String> {
     let (_, gauges, drives) = old.response.dims();
     let freqs: Vec<f64> = (band.0..band.1).map(|k| k as f64 * df_hz).collect();
@@ -324,7 +325,7 @@ pub fn compare(
             averages: old.averages,
         }),
         directions: None,
-        conditions: None,
+        conditions,
         resonances: &old.resonances,
         gates,
         setup: SetupState::Same,

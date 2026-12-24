@@ -15,7 +15,7 @@ use hertzforge_hal::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -86,6 +86,10 @@ struct Seen {
     /// The rms of the block the mark was set in, and of each one written after it.
     before: Mutex<f32>,
     after: Mutex<Vec<f32>>,
+    /// The station's own stop breaks down.
+    broken: AtomicBool,
+    /// The station's next read fails.
+    fault: AtomicBool,
 }
 
 /// Looks at each read as it comes back, before the run does.
@@ -125,6 +129,9 @@ impl Backend for Watched {
         self.inner.stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if self.seen.fault.swap(false, Ordering::SeqCst) {
+            return Err(HalError::NotConnected);
+        }
         let read = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = read {
             if let Some(m) = self.seen.marked.lock().unwrap().as_mut() {
@@ -163,6 +170,8 @@ impl Backend for Watched {
         self.inner.poll_status()
     }
     fn emergency_stop(&mut self) -> Result<(), HalError> {
+        let broken = self.seen.broken.swap(false, Ordering::SeqCst);
+        assert!(!broken, "the station's stop broke down");
         self.inner.emergency_stop()
     }
     fn take_stop_drive(&mut self) -> Vec<f32> {
@@ -855,7 +864,9 @@ fn a_survey_taken_again_is_added_to_the_record_and_moves_the_reading_when_it_mat
     assert_eq!(lines.len(), entries + 2);
     for (line, said) in lines[entries..].iter().zip(again) {
         assert_eq!(line["kind"], "survey_again");
-        assert_eq!(&line["data"], said);
+        // Read back from text both, since a file keeps a number to its last digit but one.
+        let said: Value = serde_json::from_str(&said.to_string()).unwrap();
+        assert_eq!(line["data"], said);
         assert!(line["data"]["since_run_s"].as_f64().unwrap() >= 0.0);
     }
     assert_eq!(lines.last().unwrap()["seq"], lines.len() - 1);
@@ -927,4 +938,312 @@ fn a_survey_that_can_not_begin_leaves_the_run_finished_as_it_was() {
     assert!(b.run.may_survey_again());
     survey_again(&b).unwrap();
     assert_eq!(b.until("finished")["closing"]["verdict"], "came_back");
+}
+
+/// The state of a run over, however its record was left.
+fn ended(run: &FinderRun) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    while run.view().state != "finished" {
+        assert!(Instant::now() < end, "{:#}", run.view().json);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    run.view().json.clone()
+}
+
+/// A station whose stop breaks down kept the record open and the run running for good.
+#[test]
+fn a_station_whose_stop_breaks_down_still_closes_the_record() {
+    let b = Bench::started("broken-stop", configuration(), |_| {
+        Box::new(|seen, _| {
+            if seen.read.load(Ordering::SeqCst) > 40 * N_PTS {
+                seen.broken.store(true, Ordering::SeqCst);
+                panic!("a fault of the test's own");
+            }
+        })
+    });
+    let s = ended(&b.run);
+    closed(&s);
+    assert_eq!(s["end"]["outcome"], "failed", "{s:#}");
+    let said = s["end"]["message"].as_str().unwrap();
+    for words in ["a fault of the test's own", "the station's stop broke down"] {
+        assert!(said.contains(words), "{said}");
+    }
+    assert!(
+        s["exposure"]["driven_s"].as_f64().unwrap() > 0.0,
+        "{:#}",
+        s["exposure"]
+    );
+}
+
+/// A run whose ending breaks down was left as running for good: no other run could be
+/// armed until the service was restarted.
+#[test]
+fn a_run_whose_ending_breaks_down_still_ends() {
+    let b = Bench::new("broken-end", configuration(), |_| Box::new(|_, _| {}));
+    *b.run.ending.lock().unwrap() = Some(|| panic!("a fault of the test's own"));
+    b.run.arm(b.arm_context()).unwrap();
+    b.run.start("Test".into()).unwrap();
+    let s = ended(&b.run);
+    assert_eq!(s["end"]["outcome"], "failed", "{s:#}");
+    let said = s["end"]["message"].as_str().unwrap();
+    assert!(said.contains("its record is not complete"), "{said}");
+    assert!(s["model"].is_null() && s["model_problem"].is_string());
+    assert!(b.run.over().is_some());
+}
+
+/// One reading that is not a number made the run's exposure not a number for good: it
+/// was not shown, the budget held nothing back and no model could be stored.
+#[test]
+fn a_reading_that_is_not_a_number_is_held_and_its_exposure_is_counted() {
+    for (name, value) in [("nan", f32::NAN), ("inf", f32::INFINITY)] {
+        let mut left = 1;
+        let bad = move |_: &Seen, x: &mut [f32]| {
+            if left > 0 {
+                x[0] = value;
+                left -= 1;
+            }
+        };
+        let b = Bench::started(name, configuration(), once_climbed(1, bad));
+        let held = b.until("held");
+        assert_eq!(held["hold"]["what"], "overloaded", "{}", held["hold"]);
+        let before = held["exposure"]["ceiling_s"].as_f64();
+        assert!(before.is_some_and(|s| s > 0.0), "{}", held["exposure"]);
+        b.run
+            .release(Release::Continue, "The cable is back".into(), "Test".into())
+            .unwrap();
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], "completed", "{}", v["end"]);
+        assert!(v["exposure"]["ceiling_s"].as_f64() > before);
+        assert!(v["model"].is_object(), "{}", v["model_problem"]);
+    }
+}
+
+#[test]
+fn a_gauge_that_gives_no_number_in_the_noise_is_named_for_it() {
+    let b = Bench::started("noise-nan", configuration(), |_| {
+        Box::new(|_, x| x[1] = f32::NAN)
+    });
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("Gauge 2 gives readings that are not numbers"),
+        "{said}"
+    );
+}
+
+/// The limit gauge times `by`.
+fn limit_gauge(by: f32) -> impl Fn(&Seen, &mut [f32]) + Send + 'static {
+    move |_, x| x.chunks_mut(2).for_each(|c| c[1] *= by)
+}
+
+/// A limit on a dead gauge never cuts a burst, so there is no climb on one.
+#[test]
+fn a_limit_gauge_dead_in_either_opening_survey_refuses_the_climb() {
+    for at in ["opening_survey_1", "opening_survey_2"] {
+        let b = Bench::started(&format!("dead-{at}"), configuration(), |run| {
+            let run = Arc::downgrade(run);
+            Box::new(move |seen, x| {
+                let Some(run) = run.upgrade() else { return };
+                if part(&run).as_deref() == Some(at) {
+                    limit_gauge(0.0)(seen, x);
+                }
+            })
+        });
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], "failed", "{}", v["end"]);
+        assert_eq!(v["end"]["reason"], "limit_gauge", "{}", v["end"]);
+        let said = v["end"]["message"].as_str().unwrap();
+        assert!(
+            said.contains("Limit gauge 2 reads only its noise"),
+            "{said}"
+        );
+        assert_eq!(v["bursts"], json!([]));
+        assert!(v["exposure"]["driven_s"].as_f64().unwrap() > 0.0);
+    }
+}
+
+#[test]
+fn a_limit_gauge_that_dies_or_falls_during_the_climb_ends_it_at_the_level_reached() {
+    // Dead, and 20 dB down; either way for the person to go on.
+    for (by, release) in [(0.0, Release::Continue), (0.1, Release::EndClimb)] {
+        let b = Bench::started(
+            &format!("fell-{by}"),
+            configuration(),
+            once_climbed(1, limit_gauge(by)),
+        );
+        let held = b.until("held");
+        assert_eq!(held["hold"]["what"], "limit_gauge", "{}", held["hold"]);
+        let said = held["hold"]["reasons"][0].as_str().unwrap();
+        assert!(said.starts_with("Limit gauge 2 read "), "{said}");
+        assert_eq!(said.contains("noise floor"), by == 0.0, "{said}");
+        assert_eq!(held["bursts"].as_array().unwrap().len(), 2);
+        b.run
+            .release(release, "The gauge came off".into(), "A".into())
+            .unwrap();
+        // The closing surveys are not what is looked at here.
+        let end = Instant::now() + Duration::from_secs(60);
+        while part(&b.run).as_deref() != Some("closing_survey") {
+            assert!(Instant::now() < end && b.run.view().state != "held");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let v = b.until("finished");
+        assert_eq!(
+            v["bursts"].as_array().unwrap().len(),
+            2,
+            "no level after it"
+        );
+        assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
+        assert_eq!(v["end"]["reason"], "limit_gauge");
+        assert_eq!(v["end"]["by"], "A");
+        assert!(b.record(&v).contains("\"limit_gauge_drop_db\":10"));
+    }
+}
+
+/// A gauge 6 dB down is inside the margin, unless the margin is set under that.
+#[test]
+fn the_margin_a_limit_gauge_may_fall_by_is_the_one_set() {
+    for (margin, holds) in [(10.0, false), (4.0, true)] {
+        let mut c = configuration();
+        c["levels"]["limit_gauge_drop_db"] = json!(margin);
+        let b = Bench::started(
+            &format!("margin-{margin}"),
+            c,
+            once_climbed(1, limit_gauge(0.5)),
+        );
+        let v = b.until(if holds { "held" } else { "finished" });
+        assert_eq!(v["hold"]["what"] == "limit_gauge", holds, "{}", v["hold"]);
+        if holds {
+            b.run.end("aborted", "Test");
+            ended(&b.run);
+        }
+    }
+}
+
+#[test]
+fn a_ceiling_under_the_noise_is_named_for_it() {
+    let mut low = configuration();
+    low["levels"]["ceiling_percent"] = json!(0.05);
+    let b = Bench::started("low-ceiling", low, |_| Box::new(|_, _| {}));
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(said.contains("reads only its noise floor"), "{said}");
+    assert!(!said.contains("a rise of -"), "{said}");
+}
+
+#[test]
+fn a_station_fault_is_said_without_the_engines_own_diagnosis() {
+    let fail = |seen: &Seen, _: &mut [f32]| seen.fault.store(true, Ordering::SeqCst);
+    let b = Bench::started("station-fault", configuration(), once_climbed(1, fail));
+    let v = b.until("finished");
+    assert_eq!(v["end"]["outcome"], "tripped", "{}", v["end"]);
+    assert_eq!(
+        v["end"]["message"],
+        "The station stopped the run: backend not connected."
+    );
+    assert!(b.log().contains("[boundary:"), "{}", b.log());
+}
+
+/// The record is closed after the state is finished: a failure there was in the log only.
+#[test]
+fn a_record_that_cannot_be_closed_is_said_in_the_state() {
+    let b = Bench::started("unclosed", configuration(), |run| {
+        let run = Arc::downgrade(run);
+        Box::new(move |_, _| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            if let Some(folder) = v.json["record"]["folder"].as_str() {
+                // A folder where the file goes: it cannot be written over.
+                std::fs::create_dir_all(Path::new(folder).join("end.json/x")).unwrap();
+            }
+        })
+    });
+    // `until` waits for a record that closes, and this one does not.
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let v = b.run.view();
+        if let Some(why) = v.json["record"]["problem"].as_str() {
+            assert!(why.contains("end.json"), "{why}");
+            assert_eq!(v.state, "finished");
+            assert_eq!(v.json["end"]["outcome"], "completed");
+            return;
+        }
+        assert!(Instant::now() < until, "{}", v.json["record"]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `change` from the end of `bursts` bursts to the end of the run, closing surveys too.
+fn once_climbed_and_after(
+    bursts: usize,
+    mut change: impl FnMut(&mut [f32]) + Send + 'static,
+) -> impl FnOnce(&Arc<FinderRun>) -> Act {
+    move |run| {
+        let run = Arc::downgrade(run);
+        Box::new(move |_, x| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            if v.json["bursts"].as_array().map_or(0, Vec::len) >= bursts {
+                change(x);
+            }
+        })
+    }
+}
+
+/// A limit gauge 20 dB down, and one that is dead, from the second burst on: one closing
+/// survey, and a finding on the gauge.
+#[test]
+fn closing_surveys_set_aside_a_gauge_that_fell_out() {
+    for by in [0.1, 0.0] {
+        let b = Bench::started(
+            &format!("aside-{by}"),
+            configuration(),
+            once_climbed_and_after(1, move |x| x.chunks_mut(2).for_each(|c| c[1] *= by)),
+        );
+        b.until("held");
+        b.run
+            .release(Release::Continue, "The gauge came off".into(), "A".into())
+            .unwrap();
+        let v = b.until("finished");
+        let c = &v["closing"];
+        assert_eq!(c["surveys"], 1, "{c}");
+        assert_eq!(c["verdict"], "not_judged_setup", "{c}");
+        assert_eq!(c["set_aside"][0]["channel"], 2, "{c}");
+        assert_eq!(c["set_aside"][0]["silent"], by == 0.0, "{c}");
+        assert!(!c["message"].as_str().unwrap().contains("article"), "{c}");
+        let model = Path::new(v["model"]["folder"].as_str().unwrap()).join("model.json");
+        let stored: Value = serde_json::from_slice(&std::fs::read(model).unwrap()).unwrap();
+        assert_eq!(stored["climb"]["closing_state"], "not_judged");
+        let reading = &stored["surveys"]["closing_reading"];
+        assert_eq!(reading["gauges_not_judged"], json!([2]), "{reading}");
+    }
+}
+
+/// The other gauges are still judged, and are not said to match when they do not.
+#[test]
+fn a_gauge_set_aside_does_not_hide_a_change_at_the_others() {
+    // The control's readings with an echo, and times a gain.
+    for (echo, gain, verdict) in [(0.6, 1.0, "different"), (0.0, 1.5, "not_judged_setup")] {
+        let b = Bench::started(&format!("aside-other-{echo}"), configuration(), |run| {
+            let run = Arc::downgrade(run);
+            let mut last = std::collections::VecDeque::from([0.0; 20]);
+            Box::new(move |_, x| {
+                let Some(run) = run.upgrade() else { return };
+                if part(&run).as_deref() == Some("closing_survey") {
+                    for c in x.chunks_mut(2) {
+                        let now = c[0];
+                        last.push_back(now);
+                        c[0] = gain * now + echo * last.pop_front().unwrap();
+                        c[1] *= 0.1;
+                    }
+                }
+            })
+        });
+        let v = b.until("finished");
+        let c = &v["closing"];
+        assert_eq!(c["verdict"], verdict, "{c}");
+        assert_eq!(c["set_aside"][0]["channel"], 2, "{c}");
+        assert_eq!(c["set_aside"].as_array().unwrap().len(), 1, "{c}");
+        let said = c["message"].as_str().unwrap();
+        assert!(!said.contains("matches the opening one"), "{said}");
+    }
 }

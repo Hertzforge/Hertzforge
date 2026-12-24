@@ -56,6 +56,7 @@ The drives are at zero whenever the engine works out a burst or waits for a pers
 | Burst length | 32 frames | Frames averaged at the level, at half overlap |
 | Burst law | the series' law | What turns the model into a drive. The pseudo-inverse on each line can be chosen instead |
 | Growth cap | 3 dB | On any line the drive may grow by the step between levels and this much more |
+| Limit gauge drop | 10 dB | How far a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB. It checks the gauge, not the article |
 | Drive ceilings, shaker ratings | | Checked on every prediction |
 | Exposure budget | three times the plan | The most seconds at the ceiling the run may spend |
 | Most bursts | 24 | Half steps and retries among them. No half step is under 0.75 dB |
@@ -327,6 +328,7 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
+- **A closing survey that sets a gauge aside says nothing of the article at that gauge.** A resonance that only that gauge sees and that moved out of the band reads the same as a gauge that came off.
 - **The closing survey reports a difference and its size. It can not tell an article that comes back slowly from one that was changed for good.** It waits 300 seconds of
   drive at most. An article that has not begun to come nearer by then reads as different at the end of the run, whatever it does later; a survey taken again later shows it. One that was changed for
   good and also came back part of the way reads as not back within the time allowed, so a person has to look at that result too.

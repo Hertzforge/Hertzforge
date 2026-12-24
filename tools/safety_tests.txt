@@ -707,6 +707,10 @@ sds-control             src/model_finder/run_tests.rs          a_stop_before_the
 sds-control             src/model_finder/run_tests.rs          a_step_that_comes_to_a_hold_is_ended_there  envelope  a Model Finder step that comes to a hold is ended there
 sds-control             src/model_finder/run_tests.rs          a_survey_taken_again_can_be_stopped_and_aborted_and_is_counted  stop-ramp  a stop ramps down a survey taken again after a Model Finder run, and an abort zeroes it at once
 sds-control             tests/model_finder_sim_run.rs          an_abrupt_change_holds_the_run_until_a_person_releases_it  arm-gate  an abrupt step holds a Model Finder run at zero drive until a person releases it
+sds-control             tests/model_finder_edges.rs            a_dead_limit_gauge_refuses_the_climb_until_a_person_takes_it_out  envelope  a Model Finder climb is refused while a gauge with a response limit is dead
+sds-control             tests/model_finder_edges.rs            a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person  envelope  a limit gauge that falls far under its prediction holds a Model Finder climb and no higher level is played
+sds-control             tests/model_finder_edges.rs            a_run_whose_folder_is_deleted_ends_and_says_so  stop-ramp  a Model Finder run whose record is lost brings its drives down and ends
+sds-control  tests/model_finder_edges.rs  a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named  checked-input  a dead gauge is not said to be a changed article
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
@@ -879,6 +883,8 @@ hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the
 hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
 hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb
 hertzforge-model-finder  tests/run.rs  a_stop_asked_for_ends_the_run_with_what_it_measured  stop-ramp  a Model Finder stop ramps the drives down
+hertzforge-model-finder  tests/run.rs  a_survey_starts_no_higher_than_the_drive_may_go  envelope  a Model Finder survey never passes a drive's own ceiling or survey limit
+hertzforge-model-finder  tests/run.rs  a_stop_before_a_bursts_first_frame_drives_nothing  stop-ramp  a stop between two Model Finder bursts leaves the drives at zero
 hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt_in_that_burst  envelope  a change during a burst stops the climb after that burst
 hertzforge-model-finder  tests/run.rs  a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst  envelope  the frames that cut a burst are read for a change, and it stops the climb
 hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit

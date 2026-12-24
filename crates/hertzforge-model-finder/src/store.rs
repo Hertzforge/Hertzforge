@@ -464,9 +464,15 @@ impl Writer<'_> {
                 ceiling_s: b.ceiling_s,
             });
         }
-        for (s, _) in self.run.closing().iter().flat_map(|c| &c.taken) {
+        for (s, _) in self.run.closings() {
             exposure.push(survey(ClimbPart::ClosingSurvey, s));
         }
+        exposure.extend(
+            self.run
+                .unfinished()
+                .iter()
+                .map(|(part, s)| survey(*part, s)),
+        );
         let p = &cfg.protections;
         Ok(Climb {
             ceiling_share: cfg.ceiling_share,
@@ -498,7 +504,11 @@ impl Writer<'_> {
                 Some(Ending::Budget { .. } | Ending::MostBursts { .. }) => ClimbEnd::Budget,
                 Some(Ending::Refused(_)) => ClimbEnd::Refused,
                 Some(
-                    Ending::FarOver(_) | Ending::EndedAtHold | Ending::Stopped | Ending::Failed(_),
+                    Ending::FarOver(_)
+                    | Ending::LimitGauge(_)
+                    | Ending::EndedAtHold
+                    | Ending::Stopped
+                    | Ending::Failed(_),
                 )
                 | None => ClimbEnd::Stopped,
             },

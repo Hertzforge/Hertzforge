@@ -98,6 +98,7 @@
     ]
    },
    "growth_cap_db": 3.0,
+   "limit_gauge_drop_db": 10.0,
    "budget_s": 120.0,
    "budget_from": "configuration",
    "rows": [
@@ -679,7 +680,8 @@
      "by": "Shell"
     }
    ],
-   "may_survey_again": false
+   "may_survey_again": false,
+   "set_aside": []
   },
   "model": {
    "folder": "/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001/model",

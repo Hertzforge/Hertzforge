@@ -353,17 +353,19 @@ pub const PROTECTED: &[Protected] = &[
         method: "model_finder.configure",
         param: "config",
         keys: &[
-            "ceiling_vrms",      // the drive ceiling
-            "abort_vrms",        // the drive abort
-            "peak_v",            // the clip
-            "limits",            // the response limits
-            "ceiling_percent",   // the climb's ceiling
-            "growth_cap_db",     // how fast one line of the drive may grow
-            "exposure_budget_s", // the exposure the run may put on the article
+            "ceiling_vrms",        // the drive ceiling
+            "abort_vrms",          // the drive abort
+            "peak_v",              // the clip
+            "limits",              // the response limits
+            "ceiling_percent",     // the climb's ceiling
+            "growth_cap_db",       // how fast one line of the drive may grow
+            "limit_gauge_drop_db", // how far a limit gauge may fall before the climb stops
+            "exposure_budget_s",   // the exposure the run may put on the article
         ],
         defaults: &[
             ("levels.ceiling_percent", "75"),
             ("levels.growth_cap_db", "3"),
+            ("levels.limit_gauge_drop_db", "10"),
         ],
     },
     // Recorder (`recorder::config`): it drives nothing and has no abort, ceiling or

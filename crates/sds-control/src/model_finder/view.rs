@@ -5,13 +5,13 @@
 use super::config::{sentence, Ready, WireFinder};
 use crate::protocol::num;
 use crate::table::unit_name;
-use hertzforge_article_model::check::Check;
+use hertzforge_article_model::check::{Check, Pattern};
 use hertzforge_article_model::header::Gates;
 use hertzforge_article_model::ledger::Verdict as Judged;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_random::{guards, ReferenceSpec};
 use hertzforge_model_finder::config::at_level;
-use hertzforge_model_finder::engine::SurveyRecord;
+use hertzforge_model_finder::engine::{GaugeAside, GaugeFell, SurveyRecord};
 use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::refusal;
 use hertzforge_model_finder::shape::{Notch, Shaper};
@@ -244,7 +244,9 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
         "series": series,
         "ceiling_percent": num(100.0 * c.ceiling_share), "ceiling_db": num(plan.ceiling_db),
         "burst": {"frames": c.burst.frames, "time_s": num(f.planned_s.1), "entry_db": nums(entry)},
-        "growth_cap_db": num(c.growth_cap_db), "budget_s": num(plan.budget_s),
+        "growth_cap_db": num(c.growth_cap_db),
+        "limit_gauge_drop_db": num(c.limit_gauge_drop_db),
+        "budget_s": num(plan.budget_s),
         "budget_from": if c.exposure_budget_s.is_some() { "configuration" } else { "plan" },
         "rows": rows,
         "time_s": num(plan.time_s), "full_level_s": num(plan.full_level_s),
@@ -596,14 +598,6 @@ pub fn measured_json(
         .enumerate()
         .map(|(i, s)| survey_json(survey_part(i as u8 + 1), s))
         .collect();
-    let mut driven: f64 = m.opening().iter().map(|s| s.time_s).sum();
-    driven += m.bursts().iter().map(|b| b.time_s).sum::<f64>();
-    driven += m.closings().iter().map(|(s, _)| s.time_s).sum::<f64>();
-    driven += m
-        .surveys_again()
-        .iter()
-        .map(|a| a.survey.time_s)
-        .sum::<f64>();
     if let Some(c) = m.closing() {
         surveys.push(survey_json("closing_survey", &c.last().0));
     }
@@ -627,20 +621,20 @@ pub fn measured_json(
         "progress".into(),
         json!({"next_db": to_come.first().filter(|_| climbing).map(|x| rounded(*x)),
                "levels_done": f.ladder_db.len() - to_come.len(), "levels_planned": f.ladder_db.len(),
-               "driven_s": num(driven), "left_s": num(left)}),
+               "driven_s": num(m.driven_s() - m.playing_s()), "left_s": num(left)}),
     );
     let playing = m.playing().filter(|_| !over);
     let coming = if over { Vec::new() } else { m.upcoming() };
-    let (played, rest) = playing.as_ref().map_or((0.0, 0.0), |p| {
-        (p.time_s, (f.planned_s.1 - p.time_s).max(0.0))
-    });
+    let rest = playing
+        .as_ref()
+        .map_or(0.0, |p| (f.planned_s.1 - p.time_s).max(0.0));
     let surveys_left = match over {
         true => 0.0,
         false => surveys_left_s(m, f),
     };
     out.insert(
         "clock".into(),
-        json!({"driven_s": num(driven + played),
+        json!({"driven_s": num(m.driven_s()),
                "left_s": num(surveys_left + rest + coming.len() as f64 * f.planned_s.1)}),
     );
     out.insert(
@@ -670,7 +664,7 @@ pub fn measured_json(
     let channels: Vec<u32> = f.gauges.iter().map(|g| g.0).collect();
     out.insert(
         "exposure".into(),
-        json!({"driven_s": num(driven), "ceiling_s": num(m.exposure_s()),
+        json!({"driven_s": num(m.driven_s()), "ceiling_s": num(m.exposure_s()),
                "budget_s": num(f.budget_s),
                "left_s": num((f.budget_s - m.exposure_s()).max(0.0)),
                "highest": if m.levels().is_empty() { json!([]) } else { per_channel(&channels, most) }}),
@@ -748,6 +742,7 @@ fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
 /// that is changed for good can read alike, so no verdict here names a cause.
 fn closing_json(f: &Facts, c: &Closing, may_survey_again: bool) -> Value {
     let mut v = check_json(f, &c.last().1, "The closing survey");
+    others_match(f, &mut v, "The closing survey", &c.last().1, &c.set_aside);
     let after = words::seconds(c.after_s());
     if c.coming_back {
         v["verdict"] = "coming_back".into();
@@ -785,6 +780,7 @@ fn closing_json(f: &Facts, c: &Closing, may_survey_again: bool) -> Value {
         )
         .into();
     }
+    say_aside(&mut v, &c.set_aside);
     v["surveys"] = c.taken.len().into();
     v["after_s"] = num(c.after_s());
     v["original"] = Value::Null;
@@ -816,6 +812,13 @@ pub fn again_json(
                 }
                 _ => {}
             }
+            others_match(
+                f,
+                &mut v,
+                &format!("A survey taken {when} after the run"),
+                c,
+                &a.set_aside,
+            );
             v
         }
         Err(why) => json!({"verdict": "not_measured", "size": null, "label": "Not Measured",
@@ -827,6 +830,7 @@ pub fn again_json(
         o.remove("current_below");
         o.remove("changed_above");
     }
+    say_aside(&mut v, &a.set_aside);
     v["started_unix"] = num(a.survey.started_unix);
     v["since_run_s"] = num(since_run_s.max(0.0));
     v["time_s"] = num(a.survey.time_s);
@@ -848,7 +852,14 @@ pub fn add_again(closing: &mut Value, again: &[Value]) {
     if last["verdict"] != "current" {
         return;
     }
-    const READ: [&str; 5] = ["verdict", "size", "label", "message", "reading"];
+    const READ: [&str; 6] = [
+        "verdict",
+        "size",
+        "label",
+        "message",
+        "reading",
+        "set_aside",
+    ];
     let was = READ.map(|k| (k.to_owned(), closing[k].clone()));
     closing["original"] = Value::Object(was.into_iter().collect());
     for k in READ {
@@ -856,6 +867,50 @@ pub fn add_again(closing: &mut Value, again: &[Value]) {
     }
     closing["verdict"] = "came_back".into();
     closing["may_survey_again"] = false.into();
+}
+
+/// The survey was not judged only because gauges were set aside: say what the others read.
+fn others_match(f: &Facts, v: &mut Value, survey: &str, c: &Check, aside: &[GaugeAside]) {
+    let out = |g: &usize| {
+        let channel = f.gauges.get(*g).map(|g| g.0);
+        aside.iter().any(|a| Some(a.channel) == channel)
+    };
+    // Anything else that was found is of the gauges that were counted.
+    let only_those = c
+        .sorting
+        .iter()
+        .all(|x| x.pattern == Pattern::GaugeMissing && x.gauges.iter().all(out));
+    if aside.is_empty() || c.verdict != Judged::NotJudgedSetup || !only_those {
+        return;
+    }
+    v["message"] = format!(
+        "{survey} matches the opening one on the other gauges. It is not judged as a whole."
+    )
+    .into();
+}
+
+/// The gauges a survey did not count, as a member and in the message.
+fn say_aside(v: &mut Value, aside: &[GaugeAside]) {
+    let mut said = v["message"].as_str().unwrap_or_default().to_owned();
+    for g in aside {
+        let only = if g.silent {
+            ", no more than its noise floor"
+        } else {
+            ""
+        };
+        said += &format!(
+            " Gauge {} is not counted: it read {:.0} dB under what the opening survey predicts\
+             {only}, and the other gauges did not fall with it. Check the gauge, its cable and its \
+             input.",
+            g.channel, g.under_db
+        );
+    }
+    v["message"] = said.into();
+    let each = |g: &GaugeAside| {
+        json!({"channel": g.channel, "under_db": rounded(g.under_db),
+               "others_db": rounded(g.others_db), "silent": g.silent})
+    };
+    v["set_aside"] = aside.iter().map(each).collect();
 }
 
 /// How far a survey differs, and what that is against the gates.
@@ -956,6 +1011,19 @@ fn gauge_alone(f: &Facts, c: &Check) -> Option<String> {
     ))
 }
 
+/// How a limit gauge reads under its prediction.
+pub fn fell_words(g: &GaugeFell) -> String {
+    let only = if g.silent {
+        ", no more than its noise floor"
+    } else {
+        ""
+    };
+    format!(
+        "Limit gauge {} read {:.0} dB under what the levels before predict{only}.",
+        g.channel, g.under_db
+    )
+}
+
 /// A hold's `what`, `message` and `reasons`.
 pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
     const WAITS: &str = "The drives are at zero until a person releases the run.";
@@ -981,6 +1049,17 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
                 words::count(w.frames, "frame"),
                 under(w.stage_db, "the level asked for")
             )],
+        ),
+        Hold::LimitGauge(g) => (
+            "limit_gauge",
+            format!("A limit gauge fell far under its prediction. {WAITS}"),
+            vec![
+                fell_words(g),
+                "Its limit can not protect anything while it reads low, so no higher level is \
+                 played. Check the gauge, its cable and its input. This is a check on the gauge; \
+                 the verdict and the closing survey judge the article."
+                    .into(),
+            ],
         ),
         Hold::NotRepeatable => (
             "not_repeatable",
@@ -1461,7 +1540,15 @@ mod tests {
                 (time, check(*v, 0.3, 0.3))
             };
             let taken = verdicts.iter().map(survey).collect();
-            closing_json(&facts(), &Closing { taken, coming_back }, true)
+            closing_json(
+                &facts(),
+                &Closing {
+                    taken,
+                    coming_back,
+                    set_aside: Vec::new(),
+                },
+                true,
+            )
         };
         let v = said(&[Judged::Changed, Judged::Drifted], true);
         assert_eq!(v["verdict"], "coming_back");
@@ -1506,7 +1593,15 @@ mod tests {
                     ceiling_s: 0.1,
                 };
                 let taken = vec![(time, check(verdict, 0.3, 0.3)); 3];
-                let v = closing_json(&facts(), &Closing { taken, coming_back }, true);
+                let v = closing_json(
+                    &facts(),
+                    &Closing {
+                        taken,
+                        coming_back,
+                        set_aside: Vec::new(),
+                    },
+                    true,
+                );
                 let said = format!("{} {}", v["label"], v["message"]).to_lowercase();
                 for cause in ["the climb changed", "changed by this run", "damage"] {
                     assert!(!said.contains(cause), "{said}");
@@ -1525,15 +1620,30 @@ mod tests {
         let at_end = Closing {
             taken: vec![(survey, check(Judged::Changed, 0.3, 0.3))],
             coming_back: false,
+            set_aside: Vec::new(),
         };
         let mut closing = closing_json(&facts(), &at_end, true);
         let was = closing.clone();
         let again = |verdict, whole, after| {
             let outcome = Ok(check(verdict, whole, whole));
-            again_json(&facts(), &SurveyAgain { survey, outcome }, after, "A", None)
+            again_json(
+                &facts(),
+                &SurveyAgain {
+                    survey,
+                    outcome,
+                    set_aside: Vec::new(),
+                },
+                after,
+                "A",
+                None,
+            )
         };
         let outcome = Err("An input was overloaded.".into());
-        let failed = SurveyAgain { survey, outcome };
+        let failed = SurveyAgain {
+            survey,
+            outcome,
+            set_aside: Vec::new(),
+        };
         let failed = again_json(&facts(), &failed, 30.0, "A", None);
         assert_eq!(failed["verdict"], "not_measured");
         let still = again(Judged::Drifted, 0.07, 130.0);

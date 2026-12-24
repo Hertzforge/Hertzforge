@@ -25,6 +25,8 @@ use serde_json::{json, Map, Value};
 /// The most complex values an inline reference may carry; a larger reference
 /// travels as a reference file.
 pub const MAX_INLINE_VALUES: usize = 262_144;
+/// The longest frame a setup may ask for. Every line takes memory for its matrices.
+pub const MAX_N_PTS: usize = 1 << 20;
 /// The most control channels and drives (design section 3).
 pub const MAX_CONTROLS: usize = 72;
 pub const MAX_DRIVES: usize = 24;
@@ -1080,11 +1082,11 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         overlap: number(&e, "overlap", p)?.unwrap_or(0.5),
         memory_loops: whole(&e, "memory_loops", p)?.unwrap_or(4) as usize,
     };
-    if !estimation.n_pts.is_power_of_two() || estimation.n_pts < 64 {
+    if !estimation.n_pts.is_power_of_two() || !(64..=MAX_N_PTS).contains(&estimation.n_pts) {
         report.errors.push(Item::field(
             "n_pts_not_power_of_two",
             "setup.estimation.n_pts",
-            "The frame length is a power of two from 64, such as 4096.",
+            "The frame length is a power of two from 64 to 1048576, such as 4096.",
         ));
     }
     let ranges: [(&str, f64, f64, f64); 4] = [
@@ -1133,7 +1135,8 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             let n = whole(r, "n", p)?.unwrap_or(0) as usize;
             let re = numbers(opt(r, "re").unwrap_or(&Value::Null), "setup.reference.re")?;
             let im = numbers(opt(r, "im").unwrap_or(&Value::Null), "setup.reference.im")?;
-            let packed = n * (n + 1) / 2;
+            // More channels than there are values is a wrong shape, whatever its size.
+            let packed = n.min(MAX_INLINE_VALUES) * (n.min(MAX_INLINE_VALUES) + 1) / 2;
             if re.len() > MAX_INLINE_VALUES {
                 report.errors.push(Item::field(
                     "reference_too_large_inline",
