@@ -72,6 +72,7 @@ export function deleteQuestion(plan: Pick<RunDeletePlan, 'folder' | 'project_fil
 export const MODULE_STATES: readonly (readonly [string, readonly string[], string])[] = [
 	['random.state', ['armed', 'running', 'review', 'stopping'], 'a Random test'],
 	['mimo_random.status', ['armed', 'running', 'review', 'stopping'], 'a MIMO Random test'],
+	['series.status', ['running'], 'a series of tests'],
 	['sine.state', ['armed', 'running', 'review', 'stopping'], 'a Sine test'],
 	['mixed.state', ['armed', 'running', 'review', 'stopping'], 'a Mixed Mode test'],
 	['shock.state', ['armed', 'running', 'review', 'stopping'], 'a Classical Shock test'],

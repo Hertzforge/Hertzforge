@@ -31,6 +31,7 @@ import { MSINE_LIVE_STATES } from './mimosine/msineVerbs';
 import type { MimoMixedRunState } from '$lib/protocol/mimoMixed';
 import type { MimoTwrRunState } from '$lib/protocol/mimoTwr';
 import { MTWR_LIVE_STATES } from './mimotwr/mtwrVerbs';
+import type { SeriesState } from '$lib/protocol/series';
 import { isLive, LIVE_STATES } from './actions';
 import { TWR_LIVE_STATES } from './twr/twrVerbs';
 import { EXPLORER_LIVE_STATES } from './explorer/explorerVerbs';
@@ -54,7 +55,8 @@ export type TestTypeId =
 	| 'mimo_shock'
 	| 'mimo_sine'
 	| 'mimo_mixed'
-	| 'mimo_twr';
+	| 'mimo_twr'
+	| 'series';
 
 /** The chooser's sections: one drive controlled, several controlled together, or the specialized tests. */
 export type TestGroupId = 'single' | 'mimo' | 'specialized';
@@ -96,7 +98,8 @@ export const TEST_TYPES: readonly TestType[] = [
 	{ id: 'recorder', group: 'specialized', title: 'Recorder', summary: 'Records the inputs with no drive, continuously or from a level trigger.', ready: true },
 	{ id: 'explorer', group: 'specialized', title: 'Explorer', summary: 'A sine you steer live by hand, to find resonances and watch the response.', ready: true },
 	{ id: 'playback', group: 'specialized', title: 'Playback', summary: 'Plays a drive file you made on every drive, open loop, and records every input.', ready: true },
-	{ id: 'modal_test', group: 'specialized', title: 'Modal Test', summary: 'Measures FRFs at every point by hammer or by shakers, for the modal fit.', ready: true }
+	{ id: 'modal_test', group: 'specialized', title: 'Modal Test', summary: 'Measures FRFs at every point by hammer or by shakers, for the modal fit.', ready: true },
+	{ id: 'series', group: 'specialized', title: 'Test Series', summary: 'A signed series of tests carried out in order by rules, stopping for you. Simulator only.', ready: true }
 ];
 
 /** The test types under each section of the chooser, in order. */
@@ -132,8 +135,11 @@ export function liveTestOf(
 	mimoSine?: { status: { state: MimoSineRunState } | null; syncError: string | null },
 	modalTest?: { status: { state: ModalRunState } | null; syncError: string | null },
 	mimoMixed?: { status: { state: MimoMixedRunState } | null; syncError: string | null },
-	mimoTwr?: { status: { state: MimoTwrRunState } | null; syncError: string | null }
+	mimoTwr?: { status: { state: MimoTwrRunState } | null; syncError: string | null },
+	/** A series has the station while its steps run, and its test is watched from its board. */
+	series?: { status: { state: SeriesState } | null; syncError: string | null; isLive: boolean; underWay: boolean }
 ): LiveTest {
+	if (series && (series.isLive || (series.underWay && mimo?.status && LIVE_STATES.includes(mimo.status.state)))) return 'series';
 	if (acq.run !== null && isLive(acq.run)) return 'random';
 	if (mimo?.status && LIVE_STATES.includes(mimo.status.state)) return 'mimo_random';
 	if (shock?.status && LIVE_STATES.includes(shock.status.state)) return 'shock';
@@ -151,7 +157,7 @@ export function liveTestOf(
 	if (mimoTwr?.status && MTWR_LIVE_STATES.includes(mimoTwr.status.state)) return 'mimo_twr';
 	// Every run read has answered (or one could not be read): nothing is live.
 	const answered = (s?: { status: unknown; syncError: string | null }) => !s || s.status !== null || s.syncError !== null;
-	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed) && answered(mimoTwr)) return null;
+	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed) && answered(mimoTwr) && answered(series)) return null;
 	const waiting = status === 'offline' || status === 'connecting' || status === 'open';
 	return waiting && acq.syncError === null ? undefined : null;
 }
@@ -209,6 +215,8 @@ export class TestTypeView {
 		const t = this.type(id);
 		if (!t?.ready) return 'Coming';
 		const live = this.live;
+		// A series' run is watched on its own screen; the top bar comes back to the series.
+		if (live === 'series' && id === 'mimo_random') return null;
 		if (live && live !== id) return `Opens when the ${this.type(live)?.title ?? ''} run ends.`;
 		return null;
 	}

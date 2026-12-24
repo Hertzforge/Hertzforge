@@ -1,0 +1,266 @@
+// @vitest-environment node
+/**
+ * The Series board against the service's own goldens: what the store sends for each thing a person
+ * does, and what each panel shows for each state. The service decides everything; these check that
+ * the board says it, whole and in words.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { render } from 'svelte/server';
+import { describe, expect, it } from 'vitest';
+import { RequestError } from '$lib/protocol/client.svelte';
+import { SERIES_CHOICES, SERIES_RULES, type SeriesDecision, type SeriesStatus, type SeriesStop } from '$lib/protocol/series';
+import { AGENT_HOLDS, PERSON_HOLDS, fakeControl } from '$lib/agent/fixtures/seatData';
+import type { SessionState } from '$lib/protocol/types';
+import { AcquireState } from '../store.svelte';
+import SeriesMark from './SeriesMark.svelte';
+import SeriesRecord from './SeriesRecord.svelte';
+import SeriesScreen from './SeriesScreen.svelte';
+import { SeriesStore } from './seriesStore.svelte';
+import { afterRestart, NO_AGENT_SIGNS, policyRows, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
+
+const at = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), 'utf-8');
+const golden = <T>(name: string): T => JSON.parse(at(`schema/golden/series/${name}.json`)).result as T;
+const first = () => golden<SeriesStatus>('response_load');
+const second = () => golden<SeriesStatus>('response_status');
+const record = () => golden<{ entries: SeriesDecision[] }>('response_record').entries;
+
+/** A check that read Changed, as the service stops on it. */
+function stopped(over: Partial<SeriesStop> = {}): SeriesStatus {
+	const s = second();
+	const saw = record().find((e) => e.rule === 'before_changed')!.saw;
+	const steps = s.steps.map((x) => ({ ...x, state: x.index < 3 ? ('done' as const) : x.index === 3 ? ('stopped' as const) : ('pending' as const) }));
+	return { ...s, state: 'stopped', step: 3, steps, stops: 1, to_sign: null, stop: { step: 3, test: 'A', rule: 'before_changed', why: ['The check read Changed (0.300).'], choices: ['again', 'go_on', 'tailor_again', 'end'], saw, ...over } as SeriesStop };
+}
+
+const settled = () => new Promise((r) => setTimeout(r, 0));
+
+async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; entries?: SeriesDecision[] } = {}) {
+	const control = fakeControl();
+	control.answers['series.record'] = { entries: more.entries ?? [], last: 0 };
+	const client = Object.assign(control, { status: 'open', isOpen: true, url: 'ws://t/', detail: null });
+	const acq = new AcquireState(client as never, { name: 'Bench', session: null, local: null, drafts: false });
+	acq.session = session;
+	if (more.hardware) Object.defineProperty(acq, 'selected', { get: () => ({ source: 'HARDWARE' }) });
+	const series = new SeriesStore(acq, { local: null });
+	if (status) control.emit('series.changed', status as never);
+	await settled();
+	const app = { series, acquire: acq, mimo: { isLive: more.mimoLive ?? false, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
+	const html = () => render(SeriesScreen, { props: { app: app as never } }).body.replace(/<!--[^]*?-->/g, '');
+	return { control, series, html };
+}
+/** The words a person reads. */
+const words = (html: string) =>
+	html
+		.replace(/<style[^]*?<\/style>/g, '')
+		.replace(/<[^>]*>/g, ' ')
+		.replace(/&quot;/g, '"')
+		.replace(/&#39;|&#x27;/g, "'")
+		.replace(/&amp;/g, '&')
+		.replace(/\s+/g, ' ');
+/** The element with a test id: from its opening tag to `</tag>` at its own depth. */
+function part(html: string, id: string): string {
+	const i = html.search(new RegExp(`<[a-z]+[^>]*data-testid="${id}"`));
+	if (i < 0) return '';
+	const tag = /^<([a-z]+)/.exec(html.slice(i))![1];
+	const re = new RegExp(`<(/?)${tag}\\b`, 'g');
+	re.lastIndex = i;
+	let depth = 0;
+	for (let m = re.exec(html); m; m = re.exec(html)) {
+		depth += m[1] ? -1 : 1;
+		if (depth === 0) return html.slice(i, m.index);
+	}
+	return html.slice(i);
+}
+
+describe('the store', () => {
+	it('signs the digest that was shown, though another has come to be signed since', async () => {
+		const { control, series } = await board(first());
+		const shown = first().to_sign!;
+		control.emit('series.changed', second() as never);
+		control.refuse['series.sign'] = new RequestError('refused', 'Not that one.', { reason: 'not_what_is_signed' } as never);
+		expect(await series.sign(shown, null)).toBe(false);
+		expect(control.sent.at(-1)).toEqual({ method: 'series.sign', params: { digest: shown.digest } });
+		expect(second().to_sign!.digest).not.toBe(shown.digest);
+	});
+
+	it('sends a release with its choice, the reason and the untouched word only where they are given', async () => {
+		const { control, series } = await board(stopped());
+		control.answers['series.release'] = second();
+		await series.release('again', '  Tightened  ', ' Locked room ');
+		expect(control.sent.filter((s) => s.method === 'series.release').at(-1)!.params).toEqual({ choice: 'again', reason: 'Tightened', untouched: { reason: 'Locked room' } });
+		await series.release('resume', ' ', null);
+		expect(control.sent.filter((s) => s.method === 'series.release').at(-1)!.params).toEqual({ choice: 'resume' });
+	});
+
+	it('sends a stop while another act waits for its answer', async () => {
+		const { control, series } = await board({ ...second(), state: 'running', to_sign: null }, AGENT_HOLDS);
+		series.busy = 'Start the Series';
+		control.answers['series.stop'] = second();
+		expect(await series.stop()).toBe(true);
+		expect(control.sent.some((s) => s.method === 'series.stop')).toBe(true);
+	});
+
+	it('reads the record on from the last entry it holds, and starts again on another series', async () => {
+		const { control, series } = await board(second(), PERSON_HOLDS, { entries: record() });
+		expect(series.entries.map((e) => e.seq)).toEqual(record().map((e) => e.seq));
+		control.answers['series.record'] = { entries: [], last: 0 };
+		control.emit('series.changed', second() as never);
+		await settled();
+		expect(control.sent.at(-1)).toEqual({ method: 'series.record', params: { after: record().at(-1)!.seq } });
+		control.emit('series.changed', { ...first(), folder: 'another' } as never);
+		await settled();
+		expect(control.sent.at(-1)).toEqual({ method: 'series.record', params: { after: 0 } });
+	});
+});
+
+describe('words', () => {
+	it('has a title for every rule, state and step, and an effect for every release at every step', () => {
+		for (const r of SERIES_RULES) expect(RULE_WORDS[r], r).toMatch(/^[A-Z]/);
+		for (const step of Object.keys(STEP_WORDS) as (keyof typeof STEP_WORDS)[]) for (const c of SERIES_CHOICES) expect(releaseWords(c, 'before_changed', step).does, `${c} ${step}`).toMatch(/\.$/);
+		// A held test is not gone on from by itself.
+		expect(releaseWords('go_on', 'run_held', 'run').does).toContain('First take the held run on, or stop it');
+	});
+
+	it('draws a shape of its own for every state, so none is told by its color', () => {
+		const marks = [...new Set([...Object.values(STATE_WORDS).map((s) => s.mark), 'stopping' as const, ...(Object.keys(STEP_STATE_WORDS) as (keyof typeof STEP_STATE_WORDS)[])])];
+		const drawn = marks.map((mark) => render(SeriesMark, { props: { mark } }).body.replace(/<!--[^]*?-->/g, '').replace(/^<svg[^>]*>/, ''));
+		expect(new Set(drawn).size).toBe(marks.length);
+	});
+
+	it("gives the service's own reason on a hardware station", () => {
+		expect(at('crates/sds-control/src/server_series.rs')).toContain(`"${SIMULATOR_ONLY}"`);
+	});
+
+	it('knows a stop a restart made by the words the service writes for it', () => {
+		const said = /"(The service restarted[^"]*)/.exec(at('crates/sds-control/src/series/runner.rs') + at('crates/sds-control/src/server_series.rs'))?.[1];
+		expect(said).toBeTruthy();
+		expect(afterRestart([said!])).toBe(true);
+		expect(afterRestart(['The check read Changed.'])).toBe(false);
+	});
+
+	it('says of a class the policy does not allow only that', () => {
+		const rows = policyRows({ classes: { notches: { state: 'not_allowed', bands: [{ low: 1, high: 2 }] } } });
+		expect(rows.every((r) => r.state === 'not_allowed' && r.within.length === 0)).toBe(true);
+	});
+});
+
+describe('the first signature', () => {
+	it('shows the series, its policy, its terms in the words that are signed, and the digest', async () => {
+		const html = (await board(first())).html();
+		const sign = words(part(html, 'series-sign'));
+		const s = first().to_sign!;
+		expect(html).toContain('data-phase="series"');
+		expect(sign).toContain(s.digest);
+		for (const t of s.terms) expect(sign).toContain(t.words.replaceAll('`', '').slice(0, 60));
+		expect(sign).toContain('Bracket, serial SN 7');
+		expect(sign).toContain('revision B');
+		expect(sign).toContain('0 dB for 60 s');
+		expect(sign).toContain('within 3 dB');
+		expect(sign).toContain('Start at Level');
+		expect(sign).toContain('Notches');
+		expect(sign).toContain('Never in 700 to 900 Hz');
+		expect(sign).toContain('at most 75% of the highest response');
+		expect(sign).toContain('1 of 2, before the article is measured');
+	});
+
+	it("is a person's act: the board says why an agent cannot, and offers nothing before it is read", async () => {
+		const html = (await board(first())).html();
+		expect(words(part(html, 'sign-no-agent'))).toContain(NO_AGENT_SIGNS);
+		expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
+		expect(words(part(html, 'sign-why'))).toContain('Say that you have read');
+	});
+
+	it('waits for control from whoever does not hold the station', async () => {
+		const html = (await board(first(), AGENT_HOLDS)).html();
+		expect(words(part(html, 'sign-why'))).toContain('Take control first');
+	});
+});
+
+describe('the second signature', () => {
+	it('shows each exact revision by its hashes, what it changes, and that nothing is outside', async () => {
+		const html = (await board(second())).html();
+		const sign = part(html, 'series-sign');
+		const t = (second().to_sign!.shown.tests as Record<string, string>[])[0];
+		expect(html).toContain('data-phase="setups"');
+		for (const h of [t.specification_sha256, t.derivation_sha256, t.setup, second().to_sign!.digest]) expect(words(sign)).toContain(h);
+		expect(words(part(sign, 'sign-changes'))).toContain('Notch, 350 to 450 Hz, 3.1 dB deep');
+		expect(words(part(sign, 'sign-outside'))).toContain('Nothing');
+		expect(words(sign)).toContain('Sign These Revisions');
+		// The step itself waits for a signature: nothing runs.
+		expect(part(html, 'series-step-2')).toContain('Waiting for a Signature');
+	});
+
+	it('shows what is outside the policy and who accepted it', async () => {
+		const s = second();
+		Object.assign((s.to_sign!.shown.tests as object[])[0], { outside: ['The notch is 9 dB deep, over the 3 dB allowed.'], accepted_by: 'A. Engineer' });
+		const sign = words(part((await board(s)).html(), 'series-sign'));
+		expect(sign).toContain('Outside The notch is 9 dB deep, over the 3 dB allowed.');
+		expect(sign).toContain('Accepted by A. Engineer.');
+	});
+});
+
+describe('a stop', () => {
+	it('shows the rule, what was measured against its gates, and only the releases that rule allows', async () => {
+		const html = (await board(stopped())).html();
+		const stop = part(html, 'series-stop');
+		expect(words(stop)).toContain('Stopped: The Article Changed');
+		expect(words(part(stop, 'stop-rule'))).toContain('before_changed');
+		expect(words(part(stop, 'stop-why'))).toContain('The check read Changed (0.300).');
+		expect(words(part(stop, 'found-check'))).toMatch(/Changed.*30.*400 Hz/);
+		expect(stop.match(/data-testid="release-(again|go_on|tailor_again|leave_out|resume|end)"/g)).toHaveLength(4);
+		expect(stop).not.toContain('release-leave_out');
+		expect(words(part(stop, 'release-go_on'))).toContain('never starts at level');
+		expect(part(html, 'series-step-3')).toContain('Stopped for a Person');
+	});
+
+	it('says that a restart made it, and that nothing was carried on by itself', async () => {
+		const stop = part((await board(stopped({ rule: 'person_stopped', why: ['The service restarted while the series was running.'], choices: ['resume', 'end'] }))).html(), 'series-stop');
+		expect(stop).toContain('data-restart="true"');
+		expect(words(stop)).toContain('Stopped: the Control Service Restarted');
+		expect(words(stop)).toContain('Nothing was carried on by itself');
+	});
+});
+
+describe('the bar', () => {
+	it('keeps Stop in reach of everybody while a step runs, and says what it does', async () => {
+		const html = (await board({ ...second(), state: 'running', to_sign: null }, AGENT_HOLDS)).html();
+		expect(html).toMatch(/aria-disabled="false"[^>]*data-testid="series-stop-act"/);
+		expect(words(part(html, 'series-stop-words'))).toContain('controlled stop, ramping down');
+		expect((await board(stopped())).html()).toMatch(/aria-disabled="true"[^>]*data-testid="series-stop-act"/);
+	});
+
+	it('offers Abort only while a test plays', async () => {
+		const running = { ...second(), state: 'running' as const, to_sign: null };
+		expect((await board(running)).html()).not.toContain('series-abort');
+		expect((await board(running, PERSON_HOLDS, { mimoLive: true })).html()).toContain('series-abort');
+	});
+
+	it("says Simulator Only with the service's reason, and holds Start, on a hardware station", async () => {
+		const ready = { ...first(), state: 'ready' as const, to_sign: null };
+		const html = (await board(ready, PERSON_HOLDS, { hardware: true })).html();
+		expect(words(part(html, 'series-simulator-only'))).toContain(`Simulator Only ${SIMULATOR_ONLY}`);
+		expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="series-start"/);
+		const sim = (await board(ready)).html();
+		expect(sim).not.toContain('series-simulator-only');
+		expect(sim).toMatch(/aria-disabled="false"[^>]*data-testid="series-start"/);
+	});
+
+	it('opens with the saved series to go on with when none is loaded', async () => {
+		const none = { ...first(), state: 'none' as const, name: null, steps: [], to_sign: null, given: null, folder: null, saved: ['20261223T120000Z_Bracket'] };
+		const html = (await board(none)).html();
+		expect(html).toContain('series-resume-20261223T120000Z_Bracket');
+		expect(html).not.toContain('series-stop-act');
+	});
+});
+
+describe('the record', () => {
+	it('names the rule that made each decision, who acted, and the reason a person gave', () => {
+		const html = render(SeriesRecord, { props: { entries: record(), folder: 'x' } }).body.replace(/<!--[^]*?-->/g, '');
+		for (const e of record()) expect(words(part(html, `record-${e.seq}`)), e.rule).toContain(e.rule);
+		const released = record().find((e) => e.rule === 'released')!;
+		expect(words(part(html, `record-${released.seq}`))).toMatch(/A\. Engineer.*Reason given: A bolt was tightened/);
+		expect(words(part(html, `record-${record()[0].seq}`))).toContain('The rules');
+		expect(html.indexOf(`record-${record().at(-1)!.seq}`)).toBeLessThan(html.indexOf(`record-${record()[0].seq}`));
+	});
+});

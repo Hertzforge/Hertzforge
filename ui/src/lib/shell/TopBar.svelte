@@ -8,6 +8,8 @@
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
 	import { db, STATE_WORDS } from '$lib/acquire/words';
+	import SeriesMark from '$lib/acquire/series/SeriesMark.svelte';
+	import { STATE_WORDS as SERIES_STATE_WORDS, STOP_WORDS } from '$lib/acquire/series/seriesWords';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -18,6 +20,13 @@
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
 	/** A live Random run stays in reach from wherever it is not on screen: another workspace, or the test-type chooser. */
 	const away = $derived(app.acquire.isLive && !app.runOnScreen ? app.acquire : null);
+	/** A series under way stays in reach too, from its run's own screen as well. */
+	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
+
+	function toSeries() {
+		app.tests.choose('series');
+		app.go('acquire');
+	}
 </script>
 
 <header class="topbar">
@@ -69,6 +78,15 @@
 					Random {STATE_WORDS[away.run?.state ?? 'running'].toLowerCase()}{#if away.frame?.level_db !== null && away.frame?.level_db !== undefined}<span class="num lv">{db(away.frame.level_db)}</span>{/if}
 				</button>
 				<button class="abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
+			</span>
+		{/if}
+		{#if seriesAway}
+			<span class="runpill" data-testid="series-pill">
+				<button class="go" data-testid="series-pill-go" onclick={toSeries} title="Return to the Series board">
+					<SeriesMark mark={SERIES_STATE_WORDS[seriesAway.state].mark} size={13} />
+					Series: {SERIES_STATE_WORDS[seriesAway.state].word}
+				</button>
+				{#if seriesAway.isLive}<button class="stopseries" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop'}</button>{/if}
 			</span>
 		{/if}
 		{#if app.units.systems.length}
@@ -227,6 +245,15 @@
 
 	.runpill .go svg {
 		animation: pulse 1.2s ease-in-out infinite;
+	}
+
+	.runpill .stopseries {
+		padding: 0 10px;
+		font-weight: var(--weight-strong);
+		color: var(--amber-1);
+		background: var(--amber-weak);
+		border: 0;
+		border-left: 1px solid var(--amber-line);
 	}
 
 	.runpill .abort {

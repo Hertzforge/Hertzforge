@@ -1,0 +1,165 @@
+<script lang="ts">
+	/**
+	 * The series is stopped for a person: the rule that stopped it, what was measured or found, and
+	 * the releases that rule allows and no others, each with what it will do.
+	 */
+	import type { SeriesChoice, SeriesStatus, SeriesStop } from '$lib/protocol/series';
+	import type { SeriesStore } from './seriesStore.svelte';
+	import SeriesFound from './SeriesFound.svelte';
+	import SeriesMark from './SeriesMark.svelte';
+	import UntouchedField from './UntouchedField.svelte';
+	import { afterRestart, releaseWords, RULE_WORDS, stepTitle } from './seriesWords';
+
+	interface Props {
+		series: SeriesStore;
+		status: SeriesStatus;
+		stop: SeriesStop;
+	}
+	let { series, status, stop }: Props = $props();
+
+	const step = $derived(status.steps[stop.step]);
+	const restarted = $derived(afterRestart(stop.why));
+	let choice = $state<SeriesChoice | null>(null);
+	let reason = $state('');
+	let untouched = $state<string | null>(null);
+	const need = $derived(choice !== null && choice !== 'resume');
+	const why = $derived(
+		series.whyNot ??
+			(choice === null
+				? 'Choose what to do.'
+				: need && !reason.trim()
+					? 'Give the reason: it is kept in the record.'
+					: untouched !== null && !untouched.trim()
+						? 'Say how you know nobody has touched the setup, or turn that statement off.'
+						: null)
+	);
+
+	async function release() {
+		if (why || choice === null) return;
+		await series.release(choice, reason, untouched);
+	}
+</script>
+
+<section class="aq-panel stop" aria-labelledby="st-title" data-testid="series-stop" data-rule={stop.rule} data-restart={restarted}>
+	<div class="aq-head">
+		<SeriesMark mark="stopped" />
+		<h2 id="st-title">{restarted ? 'Stopped: the Control Service Restarted' : `Stopped: ${RULE_WORDS[stop.rule]}`}</h2>
+		<span class="aq-sub">Rule <code data-testid="stop-rule">{stop.rule}</code></span>
+	</div>
+	<p class="where">At step {stop.step + 1}, {step ? stepTitle(step) : ''}{stop.test ? `, test ${stop.test}` : ''}. {restarted ? 'Nothing was carried on by itself: a series read back after a restart waits for a person.' : 'It waits for a person, and no further step begins until one releases it.'}</p>
+	<ul class="why" data-testid="stop-why">{#each stop.why as w, i (i)}<li>{w}</li>{/each}</ul>
+	{#if stop.saw}
+		<h3>What Was Found</h3>
+		<SeriesFound saw={stop.saw} />
+	{/if}
+
+	<h3 id="st-do">What May Be Done</h3>
+	<div class="choices" role="radiogroup" aria-labelledby="st-do">
+		{#each stop.choices as c (c)}
+			{@const w = releaseWords(c, stop.rule, step?.step ?? 'run')}
+			<label class:on={choice === c} data-testid="release-{c}">
+				<input type="radio" name="release" value={c} bind:group={choice} />
+				<span><strong>{w.label}</strong><small>{w.does}</small></span>
+			</label>
+		{/each}
+	</div>
+	<label class="lbl" for="st-reason">Reason{choice === 'resume' ? ', if you want one kept' : ''}</label>
+	<textarea id="st-reason" class="field" rows="2" bind:value={reason} data-testid="release-reason" placeholder="In your own words. It is kept in the record as written."></textarea>
+	{#if choice !== null && choice !== 'end'}<UntouchedField bind:value={untouched} id="release" />{/if}
+	<div class="aq-actions">
+		<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="st-why" data-testid="release-act" onclick={release}>{choice === null ? 'Release the Stop' : releaseWords(choice, stop.rule, step?.step ?? 'run').label}</button>
+		<span id="st-why" class="aq-small" data-testid="release-why" aria-live="polite">{why ?? 'Released in your name.'}</span>
+	</div>
+	<p class="aq-small agent">Only a person releases a stop: an agent is refused (person_only).</p>
+</section>
+
+<style>
+	.stop {
+		border: 1.5px solid var(--amber-2);
+	}
+
+	code {
+		font-family: var(--font-mono);
+	}
+
+	.where {
+		font-size: var(--text-sm);
+		color: var(--text-2);
+	}
+
+	.why {
+		margin: var(--sp-2) 0 0;
+		padding-left: var(--sp-4);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-medium);
+		color: var(--text-1);
+	}
+
+	h3 {
+		margin: var(--sp-4) 0 var(--sp-2);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
+	}
+
+	.choices {
+		display: grid;
+		gap: 4px;
+	}
+
+	.choices label {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--sp-2);
+		padding: 7px 10px;
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+	}
+
+	.choices label.on {
+		border-color: var(--blue-2);
+		background: var(--blue-weak);
+	}
+
+	.choices input {
+		margin-top: 3px;
+	}
+
+	.choices strong {
+		display: block;
+		font-size: var(--text-sm);
+	}
+
+	.choices small {
+		font-size: var(--text-xs);
+		color: var(--text-2);
+	}
+
+	.lbl {
+		display: block;
+		margin: var(--sp-3) 0 4px;
+		font-size: var(--text-xs);
+		color: var(--text-2);
+	}
+
+	textarea {
+		width: 100%;
+		height: auto;
+		padding: 8px;
+		resize: vertical;
+	}
+
+	.aq-actions {
+		margin-top: var(--sp-3);
+	}
+
+	.btn.off {
+		opacity: 0.55;
+		cursor: default;
+	}
+
+	.agent {
+		margin-top: var(--sp-2);
+		color: var(--text-2);
+	}
+</style>

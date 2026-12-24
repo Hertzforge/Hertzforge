@@ -15,6 +15,8 @@
 	import MimoShockScreen from '$lib/acquire/mimoshock/MimoShockScreen.svelte';
 	import MimoSineScreen from '$lib/acquire/mimosine/MimoSineScreen.svelte';
 	import MimoTwrScreen from '$lib/acquire/mimotwr/MimoTwrScreen.svelte';
+	import SeriesScreen from '$lib/acquire/series/SeriesScreen.svelte';
+	import { STATE_WORDS as SERIES_STATE_WORDS } from '$lib/acquire/series/seriesWords';
 	import { MTWR_STATE_WORDS } from '$lib/acquire/mimotwr/mtwrWords';
 	import { MSINE_STATE_WORDS } from '$lib/acquire/mimosine/msineWords';
 	import MimoMixedScreen from '$lib/acquire/mimomixed/MimoMixedScreen.svelte';
@@ -78,7 +80,9 @@
 	});
 	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure' && tests.screen !== 'calibrate');
 	const liveWord = $derived(
-		app.acquire.isLive && app.acquire.run
+		app.series.isLive
+			? SERIES_STATE_WORDS[app.series.state].word
+			: app.acquire.isLive && app.acquire.run
 			? STATE_WORDS[app.acquire.run.state]
 			: app.mimo.isLive && app.mimo.status
 				? STATE_WORDS[app.mimo.status.state]
@@ -146,6 +150,8 @@
 	<PlaybackScreen {app} />
 {:else if tests.screen === 'modal_test'}
 	<ModalTestScreen {app} />
+{:else if tests.screen === 'series'}
+	<SeriesScreen {app} />
 {:else}
 	<TestTypeChooser {tests} {liveWord} />
 {/if}{#if paneShown}<AgentGate seat={app.acquire.agentSeat}><ActivityPane feed={app.acquire.agent} connected={app.acquire.connected} /></AgentGate>{/if}

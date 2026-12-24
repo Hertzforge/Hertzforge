@@ -25,6 +25,7 @@ import { MimoSineStore } from '$lib/acquire/mimosine/msineStore.svelte';
 import { MsineViewsState } from '$lib/acquire/mimosine/msineViews.svelte';
 import { MimoMixedStore } from '$lib/acquire/mimomixed/mmixStore.svelte';
 import { MmixViewsState } from '$lib/acquire/mimomixed/mmixViews.svelte';
+import { SeriesStore } from '$lib/acquire/series/seriesStore.svelte';
 import { MimoTwrStore } from '$lib/acquire/mimotwr/mtwrStore.svelte';
 import { MtwrViewsState } from '$lib/acquire/mimotwr/mtwrViews.svelte';
 import { SrsStore } from '$lib/acquire/srs/srsStore.svelte';
@@ -2960,6 +2961,8 @@ export class AppState {
 	readonly mimoMixedViews: MmixViewsState;
 	/** MIMO TWR's setup and run; the station and table are the Acquire store's. */
 	readonly mimoTwr: MimoTwrStore;
+	/** The Series board: the series the service holds, its record and what a person does with it. */
+	readonly series: SeriesStore;
 	/** The MIMO TWR run's pages and this window's subscription. */
 	readonly mimoTwrViews: MtwrViewsState;
 	/** SRS shock's setup and run; the station and table are the Acquire store's. */
@@ -3057,6 +3060,7 @@ export class AppState {
 		this.mimoSine = new MimoSineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoMixed = new MimoMixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoTwr = new MimoTwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.series = new SeriesStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.srs = new SrsStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.sine = new SineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mixed = new MixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -3304,7 +3308,7 @@ export class AppState {
 
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
-		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr);
+		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr, this.series);
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
@@ -3378,6 +3382,9 @@ export class AppState {
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
+			});
+			$effect(() => {
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.series, () => this.control.status === 'open'));
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.playback, () => this.control.status === 'open'));

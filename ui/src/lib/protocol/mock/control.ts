@@ -2304,6 +2304,8 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			},
 
 			// ---- controller and observers -------------------------------------------------------
+			// The mock runs no series: the board opens with none loaded.
+			'series.status': () => ({ state: 'none', name: null, digest: null, step: null, steps: [], runs: { done: 0, of: 0 }, stops: 0, model: null, untouched: null, stop: null, to_sign: null, started_unix: null, started_by: null, signatures: [], folder: null, given: null, saved: [] }),
 			'session.state': (_params, conn): SessionState => ({
 				role: seat?.conn === conn ? 'controller' : 'observer',
 				controller: seatView(),
