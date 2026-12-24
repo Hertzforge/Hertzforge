@@ -19,7 +19,8 @@
 //! - [`check`]: whether a response measured now still matches the stored one;
 //! - [`delay`]: the one delay common to two measurements;
 //! - [`compare`]: two identities side by side, item by item;
-//! - [`ledger`]: the append-only record of the checks made of a model.
+//! - [`ledger`]: the append-only record of the checks made of a model;
+//! - [`hold`]: a model in a run: what a verdict allows and what waits for a person.
 //!
 //! Spectral matrices are in the convention of `hertzforge-sdm`, `G = E[X X^H]` per
 //! line. Nothing here drives an output or decides whether a test may run: it says
@@ -35,6 +36,7 @@ pub mod check;
 pub mod compare;
 pub mod delay;
 pub mod header;
+pub mod hold;
 mod json;
 pub mod ledger;
 mod model;
