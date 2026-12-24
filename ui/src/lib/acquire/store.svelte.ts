@@ -51,6 +51,7 @@ import type {
 import { CONTROL_TOPICS as T, dt9837StationOf, niStationOf } from '$lib/protocol/types';
 import type { Dt9837Device, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
+import { askAgainUnanswered } from './recheck.svelte';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
@@ -567,6 +568,11 @@ export class AcquireState {
 					write(this.localStore, SETUP_KEY, JSON.stringify(snapshot, nanOut));
 				});
 			});
+			askAgainUnanswered(
+				this,
+				() => this.checkedKey === this.setupKey,
+				() => this.scheduleSetupCheck()
+			);
 		});
 	}
 

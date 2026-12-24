@@ -15,7 +15,39 @@ interface CheckedStore {
 	readonly key: string;
 	/** The draft the check was made of; empty when no check stands. */
 	checkedKey: string;
+	/** A check is under way. */
+	readonly checking: boolean;
 	scheduleCheck(): void;
+}
+
+/** How long after a check that got no answer the first new one is asked for, and the longest wait, ms. */
+export const ASK_AGAIN_MS = 2000;
+const ASK_AGAIN_MAX_MS = 30_000;
+
+/**
+ * Ask again when a check ends with no answer: the service was too busy to reply in time. Without
+ * this the setup had no verdict, and Apply Setup waited, until a setting was edited. Each further
+ * try waits twice as long. Called inside a store's `watch`; `answered` says whether the draft as it
+ * stands has its verdict.
+ */
+export function askAgainUnanswered(store: { readonly checking: boolean }, answered: () => boolean, ask: () => void) {
+	let asked = false;
+	let wait = ASK_AGAIN_MS;
+	$effect(() => {
+		if (store.checking) {
+			asked = true;
+			return;
+		}
+		if (!asked) return;
+		asked = false;
+		if (untrack(answered)) {
+			wait = ASK_AGAIN_MS;
+			return;
+		}
+		const timer = setTimeout(ask, wait);
+		wait = Math.min(2 * wait, ASK_AGAIN_MAX_MS);
+		return () => clearTimeout(timer);
+	});
 }
 
 /**
@@ -23,6 +55,11 @@ interface CheckedStore {
  * `watch`. `due` names any other reason a check is wanted.
  */
 export function recheckOnChange(store: CheckedStore, drafts: boolean, due: () => boolean = () => false) {
+	askAgainUnanswered(
+		store,
+		() => !drafts || !store.key || store.checkedKey === store.key,
+		() => store.scheduleCheck()
+	);
 	let judged: string | null = null;
 	$effect(() => {
 		const key = store.key;

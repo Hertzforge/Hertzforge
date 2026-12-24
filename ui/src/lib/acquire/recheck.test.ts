@@ -17,6 +17,7 @@ import { MimoTwrStore } from './mimotwr/mtwrStore.svelte';
 import { MixedStore } from './mixed/mixedStore.svelte';
 import { ModalTestStore } from './modal_test/modalTestStore.svelte';
 import { PlaybackStore } from './playback/playbackStore.svelte';
+import { ASK_AGAIN_MS } from './recheck.svelte';
 import { RecorderStore } from './recorder/recorderStore.svelte';
 import { ShockStore } from './shock/shockStore.svelte';
 import { SineStore } from './sine/sineStore.svelte';
@@ -132,5 +133,30 @@ describe('the check of a setup follows the channel table and the station', () =>
 		acq.chooseStation('dt9837');
 		expect(await acq.useStation()).toBe(true);
 		await until(() => asked() > n, 'a check against the new station');
+	});
+
+	it.each(Object.entries(stores))('asks for %s again when the service gave no answer', async (method, make) => {
+		const { client, acq } = await screen();
+		// The first checks are lost, as when the service is too busy to answer in time.
+		let asked = 0;
+		let busy = true;
+		const request = client.request.bind(client);
+		client.request = ((m: string, params: Record<string, unknown> = {}, ...rest: []) => {
+			if (m !== method || params.dry_run !== true) return request(m, params, ...rest);
+			asked++;
+			return busy ? new Promise((_, no) => setTimeout(() => no(new Error('no response')), 20)) : request(m, params, ...rest);
+		}) as typeof client.request;
+		const store = make(acq);
+		if (store !== acq) Object.defineProperty(store, 'local', { value: {} });
+		stops.push(store.watch());
+		await until(() => asked > 0, 'the first check');
+		for (let n = 0; n !== asked || store.checking; ) {
+			n = asked;
+			await new Promise((r) => setTimeout(r, 100));
+		}
+		// Nothing is edited and nothing else changes from here.
+		busy = false;
+		const lost = asked;
+		await until(() => asked > lost, 'the check asked for again', ASK_AGAIN_MS + 4000);
 	});
 });
