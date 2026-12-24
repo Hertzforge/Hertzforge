@@ -477,6 +477,12 @@ impl FinderConfig {
             self.ceiling_share > 0.0 && self.ceiling_share <= 1.0,
             "the ceiling is a share of the highest response asked for, above 0 and at most 1",
         )?;
+        // Exposure is a power over the ceiling's; so near zero it can not be worked out, and
+        // a budget that is not a number holds nothing back.
+        need(
+            self.ceiling_share.powi(4).is_normal(),
+            "the ceiling is too low to plan a run at it; raise it",
+        )?;
         need(
             !self.ladder_db.is_empty()
                 && self.ladder_db.iter().all(|x| x.is_finite() && *x <= 0.0)

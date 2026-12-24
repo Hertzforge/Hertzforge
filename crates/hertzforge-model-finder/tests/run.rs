@@ -1119,7 +1119,7 @@ fn said(change: impl Fn(&mut FinderConfig)) -> Result<Vec<String>, String> {
 #[test]
 fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
     type Change = fn(&mut FinderConfig);
-    let refused: [Change; 13] = [
+    let refused: [Change; 15] = [
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = f64::NAN,
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = -100.0,
         |c| c.protections.measured_limit.as_mut().unwrap().cut_db = f64::INFINITY,
@@ -1133,6 +1133,8 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         |c| c.retry_drop_db = -20.0,
         |c| c.bands.most_widening = f64::INFINITY,
         |c| c.survey.most_rise_db = f64::NAN,
+        |c| c.ceiling_share = 1e-160,
+        |c| c.ceiling_share = 1e-302,
     ];
     for (i, change) in refused.into_iter().enumerate() {
         assert!(said(change).is_err(), "setting {i}");
