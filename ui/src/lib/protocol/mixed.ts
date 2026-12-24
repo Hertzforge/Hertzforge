@@ -532,7 +532,9 @@ export type MixedTrip = MixedTripWhere &
 		| { kind: 'oscillator_range'; requested_hz: number; fs_hz: number }
 		| { kind: 'kinematic'; channel: number; axis: 'accel' | 'velocity' | 'displacement'; value: number; limit: number }
 		| { kind: 'drive_vpk'; vpk: number; abort_vpk: number }
-		| { kind: 'drive_vrms'; realized_vrms: number; limit_vrms: number }
+		| { kind: 'random_vrms'; realized_vrms: number; limit_vrms: number }
+		| { kind: 'overload'; channel: number }
+		| { kind: 'station'; message: string }
 		| {
 				kind: 'watchdog';
 				channel: number;

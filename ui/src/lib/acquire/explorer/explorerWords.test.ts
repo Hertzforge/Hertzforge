@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ExplorerState } from '$lib/protocol/explorer';
-import { answerWords, endWords, EXPLORER_OUTCOME_WORDS, EXPLORER_PHASE_WORDS, EXPLORER_STATE_WORDS, explorerLevelStatus, explorerOutcomeTone, explorerStateFact, explorerTripFacts, hz, motionWords, octaveStep, sweepWords, vpk } from './explorerWords';
+import { answerWords, endWords, EXPLORER_OUTCOME_WORDS, EXPLORER_PHASE_WORDS, EXPLORER_STATE_WORDS, EXPLORER_TRIP_WORDS, explorerLevelStatus, explorerOutcomeTone, explorerStateFact, explorerTripFacts, hz, motionWords, octaveStep, sweepWords, vpk } from './explorerWords';
 
 type Card = Parameters<typeof explorerLevelStatus>[0];
 const run = (more: Partial<NonNullable<Card>>): Card => ({ state: 'running', phase: 'steady', frequency_hz: 251.3, target_hz: 251.3, drive_vpk: 0.2, target_vpk: 0.2, sweep: null, band_hz: [20, 2000], stall: null, end: null, ...more });
@@ -37,6 +37,8 @@ describe('the Explorer words', () => {
 	});
 
 	it('give an Explorer trip its facts in their units', () => {
+		expect(EXPLORER_TRIP_WORDS.input_overload).toBe('Input Overload');
+		expect(explorerTripFacts({ kind: 'input_overload', at_hz: 250, channel: 2, value: 9.91, limit: 9.8 }).map((f) => f.value)).toEqual(['250 Hz', '2', '9.91', '9.8']);
 		expect(explorerTripFacts({ kind: 'watchdog', at_hz: 250, channel: 1, axis: 'accel', value: 0.1532, limit: 0.15 })).toEqual([
 			{ label: 'At', value: '250.0 Hz' },
 			{ label: 'Channel', value: '1' },

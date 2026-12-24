@@ -127,6 +127,11 @@ pub enum TripFacts {
         reason: &'static str,
         consecutive: u64,
     },
+    InputOverload {
+        channel: u32,
+        value: f64,
+        limit: f64,
+    },
 }
 
 /// A trip: its facts, the play it came at and the level.
@@ -149,6 +154,7 @@ impl Trip {
             TripFacts::Divergence { .. } => "divergence",
             TripFacts::NotConverged { .. } => "not_converged",
             TripFacts::LawFault { .. } => "law_fault",
+            TripFacts::InputOverload { .. } => "input_overload",
         }
     }
 
@@ -226,6 +232,15 @@ impl Trip {
                 put("iterations", Value::from(*iterations));
                 put("error_pct", rn(*error_pct, 2));
                 put("gate_pct", num(*gate_pct));
+            }
+            TripFacts::InputOverload {
+                channel,
+                value,
+                limit,
+            } => {
+                put("channel", Value::from(*channel));
+                put("value", sn(*value, 4));
+                put("limit", sn(*limit, 4));
             }
             TripFacts::LawFault {
                 reason,

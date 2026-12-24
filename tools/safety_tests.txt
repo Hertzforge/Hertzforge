@@ -432,6 +432,9 @@ hertzforge-shock-host   tests/input_overload.rs                an_input_overload
 hertzforge-srs          tests/input_overload.rs                an_input_overload_while_identifying_ends_the_run_before_any_pulse  overload  an SRS input at the end of its range ends the run, named, while it identifies
 hertzforge-srs          tests/input_overload.rs                an_input_overload_on_a_pulse_ends_the_run_and_is_named  overload  an SRS input at the end of its range ends the run, named, on a pulse
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_an_input_overload_ends_the_run_by_name  overload  a MIMO Shock input at the end of its range ends the run, named, in identification and on a pulse
+hertzforge-mixed        tests/identification_protection.rs     an_input_overload_as_the_noise_ends_is_not_passed_over  overload  a Mixed input overload while the identification ramps out still ends the run
+hertzforge-explorer-host tests/explorer_guards.rs              explorer_an_input_overload_aborts_and_names_the_channel  overload  an Explorer input at the end of its range ends the run, named
+sds-control             tests/explorer_sim_run.rs              explorer_sim_9_an_input_overload_aborts_by_name  overload  an Explorer input overload ends the run through the service under its own name
 
 # -------------------------------------------------------------------- underrun
 hertzforge-engine       src/output.rs                          ramp_down_on_low_water_reaches_zero_then_aborts           underrun       a starving output ramps to zero, then aborts
@@ -866,6 +869,9 @@ sds-control             tests/random_stored_model.rs           a_hardware_statio
 sds-control             tests/random_stored_model.rs          a_series_pays_for_one_check_between_two_runs  arm-gate  Random takes an earlier check for its own only when nothing has driven since, on the same unit
 sds-control             tests/random_stored_model.rs          a_stop_during_the_check_after_a_run_leaves_the_test_complete  abort-to-zero  a stop or an abort during the check after a Random run ends the drive and the run
 sds-control             tests/random_stored_model.rs          a_person_may_let_a_run_with_no_bursts_left_identify  authority  in Random only a person lets a run whose check bursts are spent identify in its own way
+sds-control             tests/random_stored_model.rs           many_small_drifts_add_up_to_a_change  arm-gate  in Random small drifts that each pass end in a hold once they add up to a change from the measurement
+sds-control             tests/random_stored_model.rs           a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it  checked-input  in Random a refresh is kept beside the model and is never loaded by itself
+hertzforge-random       tests/held_model.rs                    a_burst_after_a_run_starts_from_zero_drive  abort-to-zero  a check after a Random run starts from zero drive, with nothing left of the run's
 hertzforge-random       tests/held_model.rs                   a_burst_after_a_run_starts_as_quietly_as_one_before_it  drive-abort  the check burst after a Random run plays none of the drive the run still had to come
 hertzforge-random       tests/held_model.rs                    a_burst_is_never_louder_than_the_model_or_the_identification  arm-gate  a Random check burst is never louder than the model was measured at, the identification level or the drive ceiling
 hertzforge-random       tests/held_model.rs                    a_response_far_over_the_prediction_ends_the_burst_at_its_first_step  arm-gate  a Random check burst whose response is far over the prediction ends at its first step
@@ -882,6 +888,9 @@ sds-control             tests/mixed_stored_model.rs           a_hardware_station
 sds-control             tests/mixed_stored_model.rs           a_series_pays_for_one_check_between_two_runs  arm-gate  Mixed Mode takes an earlier check for its own only when nothing has driven since, on the same unit
 sds-control             tests/mixed_stored_model.rs           a_stop_during_the_check_after_a_run_leaves_the_test_complete  abort-to-zero  a stop or an abort during the check after a Mixed Mode run ends the drive and the run
 sds-control             tests/mixed_stored_model.rs           a_person_may_let_a_run_with_no_bursts_left_identify  authority  in Mixed Mode only a person lets a run whose check bursts are spent identify in its own way
+sds-control             tests/mixed_stored_model.rs            many_small_drifts_add_up_to_a_change  arm-gate  in Mixed Mode small drifts that each pass end in a hold once they add up to a change from the measurement
+sds-control             tests/mixed_stored_model.rs            a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it  checked-input  in Mixed Mode a refresh is kept beside the model and is never loaded by itself
+hertzforge-mixed        tests/held_model.rs                    a_burst_after_a_run_starts_from_zero_drive  abort-to-zero  a check after a Mixed Mode run starts from zero drive, with nothing left of the run's
 hertzforge-mixed        tests/held_model.rs                   a_burst_after_a_run_plays_none_of_the_runs_tones  drive-abort  the check burst after a Mixed Mode run plays no tone and none of the drive the run still had to come
 hertzforge-mixed        tests/held_model.rs                   a_burst_is_never_louder_than_the_model_or_the_identification  arm-gate  a Mixed Mode check burst is never louder than the model was measured at, the identification level or its drive limit
 hertzforge-mixed        tests/held_model.rs                   a_response_far_over_the_prediction_ends_the_burst_at_its_first_step  arm-gate  a Mixed Mode check burst whose response is far over the prediction ends at its first step
@@ -901,6 +910,9 @@ sds-control             tests/twr_stored_model.rs             a_series_pays_for_
 sds-control             tests/twr_stored_model.rs             a_plain_run_between_two_tests_ends_what_a_check_said  arm-gate  a TWR run without a stored model counts as a drive since the last check, so the next run plays its own
 sds-control             tests/twr_stored_model.rs             a_stop_during_the_check_after_a_run_leaves_the_test_complete  abort-to-zero  a stop or an abort during the check after a TWR run ends the drive and the run
 sds-control             tests/twr_stored_model.rs             a_person_may_let_a_run_with_no_bursts_left_identify  authority  in TWR only a person lets a run whose check bursts are spent identify in its own way
+sds-control             tests/twr_stored_model.rs              many_small_drifts_add_up_to_a_change  arm-gate  in TWR small drifts that each pass end in a hold once they add up to a change from the measurement
+sds-control             tests/twr_stored_model.rs              a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it  checked-input  in TWR a refresh is kept beside the model and is never loaded by itself
+hertzforge-twr          tests/held_model.rs                    a_burst_after_a_run_starts_from_zero_drive  abort-to-zero  a check after a TWR run starts from zero drive, with nothing left of the run's
 hertzforge-twr          tests/held_model.rs                   a_burst_is_never_louder_than_the_model_or_the_identification  arm-gate  a TWR check burst is never louder than the model was measured at or the identification
 hertzforge-twr          tests/held_model.rs                   a_response_far_over_the_prediction_ends_the_burst_at_its_first_step  arm-gate  a TWR check burst whose response is far over the prediction ends at its first step
 hertzforge-twr          tests/held_model.rs                   a_protection_ends_the_run_during_a_burst  drive-abort  the protections of an identification end the run during a TWR check burst

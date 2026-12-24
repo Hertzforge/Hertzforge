@@ -551,11 +551,10 @@ pub fn end_of_trip(t: &hertzforge_shock_host::TripRecord, predicted_db: f64) -> 
             message: format!("The pre-fire check refused to fire: {reason}"),
             trip: None,
         },
-        // An input's range is a limit on its channel; the message says which it was.
         TripKind::InputOverload(o) => aborted(
             sentence(&o.to_string()),
             trip(
-                TripFacts::Monitor {
+                TripFacts::InputOverload {
                     channel: o.channel,
                     value: o.value,
                     limit: o.limit,

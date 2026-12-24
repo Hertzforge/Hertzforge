@@ -665,7 +665,7 @@ async fn an_input_overload_ends_the_run_and_names_the_channel() {
             "{range_g} g: {message}"
         );
         let trip = &end["end"]["trip"];
-        assert_eq!(trip["kind"], "monitor", "{end}");
+        assert_eq!(trip["kind"], "input_overload", "{end}");
         assert_eq!(trip["channel"], 1, "{end}");
         assert!(trip["value"].as_f64() >= trip["limit"].as_f64(), "{end}");
         let pulses = rows(&mut c).await.len();

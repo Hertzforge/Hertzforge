@@ -1755,7 +1755,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_resolution",
-               "start_at_level_not_offered", "no_recent_check"]
+               "start_at_level_not_offered", "no_recent_check", "model_is_refresh"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4346,8 +4346,9 @@
             "alarms": {"$ref": "#/$defs/mimoModelAlarms"}
           }
         },
+        "against_refresh": {"$ref": "#/$defs/modelAgainstRefresh"},
         "renewed": {
-          "description": "The model stored from a check after the run in place of one that had drifted a little.",
+          "description": "The refresh kept beside the model from a check after the run, when it had drifted a little.",
           "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
           "properties": {"path": {"type": "string", "minLength": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"}}
         },
@@ -4404,6 +4405,26 @@
       "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"},
                      "resonance": {"type": "boolean"}}
     },
+    "modelRefresh": {
+      "description": "The model's newest refresh that covers this test, which the run starts from, and why a newer one could not be read.",
+      "type": "object", "required": ["used", "problem"], "additionalProperties": false,
+      "properties": {
+        "used": {"type": ["object", "null"], "required": ["seq", "run_uid", "at_unix", "content_hash", "path"], "additionalProperties": false,
+                 "properties": {"seq": {"type": "integer", "minimum": 1}, "run_uid": {"type": "string", "minLength": 1}, "at_unix": {"type": "number"},
+                                "content_hash": {"$ref": "#/$defs/mimoModelHash"}, "path": {"type": "string", "minLength": 1}}},
+        "problem": {"type": ["string", "null"]}
+      }
+    },
+    "modelAgainstRefresh": {
+      "description": "The same burst compared with the model's refresh.",
+      "type": "object", "required": ["seq", "content_hash", "verdict", "would_read", "reading", "alarms"], "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "would_read": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]},
+        "reading": {"$ref": "#/$defs/mimoModelReading"}, "alarms": {"$ref": "#/$defs/mimoModelAlarms"}
+      }
+    },
     "modelTimes": {
       "description": "How long the drive plays in this test's own identification and in a check burst, about, and the mode a load without one takes.",
       "type": ["object", "null"], "required": ["identification_s", "check_burst_s", "default_mode", "message"], "additionalProperties": false,
@@ -4423,6 +4444,7 @@
         "content_hash": {"$ref": "#/$defs/mimoModelHash"},
         "ledger": {"type": "string", "minLength": 1},
         "history": {"$ref": "#/$defs/mimoModelLedger"},
+        "refresh": {"$ref": "#/$defs/modelRefresh"},
         "source": {"$ref": "#/$defs/source"},
         "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
         "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},
@@ -4475,7 +4497,7 @@
           "type": ["object", "null"], "required": ["because", "message"], "additionalProperties": false,
           "properties": {
             "because": {"type": "array", "minItems": 1, "items": {
-              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "changed_in_run"]}},
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "changed_in_run", "added_up"]}},
             "message": {"type": "string", "minLength": 1}
           }
         },
@@ -4597,7 +4619,7 @@
             "type": "object", "required": ["source", "by", "at_unix", "utc_offset_s", "run", "software"], "additionalProperties": false,
             "properties": {
               "source": {"$ref": "#/$defs/source"},
-              "by": {"enum": ["model_finder", "stored_from_test", "converted", "computed"]},
+              "by": {"enum": ["model_finder", "stored_from_test", "refreshed", "converted", "computed"]},
               "at_unix": {"type": "number"},
               "utc_offset_s": {"type": ["integer", "null"]},
               "run": {"type": ["object", "null"], "required": ["run_uid", "test"], "additionalProperties": false,
@@ -6420,6 +6442,7 @@
             "drive_vpk",
             "accel",
             "monitor",
+            "input_overload",
             "divergence",
             "not_converged",
             "law_fault"
@@ -6622,6 +6645,30 @@
           "required": [
             "reason",
             "consecutive"
+          ]
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "input_overload"
+            },
+            "channel": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "channel",
+            "value",
+            "limit"
           ]
         }
       ]
@@ -9171,6 +9218,7 @@
             "drive_vpk",
             "accel",
             "monitor",
+            "input_overload",
             "not_converged",
             "law_fault"
           ]
@@ -9335,6 +9383,30 @@
           "required": [
             "reason",
             "consecutive"
+          ]
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "input_overload"
+            },
+            "channel": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "channel",
+            "value",
+            "limit"
           ]
         }
       ]
@@ -13651,7 +13723,7 @@
     "twrRunState": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "held", "stopping", "finished"]},
     "twrPhase": {"enum": ["idle", "feasibility_blocked", "armed", "sysid", "iterating", "playing", "waiting", "holding", "awaiting_review", "coherence_hold", "stopping", "stopped", "aborted", "model_check", "check_burst"]},
     "twrLawFaultReason": {"enum": ["error", "panicked", "over_budget", "over_memory", "wrong_length", "non_finite", "undeclared_value", "too_many_values", "peak_rise", "bin_rise", "predicted_peak", "first_drive"]},
-    "twrTrip": {"type": "object", "required": ["kind", "play", "at_level_db"], "properties": {"kind": {"enum": ["envelope", "drive_vpk", "drive_rms", "response_rms", "alignment", "coverage", "divergence", "not_converged", "law_fault"]}, "play": {"type": ["integer", "null"], "minimum": 0}, "at_level_db": {"type": ["number", "null"]}}, "oneOf": [{"properties": {"kind": {"const": "envelope"}, "in_play": {"type": "boolean"}, "worst_frac": {"type": "number", "minimum": 0}, "abort_frac": {"type": "number", "exclusiveMinimum": 0}, "samples": {"type": "integer", "minimum": 0}, "at_sample": {"type": "integer", "minimum": 0}}, "required": ["in_play", "worst_frac", "abort_frac", "samples", "at_sample"]}, {"properties": {"kind": {"const": "drive_vpk"}, "vpk": {"type": "number", "minimum": 0}, "ceiling_vpk": {"type": "number", "exclusiveMinimum": 0}, "predicted": {"type": "boolean"}}, "required": ["vpk", "ceiling_vpk", "predicted"]}, {"properties": {"kind": {"const": "drive_rms"}, "vrms": {"type": "number", "minimum": 0}, "limit_vrms": {"type": "number", "exclusiveMinimum": 0}}, "required": ["vrms", "limit_vrms"]}, {"properties": {"kind": {"const": "response_rms"}, "rms": {"type": "number", "minimum": 0}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["rms", "limit"]}, {"properties": {"kind": {"const": "alignment"}, "lag_frames": {"type": "number"}, "identification_lag_frames": {"type": "number"}, "drift_frames": {"type": "number"}, "limit_frames": {"type": "number", "exclusiveMinimum": 0}}, "required": ["lag_frames", "identification_lag_frames", "drift_frames", "limit_frames"]}, {"properties": {"kind": {"const": "coverage"}, "coverage": {"type": "number", "minimum": 0}, "min_band_energy": {"type": "number", "minimum": 0}, "error_floor_pct": {"type": "number", "minimum": 0}}, "required": ["coverage", "min_band_energy", "error_floor_pct"]}, {"properties": {"kind": {"const": "divergence"}, "plays": {"type": "integer", "minimum": 0}, "error_pct": {"type": "number", "minimum": 0}}, "required": ["plays", "error_pct"]}, {"properties": {"kind": {"const": "not_converged"}, "iterations": {"type": "integer", "minimum": 0}, "error_pct": {"type": "number", "minimum": 0}, "gate_pct": {"type": "number", "exclusiveMinimum": 0}}, "required": ["iterations", "error_pct", "gate_pct"]}, {"properties": {"kind": {"const": "law_fault"}, "reason": {"$ref": "#/$defs/twrLawFaultReason"}, "consecutive": {"type": "integer", "minimum": 0}}, "required": ["reason", "consecutive"]}]},
+    "twrTrip": {"type": "object", "required": ["kind", "play", "at_level_db"], "properties": {"kind": {"enum": ["envelope", "drive_vpk", "drive_rms", "response_rms", "alignment", "coverage", "divergence", "not_converged", "law_fault", "input_overload"]}, "play": {"type": ["integer", "null"], "minimum": 0}, "at_level_db": {"type": ["number", "null"]}}, "oneOf": [{"properties": {"kind": {"const": "envelope"}, "in_play": {"type": "boolean"}, "worst_frac": {"type": "number", "minimum": 0}, "abort_frac": {"type": "number", "exclusiveMinimum": 0}, "samples": {"type": "integer", "minimum": 0}, "at_sample": {"type": "integer", "minimum": 0}}, "required": ["in_play", "worst_frac", "abort_frac", "samples", "at_sample"]}, {"properties": {"kind": {"const": "drive_vpk"}, "vpk": {"type": "number", "minimum": 0}, "ceiling_vpk": {"type": "number", "exclusiveMinimum": 0}, "predicted": {"type": "boolean"}}, "required": ["vpk", "ceiling_vpk", "predicted"]}, {"properties": {"kind": {"const": "drive_rms"}, "vrms": {"type": "number", "minimum": 0}, "limit_vrms": {"type": "number", "exclusiveMinimum": 0}}, "required": ["vrms", "limit_vrms"]}, {"properties": {"kind": {"const": "response_rms"}, "rms": {"type": "number", "minimum": 0}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["rms", "limit"]}, {"properties": {"kind": {"const": "alignment"}, "lag_frames": {"type": "number"}, "identification_lag_frames": {"type": "number"}, "drift_frames": {"type": "number"}, "limit_frames": {"type": "number", "exclusiveMinimum": 0}}, "required": ["lag_frames", "identification_lag_frames", "drift_frames", "limit_frames"]}, {"properties": {"kind": {"const": "coverage"}, "coverage": {"type": "number", "minimum": 0}, "min_band_energy": {"type": "number", "minimum": 0}, "error_floor_pct": {"type": "number", "minimum": 0}}, "required": ["coverage", "min_band_energy", "error_floor_pct"]}, {"properties": {"kind": {"const": "divergence"}, "plays": {"type": "integer", "minimum": 0}, "error_pct": {"type": "number", "minimum": 0}}, "required": ["plays", "error_pct"]}, {"properties": {"kind": {"const": "not_converged"}, "iterations": {"type": "integer", "minimum": 0}, "error_pct": {"type": "number", "minimum": 0}, "gate_pct": {"type": "number", "exclusiveMinimum": 0}}, "required": ["iterations", "error_pct", "gate_pct"]}, {"properties": {"kind": {"const": "law_fault"}, "reason": {"$ref": "#/$defs/twrLawFaultReason"}, "consecutive": {"type": "integer", "minimum": 0}}, "required": ["reason", "consecutive"]}, {"properties": {"kind": {"const": "input_overload"}, "channel": {"type": "integer", "minimum": 0}, "value": {"type": "number", "minimum": 0}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "value", "limit"]}]},
     "twrEnd": {"type": ["object", "null"], "required": ["outcome", "message", "at_s", "level_db", "play", "frames_done", "trip"], "additionalProperties": false, "properties": {"outcome": {"enum": ["completed", "operator_stop", "operator_abort", "safe_stop", "aborted", "not_converged", "law_fault", "fault"]}, "message": {"type": "string", "minLength": 1}, "at_s": {"type": ["number", "null"], "minimum": 0}, "level_db": {"type": ["number", "null"]}, "play": {"type": ["integer", "null"], "minimum": 0}, "frames_done": {"type": ["integer", "null"], "minimum": 0}, "trip": {"oneOf": [{"$ref": "#/$defs/twrTrip"}, {"type": "null"}]}}},
     "twrPlaysCount": {"type": "object", "additionalProperties": false, "properties": {"done": {"type": "integer", "minimum": 0}, "at_level": {"type": "integer", "minimum": 0}, "of_level": {"type": "integer", "minimum": 0}, "playback": {"type": "integer", "minimum": 0}, "of_playback": {"type": "integer", "minimum": 0}}, "required": ["done", "at_level", "of_level", "playback", "of_playback"]},
     "twrIdentificationFacts": {"type": "object", "additionalProperties": false, "properties": {"excitation": {"enum": ["random", "log_chirp"]}, "drive_vrms": {"type": "number", "minimum": 0}, "drive_vpk": {"type": "number", "minimum": 0}, "coherence_mean": {"type": ["number", "null"], "minimum": 0, "maximum": 1}, "min_mean_coherence": {"type": "number", "exclusiveMinimum": 0}, "coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1}, "lag_frames": {"type": ["number", "null"]}, "lag_source": {"enum": ["measured", "derived"]}, "passed": {"type": "boolean"}}, "required": ["excitation", "drive_vrms", "drive_vpk", "coherence_mean", "min_mean_coherence", "coverage", "lag_frames", "lag_source", "passed"]},
@@ -13712,7 +13784,7 @@
     "explorerPhase": {"enum": ["idle", "priming", "quiet", "ramping", "sweeping", "at_edge", "steady", "ramping_down", "stopped", "aborted", "faulted"]},
     "explorerOutcome": {"enum": ["operator_stop", "safe_stop", "limit_stop", "operator_abort", "aborted", "fault", "arm_refused"]},
     "explorerStopCause": {"enum": ["operator", "safe_stop", "shutdown", "limit"]},
-    "explorerTrip": {"type": "object", "required": ["kind", "at_hz"], "properties": {"kind": {"enum": ["watchdog", "drive_vpk", "limit"]}, "at_hz": {"type": ["number", "null"]}}, "oneOf": [{"properties": {"kind": {"const": "watchdog"}, "channel": {"type": "integer", "minimum": 0}, "axis": {"enum": ["accel", "velocity", "displacement"]}, "value": {"type": "number"}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "axis", "value", "limit"]}, {"properties": {"kind": {"const": "drive_vpk"}, "vpk": {"type": "number", "minimum": 0}, "ceiling_vpk": {"type": "number", "exclusiveMinimum": 0}}, "required": ["vpk", "ceiling_vpk"]}, {"properties": {"kind": {"const": "limit"}, "channel": {"type": "integer", "minimum": 0}, "axis": {"enum": ["velocity", "displacement"]}, "value": {"type": "number"}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "axis", "value", "limit"]}]},
+    "explorerTrip": {"type": "object", "required": ["kind", "at_hz"], "properties": {"kind": {"enum": ["watchdog", "drive_vpk", "limit", "input_overload"]}, "at_hz": {"type": ["number", "null"]}}, "oneOf": [{"properties": {"kind": {"const": "watchdog"}, "channel": {"type": "integer", "minimum": 0}, "axis": {"enum": ["accel", "velocity", "displacement"]}, "value": {"type": "number"}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "axis", "value", "limit"]}, {"properties": {"kind": {"const": "drive_vpk"}, "vpk": {"type": "number", "minimum": 0}, "ceiling_vpk": {"type": "number", "exclusiveMinimum": 0}}, "required": ["vpk", "ceiling_vpk"]}, {"properties": {"kind": {"const": "limit"}, "channel": {"type": "integer", "minimum": 0}, "axis": {"enum": ["velocity", "displacement"]}, "value": {"type": "number"}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "axis", "value", "limit"]}, {"properties": {"kind": {"const": "input_overload"}, "channel": {"type": "integer", "minimum": 0}, "value": {"type": "number", "minimum": 0}, "limit": {"type": "number", "exclusiveMinimum": 0}}, "required": ["channel", "value", "limit"]}]},
     "explorerEnd": {"type": ["object", "null"], "additionalProperties": false, "properties": {"outcome": {"$ref": "#/$defs/explorerOutcome"}, "message": {"type": "string", "minLength": 1}, "at_s": {"type": ["number", "null"], "minimum": 0}, "at_hz": {"type": ["number", "null"]}, "vpk": {"type": ["number", "null"], "minimum": 0}, "ramp_s": {"type": ["number", "null"], "minimum": 0}, "trip": {"oneOf": [{"$ref": "#/$defs/explorerTrip"}, {"type": "null"}]}}, "required": ["outcome", "message", "at_s", "at_hz", "vpk", "ramp_s", "trip"]},
     "explorerSweep": {"type": "object", "additionalProperties": false, "properties": {"direction": {"$ref": "#/$defs/explorerSweepDirection"}, "rate_oct_per_min": {"type": "number", "minimum": 0}, "halted": {"type": "boolean"}}, "required": ["direction", "rate_oct_per_min", "halted"]},
     "explorerStateGrid": {"type": "object", "additionalProperties": false, "properties": {"requested_fs_hz": {"type": "number", "exclusiveMinimum": 0}, "fs_hz": {"type": "number", "exclusiveMinimum": 0}, "block_frames": {"type": "integer", "minimum": 1}, "lookahead_frames": {"type": "integer", "minimum": 0}, "actual": {"type": "boolean"}}, "required": ["requested_fs_hz", "fs_hz", "block_frames", "lookahead_frames", "actual"]},

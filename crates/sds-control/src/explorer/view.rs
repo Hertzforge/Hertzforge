@@ -82,7 +82,8 @@ pub struct Stall {
 }
 
 /// What a protection saw: `watchdog` (`channel`, `axis`, `value`, `limit`), `drive_vpk`
-/// (`vpk`, `ceiling_vpk`) or `limit` (`channel`, `axis`, `value`, `limit`).
+/// (`vpk`, `ceiling_vpk`), `limit` (`channel`, `axis`, `value`, `limit`) or
+/// `input_overload` (`channel`, `value`, `limit`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trip {
     Watchdog {
@@ -98,6 +99,11 @@ pub enum Trip {
     Limit {
         channel: u32,
         axis: &'static str,
+        value: f64,
+        limit: f64,
+    },
+    InputOverload {
+        channel: u32,
         value: f64,
         limit: f64,
     },
@@ -147,6 +153,17 @@ impl End {
                     value,
                     limit,
                 } => facts("limit", *channel, axis, *value, *limit),
+                Trip::InputOverload {
+                    channel,
+                    value,
+                    limit,
+                } => {
+                    m.insert("kind".into(), Value::from("input_overload"));
+                    m.insert("at_hz".into(), opt_num(self.at_hz));
+                    m.insert("channel".into(), Value::from(*channel));
+                    m.insert("value".into(), num(*value));
+                    m.insert("limit".into(), num(*limit));
+                }
                 Trip::DriveVpk { vpk, ceiling_vpk } => {
                     m.insert("kind".into(), Value::from("drive_vpk"));
                     m.insert("at_hz".into(), opt_num(self.at_hz));

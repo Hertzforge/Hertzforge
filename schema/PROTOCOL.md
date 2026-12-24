@@ -2138,6 +2138,7 @@ plain words: it never names a protocol method.
 | `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
 | `model_hardware_off` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level`, or with `check_after` in any mode, on a hardware station: nothing made from a stored model is played there | |
 | `no_recent_check` | `refused` | `random.model.check`, `mixed.model.check`, `twr.model.check` with `recent`: no earlier check stands in for this run's. The message says why | |
+| `model_is_refresh` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: the folder holds a refresh, made by a check after a test. The message names the model it was made of, which is the one to load | |
 | `start_at_level_not_offered` | `refused` | `twr.model.load` in `start_at_level`: the module offers no start at level | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
@@ -3335,7 +3336,7 @@ model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs
   of their own and are taken.
 - `mode` may be left out. The test then takes `compare` where the check burst drives for longer than
   the test's own identification, and on a hardware station, and `step` otherwise. `check_after` left
-  out is true in `step` and `start_at_level` and false in `compare`.
+  out is false in every mode: a series asks for it in each of its tests.
 - **`random.model.check`** and **`random.model.acknowledge`** answer with the state object. An
   acknowledgment needs a person.
 - **`random.model.check`** with `recent` true plays no burst. It takes the last check burst of the
@@ -3350,10 +3351,21 @@ model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs
   leaves the run `completed`; an abort or a trip is the run's outcome, and its message says that the
   test had completed. The check has `against_before`, `{"verdict","reading","alarms"}`: the same
   burst compared with the run's own check before it (in `compare`, with its identification). A
-  reading that drifted a little from the model stores a new model beside it, named
-  `renewed` `{"path","content_hash"}`, with the action `burst_refresh`; the old one is not changed.
+  reading that drifted a little is kept beside the model as its refresh, named `renewed`
+  `{"path","content_hash"}`, with the action `burst_refresh`; the model is not changed.
   A change from the model or since the check before the run is written `stopped_for_person`, and
   the next run that uses the model holds for it.
+- A model with a refresh is judged twice by every check. The run starts from the newest refresh
+  that covers this test (its lines and channels), and the state's `model` has
+  `refresh`, `{"used","problem"}`: `used` is `{"seq","run_uid","at_unix","content_hash","path"}`,
+  the ledger entry that made it, or null; `problem` says why a newer one could not be read, or is
+  null. The check's own `verdict`, `reading` and `alarms`, and its ledger entry, are always against
+  the model as it was measured; `against_refresh` is the same burst against the refresh,
+  `{"seq","content_hash","verdict","would_read","reading","alarms"}`. A change from either holds. A
+  change from the measurement that the refresh does not show is small changes that have added up,
+  and `hold.because` has `added_up`. Another refresh is made only of a drift from the newest one.
+- A refresh is not loaded by itself: `random.model.load` refuses one `model_is_refresh` and names
+  the model it was made of, and the preview's modes answer the same.
 - In `step` and `start_at_level` nothing is identified: after the start the run holds in `review`,
   phase `model_check`, until the check is asked for. `random.proceed` does not release that hold.
 - In `start_at_level` the loop engages 6 dB under full level and compares the response with the
@@ -4474,7 +4486,7 @@ the station would open every one as an output and split the one pulse across the
 | `operator_stop` | `shock.stop` |
 | `operator_abort` | `shock.abort` |
 | `safe_stop` | Nobody held control for `timeout_s`, or the service was shut down; `message` says which |
-| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with a `monitor` trip whose `limit` is that 98 %: `message` says it was an input overload |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with an `input_overload` trip |
 | `not_converged` | The iteration limit: `max_pulses_per_level` pulses at one level without a pass, or the run's `max_pulses` |
 | `held` | Identification held the run before any pulse: its mean in-band coherence was under `min_mean_coherence`, or the bins it trusts cover less than `min_band_energy` of the reference's energy; `message` says which |
 | `law_fault` | The law gave no usable drive `law_misses` times in a row, or its seed was refused; nothing more fired. `trip` says why |
@@ -4492,6 +4504,7 @@ prediction before a pulse fired, so nothing was driven for it.
 | `drive_vpk` | `vpk`, `abort_vpk`, `predicted` |
 | `accel` | `predicted_g`, `limit_g` (a predicted response peak the pre-fire check could not bring under the ceiling) |
 | `monitor` | `channel`, `value`, `limit` |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the row's `range_max`), in the row's unit |
 | `divergence` | `pulses`, `error_pct` |
 | `not_converged` | `limit` (`per_level` or `run`), `pulses` |
 | `law_fault` | `reason`, `consecutive` |
@@ -4804,7 +4817,7 @@ whether its fit converged. `record` is absent until the run arms, then Random's
 |---|---|
 | `completed` | The schedule finished |
 | `operator_stop`, `operator_abort`, `safe_stop` | As classical shock's |
-| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with a `monitor` trip whose `limit` is that 98 %: `message` says it was an input overload |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with an `input_overload` trip |
 | `not_converged` | The iteration limit: `max_pulses_per_level` pulses at one level without a pass, or the run's `max_pulses` |
 | `held` | Identification held the run before any pulse: its mean in-band coherence was under `min_mean_coherence` |
 | `law_fault` | The law gave no usable gains `law_misses` times in a row, or its seed was not usable; nothing more fired. `trip` says why |
@@ -4817,6 +4830,7 @@ whether its fit converged. `record` is absent until the run arms, then Random's
 | `drive_vpk` | `vpk`, `abort_vpk`, `predicted` |
 | `accel` | `predicted_g`, `limit_g` (a predicted response peak at or over `abort_factor` times `peak_accel_g`) |
 | `monitor` | `channel`, `value`, `limit` |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the row's `range_max`), in the row's unit |
 | `not_converged` | `limit` (`per_level` or `run`), `pulses` |
 | `law_fault` | `reason`, `consecutive` |
 
@@ -7837,7 +7851,7 @@ clock. The safe stop's countdown (`orphan_s`) is the only number timed by the se
 | `operator_stop` | `twr.stop` |
 | `operator_abort` | `twr.abort` |
 | `safe_stop` | Nobody held control for `timeout_s`, or the service was shut down; `message` says which |
-| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a play) ends here too, with `trip` null: `message` names the channel, its reading and its range |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a play) ends here too, with an `input_overload` trip |
 | `not_converged` | A level spent `max_iterations` correction plays without a gate, under `on_gate_fail` `abort` |
 | `law_fault` | The law gave no usable drive `law_misses` times in a row, or could not be built or seeded; the drive in force replayed through the misses, then the run ended. `trip` says why |
 | `fault` | The run or the station failed, or the delivery path returned no response to judge; `message` is the controller's words |
@@ -7859,6 +7873,7 @@ before a play, so nothing was driven for it. A law whose first drive is refused 
 | `coverage` | `coverage`, `min_band_energy`, `error_floor_pct` |
 | `divergence` | `plays`, `error_pct` |
 | `not_converged` | `iterations`, `error_pct`, `gate_pct` |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the row's `range_max`), in the row's unit |
 | `law_fault` | `reason`, `consecutive` |
 
 A `law_fault` trip's `reason` is `error` (the law reported one, or could not be built),
@@ -8605,7 +8620,8 @@ station at 12 800 Hz:
   down with its own stop. The outcome is `operator_abort`.
 - **The protections.** Every generated sample is checked against `max_drive_vpk`: a sample over it
   is clipped and the run aborts (trip `drive_vpk`). Each enabled row's `abort` limits are checked
-  on every input sample (trip `watchdog`). A second, slower reading of the control row's derived
+  on every input sample (trip `watchdog`). An input sample at 98 % of its row's `range_max` or
+  over aborts the run too, on any enabled input (trip `input_overload`). A second, slower reading of the control row's derived
   velocity and displacement against its limits, once the derived values have settled, ends the
   run with the controlled stop (`limit_stop`). An underrun, a stalled input, a lost device, a
   scheduling fault or a failure of the service's own loop ends the run at once (`fault`). A stall
@@ -8711,6 +8727,7 @@ kind's facts:
 | `watchdog` | `channel`, `axis` (`accel`, `velocity` or `displacement`), `value`, `limit`, in the axis's unit (g, in/s, mil) |
 | `drive_vpk` | `vpk` (the sample's), `ceiling_vpk` |
 | `limit` | `channel`, `axis` (`velocity` or `displacement`), `value`, `limit` |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the row's `range_max`), in the row's unit: an input read a sample there or over, and the run aborts at once |
 
 ### Explorer Survey
 

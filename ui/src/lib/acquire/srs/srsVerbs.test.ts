@@ -8,7 +8,7 @@ import type { SrsPulseRow, SrsState } from '$lib/protocol/srs';
 import type { View } from '$lib/protocol/types';
 import { SRS_PAGE_QUANTITIES, toggleOverlay, withOverlay } from './srsLayout';
 import { srsBarActions, srsModuleVerbs, srsPrimary, type SrsVerbContext } from './srsVerbs';
-import { lastPulseWords, nextPulseWords, notchWords, pulseWords, srsLevelStatus, srsTripFacts, worstBandWords } from './srsWords';
+import { lastPulseWords, nextPulseWords, notchWords, pulseWords, srsLevelStatus, SRS_TRIP_WORDS, srsTripFacts, worstBandWords } from './srsWords';
 
 function state(over: Partial<SrsState> = {}): SrsState {
 	return {
@@ -137,6 +137,9 @@ describe("the level card's words", () => {
 	});
 
 	it("give a trip's facts, a predicted one said so", () => {
+		expect(SRS_TRIP_WORDS.input_overload).toBe('Input Overload');
+		const over = srsTripFacts({ kind: 'input_overload', pulse: 0, at_level_db: null, channel: 2, value: 9.91, limit: 9.8 });
+		expect(over.slice(2).map((f) => f.value)).toEqual(['2', '9.91', '9.8']);
 		const drive = srsTripFacts({ kind: 'drive_vpk', pulse: 0, at_level_db: 0, vpk: 0.412, abort_vpk: 0.38, predicted: true });
 		expect(drive).toContainEqual({ label: 'Pulse', value: 'Before the first pulse' });
 		expect(drive).toContainEqual({ label: 'Found', value: 'On the prediction, before the pulse fired' });

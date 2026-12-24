@@ -17,7 +17,8 @@ import {
 	playWords,
 	twrLevelStatus,
 	twrTripFacts,
-	type TwrRunNow
+	type TwrRunNow,
+	TWR_TRIP_WORDS
 } from './twrWords';
 
 const LEVELS = [-12, -9, -6, -3, 0];
@@ -121,7 +122,8 @@ describe("a TWR trip's facts", () => {
 			{ kind: 'coverage', play: null, at_level_db: null, coverage: 0.82, min_band_energy: 0.9, error_floor_pct: 42 },
 			{ kind: 'divergence', play: 5, at_level_db: -3, plays: 3, error_pct: 30 },
 			{ kind: 'not_converged', play: 8, at_level_db: -12, iterations: 8, error_pct: 50.1, gate_pct: 10 },
-			{ kind: 'law_fault', play: 2, at_level_db: -12, reason: 'over_budget', consecutive: 3 }
+			{ kind: 'law_fault', play: 2, at_level_db: -12, reason: 'over_budget', consecutive: 3 },
+			{ kind: 'input_overload', play: null, at_level_db: -12, channel: 2, value: 9.91, limit: 9.8 }
 		];
 		for (const t of trips) {
 			const f = twrTripFacts(t);
@@ -129,6 +131,12 @@ describe("a TWR trip's facts", () => {
 			expect(f.length).toBeGreaterThan(2);
 			for (const x of f) expect(x.value).not.toMatch(/undefined|NaN/);
 		}
+		expect(TWR_TRIP_WORDS.input_overload).toBe('Input Overload');
+		expect(twrTripFacts(trips[9]).slice(2)).toEqual([
+			{ label: 'Channel', value: '2' },
+			{ label: 'Read', value: '9.91' },
+			{ label: 'Overloads at', value: '9.8' }
+		]);
 		expect(twrTripFacts(trips[1]).find((x) => x.label === 'Found')?.value).toBe('On the prediction, before any play');
 		expect(twrTripFacts(trips[1])[0].value).toBe('Before the first play');
 		expect(twrTripFacts(trips[0]).find((x) => x.label === 'Found')?.value).toBe('During the play, from a block');

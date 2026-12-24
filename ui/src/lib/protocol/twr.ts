@@ -422,6 +422,7 @@ export type TwrTrip = { play: number | null; at_level_db: number | null } & (
 	| { kind: 'coverage'; coverage: number; min_band_energy: number; error_floor_pct: number }
 	| { kind: 'divergence'; plays: number; error_pct: number }
 	| { kind: 'not_converged'; iterations: number; error_pct: number; gate_pct: number }
+	| { kind: 'input_overload'; channel: number; value: number; limit: number }
 	| { kind: 'law_fault'; reason: TwrLawFaultReason; consecutive: number }
 );
 

@@ -767,8 +767,14 @@ pub fn end_of_trip(t: &TwrTrip, message: String) -> EngineEnd {
                 consecutive: 1,
             }),
         ),
-        // The message names the channel and its range.
-        TripKind::InputOverload(_) => ("aborted", None),
+        TripKind::InputOverload(o) => (
+            "aborted",
+            trip(TripFacts::InputOverload {
+                channel: o.channel,
+                value: o.value,
+                limit: o.limit,
+            }),
+        ),
         TripKind::NoResponse => ("fault", None),
     };
     EngineEnd {
