@@ -1435,6 +1435,11 @@ impl Runner {
             }
             Choice::LeaveOut => {
                 if let Some(i) = step.test() {
+                    // What held this test to Step holds the next: no check has read it gone.
+                    let checked = self.m.steps[self.at(Step::CheckBefore(i))].done == Mark::Done;
+                    if checked && self.m.start == Some(Start::Step) {
+                        self.m.step_next = true;
+                    }
                     for s in [
                         Step::Tailor(i),
                         Step::CheckBefore(i),

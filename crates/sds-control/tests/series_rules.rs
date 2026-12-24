@@ -1829,6 +1829,23 @@ fn a_test_left_out_is_not_run_and_the_rest_are() {
 }
 
 /// The last test left out after it was tailored again: nothing is left to sign or run.
+/// The check before the first test read Drifted, so nothing starts at level until a test has run
+/// and been checked: leaving that test out is no check.
+#[test]
+fn a_test_left_out_after_a_check_that_held_it_to_step_holds_the_next_one() {
+    let s = Script::default()
+        .with("before A", check(When::Before, "drifted"))
+        .with("run A", Outcome::NotStarted { why: "no".into() });
+    let (mut r, mut s, _) = run(&series(&["A", "B"]), s);
+    assert_eq!(stopped_by(&r), Rule::RunNotStarted);
+    r.release(&person(), Choice::LeaveOut, "it does not start", 20.0)
+        .unwrap();
+    r.declare_untouched(&person(), "Nobody was at it", 20.0)
+        .unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(s.starts("B"), [Start::Step]);
+}
+
 #[test]
 fn the_last_test_left_out_at_a_second_tailoring_completes_the_series() {
     let mut later = revision("B");
