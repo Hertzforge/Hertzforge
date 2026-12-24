@@ -172,6 +172,8 @@
 	cursor: pointer;
 	font-size: var(--text-sm);
 	user-select: none;
+	/* the hidden box stays in its own label: placed against the page, focus scrolled the whole shell */
+	position: relative;
 }
 
 .aq-switch input {

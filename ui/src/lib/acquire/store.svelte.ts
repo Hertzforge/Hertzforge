@@ -670,7 +670,7 @@ export class AcquireState {
 	}
 
 	/** A note that clears itself after `ms` unless something else has replaced it. */
-	private fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
+	fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
 		this.note = n;
 		// The state holds a proxy of `n`, never `n` itself: compare what it says.
 		setTimeout(() => {
@@ -689,7 +689,7 @@ export class AcquireState {
 			this.fleetingNote(
 				res.resumed
 					? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
-					: { tone: 'info', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' }
+					: { tone: 'info', text: 'This screen was away for longer than the service keeps a seat, by a reload or a lost connection. It has taken control again.' }
 			);
 		} catch (err) {
 			this.setLease(null);

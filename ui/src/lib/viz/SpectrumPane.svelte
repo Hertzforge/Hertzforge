@@ -88,6 +88,8 @@
 		 * not for the window: a PSD's log axes say nothing of a time history's.
 		 */
 		scaleToggle?: boolean;
+		/** On a page that scrolls: the wheel scrolls it, and zooms the plot only with Ctrl, Cmd or Shift held. */
+		wheelNeedsKey?: boolean;
 		/** What is plotted, as the choice of scales is kept: the kinds of the objects selected. */
 		scaleOf?: string;
 		/**
@@ -159,6 +161,7 @@
 		readout = true,
 		copyButton = true,
 		scaleToggle = false,
+		wheelNeedsKey = false,
 		spacing = 'lines',
 		onspacing,
 		bandWidths = [],
@@ -769,7 +772,7 @@
 
 	/** The wheel zooms both axes about the pointer, or over an axis that axis alone; turned sideways, it pans x. */
 	function onWheel(e: WheelEvent) {
-		if (!plot || (e.target as HTMLElement | null)?.closest?.('.inbox, .menu')) return;
+		if (!plot || (wheelNeedsKey && !(e.ctrlKey || e.metaKey || e.shiftKey)) || (e.target as HTMLElement | null)?.closest?.('.inbox, .menu')) return;
 		const box = areaBox();
 		const axes = box && axesAt(e.clientX, e.clientY, box);
 		if (!box || !axes) return;
@@ -1937,7 +1940,7 @@
 				{/each}
 				{#if zoomed || held}
 					<!-- pyqtgraph's A: the ranges were moved by hand, and this views all again -->
-					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>A</button>
+					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>View All</button>
 				{/if}
 			</div>
 		{/if}
