@@ -4,6 +4,8 @@ and computed, and the refusals a client sees."""
 from __future__ import annotations
 
 import asyncio
+import copy
+import dataclasses
 import json
 import shutil
 
@@ -11,8 +13,9 @@ import numpy as np
 import pytest
 from test_article_model_convert import RUN, save_identification
 
+from hertzforge.core import article_model_reading as reading
 from hertzforge.io import article_model
-from hertzforge.service import frames
+from hertzforge.service import article_models, frames
 from hertzforge.service.article_models import CURVES, request
 from hertzforge.service.protocol import ProtocolError
 
@@ -323,3 +326,47 @@ def test_what_a_client_is_refused(method, params, code, message):
     with pytest.raises(ProtocolError) as said:
         request(method, params)
     assert said.value.code == code and message in said.value.message
+
+
+def climbed(change=lambda header: None):
+    """The golden model a climb made, after `change` to its header."""
+    model = article_model.read(GOLDEN / 'article_model_climb')
+    header = copy.deepcopy(model.header)
+    change(header)
+    return dataclasses.replace(model, header=header)
+
+
+def test_a_climb_with_an_abrupt_change_says_so_and_who_let_it_go_on(validate):
+    def jumped(header):
+        header['climb']['bursts'][0]['verdict']['step'] = 'abrupt'
+        header['climb']['bursts'][0]['reasons'] = ['The resonance at 96 Hz is gone.']
+        header['climb']['notes'] = ['Continued after a hold: looked at it (by A Person)']
+
+    said = article_models.summary(climbed(jumped))['climb']
+    assert said['abrupt'] == [{'asked_db': pytest.approx(-6 + 20 * np.log10(0.75)), 'level': 1,
+                               'reasons': ['The resonance at 96 Hz is gone.']}]
+    assert 'Do not rely on the model' in said['abrupt_words']
+    assert said['notes'] == ['Continued after a hold: looked at it (by A Person)']
+    smooth = article_models.summary(climbed())
+    validate(smooth, 'articleModelSummary')
+    assert smooth['climb']['abrupt'] == [] and smooth['climb']['abrupt_words'] is None
+    assert smooth['climb']['ended'] == 'refused'
+
+
+def test_a_climbs_exposure_counts_each_closing_survey_and_each_burst_that_was_cut():
+    def again(header):
+        header['climb']['exposure'].append({'part': 'closing_survey', 'time_s': 4.125,
+                                            'ceiling_s': 0.0425})
+
+    said = reading.exposure(climbed(again))
+    assert [row['what'] for row in said['rows']] == [
+        'level', 'level', 'opening', 'burst', 'closing', 'closing']
+    assert said['total_s'] == pytest.approx(5 * 4.125 + 2.25)
+
+
+def test_a_resonance_not_found_at_a_level_is_named_there():
+    def gone(header):
+        header['levels'][1]['resonances'] = []
+
+    (track,) = reading.resonance_tracks(climbed(gone))['tracks']
+    assert [point['level'] for point in track['points']] == [0] and track['missing'] == [1]

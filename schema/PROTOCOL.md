@@ -1007,7 +1007,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity"}` |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity","climb"?}` |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
@@ -1985,7 +1985,10 @@ header has them, and for a random level `directions`: over every line, how many 
 `measured`, how many are `carried` from an earlier level and how many are `unknown`.
 `highest_level` is the level read when none is asked for. `verified` is always true: a model whose
 hashes do not match is refused. `ignored` lists the members of a later minor version that this
-service does not know, empty otherwise, and a client says so.
+service does not know, empty otherwise, and a client says so. `climb` is there for a model a climb
+made: `ended` and `ended_words`; `abrupt`, the bursts whose response jumped, each with its
+`asked_db` (against the level reference, as a level's), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
+for using the model; and `notes`, which say who released a hold and how the closing survey came out.
 
 `article_model.response` forms the frequency response at `level`, or at the level that reached the
 response nearest `overall_db`, or at the highest. `outside` says whether `overall_db` is `above` or
@@ -2035,12 +2038,14 @@ the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
   be read on.
 - `article_model.resonances` follows each resonance over the levels, by the response reached:
   `tracks`, each `mode` with its `points` and each point's `change` from the one before (`f_hz`,
-  `f_percent`, `damping_ratio`), and `whole`, from the first to the last. A level's `state` is
+  `f_percent`, `damping_ratio`), `missing`, the levels that were searched and did not have it, and
+  `whole`, from the first to the last. A level's `state` is
   `found`, `none_found` when its table is empty or `not_made` when it has none; `made` is false when
   no level has a table, which a client says in place of an empty plot.
 - `article_model.exposure` is the time the article was driven: `rows` for each level and for each
-  survey no level holds (`what` is `opening` or `closing`, at the response of `level`), and
-  `total_s`. `lower_bound` marks a time known only from the averaged record.
+  survey or burst no level holds (`what` is `opening` or `closing`, at the response of `level`, or
+  `burst`, one that was cut or held, with a null `level`), and `total_s`. Every closing survey of a
+  climb has its row. `lower_bound` marks a time known only from the averaged record.
 - `article_model.directions` says, for each random level, which drive directions it measured:
   `strengths`, a row a direction, the strongest first, with the lines it was `measured` on,
   `carried` on (from which level) and `unknown` on; and `spans`, the runs of lines with one set of
@@ -9931,12 +9936,12 @@ again after each burst. A level that has been played keeps the last one.
 | `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at in the measured band, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey. A level it was not found at has no entry |
 | `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s`, the budget in force, and `left_s`; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
+| `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 | `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`, `coming_back`), `label`, `message`, `reading`, `current_below`, `changed_above`, `surveys` and `after_s`. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `drifted` and `changed` that it did not come nearer in all that time. The verdict is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. Null before |
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
 | `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at"}`, below |
-| `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 
 Every gauge and drive is named by its channel table `index`.
 

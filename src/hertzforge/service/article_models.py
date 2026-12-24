@@ -232,6 +232,9 @@ def summary(model: article_model.ArticleModel) -> dict[str, Any]:
            'storage': header['storage'], 'level_reference': header['level_reference'],
            'levels': levels, 'highest_level': model.highest_level(),
            'validity': header['validity']}
+    climbed = reading.climb(model)
+    if climbed is not None:
+        out['climb'] = climbed
     if 'unit' in identity:
         out['unit'] = identity['unit']
     if 'declared' in identity['setup']:

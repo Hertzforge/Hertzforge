@@ -155,8 +155,9 @@ def resonance_tracks(model: ArticleModel) -> dict[str, Any]:
     dict
         `made`, whether any level has a table; `levels`, each with its
         `level`, `reached_db` and `state`; and `tracks`, by mode, each with its
-        `mode`, `points` and `whole`, the change from its first point to its
-        last (None for a single point).
+        `mode`, `points`, `missing`, the levels that were searched and did not
+        have it, and `whole`, the change from its first point to its last (None
+        for a single point).
     """
     levels = [{'level': i, 'reached_db': level['reached'].get('overall_db'),
                'state': ('not_made' if 'resonances' not in level else
@@ -171,7 +172,9 @@ def resonance_tracks(model: ArticleModel) -> dict[str, Any]:
             held.append({'level': row['level'], 'reached_db': row['reached_db'],
                          'f_hz': found['f_hz'], 'damping_ratio': found['damping_ratio'],
                          'change': _change(held[-1], found) if held else None})
+    searched = [row['level'] for row in levels if row['state'] != 'not_made']
     tracks = [{'mode': mode, 'points': held,
+               'missing': [i for i in searched if i not in {p['level'] for p in held}],
                'whole': _change(held[0], held[-1]) if len(held) > 1 else None}
               for mode, held in points.items()]
     tracks.sort(key=lambda track: (track['points'][0]['f_hz'], track['mode']))
@@ -190,9 +193,11 @@ def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, floa
 
 def exposure(model: ArticleModel) -> dict[str, Any]:
     """The time the article was driven to make the model, a row for each level
-    and for each survey no level holds.
+    and for each survey and burst no level holds.
 
-    A survey kept as a level is that level's time and is not counted twice. A
+    A survey or burst kept as a level is that level's time and is not counted
+    twice. A model made by a climb has every closing survey that was taken, and
+    the bursts that were cut or held, from the climb's own record. A
     time worked out from the averaged record alone is a lower bound, and so is
     the total it goes into.
 
@@ -205,10 +210,10 @@ def exposure(model: ArticleModel) -> dict[str, Any]:
     -------
     dict
         `rows`, `total_s` and `lower_bound`. A row has `what` (`level`,
-        `opening` or `closing`), `level` (for a survey, the level at whose
-        response it ran), `time_at_level_s`, `lower_bound`, and for a level its
-        `kind`, `asked_db`, `reached_db`, `statistic`, `gauges` and
-        `drive_rms_v`.
+        `opening`, `burst` or `closing`), `level` (for a survey, the level at
+        whose response it ran; None for a burst), `time_at_level_s`,
+        `lower_bound`, for a burst its `asked_db`, and for a level its `kind`,
+        `asked_db`, `reached_db`, `statistic`, `gauges` and `drive_rms_v`.
     """
     rows: list[dict[str, Any]] = []
     for i, level in enumerate(model.levels):
@@ -219,13 +224,72 @@ def exposure(model: ArticleModel) -> dict[str, Any]:
                      'reached_db': reached.get('overall_db'), 'statistic': reached['statistic'],
                      'gauges': reached['gauges'], 'drive_rms_v': level['drive_rms_v']})
     surveys = model.header.get('surveys', {})
-    held = [('opening', survey) for survey in surveys.get('opening', ())]
-    held += [('closing', surveys['closing'])] if 'closing' in surveys else []
-    rows += [{'what': what, 'level': surveys['reference_level'],
+    climb = model.header.get('climb', {})
+    driven = climb.get('exposure', ())
+    rows += [{'what': 'opening', 'level': surveys['reference_level'],
               'time_at_level_s': survey['time_at_level_s'], 'lower_bound': False}
-             for what, survey in held if 'level' not in survey]
+             for survey in surveys.get('opening', ()) if 'level' not in survey]
+    for part in driven:
+        if part['part'] == 'burst' and 'level' not in climb['bursts'][part['burst']]:
+            rows.append({'what': 'burst', 'level': None, 'time_at_level_s': part['time_s'],
+                         'lower_bound': False,
+                         'asked_db': _asked(climb, climb['bursts'][part['burst']])})
+    closing = [part['time_s'] for part in driven if part['part'] == 'closing_survey']
+    if not closing and 'closing' in surveys and 'level' not in surveys['closing']:
+        closing = [surveys['closing']['time_at_level_s']]
+    rows += [{'what': 'closing', 'level': surveys['reference_level'], 'time_at_level_s': time_s,
+              'lower_bound': False} for time_s in closing]
     return {'rows': rows, 'total_s': float(sum(row['time_at_level_s'] for row in rows)),
             'lower_bound': any(row['lower_bound'] for row in rows)}
+
+
+# --- how the climb went --------------------------------------------------------------
+
+#: how a climb ended
+ENDED = {'completed': 'Every level it could reach was measured.',
+         'budget': 'It ended early: the time or the bursts allowed were used up.',
+         'refused': 'It ended early: the next level was not allowed.',
+         'stopped': 'It ended early: a limit, a person or a fault ended it.'}
+
+#: what an abrupt change means for whoever uses the model
+ABRUPT = ('The response jumped between levels here. Do not rely on the model between this level '
+          'and the one below it, or above it, until what changed is known.')
+
+
+def _asked(climb: Mapping[str, Any], burst: Mapping[str, Any]) -> float:
+    """What a burst was asked for against the model's level reference, as a
+    level says it; the climb's record has it against the climb's ceiling."""
+    return float(burst['asked_db'] + 20.0 * np.log10(climb['ceiling_share']))
+
+
+def climb(model: ArticleModel) -> dict[str, Any] | None:
+    """How the climb that made the model went, for a reader who must decide
+    whether to use it.
+
+    Parameters
+    ----------
+    model : hertzforge.io.article_model.ArticleModel
+        The model.
+
+    Returns
+    -------
+    dict or None
+        `ended` and `ended_words`; `abrupt`, a row for each burst whose
+        response jumped, with its `asked_db`, the `level` that holds it (None
+        when none does) and the `reasons` recorded; `abrupt_words`, what that
+        means (None with no such burst); and `notes`, the maker's own, which
+        say who released a hold and how the closing survey came out. None for
+        a model no climb made.
+    """
+    held = model.header.get('climb')
+    if held is None:
+        return None
+    abrupt = [{'asked_db': _asked(held, burst), 'level': burst.get('level'),
+               'reasons': list(burst.get('reasons', ()))}
+              for burst in held['bursts'] if burst.get('verdict', {}).get('step') == 'abrupt']
+    return {'ended': held['ended'], 'ended_words': _words(ENDED, held['ended']),
+            'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None,
+            'notes': list(held.get('notes', ()))}
 
 
 # --- which directions were measured -----------------------------------------------

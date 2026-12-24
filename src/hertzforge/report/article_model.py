@@ -75,7 +75,7 @@ def build(block: Mapping[str, Any], objects: Mapping[str, Any],
     except ArticleModelError as refusal:
         return [_text(f'**{caption}: refused.** This model cannot be trusted as it stands, so '
                       f'nothing it holds is shown. {_sentence(str(refusal))}')]
-    out = [_identity(model, caption), *_responses(model, block)]
+    out = [_identity(model, caption), *_climb(model), *_responses(model, block)]
     tracks = reading.resonance_tracks(model)
     out.append(_resonances(tracks) if tracks['tracks'] else _text(
         '**Resonances against level:** '
@@ -176,6 +176,25 @@ def _identity(model: ReadModel, caption: str) -> dict[str, Any]:
             'rows': [[item, str(value or 'Not stated')] for item, value in rows]}
 
 
+def _climb(model: ReadModel) -> list[dict[str, Any]]:
+    """How the climb went, when there is more to say than that it completed."""
+    from ..core import article_model_reading as reading
+
+    said = reading.climb(model)
+    if said is None:
+        return []
+    lines = [said['ended_words']] if said['ended'] != 'completed' else []
+    for row in said['abrupt']:
+        at = f'level {row["level"]}' if row['level'] is not None else 'a burst no level holds'
+        lines.append(f'Abrupt change at {at}, asked {row["asked_db"]:+.1f} dB. '
+                     + ' '.join(map(_sentence, row['reasons'])))
+    lines += [said['abrupt_words']] if said['abrupt'] else []
+    lines += [_sentence(note) for note in said['notes']]
+    if not lines:
+        return []
+    return [_text('**How the climb went:**\n\n' + '\n'.join(f'- {line.strip()}' for line in lines))]
+
+
 def _count(n: int, what: str) -> str:
     return f'{n} {what}{"s" * (n != 1)}'
 
@@ -259,6 +278,10 @@ def _resonances(tracks: Mapping[str, Any]) -> dict[str, Any]:
                 f'{change["f_hz"]:+.2f} Hz ({change["f_percent"]:+.2f}%)',
                 f'{100 * point["damping_ratio"]:.2f}',
                 'First' if change is None else f'{100 * change["damping_ratio"]:+.2f}'])
+        rows += [['', str(row['level']),
+                  'Not stated' if row['reached_db'] is None else f'{row["reached_db"]:+.1f}',
+                  'Not found at this level', '', '', '']
+                 for row in tracks['levels'] if row['level'] in track['missing']]
     without = [f'level {row["level"]}' for row in tracks['levels'] if row['state'] == 'not_made']
     return {'kind': 'table',
             'caption': 'Resonances against level, each change from the level before'

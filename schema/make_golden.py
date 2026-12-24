@@ -6855,7 +6855,7 @@ def _article_model_resonances() -> dict:
                 {'level': 0, 'reached_db': reached[0], 'f_hz': 96.0, 'damping_ratio': 0.08,
                  'change': None},
                 {'level': 1, 'reached_db': reached[1], 'f_hz': 94.0, 'damping_ratio': 0.085,
-                 'change': change}], 'whole': change}]}
+                 'change': change}], 'missing': [], 'whole': change}]}
 
 
 def _article_model_exposure() -> dict:

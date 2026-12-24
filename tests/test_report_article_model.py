@@ -5,12 +5,14 @@ them; and nothing but the reason when it was altered."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 
 import pytest
 from test_article_model_project import held
 
 from hertzforge import Project
+from hertzforge.core import article_model_reading as reading
 from hertzforge.core.article_model import ArticleModel
 from hertzforge.core.report import Report, insert_options, source_options
 from hertzforge.drawing.plot import LINE_PATTERNS
@@ -102,6 +104,27 @@ def test_a_model_with_no_resonance_table_says_so():
     blocks = built(altered(without))
     assert 'this model has no resonance table' in words(blocks)
     assert not [b for b in blocks if b['kind'] == 'table' and 'Resonances' in b['caption']]
+
+
+def test_a_climb_with_an_abrupt_change_is_told_and_the_level_a_resonance_left():
+    def jumped(header):
+        header['levels'][1]['resonances'] = []
+        header['climb'] = {'ceiling_share': 0.5, 'bursts': [{'asked_db': -6, 'level': 1, 'outcome': 'completed',
+                                       'verdict': {'step': 'abrupt', 'error_db': [9.0]},
+                                       'reasons': ['The resonance at 96 Hz is gone.']}],
+                           'exposure': [], 'ended': 'completed',
+                           'notes': ['Continued after a hold: looked at it (by A Person)']}
+
+    model = held().read()
+    header = copy.deepcopy(model.header)
+    jumped(header)
+    changed = dataclasses.replace(model, header=header)
+    (said,) = section._climb(changed)
+    assert 'Abrupt change at level 1, asked -12.0 dB. The resonance at 96 Hz is gone.' in said['text']
+    assert 'Do not rely on the model' in said['text'] and 'by A Person' in said['text']
+    table = section._resonances(reading.resonance_tracks(changed))
+    assert table['rows'][-1][1:4] == ['1', '-5.7', 'Not found at this level']
+    assert section._climb(model) == [], 'a model no climb made has nothing to say'
 
 
 def test_the_checks_give_each_verdict_by_word_and_mark():

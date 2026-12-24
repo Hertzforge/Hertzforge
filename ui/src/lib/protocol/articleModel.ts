@@ -55,6 +55,15 @@ export interface ArticleModelSummary {
 	grid: { df_hz: number; lines: number; band: [number, number]; sample_rate_hz: number; frame_length: number };
 	level_reference: { description: string; rms: number[] };
 	levels: { level: number; kind: string; reached: ArticleModelReached }[];
+	/** How the climb that made it went; absent for a model no climb made. */
+	climb?: {
+		ended: string;
+		ended_words: string;
+		/** The bursts whose response jumped from the level before. */
+		abrupt: { asked_db: number; level: number | null; reasons: string[] }[];
+		abrupt_words: string | null;
+		notes: string[];
+	};
 }
 
 export interface ArticleModelLevelRow {
@@ -99,14 +108,14 @@ export interface ArticleModelResonances {
 	/** Whether any level has a resonance table. */
 	made: boolean;
 	levels: { level: number; reached_db: number | null; state: 'found' | 'none_found' | 'not_made' }[];
-	tracks: { mode: number; points: ArticleModelTrackPoint[]; whole: ArticleModelChange | null }[];
+	tracks: { mode: number; points: ArticleModelTrackPoint[]; /** The levels that were searched and did not have it. */ missing: number[]; whole: ArticleModelChange | null }[];
 }
 
 /** `article_model.exposure`: the time the article was driven to make the model. */
 export interface ArticleModelExposure {
 	rows: {
-		what: 'level' | 'opening' | 'closing';
-		level: number;
+		what: 'level' | 'opening' | 'burst' | 'closing';
+		level: number | null;
 		time_at_level_s: number;
 		lower_bound: boolean;
 		kind?: string;

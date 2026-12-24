@@ -1634,6 +1634,18 @@
               "properties": {"measured": {"type": "integer"}, "carried": {"type": "integer"}, "unknown": {"type": "integer"}}
             }
           }}},
+        "climb": {
+          "description": "How the climb that made the model went; absent for a model no climb made.",
+          "type": "object", "required": ["ended", "ended_words", "abrupt", "abrupt_words", "notes"], "additionalProperties": false,
+          "properties": {
+            "ended": {"type": "string"}, "ended_words": {"type": "string"},
+            "abrupt": {"description": "The bursts whose response jumped from the level before.", "type": "array", "items": {
+              "type": "object", "required": ["asked_db", "level", "reasons"], "additionalProperties": false,
+              "properties": {"asked_db": {"type": "number"}, "level": {"type": ["integer", "null"], "minimum": 0},
+                             "reasons": {"type": "array", "items": {"type": "string"}}}}},
+            "abrupt_words": {"type": ["string", "null"]},
+            "notes": {"type": "array", "items": {"type": "string"}}
+          }},
         "highest_level": {"type": "integer", "minimum": 0},
         "validity": {"type": "object", "required": ["band", "highest"]}
       }
@@ -1738,9 +1750,10 @@
           "properties": {"level": {"type": "integer", "minimum": 0}, "reached_db": {"type": ["number", "null"]},
                          "state": {"enum": ["found", "none_found", "not_made"]}}}},
         "tracks": {"type": "array", "items": {
-          "type": "object", "required": ["mode", "points", "whole"], "additionalProperties": false,
+          "type": "object", "required": ["mode", "points", "missing", "whole"], "additionalProperties": false,
           "properties": {
             "mode": {"type": "integer"},
+            "missing": {"description": "The levels that were searched and did not have it.", "type": "array", "items": {"type": "integer", "minimum": 0}},
             "points": {"type": "array", "minItems": 1, "items": {
               "type": "object", "required": ["level", "reached_db", "f_hz", "damping_ratio", "change"], "additionalProperties": false,
               "properties": {"level": {"type": "integer", "minimum": 0}, "reached_db": {"type": ["number", "null"]},
@@ -1762,7 +1775,7 @@
         "rows": {"type": "array", "minItems": 1, "items": {
           "type": "object", "required": ["what", "level", "time_at_level_s", "lower_bound"],
           "properties": {
-            "what": {"enum": ["level", "opening", "closing"]}, "level": {"type": "integer", "minimum": 0},
+            "what": {"enum": ["level", "opening", "burst", "closing"]}, "level": {"type": ["integer", "null"], "minimum": 0},
             "time_at_level_s": {"type": "number", "minimum": 0}, "lower_bound": {"type": "boolean"},
             "kind": {"type": "string"}, "asked_db": {"type": ["number", "null"]},
             "reached_db": {"type": ["number", "null"]}, "statistic": {"type": "string"},
