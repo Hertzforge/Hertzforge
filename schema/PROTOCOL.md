@@ -9901,7 +9901,7 @@ again after each burst. A level that has been played keeps the last one.
 | `surveys` | Each survey done: `part`, `started_unix`, `time_s`, `ceiling_s` |
 | `repeat` | After the second survey: `reading` (how far the two differ in their worst third octave, percent), `noise` (what averaging alone would read), and `current_below` and `changed_above`, the gates set from them. Null before |
 | `bursts` | Every burst in order, below |
-| `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey |
+| `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at in the measured band, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey. A level it was not found at has no entry |
 | `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s`, the budget in force, and `left_s`; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
 | `closing` | After the closing survey: `verdict` (`current`, `coming_back`, `different`, `came_back`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `size`, `label`, `message`, `reading`, `current_below`, `changed_above`, `set_aside`, `surveys`, `after_s`, `original`, `again` and `may_survey_again`. `set_aside` lists the gauges the last closing survey did not count, below. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. It says what was measured and never why. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `different` that it did not come nearer in all that time, which does not tell an article that recovers slowly from one changed for good. With either, `size` is `drifted` or `changed`, the difference against the two gates; it is null with any other verdict. The size is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. `may_survey_again` is true when `model_finder.survey_again` has something to look at; `again` and `original` are what it adds (below). Null before |
@@ -9909,6 +9909,7 @@ again after each burst. A level that has been played keeps the last one.
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
 | `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at"}`, below |
+| `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 
 Every gauge and drive is named by its channel table `index`.
 
@@ -9997,7 +9998,9 @@ drives at zero and is a person's to release.
 
 **`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
 "df_hz","stored_unix"}`, `made_by` always `model_finder` and `content_hash` `sha256:` and 64 digits.
-`highest_db` is its highest level against the highest test. It is stored in `model` inside the run's
+`highest_db` is its highest level as it was asked for, against the highest test, and `reached_db` the
+highest response measured, by the controls' mean square against the same test: `reached.overall_db` of
+the stored level. The two differ when a burst came out higher or lower than asked. It is stored in `model` inside the run's
 folder when the run ends on its own or by a stop, once both opening surveys are measured. An aborted
 run stores none.
 

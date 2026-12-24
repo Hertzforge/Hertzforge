@@ -1247,3 +1247,88 @@ fn a_gauge_set_aside_does_not_hide_a_change_at_the_others() {
         assert!(!said.contains("matches the opening one"), "{said}");
     }
 }
+
+/// A structure that falls far in one step: the run holds, and who let it go on, the level
+/// it was at and the resonances that were not found are all in what it leaves.
+#[test]
+fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
+    let mut steep = configuration();
+    steep["levels"]["ladder_db"] = json!([-18.0, -6.0, 0.0]);
+    let b = Bench::new("abrupt", steep, |_| Box::new(|_, _| {}));
+    b.run.arm(b.arm_context_on(&softening(0.45, 1e-7))).unwrap();
+    b.run.start("Test".into()).unwrap();
+    let mut held = 0;
+    let end = Instant::now() + Duration::from_secs(60);
+    while b.run.view().state != "finished" {
+        assert!(Instant::now() < end);
+        if b.run.view().state == "held"
+            && b.run
+                .release(Release::Continue, "It was looked at.".into(), "A".into())
+                .is_ok()
+        {
+            held += 1;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let v = b.until("finished");
+    let released = v["released"].as_array().unwrap();
+    assert!(held > 0 && released.len() == held, "{released:?}");
+    // Such an article differs between the two opening surveys too, at no level.
+    assert_eq!(released[0]["hold"], "not_repeatable", "{released:?}");
+    assert_eq!(released[0]["asked_db"], Value::Null);
+    let first = &released[1];
+    assert_eq!(first["hold"], "abrupt", "{first}");
+    let abrupt = v["bursts"].as_array().unwrap().iter();
+    let mut abrupt = abrupt.filter(|b| b["verdict"]["what"] == "abrupt");
+    assert_eq!(first["asked_db"], abrupt.next().unwrap()["asked_db"]);
+    assert_eq!(
+        (&first["by"], &first["action"]),
+        (&json!("A"), &json!("continue"))
+    );
+
+    let model = &v["model"];
+    let dir = PathBuf::from(model["folder"].as_str().unwrap());
+    let text = std::fs::read_to_string(dir.join("model.json")).unwrap();
+    let header: Value = serde_json::from_str(&text).unwrap();
+    let notes = header["climb"]["notes"].to_string();
+    assert!(notes.contains("It was looked at (by A)"), "{notes}");
+    // The asked level is not taken for the one reached.
+    assert_eq!(
+        model["reached_db"],
+        header["validity"]["highest"]["overall_db"]
+    );
+    let (asked, reached) = (&model["highest_db"], &model["reached_db"]);
+    assert!(
+        asked.as_f64().unwrap() > reached.as_f64().unwrap() + 0.5,
+        "{model}"
+    );
+
+    let levels = header["levels"].as_array().unwrap();
+    let modes = |l: &Value| l["resonances"].as_array().unwrap().len();
+    assert!(
+        levels.iter().any(|l| modes(l) < modes(&levels[0])),
+        "{levels:?}"
+    );
+    let band: Vec<f64> = serde_json::from_value(model["band_hz"].clone()).unwrap();
+    for (n, level) in levels.iter().enumerate() {
+        for r in level["resonances"].as_array().unwrap() {
+            let hz = r["f_hz"].as_f64().unwrap();
+            assert!(band[0] <= hz && hz <= band[1], "level {n}: {r}");
+            // Two levels never read the same figure to the last digit.
+            let before = levels[..n]
+                .iter()
+                .flat_map(|l| l["resonances"].as_array().unwrap());
+            assert!(
+                before.into_iter().all(|x| x["f_hz"] != r["f_hz"]),
+                "level {n}: {r}"
+            );
+        }
+    }
+    let shown: usize = v["resonances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["by_level"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(shown, levels.iter().map(modes).sum::<usize>());
+}

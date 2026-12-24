@@ -625,6 +625,16 @@
    ]
   },
   "hold": null,
+  "released": [
+   {
+    "hold": "abrupt",
+    "asked_db": -3.0,
+    "action": "end_climb",
+    "reason": "The bracket may have slipped",
+    "by": "Shell",
+    "at_unix": 1700000199.0
+   }
+  ],
   "closing": {
    "verdict": "different",
    "size": "changed",
@@ -654,6 +664,7 @@
    },
    "levels": 3,
    "highest_db": -5.5,
+   "reached_db": -6.0,
    "band_hz": [
     30.0,
     600.0

@@ -245,7 +245,11 @@ pub struct LevelRecord {
     pub time_s: f64,
     pub measured: Measured,
     /// The level's frequency response, measured and carried directions together.
+    /// Its resonances are the last figures of each, which the next burst is shaped by.
     pub response: InHand,
+    /// The resonances found in this level itself, by `mode`: not the ones that keep the
+    /// figures of a level before, nor any followed out of the measured band.
+    pub found: Vec<u32>,
     /// `[band line, direction]`, strongest first: measured here, or carried.
     pub directions: Vec<bool>,
     /// The delay against the first survey, and the one taken out.
@@ -254,6 +258,14 @@ pub struct LevelRecord {
     pub law: Option<Law>,
     pub shaping: Option<Shaping>,
     pub seed: u64,
+}
+
+impl LevelRecord {
+    /// The resonances that were read from this level's own measurement.
+    pub fn resonances(&self) -> impl Iterator<Item = &Resonance> {
+        let list = self.response.resonances.iter();
+        list.filter(|r| self.found.contains(&r.mode))
+    }
 }
 
 /// The fewest lines across a resonance's half-power width that measure its peak.
@@ -1771,6 +1783,7 @@ impl ModelFinder {
                 started_unix: p.started_unix,
                 time_s: p.time_s,
                 measured,
+                found: Vec::new(),
                 response: hand.clone(),
                 directions,
                 fit: None,
@@ -1805,6 +1818,7 @@ impl ModelFinder {
             let hand = self.hand.as_mut().expect("the first survey");
             hand.resonances = self.resonances.clone();
             self.levels[0].response.resonances = self.resonances.clone();
+            self.levels[0].found = self.resonances.iter().map(|r| r.mode).collect();
             self.note_narrow();
             self.opening.push(record);
             // What the averaging of two short surveys alone reads is no change.
@@ -2926,7 +2940,12 @@ impl ModelFinder {
             }
         }
         hand.resonances = level::followed(&held.resonances, &reading);
+        let (first, last) = (self.band.0 as f64, (self.band.1 - 1) as f64);
+        let inside = |hz: f64| (first..=last).contains(&(hz / self.df_hz));
+        let fitted = reading.resonance_shifts.iter();
+        let found = fitted.filter(|s| inside(s.f_after_hz)).map(|s| s.mode);
         self.levels.push(LevelRecord {
+            found: found.collect(),
             asked_db: Some(self.cfg.ceiling_db() + reached_rung_db),
             started_unix: p.started_unix,
             time_s: p.time_s,

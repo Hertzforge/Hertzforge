@@ -265,7 +265,8 @@ same statistics.
 | `matrices` | object | yes | The arrays, below |
 
 **The resonance table.** Each entry is `mode` (an integer from 1; the same number is the same
-resonance at every level), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
+resonance at every level; a level lists only the ones found in its own measurement and inside the
+band), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
 one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
@@ -435,7 +436,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
 | `closing_state` | string | no | How the closing survey read when the model was stored: `unchanged`; `not_back` (it differed from the opening survey and was coming nearer, or the exposure allowed ran out); `different` (it differed for as long as the closing surveys went on); `not_judged`. It says what was measured and not why. Its size is `surveys.closing_reading` against `surveys.gates`. A survey taken after the model was stored does not change it. Absent when there was no closing survey, or when the writer did not say |
-| `notes` | list of strings | no | What the operator was told |
+| `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
 
 A burst has:
 

@@ -310,6 +310,7 @@
    "highest": []
   },
   "hold": null,
+  "released": [],
   "closing": null,
   "model": null,
   "model_problem": "A run that failed stores no model.",

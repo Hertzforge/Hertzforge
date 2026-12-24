@@ -209,7 +209,7 @@ pub fn configured_view(run_id: &str, c: &Configured) -> FinderView {
         "identity": {"design": c.wire.stated.design, "unit": c.wire.stated.unit},
         "ceiling": ceiling_json(&c.ready, &c.overrides),
         "protections": protections_json(&c.overrides),
-        "hold": null, "model": null, "model_problem": null, "record": null, "end": null,
+        "hold": null, "released": [], "model": null, "model_problem": null, "record": null, "end": null,
     });
     merge(&mut v, view::unmeasured_json(&facts));
     FinderView {
@@ -907,9 +907,14 @@ impl FinderRun {
                         )));
                         continue;
                     }
+                    let climbing = !matches!(what, "not_repeatable" | "survey_over_limit");
+                    let held = live.finder.bursts().last().filter(|_| climbing);
+                    let asked_db = held.map(|b| view::rounded(b.asked_db));
+                    // The model keeps who let the climb go on, and why.
+                    let noted = format!("{} (by {by})", reason.trim().trim_end_matches('.'));
                     let done = match action {
-                        Release::Continue => live.finder.continue_with(&reason),
-                        Release::EndClimb => live.finder.end_climb_because(&reason),
+                        Release::Continue => live.finder.continue_with(&noted),
+                        Release::EndClimb => live.finder.end_climb_because(&noted),
                     };
                     if let Err(e) = done {
                         let _ = reply.send(Err(MethodError::internal(e.to_string())));
@@ -923,8 +928,10 @@ impl FinderRun {
                                     "reason": reason, "by": by}),
                         ),
                     );
-                    live.released.push(json!({"hold": what, "action": action.name(),
-                                              "reason": reason, "by": by, "at_unix": num(now_unix())}));
+                    live.released
+                        .push(json!({"hold": what, "asked_db": asked_db,
+                                              "action": action.name(), "reason": reason, "by": by,
+                                              "at_unix": num(now_unix())}));
                     // What the engine noted of it is said already.
                     live.notes = live.finder.notes().len();
                     self.tell(live, "running", true);
@@ -992,7 +999,7 @@ impl FinderRun {
             match view::highest_db(&live.finder, &self.facts) {
                 // Less than the tenth it is written to is at the ceiling.
                 Some(db) if db < -0.05 => format!(
-                    "The climb ended {}, the highest level reached.",
+                    "The climb ended with the level {}, the highest that was measured.",
                     view::under_ceiling(db)
                 ),
                 Some(_) => "Every level was measured.".to_owned(),
@@ -1146,6 +1153,7 @@ impl FinderRun {
         v.json["clock"]["elapsed_s"] = num(elapsed);
         v.json["clock"]["started_unix"] = unix.map_or(Value::Null, num);
         v.json["hold"] = Value::Null;
+        v.json["released"] = live.released.clone().into();
         v.json["record"] = live.record_json();
         v.set(state);
         v
@@ -1269,10 +1277,7 @@ impl FinderRun {
         v.json["model_problem"] = problem;
         end.at_unix = now_unix();
         v.json["end"] = end.to_json();
-        let mut kept = records::outcome_result(&v.json);
-        kept.1
-            .insert("released".into(), Value::Array(live.released.clone()));
-        let (name, d, arrays, line) = kept;
+        let (name, d, arrays, line) = records::outcome_result(&v.json);
         live.record.put_result(&name, d, arrays, line);
         self.shared.add_log_data(
             "outcome",
@@ -1539,6 +1544,7 @@ impl FinderRun {
             "folder": dir.display().to_string(), "content_hash": h.content_hash,
             "made_by": "model_finder", "design": design, "unit": live.stated.unit,
             "levels": live.finder.levels().len(), "highest_db": highest,
+            "reached_db": num(h.validity.highest.overall_db),
             "band_hz": self.facts.band_hz().map(num), "df_hz": num(self.facts.df_hz),
             "stored_unix": num(now_unix()),
         }))
