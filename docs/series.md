@@ -1,0 +1,196 @@
+# Running a Test Series by Rules
+
+A test series is a list of tests on one article and one setup, with a policy that says what may be
+changed to suit the article. A person signs it. The runner then has the article measured, has each
+test tailored to the measurement, checks the article before and after every test, and runs the
+tests. It uses no AI. Every choice it makes is a rule in the table below, and wherever no rule lets
+it go on, it stops for a person.
+
+## What Is Built
+
+Nothing yet. This is the design the rules will be built to, as a library beside the sequence code in
+the control service.
+
+## What a Series Holds
+
+The runner takes one JSON object, `hertzforge-series-run/1`:
+
+| Member | Content |
+|---|---|
+| `name` | The series' name |
+| `series` | The test series as the Specify workspace writes it (`hertzforge-test-series/1`), whole |
+| `policy` | The tailoring policy (`hertzforge-tailoring-policy/2`), whole |
+| `source` | `SIM` |
+| `design`, `unit` | The article's design and the unit's serial number |
+| `model` | `{"find": {"setup", "ceiling_percent"}}` to measure the article, or `{"stored": {"content_hash"}}` to use a stored model |
+| `on_drifted` | `person` (the default) or `step`: what a Drifted check does |
+| `on_compared` | `person` (the default) or `step`: what a Compared Only check does, on a second unit or a re-mounted setup |
+| `tests` | One for each test of `series`, in its order: `name`, `module`, `setup` (untailored), `start` (`step` or `start_at_level`), `issued` (the reference at each control gauge, as issued) and `confirm` (the recipes that judge the run) |
+
+A test whose series states pass conditions and that names no recipe is refused: nothing would judge
+them. Only a MIMO Random setup may be changed by tailoring. A test of any other module runs on its
+setup exactly as signed.
+
+## The States of a Series
+
+| State | Meaning |
+|---|---|
+| `unsigned` | The first signature is missing or no longer covers the series |
+| `ready` | Signed, not started |
+| `running` | A step is under way or due |
+| `waiting_for_signature` | Every test is tailored and the exact setups wait for the second signature |
+| `stopped` | Waiting for a person to release it |
+| `completed` | Every step is done, or its test was left out by a person |
+| `ended` | A person ended it. An ended series does not go on |
+
+A step is `pending`, `running`, `done`, `stopped` or `left_out`.
+
+## The Steps
+
+| Step | Who acts | What is carried out |
+|---|---|---|
+| `model` | A run | Model Finder, or the reading of the stored model |
+| `tailor`, one for each test | A rule | Specify tailors the specification to the model. The control service then predicts the setup |
+| `sign` | A person | The second signature |
+| `check_before` | A run | The revision is read again and compared with the signed one. Then the low-level check |
+| `run` | A run | The test, started from the model, and the recipes that judge it |
+| `check_after` | Code | The same check again |
+
+The steps `check_before`, `run` and `check_after` follow one another for each test. In the control
+service the checks are phases of the test's own run; the runner sees each as a step so that each has
+its own decision.
+
+## The Two Signatures
+
+**The first**, before the article is measured, covers the whole object above: the series, the
+policy, every untailored setup and reference, the most each test may do at its start, and what a
+Drifted or Compared Only check does.
+
+**The second**, before the first test, covers for each test the revision, the hashes of its
+specification and derivation, the model and the level read, the controls, the start mode, and the
+exact setup. It also covers the digest of the sequence those setups make.
+
+A signature names a digest. The person signs the digest that was shown, and another one is refused.
+Only a person signs; an agent and the runner itself are refused `person_only`. Whether a signature
+stands is worked out from what the runner holds each time it is needed and is never stored as an
+answer. A test tailored again after the second signature is not covered by it, and the series waits
+for that signature again.
+
+## The Rules
+
+This table is the whole of what the runner does by itself, and it is also the limit of what an agent
+running a series may do. "A person may" lists the releases offered at a stop.
+
+| Rule | Step | When | What the runner does | A person may |
+|---|---|---|---|---|
+| `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model | |
+| `model_other_unit` | model | The same, but the model is of another unit of the design, or a unit is not stated | Uses the model. No test starts at level | |
+| `model_closing` | model | Model Finder finished and its closing check is not Current, or there is none | Stops | `again`, `go_on`, `end` |
+| `model_abrupt` | model | A step of the climb was abrupt | Stops | `again`, `end` |
+| `model_not_the_one` | model | The model is of another design, is not the one signed, or its source is not the series' | Stops | `again`, `end` |
+| `model_ended` | model | Model Finder ended before its end | Stops | `again`, `end` |
+| `tailored_inside` | tailor | Every change is of a class allowed without a person and inside its bounds, and the prediction is inside the policy's shares | Keeps the revision for the second signature | |
+| `tailored_for_person` | tailor | A change is of a class that takes a person, or is outside its bounds, or the prediction is over a share but not over a limit | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `tailored_refused` | tailor | The revision does what no acceptance allows (below) | Stops | `again`, `leave_out`, `end` |
+| `not_tailored` | tailor | Specify gave no revision | Stops | `again`, `leave_out`, `end` |
+| `revision_as_signed` | check_before | The revision read now is the signed one | Goes on to the check | |
+| `revision_changed` | check_before | It is not, or it cannot be read | Stops | `again`, `tailor_again`, `leave_out`, `end` |
+| `before_current` | check_before | Current | Runs the test in its signed start mode, or in Step where a rule above or after the last test says so | |
+| `before_drifted_step` | check_before | Drifted, and the series says `step` | Runs the test in Step | |
+| `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `before_compared_step` | check_before | Compared Only on another unit or a re-mounted setup, and the series says `step` | Runs the test in Step | |
+| `before_compared` | check_before | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, or the change is at one gauge | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `before_changed` | check_before | Changed | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `before_setup_fault` | check_before | Not Judged (Setup) | Stops | `again`, `leave_out`, `end` |
+| `before_burst_again` | check_before | Not Judged (Burst), the first time | Has the check repeated, once | |
+| `before_burst` | check_before | Not Judged (Burst), again | Stops | `again`, `leave_out`, `end` |
+| `before_not_this` | check_before | The entry is of another model, unit, source or kind of check, or is not newer than the last one | Stops | `again`, `leave_out`, `end` |
+| `run_completed` | run | The run completed and every recipe passed | Goes on to the check after | |
+| `run_recipe` | run | The run completed and a recipe failed, was not judged or gave no verdict | Stops | `go_on`, `again`, `end` |
+| `run_not_started` | run | The checks before the run warned, or the start was refused | Stops | `again`, `leave_out`, `end` |
+| `run_held` | run | The checks at a review hold warned. The run is left at its hold | Stops | `go_on`, `again`, `end` |
+| `run_ended` | run | The run ended other than completed, or its end is not known | Stops | `go_on`, `again`, `end` |
+| `run_above` | run | The run started in a higher mode than it was given | Stops | `go_on`, `end` |
+| `after_current` | check_after | Current | Goes on to the next test | |
+| `after_drifted_step` | check_after | Drifted, and the series says `step` | Records it. The next test runs in Step | |
+| `after_drifted` | check_after | Drifted, and the series says `person` | Stops | `go_on`, `again`, `end` |
+| `after_compared_step` | check_after | Compared Only on another unit or a re-mounted setup, and the series says `step` | Records it. The next test runs in Step | |
+| `after_compared` | check_after | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `go_on`, `again`, `end` |
+| `after_alarm` | check_after | As `before_alarm` | Stops | `go_on`, `again`, `end` |
+| `after_changed` | check_after | Changed | Stops | `go_on`, `again`, `end` |
+| `after_setup_fault` | check_after | Not Judged (Setup) | Stops | `again`, `end` |
+| `after_burst_again` | check_after | Not Judged (Burst), the first time | Has the check repeated, once | |
+| `after_burst` | check_after | Not Judged (Burst), again | Stops | `go_on`, `again`, `end` |
+| `after_not_this` | check_after | As `before_not_this` | Stops | `again`, `end` |
+| `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `again`, `end` |
+| `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for | Stops | `resume`, `end` |
+
+What no acceptance allows, `tailored_refused`:
+
+- a class the policy does not allow;
+- a reference above the issued one at any line, by more than class 4 of the policy allows there;
+- a reference lowered at a line where the revision declares no change, or by more than it declares;
+- a changed control law, a changed specification, or a setup changed anywhere but in its reference,
+  its controls (some of the signed ones, unchanged) and its limits (the signed ones, unchanged, and
+  added ones only for a gauge the policy names as a limit channel);
+- another model than the series';
+- a predicted response or drive over its limit, or a prediction that leaves out a gauge or is not
+  of this setup.
+
+The reference compared is the one the control service reads out of the setup it was asked to
+predict, not the one Specify says it wrote. The issued one is the one under the first signature.
+
+## Where It Stops and What a Person Is Shown
+
+Every stop shows the rule, the step, the reasons in words, what the step answered, and the releases
+offered. The second signature shows, for each test, the revision, each change made, who accepted it
+where a person did, the start mode and the setup's digest.
+
+| Release | What follows |
+|---|---|
+| `again` | The step is carried out again from its beginning. For a run that means the check before it too |
+| `go_on` | The person takes the finding on themselves. After a check before a test, the test runs in Step. After a check after a test, the next test does. A tailored revision is kept as accepted by that person |
+| `tailor_again` | The test is tailored again, judged again, and the series waits for the second signature again |
+| `leave_out` | The test is not run and its steps are marked left out |
+| `resume` | The series goes on. A test that had been checked and not started is checked again first |
+| `end` | The series ends |
+
+Only a person releases a stop. Every release but `resume` needs a reason. A release that is not
+offered at that stop is refused.
+
+**Stopping.** Anybody may ask for a stop, an agent included, at any time. With nothing under way the
+series stops at once. Otherwise no further step begins. The runner does not end a live run itself:
+the caller is told that a step is under way and sends the module's own stop.
+
+**After a restart.** The runner's state is written out and read back whole. A step that was under
+way is not taken as done: its outcome is not known, so the series stops there.
+
+## What Is Never Raised
+
+The start mode given to a test is the lowest of the signed one and whatever the checks and the
+model's unit allow. No release raises it. A drift never changes the signed setup or the model: the
+model a test ends on is recorded and offered to nobody by itself. To use it, a person tailors again
+and signs again.
+
+## What It Records
+
+One entry for each decision, in order and never changed: its number, the time, the step, the test,
+the rule, who acted (`the rules`, or a person or an agent by name), what the step answered, what was
+done, and the reason a person gave. Signatures, starts, stops, releases and the end are entries too.
+Their names, beside the rules above, are `signed_series`, `signed_setups`, `started`,
+`stop_asked`, `released` and `series_completed`.
+
+What each step answered is kept in the entry whole, so a reader needs nothing else to see why the
+series did what it did. The entries are not yet written to a file or read by the analysis side; that
+comes with the part of the control service that carries out the steps.
+
+## What the Caller Must Make Sure Of
+
+The library reads no file and knows no person. These are for the control service:
+
+- that a caller named as a person is one, by the seat;
+- that the policy given is the one whose hash the test series names, and that a test's setup plays
+  the levels and times the test series states;
+- that `issued` is the reference in the untailored setup;
+- that the setup it configures is the one in the step, by its digest.

@@ -145,6 +145,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/sensor-calibration.md`](docs/sensor-calibration.md) | Accelerometer calibration by comparison with a reference accelerometer: the reference and its class, the channel swap, the uncertainty budget, the record, sensor specification files, and the procedure |
 | [`docs/plant-file.md`](docs/plant-file.md) | The plant file: a test article's modes or FRFs given to the simulator, and how a channel table's rows are found on it |
 | [`docs/article-model.md`](docs/article-model.md) | The article model: a test article's measured response at rising levels, its identity, block file and content hash, and the ledger of the checks made of it |
+| [`docs/series.md`](docs/series.md) | Running a test series by rules: its steps, its two signatures, the rule for every outcome, and where it stops for a person |
 | [`docs/importing-data.md`](docs/importing-data.md) | Importing recordings, spectrum tables and model results: the formats, what each needs stated, and what is not read |
 | [`docs/sensor-positions.md`](docs/sensor-positions.md) | Sensor positions from a measuring arm: accelerometers fitted to probed points, and the test geometry and channel table made from them |
 | [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
