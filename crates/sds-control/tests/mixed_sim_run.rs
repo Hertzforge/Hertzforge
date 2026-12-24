@@ -305,6 +305,15 @@ async fn a_kinematic_stop_while_identifying_names_its_trip() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_input_overload_while_identifying_ends_as_the_overload() {
+    let mut control = row(1, "control", "Control");
+    control["range_max"] = json!(0.02);
+    let end = end_while_identifying(control).await;
+    assert_eq!(end["trip"]["kind"], "overload", "{end}");
+    assert_eq!(end["trip"]["channel"], 1, "{end}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
     let addr = serve(service(Duration::from_secs(30))).await;
     let mut c = Client::connect(addr).await;

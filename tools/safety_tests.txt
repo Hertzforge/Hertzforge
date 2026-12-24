@@ -902,3 +902,4 @@ hertzforge-article-model src/hold.rs                            a_reading_that_w
 hertzforge-article-model src/hold.rs                            a_run_plays_three_bursts_and_no_reading_is_acknowledged_during_one  arm-gate  a run plays three check bursts at most, in any module
 hertzforge-article-model src/hold.rs                            start_at_level_needs_a_current_check_in_the_models_own_setup  arm-gate  a start is shortened only after a current check on the same unit and setup
 hertzforge-mixed        tests/identification_protection.rs       a_kinematic_stop_ends_the_identification_and_is_named  abort-to-zero  a shaker rating passed while Mixed Mode identifies ends the run at zero drive and is named
+hertzforge-mixed        tests/identification_protection.rs       an_input_overload_ends_the_identification_and_is_named  abort-to-zero  a control input overloaded while Mixed Mode identifies ends the run at zero drive and is named, not at the coherence check

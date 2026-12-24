@@ -31,6 +31,23 @@ fn assert_ended(s: &mut MixedService, r: Result<(), MixedError>) {
 }
 
 #[test]
+fn an_input_overload_ends_the_identification_and_is_named() {
+    let mut t = table();
+    t.channels[0].range_max = 0.5;
+    let (mut s, r) = identify(t);
+    assert!(
+        matches!(
+            s.trip().map(|t| &t.kind),
+            Some(MixedTripKind::Overload { channel_index: 0 })
+        ),
+        "{:?} in {:?}",
+        s.trip(),
+        s.state()
+    );
+    assert_ended(&mut s, r);
+}
+
+#[test]
 fn a_kinematic_stop_ends_the_identification_and_is_named() {
     let mut t = table();
     t.channels[0].abort.velocity_ips = Some(0.01);

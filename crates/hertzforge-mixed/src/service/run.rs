@@ -702,6 +702,7 @@ impl Runtime {
                 });
                 return Err(MixedError::Plant(text));
             }
+            self.end_on_step_trip(false)?;
             let r = &mut self.step.records;
             if !stopping {
                 for (k, x) in r.drive.iter().enumerate() {
@@ -746,6 +747,7 @@ impl Runtime {
                 break;
             }
         }
+        self.end_on_step_trip(true)?;
         self.step.ring.clear();
         self.step.mode = StepMode::Silent;
         self.park()?;
@@ -759,6 +761,22 @@ impl Runtime {
             controls: resp,
             limits: lresp,
         })
+    }
+
+    /// End the noise on a protection the step latched (an input overload, a shaker
+    /// rating): once its ramp has taken the drive to zero, or at once when `over`.
+    /// The trip stays latched for the caller to name.
+    fn end_on_step_trip(&mut self, over: bool) -> Result<(), MixedError> {
+        let Some(t) = self.step.trip.as_ref().filter(|t| t.abort) else {
+            return Ok(());
+        };
+        if !over && !self.step.drive_is_zero() {
+            return Ok(());
+        }
+        let text = format!("identification stopped: {:?}", t.kind);
+        self.emergency();
+        self.step.mode = StepMode::Silent;
+        Err(MixedError::Plant(text))
     }
 
     // ---- engage --------------------------------------------------------------
