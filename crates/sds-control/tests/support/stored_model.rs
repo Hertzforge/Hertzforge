@@ -172,8 +172,18 @@ pub fn identity(serial: &str) -> Value {
            "mounting": {"torque": "12 N m"}})
 }
 
+/// The name the person at the seat types.
+pub const PERSON: &str = "Robin Person";
+
+/// A person's word on a hold.
+pub fn signed(reason: &str) -> Value {
+    json!({"reason": reason, "operator": PERSON})
+}
+
 pub fn without_untouched(mut load: Value) -> Value {
-    load.as_object_mut().unwrap().remove("untouched");
+    let l = load.as_object_mut().unwrap();
+    l.remove("untouched");
+    l.remove("operator");
     load
 }
 
@@ -183,6 +193,7 @@ pub fn preview_of(load: &Value) -> Value {
     let m = p.as_object_mut().unwrap();
     m.remove("content_hash");
     m.remove("mode");
+    m.remove("operator");
     p
 }
 
@@ -336,7 +347,7 @@ impl Bench {
     pub fn load(&self, hash: &str, mode: &str) -> Value {
         json!({"path": self.model(), "content_hash": hash, "mode": mode,
                "identity": identity("SN 1"),
-               "untouched": {"reason": "Nothing was moved since the survey"}})
+               "untouched": {"reason": "Nothing was moved since the survey"}, "operator": PERSON})
     }
 
     pub fn assert_states(&self, c: &Seated) {
@@ -461,7 +472,7 @@ pub async fn a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person(
     let because = m["hold"]["because"].as_array().expect("a hold");
     assert!(because.contains(&json!("over_upper_gate")), "{m}");
     assert_holds(&mut a, &m).await;
-    let go_on = json!({"reason": "Go on"});
+    let go_on = signed("Go on");
     let e = a.not_done("model.acknowledge", go_on).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     a.done("stop", json!({})).await;
@@ -478,7 +489,7 @@ pub async fn a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person(
     assert_eq!(m["checks"][0]["verdict"], "compared_only", "{m}");
     assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
     assert_holds(&mut c, &m).await;
-    let mended = json!({"reason": "The structure that was moved is off the table"});
+    let mended = signed("The structure that was moved is off the table");
     c.done("model.acknowledge", mended).await;
     let s = wait(&mut c, "the first level", |d| d["phase"] == kind.at_a_level).await;
     assert_eq!(s["model"]["mode_in_force"], "step");
@@ -679,7 +690,7 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
     let (mut c, mut a) = b.service_and_agent(&loud).await;
     c.done("model.load", b.load(&hash, "step")).await;
     start(&mut c).await;
-    let go_on = json!({"reason": "Let it identify"});
+    let go_on = signed("Let it identify");
     for left in [2, 1, 0] {
         c.done("model.check", json!({})).await;
         let s = wait(&mut c, "the hold", |d| {
@@ -703,7 +714,7 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
         let e = c.not_done("model.check", json!({})).await;
         assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
         if left > 0 {
-            let looked = json!({"reason": "The cables were looked at"});
+            let looked = signed("The cables were looked at");
             let s = c.done("model.acknowledge", looked).await;
             assert_eq!(s["model"]["waiting"], "check", "{s}");
         }
@@ -734,7 +745,7 @@ pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static K
     start(&mut c).await;
     c.done("model.check", json!({})).await;
     // There is no reading to acknowledge while the burst plays.
-    let go_on = json!({"reason": "The mass was added on purpose"});
+    let go_on = signed("The mass was added on purpose");
     let e = c.not_done("model.acknowledge", go_on.clone()).await;
     assert_eq!(e["reason"], "check_playing", "{e}");
     let m = reading(&mut c).await;
@@ -746,9 +757,7 @@ pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static K
     assert_holds(&mut c, &m).await;
     let s = c.done("state", json!({})).await;
     assert_eq!(s["model"]["bursts"], json!({"played": 1, "left": 2}));
-    let e = c
-        .not_done("model.acknowledge", json!({"reason": " "}))
-        .await;
+    let e = c.not_done("model.acknowledge", signed(" ")).await;
     assert_eq!(e["reason"], "bad_params", "{e}");
     assert_eq!(b.actions(), ["stopped_for_person"]);
 
@@ -782,9 +791,7 @@ pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
         assert_eq!(end["model"]["checks"], json!([]), "{end}");
         assert_cut_short(&end);
-        let e = c
-            .not_done("model.acknowledge", json!({"reason": "Go on"}))
-            .await;
+        let e = c.not_done("model.acknowledge", signed("Go on")).await;
         assert_eq!(e["reason"], "wrong_state", "{e}");
         b.assert_states(&c);
     }
@@ -808,9 +815,7 @@ pub async fn an_agent_is_refused_every_word_that_is_a_persons(kind: &'static Kin
         assert_eq!(e["reason"], "person_only", "{verb}: {e}");
         assert_eq!(e["detail"]["param"], "untouched", "{verb}: {e}");
     }
-    let e = a
-        .not_done("model.acknowledge", json!({"reason": "Go on"}))
-        .await;
+    let e = a.not_done("model.acknowledge", signed("Go on")).await;
     assert_eq!(e["reason"], "person_only", "{e}");
 
     // The approval was for the run without the model.
@@ -1181,7 +1186,7 @@ pub async fn a_burst_ended_early_holds_for_a_person_and_stays_open(kind: &'stati
     let m = start_and_check(&mut c).await;
     ended_early(&m, "over_prediction");
     assert_eq!(m["checks"][0]["sorting"][0]["gauges"][0]["channel"], 1);
-    let go_on = json!({"reason": "I looked at the cables"});
+    let go_on = signed("I looked at the cables");
     let e = a.not_done("model.acknowledge", go_on).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     c.done("stop", json!({})).await;
@@ -1214,7 +1219,7 @@ async fn the_next_run_holds_for_it(b: &Bench, hash: &str) {
     let m = start_and_check(&mut c).await;
     assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
     assert_holds(&mut c, &m).await;
-    let go_on = json!({"reason": "The cables were looked at"});
+    let go_on = signed("The cables were looked at");
     c.done("model.acknowledge", go_on).await;
     wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
     c.done("abort", json!({})).await;
@@ -1245,7 +1250,7 @@ pub async fn a_limit_reached_in_a_burst_cuts_it_and_holds(
     let check = &m["checks"][0];
     let seconds = check["exposure"]["seconds"].as_f64().unwrap();
     assert!(seconds > 0.0 && seconds < at_most_s, "{seconds} s: {check}");
-    let go_on = json!({"reason": "I looked at the limit"});
+    let go_on = signed("I looked at the limit");
     let e = a.not_done("model.acknowledge", go_on).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     assert_holds(&mut c, &m).await;
@@ -1368,4 +1373,67 @@ pub async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(kind: &'s
     let entry = b.ledger().remove(0);
     let note = entry["sorting"][0]["note"].as_str().unwrap();
     assert!(note.contains("channel 2"), "{entry}");
+}
+
+/// The seat's name does not sign for a person: a hold is answered, and a setup declared
+/// untouched, by a name typed for it, and the record has it with the seat and the time.
+pub async fn a_word_without_a_typed_name_is_refused(kind: &'static Kind) {
+    let b = Bench::new(kind, "names");
+    let hash = b.store(&b.original()).await;
+    let loud = b.structure("loud", StandardPlant::Modal4x4.build(), 5.0);
+    let mut c = b.service(&loud).await;
+    let no_name = [
+        json!(null),
+        json!(""),
+        json!("  \t "),
+        json!("-"),
+        json!("\u{200b}\u{200b}"),
+        json!("Robin\u{202e}nosreP"),
+    ];
+    for name in &no_name {
+        let mut load = b.load(&hash, "step");
+        load["operator"] = name.clone();
+        let e = c.not_done("model.load", load).await;
+        assert_eq!(e["reason"], "no_name", "{name}: {e}");
+    }
+    let s = c.done("model.load", b.load(&hash, "step")).await;
+    let declared = s["model"]["declared_by"]["by"].as_str().unwrap();
+    assert!(declared.starts_with("Robin Person at "), "{declared}");
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "over_prediction");
+    for name in &no_name {
+        let mut word = signed("The cables were looked at");
+        word["operator"] = name.clone();
+        let e = c.not_done("model.acknowledge", word).await;
+        assert_eq!(e["reason"], "no_name", "{name}: {e}");
+    }
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s["model"]["waiting"], "acknowledge", "{s}");
+    assert_eq!(s["model"]["acknowledged"], Value::Null, "{s}");
+    let s = c
+        .done("model.acknowledge", signed("The cables were looked at"))
+        .await;
+    let word = &s["model"]["acknowledged"];
+    assert_eq!(word["by"], PERSON, "{word}");
+    assert_ne!(word["seat"].as_str().unwrap(), "", "{word}");
+    assert!(word["at_unix"].as_f64().unwrap() > 1.7e9, "{word}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    // The next run holds for it, and its answer is in the ledger under the name and the seat.
+    let mut c = b.service(&b.original()).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start_and_check(&mut c).await;
+    c.done("model.acknowledge", signed("The cables were mended"))
+        .await;
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    let entry = b.ledger().pop().unwrap();
+    assert_eq!(entry["action"]["kind"], "accepted_by_person", "{entry}");
+    for person in [&entry["action"]["person"], &entry["declared_by"]] {
+        let person = person.as_str().unwrap();
+        assert!(person.starts_with("Robin Person at "), "{entry}");
+    }
+    assert!(entry["time"]["unix"].as_f64().unwrap() > 1.7e9);
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
 }

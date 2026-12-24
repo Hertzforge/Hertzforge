@@ -175,7 +175,8 @@ async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
     assert!(r["model"]["history"]["problem"].is_string(), "{r}");
     start_and_check(&mut c).await;
     let reason = "The structure is the one that was measured";
-    c.done("model.acknowledge", json!({"reason": reason})).await;
+    c.done("model.acknowledge", stored_model::signed(reason))
+        .await;
     wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
     end(&mut c, "abort").await;
     assert_eq!(b.actions(), ["accepted_by_person"]);
@@ -242,7 +243,7 @@ async fn a_folder_given_another_model_keeps_that_models_ledger() {
     assert_eq!(m["hold"]["because"], json!(["ledger_unusable"]), "{m}");
     c.done(
         "model.acknowledge",
-        json!({"reason": "The structure is the one that was measured"}),
+        stored_model::signed("The structure is the one that was measured"),
     )
     .await;
     wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;

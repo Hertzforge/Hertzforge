@@ -42,9 +42,33 @@ pub enum ModelCmd {
     /// could be judged.
     Acknowledge {
         reason: String,
-        by: String,
+        by: Signed,
         reply: Reply<()>,
     },
+}
+
+/// A person's word: the name they typed when they gave it, the seat they gave it from, and when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signed {
+    pub name: String,
+    pub seat: String,
+    pub at_unix: f64,
+}
+
+impl Signed {
+    pub fn now(name: &str, seat: String) -> Signed {
+        Signed {
+            name: name.to_owned(),
+            seat,
+            at_unix: super::now_unix(),
+        }
+    }
+}
+
+impl std::fmt::Display for Signed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at {}", self.name, self.seat)
+    }
 }
 
 /// The verb a load is refused by once the run is armed.
@@ -471,7 +495,7 @@ impl Seat {
     /// past that, when it is.
     pub fn acknowledge(
         &mut self,
-        by: &str,
+        by: &Signed,
         reason: &str,
         not_live: Option<MethodError>,
         log: &dyn RunLog,
@@ -480,13 +504,20 @@ impl Seat {
         if let Some(e) = not_live {
             return Err(e);
         }
-        match m.hold.acknowledge(by, reason).map_err(refusal)? {
+        let released = m.hold.acknowledge(&by.to_string(), reason);
+        let released = released.map_err(refusal)?;
+        m.signed = Some(by.clone());
+        let data = |action| {
+            json!({"action": action, "by": by.name, "seat": by.seat, "at_unix": by.at_unix,
+                   "reason": reason})
+        };
+        match released {
             Released::Take(burst) => Ok(GoOn::Take(burst)),
             Released::CheckAgain => {
                 log.line(
                     "model",
                     format!("{by} answered for the burst that was ended early: {reason}"),
-                    Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
+                    Some(data("acknowledge")),
                 );
                 Ok(GoOn::CheckAgain)
             }
@@ -495,7 +526,7 @@ impl Seat {
                 log.line(
                     "model",
                     format!("{by} let the run identify in its own way: {reason}"),
-                    Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
+                    Some(data("identify_instead")),
                 );
                 Ok(GoOn::Identify)
             }

@@ -44,7 +44,7 @@ mod store;
 pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
     as_model, not_acknowledged, not_begun, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next,
-    Programmed, RunLog, Seat, LOAD_NOT_NOW,
+    Programmed, RunLog, Seat, Signed, LOAD_NOT_NOW,
 };
 pub use store::{one_drive, preview, response_of, store, InFront, OneDrive, Own, TestSetup};
 
@@ -1217,6 +1217,8 @@ pub struct ModelRun<B> {
     starts: Vec<Value>,
     /// What bursts that were cut short drove, seconds. No check holds it.
     cut_short_s: f64,
+    /// Who gave the last word, as they signed it.
+    signed: Option<Signed>,
 }
 
 impl<B> ModelRun<B> {
@@ -1229,6 +1231,7 @@ impl<B> ModelRun<B> {
             last: None,
             before: None,
             compared: false,
+            signed: None,
             beside: Map::new(),
             starts: Vec::new(),
             cut_short_s: 0.0,
@@ -1539,8 +1542,9 @@ impl<B> ModelRun<B> {
         v["bursts"] = json!({"played": played, "left": left});
         v["check_seconds"] = json!(self.cut_short_s + seconds.sum::<f64>());
         v["checks"] = Value::from(self.checks.clone());
-        let by = self.hold.acknowledged();
-        v["acknowledged"] = json!(by.map(|(by, reason)| json!({"by": by, "reason": reason})));
+        let by = self.hold.acknowledged().zip(self.signed.as_ref());
+        v["acknowledged"] = json!(by.map(|((_, reason), by)| json!({
+            "by": by.name, "seat": by.seat, "at_unix": by.at_unix, "reason": reason})));
         v["start_checks"] = Value::from(self.starts.clone());
         v
     }

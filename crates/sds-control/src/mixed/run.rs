@@ -1329,7 +1329,11 @@ impl Actor {
         }
     }
 
-    fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+    fn acknowledge_model(
+        &mut self,
+        reason: &str,
+        by: &stored_model::Signed,
+    ) -> Result<(), MethodError> {
         let live = self.view.state.is_live();
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {

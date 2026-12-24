@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelLoadParams } from './mimo';
+import type { MimoModelEvent, MimoModelStoreParams, RandomModelAcknowledgeParams, RandomModelLoadParams } from './mimo';
 import { decodeFrame, encodeFrame, withShape } from './codec';
 import type { Dtype, Event, Request, ResponseOk } from './types';
 import type { MixedConfigureParams, MixedConfigureResult, MixedData, MixedLive, MixedState, MixedSubscribeParams } from './mixed';
@@ -47,7 +47,7 @@ describe('the stored-model messages of a Mixed Mode test match their types', () 
 	it("they are a Random test's, under this module's names", () => {
 		const load = readJson('request_mixed_model_load.json') as Request<RandomModelLoadParams>;
 		const store = readJson('request_mixed_model_store.json') as Request<MimoModelStoreParams>;
-		const ack = readJson('request_mixed_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
+		const ack = readJson('request_mixed_model_acknowledge.json') as Request<RandomModelAcknowledgeParams>;
 		expect([load.method, load.params.mode, 'check_after' in load.params]).toEqual(['mixed.model.load', 'step', false]);
 		expect([store.method, store.params.path]).toEqual(['mixed.model.store', load.params.path]);
 		expect([ack.method, ack.params.reason.length > 0]).toEqual(['mixed.model.acknowledge', true]);

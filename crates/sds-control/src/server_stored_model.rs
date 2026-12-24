@@ -8,7 +8,9 @@ use crate::mimo::model::{
     full_path, refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
 };
 use crate::protocol::{self, ErrorCode, MethodError};
-use crate::stored_model::{self, refused, InFront, Loaded, ModelCmd, ModelSlot, LOAD_NOT_NOW};
+use crate::stored_model::{
+    self, refused, InFront, Loaded, ModelCmd, ModelSlot, Signed, LOAD_NOT_NOW,
+};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,6 +30,7 @@ const LOAD: &[&str] = &[
     "level",
     "identity",
     "untouched",
+    "operator",
     "check_after",
     "refresh",
 ];
@@ -46,6 +49,37 @@ fn text(params: &Map<String, Value>, key: &str, words: &str) -> Result<String, M
         .filter(|p| !p.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| MethodError::bad_params(key, words))
+}
+
+/// Whether `name` can be read as a person's name: it has a letter or a digit, and nothing that
+/// does not show or that turns the order of what does.
+fn is_a_name(name: &str) -> bool {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                | '\u{200e}' | '\u{200f}' | '\u{61c}'
+                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
+    };
+    name.chars().any(char::is_alphanumeric) && !name.chars().any(hidden)
+}
+
+/// The person who gives their word: the name they typed for it (`operator`), beside the name of
+/// their `seat`, which does not do alone.
+fn signed(params: &Map<String, Value>, seat: String) -> Result<Signed, MethodError> {
+    let name = protocol::named_str(params, "operator")?.map(str::trim);
+    match name {
+        Some(name) if name.chars().count() > 200 => Err(MethodError::bad_params(
+            "operator",
+            "A name is at most 200 characters.",
+        )),
+        Some(name) if is_a_name(name) => Ok(Signed::now(name, seat)),
+        _ => Err(refused(
+            "no_name",
+            "Say who you are: type your own name (\"operator\"), in letters that can be read. The \
+             seat's name does not do.",
+        )),
+    }
 }
 
 async fn off_thread<T: Send + 'static>(
@@ -138,7 +172,7 @@ impl Service {
                 self.model_check(conn, module, params).await
             }
             Some("acknowledge") => {
-                only(&["reason"])?;
+                only(&["reason", "operator"])?;
                 self.model_acknowledge(conn, module, params).await
             }
             _ => Err(MethodError::internal(format!("{method} has no handler"))),
@@ -277,6 +311,14 @@ impl Service {
         if !mode {
             params.insert("mode".into(), "compare".into());
         }
+        // Whoever declares the setup untouched answers for the checks that follow, and for a
+        // refresh that one of them stores.
+        let by = if given("untouched") {
+            signed(&params, by)?.to_string()
+        } else {
+            by
+        };
+        params.remove("operator");
         let mut request = LoadRequest::parse(&params, front.setup.article(), &by)?;
         let loaded = off_thread(move || {
             let test = front.test(&request.stated)?;
@@ -340,7 +382,7 @@ impl Service {
             "Going on with a changed model needs your reason in words.",
         )?;
         let run = self.controlled_slot(conn, module).await?;
-        let by = self.sender(conn).await;
+        let by = signed(params, self.sender(conn).await)?;
         ask(&*run, |reply| ModelCmd::Acknowledge { reason, by, reply }).await?;
         Ok(run.state_json())
     }

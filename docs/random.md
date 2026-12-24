@@ -114,6 +114,10 @@ the run waits for a person, and an acknowledgment is refused while a burst plays
 The check reads the controls, the limit channels and every monitor the model holds, in Mixed Mode
 too. A gauge the model does not hold is not read, and the card and the record say which.
 
+Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
+their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
+refused.
+
 A response limit of the test, or its abort line, ends a burst too. The burst is judged against them
 at the end of each segment, as the identification is against its protections, and the run holds for a
 person. A channel's own abort ends the run, and the next run on the model holds. Mixed Mode cuts the

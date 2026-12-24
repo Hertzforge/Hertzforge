@@ -145,6 +145,10 @@ direction of its own and answered. A monitor the model does not hold is not read
 the record say which. With the control as the only gauge, a wrong gain on it cannot be told from a
 wrong gain on the drive: both ask for the setup to be corrected and checked again.
 
+Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
+their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
+refused.
+
 **The response limit** holds for the burst too. The burst is cut as soon as the control's rms must go
 over it, and the run holds for a person. A play's abort band follows the target, so a burst has none.
 

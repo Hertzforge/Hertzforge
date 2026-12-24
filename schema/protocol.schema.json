@@ -4512,7 +4512,7 @@
         "checks": {"type": "array", "items": {"$ref": "#/$defs/mimoModelCheck"}},
         "check_seconds": {"type": "number", "minimum": 0},
         "acknowledged": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
-                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
+                         "properties": {"by": {"type": "string"}, "seat": {"type": "string"}, "at_unix": {"type": "number"}, "reason": {"type": "string", "minLength": 1}}},
         "start_checks": {"type": "array", "items": {
           "type": "object", "required": ["level_db", "lines_out", "passed"], "additionalProperties": false,
           "properties": {"level_db": {"type": "number"}, "lines_out": {"type": "number", "minimum": 0}, "passed": {"type": "boolean"}}}}
@@ -4533,6 +4533,13 @@
         "refresh": {"description": "Refused refresh_not_built when given."}
       }
     },
+    "randomModelAcknowledgeParams": {
+      "type": "object", "required": ["reason", "operator"], "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "operator": {"description": "The person's own name, typed for this word.", "type": "string", "minLength": 1, "maxLength": 200}
+      }
+    },
     "randomModelLoadParams": {
       "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
       "properties": {
@@ -4544,6 +4551,7 @@
         "identity": {"$ref": "#/$defs/mimoModelIdentity"},
         "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
                       "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "operator": {"description": "The person's own name, typed for this load. Needed with untouched.", "type": "string", "minLength": 1, "maxLength": 200},
         "check_after": {"type": "boolean"},
         "refresh": {"description": "Refused refresh_not_built when given."}
       }

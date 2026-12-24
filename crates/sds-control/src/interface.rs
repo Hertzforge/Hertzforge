@@ -581,7 +581,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     (
         "mixed.model.acknowledge",
         "params",
-        &["mimoModelAcknowledgeParams"],
+        &["randomModelAcknowledgeParams"],
     ),
     ("mixed.model.acknowledge", "result", &["mixedState"]),
     ("mixed.model.check", "params", &["randomModelCheckParams"]),
@@ -632,7 +632,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     (
         "random.model.acknowledge",
         "params",
-        &["mimoModelAcknowledgeParams"],
+        &["randomModelAcknowledgeParams"],
     ),
     ("random.model.acknowledge", "result", &["randomState"]),
     ("random.model.check", "params", &["randomModelCheckParams"]),
@@ -754,7 +754,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     (
         "twr.model.acknowledge",
         "params",
-        &["mimoModelAcknowledgeParams"],
+        &["randomModelAcknowledgeParams"],
     ),
     ("twr.model.acknowledge", "result", &["twrState"]),
     ("twr.model.check", "params", &["randomModelCheckParams"]),

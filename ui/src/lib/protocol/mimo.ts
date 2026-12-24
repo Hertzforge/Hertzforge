@@ -435,6 +435,11 @@ export interface MimoModelAcknowledgeParams {
 }
 
 /** A load's members that say which model and what is on the station; nothing is loaded. */
+/** The same for Random, Mixed Mode and TWR: `operator` is the person's own name, typed for this word. */
+export interface RandomModelAcknowledgeParams extends MimoModelAcknowledgeParams {
+	operator: string;
+}
+
 export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
 
 /** One check in a model's ledger. */
@@ -714,7 +719,8 @@ export interface MimoModelStatus {
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
-	acknowledged: { by: string; reason: string } | null;
+	/** Random, Mixed Mode and TWR have the seat and the time beside the typed name. */
+	acknowledged: { by: string; seat?: string; at_unix?: number; reason: string } | null;
 	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
 }
 

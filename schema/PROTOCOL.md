@@ -3264,10 +3264,10 @@ grid; the run state's `grid` is the one the run uses once it arms.
 | `random.state` | `{}` | any | state |
 | `random.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `random.model.store` | `{"path","identity"}` | after system identification | `{"model"}` |
-| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `random.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `random.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 A run is live while it is armed, running, holding for review or stopping. "state" in the
 Result column is the `random.state` object below.
@@ -3389,6 +3389,11 @@ plain words. The holds are those of MIMO Random with these besides, on every set
 - A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
   since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
   beside it (`docs/article-model.md`, "The Check Ledger").
+- `operator` is the person's own name, typed for that word: needed by `acknowledge`, and by a load
+  with `untouched`, since that person answers for the checks that follow and for a refresh that one
+  of them stores. Without a name that can be read the call is refused `no_name`; the seat's name does
+  not do. `acknowledged` is `{"by","seat","at_unix","reason"}`. The ledger's `person` and
+  `declared_by` have the name and the seat, `Robin Person at Shell (controller)`.
 - A check reads the controls, the limit channels and every enabled monitor that the model holds. The
   model's `not_checked` has the others, `[{"channel","label"}]`: a model without them is still of the
   same setup, and each check names them with a `gauge_not_judged` finding and in its message. A
@@ -6773,10 +6778,10 @@ are refused `shutting_down`; `mixed.hold`, `stop` and `abort` are not.
 | `mixed.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `mixed.subscribe` | see "Mixed Mode Display" | any | as there |
 | `mixed.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `mixed.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mixed.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `mixed.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `mixed.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `mixed.state` object below. A run is live while it is armed,
 running, holding for review or stopping. `mixed.configure` replaces a run that is not live;
@@ -7502,10 +7507,10 @@ shutting down, `twr.arm`, `start`, `proceed`, `iterate`, `play` and `level` are 
 | `twr.plays` | `{"since"}` (optional, default 0) | any | `{"plays":[row...],"next"}` |
 | `twr.record` | `{"index","points"}` (`points` optional) | any | `{"play":row,"views"}` |
 | `twr.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `twr.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `twr.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `twr.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `twr.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `twr.state` object below. A run is live while it is armed,
 running, holding for review, held by the coherence hold or stopping. `twr.configure` replaces a

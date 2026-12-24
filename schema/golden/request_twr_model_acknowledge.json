@@ -3,6 +3,7 @@
  "id": 55,
  "method": "twr.model.acknowledge",
  "params": {
+  "operator": "Robin Person",
   "reason": "The added mass is intended"
  }
 }

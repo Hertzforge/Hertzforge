@@ -273,3 +273,8 @@ async fn a_monitor_that_changed_is_named_and_holds() {
 async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked() {
     stored_model::a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(&MONITORED).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_word_without_a_typed_name_is_refused() {
+    stored_model::a_word_without_a_typed_name_is_refused(&RANDOM).await;
+}
