@@ -9,11 +9,11 @@ use super::{
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
 use hertzforge_article_model::header::{Software, Source, Station};
-use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released};
+use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released, State};
 use hertzforge_article_model::ledger::ActionKind;
 use hertzforge_article_model::refresh;
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, Identified, StoredResponse};
+use hertzforge_dsp::check_burst::{BurstEnd, BurstNow, CheckBurst, Identified, StoredResponse};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -46,6 +46,12 @@ pub enum ModelCmd {
         reply: Reply<()>,
     },
 }
+
+const BEGUN: BurstNow = BurstNow {
+    part: 0,
+    seconds: 0.0,
+    response_rms: Vec::new(),
+};
 
 /// The verb a load is refused by once the run is armed.
 pub const LOAD_NOT_NOW: &str = "Loading a model (it is loaded before the run is armed)";
@@ -89,6 +95,8 @@ pub enum Next {
 pub enum GoOn {
     /// Take the model by this burst.
     Take(Box<CheckBurst>),
+    /// Wait for another check: the burst that was answered for left no reading.
+    CheckAgain,
     /// Identify in the test's own way.
     Identify,
 }
@@ -268,6 +276,14 @@ impl Seat {
         self.desk.drove();
         if let Some(m) = self.model.as_mut() {
             m.hold.begun();
+            m.plays(Some(&BEGUN));
+        }
+    }
+
+    /// The burst goes on: where it is, by the module.
+    pub fn plays(&mut self, now: Option<BurstNow>) {
+        if let Some(m) = self.model.as_mut() {
+            m.plays(now.as_ref());
         }
     }
 
@@ -316,6 +332,7 @@ impl Seat {
         self.desk.drove();
         if let Some(m) = self.model.as_mut() {
             m.hold.begun_after();
+            m.plays(Some(&BEGUN));
         }
     }
 
@@ -323,6 +340,7 @@ impl Seat {
     pub fn after_not_played(&mut self) {
         if let Some(m) = self.model.as_mut() {
             m.hold.not_played();
+            m.plays(None);
         }
     }
 
@@ -343,6 +361,11 @@ impl Seat {
             .map(|i| Measured::of_identification(i, band))
             .ok_or_else(|| "the run kept no identification".to_owned());
         written(m.compare(found, run), log);
+    }
+
+    /// Whether the comparison asks for a review before the run drives.
+    pub fn asks_review(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.review.is_some())
     }
 
     /// Judge a burst that is over and write it down.
@@ -369,10 +392,7 @@ impl Seat {
                 seconds,
                 ..
             } => {
-                let words = format!(
-                    "channel {channel_index} read {measured_rms:.4} rms where the model predicts \
-                     {predicted_rms:.4}, so the burst was ended early"
-                );
+                let finding = (m.loaded).ended_by(channel_index, measured_rms, predicted_rms);
                 let exposure = Exposure {
                     seconds,
                     drive_rms: vec![drive_rms],
@@ -382,7 +402,7 @@ impl Seat {
                     drive: drive_peak,
                     response: response_peak,
                 };
-                (Burst::Over(words, exposure, peaks), None)
+                (Burst::Over(finding, exposure, peaks), None)
             }
         };
         match m.over(burst, take) {
@@ -457,6 +477,16 @@ impl Seat {
         }
     }
 
+    /// Leave out of `open` the holds that a person has just answered by going on.
+    pub fn leave_answered(&self, open: &mut Vec<Value>) {
+        let answered = (self.model.as_ref())
+            .filter(|m| m.hold.state() == State::Adopted && m.hold.acknowledged().is_some());
+        if let Some(m) = answered {
+            let path = m.loaded.request.path.display().to_string();
+            open.retain(|h| h["path"] != path.as_str());
+        }
+    }
+
     /// A person goes on with a model a check held, by the burst that is answered, or lets
     /// a run whose bursts are spent identify in its own way. `not_live` is why the run is
     /// past that, when it is.
@@ -473,6 +503,14 @@ impl Seat {
         }
         match m.hold.acknowledge(by, reason).map_err(refusal)? {
             Released::Take(burst) => Ok(GoOn::Take(burst)),
+            Released::CheckAgain => {
+                log.line(
+                    "model",
+                    format!("{by} answered for the burst that was ended early: {reason}"),
+                    Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
+                );
+                Ok(GoOn::CheckAgain)
+            }
             Released::Identify => {
                 self.desk.drove();
                 log.line(
@@ -512,6 +550,7 @@ impl Seat {
     pub fn ended(&mut self) {
         if let Some(m) = self.model.as_mut() {
             m.hold.ended();
+            m.plays(None);
         }
     }
 }

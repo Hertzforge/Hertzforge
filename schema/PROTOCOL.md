@@ -3361,7 +3361,8 @@ model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs
   the ledger entry that made it, or null; `problem` says why a newer one could not be read, or is
   null. The check's own `verdict`, `reading` and `alarms`, and its ledger entry, are always against
   the model as it was measured; `against_refresh` is the same burst against the refresh,
-  `{"seq","content_hash","verdict","would_read","reading","alarms"}`. A change from either holds. A
+  `{"seq","content_hash","verdict","would_read","reading","alarms","decides"}`, `decides` true when
+  the run goes by it and not by the one against the measurement. A change from either holds. A
   change from the measurement that the refresh does not show is small changes that have added up,
   and `hold.because` has `added_up`. Another refresh is made only of a drift from the newest one.
 - A refresh is not loaded by itself: `random.model.load` refuses one `model_is_refresh` and names
@@ -3388,11 +3389,18 @@ test, said before it is played, or null when none can be made from it.
 | `channels` | For each gauge, `burst` and `test`, each `{"rms","peak"}`: what the model predicts of the burst and of the test at full level; and the burst against the test, `rms_db` and `peak_db` |
 | `plays` | How many plays of the test the burst is in rms squared times seconds; null for a test that dwells at its level |
 | `above_test` | Whether its rms is above the test's at a gauge. Its predicted peak never is |
+| `identification` | In TWR, whose own identification has a level that is not set against the test: by the model, that identification beside the test at full level, `{"drive_v","rms_db","peak_db","above_test","message"}`. Null in the other modules |
 | `message` | The same in plain words |
 
 A burst that is not to be louder than the test may be too quiet to judge. It then reads
 `not_judged_burst`, is not repeated, and `waiting` is `identify` though bursts are left. A check's
-`exposure` also has each gauge's `peak` and `drive_peak_v`, as measured. The holds are those of MIMO Random with these besides, on every setup:
+`exposure` also has each gauge's `peak` and `drive_peak_v`, as measured.
+
+While a burst plays, `playing` is
+`{"after","part","parts","level_db","seconds","seconds_left","gauges"}`: whether it is the check
+after the run, the part it is in and that part's level against the burst's own, the time left by
+its plan when the state was sent, and each gauge's `rms` as last read. It is null at every other
+time. The holds are those of MIMO Random with these besides, on every setup:
 
 - A reading whose `would_read` is `changed` holds. `would_read` is what a `compared_only` reading
   would have read on the model's own setup, and null for any other verdict.
@@ -3400,7 +3408,18 @@ A burst that is not to be louder than the test may be too quiet to judge. It the
 - A hold carries over. While the ledger's `open_hold` is not null, the next run that uses the model
   holds after its check, `earlier_hold`, whatever the check reads and whatever serial number is
   stated. Only a person's acknowledgment closes it. `open_hold` is a ledger entry with `why` it held
-  and the `run_uid` of the run.
+  and the `run_uid` of the run. `history.open_holds` has every such entry, the oldest first;
+  `open_hold` is the newest. The check an acknowledgment is written with names every entry it
+  closes in `closes`, and its `message` says them.
+- The state's `open_holds` has those of every model that was loaded on the same channels, each with
+  the `path` of its model, whether or not this run uses a model. It is as the run was configured,
+  and left out when there are none. It holds nothing by itself; a log line says each too.
+- A burst that was ended early, `over_prediction`, waits for `acknowledge`. A person's word lets the
+  check be played again while bursts are left, and after the last lets the run identify in its own
+  way. The entry written once the run takes the model is that person's.
+- In `compare` a change does not hold the run. One gauge that disagrees by itself does: the run's
+  own identification was measured through it. `review` says so, and the run stops in `review`
+  before it drives, whatever its setup says; `random.proceed` goes on.
 - Once no burst is left and none could be judged, `waiting` is `identify`: a person's
   `random.model.acknowledge` lets the run identify in its own way. `mode_in_force` becomes
   `compare`, `held` false, and the ledger has nobody accept the model.

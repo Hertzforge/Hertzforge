@@ -686,11 +686,12 @@ def test_what_a_ledger_may_not_hold_its_schema_refuses(change, field):
     assert _errors(ledger, LEDGER_SCHEMA), f'a ledger with a bad {field} was accepted'
 
 
-def test_a_check_that_was_not_judged_needs_no_reading():
+@pytest.mark.parametrize('pattern', ['gauge_missing', 'over_prediction'])
+def test_a_check_that_was_not_judged_needs_no_reading(pattern):
     ledger = copy.deepcopy(LEDGER)
     entry = ledger['entries'][2]
     del entry['reading']
-    entry.update(setup='partial', verdict='not_judged_setup', sorting=[{'pattern': 'gauge_missing'}],
+    entry.update(setup='partial', verdict='not_judged_setup', sorting=[{'pattern': pattern}],
                  action={'kind': 'stopped_for_person'})
     assert _errors(ledger, LEDGER_SCHEMA) == []
 

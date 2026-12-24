@@ -332,6 +332,7 @@ fn data_run() -> RunView {
         streaming: true,
         record: None,
         model: None,
+        open_holds: Vec::new(),
     }
 }
 

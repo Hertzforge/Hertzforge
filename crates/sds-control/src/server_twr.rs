@@ -3,6 +3,7 @@
 //! modules' slots, under the same run exclusion and the same controller rules, on
 //! the transient-run rails.
 
+use super::stored_model_methods::hold_words;
 use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
@@ -179,6 +180,7 @@ impl Service {
                 arrays,
             ));
         }
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -192,7 +194,7 @@ impl Service {
         let (Some(derived), Some((stored, prepared)), Some(_)) = (derived, prepared, facts) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_twr_run(&mut inner, w, &derived, stored, prepared, specs)?;
+        let run = self.new_twr_run(&mut inner, w, &derived, (stored, prepared), specs, open)?;
         let v = run.view();
         Ok((
             json!({
@@ -210,15 +212,16 @@ impl Service {
         inner: &mut super::Inner,
         w: WireTwr,
         derived: &config::Derived,
-        stored: Arc<Stored>,
-        prepared: reference::Prepared,
+        (stored, prepared): (Arc<Stored>, reference::Prepared),
         specs: Vec<LawValueSpec>,
+        open_holds: Vec<Value>,
     ) -> Result<Arc<TwrRun>, MethodError> {
         inner.twr_runs += 1;
         let run_id = format!("twr-{:04}", inner.twr_runs);
         let station = Self::twr_station_ref(inner);
         let units = stored.units.clone();
-        let initial = view::configured_view(&run_id, &w, derived, station, &units);
+        let mut initial = view::configured_view(&run_id, &w, derived, station, &units);
+        initial.open_holds = open_holds;
         let shared = Arc::new(Shared::new(initial.clone(), self.twr_notify.clone()));
         let data = Arc::new(RunData::new(specs));
         let raw = w.raw.clone();
@@ -260,6 +263,9 @@ impl Service {
             "state",
             format!("configured \"{}\" on {}", wire.title, initial.station.class),
         );
+        for h in &initial.open_holds {
+            shared.add_log("model", hold_words(h));
+        }
         let _ = self.twr_notify.send((run_id, Arc::new(initial)));
         Ok(run)
     }
@@ -658,13 +664,14 @@ impl Service {
             self.inner.lock().await.run_active()?;
         }
         let (w, report, derived, prepared, facts, specs) = self.twr_check(&raw).await?;
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
         let (Some(derived), Some((stored, prepared)), Some(_)) = (derived, prepared, facts) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_twr_run(&mut inner, w, &derived, stored, prepared, specs)?;
+        let run = self.new_twr_run(&mut inner, w, &derived, (stored, prepared), specs, open)?;
         let v = run.view();
         Ok(view::state_json(Some(&v)))
     }

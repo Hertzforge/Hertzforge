@@ -2,6 +2,7 @@
 //! configuration and its run beside the other test types, under the same run
 //! exclusion and the same controller rules.
 
+use super::stored_model_methods::hold_words;
 use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
@@ -138,6 +139,7 @@ impl Service {
                 arrays,
             ));
         }
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -150,7 +152,7 @@ impl Service {
         let (Some(derived), Some(facts), Some(core)) = (derived, facts, core) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core)?;
+        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core, open)?;
         let v = run.view();
         Ok((
             json!({
@@ -170,6 +172,7 @@ impl Service {
         derived: &Derived,
         facts: LawFacts,
         core: MixedConfig,
+        open_holds: Vec<Value>,
     ) -> Result<Arc<MixedRun>, MethodError> {
         inner.mixed_runs += 1;
         let run_id = format!("mixed-{:04}", inner.mixed_runs);
@@ -209,7 +212,7 @@ impl Service {
             built: false,
         };
         let reference_rms_g = derived_total_rms(derived);
-        let initial = view::configured_view(
+        let mut initial = view::configured_view(
             &run_id,
             &w,
             derived.grid,
@@ -218,6 +221,7 @@ impl Service {
             Some(law),
             Some(derived.feasibility.clone()),
         );
+        initial.open_holds = open_holds;
         let raw = w.raw.clone();
         let title = w.title.clone();
         let shared = Arc::new(RunShared::new(initial.clone(), self.mixed_notify.clone()));
@@ -252,6 +256,9 @@ impl Service {
             "state",
             format!("configured \"{title}\" on {}", initial.station.class),
         );
+        for h in &initial.open_holds {
+            run.add_log("model", hold_words(h));
+        }
         let _ = self.mixed_notify.send((run_id, Arc::new(initial)));
         Ok(run)
     }
@@ -666,13 +673,14 @@ impl Service {
             run.config.clone()
         };
         let (w, report, derived, facts, core) = self.mixed_check(&raw).await?;
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
         let (Some(derived), Some(facts), Some(core)) = (derived, facts, core) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core)?;
+        let run = self.new_mixed_run(&mut inner, w, &derived, facts, core, open)?;
         let v = run.view();
         Ok(view::state_json(Some(&v)))
     }

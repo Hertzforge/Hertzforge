@@ -1101,7 +1101,7 @@ impl Actor {
             Ok(true) => {
                 // The core always parks at review on a pass; without a review the run
                 // proceeds at once.
-                if self.plan.wire.random.control.review_after_sysid {
+                if self.plan.wire.random.control.review_after_sysid || self.seat.asks_review() {
                     self.set(State::Review, "awaiting_review");
                     self.publish();
                 } else if let Err(e) = self.proceed() {
@@ -1264,6 +1264,7 @@ impl Actor {
         };
         let r = svc.check_burst_step();
         let tripped = svc.state() == MixedState::Aborted && svc.trip().is_some();
+        let now = svc.burst_now();
         self.forward_log_now();
         if self.interrupted() {
             return;
@@ -1271,7 +1272,10 @@ impl Actor {
         match r {
             _ if tripped => self.finish_from_controller(),
             Err(e) => self.fault(&format!("the check burst failed: {e}")),
-            Ok(None) => self.publish(),
+            Ok(None) => {
+                self.seat.plays(now);
+                self.show_model();
+            }
             Ok(Some(end)) => self.burst_over(end),
         }
     }
@@ -1312,6 +1316,7 @@ impl Actor {
             r = svc.start_at_level();
         }
         self.seat.taken(r.is_ok(), manual, &*self.shared);
+        self.seat.leave_answered(&mut self.view.open_holds);
         self.view.model = self.seat.json();
         self.forward_log_now();
         match r {
@@ -1331,6 +1336,7 @@ impl Actor {
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
+            GoOn::CheckAgain => return Ok(()),
             GoOn::Identify => {
                 self.set(State::Running, "sysid");
                 return Ok(());

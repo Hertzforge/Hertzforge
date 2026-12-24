@@ -2,7 +2,7 @@
 
 use super::{Loaded, Measured};
 use hertzforge_dsp::check_burst::{
-    BurstCap, BurstPlan, Loudness, StoredResponse, CHECK_BURST_STEPS_DB,
+    BurstCap, BurstNow, BurstPlan, Loudness, StoredResponse, CHECK_BURST_STEPS_DB,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -15,6 +15,9 @@ pub struct Bursts {
     plan: Arc<Plan>,
     /// How long one play of the test is, seconds, when the test is played and not dwelt at.
     play_s: Option<f64>,
+    /// The drive of the test's own identification, volts, where its level is set for itself
+    /// and not against the test.
+    own: Option<Loudness>,
 }
 
 impl std::fmt::Debug for Bursts {
@@ -33,6 +36,14 @@ impl Bursts {
         Bursts {
             plan: Arc::new(move |m| plan(m).map_err(|e| e.to_string())),
             play_s,
+            own: None,
+        }
+    }
+
+    pub fn beside_own(self, drive: Loudness) -> Bursts {
+        Bursts {
+            own: Some(drive),
+            ..self
         }
     }
 }
@@ -104,6 +115,26 @@ impl Loaded {
         }
     }
 
+    /// Where a burst is while it plays: its part and that part's level against the burst's
+    /// own, the time left by its plan, and each gauge as last read.
+    pub(super) fn playing_json(&self, now: &BurstNow, after: bool) -> Value {
+        let gauges = self.test_gauges();
+        let read: Vec<Value> = (gauges.iter().zip(&now.response_rms))
+            .map(|((channel, label, unit), rms)| {
+                json!({"channel": channel, "label": label, "unit": unit, "rms": rms})
+            })
+            .collect();
+        json!({
+            "after": after,
+            "part": now.part + 1,
+            "parts": CHECK_BURST_STEPS_DB.len() + 1,
+            "level_db": CHECK_BURST_STEPS_DB.get(now.part).copied().unwrap_or(0.0),
+            "seconds": now.seconds,
+            "seconds_left": (self.test.times.burst_s - now.seconds).max(0.0),
+            "gauges": read,
+        })
+    }
+
     /// The burst as it is said before it is played: its level on each channel beside the
     /// test's at full level, how long it is there, and what that is of the test. `null`
     /// when no burst can be made from the model.
@@ -128,6 +159,30 @@ impl Loaded {
         else {
             return Value::Null;
         };
+        let own = (self.test.bursts.own.as_ref())
+            .filter(|_| plan.drive.rms > 0.0 && plan.drive.peak > 0.0);
+        let own = own.map(|o| {
+            // By the model, as the burst is; its crest is taken for the identification's.
+            let rms_db = db(b.rms * o.rms / plan.drive.rms, t.rms);
+            let peak_db = db(b.peak * o.peak / plan.drive.peak, t.peak);
+            let above = rms_db.is_some_and(|d| d > 0.05) || peak_db.is_some_and(|d| d > 0.05);
+            let said = |d: Option<f64>| d.map_or("not known".into(), signed);
+            let words = format!(
+                "The test's own identification plays {} V rms for about {:.0} s. By the model \
+                 that is about {} in rms and {} in peak against the test at full level{}.",
+                figures(o.rms),
+                times.identification_s,
+                said(rms_db),
+                said(peak_db),
+                if above {
+                    ", so it drives the test article harder than the test does"
+                } else {
+                    ""
+                },
+            );
+            json!({"drive_v": loudness(o), "rms_db": rms_db, "peak_db": peak_db,
+                   "above_test": above, "message": words})
+        });
         let over = rms_db.is_some_and(|db| db > 0.05);
         // The steps up to the burst's level drive too.
         let below: Vec<f64> = (CHECK_BURST_STEPS_DB.iter())
@@ -181,6 +236,7 @@ impl Loaded {
             "channels": channels,
             "plays": plays,
             "above_test": over,
+            "identification": own,
             "message": message,
         })
     }

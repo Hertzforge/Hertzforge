@@ -661,15 +661,23 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
             "not_judged_setup",
             "{s}"
         );
-        let waits = if left == 0 { "identify" } else { "check" };
-        assert_eq!(s["model"]["waiting"], waits, "{s}");
+        // The burst was ended early, so a person looks at the setup before each other one.
+        assert_eq!(s["model"]["waiting"], "acknowledge", "{s}");
+        let because = &s["model"]["hold"]["because"];
+        assert_eq!(because[0], "over_prediction", "{s}");
+        let words = s["model"]["checks"][2 - left]["message"].as_str().unwrap();
+        assert!(
+            words.contains("g rms where the model predicts"),
+            "the gauge's unit: {words}"
+        );
+        let e = c.not_done("model.check", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
         if left > 0 {
-            let e = c.not_done("model.acknowledge", go_on.clone()).await;
-            assert_eq!(e["reason"], "wrong_state", "{e}");
+            let looked = json!({"reason": "The cables were looked at"});
+            let s = c.done("model.acknowledge", looked).await;
+            assert_eq!(s["model"]["waiting"], "check", "{s}");
         }
     }
-    let e = c.not_done("model.check", json!({})).await;
-    assert_eq!(e["reason"], "no_check_left", "{e}");
     let e = a.not_done("model.acknowledge", go_on.clone()).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     c.done("model.acknowledge", go_on).await;
@@ -999,10 +1007,17 @@ async fn compared_run(b: &Bench, c: &mut Seated, hash: &str, config: Value) -> V
     c.done("model.load", with_after(b.load(hash, "compare"), true))
         .await;
     c.done("start", json!({})).await;
-    wait(c, "the end", |d| {
-        d["state"] == "finished" || d["model"]["waiting"] == "acknowledge"
+    // A small change that one gauge shows the most of stops a run that compares for a review.
+    let d = wait(c, "the end, or a review", |d| {
+        d["state"] == "finished" || d["state"] == "review"
     })
-    .await
+    .await;
+    if d["state"] == "finished" {
+        return d;
+    }
+    assert!(d["model"]["review"].is_string(), "{d}");
+    c.done("proceed", json!({})).await;
+    wait(c, "the end", |d| d["state"] == "finished").await
 }
 
 /// A structure whose resonance is a little lower: the check after the run is kept beside
@@ -1059,6 +1074,7 @@ pub async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_fro
     let check = &m["checks"][0];
     assert_eq!(check["verdict"], "drifted", "{m}");
     assert_eq!(check["against_refresh"]["verdict"], "current", "{m}");
+    assert_eq!(check["against_refresh"]["decides"], true, "{m}");
     assert_eq!(check["action"]["kind"], "model_used", "{m}");
     let note = check["action"]["note"].as_str().unwrap();
     assert!(note.contains("measured this reads drifted"), "{note}");
@@ -1162,6 +1178,17 @@ pub async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test(
     }
     let message = said["message"].as_str().unwrap();
     assert!(message.contains("rms") && message.contains("peak of"));
+    // Where the module sets the level of its own identification for itself, that is said beside
+    // the test too, and in words when it is above it.
+    let own = &said["identification"];
+    assert_eq!(own.is_object(), kind.module == "twr", "{said}");
+    if own.is_object() {
+        let over = of(&own["rms_db"]) > 0.0 || of(&own["peak_db"]) > 0.0;
+        assert_eq!(own["above_test"], over, "{own}");
+        let words = own["message"].as_str().unwrap();
+        assert!(words.contains("V rms for about"), "{words}");
+        assert!(over, "this test is quiet: {own}");
+    }
     assert!(!message.contains("low"), "{message}");
     assert_eq!(
         message.contains("above the test's own"),
@@ -1226,6 +1253,135 @@ pub async fn a_burst_too_quiet_to_judge_is_not_raised(kind: &'static Kind, silen
     let go_on = json!({"reason": "Let it identify"});
     c.done("model.acknowledge", go_on).await;
     wait(&mut c, "its own identification", |d| d["phase"] == "sysid").await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}
+
+/// Every hold that no person has answered is said before a run is started, the oldest
+/// first, though the run uses no model at all; and one acknowledgment names every hold that
+/// it closes.
+pub async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(kind: &'static Kind) {
+    let b = Bench::new(kind, "holds");
+    let hash = b.store(&b.original()).await;
+    let moved = b.structure("moved", modal_4x4_moved(), 1.0);
+    let load = b.load(&hash, "step");
+    for _ in 0..2 {
+        let mut c = b.service(&moved).await;
+        c.done("model.load", load.clone()).await;
+        let m = start_and_check(&mut c).await;
+        assert_eq!(m["waiting"], "acknowledge", "{m}");
+        assert_eq!(m["checks"][0].get("closes"), None, "a stop closes nothing");
+        c.done("stop", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
+    assert_eq!(b.actions(), ["stopped_for_person"; 2]);
+    let seqs = |v: &Value| -> Vec<u64> {
+        let all = v.as_array().into_iter().flatten();
+        all.map(|h| h["seq"].as_u64().unwrap()).collect()
+    };
+
+    // A run that identifies by itself, before anything is started.
+    let mut c = b.service(&moved).await;
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s["t_s"], Value::Null, "nothing has run: {s}");
+    assert_eq!(seqs(&s["open_holds"]), [1, 2], "{s}");
+    for h in s["open_holds"].as_array().unwrap() {
+        assert!(h["path"].as_str().unwrap().ends_with("bracket"), "{h}");
+        assert!(h["why"].is_string() && h["run_uid"].is_string(), "{h}");
+        assert!(h["at_unix"].as_f64().unwrap() > 0.0, "{h}");
+    }
+
+    // Loaded, the model says the same two, and the person's word closes both by name.
+    let r = c.done("model.load", load.clone()).await;
+    let history = &r["model"]["history"];
+    assert_eq!(seqs(&history["open_holds"]), [1, 2], "{history}");
+    assert_eq!(history["open_hold"]["seq"], 2, "{history}");
+    let m = start_and_check(&mut c).await;
+    let because = m["hold"]["because"].as_array().unwrap();
+    assert!(because.contains(&json!("earlier_hold")), "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    for entry in ["entry 1 of the ledger", "entry 2 of the ledger"] {
+        assert!(words.contains(entry), "{entry}: {words}");
+    }
+    let meant = json!({"reason": "The mass was added on purpose"});
+    c.done("model.acknowledge", meant).await;
+    let s = wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
+    let checks = s["model"]["checks"].as_array().unwrap();
+    assert_eq!(checks[0].get("closes"), None, "the reading itself: {s}");
+    let check = checks.last().unwrap();
+    assert_eq!(check["closes"], json!([1, 2, 3]), "{check}");
+    let message = check["message"].as_str().unwrap();
+    assert!(message.contains("entries 1, 2, 3"), "{message}");
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+
+    // Nothing is left to say.
+    let mut c = b.service(&moved).await;
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s.get("open_holds"), None, "{s}");
+    let r = c.done("model.load", load).await;
+    assert_eq!(seqs(&r["model"]["history"]["open_holds"]), [0; 0], "{r}");
+}
+
+/// In compare a change of the article does not stop the run, and one gauge that disagrees
+/// by itself does: the run's own identification was measured through it.
+pub async fn compare_stops_for_a_review_when_one_gauge_disagrees(kind: &'static Kind) {
+    let b = Bench::new(kind, "review");
+    let hash = b.store(&b.original()).await;
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    // The whole of one gauge a quarter up: its modes and its residual. No
+    // more than that, for a louder gauge takes the drive down, and the other gauges' modes
+    // stiffen with it.
+    for mode in &mut p.modes {
+        mode.output_shape[0] *= 1.25;
+    }
+    let drives = p.modes[0].input_shape.len();
+    p.residual.iter_mut().take(drives).for_each(|v| *v *= 1.25);
+    let one = structure_file(&b.dir, "one-gauge", &p);
+    let mut c = b.service(&one).await;
+    c.done("model.load", b.load(&hash, "compare")).await;
+    c.done("start", json!({})).await;
+    let s = wait(&mut c, "the review", |d| {
+        d["state"] == "review" || d["phase"] == kind.at_a_level
+    })
+    .await;
+    assert_eq!(s["state"], "review", "{s}");
+    let why = s["model"]["review"].as_str().expect("why it stopped");
+    assert!(why.contains("One gauge disagrees"), "{why}");
+    assert_eq!(s["model"]["checks"][0]["verdict"], "changed", "{s}");
+    c.done("proceed", json!({})).await;
+    wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}
+
+/// While the check plays, the run says which part it is in, how long is left and what the
+/// gauges read; and nothing of it stays once the check is over.
+pub async fn a_burst_says_how_far_it_is_while_it_plays(kind: &'static Kind) {
+    let b = Bench::new(kind, "playing");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    c.events.clear();
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["playing"], Value::Null, "{m}");
+    let shown = c.sent("state");
+    let shown: Vec<&Value> = (shown.iter().map(|e| &e.data()["model"]["playing"]))
+        .filter(|p| p.is_object())
+        .collect();
+    let left: Vec<f64> = (shown.iter().map(|p| p["seconds_left"].as_f64().unwrap())).collect();
+    assert!(left.len() >= 2, "{shown:?}");
+    assert!(left.windows(2).all(|w| w[1] <= w[0]), "{left:?}");
+    let last = shown.last().unwrap();
+    assert_eq!(last["part"], last["parts"], "{last}");
+    assert_eq!(last["after"], false, "{last}");
+    let gauge = &last["gauges"][0];
+    assert!(gauge["rms"].as_f64().unwrap() > 0.0, "{gauge}");
+    assert_eq!(gauge["unit"], "g", "{gauge}");
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_states(&c);

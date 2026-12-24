@@ -81,6 +81,24 @@ pub struct Judgment {
 }
 
 impl Entry {
+    /// Its check stopped the run for a person with something to look at, which stays open until
+    /// a person has answered it.
+    pub fn opens_hold(&self) -> bool {
+        use Verdict::{NotJudgedBurst, NotJudgedSetup};
+        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        // A check after a run may stop for what changed since the one before it, which the
+        // reading against the model need not show.
+        let changed_in_run = self.kind == CheckKind::AfterTest
+            && !matches!(self.verdict, NotJudgedBurst | NotJudgedSetup);
+        // Or for what changed since the model's refresh, which it then names.
+        let since = self.action.child_model.is_some();
+        self.action.kind == ActionKind::StoppedForPerson
+            && (self.judgment().alarms().any()
+                || self.sorting.iter().any(over)
+                || changed_in_run
+                || since)
+    }
+
     /// What its check decided.
     pub fn judgment(&self) -> Judgment {
         Judgment {
@@ -217,6 +235,8 @@ pub enum Pattern {
     Unsorted,
     /// Fewer than half of the gauge's lines could be judged.
     GaugeNotJudged,
+    /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
+    OverPrediction,
 }
 
 /// A gauge of the model.
@@ -339,21 +359,16 @@ impl Ledger {
     /// with something to look at ([`crate::check::Alarms`]), with no later entry in which a person
     /// accepted it. It counts on any unit, since a serial number is only what somebody stated.
     pub fn open_hold(&self) -> Option<&Entry> {
-        // A check after a run may stop for what changed since the one before it, which the
-        // reading against the model need not show.
-        let changed_in_run = |e: &Entry| {
-            use Verdict::{NotJudgedBurst, NotJudgedSetup};
-            e.kind == CheckKind::AfterTest && !matches!(e.verdict, NotJudgedBurst | NotJudgedSetup)
-        };
-        // Or for what changed since the model's refresh, which it then names.
-        let since = |e: &Entry| e.action.child_model.is_some();
-        let mut newest = self.entries.iter().rev();
-        let last = newest.find(|e| {
-            let held = e.action.kind == ActionKind::StoppedForPerson;
-            e.action.kind == ActionKind::AcceptedByPerson
-                || (held && (e.judgment().alarms().any() || changed_in_run(e) || since(e)))
-        });
-        last.filter(|e| e.action.kind == ActionKind::StoppedForPerson)
+        self.open_holds().next()
+    }
+
+    /// Every hold that no person has answered, the newest first: one acceptance answers all
+    /// that came before it.
+    pub fn open_holds(&self) -> impl Iterator<Item = &Entry> {
+        let newest = self.entries.iter().rev();
+        newest
+            .take_while(|e| e.action.kind != ActionKind::AcceptedByPerson)
+            .filter(|e| e.opens_hold())
     }
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's

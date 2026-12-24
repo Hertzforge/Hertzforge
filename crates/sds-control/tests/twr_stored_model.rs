@@ -412,3 +412,13 @@ async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test() {
 async fn a_burst_too_quiet_to_judge_is_not_raised() {
     stored_model::a_burst_too_quiet_to_judge_is_not_raised(&TWR, silent).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed() {
+    stored_model::every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_says_how_far_it_is_while_it_plays() {
+    stored_model::a_burst_says_how_far_it_is_while_it_plays(&TWR).await;
+}

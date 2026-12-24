@@ -28,6 +28,8 @@ pub(super) struct BurstRun {
     /// Each channel's response the drive did not explain at the first step.
     noise: Vec<f64>,
     seconds: f64,
+    /// Each channel's rms at the last step.
+    latest: Vec<f64>,
 }
 
 /// A start at level: the comparisons made, and whether the run is still on it.
@@ -290,6 +292,16 @@ impl MixedService {
         Ok(rt)
     }
 
+    /// Where the burst that is playing has come to, by the last step up to its level.
+    pub fn burst_now(&self) -> Option<BurstNow> {
+        let run = self.burst.as_ref()?;
+        Some(BurstNow {
+            part: run.step,
+            seconds: run.seconds,
+            response_rms: run.latest.clone(),
+        })
+    }
+
     /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
     /// is played before the model is used, and may be played again once a test has ended by
     /// itself.
@@ -313,6 +325,7 @@ impl MixedService {
             step: 0,
             noise: Vec::new(),
             seconds: 0.0,
+            latest: Vec::new(),
         });
         // Clipping is judged for this burst alone.
         if let Some(rt) = self.rt.as_mut() {
@@ -414,6 +427,7 @@ impl MixedService {
         if run.noise.is_empty() {
             run.noise = read.unexplained;
         }
+        run.latest = read.response_rms;
         run.step += 1;
         self.burst = Some(run);
         Ok(None)

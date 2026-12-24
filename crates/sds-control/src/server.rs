@@ -3702,6 +3702,7 @@ impl Service {
             })?;
         let cfg = rconfig::parse(config)?;
         let dry_run = protocol::param_bool(params, "dry_run")?.unwrap_or(false);
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         let mut table_report = table::validate(&inner.table.table, &inner.ctx());
         // A plant the simulator holds from a file is played on this table's rows: a
@@ -3747,7 +3748,7 @@ impl Service {
         let Some(derived) = derived else {
             return Err(rrun::config_invalid(&report));
         };
-        let run = self.new_run(&mut inner, cfg, &derived)?;
+        let run = self.new_run(&mut inner, cfg, &derived, open)?;
         let v = run.view();
         Ok((
             json!({
@@ -3781,6 +3782,7 @@ impl Service {
         inner: &mut Inner,
         cfg: rconfig::WireConfig,
         derived: &rconfig::Derived,
+        open_holds: Vec<Value>,
     ) -> Result<Arc<RandomRun>, MethodError> {
         inner.runs += 1;
         let run_id = format!("r-{:04}", inner.runs);
@@ -3832,6 +3834,7 @@ impl Service {
             streaming: false,
             record: None,
             model: None,
+            open_holds,
         };
         let shared = Arc::new(RunShared::new(initial.clone(), self.notify.clone()));
         let reference = Arc::new(view::lines_on(&cfg.loop_config(), &cfg));
@@ -3861,6 +3864,9 @@ impl Service {
             "state",
             format!("configured \"{title}\" on {}", initial.station.class),
         );
+        for h in &initial.open_holds {
+            shared.add_log("model", stored_model_methods::hold_words(h));
+        }
         let _ = self.notify.send((run.id.clone(), Arc::new(initial)));
         Ok(run)
     }
@@ -4158,6 +4164,7 @@ impl Service {
     }
 
     async fn random_reset(&self, conn: &Conn) -> Result<Value, MethodError> {
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         let run = inner.need_run()?;
@@ -4175,7 +4182,7 @@ impl Service {
         let Some(derived) = derived else {
             return Err(rrun::config_invalid(&report));
         };
-        let run = self.new_run(&mut inner, cfg, &derived)?;
+        let run = self.new_run(&mut inner, cfg, &derived, open)?;
         let v = run.view();
         Ok(view::state_json(Some(&v)))
     }

@@ -26,17 +26,28 @@ for itself, and nothing made from a model is played there.
 
 **Identification Source**, on the Control & Limits tab, says where the run's identification comes
 from. **Identify at the Start of the Run** is the usual choice. With **Start From a Stored Model**, give the
-model's folder and press **Preview**: the card then shows what the model is and how it was made, its
-history, how it stands against the setup, how it will be used and what a load would refuse.
-**Drive Time Before the Schedule** gives the seconds of drive for each way to start, with a check
-burst and without one. **Load Model** loads it, after the setup and the channel table when the
+model's folder and press **Preview Model**: the card then shows what the model is and how it was
+made, its history, every hold that nobody has answered, and how it stands against the setup. When it
+cannot stand in for the identification, the reason comes first, in a sentence. **Apply Setup and
+Compare** does both when the control service does not hold the setup yet. Above the choice of mode
+stand the check burst's level, length and exposure, and the seconds of drive for each way to start.
+Compare is chosen until a person chooses another. **Load Model** loads it, after the setup and the channel table when the
 service does not hold them yet. Start waits until what is entered is what was loaded.
 
 While the run holds for the check, the **Stored Model** page takes the place of the plots, with
-**Run the Check** and **Use the Last Check**. The verdict is a word and a shape beside the reading,
-the gates it was judged by and the resonances that moved. When the run holds for a person the page
-says why, names an earlier hold that nobody answered, and asks for a reason before the run goes on.
-The plots come back as the run goes on. The Run card keeps a line on the model, with **Show the
+**Run the Check** and **Use the Last Check**, which is off with its reason when the last check cannot
+stand for this one. The page says what follows a quiet reading: the drive starts by itself, or the
+run stops for a review when the setup asks for one. While the burst plays it shows the part, the
+seconds left and what each gauge reads. The verdict is a word and a shape beside the reading, the
+gates it was judged by and the resonances that moved; with a refresh, it says which of the two
+readings the run goes by. When the run holds for a person, **Stop the Run** comes first. Going on
+opens a dialog that says what happens the moment it is confirmed, names every hold it closes, and
+asks for a name and a reason; nothing in it is chosen beforehand. The plots come back as the run goes
+on.
+
+A hold that nobody has answered is said beside Start on any run on the same channels, also one that
+identifies by itself: that run is not held. When Compare finds the article changed, or one gauge
+apart from the rest, a line across the run's page says so until the next run. The Run card keeps a line on the model, with **Show the
 Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
 same card in its Schedule section and TWR in its Identification section.
 
@@ -61,7 +72,7 @@ would answer now, and changes nothing.
 
 | Mode | What the Test Does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and the run holds for nothing. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run. One gauge that disagrees by itself does, for a review before the run drives: the identification was measured through it. |
 | Step | Uses the model in place of the identification. The schedule is the test's own. |
 | Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
 
@@ -113,10 +124,13 @@ came or went, or when it would read Changed on the model's own setup. No other c
 the run waits for a person, and an acknowledgment is refused while a burst plays.
 
 A hold carries over. Until a person has acknowledged it, the next run of any test that uses the
-model holds too, whatever its own check reads and whatever serial number is stated.
+model holds too, whatever its own check reads and whatever serial number is stated. One
+acknowledgment answers every hold that is open, and names each of them.
 
 A run plays three check bursts at most. When they are spent and none could be judged, a person can
-let the test identify in its own way, and the model is then only compared with. An agent can load a
+let the test identify in its own way, and the model is then only compared with. A burst that was ended
+because a gauge read far over the prediction needs a person first: the answer allows another check,
+and the last burst's answer lets the test identify. An agent can load a
 model and check it, and its run goes on when the reading lets it; it cannot vouch for the setup or go
 on past a hold for a person.
 
@@ -177,5 +191,5 @@ figures; no hardware has run it.
 
 ### What Is Not Built
 
-What a run measured at its higher levels is not stored. The check compares responses at a low
-level: it does not say that a test article is undamaged.
+What a run measured at its higher levels is not stored. The check compares responses at the check
+burst's level: it does not say that a test article is undamaged.

@@ -28,7 +28,7 @@ model/
 The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
 A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
 `model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again. A measurement that stops early leaves a model of the levels
+already holds one is never written again, and one that holds other files is refused. A measurement that stops early leaves a model of the levels
 it finished, with no closing survey, or no folder when it finished none.
 
 ## Conventions
@@ -848,6 +848,7 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
+| `over_prediction` | That gauge or its setup: it read far over the model's prediction, and the burst was ended there. `gain_change_db` is by how much |
 
 Four findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
@@ -882,8 +883,8 @@ A `stopped_for_person` entry says in `note` why the run stopped. The entry is wr
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
 answers.
 
-**An open hold** is a `stopped_for_person` entry with one of those four findings, or of a check after
-a test that could be compared, or with a `child_model` (the refresh it changed from), and no later
+**An open hold** is a `stopped_for_person` entry with one of those four findings or `over_prediction`, or of a
+check after a test that could be compared, or with a `child_model` (the refresh it changed from), and no later
 `accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
 over it and the next under it. It counts on any unit, because a serial number is only what somebody
 stated. The next test that would use the model holds for a person too.

@@ -33,7 +33,7 @@ use crate::stored_model::{self, GoOn, ModelCmd, ModelRun, Next, RunLog, Seat, LO
 use crate::table::{role_name, unit_name, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_random::service::engine::BlockObserver;
-use hertzforge_random::service::held::{BurstEnd, CheckBurst};
+use hertzforge_random::service::held::{BurstEnd, CheckBurst, CHECK_BURST_STEPS_DB};
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::service::report::EventKind;
 use hertzforge_random::service::vrms_words;
@@ -1229,6 +1229,11 @@ impl Actor {
         }
         let found = svc.identified().map(|i| &**i);
         self.seat.compare(found, svc.band(), &*self.shared);
+        if self.seat.asks_review() {
+            if let Some(svc) = self.svc.as_mut() {
+                svc.set_review_after_sysid(true);
+            }
+        }
         self.view.model = self.seat.json();
     }
 
@@ -1261,7 +1266,7 @@ impl Actor {
             )
         })?;
         self.seat.begun();
-        let level = svc.schedule_level_db();
+        let level = svc.schedule_level_db() + CHECK_BURST_STEPS_DB[0];
         self.view.level_db = Some(level);
         self.view.live_level_db = Some(level);
         self.set(State::Running, "check_burst");
@@ -1307,7 +1312,8 @@ impl Actor {
             elapsed,
             level,
         });
-        let level = self.svc.as_ref().map(|s| s.schedule_level_db());
+        let level = self.svc.as_ref();
+        let level = level.map(|s| s.schedule_level_db() + CHECK_BURST_STEPS_DB[0]);
         self.view.level_db = level;
         self.view.live_level_db = level;
         self.set(State::Running, "check_burst");
@@ -1327,6 +1333,7 @@ impl Actor {
             return;
         };
         let r = svc.check_burst_step();
+        let (now, level) = (svc.burst_now(), svc.schedule_level_db());
         let tripped = svc.state() == RunState::Aborted;
         if self.interrupted() {
             return;
@@ -1334,7 +1341,14 @@ impl Actor {
         match r {
             Err(e) => self.after_error(&e.to_string(), "the check burst failed"),
             Ok(None) if tripped => self.finish_from_controller(),
-            Ok(None) => self.publish(),
+            Ok(None) => {
+                let step = now.as_ref().and_then(|n| CHECK_BURST_STEPS_DB.get(n.part));
+                let level = level + step.unwrap_or(&0.0);
+                self.view.level_db = Some(level);
+                self.view.live_level_db = Some(level);
+                self.seat.plays(now);
+                self.show_model();
+            }
             Ok(Some(end)) => self.burst_over(end),
         }
     }
@@ -1374,6 +1388,7 @@ impl Actor {
             r = svc.start_at_level();
         }
         self.seat.taken(r.is_ok(), manual, &*self.shared);
+        self.seat.leave_answered(&mut self.view.open_holds);
         self.set(State::Running, "coherence_gate");
         self.view.model = self.seat.json();
         self.forward_log_now();
@@ -1394,6 +1409,7 @@ impl Actor {
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
+            GoOn::CheckAgain => return Ok(()),
             GoOn::Identify => {
                 self.begin_sysid();
                 return Ok(());

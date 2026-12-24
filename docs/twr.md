@@ -118,7 +118,7 @@ serves between two tests of a series, and what only a person may do are Random's
 
 | Mode | What the Test Does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and the run holds for nothing. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run: the run's page says so. |
 | Step | Makes the first drive from the model in place of the identification: the reference through the model's inverse, on the lines the model trusts. The plays, the corrections, the gate and the level schedule are the test's own. |
 
 **Compare is what a load gets when it names no mode**, because the check burst takes longer than the
@@ -131,6 +131,11 @@ test, and a person can ask for it. The load and the preview say both times.
 not climbed: the drive is corrected at each until a play meets the gate, so leaving levels out would
 play the whole record near full level on a drive no play has judged. What a comparison at level would
 be for a transient is a design question that is still open.
+
+**The test's own identification can be louder than the test.** Its drive is set in volts, not
+against the test, so how the article answers is not known before it is measured. A stored model knows:
+once one is previewed, the Identification section warns where the drive is set when the
+identification answers above the test at full level, in rms or in peak, and by how much.
 
 **The check burst** plays the identification's band-limited random, also in a test that identifies
 with a chirp. It is never louder than the identification, in rms and in peak, the drive the model was

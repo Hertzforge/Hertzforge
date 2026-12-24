@@ -423,6 +423,17 @@ pub struct CheckBurst {
     pub overloaded: Vec<u32>,
 }
 
+/// Where a burst that is playing has come to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstNow {
+    /// The part that plays, from 0: the steps of [`CHECK_BURST_STEPS_DB`], then the record.
+    pub part: usize,
+    /// How long the drive has played, seconds.
+    pub seconds: f64,
+    /// Each channel's rms, its own units, as last read.
+    pub response_rms: Vec<f64>,
+}
+
 /// The largest value of a record, whatever its sign.
 pub fn peak_of(x: &[f64]) -> f64 {
     x.iter().fold(0.0, |m, v| m.max(v.abs()))

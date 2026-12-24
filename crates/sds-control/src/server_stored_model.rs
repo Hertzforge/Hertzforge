@@ -8,7 +8,9 @@ use crate::mimo::model::{
     refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
 };
 use crate::protocol::{self, ErrorCode, MethodError};
-use crate::stored_model::{self, refused, InFront, Loaded, ModelCmd, ModelSlot, LOAD_NOT_NOW};
+use crate::stored_model::{
+    self, holds, refused, InFront, Loaded, ModelCmd, ModelSlot, LOAD_NOT_NOW,
+};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,6 +20,22 @@ use tokio::sync::oneshot;
 /// How long a request may wait for the run thread: behind a segment of the burst or a
 /// control loop, or behind the gate an acknowledged model goes through.
 const RUN_WAIT: Duration = Duration::from_secs(60);
+
+/// How long configuring a run waits for the ledgers of the models used on its channels.
+const HOLDS_WAIT: Duration = Duration::from_secs(5);
+
+/// What the log of a run says of a hold it did not raise.
+pub(super) fn hold_words(h: &Value) -> String {
+    let text = |k: &str| h[k].as_str().unwrap_or("not stated");
+    format!(
+        "an earlier check of a stored model on this setup held its run {} and no person has \
+         answered it: {} (entry {} of the ledger beside {})",
+        text("run_uid"),
+        text("why"),
+        h["seq"],
+        text("path")
+    )
+}
 
 /// What `<module>.model.load` takes. `mode` left out is chosen by the
 /// test ([`stored_model::Test::default_mode`]).
@@ -213,6 +231,24 @@ impl Service {
         }
     }
 
+    /// The holds that no person has answered on the channels in front, for the state and the
+    /// log of a run that is being configured. A folder that does not answer is passed over.
+    pub(super) async fn setup_holds(&self) -> Vec<Value> {
+        let channels = self.setup_channels().await;
+        let root = self.opts.data_root.clone();
+        let read = off_thread(move || Ok(holds::open_on(&root, &channels)));
+        match tokio::time::timeout(HOLDS_WAIT, read).await {
+            Ok(Ok(open)) => open,
+            _ => Vec::new(),
+        }
+    }
+
+    async fn setup_channels(&self) -> Vec<String> {
+        let inner = self.inner.lock().await;
+        let selection = inner.stations.selected();
+        holds::channels_of(selection.kind(), &selection.devices(), &inner.table.table)
+    }
+
     async fn model_store(
         &self,
         conn: &Conn,
@@ -283,6 +319,25 @@ impl Service {
                 request.mode = test.default_mode();
             }
             Loaded::open(request, test).map(Arc::new)
+        })
+        .await?;
+        let used = holds::Use {
+            folder: loaded.request.path.clone(),
+            model: loaded.content_hash.clone(),
+            channels: self.setup_channels().await,
+        };
+        let root = self.opts.data_root.clone();
+        off_thread(move || {
+            holds::remember(&root, used).map_err(|e| {
+                refused(
+                    "model_use_not_kept",
+                    format!(
+                        "The model was not loaded: the service could not write under {} which \
+                         models it was given ({e}), and a later run would not hear of a hold.",
+                        root.display()
+                    ),
+                )
+            })
         })
         .await?;
         let model = ask(&*run, |reply| ModelCmd::Load {

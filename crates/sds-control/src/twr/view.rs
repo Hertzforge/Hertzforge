@@ -522,6 +522,9 @@ pub struct TwrView {
     pub record: Option<RecordRef>,
     /// The stored model the run was given, and its checks.
     pub model: Option<std::sync::Arc<Value>>,
+    /// The holds of earlier checks on this setup that no person has answered, as they were
+    /// when the run was configured.
+    pub open_holds: Vec<Value>,
 }
 
 /// The run's record, from arm on: its folder, whether it holds the streams, and
@@ -590,6 +593,9 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
     }
     if let (Some(model), Value::Object(m)) = (&v.model, &mut out) {
         m.insert("model".into(), (**model).clone());
+    }
+    if !v.open_holds.is_empty() {
+        out["open_holds"] = json!(v.open_holds);
     }
     out
 }
@@ -1259,6 +1265,7 @@ pub fn configured_view(
         gate_pct: cfg.gate_pct,
         record: None,
         model: None,
+        open_holds: Vec::new(),
     }
 }
 

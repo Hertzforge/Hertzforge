@@ -3737,7 +3737,7 @@
         "feasibility": {"$ref": "#/$defs/feasibilityVerdict"},
         "end": {"$ref": "#/$defs/runEnd"},
         "record": {"$ref": "#/$defs/runRecordRef"},
-        "model": {"$ref": "#/$defs/mimoModel"}
+        "model": {"$ref": "#/$defs/mimoModel"}, "open_holds": {"$ref": "#/$defs/modelOpenHolds"}
       },
       "allOf": [
         {"if": {"properties": {"state": {"const": "finished"}}},
@@ -4399,6 +4399,8 @@
             "child_model": {"$ref": "#/$defs/mimoModelHash"}
           }
         },
+        "closes": {"description": "In an acknowledgment: the ledger entries of the holds it closes, the oldest first.",
+                   "type": "array", "items": {"type": "integer", "minimum": 1}},
         "ledger_seq": {"type": ["integer", "null"], "minimum": 0}
       }
     },
@@ -4424,8 +4426,26 @@
         "seq": {"type": "integer", "minimum": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
         "would_read": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]},
-        "reading": {"$ref": "#/$defs/mimoModelReading"}, "alarms": {"$ref": "#/$defs/mimoModelAlarms"}
+        "reading": {"$ref": "#/$defs/mimoModelReading"}, "alarms": {"$ref": "#/$defs/mimoModelAlarms"},
+        "decides": {"description": "The run goes by this reading and not by the one against the model as it was measured.", "type": "boolean"}
       }
+    },
+    "modelPlaying": {
+      "description": "The check burst that is playing: part 1 to parts, the part's level against the burst's own, the time left by its plan, and each gauge's rms as last read (none before the first).",
+      "type": ["object", "null"], "required": ["after", "part", "parts", "level_db", "seconds", "seconds_left", "gauges"], "additionalProperties": false,
+      "properties": {
+        "after": {"description": "It is the check after the run.", "type": "boolean"},
+        "part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1}, "level_db": {"type": "number", "maximum": 0},
+        "seconds": {"type": "number", "minimum": 0}, "seconds_left": {"type": "number", "minimum": 0},
+        "gauges": {"type": "array", "items": {
+          "type": "object", "required": ["channel", "label", "unit", "rms"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"},
+                         "unit": {"type": "string", "minLength": 1}, "rms": {"type": "number", "minimum": 0}}}}
+      }
+    },
+    "modelOpenHolds": {
+      "description": "The holds of earlier checks on this setup that no person has answered, the oldest first, as they were when the run was configured; left out when there are none.",
+      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mimoModelLedgerEntry"}
     },
     "modelTimes": {
       "description": "How long the drive plays in this test's own identification and in a check burst, about, and the mode a load without one takes.",
@@ -4454,6 +4474,12 @@
                          "rms_db": {"type": ["number", "null"]}, "peak_db": {"type": ["number", "null"]}}}},
         "plays": {"type": ["number", "null"], "minimum": 0},
         "above_test": {"type": "boolean"},
+        "identification": {
+          "description": "By the model, how loud the test's own identification is against the test at full level, where its level is not set against the test; else null.",
+          "type": ["object", "null"], "required": ["drive_v", "rms_db", "peak_db", "above_test", "message"], "additionalProperties": false,
+          "properties": {"drive_v": {"$ref": "#/$defs/modelLoudness"}, "rms_db": {"type": ["number", "null"]}, "peak_db": {"type": ["number", "null"]},
+                         "above_test": {"type": "boolean"}, "message": {"type": "string", "minLength": 1}}
+        },
         "message": {"type": "string", "minLength": 1}
       }
     },
@@ -4517,6 +4543,9 @@
         "mode_in_force": {"$ref": "#/$defs/mimoModelMode"},
         "mode_reason": {"type": ["string", "null"]},
         "waiting": {"enum": ["check", "acknowledge", "identify", null]},
+        "playing": {"$ref": "#/$defs/modelPlaying"},
+        "review": {"description": "Why a run that only compares stops for a review before it drives; null when it does so only by its setup.",
+                   "type": ["string", "null"], "minLength": 1},
         "hold": {
           "description": "Why the last check left the run holding; null before a check and once the run goes on.",
           "type": ["object", "null"], "required": ["because", "message"], "additionalProperties": false,
@@ -4587,6 +4616,8 @@
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "open_hold": {"$ref": "#/$defs/mimoModelLedgerEntry"},
+        "open_holds": {"description": "Every hold that no person has answered, the oldest first; open_hold is the newest.",
+                       "type": "array", "items": {"$ref": "#/$defs/mimoModelLedgerEntry"}},
         "problem": {"type": ["string", "null"], "minLength": 1}
       }
     },
@@ -4602,6 +4633,7 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
+        "path": {"description": "In a run's open_holds only: the folder of the model it was raised on.", "type": "string", "minLength": 1},
         "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
         "run_uid": {"description": "In open_hold only: the run that check held.", "type": "string", "minLength": 1},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
@@ -13756,7 +13788,7 @@
     "twrLawCall": {"type": "object", "additionalProperties": false, "properties": {"used": {"type": "boolean"}, "miss": {"oneOf": [{"$ref": "#/$defs/twrLawFaultReason"}, {"type": "null"}]}, "call_ms": {"type": "number", "minimum": 0}, "peak_rise_db": {"type": ["number", "null"]}, "bin_rise_db": {"type": ["number", "null"]}, "predicted_peak_ratio": {"type": ["number", "null"], "minimum": 0}, "values": {"type": "object", "additionalProperties": {"type": "number"}}}, "required": ["used", "miss", "call_ms", "peak_rise_db", "bin_rise_db", "predicted_peak_ratio", "values"]},
     "twrPlayRow": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "kind": {"enum": ["iteration", "playback"]}, "level_db": {"type": "number"}, "rung": {"type": ["integer", "null"], "minimum": 0}, "iteration": {"type": ["integer", "null"], "minimum": 1}, "rms_error_pct": {"type": "number", "minimum": 0}, "peak_error_pct": {"type": "number", "minimum": 0}, "spectral_error_db": {"type": "number", "minimum": 0}, "gated": {"type": "boolean"}, "clipped_samples": {"type": "integer", "minimum": 0}, "clamped_bins": {"type": "integer", "minimum": 0}, "drive_vpk": {"type": "number", "minimum": 0}, "response_peak": {"type": "number", "minimum": 0}, "lag_frames": {"type": ["number", "null"]}, "drift_frames": {"type": ["number", "null"]}, "start_frame": {"type": "integer", "minimum": 0}, "frames": {"type": "integer", "minimum": 0}, "at_s": {"type": "number", "minimum": 0}, "law": {"oneOf": [{"$ref": "#/$defs/twrLawCall"}, {"type": "null"}]}}, "required": ["index", "kind", "level_db", "rung", "iteration", "rms_error_pct", "peak_error_pct", "spectral_error_db", "gated", "clipped_samples", "clamped_bins", "drive_vpk", "response_peak", "lag_frames", "drift_frames", "start_frame", "frames", "at_s", "law"]},
     "twrLawRef": {"type": ["object", "null"], "required": ["id", "name", "version", "sha256", "misses"], "additionalProperties": false, "properties": {"id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}, "version": {"type": "string", "minLength": 1}, "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}, "misses": {"type": "integer", "minimum": 0}}},
-    "twrState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"$ref": "#/$defs/twrRunState"}, "phase": {"$ref": "#/$defs/twrPhase"}, "title": {"type": ["string", "null"]}, "source": {"oneOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]}, "station": {"$ref": "#/$defs/stationRef"}, "grid": {"oneOf": [{"$ref": "#/$defs/twrGrid"}, {"type": "null"}]}, "clock": {"enum": ["shared", "independent", "unknown", null]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "rung": {"type": ["integer", "null"], "minimum": 0}, "plays": {"$ref": "#/$defs/twrPlaysCount"}, "frozen": {"type": "boolean"}, "t_s": {"type": ["number", "null"], "minimum": 0}, "alarm": {"type": "boolean"}, "identification": {"oneOf": [{"$ref": "#/$defs/twrIdentificationFacts"}, {"type": "null"}]}, "prediction": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"drive_vpk": {"type": "number", "minimum": 0}, "drive_vpk_ceiling": {"type": "number", "exclusiveMinimum": 0}, "level_db": {"type": "number"}}, "required": ["drive_vpk", "drive_vpk_ceiling", "level_db"]}, {"type": "null"}]}, "last_play": {"oneOf": [{"$ref": "#/$defs/twrPlayRow"}, {"type": "null"}]}, "law": {"$ref": "#/$defs/twrLawRef"}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"$ref": "#/$defs/twrEnd"}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "rung", "plays", "frozen", "t_s", "alarm", "identification", "prediction", "last_play", "law", "feasibility", "end"]},
+    "twrState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"$ref": "#/$defs/twrRunState"}, "phase": {"$ref": "#/$defs/twrPhase"}, "title": {"type": ["string", "null"]}, "source": {"oneOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]}, "station": {"$ref": "#/$defs/stationRef"}, "grid": {"oneOf": [{"$ref": "#/$defs/twrGrid"}, {"type": "null"}]}, "clock": {"enum": ["shared", "independent", "unknown", null]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "rung": {"type": ["integer", "null"], "minimum": 0}, "plays": {"$ref": "#/$defs/twrPlaysCount"}, "frozen": {"type": "boolean"}, "t_s": {"type": ["number", "null"], "minimum": 0}, "alarm": {"type": "boolean"}, "identification": {"oneOf": [{"$ref": "#/$defs/twrIdentificationFacts"}, {"type": "null"}]}, "prediction": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"drive_vpk": {"type": "number", "minimum": 0}, "drive_vpk_ceiling": {"type": "number", "exclusiveMinimum": 0}, "level_db": {"type": "number"}}, "required": ["drive_vpk", "drive_vpk_ceiling", "level_db"]}, {"type": "null"}]}, "last_play": {"oneOf": [{"$ref": "#/$defs/twrPlayRow"}, {"type": "null"}]}, "law": {"$ref": "#/$defs/twrLawRef"}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"$ref": "#/$defs/twrEnd"}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}, "open_holds": {"$ref": "#/$defs/modelOpenHolds"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "rung", "plays", "frozen", "t_s", "alarm", "identification", "prediction", "last_play", "law", "feasibility", "end"]},
     "twrPlaysResult": {"type": "object", "additionalProperties": false, "properties": {"plays": {"type": "array", "items": {"$ref": "#/$defs/twrPlayRow"}}, "next": {"type": "integer", "minimum": 0}}, "required": ["plays", "next"]},
     "twrRecordResult": {"type": "object", "additionalProperties": false, "properties": {"play": {"$ref": "#/$defs/twrPlayRow"}, "views": {"$ref": "#/$defs/views"}}, "required": ["play", "views"]},
     "twrQuantity": {"enum": ["target", "response", "error", "drive", "envelope", "frf", "coherence", "mask", "spectra", "convergence", "law", "scope", "readings", "plays"]},
@@ -13959,7 +13991,7 @@
     "mixedTotal": {"type": "object", "additionalProperties": false, "properties": {"rms_g": {"type": ["number", "null"]}, "reference_rms_g": {"type": "number"}, "drive_vpk": {"type": ["number", "null"]}, "drive_vrms": {"type": ["number", "null"]}}, "required": ["rms_g", "reference_rms_g", "drive_vpk", "drive_vrms"]},
     "mixedPhase": {"enum": ["idle", "feasibility_blocked", "armed", "sysid", "coherence_gate", "floor_only", "engaged", "full_level", "awaiting_review", "ramping_down", "stopped", "aborted", "coherence_hold", "model_check", "check_burst"]},
     "mixedRoleState": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "string"}, "sha256": {"type": ["string", "null"]}, "misses": {"type": "integer", "minimum": 0}, "capped": {"type": "integer", "minimum": 0}, "live": {"type": "object", "additionalProperties": {"type": "number"}}}, "required": ["id", "name", "version", "sha256", "misses", "capped", "live"]},
-    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"]}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"type": ["object", "null"]}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
+    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"]}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"type": ["object", "null"]}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}, "open_holds": {"$ref": "#/$defs/modelOpenHolds"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
     "mixedConfigureResult": {"type": "object", "additionalProperties": false, "properties": {"state": {"$ref": "#/$defs/mixedState"}, "derived": {"$ref": "#/$defs/mixedDerived"}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}}, "required": ["state", "derived", "warnings"]},
     "mixedQuantity": {"enum": ["control", "residual", "drive", "response", "time", "coherence", "identification", "amplitude", "frequency", "level", "law", "readings"]},
     "mixedSubscribePlot": {"type": "object", "additionalProperties": false, "required": ["id", "quantity"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "quantity": {"$ref": "#/$defs/mixedQuantity"}, "channels": {"oneOf": [{"enum": ["all", "control", "limited"]}, {"type": "array", "items": {"type": "integer", "minimum": 0}}, {"type": "null"}]}, "parts": {"oneOf": [{"enum": ["all", "tones", "bands"]}, {"type": "array", "items": {"type": "string", "minLength": 1}}, {"type": "null"}]}, "points": {"type": ["integer", "null"], "minimum": 64, "maximum": 8192}}, "allOf": [{"if": {"properties": {"quantity": {"not": {"enum": ["response", "time"]}}}}, "then": {"properties": {"channels": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"enum": ["amplitude", "frequency", "level"]}}}}, "then": {"properties": {"parts": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"const": "time"}}}}, "then": {"properties": {"points": {"type": "null"}}}}]},

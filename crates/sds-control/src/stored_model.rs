@@ -19,10 +19,12 @@ use hertzforge_article_model::check::{
 };
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{Decision, Hold, Mode, Outcome, Reading as HoldReading};
-use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
+use hertzforge_article_model::ledger::{
+    Entry, Finding, Gauge, Judgment, Ledger, Pattern, SetupState, Verdict,
+};
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
-use hertzforge_dsp::check_burst::{BurstPlan, CheckTimes};
+use hertzforge_dsp::check_burst::{BurstNow, BurstPlan, CheckTimes};
 use hertzforge_sdm::MatrixStack;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,7 @@ use refreshed::Refreshes;
 
 mod burst;
 mod desk;
+pub mod holds;
 mod refreshed;
 mod seat;
 mod store;
@@ -321,7 +324,7 @@ fn unreadable(e: ModelError) -> MethodError {
         ModelError::Hash { .. } => "model_damaged",
         _ => "model_unreadable",
     };
-    refused(reason, format!("The model was not loaded: {e}."))
+    refused(reason, format!("The model cannot be read: {e}."))
 }
 
 fn unusable(words: impl std::fmt::Display) -> MethodError {
@@ -657,6 +660,37 @@ impl Loaded {
             .collect()
     }
 
+    /// What a burst that was ended early is written down as: the gauge that read far over
+    /// the model's prediction, and by how much.
+    fn ended_by(&self, channel: u32, measured_rms: f64, predicted_rms: f64) -> Finding {
+        let all = self.test_gauges();
+        let at = all.iter().position(|g| g.0 == channel);
+        let (name, unit) = at.map_or_else(
+            || (format!("channel {channel}"), String::new()),
+            |i| {
+                let (_, label, unit) = &all[i];
+                (format!("channel {channel} ({label})"), format!("{unit} "))
+            },
+        );
+        let gain = 20.0 * (measured_rms / predicted_rms).log10();
+        let gauge = at.and_then(|i| self.gauge_rows.get(i)).map(|r| Gauge {
+            channel: r.channel,
+            node: r.node,
+            direction: r.direction.clone(),
+        });
+        Finding {
+            pattern: Pattern::OverPrediction,
+            gauges: gauge.map(|g| vec![g]),
+            modes: None,
+            gain_change_db: gain.is_finite().then_some(gain),
+            delay_change_s: None,
+            note: Some(format!(
+                "{name} read {measured_rms:.3} {unit}rms where the model predicts \
+                 {predicted_rms:.3} {unit}rms, so the burst was ended early"
+            )),
+        }
+    }
+
     /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
     fn named(&self, read: &Judged, pick: impl Fn(&GaugeReading) -> bool) -> String {
         let all = self.test_gauges();
@@ -806,17 +840,41 @@ impl Loaded {
     /// The hold of an earlier run of this model that no person has answered, on whatever
     /// unit, in words.
     fn earlier_hold(&self) -> Option<String> {
-        let open = &self.history["open_hold"];
-        let seq = open["seq"].as_u64()?;
-        let run = open["run_uid"].as_str().unwrap_or("not named");
-        let unit = open["unit_serial"].as_str().map_or_else(
-            || "a unit whose serial number was not stated".into(),
-            |s| format!("serial {s}"),
-        );
-        Some(format!(
-            "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
-             ledger), and no person has acknowledged it since"
-        ))
+        let open = self.history["open_holds"].as_array()?;
+        let named = |h: &Value| {
+            let run = h["run_uid"].as_str().unwrap_or("not named");
+            let unit = h["unit_serial"].as_str().map_or_else(
+                || "a unit whose serial number was not stated".into(),
+                |s| format!("serial {s}"),
+            );
+            format!(
+                "on {unit} held its run {run} (entry {} of the ledger)",
+                h["seq"]
+            )
+        };
+        let all: Vec<String> = open.iter().map(named).collect();
+        match &all[..] {
+            [] => None,
+            [one] => Some(format!(
+                "an earlier check of this model {one}, and no person has acknowledged it since"
+            )),
+            _ => Some(format!(
+                "{} earlier checks of this model held their runs, and no person has acknowledged \
+                 them since: one {}",
+                all.len(),
+                all.join("; one ")
+            )),
+        }
+    }
+
+    /// The entries of the holds that are open in the ledger as it stands, the oldest first.
+    fn open_now(&self) -> Vec<u64> {
+        let ledger = Ledger::read(&ledger_path(&self.request.path)).ok();
+        let ledger = ledger.filter(|l| l.model == self.content_hash);
+        let open = ledger.iter().flat_map(Ledger::open_holds);
+        let mut open: Vec<u64> = open.map(|e| e.seq).collect();
+        open.reverse();
+        open
     }
 
     /// A reading as [`Hold`] is asked about it.
@@ -1008,8 +1066,8 @@ pub struct Measured {
 /// How a burst came out.
 pub enum Burst {
     Measured(Measured),
-    /// A response read far over the model's prediction and ended it: why, in words.
-    Over(String, Exposure, Peaks),
+    /// A response read far over the model's prediction and ended it.
+    Over(Finding, Exposure, Peaks),
 }
 
 /// A check written down: what the run says of it, and what kept the ledger from it.
@@ -1034,6 +1092,10 @@ pub struct ModelRun<B> {
     before: Option<Measured>,
     /// The run's own identification was compared with the model.
     compared: bool,
+    /// The burst that is playing: its part, the time left and the last readings.
+    playing: Value,
+    /// Why a run that only compares stops for a person's review before it drives.
+    review: Option<String>,
     /// What else is shown of the check being written.
     beside: Map<String, Value>,
     /// The comparisons of a start at level.
@@ -1051,6 +1113,8 @@ impl<B> ModelRun<B> {
             peaks: None,
             before: None,
             compared: false,
+            playing: Value::Null,
+            review: None,
             beside: Map::new(),
             starts: Vec::new(),
         }
@@ -1060,6 +1124,7 @@ impl<B> ModelRun<B> {
     /// model by; it is given back in [`Decision::Take`] only.
     pub fn over(&mut self, burst: Burst, take: Option<B>) -> Decision<B> {
         let after = self.hold.checking_after();
+        self.playing = Value::Null;
         let mut measured = None;
         let mut too_quiet = false;
         let (read, exposure, over, failed) = match burst {
@@ -1079,10 +1144,12 @@ impl<B> ModelRun<B> {
                 measured = Some(m);
                 (read, exposure, None, failed)
             }
-            Burst::Over(why, exposure, peaks) => {
+            Burst::Over(finding, exposure, peaks) => {
                 self.peaks = Some(peaks);
-                let r = self.loaded.not_judged(Verdict::NotJudgedSetup);
-                (r, exposure, Some(why), None)
+                let mut r = self.loaded.not_judged(Verdict::NotJudgedSetup);
+                let why = finding.note.clone();
+                r.judged.judgment.sorting = vec![finding];
+                (r, exposure, why, None)
             }
         };
         let mut reading = self.loaded.reading(&read, over, failed);
@@ -1103,6 +1170,13 @@ impl<B> ModelRun<B> {
         }
         let since = since.map(|r| self.loaded.reading(&r, None, None));
         self.hold.judged_after(reading, since)
+    }
+
+    /// What is shown of the burst that is playing, and none is once the run is not.
+    fn plays(&mut self, now: Option<&BurstNow>) {
+        self.playing = now.map_or(Value::Null, |now| {
+            self.loaded.playing_json(now, self.hold.checking_after())
+        });
     }
 
     /// The reading the run goes by, with the one against the model's refresh shown beside
@@ -1148,10 +1222,20 @@ impl<B> ModelRun<B> {
             out.action.note = Some(words);
         }
         if out.action.person.is_some() {
-            // Nothing was driven for this entry: the burst's own holds its exposure.
-            if let Some((_, exposure)) = self.last.as_mut() {
-                exposure.seconds = 0.0;
+            let closes = self.loaded.open_now();
+            if !closes.is_empty() {
+                let seqs: Vec<String> = closes.iter().map(u64::to_string).collect();
+                let (holds, entries) = match seqs.len() {
+                    1 => ("the open hold", "entry"),
+                    _ => ("every open hold of this model", "entries"),
+                };
+                out.message = format!(
+                    "{} This closes {holds}: {entries} {} of its ledger.",
+                    stopped(&out.message),
+                    seqs.join(", ")
+                );
             }
+            self.beside.insert("closes".into(), json!(closes));
         }
         self.write(&out, run)
     }
@@ -1170,16 +1254,32 @@ impl<B> ModelRun<B> {
         let read = measured.and_then(|m| {
             let read = self.loaded.judge(&m)?;
             let reading = self.loaded.reading(&read, None, None);
-            self.by_both(reading, Some(&m));
+            let by = self.by_both(reading, Some(&m));
+            // The run's own identification was measured through that gauge too.
+            self.review = by.alarms.one_gauge.then(|| {
+                format!(
+                    "One gauge disagrees with the model by itself, {}, and this run's own \
+                     identification was measured through it. The run stops for a review before \
+                     it drives, whatever its setup says.",
+                    by.one_gauge
+                )
+            });
             Ok((read, m.exposure))
         });
         let (judged, exposure, message) = match read {
             Ok((j, exposure)) => (
                 j,
                 exposure,
-                "The test's own identification was compared with the model. Nothing of the model \
-                 is used."
-                    .to_owned(),
+                match &self.review {
+                    Some(why) => {
+                        format!("The test's own identification was compared with the model. {why}")
+                    }
+                    None => {
+                        "The test's own identification was compared with the model. Nothing of \
+                             the model is used."
+                            .to_owned()
+                    }
+                },
             ),
             Err(e) => (
                 self.loaded.not_judged(Verdict::NotJudgedBurst),
@@ -1228,6 +1328,10 @@ impl<B> ModelRun<B> {
                 Some(format!("The model's ledger was not written: {e}"))
             }
         };
+        // Another entry about the same burst drove nothing more.
+        if let Some((_, exposure)) = self.last.as_mut() {
+            exposure.seconds = 0.0;
+        }
         self.checks.push(shown.clone());
         Some(Written {
             message: result.message,
@@ -1278,6 +1382,8 @@ impl<B> ModelRun<B> {
             json!({"because": because, "message": message})
         }));
         v["bursts"] = json!({"played": played, "left": left});
+        v["review"] = json!(self.review);
+        v["playing"] = self.playing.clone();
         v["check_seconds"] = json!(seconds.sum::<f64>());
         v["checks"] = Value::from(self.checks.clone());
         let by = self.hold.acknowledged();
@@ -1435,24 +1541,34 @@ fn alarms_json(j: &Judgment) -> Value {
            "one_gauge": a.one_gauge, "resonance": a.resonance})
 }
 
+fn entry_json(e: &Entry) -> Value {
+    json!({
+        "seq": e.seq,
+        "at_unix": e.time.unix,
+        "kind": e.kind,
+        "verdict": e.verdict,
+        "setup": e.setup,
+        "source": e.source,
+        "unit_serial": e.checked.unit_serial,
+        "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
+    })
+}
+
+/// An entry that left a hold: with why, and the run it held.
+fn hold_json(e: &Entry) -> Value {
+    let mut v = entry_json(e);
+    v["why"] = json!(e.action.note);
+    v["run_uid"] = json!(e.run.run_uid);
+    v
+}
+
 /// What a model's ledger says of it: how many checks, the last, the last made on the
-/// model's own unit and setup, and the hold that no person has answered, on any unit,
-/// which holds the next run too. A ledger that cannot be used is said to be
+/// model's own unit and setup, and the holds that no person has answered, on any unit, the
+/// oldest first, which hold the next run too. A ledger that cannot be used is said to be
 /// so, and stops no load.
 fn ledger_json(dir: &Path, model: &str) -> Value {
     let path = ledger_path(dir);
-    let shown = |e: &Entry| {
-        json!({
-            "seq": e.seq,
-            "at_unix": e.time.unix,
-            "kind": e.kind,
-            "verdict": e.verdict,
-            "setup": e.setup,
-            "source": e.source,
-            "unit_serial": e.checked.unit_serial,
-            "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
-        })
-    };
+    let shown = entry_json;
     let (ledger, problem) = if !path.exists() {
         (None, None)
     } else {
@@ -1465,19 +1581,23 @@ fn ledger_json(dir: &Path, model: &str) -> Value {
             Err(e) => (None, Some(format!("The ledger could not be read: {e}."))),
         }
     };
+    let holds = ledger.iter().flat_map(Ledger::open_holds);
+    let mut open: Vec<Value> = holds.map(hold_json).collect();
+    open.reverse();
     json!({
         "path": path.display().to_string(),
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
         "last": ledger.as_ref().and_then(Ledger::last).map(shown),
         "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
-        "open_hold": ledger.as_ref().and_then(Ledger::open_hold).map(|e| {
-            let mut v = shown(e);
-            v["why"] = json!(e.action.note);
-            v["run_uid"] = json!(e.run.run_uid);
-            v
-        }),
+        "open_hold": open.last(),
+        "open_holds": open,
         "problem": problem,
     })
+}
+
+/// Words that end in a stop, for a sentence to follow.
+fn stopped(words: &str) -> String {
+    format!("{}.", words.trim_end_matches('.'))
 }
 
 fn now_unix() -> f64 {

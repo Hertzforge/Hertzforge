@@ -26,6 +26,8 @@ pub(super) struct BurstRun {
     /// The response the drive did not explain at the first step.
     noise: Vec<f64>,
     seconds: f64,
+    /// Each channel's rms at the last step.
+    latest: Vec<f64>,
 }
 
 /// What stands in for the run's own identification.
@@ -191,6 +193,16 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
     }
 
+    /// Where the burst that is playing has come to, by the last step up to its level.
+    pub fn burst_now(&self) -> Option<BurstNow> {
+        let run = self.held.burst.as_ref()?;
+        Some(BurstNow {
+            part: run.step,
+            seconds: run.seconds,
+            response_rms: run.latest.clone(),
+        })
+    }
+
     /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
     /// is played before the model is used, and may be played again once a test is
     /// complete.
@@ -214,6 +226,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             step: 0,
             noise: Vec::new(),
             seconds: 0.0,
+            latest: Vec::new(),
         });
         self.log(&format!(
             "check burst: {vrms:.4} V rms for {CHECK_BURST_S:.0} s, after steps up to it"
@@ -287,6 +300,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         if run.step == 0 {
             run.noise = read.unexplained;
         }
+        run.latest = read.response_rms;
         run.step += 1;
         self.held.burst = Some(run);
         Ok(None)

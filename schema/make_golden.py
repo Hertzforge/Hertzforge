@@ -1093,6 +1093,46 @@ MODEL_BURST = {
                '1 (Control X), the most of any channel against the test: -20.0 dB in rms and '
                '-20.0 dB in peak against the test at full level.'}
 
+#: Two holds that no person has answered.
+MODEL_OPEN_HOLDS = [
+    {**MODEL_LEDGER_ENTRY, 'seq': seq, 'at_unix': at, 'verdict': 'changed',
+     'worst_third_octave': {'center_hz': 400, 'value': value},
+     'why': 'the reading is over the upper gate', 'run_uid': uid}
+    for seq, at, value, uid in (
+        (4, 1794664800, 0.31, '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04'),
+        (5, 1794751200, 0.34, '5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18'))]
+
+#: A Mixed Mode run whose check is playing, with those two holds open.
+MODEL_PLAYING = {
+    **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'checks': [],
+    'mode': 'step', 'mode_in_force': 'step', 'review': None,
+    'history': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLDS[1], 'open_holds': MODEL_OPEN_HOLDS},
+    'playing': {'after': False, 'part': 2, 'parts': 4, 'level_db': -10, 'seconds': 6.5,
+                'seconds_left': 47.5,
+                'gauges': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.0281}]},
+}
+
+#: A TWR run that a person let go on past them, whose own identification is above the test.
+MODEL_ANSWERED = {
+    **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'mode': 'step',
+    'mode_in_force': 'step', 'playing': None, 'review': None,
+    'acknowledged': {'by': 'Shell (controller)', 'reason': 'The added mass is intended'},
+    'burst': {**MODEL_BURST, 'capped_by': 'test', 'plays': 99, 'identification': {
+        'drive_v': {'rms': 0.0967, 'peak': 0.472}, 'rms_db': 15.9, 'peak_db': 10,
+        'above_test': True,
+        'message': "The test's own identification plays 0.0967 V rms for about 4 s. By the model "
+                   'that is about +15.9 dB in rms and +10.0 dB in peak against the test at full '
+                   'level, so it drives the test article harder than the test does.'}},
+    'checks': [{
+        **MODEL_LOADED['checks'][0],
+        'message': 'Shell (controller) went on after this reading: The added mass is intended. '
+                   'This closes every open hold of this model: entries 4, 5 of its ledger.',
+        'closes': [4, 5],
+        'action': {'kind': 'accepted_by_person', 'person': 'Shell (controller)',
+                   'note': 'The added mass is intended'},
+        'ledger_seq': 6}],
+}
+
 #: The same model in a Random run that completed: it took an earlier run's check for its
 #: own, and the check after it renewed the model.
 MODEL_AFTER = {
@@ -1371,7 +1411,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'event_mixed_model': {
         'type': 'event', 'topic': 'mixed.model', 'seq': 417,
-        'data': {'run_id': 'x-0004', 'model': {**MODEL_LOADED, 'check_after': False}},
+        'data': {'run_id': 'x-0004', 'model': MODEL_PLAYING},
     },
     # The same in a TWR test.
     'request_twr_model_store': {
@@ -1390,7 +1430,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'event_twr_model': {
         'type': 'event', 'topic': 'twr.model', 'seq': 418,
-        'data': {'run_id': 'w-0005', 'model': {**MODEL_LOADED, 'check_after': False}},
+        'data': {'run_id': 'w-0005', 'model': MODEL_ANSWERED},
     },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {

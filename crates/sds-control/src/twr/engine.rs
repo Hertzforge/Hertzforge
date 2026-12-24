@@ -24,7 +24,7 @@ use crate::shock::view::sig;
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use hertzforge_article_model::{delay, C64};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_dsp::check_burst::{self, BurstEnd, CheckBurst, StoredResponse};
+use hertzforge_dsp::check_burst::{self, BurstEnd, BurstNow, CheckBurst, StoredResponse};
 use hertzforge_twr::control::PlayKind;
 use hertzforge_twr::grid::rfft_half;
 use hertzforge_twr::player::{BackendReferencePlayer, LagSource, PlayProgress, SampleRing};
@@ -184,6 +184,10 @@ pub trait TwrEngine: Send {
     /// Set up a check burst from a stored model's response. Nothing is driven.
     fn begin_check_burst(&mut self, _model: &StoredResponse) -> Result<(), MethodError> {
         Err(fault("this engine plays no check burst"))
+    }
+    /// Where the burst that is playing has come to.
+    fn burst_now(&self) -> Option<BurstNow> {
+        None
     }
     /// The burst's next part: one cancellable play.
     fn check_burst_step(&mut self) -> Result<BurstPart, MethodError> {
@@ -1017,6 +1021,10 @@ impl TwrEngine for ServiceEngine {
             let words = format!("The check burst was not played: {e}.");
             MethodError::named(ErrorCode::Refused, "wrong_state", words)
         })
+    }
+
+    fn burst_now(&self) -> Option<BurstNow> {
+        self.svc.as_ref()?.burst_now()
     }
 
     fn check_burst_step(&mut self) -> Result<BurstPart, MethodError> {

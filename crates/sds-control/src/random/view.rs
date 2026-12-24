@@ -276,6 +276,9 @@ pub struct RunView {
     pub record: Option<RecordRef>,
     /// The stored model the run was given, and its checks.
     pub model: Option<Arc<Value>>,
+    /// The holds of earlier checks on this setup that no person has answered, as they were
+    /// when the run was configured.
+    pub open_holds: Vec<Value>,
 }
 
 fn r(x: f64, d: i32) -> f64 {
@@ -344,6 +347,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
     }
     if let Some(model) = &v.model {
         m.insert("model".into(), (**model).clone());
+    }
+    if !v.open_holds.is_empty() {
+        m.insert("open_holds".into(), json!(v.open_holds));
     }
     Value::Object(m)
 }

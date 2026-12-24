@@ -79,7 +79,7 @@
     "changed_above": 0.1,
     "basis": "floor"
    },
-   "mode": "start_at_level",
+   "mode": "step",
    "held": true,
    "check_after": false,
    "declared_by": {
@@ -100,15 +100,10 @@
     "only_in_test": [],
     "not_same_because": []
    },
-   "mode_in_force": "start_at_level",
+   "mode_in_force": "step",
    "mode_reason": null,
-   "waiting": "acknowledge",
-   "hold": {
-    "because": [
-     "over_upper_gate"
-    ],
-    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate."
-   },
+   "waiting": null,
+   "hold": null,
    "bursts": {
     "played": 1,
     "left": 2
@@ -118,7 +113,7 @@
      "kind": "before_test",
      "at_unix": 1794750000,
      "verdict": "changed",
-     "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+     "message": "Shell (controller) went on after this reading: The added mass is intended. This closes every open hold of this model: entries 4, 5 of its ledger.",
      "alarms": {
       "over_upper_gate": true,
       "common_gain": false,
@@ -219,15 +214,79 @@
       ]
      },
      "action": {
-      "kind": "stopped_for_person",
-      "note": "the reading is over the upper gate"
+      "kind": "accepted_by_person",
+      "person": "Shell (controller)",
+      "note": "The added mass is intended"
      },
-     "ledger_seq": 4
+     "ledger_seq": 6,
+     "closes": [
+      4,
+      5
+     ]
     }
    ],
    "check_seconds": 54,
-   "acknowledged": null,
-   "start_checks": []
+   "acknowledged": {
+    "by": "Shell (controller)",
+    "reason": "The added mass is intended"
+   },
+   "start_checks": [],
+   "playing": null,
+   "review": null,
+   "burst": {
+    "seconds": 54,
+    "at_level_s": 46,
+    "drive_v": {
+     "rms": 0.0454,
+     "peak": 0.241
+    },
+    "capped_by": "test",
+    "channels": [
+     {
+      "channel": 1,
+      "label": "Control X",
+      "unit": "g",
+      "burst": {
+       "rms": 0.282,
+       "peak": 1.49
+      },
+      "test": {
+       "rms": 2.82,
+       "peak": 14.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     },
+     {
+      "channel": 2,
+      "label": "Control Y",
+      "unit": "g",
+      "burst": {
+       "rms": 0.187,
+       "peak": 0.99
+      },
+      "test": {
+       "rms": 1.87,
+       "peak": 9.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     }
+    ],
+    "plays": 99,
+    "above_test": false,
+    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level.",
+    "identification": {
+     "drive_v": {
+      "rms": 0.0967,
+      "peak": 0.472
+     },
+     "rms_db": 15.9,
+     "peak_db": 10,
+     "above_test": true,
+     "message": "The test's own identification plays 0.0967 V rms for about 4 s. By the model that is about +15.9 dB in rms and +10.0 dB in peak against the test at full level, so it drives the test article harder than the test does."
+    }
+   }
   }
  }
 }

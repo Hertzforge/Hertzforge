@@ -196,6 +196,9 @@ pub struct MixedView {
     pub record: Option<crate::random::view::RecordRef>,
     /// The stored model the run was given, and its checks.
     pub model: Option<Arc<Value>>,
+    /// The holds of earlier checks on this setup that no person has answered, as they were
+    /// when the run was configured.
+    pub open_holds: Vec<Value>,
 }
 
 fn rows(v: &MixedView) -> Vec<Option<&PartRow>> {
@@ -469,6 +472,9 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
     }
     if let (Some(model), Value::Object(o)) = (&v.model, &mut m) {
         o.insert("model".into(), (**model).clone());
+    }
+    if !v.open_holds.is_empty() {
+        m["open_holds"] = json!(v.open_holds);
     }
     m
 }
@@ -1155,6 +1161,7 @@ pub fn configured_view(
         display: None,
         record: None,
         model: None,
+        open_holds: Vec::new(),
     }
 }
 

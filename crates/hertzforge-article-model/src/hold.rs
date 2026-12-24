@@ -135,6 +135,8 @@ pub struct Reading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Both {
     pub words: String,
+    /// The ledger entry of the refresh, when the run goes by the reading against it.
+    pub decides: Option<u64>,
     /// The article is no longer the one that was measured, and the refresh does not show
     /// it: small changes have added up.
     pub added_up: bool,
@@ -151,6 +153,7 @@ impl Reading {
         let Some((named, refresh)) = refresh else {
             return self;
         };
+        let by_measured = self.changed() || !self.judged();
         let both = Both {
             words: format!(
                 "against the model as it was measured this reads {}, and against its refresh \
@@ -159,10 +162,10 @@ impl Reading {
                 named.seq,
                 refresh.word()
             ),
+            decides: (!by_measured).then_some(named.seq),
             added_up: self.changed() && refresh.judged() && !refresh.changed(),
             since: (!self.changed() && refresh.changed()).then(|| named.content_hash.clone()),
         };
-        let by_measured = self.changed() || !self.judged();
         Reading {
             both: Some(both),
             ..if by_measured { self } else { refresh }
@@ -243,6 +246,9 @@ pub enum Decision<B> {
 pub enum Released<B> {
     /// Take the model with this burst, then [`Hold::taken`].
     Take(B),
+    /// Wait for another check: the burst that was answered for was ended early, and left no
+    /// reading to take the model by.
+    CheckAgain,
     /// Identify in the test's own way: no check could be judged, and the model is only
     /// compared.
     Identify,
@@ -276,6 +282,11 @@ pub struct Hold<B> {
     because: Option<(Vec<HoldReason>, String)>,
     /// The burst a person's acknowledgment is waited for on.
     kept: Option<B>,
+    /// What waits for a person is a burst that was ended early, so there is no reading to go
+    /// on by.
+    ended_early: bool,
+    /// Who answered for such a burst, and the reason: written once the run takes the model.
+    answered: Option<(String, String)>,
     /// What is written once the run has taken the model.
     pending: Option<Pending>,
     acknowledged: Option<(String, String)>,
@@ -295,6 +306,14 @@ fn action(kind: ActionKind) -> Action {
     }
 }
 
+fn accepted(by: &str, reason: &str) -> Action {
+    Action {
+        person: Some(by.to_owned()),
+        note: Some(reason.to_owned()),
+        ..action(ActionKind::AcceptedByPerson)
+    }
+}
+
 impl<B> Hold<B> {
     /// A model loaded in `asked` onto a setup that stands as `setup`; `check_after`
     /// checks it once more after a run that completed.
@@ -309,6 +328,8 @@ impl<B> Hold<B> {
             bursts: 0,
             because: None,
             kept: None,
+            ended_early: false,
+            answered: None,
             pending: None,
             acknowledged: None,
             after_due: check_after,
@@ -481,25 +502,39 @@ impl<B> Hold<B> {
             (Some(mode), Some(burst)) => {
                 let (kind, message, why) = goes_on(r.verdict, mode, r.as_the_model);
                 self.state = State::Taking;
+                let mut message = and_both(with(message, &r.gauges_short, &reasons), &both);
+                // The answer to an earlier burst of this run is written now that the model is
+                // used, and closes the hold that burst left.
+                let by_person = self.answered.take();
+                let action = match &by_person {
+                    Some((by, reason)) => {
+                        message.push_str(&format!(
+                            " {by} had answered for the burst that was ended early: {reason}"
+                        ));
+                        accepted(by, reason)
+                    }
+                    None => Action {
+                        note: both,
+                        ..action(kind)
+                    },
+                };
                 self.pending = Some(Pending {
                     outcome: Outcome {
                         kind: CheckKind::BeforeTest,
-                        message: and_both(with(message, &r.gauges_short, &reasons), &both),
-                        action: Action {
-                            note: both,
-                            ..action(kind)
-                        },
+                        message,
+                        action,
                         repeat: asked.repeat,
                     },
                     mode,
                     why: (mode != self.asked).then_some(why),
-                    by_person: None,
+                    by_person,
                 });
                 return Decision::Take(burst);
             }
             (_, burst) => burst,
         };
         let left = self.bursts < MOST_BURSTS;
+        let ended_early = r.over_prediction.is_some();
         let mut kind = ActionKind::StoppedForPerson;
         let mut again = false;
         let message = match r.verdict {
@@ -513,6 +548,11 @@ impl<B> Hold<B> {
             }
             Verdict::NotJudgedBurst => {
                 "The burst could not be judged. Look at the setup and check again, or stop the run."
+            }
+            Verdict::NotJudgedSetup if ended_early => {
+                "The burst was ended early. Look at that gauge first: its sensitivity in the \
+                 channel table, then its cable and its mounting. The run holds until a person \
+                 acknowledges it with a reason, or stops it."
             }
             Verdict::NotJudgedSetup => {
                 "The check points at the setup and not at the test article. Correct it and check \
@@ -553,7 +593,8 @@ impl<B> Hold<B> {
         }
         let mut message = with(message, &r.gauges_short, &reasons);
         let mut note = in_words(&reasons);
-        if let Some(v) = r.would_read.filter(|_| !not_judged) {
+        // With a refresh, the words of both readings say it.
+        if let Some(v) = r.would_read.filter(|_| !not_judged && both.is_none()) {
             let v = word(v);
             message.push_str(&format!(
                 " On the model's own setup it would have read {v}."
@@ -566,7 +607,7 @@ impl<B> Hold<B> {
             message = and_both(message, &both);
             note.push_str(&format!("; {b}"));
         }
-        self.spent = not_judged && !again && (!left || r.too_quiet);
+        self.spent = not_judged && !again && !ended_early && (!left || r.too_quiet);
         if self.spent && r.too_quiet {
             message.push_str(
                 " A person may let the run identify in its own way, with a reason; the model is \
@@ -597,9 +638,12 @@ impl<B> Hold<B> {
             return Decision::Repeat(outcome);
         }
         self.because = Some((reasons, message));
+        self.ended_early = ended_early;
         // A reading that was judged holds even when there is no burst to take the model
         // by: checking again never lowers it, and the run can then only be stopped.
-        self.state = if not_judged {
+        self.state = if ended_early {
+            State::HeldForPerson
+        } else if not_judged {
             State::Loaded
         } else {
             self.kept = burst;
@@ -734,7 +778,15 @@ impl<B> Hold<B> {
                 "A check burst is playing, so there is no reading to acknowledge yet.",
             ));
         }
-        if self.waiting() == Some("identify") {
+        let ended_early = std::mem::take(&mut self.ended_early);
+        if ended_early && self.bursts < MOST_BURSTS {
+            self.because = None;
+            self.state = State::Loaded;
+            self.acknowledged = Some((by.to_owned(), reason.to_owned()));
+            self.answered = self.acknowledged.clone();
+            return Ok(Released::CheckAgain);
+        }
+        if ended_early || self.waiting() == Some("identify") {
             // The model stands in for nothing, so nobody has accepted it: no entry is
             // written, and an earlier hold stays open.
             (self.spent, self.because) = (false, None);
@@ -760,11 +812,7 @@ impl<B> Hold<B> {
         self.pending = Some(Pending {
             outcome: Outcome {
                 kind: CheckKind::BeforeTest,
-                action: Action {
-                    person: Some(by.to_owned()),
-                    note: Some(reason.to_owned()),
-                    ..action(ActionKind::AcceptedByPerson)
-                },
+                action: accepted(by, reason),
                 repeat: false,
                 message: format!("{by} went on after this reading: {reason}"),
             },
@@ -898,6 +946,12 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
             "added_up",
             "small changes have added up since the model was measured".into(),
         ));
+    }
+    // The other reading says something else, so it is said which one these are of.
+    let decides = r.both.as_ref().and_then(|b| b.decides);
+    if let (Some(seq), Some(last)) = (decides, out.last_mut()) {
+        let words = format!(", compared with the model's refresh (entry {seq} of the ledger)");
+        last.1.push_str(&words);
     }
     out
 }
@@ -1346,8 +1400,18 @@ mod tests {
         let Decision::Write(_) = h.judged(r, None) else {
             panic!()
         };
+        // A person looks at the setup first, and then the check may be played again.
         assert_eq!(h.because().unwrap().0[0].0, "over_prediction");
+        assert_eq!(h.waiting(), Some("acknowledge"));
+        assert_eq!(h.may_check().unwrap_err().name, "acknowledgment_awaited");
+        assert_eq!(h.acknowledge("Kim", "cables"), Ok(Released::CheckAgain));
         assert_eq!(h.waiting(), Some("check"));
+        // The reading after it decides, and the person's word is what the entry carries.
+        let d = check(&mut h, read(Verdict::Current, NONE));
+        assert!(matches!(d, Decision::Take(7)));
+        let out = h.taken(true).unwrap();
+        assert_eq!(out.action.kind, ActionKind::AcceptedByPerson);
+        assert_eq!(out.action.person.as_deref(), Some("Kim"));
         // Nor is a judged one without a burst, and it is not checked away.
         let mut h = hold(Mode::Step, SetupState::Same);
         h.may_check().unwrap();
@@ -1418,6 +1482,17 @@ mod tests {
             panic!("it went on")
         };
         assert_eq!(out.action.child_model.as_deref(), Some("sha256:3"));
+        // The hold says which of the two readings it goes by, and only here is it the refresh's.
+        let of_the_refresh = "compared with the model's refresh (entry 3 of the ledger)";
+        let note = out.action.note.unwrap();
+        assert!(note.contains(of_the_refresh), "{note}");
+        let r = by(read(Verdict::Changed, OVER), quiet(Verdict::Current));
+        assert_eq!(r.both.as_ref().unwrap().decides, None);
+        let Decision::Write(out) = check(&mut hold(Mode::Step, SetupState::Same), r) else {
+            panic!("it went on")
+        };
+        let note = out.action.note.unwrap();
+        assert!(!note.contains(of_the_refresh), "{note}");
         // On another setup too, by what each would have read.
         let far = Reading {
             would_read: Some(Verdict::Changed),

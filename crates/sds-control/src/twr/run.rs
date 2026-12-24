@@ -774,7 +774,7 @@ impl Actor {
                 self.data.set_identification(self.engine.identification());
                 self.data.set_mask(self.engine.mask());
                 self.data.set_target(self.engine.level_target());
-                if review {
+                if review || self.seat.asks_review() {
                     self.set(State::Review, "awaiting_review");
                     self.publish();
                 } else {
@@ -969,7 +969,10 @@ impl Actor {
             return true;
         }
         match r {
-            Ok(BurstPart::On) => self.publish(),
+            Ok(BurstPart::On) => {
+                self.seat.plays(self.engine.burst_now());
+                self.show_model();
+            }
             Ok(BurstPart::Over(end)) => self.burst_over(end),
             // The test was complete: a burst that could not be read holds nothing up.
             Ok(BurstPart::Stopped(_)) if self.after.is_some() => {
@@ -1016,6 +1019,7 @@ impl Actor {
         };
         let took = matches!(r, Ok(Identified::Done { .. }));
         self.seat.taken(took, false, &*self.shared);
+        self.seat.leave_answered(&mut self.view.open_holds);
         self.view.model = self.seat.json();
         self.forward_log();
         self.record_identification();
@@ -1028,6 +1032,7 @@ impl Actor {
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
+            GoOn::CheckAgain => return Ok(()),
             GoOn::Identify => {
                 self.set(State::Running, "sysid");
                 return Ok(());

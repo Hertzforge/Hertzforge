@@ -25,6 +25,8 @@ pub(super) struct BurstRun {
     noise: Vec<f64>,
     drive: Vec<f64>,
     responses: Vec<Vec<f64>>,
+    /// Each channel's rms over the last segment.
+    latest: Vec<f64>,
     segments: usize,
     seconds: f64,
 }
@@ -185,6 +187,16 @@ impl RandomService {
         Ok(())
     }
 
+    /// Where the burst that is playing has come to, by its last segment.
+    pub fn burst_now(&self) -> Option<BurstNow> {
+        let run = self.burst.as_ref()?;
+        Some(BurstNow {
+            part: run.step,
+            seconds: run.seconds,
+            response_rms: run.latest.clone(),
+        })
+    }
+
     /// Set up a check burst from the model's response, as loud as [`burst_plan`] says. It
     /// is played before the model is used, and may be played again once a test has ended by
     /// itself.
@@ -230,6 +242,7 @@ impl RandomService {
             noise: Vec::new(),
             drive: Vec::new(),
             responses: vec![Vec::new(); m.channels.len()],
+            latest: Vec::new(),
             segments: 0,
             seconds: 0.0,
         });
@@ -256,6 +269,7 @@ impl RandomService {
             .iter()
             .map(|&i| self.slot_of(i).unwrap_or(0))
             .collect();
+        run.latest.clear();
         for (rec, &slot) in run.responses.iter_mut().zip(&slots) {
             let y = seg.channel(slot);
             if y.len() != drive.len() {
@@ -265,6 +279,8 @@ impl RandomService {
                     drive.len()
                 )));
             }
+            let power = y.iter().map(|v| v * v).sum::<f64>() / y.len().max(1) as f64;
+            run.latest.push(power.sqrt());
             rec.extend(y);
         }
         run.drive.extend(drive);
