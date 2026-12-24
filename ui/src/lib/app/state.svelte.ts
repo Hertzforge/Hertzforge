@@ -1756,7 +1756,7 @@ export class ReportState {
 	async ofSeries(path: string): Promise<string | null> {
 		await this.act('Generating the report', async () => {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path, marking: '' } });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path } });
 			if (!res.project) return;
 			this.app.project.apply(res.project);
 			const made = res.project.objects.find((o) => !before.has(o.name));

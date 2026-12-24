@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from hertzforge.report import render_html, series
 from hertzforge.service.ops_report import OPERATIONS
 from hertzforge.service.protocol import ProtocolError
 
+ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = Path(__file__).resolve().parents[1] / 'schema' / 'golden' / 'series_folder'
 
 
@@ -45,6 +47,7 @@ def rewrite(folder, change):
 
 def sections(folder):
     blocks = series.build(series.read(folder)).blocks
+    assert all(b['kind'] == 'text' for b in blocks)
     return {b['text'].splitlines()[0].removeprefix('## '): b['text'] for b in blocks}
 
 
@@ -71,8 +74,9 @@ def test_a_policy_without_its_basis_or_date_is_reported(folder):
 
 def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_released(folder):
     said = sections(folder)
-    assert list(said) == ['The Series', 'The Article Model', 'Signatures', 'Tailored Revisions',
-                          'Steps', 'Checks', 'Runs', 'Stops', 'Every Decision']
+    assert list(said) == ['The Series', 'The Article Model', 'Signatures',
+                          'Issued and Tailored Curves', 'Tailored Revisions', 'Steps', 'Checks',
+                          'Runs', 'Stops', 'Every Decision']
     about = {r['Item']: r['Value'] for r in rows(said['The Series'])}
     assert about['Outcome'] == 'Completed: 1 of 1 test completed and passed.' and about['Unit'] == 'SN 7'
     assert 'No hardware was driven.' in said['The Series']
@@ -87,21 +91,23 @@ def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_relea
     assert [s['What'] for s in steps] == ['Article Model', 'Tailor',
                                           'Sign the Tailored Revisions', 'Check Before', 'Run',
                                           'Check After']
-    assert steps[2]['Rule'] == 'signed_setups' and steps[2]['Time'] == second['Time']
-    assert steps[3]['Rule'] == 'before_changed' and 'went on' in steps[3]['Outcome']
-    assert [(c['Check'], c['Verdict'], c['Model']) for c in rows(said['Checks'])] == [
-        ('Check Before', 'Changed', 'aaaa'), ('Check After', 'Current', 'aaaa')]
+    assert steps[2]['Rule'] == 'Second Signature' and steps[2]['Time'] == second['Time']
+    assert steps[3]['Rule'] == 'The Article Had Changed Before the Test' and 'went on' in steps[3]['Outcome']
+    assert [(c['Check'], c['Verdict'], c['Difference in the Worst Band'], c['At (Hz)'],
+             c['Current Under'], c['Changed Over']) for c in rows(said['Checks'])] == [
+        ('Check Before', 'Changed', '30%', '400', '5%', '10%'),
+        ('Check After', 'Current', '2%', '400', '5%', '10%')]
     (ran,) = rows(said['Runs'])
-    assert ran['Judged'] == 'random.within_tolerance: Pass'
+    assert (ran['Pass Conditions'], ran['Started']) == ('Met', 'From the model')
     (stop,) = rows(said['Stops'])
     assert (stop['Rule'], stop['Release'], stop['By'], stop['Seat'], stop['Reason']) == (
-        'before_changed', 'Go On', 'A. Engineer', 'Station 1', 'A bolt was tightened')
+        'The Article Had Changed Before the Test', 'Go On', 'A. Engineer', 'Station 1', 'A bolt was tightened')
     assert 'Bench agent (agent) proposed Do the Step Again' in stop['Proposed by an Agent']
     assert 'A. Engineer put Do the Step Again aside: The bolt is tight' in stop[
         'Proposed by an Agent']
     decided = rows(said['Every Decision'])
     assert [int(d['Entry']) for d in decided] == list(range(1, len(decided) + 1))
-    assert decided[-1]['Rule or Act'] == 'series_completed'
+    assert decided[-1]['Rule or Act'] == 'Series Completed'
 
 
 @pytest.mark.parametrize('name, was, now', [
@@ -167,7 +173,7 @@ def test_a_series_still_stopped_and_one_nobody_signed_say_so(folder):
 
     rewrite(folder, stopped)
     said = sections(folder)
-    assert 'Stopped for a person (before_changed)' in said['The Series']
+    assert 'Stopped for a person: The Article Had Changed Before the Test' in said['The Series']
     (stop,) = rows(said['Stops'])
     assert stop['Release'] == 'Not released' and stop['Reason'] == '-'
 
@@ -226,3 +232,78 @@ def test_the_operation_puts_the_report_into_the_project(folder):
     for path, why in [('', 'name the series'), (str(folder / 'none'), 'No such file')]:
         with pytest.raises(ProtocolError, match=why):
             op.run(project, op.resolve({'path': path}, objects={}))
+
+
+def test_the_curves_say_what_tailoring_changed_and_are_drawn(folder):
+    """The issued and the tailored reference at each control gauge, in words and as a figure."""
+    (first, _) = rows(sections(folder)['Issued and Tailored Curves'])
+    assert first['Control Gauge'] == '1Z' and first['Largest Change'] == '-3.01 dB at 400 Hz'
+
+    def in_g(held, lines):
+        for line in lines:
+            for d in line['data'].get('decisions', []):
+                for gauge in ((d['saw'] or {}).get('prediction') or {}).get('gauges', []):
+                    gauge['unit'] = 'g'
+
+    rewrite(folder, in_g)
+    op = next(op for op in OPERATIONS if op.id == 'project.series_report')
+    project = Project()
+    (reading,) = op.run(project, op.resolve({'path': str(folder)}, objects={}))
+    report = project[reading['rows'][0]['value']]
+    (plot,) = [b for b in report.blocks if b['kind'] == 'plot']
+    kept = series.read(folder)
+    issued, tailored = project[plot['specification']], project[plot['source']]
+    assert issued.ordinate[0] == pytest.approx(kept['given']['tests'][0]['issued'][0]['psd'])
+    assert tailored.ordinate[0][2] == pytest.approx(0.02)
+    assert plot['caption'] in render_html(report, project)
+    assert report.marking == '', 'nobody chose a marking'
+
+
+def test_what_was_signed_and_what_was_measured_are_in_it(folder):
+    """A reader can judge the tests from the report: levels, terms, pass conditions, values."""
+    sheet = json.loads((ROOT / 'schema' / 'golden' / 'series_sheet.json').read_text())
+    sheet['terms'] = [{'term': 'on_drifted', 'value': 'person', 'test': None,
+                       'words': 'A Drifted reading stops the series for a person.'}]
+    path = '/data/runs/2026-12-23_r1'
+
+    def signed(held, lines):
+        for s in held['memory']['signatures']:
+            s['sheet'] = sheet
+        for line in lines:
+            for d in line['data'].get('decisions', []):
+                if d['rule'] == 'run_completed':
+                    d['saw']['folder'] = path
+                    d['saw']['verdicts'][0]['checks'] = [{
+                        'criterion': 'lines in tolerance', 'channel': 1, 'label': '1Z',
+                        'measure': 'percent of lines', 'test': 'at least', 'limit': 95.0,
+                        'measured': 99.25, 'result': 'pass', 'why': None}]
+
+    rewrite(folder, signed)
+    said = sections(folder)
+    assert 'Both signatures are by the same person.' in said['Signatures']
+    assert 'under 70 percent' in said['What Was Signed']
+    assert 'If a Check Reads Drifted' in said['What Was Signed']
+    test = {r['Item']: r['Value'] for r in rows(said['Life 1, as Last Signed'])}
+    assert '2.6 g rms' in test['Full Level'] and 'Passes If' in test
+    (one,) = rows(said['Pass Conditions and What Was Measured'])
+    assert (one['Gauge'], one['Asked'], one['Measured'], one['Result']) == (
+        '1Z', 'at least 95', '99.25', 'Met')
+    assert rows(said['Runs'])[0]['Run Folder'] == '2026-12-23_r1'
+    whole = '\n'.join(said.values())
+    assert path not in whole
+    # a recipe is named as the series names it; nothing else keeps a program's spelling
+    assert not re.search(r'\b[a-z]+_[a-z_]+\b', whole.replace('random.within_tolerance', '')), 'an internal name shows'
+
+
+def test_the_report_names_each_rule_and_term_as_the_board_does():
+    board = (ROOT / 'ui/src/lib/acquire/series/seriesWords.ts').read_text()
+    said = {k: a or b for k, a, b in re.findall(
+        r"^\t(\w+): (?:'([^'\n]*)'|\"([^\"\n]*)\")", board, re.MULTILINE)}
+    assert len(series.RULES) > 50
+    for name, title in series.RULES.items():
+        assert said[name] == title, name
+    for name, title in series.TERMS.items():
+        assert f"{name}: '{title}'" in board, name
+    protocol = (ROOT / 'ui/src/lib/protocol/series.ts').read_text()
+    rules = re.search(r'SERIES_RULES = \[(.*?)\]', protocol, re.DOTALL)[1]
+    assert set(re.findall(r"'(\w+)'", rules)) <= set(series.RULES)

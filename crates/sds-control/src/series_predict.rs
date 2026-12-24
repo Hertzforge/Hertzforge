@@ -270,6 +270,7 @@ pub fn predict(
             gauges.push(Gauge {
                 channel: channel.into(),
                 name: name(channel),
+                unit: Some(rows[gauge_row(channel)?].units.clone()).filter(|u| !u.is_empty()),
             });
         }
     }

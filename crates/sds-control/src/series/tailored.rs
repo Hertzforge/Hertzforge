@@ -101,6 +101,9 @@ pub struct Share {
 pub struct Gauge {
     pub channel: u64,
     pub name: String,
+    /// The unit of what it reads, by the model's own channel row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// The cross term of two controls at one line. The coherence is the squared one, as the
@@ -678,7 +681,7 @@ fn shares(given: &Given, t: &Tailored, p: &Prediction, j: &mut Judged) {
             } else if over(s.share, bound) {
                 j.person.push(format!(
                     "The predicted {what} {} is {percent:.1} percent of its limit, and the policy \
-                     allows {:.1}.",
+                     allows {:.1} percent.",
                     s.name,
                     100.0 * bound
                 ));

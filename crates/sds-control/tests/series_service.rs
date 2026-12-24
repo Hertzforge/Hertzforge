@@ -530,12 +530,17 @@ impl Drop for Bench {
 }
 
 async fn select(c: &mut Client, structure: &(String, String)) {
-    c.ok(
-        "station.select",
-        json!({"kind": "sim", "simulator": {"plant": {"path": structure.0,
-                                                       "sha256": structure.1}}}),
-    )
-    .await;
+    let to = json!({"kind": "sim", "simulator": {"plant": {"path": structure.0,
+                                                            "sha256": structure.1}}});
+    // A series that has just stopped keeps the station until what it did has wound up.
+    let start = std::time::Instant::now();
+    loop {
+        let r = c.call("station.select", to.clone()).await;
+        let Some(e) = r.get("error") else { return };
+        let winding_up = e["reason"] == "series_running" && start.elapsed().as_secs() < 10;
+        assert!(winding_up, "station.select failed: {e}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn run_until(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
@@ -1795,6 +1800,19 @@ async fn a_signature_can_be_declined_and_a_series_put_down() {
     let s = shown(&mut c).await;
     assert_eq!(s["state"], "waiting_for_signature");
     assert_eq!(s["to_sign"]["sheet"]["tests"].as_array().unwrap().len(), 2);
+    // What a report draws and says is kept: each gauge's unit, and the terms that were signed.
+    let record = entries(&mut c).await;
+    let predicted = record.iter().find_map(|d| d["saw"].get("prediction"));
+    assert_eq!(predicted.unwrap()["gauges"][0]["unit"], "g");
+    let folder = b.dir.join("series").join(s["folder"].as_str().unwrap());
+    let kept = std::fs::read_dir(folder).unwrap().filter_map(Result::ok);
+    let kept = kept.map(|f| f.path()).filter(|f| {
+        let name = f.file_name().unwrap().to_string_lossy();
+        name.starts_with("state-")
+    });
+    let held: Value = serde_json::from_slice(&std::fs::read(kept.max().unwrap()).unwrap()).unwrap();
+    let terms = &held["memory"]["signatures"][0]["sheet"]["terms"];
+    assert!(terms.as_array().is_some_and(|t| !t.is_empty()), "{terms}");
     let w = said(&s, 1, "Specification");
     assert!(
         w.contains("Tailored: revision B-t1") && w.contains("Notch, 399 to 431 Hz"),

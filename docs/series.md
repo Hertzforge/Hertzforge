@@ -432,16 +432,27 @@ nothing: it shows what the control service says and sends what a person does.
 
 ![The Series board during the check before the first test](screenshots/series-running-light.png)
 
-**The bar** gives the series' state, the time since it started, the tests run, the stops so far and the
-step under way. **Stop the Series** is beside it with what a stop does, for anybody at the screen,
+**With no series loaded** it lists those prepared in the service's data folder, each with its article,
+tests and date, and those loaded before with where each stood. One the service was stopped in the middle
+of is named first, with Open It. A folder that is not listed can be typed. The words a series uses are
+explained beside the list.
+
+**The bar** gives the series' state, the time since it started, the tests completed, the stops so far and
+the step under way. Below them it says how that step is going: "At -6 dB, full level in 8 s, then 20 s to
+run; about 4 min left in the series", or how long a low-level check takes, with an alarm in words. The
+times are the setups' own and leave out what a person takes. When the connection is lost it says so,
+with what was last known. **Stop the Series** is beside it with what a stop does, for anybody at the screen,
 whether or not they hold the station. While a test plays, **Abort the Run** (Cmd or Ctrl and period)
 ends that test at once, and the series then stops for a person. **Watch the Run** opens the test's own
-MIMO Random screen. From there, and from any other workspace, the top bar shows the series with its
-Stop and leads back to the board.
+MIMO Random screen. A line across the top of that screen says that the test belongs to a series and leads
+back here, and going on past a check is not offered there. From any workspace the top bar names the
+series and its test, with Stop the Series, and leads back to the board. The search box finds the board
+under Open Test Series.
 
 **The steps** are in order at the left, those before the tests and then each test's own. Each says its
 state in a word and with a shape of its own (Waiting, Running, Done, Stopped for a Person, Left Out,
-Waiting for a Signature), what it came to, and who acts in it.
+Waiting for a Signature), what it came to, and who or what acts in it: the station, the rules, a person,
+or what is worked out from a measurement.
 
 **The two signatures** are two forms, each offered only when the service asks for it.
 
@@ -462,7 +473,7 @@ nobody signs or releases in another's name. When the second name is the first on
 that both signatures will be by the same person, or waits for somebody else where the policy wants two. What
 leaving "nobody has touched the setup" unstated leads to, under the terms being signed, stands beside it.
 **Do Not Sign** records a person's no, for the whole or for one test. **Put the Series Down** is the way
-out of a series that was loaded by mistake. The form says why an agent cannot sign: the service refuses
+out of a series that was loaded by mistake. The form says that an agent cannot sign: the service refuses
 it (`person_only`). What a person has typed is kept while they look at another workspace.
 
 The second form draws, for each test, the reference as issued and as tailored on one plot, the issued one
@@ -472,11 +483,14 @@ judged. The record has the same plot under the entry that kept the revision.
 
 ![The second signature](screenshots/series-second-signature-light.png)
 
-**A stop** brings forward the rule that made it, its reasons, what the step found (a check's reading
-beside its gates, a test's pass conditions, a prediction's shares), and the releases that rule offers,
+**A stop** brings forward the rule that made it, its reasons, what the step found, and the releases that rule offers,
 the most cautious first and each with what it will do. None is chosen until the person chooses one, and
 the button waits for that, for the reason and for the name (`resume` needs neither). A stop made by a
 restart of the control service says so.
+
+What a check found is given as a share of the response: the worst third-octave band beside its gates, the
+worst gauge, every gauge by itself, and what the check gave the article. A test that ended early has the
+level it ended at, its time at full level, its folder, and what running it again adds.
 
 An agent's proposal stands under the reasons in a dashed frame with a mark of its own and the words "An
 Agent Proposes". Choose This Release picks the same release below, for the person to give their reason
@@ -484,9 +498,10 @@ and name and release; Put Aside records their no.
 
 ![A stop at a check that read Changed](screenshots/series-stopped-dark.png)
 
-**The model in use** is named by its article, its whole hash and its last check in this series.
-**The record** lists every decision, the newest first, with its rule, who acted, what was done and the
-reason a person gave; what the step answered opens under the entry.
+**The model in use** is named by its article, the start of its hash (the whole of it is in the record and
+the report) and its last check in this series.
+**The record** lists every decision, the newest first, by its rule's title, with who acted, what was done and
+the reason a person gave; what the step answered opens under the entry.
 
 **The report.** When a series is over, Make the Report has the analysis service make its report into the
 open project and shows it in Report ("The Report of a Series").
@@ -506,10 +521,20 @@ station is a made-up list of modules. What the board shows with a real station s
 
 ## The Report of a Series
 
-`project.series_report` (analysis service) makes a report from the series' own folder: what was signed, by
-whom, at which seat and when; each step with its rule and outcome; each check's verdict against the model,
-by its hash; each run and how it was judged; each stop with what was proposed, its release, reason and
-name; and every decision with its time. It judges nothing itself.
+`project.series_report` (analysis service) makes a report from the series' own folder. It judges nothing
+itself. It holds:
+
+- who signed, at which seat and when, and whether both signatures are by the same person;
+- what was signed, in the words that were shown: the policy with its limits, the terms, the gates, what
+  always stops a series, and for each test its levels, times, alarm and abort lines and pass conditions;
+- each test's reference as issued and as tailored, with the largest change at each control gauge, and as a
+  figure when the gauges read in g. The two spectra are put into the project beside the report;
+- each step, each check with its worst band and the gates it was judged by, each run with the level and
+  time it reached when it ended early, and each pass condition with what was asked and measured;
+- each stop with what was proposed, its release, reason and name, and every decision.
+
+Rules are named as the board names them. Times are local, with their distance from UTC. A run's folder is
+given by its name. The report has no marking until somebody gives it one.
 
 It first checks every line of the record against its hash and the one before it, the state against the
 hash the record names, and `series.json` against the state. A folder that was edited gets no report.

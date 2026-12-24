@@ -710,7 +710,9 @@ def series_report(project: Any, params: dict[str, Any]) -> list[dict]:
     path = os.path.expanduser(_words(params['path']))
     if not path:
         raise refused("name the series by its folder")
-    report = refusing(lambda: series.build(series.read(path)))
+    kept = refusing(lambda: series.read(path))
+    report = refusing(lambda: series.build(kept))
+    series.draw_curves(report, project, kept)
     made = project.add(_words(params['name']) or report.title.replace(':', ','), report)
     return [v.reading(f'Report of {report.title}', [
         v.row('Report', made, None, 'pass'),
@@ -1098,8 +1100,8 @@ OPERATIONS = (
     Operation(
         id='project.series_report', title='Report of a Test Series', workspace='report',
         summary='The report of a test series run by rules, from the folder the control service '
-                'keeps the series in: signatures, steps, checks, runs and stops. A folder that '
-                'was edited is refused.',
+                'keeps the series in: what was signed and by whom, the curves, steps, checks, '
+                'runs and stops. A folder that was edited is refused.',
         params=(Param('path', 'Series folder', 'string', default=''),
                 Param('name', 'Name', 'string', default='')),
         outputs=('reading',), run=series_report),

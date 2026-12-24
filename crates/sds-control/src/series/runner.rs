@@ -1249,6 +1249,10 @@ impl Runner {
                 },
             }
         }
+        // The service's own rule is known to a person by what it asks, not by its recipe's name.
+        for words in passed.iter_mut().chain(&mut failed).chain(&mut open) {
+            *words = words.replace(crate::judgment::RECIPE, "the pass conditions");
+        }
         if !failed.is_empty() {
             failed.extend(open);
             return Does::Stops(Rule::RunRecipe, failed);
@@ -1464,9 +1468,13 @@ impl Runner {
         &mut self,
         by: impl Into<Signer>,
         digest: &str,
-        sheet: Value,
+        mut sheet: Value,
         at_unix: f64,
     ) -> Result<(), Refused> {
+        // The terms were shown beside the sheet; a report reads both from here.
+        if let Some(o) = sheet.as_object_mut() {
+            o.insert("terms".to_owned(), json!(self.given.terms()));
+        }
         let Signer { who: by, seat } = by.into();
         let person = by.person("Signing a series")?.trim().to_owned();
         let (phase, wanted, covered) = match self.state() {
@@ -1500,8 +1508,8 @@ impl Runner {
             return Err(Refused::new(
                 "same_person",
                 format!(
-                    "{person} gave the first signature, and the policy asks for two people \
-                     (two_people). Another person gives the second."
+                    "{person} gave the first signature, and the policy asks for two people. \
+                     Another person gives the second."
                 ),
             ));
         }
