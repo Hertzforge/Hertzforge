@@ -55,6 +55,8 @@ const SURVEY_BACK_OFF_DB: f64 = 10.0;
 const SURVEY_FALSE_STOP: f64 = 0.01;
 /// A control this far under the others against its reference has a wrong sensitivity, dB.
 const LOW_CONTROL_DB: f64 = 30.0;
+/// A gauge under this many times its noise floor's power gives no answer to the drives.
+const SILENT_UNDER: f64 = 4.0;
 /// After a cut the next part waits with the drives at zero until every gauge is this far
 /// under its limit, dB, or for this many frame lengths.
 const AT_REST_DB: f64 = -20.0;
@@ -1670,6 +1672,7 @@ impl ModelFinder {
                     at.line as f64 * self.df_hz
                 ));
             }
+            self.note_silent(&e.auto, gauges);
             self.survey_set = true;
             // The delay again, now that the response is well over the noise.
             self.player()?.find_lag();
@@ -1719,6 +1722,30 @@ impl ModelFinder {
         })
     }
 
+    /// Gauge `g`'s power over the band against its noise floor.
+    fn over_noise(&self, auto: &[f64], gauges: usize, g: usize) -> f64 {
+        let noise = self.noise.as_ref().expect("measured before any drive");
+        let power =
+            |of: &[f64]| -> f64 { (self.band.0..self.band.1).map(|l| of[l * gauges + g]).sum() };
+        power(auto) / power(&noise.auto).max(f64::MIN_POSITIVE)
+    }
+
+    /// Say which limit gauges do not rise out of their noise floor at the survey's level.
+    /// One may sit where little moves; one that is dead never cuts a burst.
+    fn note_silent(&mut self, auto: &[f64], gauges: usize) {
+        let limits = self.cfg.controls.len()..self.cfg.n_watched();
+        let silent = limits.filter(|g| self.over_noise(auto, gauges, *g) < SILENT_UNDER);
+        let names = self.cfg.gauges();
+        let silent: Vec<u32> = silent.map(|g| names[g]).collect();
+        for g in silent {
+            self.note(format!(
+                "Limit gauge {g} does not rise out of its noise floor in the survey. If it, its \
+                 cable or its input is dead, its limit can not stop a burst: check it before the \
+                 climb goes on."
+            ));
+        }
+    }
+
     /// Refused when a control does not rise out of its noise floor while the drives rise,
     /// or reads far under the others. `at_end` is the last look, when the drives go no
     /// higher.
@@ -1729,16 +1756,12 @@ impl ModelFinder {
         at_end: bool,
     ) -> Result<(), FinderError> {
         let names = self.cfg.gauges();
-        let noise = self.noise.as_ref().expect("measured before any drive");
-        let power = |of: &[f64], g: usize| -> f64 {
-            (self.band.0..self.band.1).map(|l| of[l * gauges + g]).sum()
-        };
-        let over = |g: usize| power(auto, g) / power(&noise.auto, g).max(f64::MIN_POSITIVE);
+        let over = |g: usize| self.over_noise(auto, gauges, g);
         // Another gauge well out of its noise shows that the drives do drive the article.
         let answered = (0..self.cfg.n_watched()).any(|g| over(g) > 100.0);
         let mut controls = 0..self.cfg.controls.len();
         if at_end || (answered && self.survey_rise_db >= 2.0 * self.cfg.survey.most_step_db) {
-            let silent = |g: &usize| over(*g).is_nan() || over(*g) < 4.0;
+            let silent = |g: &usize| over(*g).is_nan() || over(*g) < SILENT_UNDER;
             if let Some(g) = controls.clone().find(silent) {
                 return Err(FinderError::Refused(Refusal::ControlSilent {
                     control: names[g],

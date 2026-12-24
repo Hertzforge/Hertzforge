@@ -850,3 +850,29 @@ fn a_gauge_that_gives_no_number_in_the_noise_is_named_for_it() {
         "{said}"
     );
 }
+
+/// A limit on a dead gauge never cuts a burst, and the run said nothing of it.
+#[test]
+fn a_limit_gauge_that_does_not_answer_is_named() {
+    let dead = |x: &mut [f32]| x.chunks_mut(2).for_each(|c| c[1] = 0.0);
+    for (name, is_dead) in [("limit-dead", true), ("limit-live", false)] {
+        let b = Bench::started(name, configuration(), |_| {
+            Box::new(move |_, x| {
+                if is_dead {
+                    dead(x);
+                }
+            })
+        });
+        let end = Instant::now() + Duration::from_secs(60);
+        while part(&b.run).as_deref() != Some("climb") && b.run.view().state != "finished" {
+            assert!(Instant::now() < end, "{}", b.run.view().json["part"]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let said = b
+            .log()
+            .contains("Limit gauge 2 does not rise out of its noise");
+        assert_eq!(said, is_dead, "{}", b.log());
+        b.run.end("aborted", "Test");
+        ended(&b.run);
+    }
+}
