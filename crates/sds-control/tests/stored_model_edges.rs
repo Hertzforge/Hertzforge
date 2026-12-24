@@ -6,7 +6,9 @@
 mod support;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use support::plant_row;
 use support::stored_model::{
     self, assert_holds, moved, reading, start, start_and_check, wait, with_after, Bench, Kind,
     Seated, BAND, FS, NPTS,
@@ -318,4 +320,84 @@ async fn a_models_folder_is_named_by_its_full_path() {
             assert!(words.contains("by its full path"), "{verb}: {e}");
         }
     }
+}
+
+/// Gauges on the largest setup tried.
+const MANY: usize = 72;
+
+/// The bench's structure read by [`MANY`] gauges, the last one `last` times as sensitive.
+fn with_many_gauges(b: &Bench, name: &str, last: f64) -> (String, String) {
+    let (path, _) = b.original();
+    let mut p: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let gain = |k: usize| (1.0 + 0.01 * k as f64) * if k + 1 == MANY { last } else { 1.0 };
+    let widen = |rows: &Value| -> Value {
+        // One value for each of the bench's four outputs, or one row by drives for each.
+        let rows = rows.as_array().unwrap();
+        let rows: Vec<&[Value]> = rows.chunks(rows.len() / 4).collect();
+        let row = |k: usize| {
+            let scaled = move |x: &Value| json!(x.as_f64().unwrap() * gain(k));
+            rows[k % 4].iter().map(scaled)
+        };
+        (0..MANY).flat_map(row).collect()
+    };
+    for mode in p["modes"].as_array_mut().unwrap() {
+        mode["output_shape"] = widen(&mode["output_shape"]);
+    }
+    for part in ["feedthrough", "residual"] {
+        if p[part].is_array() {
+            p[part] = widen(&p[part]);
+        }
+    }
+    let output = |k| json!({"dof": format!("{k}X+"), "quantity": "acceleration", "unit": "g"});
+    p["outputs"] = (1..=MANY).map(output).collect();
+    p["drives"] = (0..p["drives"].as_array().unwrap().len())
+        .map(|k| json!({"dof": format!("{}Z+", 101 + k), "unit": "V"}))
+        .collect();
+    let text = p.to_string();
+    let path = b.dir.join(format!("{name}.json"));
+    std::fs::write(&path, &text).unwrap();
+    let digest = Sha256::digest(text.as_bytes());
+    let hex = digest.iter().map(|b| format!("{b:02x}")).collect();
+    (path.display().to_string(), hex)
+}
+
+fn many_rows() -> Value {
+    let mut rows = Vec::new();
+    for k in 1..=MANY as u32 {
+        let mut r = plant_row(k, if k <= 2 { "control" } else { "monitor" }, k, "X+");
+        r["channel_type"] = json!("acceleration");
+        rows.push(r);
+    }
+    rows.push(plant_row(MANY as u32 + 1, "drive", 101, "Z+"));
+    Value::from(rows)
+}
+
+static MANY_GAUGES: Kind = Kind {
+    rows: many_rows,
+    ..RANDOM
+};
+
+/// A setup of many gauges is stored and checked on all of them: unchanged, the run goes on,
+/// and the last of them turned round is named and holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_gauge_of_a_large_setup_is_checked() {
+    let b = Bench::new(&MANY_GAUGES, "many");
+    let own = with_many_gauges(&b, "many", 1.0);
+    let hash = b.store(&own).await;
+    let mut c = b.service(&own).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    assert_eq!(m["waiting"], Value::Null, "{m}");
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+
+    let mut c = b.service(&with_many_gauges(&b, "turned", -1.0)).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    let found = m["checks"][0]["sorting"].as_array().unwrap();
+    let one = found.iter().find(|f| f["pattern"] == "one_gauge");
+    assert_eq!(one.unwrap()["gauges"][0]["channel"], json!(MANY), "{m}");
+    assert_holds(&mut c, &m).await;
 }
