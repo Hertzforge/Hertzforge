@@ -1732,6 +1732,12 @@ fn any_part_of_a_revision_changed_after_signing_stops_it() {
             Script::default().with("read A", tailored(&now)),
         );
         assert_eq!(stopped_by(&r), Rule::RevisionChanged, "{path}");
+        // Both are named B-t1, so the names alone say nothing.
+        let why = &r.stopped().unwrap().why[0];
+        assert!(
+            why.contains("what it holds is not what was signed"),
+            "{why}"
+        );
         assert_eq!(s.count("run A"), 0, "{path}");
     }
 }

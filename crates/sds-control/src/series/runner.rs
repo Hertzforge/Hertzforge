@@ -834,14 +834,19 @@ impl Runner {
                         Part::Checking,
                     )
                 } else {
-                    stops(
-                        Rule::RevisionChanged,
+                    let was = signed.map_or("none", |s| s.revision.as_str());
+                    let why = if was == revision.revision {
                         format!(
-                            "The revision read now ({}) is not the one signed ({}).",
-                            revision.revision,
-                            signed.map_or("none", |s| s.revision.as_str())
-                        ),
-                    )
+                            "The revision read now has the name of the one signed ({was}), and \
+                             what it holds is not what was signed."
+                        )
+                    } else {
+                        format!(
+                            "The revision read now ({}) is not the one signed ({was}).",
+                            revision.revision
+                        )
+                    };
+                    stops(Rule::RevisionChanged, why)
                 }
             }
             (Step::CheckBefore(i), Outcome::Checked { model_hash, entry })
