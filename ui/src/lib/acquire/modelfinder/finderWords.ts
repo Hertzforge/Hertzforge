@@ -2,11 +2,14 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
-import type { Mark } from '../mimo/mimoModel';
+import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
 import { db } from '../words';
+
+/** The shared marks, and one of its own for an article on its way back. */
+export type Mark = SharedMark | 'returning';
 
 export const FINDER_CHIP_WORDS: Record<string, string> = {
 	unconfigured: 'Setup Not Applied',
@@ -28,7 +31,6 @@ export const FINDER_PART_WORDS: Record<FinderPart | FinderRowPart, string> = {
 	opening_survey_2: 'Opening Survey, Repeated',
 	climb: 'Climb',
 	level: 'Level',
-	narrow_dips: 'Last Burst with Narrow Dips',
 	closing_survey: 'Closing Survey'
 };
 
@@ -79,12 +81,23 @@ export const END_CLIMB_WORDS = 'goes straight to the closing survey and stores t
 /** The holds a person should read as gone wrong, not as a question of judgement. */
 export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit'];
 
-/** What kept the first survey from being used, by its name. */
+/** What ended the run, by its name, and what to do about it. */
 export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: string }> = {
 	poor_coherence: { title: 'Failed: The Gauges Did Not Follow the Drives', next: "Check that every drive reaches its shaker and every gauge its channel, and each channel's sensitivity. If they are right, the survey is too near the noise: lower the noise, or shape to a higher test." },
 	limit_in_noise: { title: 'Failed: A Limit Is Too Near the Noise', next: "Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it. Then apply the setup and start again." },
 	control_gauge: { title: 'Failed: A Control Gauge Does Not Answer', next: "Check that gauge, its cable and its channel's sensitivity. Then start again." },
-	survey_too_low: { title: 'Failed: The Survey Did Not Reach Its Level', next: 'Check the amplifier gains, the wiring and the sensitivities. If a gauge was near its limit, check that limit.' }
+	survey_too_low: { title: 'Failed: The Survey Did Not Reach Its Level', next: 'Check the amplifier gains, the wiring and the sensitivities. If a gauge was near its limit, check that limit.' },
+	not_reached: { title: 'Completed: One Level Was Not Reached', next: 'The model holds the levels that were reached. Read on that burst what kept it down: a limit, a drive ceiling or an overload. Climb again only if you need the level.' },
+	exposure_budget: { title: 'Ended: Exposure Budget Spent', next: 'The model holds the levels measured before the budget ran out. To climb further, raise the budget or shorten the bursts, and start a new run.' },
+	most_bursts: { title: 'Ended: As Many Bursts as a Run May Play', next: 'The model holds the levels measured so far. Look for the levels that took several tries, and ask for fewer levels in a new run.' },
+	drive_ceiling: { title: 'Ended: The Next Level Needs More Drive Than Its Ceiling', next: "The model holds the levels below it. Check that drive's ceiling and gain. Raise the ceiling only if the amplifier and shaker allow it, or lower the climb." },
+	response_limit: { title: 'Ended: The Next Level Would Pass a Response Limit', next: 'The model holds the levels below it. Check that the limit is the one the article needs. If it is, this is as high as the climb may go.' },
+	shaker_rating: { title: "Ended: The Next Level Is Over the Shaker's Rating", next: 'The model holds the levels below it. Check the shaker record. If it is right, lower the climb or use a larger shaker.' },
+	ended_at_hold: { title: 'Climb Ended by a Person at a Hold', next: 'The model holds the levels measured so far. Look at the step the run held at before you climb again.' },
+	far_over: { title: 'Climb Ended: A Burst Read Far Over a Limit', next: 'Look at the article and at that gauge before anything else is played. The model holds the levels measured. Find out why the response was so far from its prediction before you climb again.' },
+	law_failed: { title: 'Failed: A Drive Could Not Be Worked Out', next: 'Check that every drive moves the control gauges. If two drives do the same, take one out. Then start again.' },
+	not_worked_out: { title: 'Failed: A Result Could Not Be Worked Out', next: 'Read the message above. Check that no gauge is dead or overloaded and start again. If it happens again, keep the run folder and report it.' },
+	station_failed: { title: 'Failed: The Station Did Not Answer', next: "Check the station's connection and that nothing else uses it. Then start again." }
 };
 
 /** What a person does next, after each other way a run ends. */
@@ -134,10 +147,32 @@ export const BURST_OUTCOME_WORDS: Record<FinderBurst['outcome']['what'], string>
 	stopped: 'Stopped'
 };
 
-export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again', narrow_dips: 'Narrow Dips' };
+export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again' };
 
-const CLOSING_MARKS: Record<FinderClosingVerdict, Mark> = { current: 'pass', drifted: 'warn', changed: 'fail', not_judged_setup: 'unknown', not_judged_burst: 'unknown', compared_only: 'compared' };
+const CLOSING_MARKS: Record<FinderClosingVerdict, Mark> = { current: 'pass', coming_back: 'returning', drifted: 'warn', changed: 'fail', not_judged_setup: 'unknown', not_judged_burst: 'unknown', compared_only: 'compared' };
 export const closingMark = (v: FinderClosingVerdict): Mark => CLOSING_MARKS[v] ?? 'unknown';
+
+type Closing = NonNullable<FinderRun['closing']>;
+
+/** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
+export function closingHelp(c: Pick<Closing, 'verdict' | 'surveys'>): string | null {
+	if (c.verdict === 'coming_back') return 'This is not an alarm. An article that softens with level can take a while to recover, and the closing surveys were still getting nearer to the opening one. It is not yet known whether it comes back all the way.';
+	if (c.verdict !== 'drifted' && c.verdict !== 'changed') return null;
+	// a single one that does not match is taken again unless the budget has no room for it
+	if (c.surveys === 1) return 'The exposure budget had no room for a second closing survey, so it is not known whether the article was still coming back. Let it rest and check the model again.';
+	return 'The closing surveys had stopped getting nearer to the opening one. Look at the article and its mounting. One that is slow to recover can read this way too, so let it rest and check the model again before you take it to be damaged.';
+}
+
+/** How many closing surveys were taken and when the last one began. */
+export const closingTaken = (c: Pick<Closing, 'surveys' | 'after_s'>): string => (c.surveys === 1 ? 'One closing survey was taken.' : `${c.surveys} closing surveys were taken. The last began ${timeWords(c.after_s)} after the climb.`);
+
+/** What lowered the drive, in words. Each has a color and a hatch of its own where it is drawn. */
+export const LOWERED_WORDS: Record<keyof FinderLowered, string> = {
+	response_limits: 'Response Limit',
+	widened_dips: 'Widened Dip',
+	neighbor_bound: 'Neighboring Lines',
+	growth_cap: 'Growth Cap'
+};
 
 /** What each protection does, in one line. */
 export const PROTECTION_HELP: Record<FinderProtectionId, string> = {

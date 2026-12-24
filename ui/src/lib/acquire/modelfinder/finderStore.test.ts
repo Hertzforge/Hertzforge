@@ -238,29 +238,32 @@ describe('the Model Finder store', () => {
 		expect([mf.now?.model, mf.now?.bursts.length, mf.now?.identity.design.name]).toEqual([null, 0, 'Bracket']);
 	});
 
-	it('switches the last burst with narrow dips as a person with a reason, never beside a protection that is off, and starts every setup without it', async () => {
-		const { mf } = await screen();
+	it('has no prediction until the second opening survey, then one for each level, which a played level keeps', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1 });
 		await applied(mf);
-		expect(mf.now?.narrow_dips.on).toBe(false);
-		expect(await mf.setNarrowDips(true, ' ')).toBe(false);
-		expect(await mf.setNarrowDips(true, 'Nearer the level.')).toBe(true);
-		expect(mf.now?.narrow_dips).toMatchObject({ on: true, changed: { reason: 'Nearer the level.' } });
-		// the service's rule, in its words: a protection stays on while it is
-		expect(await mf.setProtection('neighbor_bound', false, 'why')).toBe(false);
-		expect(mf.refusal?.message).toMatch(/every protection on/);
-		expect(await mf.setNarrowDips(false, 'Not today.')).toBe(true);
-		expect(await mf.setProtection('neighbor_bound', false, 'why')).toBe(true);
-		expect(mf.narrowDips(true).enabled).toBe(false);
-		mf.setup.title = 'Another';
-		await applied(mf);
-		expect(mf.now?.narrow_dips.on).toBe(false);
+		const of = () => mf.now!.plan.rows.filter((r) => r.part === 'level').map((r) => r.predicted);
+		expect(of()).toEqual([null, null, null]);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(of().every((p) => p !== null && p.drives.length === 2)).toBe(true);
+		expect(mf.now!.plan.rows[0].predicted).toBeNull();
+		const kept = of()[0];
+		await mf.loadMatrix([0, 1]);
+		expect([mf.matrix?.levels.length, mf.matrix?.gauges.length]).toEqual([2, 3]);
+		await mf.loadMatrix([7]);
+		expect(mf.matrixError).toMatch(/not measured/);
+		await mf.releaseHold('end_climb', 'Enough.');
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.end?.reason).toBe('ended_at_hold');
+		expect(of()[0]).toEqual(kept);
 	});
 
-	it('refuses an agent the last burst with narrow dips by name', async () => {
-		const { mf } = await screen({ modelFinderAgent: true });
+	it('tells an article on its way back from one that changed', async () => {
+		const { mf } = await screen({ modelFinderComingBack: true });
 		await applied(mf);
-		expect(await mf.setNarrowDips(true, 'why')).toBe(false);
-		expect(mf.refusal?.reason).toBe('person_only');
-		expect(mf.now?.narrow_dips.on).toBe(false);
+		await mf.start();
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.closing).toMatchObject({ verdict: 'coming_back', surveys: 6 });
+		expect(mf.now?.end?.reason).toBeNull();
 	});
 });

@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { FinderBurstSpectra, FinderFrf, FinderLive, FinderRun } from '$lib/protocol/modelFinder';
+import { FINDER_END_REASONS, type FinderBurstSpectra, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun } from '$lib/protocol/modelFinder';
 import type { ChannelRow } from '$lib/protocol/types';
 import { newBreakpoint } from '../setup';
 import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, localErrors, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
-import { finderActions, finderPrimary, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
-import { burstView, frfView, liveView, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
+import { BURST_OUTCOME_WORDS, closingHelp, closingMark, closingTaken, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -127,17 +127,6 @@ describe('what a Model Finder run offers', () => {
 	});
 });
 
-describe('the last burst with narrow dips', () => {
-	it('goes on only with every protection on, and off at any time before the run is armed', () => {
-		const set = { ...HELD, state: 'configured' as const, hold: null };
-		const less = { ...set, protections: { ...set.protections, widened_dips: { ...set.protections.widened_dips, on: false } } };
-		expect(narrowDipsAction(ctx({ run: set, setup: 'applied' }), true).enabled).toBe(true);
-		expect(narrowDipsAction(ctx({ run: less, setup: 'applied' }), true)).toMatchObject({ enabled: false, reason: 'It needs all three protections on.' });
-		expect(narrowDipsAction(ctx({ run: less, setup: 'applied' }), false).enabled).toBe(true);
-		expect(narrowDipsAction(ctx({ run: { ...set, state: 'running' }, setup: 'applied' }), true).enabled).toBe(false);
-	});
-});
-
 describe('words, shapes and lines', () => {
 	it('tells each verdict and each closing by a word and a shape of its own', () => {
 		const of = (what: string | null, label = '') => verdictMark({ verdict: what ? ({ what, label } as never) : null });
@@ -145,7 +134,7 @@ describe('words, shapes and lines', () => {
 		expect(new Set(marks.map((m) => m.mark)).size).toBe(4);
 		expect(new Set(marks.map((m) => m.word)).size).toBe(4);
 		expect(marks.every((m) => m.word)).toBe(true);
-		expect(new Set(['current', 'drifted', 'changed', 'not_judged_burst'].map((v) => closingMark(v as never))).size).toBe(4);
+		expect(new Set(['current', 'coming_back', 'drifted', 'changed', 'not_judged_burst', 'compared_only'].map((v) => closingMark(v as never))).size).toBe(6);
 		for (const w of [...Object.values(HOLD_WORDS), ...Object.values(BURST_OUTCOME_WORDS)]) expect(w).toMatch(/^[A-Z]/);
 	});
 
@@ -166,8 +155,12 @@ describe('words, shapes and lines', () => {
 	it('ends every run in plain words with what to do next, a named end in its own', () => {
 		const named = endWords(FAILED.end!);
 		expect(named.title).toBe('Failed: The Gauges Did Not Follow the Drives');
+		// the reasons are the contract's own list, read from its schema, and none goes unnamed
+		const listed = readFileSync(`${DIR}../protocol.schema.json`, 'utf-8').match(/\{"enum": (\["not_reached", [^\]]*"most_bursts"[^\]]*\])/)![1];
+		expect(JSON.parse(listed)).toEqual([...FINDER_END_REASONS, null]);
+		expect(Object.keys(END_REASON_WORDS).sort()).toEqual([...FINDER_END_REASONS].sort());
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
-		expect(new Set(titles).size).toBe(4);
+		expect(new Set(titles).size).toBe(15);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
 		expect(endWords({ outcome: 'aborted', reason: null }).title).toBe('Aborted on Command');
 		expect(stoppedWords({ samples: 256, of: 4096 })).toBe('The drives stopped 256 samples into a frame of 4096.');
@@ -208,5 +201,45 @@ describe('words, shapes and lines', () => {
 		const sv = frfView(golden('response_model_finder_frf').result as FinderFrf, 'singular');
 		expect(sv.view.series).toHaveLength(6);
 		expect(sv.styles[0]).toEqual(sv.styles[1]);
+	});
+
+	it('says an article on its way back is no alarm, and when it could not be known', () => {
+		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toMatch(/not an alarm/);
+		expect(closingHelp({ verdict: 'changed', surveys: 3 })).toMatch(/stopped getting nearer/);
+		expect(closingHelp({ verdict: 'drifted', surveys: 1 })).toMatch(/no room for a second/);
+		expect(closingHelp({ verdict: 'current', surveys: 2 })).toBeNull();
+		expect(closingTaken({ surveys: 3, after_s: 22 })).toBe('3 closing surveys were taken. The last began 22 s after the climb.');
+	});
+
+	it('gives each level still to come its prediction, and none before there is one', () => {
+		expect(aheadRows(DONE)).toEqual([]);
+		const rows = aheadRows(NEXT);
+		expect(rows.map((r) => r.level_db)).toEqual([-6, -3, 0]);
+		expect(rows[0].p.notches.map((n) => LOWERED_WORDS[n.by])).toEqual(['Widened Dip', 'Response Limit']);
+		const first = NEXT.bursts[0];
+		const after = (what: string, state: FinderRun['state'] = 'running') => aheadRows({ ...NEXT, state, bursts: [{ ...first, asked_db: -6, outcome: { ...first.outcome, what: what as never } }] }).map((r) => r.now);
+		expect(after('completed')).toEqual(['played', 'to_come', 'to_come']);
+		expect(after('cut')[0]).toBe('not_reached');
+		// a level the service refused was never played, and a run that is over has none to come
+		expect(after('refused', 'finished')).toEqual(['not_played', 'not_played', 'not_played']);
+		expect([hzPlace(10, [10, 1000]), hzPlace(100, [10, 1000]), hzPlace(9999, [10, 1000])]).toEqual([0, 50, 100]);
+		expect(hzTicks([20, 1000])).toEqual([50, 100, 200, 500]);
+		expect(hzTicks([64, 176])).toEqual([70, 100, 150]);
+		expect(hzTicks([64, 80])).toHaveLength(3);
+	});
+
+	it('draws every pair at once, a line style to a level and one scale to a gauge', () => {
+		const m = golden('response_model_finder_frf_matrix').result as FinderMatrix;
+		const g = matrixCells(m);
+		expect([g.rows.length, g.rows[0].cells.length, g.rows[0].cells[0].length]).toEqual([m.gauges.length, m.drives.length, m.levels.length]);
+		expect(new Set(g.looks.map((l) => String(l.look.dash))).size).toBe(2);
+		expect([g.rows[0].low, g.rows[0].high]).toEqual([0.125, 4]);
+		// the largest value of the row is at the top of its plot, where that pair and level have it
+		expect(g.rows[0].cells[0][0]).toMatch(/L[\d.]+ 2L/);
+		expect(g.rows[0].cells[1].join('')).not.toMatch(/ 2(L|$)/);
+		const known = [null, -6, -4.5, 0, -1].map((level_db, level) => ({ level, level_db }));
+		expect(matrixLevels(known, false)).toEqual([0, 3]);
+		expect(matrixLevels(known, true)).toEqual([0, 1, 2, 3, 4]);
+		expect(matrixLevels(known.slice(0, 1), false)).toEqual([0]);
 	});
 });

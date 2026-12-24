@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderRun, FinderState } from '$lib/protocol/modelFinder';
+import FinderAhead from './FinderAhead.svelte';
 import FinderEndCard from './FinderEndCard.svelte';
 import FinderHere from './FinderHere.svelte';
 import FinderHoldCard from './FinderHoldCard.svelte';
-import FinderNarrowDips from './FinderNarrowDips.svelte';
+import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
-import { finderActions, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -30,7 +31,7 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), narrowDips: (on: boolean) => narrowDipsAction(c, on), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, ...over } as never;
 }
 
 describe('the panels', () => {
@@ -103,20 +104,54 @@ describe('the panels', () => {
 		expect(words(hold('far_over', []))).toContain('No higher level is played');
 	});
 
-	it('offer the last burst with narrow dips off, with what it costs beside the switch', () => {
-		const ready = { ...HELD, state: 'configured' as const, hold: null };
-		const html = render(FinderNarrowDips, { props: { finder: finder(ready) } }).body;
-		expect(html).toContain('data-on="false"');
-		expect(words(html)).toContain('The drive may rise by 12 dB');
-		expect(words(html)).toContain('One more burst at the ceiling');
-		expect(words(html)).toContain('Turn On');
+	it('show what each level is expected to take, each notch by a hatch, a word and a place', () => {
+		const name = (c: number) => `Channel ${c}`;
+		const html = render(FinderAhead, { props: { finder: finder(NEXT), name } }).body;
+		expect(html).toMatch(/data-testid="mf-ahead" data-levels="3"/);
+		expect(words(html)).toContain('37.5%');
+		expect(words(html)).toContain('No shaker record');
+		// two causes: two patterns, each with its word in the key and in the list
+		const fills = new Set([...html.matchAll(/data-by="(\w+)"[^]*?fill="(url\([^)]+\))"/g)].map((m) => `${m[1]} ${m[2]}`));
+		expect(fills.size).toBe(2);
+		expect(words(html)).toContain('Response Limit, Channel 3');
+		expect(words(html)).toMatch(/Widened Dip/);
+		const row = NEXT.plan.rows[4];
+		const rated = { ...NEXT, state: 'finished' as const, plan: { ...NEXT.plan, rows: NEXT.plan.rows.map((r) => (r === row ? { ...r, predicted: { ...r.predicted!, ratings: [{ channel: 4, label: 'Force', predicted: 120, rating: 100, percent: 120 }], refused: ['The force is over its rating.'] } } : r)) } };
+		const over = render(FinderAhead, { props: { finder: finder(rated), name } }).body;
+		expect(words(over)).toContain('Channel 4, Force');
+		expect(over).toMatch(/<i class="[^"]*\bover" style="width: 100%/);
+		expect(words(over)).toContain('Would not be played. The force is over its rating.');
+		expect(words(over)).not.toContain('To come');
+		expect(render(FinderAhead, { props: { finder: finder(DONE), name } }).body).not.toContain('mf-ahead');
+	});
+
+	it('draw every pair, each named and opened by choosing it', () => {
+		const matrix = golden('response_model_finder_frf_matrix').result;
+		const name = (c: number) => `Channel ${c}`;
+		const html = render(FinderMatrixPanel, { props: { finder: finder(HELD, { matrix: { ...matrix, run_id: HELD.run_id }, frf: null }), name, onpick: () => {} } }).body;
+		expect(html.match(/data-testid="mf-pair"/g)).toHaveLength(4);
+		expect(html).toContain('Channel 2 from Channel 5, open full size');
+		expect(words(html)).toContain('Each point is the largest of 4 lines.');
+		expect(render(FinderMatrixPanel, { props: { finder: finder(HELD, { matrix: { ...matrix, run_id: 'other' }, frf: null }), name, onpick: () => {} } }).body).not.toContain('mf-pair"');
+	});
+
+	it('say an article still on its way back by a shape and words of its own, with how long it had', () => {
+		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
+		const card = (verdict: 'coming_back' | 'changed', label: string) => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, label, surveys: 6, after_s: 40 } }), opener, modelOpener: opener } }).body;
+		const back = card('coming_back', 'Still Coming Back');
+		expect(back).toContain('data-mark="returning"');
+		expect(words(back)).toMatch(/Still Coming Back .*This is not an alarm/);
+		expect(words(back)).toContain('6 closing surveys were taken. The last began 40 s after the climb.');
+		expect(card('changed', 'Changed by This Run')).toContain('data-mark="fail"');
 	});
 
 	it('promise nothing more of a run that is over, and give the time driven as one number', () => {
 		const opener = { opening: false, error: null, open: () => {} } as never;
-		const page = (now: FinderRun) => render(FinderRunPanel, { props: { finder: finder(now, { actions: finderActions(ctx({ run: now, setup: 'applied' })), primary: null, run: { state: now.state }, chip: { state: now.state, label: now.state, detail: '' }, burst: null, log: [], logs: [] }), abortKeys: 'Esc', opener, modelOpener: opener } }).body;
+		const page = (now: FinderRun) => render(FinderRunPanel, { props: { finder: finder(now, { actions: finderActions(ctx({ run: now, setup: 'applied' })), primary: null, run: { state: now.state }, chip: { state: now.state, label: now.state, detail: '' }, burst: null, log: [{ seq: 1, at_unix: 1, frame: 0, kind: 'note', text: 'The resonance at 92.0 Hz is 1.4 lines wide at half power.' }], logs: [] }), abortKeys: 'Esc', opener, modelOpener: opener } }).body;
 		const failed = words(page({ ...FAILED, surveys: [], bursts: [], closing: null }));
 		expect(failed).toContain('Not measured');
+		// what the run noted, such as a resonance too narrow for its lines, is on the screen and not only in the log
+		expect(failed).toContain('Notes from the Run The resonance at 92.0 Hz is 1.4 lines wide');
 		expect(failed).toContain('The run ended before a burst was measured.');
 		expect(failed).not.toMatch(/Not yet|once the first survey ends|has ended yet|once a burst ends/);
 		const live = page({ ...PLAYING, clock: { ...PLAYING.clock, driven_s: 27.8 }, exposure: { ...PLAYING.exposure, driven_s: 22.8 } });

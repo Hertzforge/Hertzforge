@@ -1,12 +1,12 @@
 <script lang="ts">
 	/** The end of a run: how it ended, the closing survey's verdict, the stored model with its hash and the way to its page, and the run's folder. */
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import { db } from '../words';
+	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { closingMark, dateWords, endWords, stoppedWords } from './finderWords';
+	import { closingHelp, closingMark, closingTaken, dateWords, endWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -49,8 +49,10 @@
 		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}{s.end.by ? ` by ${s.end.by}` : ''}. {stoppedWords(s.end.stopped_at) ?? ''}</p>
 		{#if s.closing}
 			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict}>
-				<MimoModelMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
+				<FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
 				<p>{s.closing.message}</p>
+				{#if closingHelp(s.closing)}<p data-testid="mf-closing-help">{closingHelp(s.closing)}</p>{/if}
+				<p class="aq-small aq-muted" data-testid="mf-closing-taken" data-surveys={s.closing.surveys}>{closingTaken(s.closing)}</p>
 			</div>
 		{/if}
 		{#if m}

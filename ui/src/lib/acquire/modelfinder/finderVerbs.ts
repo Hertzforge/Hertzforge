@@ -3,7 +3,6 @@
  * tests agree. Every rule is the control service's: a verb offered here can still be refused there,
  * and the screen shows the refusal in the service's words. Stop and Abort need no control.
  */
-import { FINDER_PROTECTIONS } from '$lib/protocol/modelFinder';
 import type { FinderCheck, FinderReleaseAction, FinderRun, FinderRunState } from '$lib/protocol/modelFinder';
 import type { ActionId, ActionState, SetupStatus } from '../actions';
 
@@ -16,7 +15,7 @@ export function finderIsLive(run: { state: FinderRunState | 'none' } | null | un
 export interface FinderVerbContext {
 	connected: boolean;
 	controller: boolean;
-	run: (Pick<FinderRun, 'state' | 'hold'> & Partial<Pick<FinderRun, 'protections' | 'narrow_dips'>>) | null;
+	run: Pick<FinderRun, 'state' | 'hold'> | null;
 	setup: SetupStatus;
 	setupErrors: number;
 	/** Why the setup cannot be judged yet, in words, or null. */
@@ -84,12 +83,4 @@ export function settingAction(ctx: FinderVerbContext): ActionState {
 	const state = ctx.run?.state ?? 'none';
 	const live = FINDER_LIVE_STATES.includes(state);
 	return gateOf(ctx)(true, 'change this', live ? 'Set before the run is armed.' : state === 'configured' && ctx.setup === 'applied' ? null : 'Apply the setup first. A setup is applied with every protection on.');
-}
-
-/** The last burst with narrow dips goes on only with every protection on. */
-export function narrowDipsAction(ctx: FinderVerbContext, on: boolean): ActionState {
-	const gate = settingAction(ctx);
-	const p = ctx.run?.protections;
-	if (!gate.enabled || !on || !p || FINDER_PROTECTIONS.every((id) => p[id].on)) return gate;
-	return { ...gate, enabled: false, reason: 'It needs all three protections on.' };
 }

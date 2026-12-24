@@ -27,6 +27,7 @@ import {
 	type FinderLive,
 	type FinderLogEntry,
 	type FinderLogResult,
+	type FinderMatrix,
 	type FinderProtectionId,
 	type FinderReleaseAction,
 	type FinderRun,
@@ -41,7 +42,7 @@ import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
-import { finderActions, finderIsLive, finderPrimary, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
@@ -97,6 +98,9 @@ export class ModelFinderStore {
 	held = $state.raw<{ runId: string | null; key: string } | null>(null);
 	frf = $state.raw<FinderFrf | null>(null);
 	frfError = $state<string | null>(null);
+	/** Every gauge and drive pair, read only while the screen shows them. */
+	matrix = $state.raw<FinderMatrix | null>(null);
+	matrixError = $state<string | null>(null);
 	spectra = $state.raw<FinderBurstSpectra | null>(null);
 	spectraError = $state<string | null>(null);
 	/** The running response at the gauge on show, while something plays. */
@@ -117,6 +121,7 @@ export class ModelFinderStore {
 	private readAgain = false;
 	private checkSeq = 0;
 	private frfSeq = 0;
+	private matrixSeq = 0;
 	private spectraSeq = 0;
 	/** State events seen: a reply's state is older than any event that came after the call went out. */
 	private events = 0;
@@ -455,6 +460,7 @@ export class ModelFinderStore {
 		this.countFrom(isFinderRun(s) ? s : null, was);
 		if (was?.run_id !== id) {
 			this.frf = null;
+			this.matrix = null;
 			this.spectra = null;
 			this.live = null;
 			this.shown.burst = null;
@@ -541,6 +547,21 @@ export class ModelFinderStore {
 			this.live = null;
 		} finally {
 			this.reading = false;
+		}
+	}
+
+	/** Read every gauge and drive pair at the levels named. */
+	async loadMatrix(levels: number[]): Promise<void> {
+		const seq = ++this.matrixSeq;
+		try {
+			const res = await this.control.request<FinderMatrix>('model_finder.frf_matrix', { levels });
+			if (seq !== this.matrixSeq) return;
+			this.matrix = res;
+			this.matrixError = null;
+		} catch (err) {
+			if (seq !== this.matrixSeq) return;
+			const r = toRefusal('Read the responses', err);
+			this.matrixError = r.reason === 'nothing_measured' ? null : r.message;
 		}
 	}
 
@@ -743,17 +764,6 @@ export class ModelFinderStore {
 	async setProtection(protection: FinderProtectionId, on: boolean, reason: string): Promise<boolean> {
 		if (!this.setting.enabled || !reason.trim()) return false;
 		return this.change('Change the Protection', 'model_finder.set_protection', { protection, on, reason: reason.trim() });
-	}
-
-	/** Play the last level once more with narrow dips, or not: a person's act, with a reason. */
-	async setNarrowDips(on: boolean, reason: string): Promise<boolean> {
-		if (!narrowDipsAction(this.verbContext, on).enabled || !reason.trim()) return false;
-		return this.change('Change the Last Burst', 'model_finder.set_narrow_dips', { on, reason: reason.trim() });
-	}
-
-	/** Whether the last burst with narrow dips can be switched now, and why not. */
-	narrowDips(on: boolean): ActionState {
-		return narrowDipsAction(this.verbContext, on);
 	}
 
 	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. */

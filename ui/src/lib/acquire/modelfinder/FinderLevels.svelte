@@ -11,7 +11,6 @@
 	import NumberField from '../NumberField.svelte';
 	import { under } from '../setup';
 	import { db } from '../words';
-	import FinderNarrowDips from './FinderNarrowDips.svelte';
 	import FinderProtections from './FinderProtections.svelte';
 	import { parseLadder, SETUP_CEILING_MAX } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
@@ -93,10 +92,6 @@
 		<section class="aq-panel" aria-labelledby="mf-prot-t">
 			<div class="aq-head"><h2 id="mf-prot-t">Protections</h2><span class="aq-sub">On for every new setup.</span></div>
 			<FinderProtections {finder} edit />
-		</section>
-		<section class="aq-panel" aria-labelledby="mf-narrow-t">
-			<div class="aq-head"><h2 id="mf-narrow-t">One More Burst</h2><span class="aq-sub">Off for every new setup.</span></div>
-			<FinderNarrowDips {finder} />
 		</section>
 	</div>
 

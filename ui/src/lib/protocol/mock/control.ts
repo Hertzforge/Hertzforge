@@ -138,6 +138,8 @@ export interface ControlServerOptions {
 	modelFinderHold?: 'abrupt' | 'not_judged' | 'far_over';
 	/** The Model Finder's first survey cannot be used, for this reason. */
 	modelFinderFails?: 'poor_coherence' | 'limit_in_noise' | 'control_gauge' | 'survey_too_low';
+	/** The Model Finder's closing survey finds the article still on its way back. */
+	modelFinderComingBack?: boolean;
 	/** Every connection is an agent's to the Model Finder, which refuses it what only a person may do. */
 	modelFinderAgent?: boolean;
 	/** Where a Random or Sine run's folder is made (default `~/Hertzforge_Data`). */
@@ -1332,6 +1334,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		abruptAt: options.modelFinderAbruptAt,
 		holdWhat: options.modelFinderHold,
 		failsAs: options.modelFinderFails,
+		comingBack: options.modelFinderComingBack,
 		isAgent: options.modelFinderAgent ? () => true : undefined,
 		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'model_finder')}`
 	});

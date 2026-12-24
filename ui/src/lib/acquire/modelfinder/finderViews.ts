@@ -3,7 +3,7 @@
  * burst's spectrum beside its prediction and limit, and the frequency response at every level over
  * each other. Lines differ by dash as well as by color. Presentation only.
  */
-import type { FinderBurstSpectra, FinderFrf, FinderLive, FinderPlan } from '$lib/protocol/modelFinder';
+import type { FinderBurstSpectra, FinderFrf, FinderLive, FinderMatrix, FinderPlan, FinderPrediction, FinderRun } from '$lib/protocol/modelFinder';
 import type { Series, SpectrumView } from '$lib/protocol/types';
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { curveLook } from '$lib/model/modelWords';
@@ -108,4 +108,76 @@ export function frfView(f: FinderFrf, what: FrfShown, over: FrfOver = 'levels'):
 	});
 	const y = { magnitude: { label: 'Magnitude', unit: f.unit, scale: 'log' }, phase: { label: 'Phase', unit: 'deg', scale: 'linear' }, coherence: { label: 'Multiple Coherence', unit: '', scale: 'linear' }, singular: { label: 'Singular Values', unit: '', scale: 'log' } } as const;
 	return { view: { view: 'spectrum', title: `Frequency Response, ${FRF_SHOWN.find((s) => s.id === what)?.label}`, pane: over === 'levels' ? 'Frequency Response by Level' : 'Frequency Response by Survey', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: y[what], series }, styles };
+}
+
+// --- what each level is expected to take ---------------------------------------------------
+
+export interface AheadRow {
+	level_db: number;
+	/** What became of it so far. */
+	now: 'played' | 'not_reached' | 'to_come' | 'not_played';
+	p: FinderPrediction;
+}
+
+/** The levels that have a prediction, in the plan's order; none before the second opening survey. */
+export function aheadRows(r: Pick<FinderRun, 'plan' | 'bursts' | 'state'>): AheadRow[] {
+	return r.plan.rows.flatMap((x) => {
+		if (!x.predicted || x.level_db === null) return [];
+		const tried = r.bursts.filter((b) => b.asked_db === x.level_db && b.outcome.what !== 'refused');
+		const now = tried.some((b) => b.outcome.what === 'completed') ? 'played' : tried.length ? 'not_reached' : r.state === 'finished' ? 'not_played' : 'to_come';
+		return [{ level_db: x.level_db, now, p: x.predicted }];
+	});
+}
+
+/** A frequency's place across a log axis over `band`, percent. */
+export function hzPlace(hz: number, [low, high]: readonly [number, number]): number {
+	const f = Math.max(low, Math.min(high, hz));
+	return Number(((100 * Math.log(f / low)) / Math.log(high / low)).toFixed(3));
+}
+
+/** The frequencies marked under a small log axis: a few round ones, none against an end. */
+export function hzTicks(band: readonly [number, number]): number[] {
+	for (const steps of [[1, 2, 5], [1, 1.5, 2, 3, 5, 7]]) {
+		const all = [1, 10, 100, 1000, 10000].flatMap((d) => steps.map((k) => k * d)).filter((f) => hzPlace(f, band) > 3 && hzPlace(f, band) < 97);
+		if (all.length >= 2) return all;
+	}
+	// a band narrower still: three even steps, rounded
+	const [low, high] = band;
+	return [...new Set([0.2, 0.5, 0.8].map((t) => Number((low * (high / low) ** t).toPrecision(2))))];
+}
+
+// --- every pair at once --------------------------------------------------------------------
+
+/** The levels a matrix is asked for: all, or the survey and the highest (fewer levels, more points). */
+export function matrixLevels(known: { level: number; level_db: number | null }[], all: boolean): number[] {
+	if (all || known.length <= 2) return known.map((l) => l.level);
+	const top = known.slice(1).reduce((a, b) => ((b.level_db ?? -Infinity) >= (a.level_db ?? -Infinity) ? b : a));
+	return [known[0].level, top.level];
+}
+
+export interface MatrixRow {
+	low: number;
+	high: number;
+	/** Where each decade line is, 0 at the top and 60 at the bottom. */
+	decades: number[];
+	/** `cells[drive][level]`, a path on a 100 by 60 box. */
+	cells: string[][];
+}
+
+/** The small plots of `model_finder.frf_matrix`: one log scale to a gauge, a line style to a level. */
+export function matrixCells(m: FinderMatrix): { rows: MatrixRow[]; ticks: { hz: number; x: number }[]; looks: { level: number; level_db: number | null; look: ReturnType<typeof curveLook> }[] } {
+	const band: [number, number] = [m.frequency_hz[0], m.frequency_hz[m.frequency_hz.length - 1]];
+	const xs = m.frequency_hz.map((f) => hzPlace(f, band));
+	const rows = m.gauges.map((_, g): MatrixRow => {
+		const values = m.levels.flatMap((l) => l.magnitude[g].flat()).filter((v) => v > 0 && Number.isFinite(v));
+		const high = values.length ? Math.max(...values) : 1;
+		// four decades are enough to see an anti-resonance without flattening the peaks
+		const low = Math.max(values.length ? Math.min(...values) : 0.1, high * 1e-4);
+		const span = Math.log10(high / low) || 1;
+		const y = (v: number) => Number((2 + 56 * (Math.log10(high / Math.max(v, low)) / span)).toFixed(2));
+		const decades: number[] = [];
+		for (let d = Math.ceil(Math.log10(low)); d <= Math.floor(Math.log10(high)); d++) decades.push(y(10 ** d));
+		return { low, high, decades, cells: m.drives.map((_, d) => m.levels.map((l) => l.magnitude[g][d].map((v, i) => `${i ? 'L' : 'M'}${xs[i]} ${y(v)}`).join(''))) };
+	});
+	return { rows, ticks: hzTicks(band).map((hz) => ({ hz, x: hzPlace(hz, band) })), looks: m.levels.map((l) => ({ level: l.level, level_db: l.level_db, look: curveLook(l.level) })) };
 }

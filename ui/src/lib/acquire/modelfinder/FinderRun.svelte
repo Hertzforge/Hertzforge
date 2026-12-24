@@ -8,19 +8,21 @@
 	 */
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { timeWords } from '$lib/model/modelWords';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import RunBar from '../RunBar.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import { db } from '../words';
+	import FinderAhead from './FinderAhead.svelte';
 	import FinderEndCard from './FinderEndCard.svelte';
 	import FinderHere from './FinderHere.svelte';
 	import FinderHoldCard from './FinderHoldCard.svelte';
+	import FinderMark from './FinderMark.svelte';
+	import FinderMatrix from './FinderMatrix.svelte';
 	import FinderPlaying from './FinderPlaying.svelte';
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, FINDER_PART_WORDS, nearestCut, playingNow, shortLevel, verdictMark } from './finderWords';
+	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, shortLevel, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -42,6 +44,9 @@
 	let what = $state<FrfShown>('magnitude');
 	/** Every level, or the surveys, which are all at the same low level. */
 	let over = $state<FrfOver>('levels');
+	/** Every gauge and drive pair at once, in place of the one picked. */
+	let pairs = $state(false);
+	const notes = $derived(finder.log.filter((e) => e.kind === 'note'));
 	const measuredFrf = $derived(finder.frf && finder.frf.run_id === s?.run_id ? finder.frf : null);
 	const frf = $derived(measuredFrf ? frfView(measuredFrf, what, over) : null);
 	const spectra = $derived(finder.spectra && finder.spectra.run_id === s?.run_id && finder.spectra.burst === burst?.n ? finder.spectra : null);
@@ -86,13 +91,17 @@
 					<FinderPlaying {finder} {name} />
 					<section class="aq-panel" aria-labelledby="mf-frf-t">
 						<div class="aq-head wrap">
-							<h2 id="mf-frf-t">Frequency Response by {over === 'levels' ? 'Level' : 'Survey'}</h2>
-							<div class="aq-seg sm" role="radiogroup" aria-label="What is compared"><button role="radio" aria-checked={over === 'levels'} onclick={() => (over = 'levels')} data-testid="mf-frf-levels">Levels</button><button role="radio" aria-checked={over === 'surveys'} onclick={() => (over = 'surveys')} title="The opening survey, its repeat and the closing one" data-testid="mf-frf-surveys">Surveys</button></div>
+							<h2 id="mf-frf-t">Frequency Response {pairs ? 'of Every Pair' : over === 'levels' ? 'by Level' : 'by Survey'}</h2>
+							<div class="aq-seg sm" role="radiogroup" aria-label="What is compared"><button role="radio" aria-checked={!pairs && over === 'levels'} onclick={() => { over = 'levels'; pairs = false; }} data-testid="mf-frf-levels">Levels</button><button role="radio" aria-checked={!pairs && over === 'surveys'} onclick={() => { over = 'surveys'; pairs = false; }} title="The opening survey, its repeat and the closing one" data-testid="mf-frf-surveys">Surveys</button><button role="radio" aria-checked={pairs} onclick={() => (pairs = true)} title="Every gauge against every drive, small, side by side" data-testid="mf-frf-pairs">All Pairs</button></div>
+							{#if !pairs}
 							<label>Gauge <select class="field" value={finder.gauge?.channel} onchange={(e) => (finder.shown.gauge = Number(e.currentTarget.value))} data-testid="mf-gauge">{#each finder.gauges as g (g.channel)}<option value={g.channel}>{g.channel}, {g.label}</option>{/each}</select></label>
 							<label>Drive <select class="field" value={finder.drive?.channel} onchange={(e) => (finder.shown.drive = Number(e.currentTarget.value))} data-testid="mf-drive">{#each plan?.drives ?? [] as d (d.channel)}<option value={d.channel}>{d.channel}, {d.label}</option>{/each}</select></label>
 							<div class="aq-seg sm" role="radiogroup" aria-label="What is drawn">{#each FRF_SHOWN as x (x.id)}<button role="radio" aria-checked={what === x.id} onclick={() => (what = x.id)} data-testid="mf-frf-{x.id}">{x.label}</button>{/each}</div>
+							{/if}
 						</div>
-						{#if frf}
+						{#if pairs}
+							<FinderMatrix {finder} {name} onpick={(gauge, drive) => { finder.shown.gauge = gauge; finder.shown.drive = drive; over = 'levels'; what = 'magnitude'; pairs = false; }} />
+						{:else if frf}
 							<div class="plot" data-testid="mf-frf" data-levels={measuredFrf?.levels.length} data-surveys={(measuredFrf?.surveys.length ?? 0) + 1}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} scaleToggle scaleOf="model_finder_frf" /></div>
 							{#if over === 'surveys'}<p class="aq-small aq-muted" data-testid="mf-surveys-said">{s.repeat ? `The two opening surveys differ by ${fixed(s.repeat.reading)}%; averaging alone gives ${fixed(s.repeat.noise)}%. The run holds for a person when they differ by more than ${fixed(s.repeat.changed_above)}% and averaging does not explain it.` : 'The repeat is drawn over the first survey when it ends.'}</p>{/if}
 							{#if what === 'singular'}<p class="aq-small aq-muted">The response from all drives to all controls, one line to a drive direction.</p>{/if}
@@ -137,16 +146,20 @@
 								{@const v = verdictMark(b)}
 								<li data-testid="mf-step-{b.n}" data-verdict={b.verdict?.what ?? 'not_judged'} data-outcome={b.outcome.what}>
 									<button class="lev" title="Show this burst" onclick={() => (finder.shown.burst = b.n)}>{b.n}. {shortLevel(b.asked_db)}</button>
-									<span class="marks"><MimoModelMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if b.outcome.what !== 'completed'}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
+									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if b.outcome.what !== 'completed'}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
 									{#if b.outcome.what !== 'completed'}<span class="said">{b.outcome.message}</span>{/if}
 									{#if b.verdict && b.verdict.what !== 'as_predicted'}<span class="said">{b.verdict.message}{#each b.verdict.reasons as r, i (i)}{' '}{r}{/each}</span>{/if}
 								</li>
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playing.title}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="said">{s.closing.label}</span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="marks"><FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 						</ol>
 					</section>
+
+					<FinderAhead {finder} {name} />
+
+					{#if notes.length}<section class="aq-panel" aria-labelledby="mf-notes-t"><div class="aq-head"><h2 id="mf-notes-t">Notes from the Run</h2></div><ul data-testid="mf-notes">{#each notes as e (e.seq)}<li>{e.text}</li>{/each}</ul></section>{/if}
 
 					<section class="aq-panel" aria-labelledby="mf-room-t">
 						<div class="aq-head wrap"><h2 id="mf-room-t">Response Against the Limits</h2>{#if measured}<span class="aq-sub">Burst {measured.n}, the last one measured</span>{/if}</div>
@@ -185,7 +198,7 @@
 					{/if}
 
 					<section class="aq-panel" aria-labelledby="mf-rprot-t"><div class="aq-head"><h2 id="mf-rprot-t">Protections</h2></div><FinderProtections {finder} />
-						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}. Last burst with narrow dips: {s.narrow_dips.on ? `on, turned on by ${s.narrow_dips.changed?.by ?? 'a person'}` : 'off'}.</p>
+						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}.</p>
 					</section>
 					{#if finder.record && s.state !== 'finished'}<section class="aq-panel"><RunRecordLine record={finder.record} ended={false} /></section>{/if}
 					{#if finder.log.length}

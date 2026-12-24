@@ -35,7 +35,6 @@
 		<div><dt>Article</dt><dd data-testid="mf-summary-article">{[d.identity.design || d.record.article || 'Not named', d.identity.serial && `serial ${d.identity.serial}`].filter(Boolean).join(', ')}</dd></div>
 		<div><dt>Channels</dt><dd>{count(ch.controls.length, 'control')}, {count(ch.drives.length, 'drive')}, {count(ch.limits.length, 'limit')}, {count(ch.monitors.length, 'other gauge')}</dd></div>
 		<div><dt>Tests</dt><dd>{count(d.tests.length, 'test')}{shaped ? `, bursts shaped to ${shaped.name}` : ''}</dd></div>
-		{#if finder.setupStatus === 'applied' && finder.now?.narrow_dips.on}<div><dt>Last Burst</dt><dd data-testid="mf-summary-narrow">With narrow dips</dd></div>{/if}
 		<div><dt>Protections</dt><dd data-testid="mf-summary-protections">{off.length ? `Off: ${off.join(', ')}` : 'All three on'}</dd></div>
 	</dl>
 	{#if plan}

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { canonical } from '$lib/acquire/mimo/mimoSetup';
 import { fromFinderConfig, toFinderConfig } from '$lib/acquire/modelfinder/finderSetup';
 import { decodeFrame, encodeFrame } from './codec';
-import { FINDER_PROTECTIONS, isFinderRun, type FinderBurstSpectra, type FinderConfig, type FinderFrf, type FinderLive, type FinderRun, type FinderState } from './modelFinder';
+import { FINDER_PROTECTIONS, isFinderRun, type FinderBurstSpectra, type FinderConfig, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun, type FinderState } from './modelFinder';
 import type { ChannelRow, Event, Request, ResponseOk } from './types';
 
 const DIR = fileURLToPath(new URL('../../../../schema/golden/', import.meta.url));
@@ -17,7 +17,7 @@ const readJson = (name: string) => JSON.parse(readFileSync(`${DIR}${name}`, 'utf
 const keys = (o: object) => Object.keys(o).sort();
 
 /** Every member a state carries, as the shell's type names them. */
-const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'narrow_dips', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
+const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
 const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'lowered_lines', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
 
 const row = (index: number, role: ChannelRow['role']) => ({ index, role, enabled: true, description: `${role} ${index}` }) as unknown as ChannelRow;
@@ -30,10 +30,11 @@ describe('the Model Finder goldens', () => {
 			'event_model_finder_next.json',
 			'event_model_finder_playing.json',
 			'event_model_finder_status.json',
-			...['arm', 'burst', 'configure', 'frf', 'live', 'release', 'set_ceiling', 'set_narrow_dips', 'set_protection', 'start', 'stop'].map((m) => `request_model_finder_${m}.json`),
+			...['arm', 'burst', 'configure', 'frf', 'frf_matrix', 'live', 'release', 'set_ceiling', 'set_protection', 'start', 'stop'].map((m) => `request_model_finder_${m}.json`),
 			'response_error_model_finder_simulator_only.json',
 			'response_model_finder_burst.json',
 			'response_model_finder_frf.json',
+			'response_model_finder_frf_matrix.json',
 			'response_model_finder_live.json',
 			'response_model_finder_validate.json'
 		]);
@@ -82,7 +83,8 @@ describe('the Model Finder goldens', () => {
 		expect(s.state).toBe('finished');
 		expect(s.model?.content_hash).toMatch(/^sha256:/);
 		expect(s.model?.folder).toMatch(/model$/);
-		expect(s.closing?.label).toBeTruthy();
+		expect(keys(s.closing!)).toEqual(['after_s', 'changed_above', 'current_below', 'label', 'message', 'reading', 'surveys', 'verdict']);
+		expect(s.end?.reason).toBe('ended_at_hold');
 		expect(isFinderRun({ run_id: null, state: 'none' } as FinderState)).toBe(false);
 	});
 
@@ -93,7 +95,10 @@ describe('the Model Finder goldens', () => {
 		expect(s.next).toBeNull();
 		const n = readJson('event_model_finder_next.json').data as FinderRun;
 		expect(n.playing).toBeNull();
-		expect(keys(n.next!)).toEqual(['asked_db', 'drives', 'gauges', 'kind', 'ratings', 'refused', 'response_db']);
+		expect(keys(n.next!)).toEqual(['asked_db', 'drives', 'gauges', 'kind', 'lowered_lines', 'notches', 'ratings', 'refused', 'response_db']);
+		// each level still to come has the same, a survey none
+		for (const r of n.plan.rows) expect(r.predicted ? keys(r.predicted) : null).toEqual(r.part === 'level' ? keys(n.next!) : null);
+		expect(keys(n.next!.notches[0])).toEqual(['by', 'channel', 'depth_db', 'from_hz', 'hz', 'to_hz']);
 		expect(n.upcoming[0]).toEqual({ asked_db: n.next!.asked_db, response_db: n.next!.response_db, kind: n.next!.kind });
 		expect(keys(n.clock)).toEqual(['driven_s', 'elapsed_s', 'left_s', 'started_unix']);
 	});
@@ -109,6 +114,11 @@ describe('the Model Finder goldens', () => {
 		const l = readJson('response_model_finder_live.json').result as FinderLive;
 		expect(l.what).toBe('burst');
 		for (const v of [l.asked, l.predicted, l.measured, l.limit]) expect(v).toHaveLength(l.frequency_hz.length);
+	});
+
+	it('every pair at once is a value to each point of each gauge, drive and level', () => {
+		const m = readJson('response_model_finder_frf_matrix.json').result as FinderMatrix;
+		for (const l of m.levels) expect(l.magnitude.map((g) => g.map((d) => d.length))).toEqual(m.gauges.map(() => m.drives.map(() => m.frequency_hz.length)));
 	});
 
 	it('the spectra and the responses are on one list of lines each', () => {
@@ -135,7 +145,6 @@ describe("the mock's Model Finder state", () => {
 		expect(keys(res.state.exposure)).toEqual(keys(real.exposure));
 		expect(keys(res.state.progress)).toEqual(keys(real.progress));
 		expect(keys(res.state.clock)).toEqual(keys(real.clock));
-		expect(keys(res.state.narrow_dips)).toEqual(keys(real.narrow_dips));
-		expect(Object.keys(mock.methods)).toEqual(expect.arrayContaining(['model_finder.live', 'model_finder.set_narrow_dips']));
+		expect(Object.keys(mock.methods)).toEqual(expect.arrayContaining(['model_finder.live', 'model_finder.frf_matrix']));
 	});
 });
