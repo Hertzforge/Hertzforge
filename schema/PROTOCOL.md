@@ -3807,13 +3807,22 @@ channels and the station it was measured on. All of these methods but
   `check_playing`. The ledger says `accepted_by_person` once the run has taken the model. While
   `waiting` is `identify` it lets the run identify in its own way: `mode_in_force` becomes
   `compare`, `held` false, the model is only compared with the identification, and the ledger has
-  nobody accept it.
+  nobody accept it. After a burst that was ended early (`over_prediction`) `waiting` becomes `check`,
+  or the run identifies in its own way when no burst is left. After a comparison in `compare` the run
+  goes on with its own identification. These two are kept in the service's register of holds alone.
 
 A run holds for a person's acknowledgment after a check that read `changed`, and after any other
 verdict but the two not judged whose `alarms` has a true member, `compared_only` among them: a
-reading whose `would_read` is `changed` always has one. A check that is not judged holds for another
-check, and once no burst is left `waiting` is `identify`. Below that, `compared_only` goes on in
-`step`.
+reading whose `would_read` is `changed` always has one. A burst that was ended early because a
+response read far over the model's prediction holds for it too, though its verdict is
+`not_judged_setup`. Any other check that is not judged holds for another check, and once no burst is
+left `waiting` is `identify`. Below that, `compared_only` goes on in `step`.
+
+A run in `compare` holds for one thing, at `model_check` once it has identified: its own
+identification differs from the model at one gauge (`one_gauge`), or at a channel whose row states
+the other `polarity`. No polarity is applied to samples, so the comparison turns such a channel. The
+identification was measured through that gauge. While it holds, `mimo_random.proceed` and
+`mimo_random.override` are refused, `acknowledgment_awaited`.
 
 A hold nobody acknowledged carries over, to its measurement and to its setup. A setup is known by the
 station's channels that the test uses (its controls, limit channels and drives), which an agent cannot
@@ -3878,7 +3887,7 @@ each change of it:
 | `check_after`, `declared_by` | As asked; `declared_by` is `{"by","reason"}` or null |
 | `identity` | The comparison: `setup` (`same`, `remounted`, `other_unit` or `partial`), `unit`, `differences` (each `{"part","name","outcome","model","test"}`, with the test's `channel` for a row), `only_in_model`, `only_in_test`, and `not_same_because` in words |
 | `waiting` | What the run holds for: `check`, `acknowledge`, `identify` (the bursts are spent and none could be judged) or null |
-| `hold` | Why the last check left the run holding, `{"because","message","recorded"}`, or null; `recorded` is false when neither the ledger nor the service's register of holds could take it. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge`, `resonance` (one came or went; these are the `alarms`), `over_prediction` (a response far over the model ended the burst), `setup_fault`, `burst_not_judged`, `earlier_hold` (the `history` has an `open_hold`) and `ledger_unusable` (the ledger has a `problem`) |
+| `hold` | Why the last check left the run holding, `{"because","message","recorded"}`, or null; `recorded` is false when neither the ledger nor the service's register of holds could take it. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge`, `resonance` (one came or went; these are the `alarms`), `polarity` (a channel whose row states the other polarity, by number), `over_prediction` (a response far over the model ended the burst), `setup_fault`, `burst_not_judged`, `earlier_hold` (the `history` has an `open_hold`) and `ledger_unusable` (the ledger has a `problem`) |
 | `bursts` | Check bursts this run has `played`, and has `left` |
 | `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `would_read` (what a `compared_only` reading would have read on the model's own setup, else null), `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, `resonance`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
 | `check_seconds` | How long the check bursts have driven the test article, s |
@@ -3890,7 +3899,7 @@ each change of it:
 | `current` | Goes on, in the mode asked for |
 | `drifted` | Goes on with the setup's schedule |
 | `changed` | Holds until a person acknowledges it |
-| `not_judged_setup` | Holds; correct the setup and check again |
+| `not_judged_setup` | Holds; correct the setup and check again. After a burst that was ended early, holds until a person acknowledges it |
 | `not_judged_burst` | Plays the burst once more, then holds |
 | `compared_only` | Goes on with the setup's schedule; the setup is not the model's own, so nothing is judged |
 

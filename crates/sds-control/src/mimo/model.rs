@@ -16,8 +16,8 @@ use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowNa
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::holds::{Answer, Held, Use};
 use hertzforge_article_model::ledger::{
-    self, Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, Marked, SetupState,
-    Verdict,
+    self, Action, ActionKind, CheckKind, Checked, Entry, Finding, Gauge, Judgment, Ledger, Marked,
+    Pattern, SetupState, Verdict,
 };
 use hertzforge_article_model::{
     compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
@@ -1650,7 +1650,46 @@ impl LoadedModel {
         if alarms.resonance {
             out.push(("resonance", "a resonance came or went".into()));
         }
+        if let Some(rows) = self.turned_rows().filter(|_| alarms.any()) {
+            out.push(("polarity", format!("the polarity stated for {rows}")));
+        }
         out
+    }
+
+    /// The test's channels that state another polarity than the model's, by number.
+    fn turned(&self) -> impl Iterator<Item = (&RowName, &Item)> {
+        self.standing.comparison.rows.iter().flat_map(|r| {
+            let differs = |i: &&Item| i.name == "polarity" && i.outcome == Outcome::Differs;
+            r.items.iter().filter(differs).map(|i| (&r.other, i))
+        })
+    }
+
+    /// Those channels in words, when there are any.
+    fn turned_rows(&self) -> Option<String> {
+        let named = |(r, i): (&RowName, &Item)| {
+            let side = |s: &Option<String>| s.clone().unwrap_or_else(|| "not stated".into());
+            format!(
+                "channel {} ({}) is {} here and {} in the model",
+                r.channel,
+                r.label,
+                side(&i.other),
+                side(&i.model)
+            )
+        };
+        let names: Vec<String> = self.turned().map(named).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
+    /// What holds a run that only compares its own identification with the model: a change at
+    /// one gauge, or at a channel whose polarity is stated the other way round. That
+    /// identification was measured through the same gauge, so it does not get round it.
+    pub fn compare_reasons(&self, read: &Judged) -> Vec<HoldReason> {
+        let reasons = self.hold_reasons(read);
+        let of_the_gauge = |r: &HoldReason| matches!(r.0, "one_gauge" | "polarity");
+        match reasons.iter().any(of_the_gauge) {
+            true => reasons,
+            false => Vec::new(),
+        }
     }
 
     /// Whether nothing that was judged is over the lower gate, so what keeps the reading from
@@ -1807,7 +1846,18 @@ impl LoadedModel {
         let gauges: Vec<&ChannelRow> = self.gauge_rows.iter().collect();
         let drives: Vec<&ChannelRow> = self.drive_rows.iter().collect();
         let scales = unit_scales(&gauges, nd, &stored).map_err(|e| e.to_string())?;
-        let (stored, measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
+        let (stored, mut measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
+        // No polarity is applied to samples, so a channel that states the other one was measured
+        // with its sign the other way round from the model's.
+        let turned: Vec<u32> = self.turned().map(|(r, _)| r.channel).collect();
+        let sign = |channel: u32| if turned.contains(&channel) { -1.0 } else { 1.0 };
+        if !turned.is_empty() {
+            let gauge: Vec<f64> = channels.iter().map(|c| sign(*c)).collect();
+            let drive: Vec<f64> = setup.drives.iter().map(|d| sign(d.channel)).collect();
+            for (k, v) in measured.iter_mut().enumerate() {
+                *v = v.scale(gauge[(k / nd) % n] * drive[k % nd]);
+            }
+        }
         let (burst, own) = (share(&m.coherence), share(&self.gauge_coherence));
         // Each drive is a direction of its own; one that did not play measured none.
         let played: Vec<bool> = lines
@@ -1909,8 +1959,39 @@ impl LoadedModel {
         (!out.is_empty()).then_some(out)
     }
 
-    /// The verdict of a burst that ended because a response read far over the
-    /// model's prediction: nothing was judged and the setup is looked at first.
+    /// The verdict of a burst that ended because `channel` read far over the model's
+    /// prediction, `why` in words. It is a finding of its own, so that it leaves a hold open.
+    pub fn over_prediction(
+        &self,
+        setup: &MimoSetup,
+        channel: u32,
+        ratio: f64,
+        why: &str,
+    ) -> Judgment {
+        let channels = (setup.controls.iter().map(|c| c.channel))
+            .chain(setup.limits.iter().map(|l| l.channel));
+        let row = channels.zip(&self.gauge_rows).find(|(c, _)| *c == channel);
+        let gain = 20.0 * ratio.log10();
+        Judgment {
+            sorting: vec![Finding {
+                pattern: Pattern::OverPrediction,
+                gauges: row.map(|(_, r)| {
+                    vec![Gauge {
+                        channel: r.channel,
+                        node: r.node,
+                        direction: r.direction.clone(),
+                    }]
+                }),
+                modes: None,
+                gain_change_db: gain.is_finite().then_some(gain),
+                delay_change_s: None,
+                note: Some(why.to_owned()),
+            }],
+            ..self.not_judged()
+        }
+    }
+
+    /// The verdict of a check that gave no reading: the setup is looked at first.
     pub fn not_judged(&self) -> Judgment {
         Judgment {
             reading: None,

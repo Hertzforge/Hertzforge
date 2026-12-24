@@ -2398,7 +2398,7 @@ impl Actor {
             | MimoState::FullLevel
             | MimoState::Stopped
             | MimoState::Aborted => true,
-            MimoState::Gate | MimoState::Predict if self.setup_waits() => false,
+            MimoState::Gate | MimoState::Predict if self.past_holds().is_err() => false,
             MimoState::Gate => svc.gate().is_some_and(|g| g.passed),
             MimoState::Predict => !self.review && !self.prediction_breach(),
             MimoState::Idle | MimoState::Feasibility => false,
@@ -2410,8 +2410,21 @@ impl Actor {
         self.setup_hold.as_ref().is_some_and(|h| h.waiting)
     }
 
-    /// Nothing but a person's acknowledgment takes a run past a hold on its setup.
-    fn past_setup_hold(&self) -> Result<(), MethodError> {
+    /// Whether the run holds for a person by how its own identification compared with the model.
+    fn comparison_waits(&self) -> bool {
+        let waits = |m: &ModelRun| m.compared && m.waiting == Some("acknowledge");
+        self.model.as_ref().is_some_and(waits)
+    }
+
+    /// Nothing but a person's acknowledgment takes a run past one of these holds.
+    fn past_holds(&self) -> Result<(), MethodError> {
+        if self.comparison_waits() {
+            return Err(refused(
+                "acknowledgment_awaited",
+                "The comparison with the stored model waits for a person's acknowledgment; \
+                 acknowledge it with a reason, or stop the run.",
+            ));
+        }
         if !self.setup_waits() {
             return Ok(());
         }
@@ -3515,7 +3528,9 @@ impl Actor {
                     drive_rms,
                     response_rms,
                 };
-                (Ok(loaded.not_judged().into()), exposure, None, Some(words))
+                let ratio = measured_rms / predicted_rms;
+                let j = loaded.over_prediction(&self.setup, channel_index, ratio, &words);
+                (Ok(j.into()), exposure, None, Some(words))
             }
         };
         let (judged, failed) = match judged {
@@ -3529,9 +3544,13 @@ impl Actor {
         let verdict = judged.judgment.verdict;
         let again = !ask.after && !ask.repeat && left > 0 && verdict == Verdict::NotJudgedBurst;
         // The setup named in a verdict of not judged is corrected and checked again;
-        // anything else to be looked at takes a person's word, on any setup.
+        // anything else to be looked at takes a person's word, on any setup. A response far
+        // over the prediction is that too, though its burst gave no reading.
         let mut reasons = loaded.hold_reasons(&judged);
-        let not_judged = matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
+        let ended_early = over.is_some();
+        reasons.extend(over.map(|why| ("over_prediction", why)));
+        let not_judged =
+            !ended_early && matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
         if !ask.after && !not_judged {
             reasons.extend(loaded.carried(&self.run_uid()));
         }
@@ -3631,6 +3650,13 @@ impl Actor {
                 "The response has changed from the model. The run holds until a person \
                  acknowledges it with a reason, or stops it.",
             ),
+            Verdict::NotJudgedSetup if ended_early => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "A response read far over what the model predicts, so the burst was ended early \
+                 and nothing was judged. A person must look at the setup. The run holds until a \
+                 person acknowledges it with a reason, or stops it.",
+            ),
             Verdict::NotJudgedSetup => (
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
@@ -3649,9 +3675,9 @@ impl Actor {
             ),
         };
         let mut message = message.to_owned();
-        match (verdict, over, failed) {
-            (_, Some(why), _) => reasons.push(("over_prediction", why)),
-            (Verdict::NotJudgedBurst, _, why) => {
+        match (verdict, failed) {
+            _ if ended_early => {}
+            (Verdict::NotJudgedBurst, why) => {
                 let why = why.unwrap_or_else(|| "the burst was too short or too noisy".into());
                 reasons = vec![("burst_not_judged", why)];
             }
@@ -3672,6 +3698,15 @@ impl Actor {
             message = format!("{message} {}{}.", words[..1].to_uppercase(), &words[1..]);
         }
         let spent = holds && !awaits_person && left == 0;
+        if ended_early && awaits_person {
+            message = match left {
+                0 => format!(
+                    "{message} No check burst is left in this run, so after that the run \
+                     identifies in its own way, and the model is only compared."
+                ),
+                _ => format!("{message} After that the check can be played again."),
+            };
+        }
         if spent {
             message = format!(
                 "{message} No check burst is left in this run. A person may let the run identify \
@@ -3730,6 +3765,10 @@ impl Actor {
             (_, Some(b)) if awaits_person => {
                 m.waiting = Some("acknowledge");
                 m.changed = Some(b);
+            }
+            (_, None) if awaits_person => {
+                m.waiting = Some("acknowledge");
+                m.changed = None;
             }
             (Verdict::Current, Some(b)) => {
                 self.hold_model(&b);
@@ -3867,7 +3906,12 @@ impl Actor {
     /// A person lets a run whose bursts are spent identify in its own way. The model is
     /// only compared with that identification, so the ledger has nobody accept it and an
     /// earlier hold stays open.
-    fn identify_instead(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+    fn identify_instead(
+        &mut self,
+        reason: &str,
+        by: &str,
+        recorded_in: Vec<PathBuf>,
+    ) -> Result<(), MethodError> {
         let Some(m) = self.model.as_mut() else {
             return Err(MethodError::internal("no model to set aside"));
         };
@@ -3878,11 +3922,47 @@ impl Actor {
             Mode::Compare,
             "no check could be judged, and a person let the run identify in its own way",
         );
-        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": []}));
+        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": recorded_in}));
         self.shared.log_line_data(
             "model",
             format!("{by} let the run identify in its own way: {reason}"),
             Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
+        );
+        Ok(())
+    }
+
+    /// Whether the run holds for a person after a reading that leaves it nothing of the model to
+    /// go on with: a burst that was ended early, or a comparison with its own identification.
+    fn model_waits_unused(&self) -> bool {
+        let Some(m) = self.model.as_ref() else {
+            return false;
+        };
+        m.waiting == Some("acknowledge")
+            && m.changed.is_none()
+            && (self.svc_state() == Some(MimoState::SysId) || self.comparison_waits())
+    }
+
+    /// A person answers such a hold. The model is not taken, so the ledger has nobody accept it;
+    /// the service's register has the answer.
+    fn acknowledge_unused(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let run_uid = self.run_uid();
+        let compared = self.comparison_waits();
+        let Some(m) = self.model.as_mut() else {
+            return Err(MethodError::internal("no model to answer for"));
+        };
+        let kept_in = m.loaded.answered(by, reason, &run_uid)?.paths();
+        if !compared && m.bursts_left() == 0 {
+            return self.identify_instead(reason, by, kept_in);
+        }
+        m.waiting = (!compared).then_some("check");
+        m.hold = None;
+        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": kept_in}));
+        // The answer is for every hold on the setup, the one a run that identifies speaks of too.
+        self.setup_hold = None;
+        self.shared.log_line_data(
+            "model",
+            format!("{by} answered the hold of the check: {reason}"),
+            Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
         );
         Ok(())
     }
@@ -3916,8 +3996,11 @@ impl Actor {
         let holding = self.svc_state() == Some(MimoState::SysId);
         if let Some(m) = self.model.as_mut() {
             if holding && m.waiting == Some("identify") {
-                return self.identify_instead(reason, by);
+                return self.identify_instead(reason, by, Vec::new());
             }
+        }
+        if self.model_waits_unused() {
+            return self.acknowledge_unused(reason, by);
         }
         let awaited = self
             .model
@@ -4055,7 +4138,12 @@ impl Actor {
         let judged = Measured::from_identification(&set, &self.setup, band, df)
             .map_err(|e| e.message)
             .and_then(|m| Ok((loaded.judge(&self.setup, &m)?, m.response_rms)));
-        let (judged, response_rms, message) = match judged {
+        // A person who let the run identify after its checks has looked at the setup already.
+        let reasons = match &judged {
+            Ok((j, _)) if loaded.request.mode == Mode::Compare => loaded.compare_reasons(j),
+            _ => Vec::new(),
+        };
+        let (judged, response_rms, mut message) = match judged {
             Ok((j, rms)) => (
                 j,
                 rms,
@@ -4078,15 +4166,39 @@ impl Actor {
             drive_rms: set.drive_vrms.clone(),
             response_rms,
         };
-        self.write_check(
+        let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
+        let why = words.join(", and ");
+        let mut action = model::action(ActionKind::Recorded);
+        if !reasons.is_empty() {
+            message = format!(
+                "{message} The change is at a gauge or its row in the channel table, and this \
+                 identification was measured through it. The run holds until a person acknowledges \
+                 it with a reason, or stops it. Here, {why}."
+            );
+            action = Action {
+                note: Some(why),
+                ..model::action(ActionKind::StoppedForPerson)
+            };
+        }
+        let held_for = message.clone();
+        let kept = self.write_check(
             &loaded,
             CheckKind::BeforeTest,
             &exposure,
             judged,
-            model::action(ActionKind::Recorded),
+            action,
             false,
             message,
         );
+        if reasons.is_empty() {
+            return;
+        }
+        if let Some(m) = self.model.as_mut() {
+            let because = reasons.iter().map(|r| r.0).collect();
+            let recorded = kept.as_ref().is_some_and(model::Kept::anywhere);
+            m.waiting = Some("acknowledge");
+            m.hold = Some((because, held_for, recorded));
+        }
     }
 
     /// Follow a start at level: its comparisons, and the setup's own schedule once
@@ -4122,7 +4234,7 @@ impl Actor {
     }
 
     fn proceed_cmd(&mut self) -> Result<(), MethodError> {
-        self.past_setup_hold()?;
+        self.past_holds()?;
         match self.svc_state() {
             Some(MimoState::Predict) => {}
             Some(MimoState::Gate) => {
@@ -4162,7 +4274,7 @@ impl Actor {
         by: &str,
         reason: Option<OverrideReason>,
     ) -> Result<(), MethodError> {
-        self.past_setup_hold()?;
+        self.past_holds()?;
         let st = self.svc_state();
         let gate_failed = st == Some(MimoState::Gate) && !self.gate_passed();
         let breach = st == Some(MimoState::Predict) && self.prediction_breach();
@@ -4268,7 +4380,7 @@ impl Actor {
     }
 
     fn exclude_cmd(&mut self, positions: &[usize], ack: &str, by: &str) -> Result<(), MethodError> {
-        self.past_setup_hold()?;
+        self.past_holds()?;
         let st = self.svc_state();
         if st != Some(MimoState::Gate) || self.gate_passed() {
             return Err(refused(
@@ -4475,6 +4587,9 @@ impl Actor {
             },
             MimoState::Gate | MimoState::Predict if self.setup_waits() => {
                 (State::Review, "earlier_hold")
+            }
+            MimoState::Gate | MimoState::Predict if self.comparison_waits() => {
+                (State::Review, "model_check")
             }
             MimoState::Gate => {
                 if svc.gate().is_some_and(|g| g.passed) {

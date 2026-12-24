@@ -137,7 +137,9 @@ impl Entry {
     /// Its check stopped the run for a person with something to look at, which stays open until
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
-        self.action.kind == ActionKind::StoppedForPerson && self.judgment().alarms().any()
+        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        self.action.kind == ActionKind::StoppedForPerson
+            && (self.judgment().alarms().any() || self.sorting.iter().any(over))
     }
 
     /// What its check decided.
@@ -276,6 +278,8 @@ pub enum Pattern {
     Unsorted,
     /// Fewer than half of the gauge's lines could be judged.
     GaugeNotJudged,
+    /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
+    OverPrediction,
 }
 
 /// A gauge of the model.

@@ -4545,7 +4545,7 @@
           "type": ["object", "null"], "required": ["because", "message", "recorded"], "additionalProperties": false,
           "properties": {
             "because": {"type": "array", "minItems": 1, "items": {
-              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "ledger_unusable"]}},
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "polarity", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "ledger_unusable"]}},
             "message": {"type": "string", "minLength": 1},
             "recorded": {"description": "False when neither the model's ledger nor the service's register of holds could take it.", "type": "boolean"}
           }

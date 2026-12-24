@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use support::schema::Schema;
-use support::{logged, options, plant_row, record_log, serve, Client};
+use support::{assert_requested_end, logged, options, plant_row, record_log, serve, Client};
 use tokio::net::TcpListener;
 
 const LONG: Duration = Duration::from_secs(600);
@@ -629,28 +629,95 @@ async fn a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run() {
     assert_starts_at(&end, "-12.0 dB").await;
     b.assert_statuses(&c);
 
-    // One gain on every gauge is the setup's, and one far over the model ends the
-    // burst early. Either way the run holds, and no acknowledgment goes past it.
-    for (gain, name) in [(1.3, "gain"), (6.0, "loud")] {
-        let structure = structure_file(&b.dir, name, &louder(plain(), gain));
-        let mut c = b.service(&structure, rows()).await;
-        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
-        let m = start_and_check(&mut c).await;
-        let check = &m["checks"][0];
-        assert_eq!(check["verdict"], "not_judged_setup", "{name}: {check}");
-        assert_eq!(m["waiting"], "check");
-        let seconds = check["exposure"]["seconds"].as_f64().unwrap();
-        assert!(seconds > 0.0);
-        assert_eq!(seconds < 40.0, name == "loud", "{name}: {seconds} s");
-        let e = c
-            .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
-            .await;
-        assert_eq!(e["reason"], "wrong_state", "{e}");
-        c.ok("mimo_random.stop", json!({})).await;
-        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
-        assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
-        b.assert_statuses(&c);
+    // One gain on every gauge is the setup's: the run holds for another check, and no
+    // acknowledgment goes past it.
+    let structure = structure_file(&b.dir, "gain", &louder(plain(), 1.3));
+    let mut c = b.service(&structure, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "not_judged_setup", "{check}");
+    assert_eq!(m["waiting"], "check");
+    assert!(check["exposure"]["seconds"].as_f64().unwrap() >= 40.0);
+    let e = c
+        .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
+        .await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    c.ok("mimo_random.stop", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+    b.assert_statuses(&c);
+}
+
+/// A burst ended early because one gauge read far over the model gives no reading, and is
+/// still a hold: only a person goes past it, in this run and in the next one on the setup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_far_over_the_prediction_holds_for_a_person_and_stays_open() {
+    let b = Bench::new("over");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&same).await;
+    let loud = structure_file(&b.dir, "loud", &with_gauge_gain(plain(), 1, 4.0));
+
+    let (mut c, mut a) = b.service_and_agent(&loud, rows()).await;
+    let load = b.load(&hash, "step");
+    agent_loads(&mut c, &mut a, &unsaid(&b, &b.model(), &hash)).await;
+    let m = start_and_check(&mut a).await;
+    let shown = &m["checks"][0];
+    assert_eq!(shown["verdict"], "not_judged_setup", "{shown}");
+    assert!(shown["exposure"]["seconds"].as_f64().unwrap() < 40.0);
+    assert_eq!(because(&m), ["over_prediction"], "{m}");
+    assert_eq!(shown["sorting"][0]["pattern"], "over_prediction", "{shown}");
+    assert_eq!(shown["sorting"][0]["gauges"][0]["channel"], 2, "{shown}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("A person must look at the setup"), "{words}");
+    assert_holds(&mut a, &m).await;
+    for (verb, params, reason) in [
+        ("model.check", json!({}), "acknowledgment_awaited"),
+        (
+            "model.acknowledge",
+            json!({"reason": "Go on"}),
+            "person_only",
+        ),
+    ] {
+        let e = a.refused(&format!("mimo_random.{verb}"), params).await;
+        assert_eq!(e["reason"], reason, "{verb}: {e}");
     }
+    end_by(&mut a, "stop").await;
+    b.assert_statuses(&a);
+
+    // The next run, on the structure as it was, still holds.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.load", load.clone()).await;
+    let open = &r["model"]["history"]["open_hold"];
+    assert_eq!(open["verdict"], "not_judged_setup", "{r}");
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    end_by(&mut c, "stop").await;
+
+    // A person's word on the ended burst lets the check be played again, and closes the hold.
+    let (mut c, _) = b.service_and_agent(&loud, rows()).await;
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["over_prediction", "earlier_hold"], "{m}");
+    let why = json!({"reason": "The amplifier was set back"});
+    let s = c.ok("mimo_random.model.acknowledge", why).await;
+    let m = &s["model"];
+    assert_eq!((&m["waiting"], &m["hold"]), (&json!("check"), &Value::Null));
+    let kept = m["acknowledged"]["recorded_in"].as_array().unwrap();
+    assert!(!kept.is_empty(), "{m}");
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+    let entries = b.ledger();
+    let accepted = |e: &&Value| e["action"]["kind"] == "accepted_by_person";
+    assert_eq!(entries.iter().filter(accepted).count(), 0, "{entries:?}");
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    end_by(&mut c, "abort").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -733,6 +800,69 @@ async fn compare_mode_identifies_and_uses_nothing_of_the_model() {
     c.ok("mimo_random.abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_statuses(&c);
+}
+
+/// A row that states the other polarity turns no sample, so the comparison turns it: a
+/// change at one gauge, which the run's own identification was measured through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_comparison_sees_a_reversed_polarity_and_holds_for_a_person() {
+    let b = Bench::new("polarity");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    let with_reversed = |which: &[usize]| {
+        let mut table = rows();
+        for k in which {
+            table[*k]["polarity"] = json!("negative");
+        }
+        table
+    };
+    // One gauge, two gauges, and a drive.
+    for (which, single) in [(&[1usize][..], true), (&[1, 2], false), (&[5], false)] {
+        let (mut c, mut a) = b.service_and_agent(&structure, with_reversed(which)).await;
+        let mut load = unsaid(&b, &b.model(), &hash);
+        load["mode"] = json!("compare");
+        agent_loads(&mut c, &mut a, &load).await;
+        a.ok("mimo_random.start", json!({})).await;
+        let s = wait(&mut a, "the comparison", |d| {
+            let checks = d["model"]["checks"].as_array();
+            checks.is_some_and(|k| !k.is_empty()) && d["state"] != "running"
+                || d["phase"] == "engaged"
+        })
+        .await;
+        let m = &s["model"];
+        assert_holds(&mut a, m).await;
+        assert_eq!(because(m).contains(&"one_gauge"), single, "{m}");
+        assert!(because(m).contains(&"polarity"), "{m}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        for k in which {
+            let named = format!("channel {} (", k + 1);
+            assert!(words.contains(&named), "{named}: {words}");
+        }
+        assert!(words.contains("is negative here and positive in the model"));
+        let check = &m["checks"][0];
+        for g in check["gauges"].as_array().unwrap() {
+            let turned = which.iter().any(|k| g["channel"] == json!(k + 1));
+            assert!(!single || g["changed"] == turned, "{check}");
+        }
+        let e = a.refused("mimo_random.proceed", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+        let word = json!({"reason": "The row was put right"});
+        let e = a
+            .refused("mimo_random.model.acknowledge", word.clone())
+            .await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        c.ok("seat.take_back", json!({})).await;
+        c.ok("mimo_random.model.acknowledge", word).await;
+        let s = wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        assert_eq!(s["model"]["hold"], Value::Null, "{s}");
+        assert_eq!(s["model"]["held"], false, "{s}");
+        end_by(&mut c, "abort").await;
+        b.assert_statuses(&c);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1290,15 +1420,20 @@ async fn a_run_plays_three_check_bursts_and_no_fourth() {
         })
         .await;
         let m = &s["model"];
-        let waiting = if played == 3 { "identify" } else { "check" };
-        assert_eq!(m["waiting"], waiting, "{m}");
+        assert_eq!(m["waiting"], "acknowledge", "{m}");
         assert_eq!(because(m), ["over_prediction"]);
         assert_eq!(m["bursts"], json!({"played": played, "left": 3 - played}));
         let none_left = m["hold"]["message"].as_str().unwrap().contains("No check");
         assert_eq!(none_left, played == 3, "{m}");
+        // After each a person has looked at the setup before another is played.
+        if played < 3 {
+            let looked = json!({"reason": "The cables were looked at"});
+            let s = c.ok("mimo_random.model.acknowledge", looked).await;
+            assert_eq!(s["model"]["waiting"], "check", "{s}");
+        }
     }
     let e = c.refused("mimo_random.model.check", json!({})).await;
-    assert_eq!(e["reason"], "no_check_left", "{e}");
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
 
     // Besides stopping, a person may let the run identify in its own way.
     let go_on = json!({"reason": "The amplifier was turned up"});
@@ -1559,8 +1694,33 @@ async fn a_channel_predicted_under_its_noise_that_reads_far_over_ends_the_burst(
         let seconds = check["exposure"]["seconds"].as_f64().unwrap();
         println!("{times} times over: ended after {seconds} s");
         assert!(seconds <= at_most_s, "{times}: {seconds}");
-        c.ok("mimo_random.stop", json!({})).await;
-        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        let looked = json!({"reason": "The limit channel was looked at"});
+        c.ok("mimo_random.model.acknowledge", looked).await;
+        end_by(&mut c, "stop").await;
+    }
+}
+
+/// A stop or an abort that a person asks for in a check burst is not a fault of the station.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_requested_end_of_a_check_burst_is_logged_as_one() {
+    let b = Bench::new("ended");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    for verb in ["stop", "abort"] {
+        let mut c = b.service(&structure, rows()).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        start(&mut c).await;
+        c.ok("mimo_random.model.check", json!({})).await;
+        wait(&mut c, "the burst", |d| d["phase"] == "check_burst").await;
+        c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(end["end"]["outcome"], format!("operator_{verb}"), "{end}");
+        assert_requested_end(&record_log(&end).await, verb);
+        b.assert_statuses(&c);
     }
 }
 
