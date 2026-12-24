@@ -2,7 +2,7 @@
 
 import type { MimoPhase, MimoStatus } from '$lib/protocol/mimo';
 import { formatDb } from '$lib/viz/format';
-import { onlyEarlierHold } from '../mimoModel';
+import { onlyEarlierHold, overPrediction } from '../mimoModel';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
 	idle: 'Setup not applied',
@@ -46,6 +46,8 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 		case 'model_check':
 			if (s.model?.waiting === 'identify') return { mark: 'hold', text: 'Held: no check burst is left, and none could be judged', tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && onlyEarlierHold(s.model)) return { mark: 'hold', text: s.model.hold?.because.includes('ledger_unusable') ? "Held: the record of the stored model's earlier checks cannot be used" : 'Held: an earlier check of the stored model was not acknowledged', tone: 'warn' };
+			if (s.model?.waiting === 'acknowledge' && overPrediction(s.model)) return { mark: 'hold', text: 'Held: a response read far over what the stored model predicts', tone: 'warn' };
+			if (s.model?.waiting === 'acknowledge' && s.model.mode === 'compare') return { mark: 'hold', text: 'Held: a gauge disagrees with the stored model', tone: 'warn' };
 			return s.model?.waiting === 'acknowledge' ? { mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' } : { mark: 'hold', text: words, tone: 'info' };
 		case 'awaiting_review':
 			return { mark: 'hold', text: words, tone: 'info' };

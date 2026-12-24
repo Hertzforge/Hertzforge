@@ -561,6 +561,7 @@ export type MimoModelPattern =
 	| 'gauge_saturated'
 	| 'coherence_lost'
 	| 'gauge_not_judged'
+	| 'over_prediction'
 	| 'unsorted';
 
 export interface MimoModelGauge {
@@ -637,7 +638,7 @@ export interface MimoModelCheck {
 	ledger_seq: number | null;
 }
 
-export type MimoModelHoldReason = keyof MimoModelAlarms | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'polarity' | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
 
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {

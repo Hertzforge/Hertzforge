@@ -8,7 +8,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, ledgerProblemWords, modelName, onlyEarlierHold, openHoldWords, recordedWords, sentence, signed, sortingWords, worstGauge } from './mimoModel';
+	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, ledgerProblemWords, modelName, onlyEarlierHold, openHoldWords, overPrediction, recordedWords, sentence, signed, sortingWords, worstGauge } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -26,6 +26,8 @@
 	const spent = $derived(holding && m?.waiting === 'identify');
 	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
 	const earlierOnly = $derived(onlyEarlierHold(m));
+	const over = $derived(overPrediction(m));
+	const compared = $derived(m?.mode === 'compare');
 	const open = $derived(m?.history.open_hold ?? null);
 	const problem = $derived(m?.history.problem ?? null);
 	const noLedger = $derived(!!m?.hold?.because.includes('ledger_unusable'));
@@ -44,6 +46,10 @@
 	const ack = $derived(
 		spent
 			? { title: 'Let the Run Identify Instead', lead: 'No check burst is left, and none could be judged. The run then identifies as it always does, and the model is only compared with what it finds.' }
+			: over
+				? { title: 'Go On After a Look at the Setup', lead: m?.hold?.message ?? '' }
+			: compared
+				? { title: "Go On With the Run's Own Identification", lead: `${m?.hold?.message ?? ''} ${differs}` }
 			: earlierOnly && noLedger
 				? { title: 'Go On Without the Earlier Checks', lead: `${m?.hold?.message ?? ''} ${differs}` }
 			: earlierOnly
@@ -204,21 +210,23 @@
 			<p class="aq-small" data-testid="model-mode-changed">The run is in {MODE_WORDS[m.mode_in_force].label}, not {MODE_WORDS[m.mode].label}. {m.mode_reason ? sentence(m.mode_reason) : ''}</p>
 		{/if}
 		{#if m.acknowledged}
-			<p class="aq-small" data-testid="model-acknowledged">Acknowledged: "{m.acknowledged.reason}" ({m.acknowledged.by}). <span data-testid="model-acknowledged-in">{recordedWords(m.acknowledged.recorded_in)}</span></p>
+			<p class="aq-small" data-testid="model-acknowledged">Acknowledged: "{m.acknowledged.reason}" ({m.acknowledged.by}). <span data-testid="model-acknowledged-in">{recordedWords(m.acknowledged.recorded_in, typeof c?.ledger_seq === 'number')}</span></p>
 		{/if}
 
 		{#if spent}
 			<p class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><strong data-testid="model-hold">No check burst is left: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> With a person's reason the run identifies as it always does, and the model is only compared with what it finds. Or stop the run and find out why the check gives no verdict.</p>
+		{:else if blocked && (over || compared)}
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><strong data-testid="model-hold">The run is blocked: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> Look at the setup first: the gauges, their cables and their rows in the channel table. To go on takes a person's reason. {compared ? 'The run then goes on with its own identification.' : m.bursts.left ? 'The check can then be played again.' : 'No check burst is left, so the run then identifies as it always does.'}</p>
 		{:else if blocked}
 			<p class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><strong data-testid="model-hold">The run is blocked: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> Look at the article, its fixture and the gauges first. To go on anyway takes a person's reason, and the run then keeps the setup's own schedule.</p>
 		{/if}
 		{#if holding}
 			<div class="aq-actions">
-				<button class="btn" class:primary={!blocked} disabled={why !== null} title={why ?? undefined} onclick={() => mimo.checkModel()} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>
+				{#if !compared}<button class="btn" class:primary={!blocked} disabled={why !== null} title={why ?? undefined} onclick={() => mimo.checkModel()} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>{/if}
 				{#if blocked}
-					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : earlierOnly && noLedger ? 'Go On Without the Earlier Checks' : earlierOnly ? 'Acknowledge the Earlier Hold' : 'Acknowledge the Change'}</button>
+					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : earlierOnly && noLedger ? 'Go On Without the Earlier Checks' : earlierOnly ? 'Acknowledge the Earlier Hold' : over ? 'Acknowledge the Hold' : 'Acknowledge the Change'}</button>
 				{/if}
-				{#if why}<span class="aq-small" data-testid="model-check-why">{why}</span>{/if}
+				{#if why && !compared}<span class="aq-small" data-testid="model-check-why">{why}</span>{/if}
 			</div>
 		{/if}
 		<p class="help">The check compares responses at a low level. It does not say that the article is undamaged, and it cannot see what shows only at a higher level.</p>

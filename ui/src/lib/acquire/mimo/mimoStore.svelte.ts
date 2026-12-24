@@ -1087,8 +1087,9 @@ export class MimoState {
 	async start(): Promise<boolean> {
 		const res = await this.act<MimoStatus>('Start', 'mimo_random.start');
 		if (res) {
-			this.status = res;
-			this.step = 'run';
+			// The service may have said already that the run holds, which is on the Predict page.
+			if (this.status?.state !== 'review') this.status = res;
+			this.step = this.status?.state === 'review' ? 'predict' : 'run';
 			// The next run's setup is another moment's: it is said again, and so is the mode it allows.
 			this.untouched = null;
 			this.modelSaid = null;

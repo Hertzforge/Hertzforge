@@ -386,6 +386,15 @@ describe('the store with a stored model', () => {
 		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'The mass is intended' } });
 	});
 
+	it('stays on the page of a hold that the service told before it answered the start', async () => {
+		let told = () => {};
+		const { mimo, on } = await screen({ 'mimo_random.start': () => (told(), { ...mimo.status!, state: 'running', phase: 'sysid_noise' }) });
+		told = () => on({ state: 'review', phase: 'earlier_hold', setup_hold: structuredClone(HELD_SETUP.setup_hold!) });
+		expect(await mimo.start()).toBe(true);
+		expect(mimo.status!.phase).toBe('earlier_hold');
+		expect(mimo.step).toBe('predict');
+	});
+
 	it('goes on past a hold on the setup only with a reason, and only while the run waits for one', async () => {
 		const { mimo, on, sent } = await screen();
 		on({ state: 'running', phase: 'sysid', setup_hold: { ...HELD_SETUP.setup_hold!, waiting: false } });
@@ -533,6 +542,10 @@ describe('the words of a stored model', () => {
 		const words = (because: MimoModelHoldReason[]) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: hold(because) } as MimoStatus).text;
 		expect(words(['earlier_hold'])).toBe('Held: an earlier check of the stored model was not acknowledged');
 		expect(words(['resonance', 'earlier_hold'])).toMatch(/has changed/);
+		// A burst ended early says that, whatever else holds, and so does a comparison.
+		expect(words(['over_prediction', 'earlier_hold'])).toBe('Held: a response read far over what the stored model predicts');
+		const compared = { ...hold(['one_gauge', 'polarity']), mode: 'compare' as const };
+		expect(mimoLevelStatus({ state: 'review', phase: 'model_check', model: compared } as MimoStatus).text).toBe('Held: a gauge disagrees with the stored model');
 		expect(words(['ledger_unusable'])).toBe("Held: the record of the stored model's earlier checks cannot be used");
 		expect(words(['resonance', 'ledger_unusable'])).toMatch(/has changed/);
 	});
@@ -545,6 +558,7 @@ describe('the words of a stored model', () => {
 	it('says where an acknowledgment was kept, and which folders have the same measurement', () => {
 		expect(recordedWords(['/m/a.ledger.json', '/d/model_holds/1.json'])).toBe('Recorded in /m/a.ledger.json and /d/model_holds/1.json.');
 		expect(recordedWords(['/d/model_holds/1.json'])).toMatch(/ledger could not take it\. Recorded in the service's register of holds only, \/d\/model_holds\/1\.json\.$/);
+		expect(recordedWords(['/d/model_holds/1.json'], true)).toBe("Recorded in the service's register of holds, /d/model_holds/1.json.");
 		expect(recordedWords([])).toBe('');
 		expect(alreadyStoredWords(['/m/a', '/m/b'])).toBe('The same measurement is already stored in /m/a, /m/b. A hold on one of these folders is a hold on all of them.');
 	});

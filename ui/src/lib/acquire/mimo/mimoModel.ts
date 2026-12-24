@@ -238,7 +238,7 @@ export function sentence(s: string): string {
 }
 
 export const MODE_WORDS: Record<MimoModelMode, { label: string; help: string }> = {
-	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used.' },
+	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest.' },
 	step: { label: 'Step', help: "The model stands in for identification. The schedule is the setup's own." },
 	start_at_level: { label: 'Start at Level', help: "The model stands in for identification, and the start is shortened: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
 };
@@ -299,6 +299,7 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 	gauge_saturated: 'A gauge clipped',
 	coherence_lost: 'Coherence was lost',
 	gauge_not_judged: 'A gauge could be judged on too few lines',
+	over_prediction: 'A gauge read far over what the model predicts, so the burst was ended',
 	unsorted: 'The change fits none of the known patterns'
 };
 
@@ -308,6 +309,7 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	common_gain: 'One gain on the drives',
 	one_gauge: 'The change is at one gauge',
 	resonance: 'A resonance came or went',
+	polarity: 'A channel states the other polarity',
 	over_prediction: 'Far over the prediction',
 	setup_fault: 'A gauge could not be used',
 	burst_not_judged: 'The burst could not be judged',
@@ -331,10 +333,10 @@ export function notRecordedWords(why: string): string {
 }
 
 /** Where a person's acknowledgment was kept: the model's ledger and the service's register, or
- * the register alone. */
-export function recordedWords(files: string[]): string {
+ * the register alone, `ledger` saying whether the ledger was left as it is on purpose. */
+export function recordedWords(files: string[], ledger = false): string {
 	if (!files.length) return '';
-	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
+	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : ledger ? `Recorded in the service's register of holds, ${files[0]}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
 }
 
 /** The folders that have this identification already. */
@@ -345,6 +347,11 @@ export function alreadyStoredWords(folders: string[]): string {
 /** Whether the run waits on a person's reason only for what came before it. */
 export function onlyEarlierHold(m: MimoModelStatus | null | undefined): boolean {
 	return !!m?.hold && m.hold.because.every((b) => b === 'earlier_hold' || b === 'ledger_unusable');
+}
+
+/** Whether the run waits because a response far over the model's prediction ended the burst. */
+export function overPrediction(m: MimoModelStatus | null | undefined): boolean {
+	return !!m?.hold?.because.includes('over_prediction');
 }
 
 /** How many check bursts a run may still play. */
