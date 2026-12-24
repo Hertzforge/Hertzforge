@@ -220,6 +220,12 @@ describe('a stop', () => {
 		expect(words(stop)).toContain('Stopped: the Control Service Restarted');
 		expect(words(stop)).toContain('Nothing was carried on by itself');
 	});
+
+	it('heads what was found only where the step found something', async () => {
+		const found = async (saw: Record<string, unknown>) => words(part((await board(stopped({ saw } as Partial<NonNullable<SeriesStatus['stop']>>))).html(), 'series-stop'));
+		expect(await found({ outcome: 'failed', why: 'refused' })).not.toContain('What Was Found');
+		expect(await found({ outcome: 'completed', run: 'runs/m-1' })).toContain('What Was Found');
+	});
 });
 
 describe('the bar', () => {
