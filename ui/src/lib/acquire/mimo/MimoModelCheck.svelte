@@ -71,7 +71,7 @@
 			{:else if !c}
 				<p class="aq-small">The run holds for the check once its noise floor is measured.</p>
 			{/if}
-			{#if c && !playing}<p class="aq-small message" data-testid="model-message">{c.message}</p>{/if}
+			{#if c && !playing}<p class="aq-small message" data-testid="model-message">{m.hold?.message ?? c.message}</p>{/if}
 		</div>
 		{#if open && !m.acknowledged && m.mode !== 'compare'}
 			<p class="aq-notice warn aq-small" data-testid="model-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(open)}</span></p>

@@ -786,8 +786,8 @@ acknowledgment with who gave it, the reason, the folder and the run.
   is kept under another name when the new one is started.
 - A model measured again is another measurement and has no holds yet.
 
-The register is of one data root. A service with another one, on another computer for instance, knows
-only what the ledger beside the folder says. The mark and the register guard against what is lost,
+The register is of one data root. A service with another one, on another computer for instance or in
+Simulate mode, which has its own under `simulate/`, knows only what the ledger beside the folder says. The mark and the register guard against what is lost,
 copied or stored twice. They are plain files: somebody with access to the disk who edits both the
 ledger and the register can remove a hold, and the service cannot see that. The record of the run that
 raised it stays in that run's folder.

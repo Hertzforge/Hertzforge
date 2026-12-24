@@ -1780,6 +1780,9 @@ async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() 
     b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
     let waits = r["preview"]["ledger"]["not_recorded"].as_str().unwrap();
     assert!(waits.contains("held its run"), "{waits}");
+    // Its own reason only, and not what it carried because the register was out of reach.
+    assert!(because(&m).contains(&"ledger_unusable"), "{m}");
+    assert!(!waits.contains("cannot be used"), "{waits}");
     for mode in ["step", "start_at_level"] {
         for (dir, hash) in [(&b.model(), &hash), (&other, &other_hash)] {
             let load = load_from(&b, dir, hash, mode);

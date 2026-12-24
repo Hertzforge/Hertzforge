@@ -1498,6 +1498,16 @@ impl From<Judgment> for Judged {
 pub type HoldReason = (&'static str, String);
 
 const EARLIER: &str = "an earlier hold still awaits a person's acknowledgment";
+const UNUSABLE: &str = "the record of the model's earlier checks cannot be used";
+
+/// Why a check held by its own reading, without what it carried from earlier ones in turn.
+pub(super) fn own_reason(held: &Held) -> &str {
+    let mut why = held.why();
+    for carried in [UNUSABLE, EARLIER] {
+        why = why.split(&format!(", and {carried}")).next().unwrap_or(why);
+    }
+    why
+}
 
 impl LoadedModel {
     /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
@@ -1560,10 +1570,8 @@ impl LoadedModel {
         let mut reasons = Vec::new();
         if let Some(why) = now.problem {
             let why = why.trim_end_matches('.');
-            let words = format!(
-                "the record of the model's earlier checks cannot be used, so a hold that nobody \
-                 has acknowledged may be missed ({why})"
-            );
+            let words =
+                format!("{UNUSABLE}, so a hold that nobody has acknowledged may be missed ({why})");
             reasons.push(("ledger_unusable", words));
         }
         if let Some(h) = now.open {
@@ -1571,9 +1579,7 @@ impl LoadedModel {
                 || "a unit whose serial number was not stated".into(),
                 |s| format!("serial {s}"),
             );
-            // Its own reason, without the holds that it carried in turn.
-            let why = h.why();
-            let why = why.split(&format!(", and {EARLIER}")).next().unwrap_or(why);
+            let why = own_reason(&h);
             let words = format!(
                 "{EARLIER}: a check on {unit} of the model in {} held its run {} because {why}",
                 h.folder,
@@ -2065,7 +2071,7 @@ impl Previewed {
 fn open_hold_json(h: &Held) -> Value {
     let mut v = entry_json(&h.entry);
     v["seq"] = json!(h.seq);
-    v["why"] = json!(h.entry.action.note);
+    v["why"] = json!(h.entry.action.note.as_ref().map(|_| own_reason(h)));
     v["run_uid"] = json!(h.run_uid());
     v["folder"] = json!(h.folder);
     v

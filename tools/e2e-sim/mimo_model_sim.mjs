@@ -525,8 +525,9 @@ try {
 	// ---- 8: a hold that cannot be written -------------------------------------------------------------
 	// The service writes through this name, so a folder there keeps the ledger as it is.
 	const inTheWay = path.join(DATA_ROOT, `.${path.basename(ledger)}.tmp`);
-	// And a file where the register's folder belongs, while that is put away.
-	const register = path.join(DATA_ROOT, 'model_holds');
+	// And a file where the register's folder belongs, while that is put away. Simulate mode keeps
+	// its own data in a folder of the data root.
+	const register = path.join(DATA_ROOT, 'simulate', 'model_holds');
 	const registerWritable = (yes) => {
 		if (yes) {
 			fs.rmSync(register);
@@ -542,8 +543,9 @@ try {
 	await load(a, 'Step');
 	check('a new ledger is like any other', !(await tid(a, 'model-loaded-ledger-problem').isVisible()));
 	fs.mkdirSync(inTheWay);
-	registerWritable(false);
 	await startToCheck(a);
+	// Only now: no run starts from a model while the register cannot be written.
+	registerWritable(false);
 	await runCheck(a);
 	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*could be written neither/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
 	await tid(a, 'model-not-recorded').scrollIntoViewIfNeeded();

@@ -224,7 +224,7 @@ fn waits(held: &Held, e: &str) -> String {
          it can be written: {}.",
         held.folder,
         held.run_uid(),
-        unstopped(held.why()),
+        unstopped(super::model::own_reason(held)),
         unstopped(e)
     )
 }
