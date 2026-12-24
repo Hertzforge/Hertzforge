@@ -5,11 +5,13 @@
 //! - [`config`]: the configuration as sent, its checks, and the engine's setup;
 //! - [`view`]: what the engine holds, as the protocol says it;
 //! - [`run`]: the run and its thread, which steps the engine and writes the record;
-//! - [`records`]: what a run leaves in its run folder.
+//! - [`records`]: what a run leaves in its run folder;
+//! - [`caller`]: a run as one step of a series, with a stop for the caller.
 //!
 //! The measurement is `hertzforge-model-finder`'s. Only [`config`], [`view`] and [`run`]
 //! touch it.
 
+pub mod caller;
 pub mod config;
 pub mod records;
 pub mod run;

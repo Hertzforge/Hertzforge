@@ -7,7 +7,7 @@
 use hertzforge_explorer_host::slew::SlewLimits;
 use hertzforge_explorer_host::{AmplitudeRamp, ExplorerHostConfig};
 use sds_control::protocol::ErrorCode;
-use sds_control::server::Service;
+use sds_control::server::{Service, ServiceOptions};
 use serde_json::Map;
 
 /// The methods of the contract's table, in its order.
@@ -31,7 +31,12 @@ const EXPLORER_METHODS: [&str; 15] = [
 
 #[tokio::test]
 async fn explorer_methods_are_served() {
-    let svc = Service::new();
+    let root = std::env::temp_dir().join(format!("sds-explorer-contract-{}", std::process::id()));
+    let svc = Service::with_options(ServiceOptions {
+        data_root: root.clone(),
+        capture_root: Some(root),
+        ..ServiceOptions::default()
+    });
     let conn = svc.connect("explorer contract".into());
     // Every method of the contract's table is the service's: none is an unknown method,
     // whatever it answers without a configuration or control.

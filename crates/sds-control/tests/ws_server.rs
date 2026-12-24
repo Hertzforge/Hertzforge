@@ -3,7 +3,7 @@
 
 use futures_util::{SinkExt, StreamExt};
 use sds_control::codec;
-use sds_control::server::{self, Service};
+use sds_control::server::{self, Service, ServiceOptions};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -22,7 +22,13 @@ impl Client {
     async fn connect() -> (Client, Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(server::serve(listener, Service::new()));
+        let root = std::env::temp_dir().join(format!("sds-ws-server-{}", std::process::id()));
+        let service = Service::with_options(ServiceOptions {
+            data_root: root.clone(),
+            capture_root: Some(root),
+            ..ServiceOptions::default()
+        });
+        tokio::spawn(server::serve(listener, service));
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
             .await
             .expect("connects");

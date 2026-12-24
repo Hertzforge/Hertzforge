@@ -7,7 +7,8 @@
 //! The station's wrapper takes the drives to zero when it is dropped, so a thread that
 //! ends any way at all leaves nothing playing.
 
-use super::config::{narrow_dips_json, protections_json, Overrides, Protection, Ready, WireFinder};
+use super::caller::{Over, Stored};
+use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
 use crate::mimo::adapter::RunStation;
@@ -22,7 +23,8 @@ use crate::station;
 use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_model_finder::{
-    Ending, FinderState, Hold, ModelFinder, Prediction, Stated, StoppedAt, Trip,
+    refusal, words, BurstRefusal, Ending, FinderError, FinderState, Hold, ModelFinder, Prediction,
+    Refusal, Stated, StoppedAt, Trip,
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
@@ -33,6 +35,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// The outcome of a stop that was asked for.
+pub const OPERATOR_STOP: &str = "operator_stop";
 /// How often a waiting thread looks at its requests.
 const POLL: Duration = Duration::from_millis(20);
 /// The most often the state goes out while nothing in it but the exposure changes.
@@ -155,6 +159,9 @@ pub struct FinderRun {
     ramp: Mutex<Option<Arc<DriveRamp>>>,
     cmds: Mutex<Option<mpsc::Sender<Cmd>>>,
     request: Mutex<Option<EndRequest>>,
+    /// The hold the run waits at, as the state names it, and why.
+    hold: Mutex<Option<(&'static str, String)>>,
+    over: Mutex<Option<Over>>,
     publishing: Mutex<()>,
     /// Put around the simulator as the run opens it, so that a test can act on what the
     /// run reads and watch what it drives.
@@ -192,13 +199,9 @@ pub fn configured_view(run_id: &str, c: &Configured) -> FinderView {
         "identity": {"design": c.wire.stated.design, "unit": c.wire.stated.unit},
         "ceiling": ceiling_json(&c.ready, &c.overrides),
         "protections": protections_json(&c.overrides),
-        "narrow_dips": narrow_dips_json(&c.overrides),
         "hold": null, "model": null, "model_problem": null, "record": null, "end": null,
     });
-    merge(
-        &mut v,
-        view::unmeasured_json(&facts, c.overrides.narrow_dips_on()),
-    );
+    merge(&mut v, view::unmeasured_json(&facts));
     FinderView {
         state: "configured",
         json: v,
@@ -239,10 +242,22 @@ impl FinderRun {
             ramp: Mutex::new(None),
             cmds: Mutex::new(None),
             request: Mutex::new(None),
+            hold: Mutex::new(None),
+            over: Mutex::new(None),
             publishing: Mutex::new(()),
             #[cfg(test)]
             around: Mutex::new(None),
         }
+    }
+
+    /// How the run ended, once its record is closed.
+    pub(super) fn over(&self) -> Option<Over> {
+        lock(&self.over).clone()
+    }
+
+    /// The hold the run waits at now.
+    pub(super) fn held_at(&self) -> Option<(&'static str, String)> {
+        lock(&self.hold).clone()
     }
 
     pub fn view(&self) -> Arc<FinderView> {
@@ -342,6 +357,21 @@ impl FinderRun {
     pub fn frf(&self, gauge: usize, drive: usize) -> Option<Value> {
         let s = lock(&self.spectra);
         (!s.levels.is_empty()).then(|| view::frf_json(&self.facts, &s, gauge, drive))
+    }
+
+    /// `model_finder.frf_matrix`: of every level, or of those numbered in `only`. The
+    /// error is a number no level has.
+    pub fn frf_matrix(&self, only: Option<&[u64]>) -> Option<Result<Value, u64>> {
+        let s = lock(&self.spectra);
+        let n = s.levels.len();
+        let levels: Result<Vec<usize>, u64> = match only {
+            None => Ok((0..n).collect()),
+            Some(l) => l
+                .iter()
+                .map(|k| usize::try_from(*k).ok().filter(|k| *k < n).ok_or(*k))
+                .collect(),
+        };
+        (n > 0).then(|| levels.map(|l| view::frf_matrix_json(&self.facts, &s, &l)))
     }
 
     /// `model_finder.burst` for burst `n` (from 1).
@@ -520,7 +550,6 @@ impl FinderRun {
                 check: &self.check,
                 ceiling: ceiling_json(&self.ready, &self.overrides),
                 protections: protections_json(&self.overrides),
-                narrow_dips: narrow_dips_json(&self.overrides),
                 table: &table,
                 revision: ctx.revision,
                 class: built.station,
@@ -675,7 +704,7 @@ impl FinderRun {
                 live.finder.abort("the run could not go on");
                 return match self.requested() {
                     Some(r) if r.outcome == "aborted" => aborted_end(&r),
-                    _ => failed_end(&e.to_string()),
+                    _ => failed_end(&e),
                 };
             }
             match live.finder.state() {
@@ -741,6 +770,20 @@ impl FinderRun {
         v.json["part"] = Value::from(part);
         v.json["hold"] = hold_json;
         self.publish(v);
+        let why = format!("{message} {}", reasons.join(" "));
+        *lock(&self.hold) = Some((what, why.trim_end().to_owned()));
+        let end = self.wait_at(live, what, &actions, cmds);
+        *lock(&self.hold) = None;
+        end
+    }
+
+    fn wait_at(
+        &self,
+        live: &mut Live,
+        what: &'static str,
+        actions: &[Release],
+        cmds: &mpsc::Receiver<Cmd>,
+    ) -> Option<End> {
         loop {
             if let Some(r) = self.requested() {
                 return Some(self.asked_end(live, &r));
@@ -822,54 +865,85 @@ impl FinderRun {
         stopped_end(r, "the drives were at zero")
     }
 
+    /// The end of a run the engine ended by itself.
     fn done(&self, live: &Live, ending: &Ending) -> End {
-        match ending {
-            Ending::Completed => {
-                let top = view::highest_db(&live.finder, &self.facts);
-                let message = match top {
-                    // Less than the tenth it is written to is at the ceiling.
-                    Some(db) if db < -0.05 => format!(
-                        "The climb ended {}, the highest level reached.",
-                        view::under_ceiling(db)
-                    ),
-                    Some(_) => "Every level was measured.".to_owned(),
-                    None => "No level was reached; the model holds the survey alone.".to_owned(),
-                };
-                End::new("completed", message, false)
+        let at_ceiling = || {
+            match view::highest_db(&live.finder, &self.facts) {
+                // Less than the tenth it is written to is at the ceiling.
+                Some(db) if db < -0.05 => format!(
+                    "The climb ended {}, the highest level reached.",
+                    view::under_ceiling(db)
+                ),
+                Some(_) => "Every level was measured.".to_owned(),
+                None => "No level was reached; the model holds the survey alone.".to_owned(),
             }
-            Ending::Budget => End::new(
+        };
+        let climb = |outcome, reason, message: String| {
+            let mut end = End::new(outcome, message, false);
+            end.reason = Some(reason);
+            end
+        };
+        // The person who released the hold that ended the climb.
+        let released = |mut end: End, by: &dyn Fn(&Value) -> bool| {
+            let last = live.released.iter().find(|r| by(r));
+            end.by = last.and_then(|r| r["by"].as_str()).map(str::to_owned);
+            end
+        };
+        match ending {
+            Ending::Completed => End::new("completed", at_ceiling(), false),
+            Ending::NotReached { .. } => climb("completed", "not_reached", at_ceiling()),
+            Ending::Budget { .. } => climb(
                 "budget",
-                "The next level would have passed the exposure budget or the most bursts a run \
-                 may play, so the climb ended.",
-                false,
+                "exposure_budget",
+                "The next level would have passed the exposure budget, so the climb ended.".into(),
             ),
-            Ending::Refused(why) => End::new(
-                "refused_level",
-                super::config::sentence(&format!(
-                    "the next level was refused before it was played: {}",
-                    why.join("; ")
-                )),
-                false,
+            Ending::MostBursts { bursts, .. } => climb(
+                "budget",
+                "most_bursts",
+                format!(
+                    "The climb had played {}, the most a run may play, and ended before its \
+                     next level.",
+                    words::count(*bursts, "burst")
+                ),
+            ),
+            Ending::Refused(why) => {
+                let mut end = End::new(
+                    "refused_level",
+                    format!(
+                        "The next level was refused before it was played: {}",
+                        refusal::words(why)
+                    ),
+                    false,
+                );
+                end.reason = why.first().map(burst_refusal_name);
+                end
+            }
+            Ending::FarOver(_) => released(
+                climb(
+                    "climb_ended",
+                    "far_over",
+                    "A burst read far over a response limit, so no higher level was played.".into(),
+                ),
+                &|r| r["hold"] == "far_over",
+            ),
+            Ending::EndedAtHold => released(
+                climb(
+                    "climb_ended",
+                    "ended_at_hold",
+                    "The climb was ended at a hold.".into(),
+                ),
+                &|r| r["action"] == Release::EndClimb.name(),
             ),
             Ending::Stopped => match self.requested() {
                 Some(r) if r.outcome == "aborted" => aborted_end(&r),
                 Some(r) => stopped_end(&r, "the drives were ramped down"),
-                None => {
-                    // The hold that ended it: a later one is of the closing survey.
-                    let last = live.released.iter().find(|r| {
-                        r["action"] == Release::EndClimb.name() || r["hold"] == "far_over"
-                    });
-                    let words = match last {
-                        Some(r) if r["action"] == Release::Continue.name() => {
-                            "A burst read far over a response limit, so no higher level was played."
-                        }
-                        _ => "The climb was ended at a hold.",
-                    };
-                    let mut end = End::new("climb_ended", words, false);
-                    end.by = last.and_then(|r| r["by"].as_str()).map(str::to_owned);
-                    end
-                }
+                None => End::new(
+                    "failed",
+                    "The run was stopped and nobody asked for it.",
+                    true,
+                ),
             },
+            Ending::Failed(e) => failed_end(e),
         }
     }
 
@@ -964,7 +1038,12 @@ impl FinderRun {
         live.sent = Instant::now();
         // A burst that cannot be worked out ends the run at its own step, by name.
         let next = live.finder.next_burst().ok().flatten();
-        let v = self.read(live, state, next.as_ref());
+        let mut v = self.read(live, state, next.as_ref());
+        if changed && next.is_some() {
+            // The levels to come, from the model as it is now.
+            let coming = live.finder.outlook().unwrap_or_default();
+            view::predict_rows(&mut v.json["plan"], &self.facts, &coming);
+        }
         let part = v.json["part"].clone();
         let part_now = match live.finder.state() {
             FinderState::Noise => "noise",
@@ -1013,6 +1092,23 @@ impl FinderRun {
                 Some(json!({"content_hash": model["content_hash"], "folder": model["folder"]})),
             );
         }
+        let stored = match &problem {
+            Value::String(why) => Err(why.clone()),
+            _ => Ok(Stored {
+                folder: live.folder.join("model"),
+                content_hash: model["content_hash"].as_str().unwrap_or_default().into(),
+            }),
+        };
+        let closing = live.finder.closing();
+        let over = Over {
+            outcome: end.outcome,
+            reason: end.reason,
+            message: end.message.clone(),
+            by: end.by.clone(),
+            model: stored,
+            closing: closing.map(|c| c.last().1.verdict),
+            coming_back: closing.is_some_and(|c| c.coming_back),
+        };
         v.json["model"] = model;
         v.json["model_problem"] = problem;
         end.at_unix = now_unix();
@@ -1036,6 +1132,7 @@ impl FinderRun {
         drop(finder);
         record.finish(map);
         self.publish(v);
+        *lock(&self.over) = Some(over);
     }
 
     /// The model stored in the run's folder, or why there is none.
@@ -1117,7 +1214,7 @@ impl Live {
 #[derive(Debug, Clone, PartialEq)]
 struct End {
     outcome: &'static str,
-    /// What the engine refused to go on for, when it is one the protocol names.
+    /// What ended it, by the name the protocol gives that.
     reason: Option<&'static str>,
     message: String,
     emergency_stop: bool,
@@ -1147,28 +1244,39 @@ impl End {
     }
 }
 
-/// The engine's refusals the protocol names, by how each begins. The engine gives words
-/// alone, so this is the one place that reads them.
-fn refusal_name(words: &str) -> Option<&'static str> {
-    let has = |s: &str| words.contains(s);
-    if has("The gauges do not follow the drives") {
-        Some("poor_coherence")
-    } else if has("against its limit at") && has("with the drives at zero") {
-        Some("limit_in_noise")
-    } else if has("Control gauge ") {
-        Some("control_gauge")
-    } else if has("The survey stays ") || has("The survey reached ") {
-        Some("survey_too_low")
-    } else {
-        None
+/// `end.reason` of a run that could not go on.
+fn failure_name(e: &FinderError) -> Option<&'static str> {
+    Some(match e {
+        FinderError::Refused(why) => match why {
+            Refusal::PoorCoherence { .. } => "poor_coherence",
+            Refusal::LimitInNoise { .. } => "limit_in_noise",
+            Refusal::ControlUnderLimit { .. }
+            | Refusal::ControlSilent { .. }
+            | Refusal::ControlLow { .. } => "control_gauge",
+            Refusal::SurveyTooLow { .. } => "survey_too_low",
+        },
+        FinderError::Law(_) => "law_failed",
+        FinderError::Numbers(_) => "not_worked_out",
+        FinderError::Station(_) => "station_failed",
+        // Faults of this program, not of a run.
+        FinderError::Config(_) | FinderError::BadState(_) => return None,
+    })
+}
+
+/// `end.reason` of a climb whose next burst was refused.
+fn burst_refusal_name(why: &BurstRefusal) -> &'static str {
+    match why {
+        BurstRefusal::DriveCeiling { .. } => "drive_ceiling",
+        BurstRefusal::ResponseLimit { .. } => "response_limit",
+        BurstRefusal::ShakerRating { .. } => "shaker_rating",
     }
 }
 
 /// The end of a run the engine could not go on with.
-fn failed_end(words: &str) -> End {
-    let message = super::config::sentence(&format!("the run could not go on: {words}"));
+fn failed_end(e: &FinderError) -> End {
+    let message = super::config::sentence(&format!("the run could not go on: {e}"));
     let mut end = End::new("failed", message, true);
-    end.reason = refusal_name(words);
+    end.reason = failure_name(e);
     end
 }
 

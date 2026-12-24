@@ -115,11 +115,49 @@ impl Measured {
         &self.coherence
     }
 
+    /// One gauge's response per unit of drive on a line of the grid.
+    pub(crate) fn row(&self, line: usize, gauge: usize) -> &[C64] {
+        let at = ((line - self.band.0) * self.gauges + gauge) * self.drives;
+        &self.row[at..at + self.drives]
+    }
+
+    /// The power of a gauge that the drives do not explain on a line of the grid, for one
+    /// average, made up for the directions fitted to it.
+    pub(crate) fn unexplained(&self, line: usize, gauge: usize) -> f64 {
+        let n = averages(self.frames());
+        let left = 1.0 - self.coherence(line, gauge);
+        let auto = self.est.auto[line * self.gauges + gauge];
+        auto * left / (n - self.drives as f64).max(1.0)
+    }
+
+    /// The drive `g` has on the line `at` over what this measurement had on `line`, summed
+    /// over the directions that were driven: times [`Self::unexplained`], it is the mean
+    /// square error of the response worked out for `g`.
+    pub(crate) fn spread(&self, line: usize, g: &HermitianStack, at: usize) -> f64 {
+        let (d, l) = (self.drives, line - self.band.0);
+        let most = self.power[l * d];
+        let mut sum = 0.0;
+        for j in 0..d {
+            let p = self.power[l * d + j];
+            if p <= 0.0 || p < DRIVEN * most {
+                continue;
+            }
+            let v = |r: usize| self.vectors[(l * d + r) * d + j];
+            let mut has = 0.0;
+            for a in 0..d {
+                for b in 0..d {
+                    has += (v(a).conj() * g.get(at, a, b) * v(b)).re;
+                }
+            }
+            sum += has.max(0.0) / p;
+        }
+        sum
+    }
+
     /// One gauge's response per unit of drive on a line of the grid, over the
     /// directions that were driven.
     pub(crate) fn driven_row(&self, line: usize, gauge: usize, out: &mut [C64]) {
-        let at = ((line - self.band.0) * self.gauges + gauge) * self.drives;
-        out.copy_from_slice(&self.row[at..at + self.drives]);
+        out.copy_from_slice(self.row(line, gauge));
     }
 
     /// Each gauge's rms over the band.

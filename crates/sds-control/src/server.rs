@@ -333,11 +333,10 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, \
     model_finder.configure, model_finder.validate, model_finder.config, \
-    model_finder.set_ceiling, model_finder.set_protection, model_finder.set_narrow_dips, \
-    model_finder.arm, \
+    model_finder.set_ceiling, model_finder.set_protection, model_finder.arm, \
     model_finder.start, model_finder.release, model_finder.stop, model_finder.abort, \
     model_finder.reset, model_finder.clear, model_finder.status, model_finder.log, \
-    model_finder.frf, model_finder.burst, model_finder.live, laws.list, laws.import, laws.check, sim.profiles, \
+    model_finder.frf, model_finder.burst, model_finder.live, model_finder.frf_matrix, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
@@ -1302,10 +1301,6 @@ fn unix_ms() -> u128 {
 }
 
 impl Service {
-    pub fn new() -> Arc<Service> {
-        Service::with_options(ServiceOptions::default())
-    }
-
     /// The table the service starts with: the one it kept, restored and waiting to
     /// be applied, when it keeps one and the file passes the service's checks;
     /// otherwise the starting table, with the reason the file was not used.
@@ -3219,7 +3214,6 @@ impl Service {
             "model_finder.config" => Ok(self.model_finder_config().await),
             "model_finder.set_ceiling" => self.model_finder_set_ceiling(conn, params).await,
             "model_finder.set_protection" => self.model_finder_set_protection(conn, params).await,
-            "model_finder.set_narrow_dips" => self.model_finder_set_narrow_dips(conn, params).await,
             "model_finder.arm" => self.model_finder_arm(conn).await,
             "model_finder.start" => self.model_finder_start(conn).await,
             "model_finder.release" => self.model_finder_release(conn, params).await,
@@ -3232,6 +3226,7 @@ impl Service {
             "model_finder.frf" => self.model_finder_spectra("frf", params).await,
             "model_finder.burst" => self.model_finder_spectra("burst", params).await,
             "model_finder.live" => self.model_finder_spectra("live", params).await,
+            "model_finder.frf_matrix" => self.model_finder_frf_matrix(params).await,
             "recorder.configure" => self.recorder_configure(conn, params).await,
             "recorder.config" => Ok(self.recorder_config().await),
             "recorder.start" => self.recorder_start(conn, params).await,

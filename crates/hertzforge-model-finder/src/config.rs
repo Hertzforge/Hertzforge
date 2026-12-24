@@ -3,7 +3,6 @@
 //! Nothing here is read from a file. [`FinderConfig::validate`] returns the first
 //! problem in words that say what to change.
 
-use crate::tracks::NarrowDips;
 use crate::within::WithinBounds;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_mimo_random::{ConfigError, DriveSpec, LimitSpec, ReferenceSpec};
@@ -76,6 +75,8 @@ pub struct SurveySettings {
     /// A gauge near its limit may keep the survey this far under its level, dB. Further
     /// under, a control reads low or a limit is wrong, and the search stops.
     pub most_short_db: f64,
+    /// The most closing surveys, one after the other, while the article comes back.
+    pub most_closing: usize,
 }
 
 /// The limit on the measured response at every line.
@@ -237,9 +238,6 @@ pub struct FinderConfig {
     pub growth_cap_db: f64,
     pub bands: VerdictBands,
     pub protections: ProtectionSet,
-    /// One more burst at the top level the climb reached, with narrower dips. `None`
-    /// leaves it out.
-    pub narrow_dips: Option<NarrowDips>,
     /// The most the run may put on the article, in seconds at the ceiling. `None` allows
     /// three times what the plan comes to.
     pub exposure_budget_s: Option<f64>,
@@ -289,11 +287,11 @@ impl FinderConfig {
                 most_step_db: 10.0,
                 most_rise_db: 40.0,
                 most_short_db: 12.0,
+                most_closing: 6,
             },
             growth_cap_db: 3.0,
             bands: VerdictBands::default(),
             protections: ProtectionSet::default(),
-            narrow_dips: None,
             exposure_budget_s: None,
             most_bursts: 24,
             least_step_db: 0.75,
@@ -498,7 +496,10 @@ impl FinderConfig {
             "a survey needs at least nine frames and more than two for each drive",
         )?;
         need(
-            finite(s.start_vrms) && finite(s.tolerance_db) && s.max_steps >= 1,
+            finite(s.start_vrms)
+                && finite(s.tolerance_db)
+                && s.max_steps >= 1
+                && s.most_closing >= 1,
             "the survey's start level, tolerance and number of steps must be above zero",
         )?;
         need(
@@ -560,18 +561,6 @@ impl FinderConfig {
             need(
                 n.octaves >= 0.1 && n.octaves <= 2.0 && (0.0..=30.0).contains(&n.over_db),
                 "the neighbor bound needs a width of 0.1 to 2 octaves and 0 to 30 dB",
-            )?;
-        }
-        if let Some(n) = self.narrow_dips {
-            let widest = self.protections.widened_dips.map(|w| w.shift);
-            need(
-                widest.is_some_and(|w| n.least_shift > 0.0 && n.least_shift <= w)
-                    && (0.0..=10.0).contains(&n.carried_share)
-                    && (0.0..=20.0).contains(&n.growth_cap_db)
-                    && self.protections.measured_limit.is_some()
-                    && self.protections.neighbor_bound.is_some(),
-                "the last burst with narrower dips needs all three protections on, a width above \
-                 zero and no more than the dips' own, and a growth cap that is not negative",
             )?;
         }
         let v = &self.bands;

@@ -483,7 +483,6 @@ pub const TABLE: &[Method] = &[
     // How hard and how safely the climb drives: a person's, with a reason.
     m("model_finder.set_ceiling", PersonOnly),
     m("model_finder.set_protection", PersonOnly),
-    m("model_finder.set_narrow_dips", PersonOnly),
     m("model_finder.arm", Run),
     m("model_finder.start", Run),
     // Going on after an abrupt step, or any other hold.
@@ -497,6 +496,7 @@ pub const TABLE: &[Method] = &[
     m("model_finder.frf", Read),
     m("model_finder.burst", Read),
     m("model_finder.live", Read),
+    m("model_finder.frf_matrix", Read),
     // Control laws: a law brought into the controller is a person's choice.
     m("laws.list", Read),
     m("laws.import", PersonOnly),

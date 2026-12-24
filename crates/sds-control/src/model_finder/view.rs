@@ -13,10 +13,12 @@ use hertzforge_mimo_random::{guards, ReferenceSpec};
 use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::engine::SurveyRecord;
 use hertzforge_model_finder::level::{InHand, Measured};
-use hertzforge_model_finder::shape::Shaper;
+use hertzforge_model_finder::refusal;
+use hertzforge_model_finder::shape::{Notch, Shaper};
 use hertzforge_model_finder::watch::{referred, worst_line};
+use hertzforge_model_finder::words;
 use hertzforge_model_finder::{
-    Burst, BurstKind, BurstOutcome, Hold, ModelFinder, NowPlaying, PlanPart, Prediction,
+    Burst, BurstKind, BurstOutcome, Closing, Hold, ModelFinder, NowPlaying, PlanPart, Prediction,
     StepVerdict, Verdict, WorstLine, WorstMeasured, DOSE_EXPONENTS,
 };
 use hertzforge_sdm::{linalg, MatrixStack, C64};
@@ -112,7 +114,7 @@ impl Facts {
             ladder_db: c.ladder_db.clone(),
             budget_s: r.plan.budget_s,
             planned_s: (
-                time(|p| !matches!(p, PlanPart::Level(_) | PlanPart::NarrowDips(_))),
+                time(|p| !matches!(p, PlanPart::Level(_))),
                 time(|p| matches!(p, PlanPart::Level(_))),
             ),
         }
@@ -208,7 +210,6 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
             let (part, level) = match row.what {
                 PlanPart::OpeningSurvey(n) => (survey_part(n), None),
                 PlanPart::Level(db) => ("level", Some(db)),
-                PlanPart::NarrowDips(db) => ("narrow_dips", Some(db)),
                 PlanPart::ClosingSurvey => ("closing_survey", None),
             };
             let at = start;
@@ -218,7 +219,7 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
                    "control_rms": per_channel(&c.controls, row.control_rms.iter().copied()),
                    "start_s": num(at), "time_s": num(row.time_s),
                    "full_level_s": num(row.full_level_s),
-                   "ceiling_s": num(row.full_level_s * to_ceiling)})
+                   "ceiling_s": num(row.full_level_s * to_ceiling), "predicted": null})
         })
         .collect();
     let entry: &[f64] = match c.protections.measured_limit {
@@ -318,7 +319,7 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
             ),
             Some(on),
         ),
-        BurstOutcome::Refused(why) => ("refused", why.join(" "), None),
+        BurstOutcome::Refused(why) => ("refused", refusal::words(why), None),
         BurstOutcome::Overloaded(c) => ("overloaded", overloaded_words(c), None),
         BurstOutcome::Stopped => (
             "stopped",
@@ -330,10 +331,14 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
 }
 
 fn overloaded_words(channels: &[u32]) -> String {
-    let list: Vec<String> = channels.iter().map(u32::to_string).collect();
+    let (input, it) = if channels.len() == 1 {
+        ("input", "it")
+    } else {
+        ("inputs", "they")
+    };
     format!(
-        "The input of channel {} was overloaded, so what it measured cannot be used.",
-        list.join(", ")
+        "The {input} of {} overloaded, so what {it} measured cannot be used.",
+        words::channels("channel", channels)
     )
 }
 
@@ -375,7 +380,39 @@ fn kind_name(k: BurstKind) -> &'static str {
         BurstKind::Ladder => "ladder",
         BurstKind::HalfStep => "half_step",
         BurstKind::Retry => "retry",
-        BurstKind::NarrowDips => "narrow_dips",
+    }
+}
+
+/// The lines each shaper lowers.
+fn lowered_json(lines: [usize; 4]) -> Value {
+    let on = |s: Shaper| lines[s as usize];
+    json!({"neighbor_bound": on(Shaper::NeighborBound), "widened_dips": on(Shaper::WidenedDips),
+           "growth_cap": on(Shaper::GrowthCap), "response_limits": on(Shaper::ResponseLimit)})
+}
+
+fn notch_json(f: &Facts, n: &Notch) -> Value {
+    let by = match n.by {
+        Shaper::NeighborBound => "neighbor_bound",
+        Shaper::WidenedDips => "widened_dips",
+        Shaper::GrowthCap => "growth_cap",
+        Shaper::ResponseLimit => "response_limits",
+    };
+    json!({"from_hz": num(f.hz(n.from)), "to_hz": num(f.hz(n.to)), "hz": num(f.hz(n.line)),
+           "depth_db": num(n.depth_db), "by": by, "channel": n.gauge.map(|g| f.channel(g))})
+}
+
+/// Put each level's prediction in its row of the plan. A level that is not among `coming`
+/// keeps the one it had.
+pub fn predict_rows(plan: &mut Value, f: &Facts, coming: &[Prediction]) {
+    let rows = plan["rows"].as_array_mut().into_iter().flatten();
+    for row in rows {
+        let Some(level) = row["level_db"].as_f64() else {
+            continue;
+        };
+        let its = |p: &&Prediction| (p.asked_db - level).abs() < 0.05;
+        if let Some(p) = coming.iter().find(its) {
+            row["predicted"] = prediction_json(f, p);
+        }
     }
 }
 
@@ -398,7 +435,9 @@ pub fn prediction_json(f: &Facts, p: &Prediction) -> Value {
             json!({"channel": r.channel, "label": r.label, "predicted": num(r.predicted),
                    "rating": num(r.rating), "percent": fin(100.0 * r.share)})
         }).collect::<Vec<_>>(),
-        "refused": p.refused,
+        "lowered_lines": lowered_json(p.lowered),
+        "notches": p.notches.iter().map(|n| notch_json(f, n)).collect::<Vec<_>>(),
+        "refused": p.refused.iter().map(ToString::to_string).collect::<Vec<_>>(),
     })
 }
 
@@ -452,7 +491,6 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
         })
         .collect();
     let headroom = level.map_or(Vec::new(), |l| headroom(m, f, b, &l.measured));
-    let lowered = |s: Shaper| b.shaping.lines(s).len();
     json!({
         "n": k + 1, "asked_db": rounded(b.asked_db), "response_db": num(f.ceiling_db + b.asked_db),
         "kind": kind_name(b.kind),
@@ -469,10 +507,7 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
                 json!({"exponent": num(*m), "seconds": num(s)})
             }).collect::<Vec<_>>()})
         }),
-        "lowered_lines": {"neighbor_bound": lowered(Shaper::NeighborBound),
-                          "widened_dips": lowered(Shaper::WidenedDips),
-                          "growth_cap": lowered(Shaper::GrowthCap),
-                          "response_limits": lowered(Shaper::ResponseLimit)},
+        "lowered_lines": lowered_json(Shaper::ALL.map(|s| b.shaping.lines(s).len())),
         "verdict": b.verdict.as_ref().map(|v| verdict_json(f, v)),
     })
 }
@@ -548,9 +583,9 @@ pub fn measured_json(
         .collect();
     let mut driven: f64 = m.opening().iter().map(|s| s.time_s).sum();
     driven += m.bursts().iter().map(|b| b.time_s).sum::<f64>();
-    if let Some((s, _)) = m.closing() {
-        surveys.push(survey_json("closing_survey", s));
-        driven += s.time_s;
+    driven += m.closings().iter().map(|(s, _)| s.time_s).sum::<f64>();
+    if let Some(c) = m.closing() {
+        surveys.push(survey_json("closing_survey", &c.last().0));
     }
     let highest = highest_db(m, f);
     let to_come: Vec<f64> = f
@@ -619,7 +654,10 @@ pub fn measured_json(
                "left_s": num((f.budget_s - m.exposure_s()).max(0.0)),
                "highest": if m.levels().is_empty() { json!([]) } else { per_channel(&channels, most) }}),
     );
-    out.insert("closing".into(), closing_json(f, m));
+    out.insert(
+        "closing".into(),
+        m.closing().map_or(Value::Null, |c| closing_json(f, c)),
+    );
     out
 }
 
@@ -629,17 +667,16 @@ fn upcoming_json(f: &Facts, asked_db: f64, kind: BurstKind) -> Value {
 }
 
 /// The members [`measured_json`] gives, before anything is measured.
-pub fn unmeasured_json(f: &Facts, narrow_dips: bool) -> Map<String, Value> {
+pub fn unmeasured_json(f: &Facts) -> Map<String, Value> {
     let levels = f.ladder_db.len();
     let left = 3.0 * f.planned_s.0 + levels as f64 * f.planned_s.1;
-    let ladder = f.ladder_db.iter().map(|db| (*db, BurstKind::Ladder));
-    let top = f.ladder_db.last().filter(|_| narrow_dips);
-    let coming = ladder.chain(top.map(|db| (*db, BurstKind::NarrowDips)));
-    let coming: Vec<Value> = coming.map(|(db, k)| upcoming_json(f, db, k)).collect();
-    let clock_left = 3.0 * f.planned_s.0 + coming.len() as f64 * f.planned_s.1;
+    let ladder = f.ladder_db.iter();
+    let coming: Vec<Value> = ladder
+        .map(|db| upcoming_json(f, *db, BurstKind::Ladder))
+        .collect();
     let v = json!({
         "clock": {"started_unix": null, "elapsed_s": 0.0, "driven_s": 0.0,
-                  "left_s": num(clock_left)},
+                  "left_s": num(left)},
         "playing": null, "next": null, "upcoming": coming,
         "progress": {"next_db": f.ladder_db.first().map(|x| rounded(*x)), "levels_done": 0,
                      "levels_planned": levels, "driven_s": 0.0, "left_s": num(left)},
@@ -685,8 +722,28 @@ fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
     Value::Array(rows.collect())
 }
 
-fn closing_json(f: &Facts, m: &ModelFinder) -> Value {
-    m.closing().map_or(Value::Null, |(_, c)| check_json(f, c))
+fn closing_json(f: &Facts, c: &Closing) -> Value {
+    let mut v = check_json(f, &c.last().1);
+    let after = words::seconds(c.after_s());
+    if c.coming_back {
+        v["verdict"] = "coming_back".into();
+        v["label"] = "Still Coming Back".into();
+        v["message"] = format!(
+            "The article had not come back from the climb {after} after it. The \
+                 closing surveys were getting nearer to the opening one and none matched it. \
+                 Check the model again once the article has rested."
+        )
+        .into();
+    } else if c.taken.len() > 1 && v["verdict"] == "current" {
+        v["message"] = format!(
+            "The closing survey taken {after} after the climb matches the opening \
+                 one. The article needed that time to come back."
+        )
+        .into();
+    }
+    v["surveys"] = c.taken.len().into();
+    v["after_s"] = num(c.after_s());
+    v
 }
 
 fn check_json(f: &Facts, c: &Check) -> Value {
@@ -715,7 +772,8 @@ fn check_json(f: &Facts, c: &Check) -> Value {
         Judged::NotJudgedBurst => (
             "not_judged_burst",
             "Not Judged",
-            "The closing survey could not be judged: its measurement was too poor.",
+            "The closing survey could not be judged: its averages scatter as much as the difference \
+             it read.",
         ),
         Judged::ComparedOnly => (
             "compared_only",
@@ -777,11 +835,11 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
             "far_over",
             format!("A burst read far over a response limit. {WAITS}"),
             vec![format!(
-                "Gauge {} read {:.1} dB over its limit at {:.2} Hz, over {} frames {}.",
+                "Gauge {} read {:.1} dB over its limit at {:.2} Hz, over {} {}.",
                 f.channel(w.at.gauge),
                 w.at.over_db,
                 f.hz(w.at.line),
-                w.frames,
+                words::count(w.frames, "frame"),
                 under(w.stage_db, "the level asked for")
             )],
         ),
@@ -1028,6 +1086,55 @@ pub fn frf_json(f: &Facts, s: &Spectra, gauge: usize, drive: usize) -> Value {
            "levels": levels.collect::<Vec<_>>(), "surveys": surveys.collect::<Vec<_>>()})
 }
 
+/// The most values `model_finder.frf_matrix` answers with, over every level, gauge, drive
+/// and point: about half a megabyte as text.
+const MATRIX_VALUES: usize = 60_000;
+/// The most points of one of its curves.
+const MATRIX_POINTS: usize = 256;
+
+/// `x` to four figures, as many as a small plot shows.
+fn four_figures(x: f64) -> Value {
+    if x == 0.0 || !x.is_finite() {
+        return num(x);
+    }
+    let digits = (3 - x.abs().log10().floor() as i32).clamp(0, 300);
+    let scale = 10f64.powi(digits);
+    num((x * scale).round() / scale)
+}
+
+/// `model_finder.frf_matrix` for the levels numbered in `levels`: the magnitude of every
+/// pair, each point the largest of the lines it stands for, so that no peak is lost.
+pub fn frf_matrix_json(f: &Facts, s: &Spectra, levels: &[usize]) -> Value {
+    let (gauges, drives) = (f.gauges.len(), f.drives.len());
+    let curves = levels.len().max(1) * gauges * drives;
+    let points = (MATRIX_VALUES / curves).clamp(1, MATRIX_POINTS);
+    let n = f.band.1 - f.band.0;
+    let step = n.div_ceil(points).max(1);
+    let groups: Vec<_> = (0..n).step_by(step).map(|a| a..(a + step).min(n)).collect();
+    let middle = |r: &std::ops::Range<usize>| f.band.0 + (r.start + r.end - 1) / 2;
+    let curve = |l: &LevelSpectra, g: usize, d: usize| -> Vec<Value> {
+        let largest = |r: &std::ops::Range<usize>| {
+            let all = r.clone().map(|i| l.response.get(i, g, d).norm());
+            all.fold(0.0, f64::max)
+        };
+        groups.iter().map(|r| four_figures(largest(r))).collect()
+    };
+    let level = |k: &usize| {
+        let l = &s.levels[*k];
+        let row = |g| (0..drives).map(|d| curve(l, g, d)).collect::<Vec<_>>();
+        json!({"level": k, "level_db": l.level_db.map_or(Value::Null, rounded),
+               "magnitude": (0..gauges).map(row).collect::<Vec<_>>()})
+    };
+    json!({
+        "gauges": f.gauges.iter().map(|(c, u)| json!({"channel": c, "unit": format!("{u}/V")}))
+            .collect::<Vec<_>>(),
+        "drives": f.drives.iter().map(|d| d.0).collect::<Vec<_>>(),
+        "frequency_hz": groups.iter().map(|r| num(f.hz(middle(r)))).collect::<Vec<_>>(),
+        "lines_per_point": step,
+        "levels": levels.iter().map(level).collect::<Vec<_>>(),
+    })
+}
+
 /// `model_finder.live` for the gauge at place `gauge`.
 pub fn live_json(f: &Facts, s: &Spectra, gauge: usize) -> Value {
     let lines = f.lines();
@@ -1090,8 +1197,8 @@ mod tests {
         }
     }
 
-    fn closing(verdict: Judged, whole: f64, gauge: f64) -> Value {
-        let f = Facts {
+    fn facts() -> Facts {
+        Facts {
             gauges: vec![(3, "g".into()), (7, "g".into())],
             drives: vec![(1, 1.0)],
             controls: 2,
@@ -1102,37 +1209,41 @@ mod tests {
             ladder_db: Vec::new(),
             budget_s: 1.0,
             planned_s: (0.0, 0.0),
-        };
+        }
+    }
+
+    fn check(verdict: Judged, whole: f64, gauge: f64) -> Check {
         let gauges = [(0, 0.01), (1, gauge)].map(|(gauge, value)| GaugeReading {
             gauge,
             worst: Some(at(value)),
             judged: 1.0,
             is_change: value > 0.1,
         });
-        check_json(
-            &f,
-            &Check {
-                verdict,
-                reading: Some(Reading {
-                    method: "test".into(),
-                    whole_band_median: 0.01,
-                    worst_third_octave: at(whole),
-                    resonance_shifts: Vec::new(),
-                    resonances_appeared: Vec::new(),
-                    resonances_gone: Vec::new(),
-                    significant_line_fraction: 0.1,
-                    worst_gauge: None,
-                    gauges_not_judged: None,
-                }),
-                gauges: gauges.into(),
-                alarms: Alarms::default(),
-                gates: Gates::default(),
-                sorting: Vec::new(),
-                extent: Extent::Nowhere,
-                delay: None,
-                worst_band_noise: None,
-            },
-        )
+        Check {
+            verdict,
+            reading: Some(Reading {
+                method: "test".into(),
+                whole_band_median: 0.01,
+                worst_third_octave: at(whole),
+                resonance_shifts: Vec::new(),
+                resonances_appeared: Vec::new(),
+                resonances_gone: Vec::new(),
+                significant_line_fraction: 0.1,
+                worst_gauge: None,
+                gauges_not_judged: None,
+            }),
+            gauges: gauges.into(),
+            alarms: Alarms::default(),
+            gates: Gates::default(),
+            sorting: Vec::new(),
+            extent: Extent::Nowhere,
+            delay: None,
+            worst_band_noise: None,
+        }
+    }
+
+    fn closing(verdict: Judged, whole: f64, gauge: f64) -> Value {
+        check_json(&facts(), &check(verdict, whole, gauge))
     }
 
     /// The reading is over all gauges, so a verdict that one gauge makes says which one.
@@ -1150,6 +1261,78 @@ mod tests {
             let message = said["message"].as_str().unwrap();
             assert!(!message.contains("by itself"), "{message}");
         }
+    }
+
+    /// Many channels, levels and lines still make an answer of bounded size, and each point
+    /// is the largest of its lines.
+    #[test]
+    fn the_matrix_of_every_pair_is_bounded_and_keeps_its_peaks() {
+        let (gauges, drives, lines) = (24, 8, 5000);
+        let mut f = facts();
+        f.gauges = (0..gauges as u32).map(|c| (c, "g".into())).collect();
+        f.drives = (0..drives as u32).map(|c| (100 + c, 1.0)).collect();
+        f.band = (10, 10 + lines);
+        let mut response = MatrixStack::zeros(lines, gauges, drives);
+        response.set(4321, 5, 3, C64::new(0.0, 1234.56));
+        let level = LevelSpectra {
+            level_db: None,
+            response,
+            coherence: Vec::new(),
+            singular: Vec::new(),
+            singulars: drives,
+        };
+        let s = Spectra {
+            levels: vec![level; 9],
+            ..Spectra::default()
+        };
+        let every: Vec<usize> = (0..9).collect();
+        let all = frf_matrix_json(&f, &s, &every);
+        let curve = |v: &Value, l: usize| v["levels"][l]["magnitude"][5][3].clone();
+        let points = curve(&all, 8).as_array().unwrap().len();
+        assert!(points * 9 * gauges * drives <= MATRIX_VALUES, "{points}");
+        assert!(all.to_string().len() < 1 << 20);
+        let one = frf_matrix_json(&f, &s, &[2]);
+        for v in [curve(&all, 8), curve(&one, 0)] {
+            assert!(v.as_array().unwrap().contains(&num(1235.0)), "{v}");
+        }
+        assert_eq!(curve(&one, 0).as_array().unwrap().len(), 250);
+        assert_eq!(four_figures(0.000123456), num(0.0001235));
+    }
+
+    #[test]
+    fn an_overloaded_input_is_named_in_the_singular() {
+        assert!(overloaded_words(&[3]).starts_with("The input of channel 3 overloaded"));
+        assert!(overloaded_words(&[3, 4]).starts_with("The inputs of channels 3 and 4 overloaded"));
+    }
+
+    #[test]
+    fn an_article_on_its_way_back_is_said_in_its_own_words() {
+        let said = |verdicts: &[Judged], coming_back| {
+            let survey = |v: &Judged| {
+                let time = SurveyRecord {
+                    started_unix: 0.0,
+                    time_s: 21.0,
+                    ceiling_s: 0.1,
+                };
+                (time, check(*v, 0.3, 0.3))
+            };
+            let taken = verdicts.iter().map(survey).collect();
+            closing_json(&facts(), &Closing { taken, coming_back })
+        };
+        let v = said(&[Judged::Changed, Judged::Drifted], true);
+        assert_eq!(v["verdict"], "coming_back");
+        assert_eq!(v["label"], "Still Coming Back");
+        assert_eq!(v["surveys"], 2);
+        assert_eq!(v["after_s"].as_f64(), Some(21.0));
+        let v = said(&[Judged::Changed, Judged::Changed], false);
+        assert_eq!(v["verdict"], "changed");
+        let v = said(&[Judged::Changed, Judged::Current], false);
+        assert_eq!(v["verdict"], "current");
+        let message = v["message"].as_str().unwrap();
+        assert!(
+            message.contains("needed that time to come back"),
+            "{message}"
+        );
     }
 
     #[test]

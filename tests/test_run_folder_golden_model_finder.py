@@ -6,7 +6,7 @@ that was set, the setup with its plan, a record per burst, the exposure and the 
 model's identity; the model in the folder opens with its own reader; a copy cut off part way
 converts with what it holds; and `docs/run-folder.md` lists exactly what the run saves.
 
-The folder's streams are cut to their first 128 frames (`cut_from_frames`)."""
+The folder's streams are cut to their first 32 frames (`cut_from_frames`)."""
 
 from __future__ import annotations
 

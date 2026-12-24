@@ -14,11 +14,12 @@ use crate::level::{self, compare, InHand, Measured};
 use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 use crate::plan::{burst_s, entry_frames, frames_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
-use crate::shape::{moved_worst, shape, ShapeInput, Shaping};
-use crate::tracks::{self, NarrowDips, Placed, Power};
+use crate::refusal::{self, BurstRefusal, Ending, Refusal};
+use crate::shape::{moved_worst, shape, ShapeInput, Shaper, Shaping};
 use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
 use crate::watch::{averages, referred, scatter_ratio, worst_line, Dose, DoseSum, WorstLine};
 use crate::within::{self, Within};
+use crate::words;
 use hertzforge_article_model::check::{
     gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
 };
@@ -67,6 +68,8 @@ const FAR_OVER_DB: f64 = 6.0;
 #[derive(Debug, Clone, PartialEq)]
 pub enum FinderError {
     Config(ConfigError),
+    /// What was measured leaves nothing to climb on.
+    Refused(Refusal),
     /// The call does not apply in the run's state.
     BadState(String),
     Station(String),
@@ -79,6 +82,7 @@ impl std::fmt::Display for FinderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FinderError::Config(e) => f.write_str(&e.0),
+            FinderError::Refused(why) => why.fmt(f),
             FinderError::BadState(s)
             | FinderError::Station(s)
             | FinderError::Law(s)
@@ -130,19 +134,6 @@ pub enum Hold {
     SurveyOverLimit(WorstLine),
 }
 
-/// What ended the climb.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Ending {
-    /// Every level was reached.
-    Completed,
-    /// The next burst would have passed the exposure budget or the count of bursts.
-    Budget,
-    /// The next burst was refused before it was played.
-    Refused(Vec<String>),
-    /// A person ended it.
-    Stopped,
-}
-
 /// Why a level is played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BurstKind {
@@ -150,8 +141,6 @@ pub enum BurstKind {
     HalfStep,
     /// A level tried again after a burst was held or cut under it.
     Retry,
-    /// The top level once more, with narrower dips.
-    NarrowDips,
 }
 
 /// How a burst ended.
@@ -169,7 +158,7 @@ pub enum BurstOutcome {
         from: CutOn,
     },
     /// Not played.
-    Refused(Vec<String>),
+    Refused(Vec<BurstRefusal>),
     /// An input was overloaded.
     Overloaded(Vec<u32>),
     /// Stopped by a person or by an absolute protection.
@@ -248,12 +237,48 @@ pub struct LevelRecord {
     pub seed: u64,
 }
 
+/// The fewest lines across a resonance's half-power width that measure its peak.
+const LEAST_WIDTH_LINES: f64 = 2.0;
+/// The closing surveys the budget is kept for: the one that is planned, and one more to
+/// see whether an article that does not match is on its way back.
+const KEPT_CLOSINGS: f64 = 2.0;
+/// A closing survey that reads less than this share of either of the two before it shows an
+/// article on its way back.
+const STILL_FALLING: f64 = 0.9;
+
+fn matched(c: &Check) -> bool {
+    c.verdict == CheckVerdict::Current
+}
+
 /// A survey as the run counted it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurveyRecord {
     pub started_unix: f64,
     pub time_s: f64,
     pub ceiling_s: f64,
+}
+
+/// The closing survey, taken again while the article is still on its way back from the
+/// climb.
+#[derive(Debug, Clone)]
+pub struct Closing {
+    /// Every survey taken, each judged against the first of the run on the opening's
+    /// gates. The last one is the result.
+    pub taken: Vec<(SurveyRecord, Check)>,
+    /// The article was still moving toward what it was when the last one was taken.
+    pub coming_back: bool,
+}
+
+impl Closing {
+    pub fn last(&self) -> &(SurveyRecord, Check) {
+        self.taken.last().expect("there is one survey at least")
+    }
+
+    /// How long after the climb the last survey began, in seconds of drive.
+    pub fn after_s(&self) -> f64 {
+        let before = &self.taken[..self.taken.len() - 1];
+        before.iter().fold(0.0, |sum, (s, _)| sum + s.time_s)
+    }
 }
 
 /// What a level of drive is being played for.
@@ -336,9 +361,7 @@ struct Ready {
     drive: HermitianStack,
     shaping: Shaping,
     law: Option<Law>,
-    refused: Vec<String>,
-    /// The model the burst was predicted from, when it is not the one in hand.
-    from: Option<InHand>,
+    refused: Vec<BurstRefusal>,
 }
 
 /// The measurement engine. See the module's words.
@@ -371,13 +394,8 @@ pub struct ModelFinder {
     accepted: bool,
     /// The most drive power of each line after a cut.
     most: Option<Vec<f64>>,
-    /// The model the pending burst was predicted from, when it is not the one in hand.
-    predicted_from: Option<InHand>,
-    /// Where the last burst's tracks put the resonances.
-    placed: Vec<Placed>,
     second_survey: Option<Measured>,
     closing_survey: Option<Measured>,
-    narrowed: bool,
     plays: u64,
     // The survey.
     survey_vrms: Vec<f64>,
@@ -391,7 +409,9 @@ pub struct ModelFinder {
     /// What averaging alone makes of its worst third-octave band.
     repeat_noise: f64,
     gates: Gates,
-    closing: Option<(SurveyRecord, Check)>,
+    /// The closing surveys taken so far, and what they came to.
+    closings: Vec<(SurveyRecord, Check)>,
+    closing: Option<Closing>,
     // The climb.
     rungs: Vec<Rung>,
     tries: usize,
@@ -454,11 +474,8 @@ impl ModelFinder {
             pending: None,
             predicted: None,
             made_ready: None,
-            predicted_from: None,
-            placed: Vec::new(),
             second_survey: None,
             closing_survey: None,
-            narrowed: false,
             plays: 0,
             survey_steps: 0,
             survey_rise_db: 0.0,
@@ -471,6 +488,7 @@ impl ModelFinder {
             repeat: None,
             repeat_noise: 0.0,
             gates: Gates::default(),
+            closings: Vec::new(),
             closing: None,
             tries: 0,
             last: None,
@@ -530,9 +548,14 @@ impl ModelFinder {
     pub fn gates(&self) -> Gates {
         self.gates
     }
-    /// The closing survey against the first, judged on the opening's gates.
-    pub fn closing(&self) -> Option<&(SurveyRecord, Check)> {
+    /// The closing survey against the first, judged on the opening's gates. None until it
+    /// needs no other.
+    pub fn closing(&self) -> Option<&Closing> {
         self.closing.as_ref()
+    }
+    /// Every closing survey taken so far.
+    pub fn closings(&self) -> &[(SurveyRecord, Check)] {
+        self.closing.as_ref().map_or(&self.closings, |c| &c.taken)
     }
     pub fn resonances(&self) -> &[Resonance] {
         &self.resonances
@@ -596,28 +619,19 @@ impl ModelFinder {
     }
 
     /// The bursts still to come as the run stands, in order, without the one in
-    /// progress: the ladder's, the half steps put in and the retries. The last burst with
-    /// narrower dips is listed when the setup has it, though it is played only when the
-    /// climb reached its top with no abrupt step. None once the climb is over.
+    /// progress: the ladder's, the half steps put in and the retries. None once the
+    /// climb is over.
     pub fn upcoming(&self) -> Vec<Upcoming> {
         if self.ending.is_some() || self.over() {
             return Vec::new();
         }
         let rungs = self.rungs.iter().skip(usize::from(self.pending.is_some()));
-        let mut out: Vec<Upcoming> = rungs
+        rungs
             .map(|r| Upcoming {
                 asked_db: r.asked_db,
                 kind: r.kind,
             })
-            .collect();
-        if self.cfg.narrow_dips.is_some() && !self.narrowed {
-            let top = self.rungs.iter().map(|r| r.asked_db).reduce(f64::max);
-            out.extend(top.map(|asked_db| Upcoming {
-                asked_db,
-                kind: BurstKind::NarrowDips,
-            }));
-        }
-        out
+            .collect()
     }
 
     /// The averages of the burst or the survey in progress, over the frames at its
@@ -651,6 +665,26 @@ impl ModelFinder {
         let predicted = ready.predicted.clone();
         self.made_ready = Some((rung, ready));
         Ok(Some(predicted))
+    }
+
+    /// Every burst still to come, as the model in hand predicts it: the next one as
+    /// [`Self::next_burst`] has it, and each after it as if the one before had played as
+    /// predicted. Empty unless the climb stands between two bursts.
+    pub fn outlook(&mut self) -> Result<Vec<Prediction>, FinderError> {
+        let Some(next) = self.next_burst()? else {
+            return Ok(Vec::new());
+        };
+        let mut last = self
+            .made_ready
+            .as_ref()
+            .map(|(r, ready)| (ready.drive.clone(), r.asked_db));
+        let mut all = vec![next];
+        for &rung in &self.rungs[1..] {
+            let r = self.worked_out(rung, last.as_ref(), false)?;
+            all.push(r.predicted);
+            last = Some((r.drive, rung.asked_db));
+        }
+        Ok(all)
     }
 
     /// The second opening survey as it was measured, and the closing one: the first is
@@ -755,11 +789,14 @@ impl ModelFinder {
         self.tries = 0;
         self.made_ready = None;
         match hold {
-            Hold::NotReached { .. } | Hold::FarOver(_) => {
-                // The level stays out of reach: go to the closing survey.
-                if matches!(hold, Hold::FarOver(_)) {
-                    self.ending = Some(Ending::Stopped);
-                }
+            // The level stays out of reach: go to the closing survey.
+            Hold::NotReached { asked_db } => {
+                self.ending = Some(Ending::NotReached { asked_db });
+                self.rungs.clear();
+                self.next_part();
+            }
+            Hold::FarOver(at) => {
+                self.ending = Some(Ending::FarOver(at));
                 self.rungs.clear();
                 self.next_part();
             }
@@ -792,7 +829,7 @@ impl ModelFinder {
             self.state = FinderState::Done(ending.clone());
             return Ok(());
         }
-        self.ending = Some(Ending::Stopped);
+        self.ending = Some(Ending::EndedAtHold);
         self.state = FinderState::ClosingSurvey;
         Ok(())
     }
@@ -818,41 +855,12 @@ impl ModelFinder {
     /// between the two.
     fn next_part(&mut self) {
         self.made_ready = None;
-        if let Some(top) = self.narrow_dips_due() {
-            self.narrowed = true;
-            self.rungs.push(top);
-        }
         if self.rungs.is_empty() || self.ending.is_some() {
             self.ending.get_or_insert(Ending::Completed);
             self.state = FinderState::ClosingSurvey;
         } else {
             self.state = FinderState::Climb;
         }
-    }
-
-    /// The last burst, once the climb has reached its top level: it is asked for, every
-    /// burst ended at the level it asked for or was tried again, none was cut, and no step
-    /// was abrupt.
-    fn narrow_dips_due(&self) -> Option<Rung> {
-        self.cfg.narrow_dips?;
-        let over = !self.rungs.is_empty() || self.ending.is_some() || self.narrowed;
-        let last = self.bursts.last()?;
-        let calm = |b: &Burst| {
-            let unsure =
-                |v: &StepVerdict| matches!(v.verdict, Verdict::Abrupt | Verdict::NotJudged);
-            !b.verdict.as_ref().is_some_and(unsure)
-                && !matches!(b.outcome, BurstOutcome::Cut { .. })
-        };
-        let due = !over && last.outcome == BurstOutcome::Completed && self.bursts.iter().all(calm);
-        due.then_some(Rung {
-            asked_db: last.asked_db,
-            kind: BurstKind::NarrowDips,
-        })
-    }
-
-    /// Where the tracks put the resonances for the last burst.
-    pub fn placed(&self) -> &[Placed] {
-        &self.placed
     }
 
     fn hold(&mut self, why: Hold) {
@@ -893,11 +901,12 @@ impl ModelFinder {
         if let (Err(e), false) = (&did, was_idle || self.over()) {
             // Whatever could not be worked out, the drives do not stay on and the run
             // does not go on from half a step.
-            let words = format!("The run ended: {e}");
+            let (words, why) = (format!("The run ended: {e}"), Ending::Failed(e.clone()));
             self.finish_stopped();
             self.stop_drives()?;
             self.note(words);
-            self.state = FinderState::Done(Ending::Stopped);
+            self.ending = Some(why.clone());
+            self.state = FinderState::Done(why);
         }
         did.map(|()| &self.state)
     }
@@ -1009,15 +1018,12 @@ impl ModelFinder {
         );
         self.noise = Some(acc);
         if done && at.over_db > -self.cfg.survey.line_margin_db {
-            return Err(FinderError::BadState(format!(
-                "Gauge {} reads {:.0} dB against its limit at {:.1} Hz with the drives at zero. A \
-                 limit within {:.0} dB of the noise can not be watched. Raise the limit or the \
-                 reference there, or lower the gauge's noise.",
-                self.cfg.gauges()[at.gauge],
-                at.over_db,
-                at.line as f64 * self.df_hz,
-                self.cfg.survey.line_margin_db
-            )));
+            return Err(FinderError::Refused(Refusal::LimitInNoise {
+                channel: self.cfg.gauges()[at.gauge],
+                over_db: at.over_db,
+                hz: at.line as f64 * self.df_hz,
+                margin_db: self.cfg.survey.line_margin_db,
+            }));
         }
         if done {
             self.stop_drives()?;
@@ -1147,7 +1153,6 @@ impl ModelFinder {
             let (line, gauge) = (band.0 + k / watched, k % watched);
             power[line * gauges + gauge] / limit[line * watched + gauge]
         };
-        let narrow = matches!(&self.pending, Some((r, ..)) if r.kind == BurstKind::NarrowDips);
         let stage_db = p.db();
         let note = |p: &mut Playing, at: WorstLine, n: usize| {
             let over = past(at.over_db, n);
@@ -1249,12 +1254,10 @@ impl ModelFinder {
                             over_db: w.over_db + up,
                             ..w
                         });
-                    } else if self.cfg.protections.widened_dips.is_some() && !narrow {
-                        let (hand, _) =
-                            InHand::with(None, &m, 1e-9, 0.0, self.df_hz).map_err(numbers)?;
+                    } else if self.cfg.protections.widened_dips.is_some() {
                         let next = at_level(&p.drive, next_db);
                         let shift = set.move_shift;
-                        let w = moved_worst(&hand.response, &next, limit, watched, band, shift);
+                        let w = moved_worst(&m, &next, limit, watched, band, shift);
                         if w.over_db > set.move_db {
                             p.held = Some(w);
                         }
@@ -1420,11 +1423,9 @@ impl ModelFinder {
             coherence.sort_by(f64::total_cmp);
             let middle = coherence[coherence.len() / 2];
             if middle.is_nan() || middle < LEAST_COHERENCE {
-                return Err(FinderError::BadState(format!(
-                    "The gauges do not follow the drives: the survey's median coherence is {middle:.2}. \
-                     The survey may be too near the noise, or the station's delay longer than can be \
-                     found. Check the wiring and the sensitivities, or raise the survey."
-                )));
+                return Err(FinderError::Refused(Refusal::PoorCoherence {
+                    median: middle,
+                }));
             }
             let (hand, directions) = InHand::with(
                 None,
@@ -1453,9 +1454,10 @@ impl ModelFinder {
             return Ok(());
         }
         let fit = self.fit_delay(&measured);
+        let mut closing = None;
         match opening {
             Some(_) => self.second_survey = Some(measured.clone()),
-            None => self.closing_survey = Some(measured.clone()),
+            None => closing = Some(measured.clone()),
         }
         let floor = self.cfg.burst.direction_floor;
         let late = fit.map_or(0.0, |f| f.fitted_s);
@@ -1472,6 +1474,7 @@ impl ModelFinder {
             let hand = self.hand.as_mut().expect("the first survey");
             hand.resonances = self.resonances.clone();
             self.levels[0].response.resonances = self.resonances.clone();
+            self.note_narrow();
             self.opening.push(record);
             // What the averaging of two short surveys alone reads is no change.
             let worst = reading.worst_third_octave.value;
@@ -1489,7 +1492,32 @@ impl ModelFinder {
             }
         } else {
             let c = self.against(&stored, &again, self.gates)?;
-            match c.verdict {
+            self.closings.push((record, c));
+            let (falling, more) = self.on_its_way_back();
+            if more {
+                self.note(
+                    "The closing survey does not match the opening one yet. It is taken again, \
+                     since the article may still be coming back from the climb.",
+                );
+                return Ok(());
+            }
+            self.closing_survey = closing;
+            let taken = std::mem::take(&mut self.closings);
+            let c = Closing {
+                coming_back: falling && !matched(&taken[taken.len() - 1].1),
+                taken,
+            };
+            match c.last().1.verdict {
+                _ if c.coming_back => self.note(format!(
+                    "The article had not come back from the climb after {:.0} s: the closing \
+                     surveys were getting nearer to the opening one and none matched it.",
+                    c.after_s()
+                )),
+                CheckVerdict::Current if c.taken.len() > 1 => self.note(format!(
+                    "The article came back from the climb: the closing survey taken {:.0} s after \
+                     it matched the opening one.",
+                    c.after_s()
+                )),
                 CheckVerdict::Current => {}
                 CheckVerdict::NotJudgedBurst
                 | CheckVerdict::NotJudgedSetup
@@ -1502,7 +1530,7 @@ impl ModelFinder {
                      article or its setup.",
                 ),
             }
-            self.closing = Some((record, c));
+            self.closing = Some(c);
             let ending = self.ending.clone().unwrap_or(Ending::Completed);
             self.state = FinderState::Done(ending);
         }
@@ -1544,27 +1572,23 @@ impl ModelFinder {
         let looks = ((self.band.1 - self.band.0) * watched * s.max_steps) as f64;
         let scatter = 10.0 * scatter_ratio(e.frames, SURVEY_FALSE_STOP / looks).log10();
         if at.over_db > scatter {
-            return self.stop_search(self.over_limit_words(&at, &e.auto, gauges));
+            return Err(self.over_limit(&at, &e.auto, gauges));
         }
         if !settled {
             self.playing = Some(p);
             return Ok(());
         }
         p.settled = 0;
-        if let Some(words) = self.dead_control(&e.auto, gauges, false) {
-            return self.stop_search(words);
-        }
+        self.controls_answer(&e.auto, gauges, false)?;
         let short = target - level;
         let room = scatter - s.line_margin_db - at.over_db;
         let up = short.min(s.most_step_db).min(room);
         let near = short > s.tolerance_db && up < s.tolerance_db;
         if near && short > s.most_short_db {
-            return self.stop_search(self.over_limit_words(&at, &e.auto, gauges));
+            return Err(self.over_limit(&at, &e.auto, gauges));
         }
         if short.abs() <= s.tolerance_db || near {
-            if let Some(words) = self.dead_control(&e.auto, gauges, true) {
-                return self.stop_search(words);
-            }
+            self.controls_answer(&e.auto, gauges, true)?;
             if near {
                 self.note(format!(
                     "The survey stays {short:.1} dB under its level: gauge {} is near its limit at \
@@ -1584,15 +1608,14 @@ impl ModelFinder {
         let over = self.survey_rise_db + up > s.most_rise_db;
         let moved = up.is_finite() && !over && self.turn_survey(up);
         if !moved || self.survey_steps >= s.max_steps {
-            if let Some(words) = self.dead_control(&e.auto, gauges, true) {
-                return self.stop_search(words);
-            }
-            return self.stop_search(format!(
-                "The survey reached {level:.1} dB against the reference after {} steps and a rise \
-                 of {:.0} dB, not {target:.1} dB within {:.1} dB. Raise the level it starts at or \
-                 the drives' survey limits, or check the wiring and the sensitivities.",
-                self.survey_steps, self.survey_rise_db, s.tolerance_db
-            ));
+            self.controls_answer(&e.auto, gauges, true)?;
+            return Err(FinderError::Refused(Refusal::SurveyTooLow {
+                level_db: level,
+                target_db: target,
+                tolerance_db: s.tolerance_db,
+                steps: self.survey_steps,
+                rise_db: self.survey_rise_db,
+            }));
         }
         self.survey_rise_db += up;
         let drive = self.survey_drive();
@@ -1600,11 +1623,6 @@ impl ModelFinder {
         p.drive = drive;
         self.playing = Some(p);
         Ok(())
-    }
-
-    /// The search cannot go on. [`Self::step`] brings the drives to zero and ends the run.
-    fn stop_search(&mut self, words: String) -> Result<(), FinderError> {
-        Err(FinderError::BadState(words))
     }
 
     /// Each control's power over the band against its reference, dB.
@@ -1615,25 +1633,28 @@ impl ModelFinder {
     }
 
     /// A gauge is at its limit while the controls are far under the survey's level.
-    fn over_limit_words(&self, at: &WorstLine, auto: &[f64], gauges: usize) -> String {
+    fn over_limit(&self, at: &WorstLine, auto: &[f64], gauges: usize) -> FinderError {
         let shares = self.control_shares(auto, gauges);
         let low = (0..shares.len()).min_by(|a, b| shares[*a].total_cmp(&shares[*b]));
         let low = low.expect("a control");
         let names = self.cfg.gauges();
-        format!(
-            "Control gauge {} reads {:.0} dB against its reference while gauge {} is near its limit \
-             at {:.1} Hz. The survey search stopped. Check the control's sensitivity and wiring, \
-             and the limit.",
-            names[low],
-            shares[low],
-            names[at.gauge],
-            at.line as f64 * self.df_hz
-        )
+        FinderError::Refused(Refusal::ControlUnderLimit {
+            control: names[low],
+            share_db: shares[low],
+            channel: names[at.gauge],
+            hz: at.line as f64 * self.df_hz,
+        })
     }
 
-    /// A control that does not rise out of its noise floor while the drives rise, or that
-    /// reads far under the others. `at_end` is the last look, when the drives go no higher.
-    fn dead_control(&self, auto: &[f64], gauges: usize, at_end: bool) -> Option<String> {
+    /// Refused when a control does not rise out of its noise floor while the drives rise,
+    /// or reads far under the others. `at_end` is the last look, when the drives go no
+    /// higher.
+    fn controls_answer(
+        &self,
+        auto: &[f64],
+        gauges: usize,
+        at_end: bool,
+    ) -> Result<(), FinderError> {
         let names = self.cfg.gauges();
         let noise = self.noise.as_ref().expect("measured before any drive");
         let power = |of: &[f64], g: usize| -> f64 {
@@ -1642,35 +1663,28 @@ impl ModelFinder {
         let over = |g: usize| power(auto, g) / power(&noise.auto, g).max(f64::MIN_POSITIVE);
         // Another gauge well out of its noise shows that the drives do drive the article.
         let answered = (0..self.cfg.n_watched()).any(|g| over(g) > 100.0);
-        let controls = 0..self.cfg.controls.len();
+        let mut controls = 0..self.cfg.controls.len();
         if at_end || (answered && self.survey_rise_db >= 2.0 * self.cfg.survey.most_step_db) {
-            if let Some(g) = controls
-                .clone()
-                .find(|g| over(*g).is_nan() || over(*g) < 4.0)
-            {
-                return Some(format!(
-                    "Control gauge {} does not respond to the drives: it reads its noise floor \
-                     after a rise of {:.0} dB. The survey search stopped. Check the gauge, its cable \
-                     and its input.",
-                    names[g], self.survey_rise_db
-                ));
+            let silent = |g: &usize| over(*g).is_nan() || over(*g) < 4.0;
+            if let Some(g) = controls.clone().find(silent) {
+                return Err(FinderError::Refused(Refusal::ControlSilent {
+                    control: names[g],
+                    rise_db: self.survey_rise_db,
+                }));
             }
         }
         let shares = self.control_shares(auto, gauges);
         let mut sorted = shares.clone();
         sorted.sort_by(f64::total_cmp);
         let middle = sorted[sorted.len() / 2];
-        let low = controls
-            .into_iter()
-            .find(|g| shares[*g] < middle - LOW_CONTROL_DB);
-        low.filter(|_| at_end).map(|g| {
-            format!(
-                "Control gauge {} reads {:.0} dB under the other controls against its reference. The \
-                 survey search stopped. Check its sensitivity and its input.",
-                names[g],
-                middle - shares[g]
-            )
-        })
+        let low = controls.find(|g| shares[*g] < middle - LOW_CONTROL_DB);
+        match low.filter(|_| at_end) {
+            Some(g) => Err(FinderError::Refused(Refusal::ControlLow {
+                control: names[g],
+                under_db: middle - shares[g],
+            })),
+            None => Ok(()),
+        }
     }
 
     /// The delay of a measurement against the first survey's response, as the article
@@ -1692,11 +1706,60 @@ impl ModelFinder {
         delay::fit(&freqs, self.df_hz, &predicted, &found, gauges * d)
     }
 
+    /// Say so when the lines are too far apart for the sharpest resonance. The frame then
+    /// ends before the resonance has rung down, the model reads its peak too low, and a
+    /// burst shaped on it comes out higher than predicted.
+    fn note_narrow(&mut self) {
+        let lines = |r: &Resonance| 2.0 * r.damping_ratio * r.f_hz / self.df_hz;
+        let sharpest = self
+            .resonances
+            .iter()
+            .min_by(|a, b| lines(a).total_cmp(&lines(b)));
+        let Some(r) = sharpest.filter(|r| lines(r) < LEAST_WIDTH_LINES) else {
+            return;
+        };
+        self.note(format!(
+            "The resonance at {:.1} Hz is {:.1} lines wide at half power. Under {LEAST_WIDTH_LINES} \
+             lines its peak reads too low, and the climb may be held or cut under its ceiling. A \
+             frame at least twice as long measures it.",
+            r.f_hz,
+            lines(r)
+        ));
+    }
+
     fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
         compare(&self.rows, self.band, self.df_hz, old, new, gates).map_err(numbers)
     }
 
     // ---- the climb ----------------------------------------------------------------------
+
+    /// Whether the closing surveys are getting nearer to the opening one, and whether to
+    /// take one more: a single one tells an article that was changed from one that needs
+    /// time to come back no better than the climb's own end does. One that reads no more
+    /// than its own scatter gains nothing from another.
+    fn on_its_way_back(&self) -> (bool, bool) {
+        let judged = |c: &Check| match c.verdict {
+            CheckVerdict::Drifted | CheckVerdict::Changed => {
+                c.reading.as_ref().map(|r| r.worst_third_octave.value)
+            }
+            _ => None,
+        };
+        let read: Option<Vec<f64>> = self.closings.iter().map(|(_, c)| judged(c)).collect();
+        let Some(read) = read else {
+            return (false, false);
+        };
+        // Against either of the two before it, since each reading has its own scatter.
+        let falling = match read.split_last() {
+            Some((last, before)) if !before.is_empty() => {
+                let mut near = before.iter().rev().take(2);
+                near.any(|b| *last < STILL_FALLING * b)
+            }
+            _ => true,
+        };
+        let room = self.exposure_s + self.closing_s() <= self.budget_s();
+        let more = falling && room && read.len() < self.cfg.survey.most_closing;
+        (falling && read.len() > 1, more)
+    }
 
     /// Seconds at the ceiling the closing survey is expected to take.
     fn closing_s(&self) -> f64 {
@@ -1729,30 +1792,32 @@ impl ModelFinder {
         };
         let frame_s = self.lc.nfft as f64 / self.lc.fs_hz;
         let next = burst_s(&self.cfg, frame_s).1 * 10f64.powf(rung.asked_db / 10.0);
-        let would = self.exposure_s + next + self.closing_s();
-        let last = rung.kind == BurstKind::NarrowDips;
+        let would = self.exposure_s + next + KEPT_CLOSINGS * self.closing_s();
         let budget = self.budget_s();
-        if last && would > budget {
-            self.leave_last_burst("it would pass the exposure budget");
-            return Ok(());
-        }
         if self.bursts.len() >= self.cfg.most_bursts {
             self.note(format!(
-                "The climb ended before its level of {:.1} dB: it has played {} bursts, the most \
-                 it may.",
-                rung.asked_db, self.cfg.most_bursts
+                "The climb ended before its level of {:.1} dB: it has played {}, the most it may.",
+                rung.asked_db,
+                words::count(self.cfg.most_bursts, "burst")
             ));
-            self.ending = Some(Ending::Budget);
+            self.ending = Some(Ending::MostBursts {
+                asked_db: rung.asked_db,
+                bursts: self.bursts.len(),
+            });
             self.next_part();
             return Ok(());
         }
         if would > budget {
             self.note(format!(
                 "The climb ended before its level of {:.1} dB: with it and the closing survey the \
-                 run would reach {would:.0} seconds at the ceiling.",
-                rung.asked_db
+                 run would reach {} at the ceiling.",
+                rung.asked_db,
+                words::seconds(would)
             ));
-            self.ending = Some(Ending::Budget);
+            self.ending = Some(Ending::Budget {
+                asked_db: rung.asked_db,
+                would_s: would,
+            });
             self.next_part();
             return Ok(());
         }
@@ -1778,11 +1843,7 @@ impl ModelFinder {
                 within: None,
                 level: None,
             });
-            self.note(format!("Not played: {}", ready.refused.join(" ")));
-            if last {
-                self.leave_last_burst("it was refused");
-                return Ok(());
-            }
+            self.note(format!("Not played: {}", refusal::words(&ready.refused)));
             self.ending = Some(Ending::Refused(ready.refused));
             self.next_part();
             return Ok(());
@@ -1793,40 +1854,29 @@ impl ModelFinder {
         }
         stages.push(0.0);
         self.pending = Some((rung, ready.shaping, ready.law));
-        self.predicted_from = ready.from;
         self.predicted = Some(ready.predicted);
         self.begin(ready.drive, stages, unix)
     }
 
-    /// Go on to the closing survey without the last burst. The model stays as it is.
-    fn leave_last_burst(&mut self, why: &str) {
-        self.rungs.clear();
-        self.note(format!(
-            "The last burst, with narrower dips, left nothing in the model: {why}."
-        ));
-        self.next_part();
-    }
-
     /// The burst's drive at its level: the law's, then what the protections and the
     /// limits make of it, then what would refuse it.
-    fn ready(&mut self, rung: Rung) -> Result<Ready, FinderError> {
+    fn ready(&self, rung: Rung) -> Result<Ready, FinderError> {
+        self.worked_out(rung, self.last.as_ref(), self.accepted)
+    }
+
+    /// The same after a burst with the drive `last`, at its level. Once a person has
+    /// `accepted` an abrupt step a line grows by the step alone.
+    fn worked_out(
+        &self,
+        rung: Rung,
+        last: Option<&(HermitianStack, f64)>,
+        accepted: bool,
+    ) -> Result<Ready, FinderError> {
         let step = at_level(
             &self.cfg.shape_reference().spec.sdm,
             self.cfg.ceiling_db() + rung.asked_db,
         );
-        let narrow = self.cfg.narrow_dips;
-        let narrow = narrow.filter(|_| rung.kind == BurstKind::NarrowDips);
-        let (from, widths) = match narrow {
-            Some(set) => {
-                let (hand, widths) = self.placed_hand(&step, set);
-                (Some(hand), Some(widths))
-            }
-            None => (None, None),
-        };
-        let hand = from
-            .as_ref()
-            .or(self.hand.as_ref())
-            .expect("the opening survey");
+        let hand = self.hand.as_ref().expect("the opening survey");
         let (mut drive, law) = self.solve(hand, &step)?;
         let (lines, n) = (self.lc.nbins(), self.cfg.drives.len());
         guards::check_output(&mut drive, lines, n, self.band)
@@ -1836,9 +1886,11 @@ impl ModelFinder {
         for line in 0..lines {
             target.extend((0..controls).map(|i| step.get(line, i, i).re));
         }
-        let last = self.last.as_ref();
-        let growth = narrow.map_or(self.cfg.growth_cap_db, |n| n.growth_cap_db);
-        let growth = if self.accepted { 0.0 } else { growth };
+        let growth = if accepted {
+            0.0
+        } else {
+            self.cfg.growth_cap_db
+        };
         let shaping = shape(
             &mut drive,
             &ShapeInput {
@@ -1850,12 +1902,11 @@ impl ModelFinder {
                 band: self.band,
                 neighbor_bound: self.cfg.protections.neighbor_bound,
                 widened_dips: self.cfg.protections.widened_dips,
-                dip_widths: widths.as_deref(),
                 most: self.most.as_deref(),
                 last: last.map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + growth)),
             },
         );
-        let predicted = self.prediction(hand, &drive, rung);
+        let predicted = self.prediction(hand, &drive, &shaping, rung);
         let refused = predicted.refused.clone();
         Ok(Ready {
             predicted,
@@ -1863,29 +1914,7 @@ impl ModelFinder {
             shaping,
             law,
             refused,
-            from,
         })
-    }
-
-    /// The model in hand with its resonances where their tracks put them for `step`, and
-    /// the width of the dips on each line.
-    fn placed_hand(&mut self, step: &HermitianStack, set: NarrowDips) -> (InHand, Vec<f64>) {
-        let widest = self
-            .cfg
-            .protections
-            .widened_dips
-            .map_or(set.least_shift, |w| w.shift);
-        let of = |line: usize, c: usize| step.get(line, c, c).re;
-        let target = Power {
-            of: &of,
-            whole: &self.reference_ms,
-        };
-        let places = tracks::placed(&self.levels, &target, self.band, self.df_hz, set, widest);
-        let hand = self.hand.as_ref().expect("the opening survey");
-        let hand = tracks::moved(hand, &places, self.band, self.df_hz);
-        let widths = tracks::widths(&places, self.lc.nbins(), self.df_hz, widest);
-        self.placed = places;
-        (hand, widths)
     }
 
     fn solve(
@@ -1928,8 +1957,10 @@ impl ModelFinder {
             .map_err(|e| law_error(e.to_string()))?;
         if !law.shapes().contains(&MimoShape::of(n_c, n_d)) {
             return Err(law_error(format!(
-                "the series' law does not support {n_c} controls and {n_d} drives; choose another \
-                 law or the per-line pseudo-inverse for the bursts"
+                "the series' law does not support {} and {}; choose another law or the per-line \
+                 pseudo-inverse for the bursts",
+                words::count(n_c, "control"),
+                words::count(n_d, "drive")
             )));
         }
         let needs = law.needs().to_vec();
@@ -2010,7 +2041,13 @@ impl ModelFinder {
     }
 
     /// What a drive is predicted to do, and what of it would refuse it.
-    fn prediction(&self, hand: &InHand, drive: &HermitianStack, rung: Rung) -> Prediction {
+    fn prediction(
+        &self,
+        hand: &InHand,
+        drive: &HermitianStack,
+        shaping: &Shaping,
+        rung: Rung,
+    ) -> Prediction {
         let response = guards::predict_limits(&hand.response, drive, self.band);
         let drive_vrms = guards::drive_rms(drive, self.band, self.df_hz);
         let drives = self.cfg.drives.iter().zip(&drive_vrms);
@@ -2024,38 +2061,42 @@ impl ModelFinder {
             ratings: ratings.into_iter().map(|(r, _)| r).collect(),
             response,
             drive_vrms,
+            lowered: Shaper::ALL.map(|s| shaping.lines(s).len()),
+            notches: shaping.notches(self.band),
         }
     }
 
-    /// What the predicted drive and response pass: each in words, none when it may
-    /// be played.
-    fn refusals(&self, rms: &[f64], gauges: &[f64], ratings: &[(RatingUse, bool)]) -> Vec<String> {
+    /// What the predicted drive and response pass, none when it may be played.
+    fn refusals(
+        &self,
+        rms: &[f64],
+        gauges: &[f64],
+        ratings: &[(RatingUse, bool)],
+    ) -> Vec<BurstRefusal> {
         let mut out = Vec::new();
         for (d, v) in self.cfg.drives.iter().zip(rms) {
             // Written so that a value that is not a number is refused.
             if v.is_nan() || *v > d.ceiling_vrms {
-                out.push(format!(
-                    "Drive {} is predicted at {v:.3} V rms and its ceiling is {:.3} V rms.",
-                    d.channel_index, d.ceiling_vrms
-                ));
+                out.push(BurstRefusal::DriveCeiling {
+                    channel: d.channel_index,
+                    vrms: *v,
+                    ceiling_vrms: d.ceiling_vrms,
+                });
             }
         }
         let n = self.cfg.gauges().len();
         let w = worst_line(gauges, n, &self.limit, self.cfg.n_watched(), self.band);
         if w.over_db > 0.01 {
-            out.push(format!(
-                "Gauge {} is predicted {:.1} dB over its limit at {:.2} Hz.",
-                self.cfg.gauges()[w.gauge],
-                w.over_db,
-                w.line as f64 * self.df_hz
-            ));
+            out.push(BurstRefusal::ResponseLimit {
+                channel: self.cfg.gauges()[w.gauge],
+                over_db: w.over_db,
+                hz: w.line as f64 * self.df_hz,
+            });
         }
         let passed = ratings.iter().filter(|(_, passed)| *passed);
-        out.extend(passed.map(|(r, _)| {
-            format!(
-                "The shaker on drive {} is predicted past its rating: {}.",
-                r.channel, r.label
-            )
+        out.extend(passed.map(|(r, _)| BurstRefusal::ShakerRating {
+            channel: r.channel,
+            label: r.label.clone(),
         }));
         out
     }
@@ -2116,11 +2157,8 @@ impl ModelFinder {
     fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
         let stage_db = p.db();
-        let last = rung.kind == BurstKind::NarrowDips;
         let kept = p.acc.take().filter(|e| match heard {
-            // The last burst is for the level already in the model, or for nothing.
-            Heard::Complete => !(last && p.held.is_some()),
-            Heard::Cut(..) if last => false,
+            Heard::Complete => true,
             Heard::Cut(..) => e.frames >= self.cfg.burst.least_frames,
             _ => false,
         });
@@ -2199,14 +2237,7 @@ impl ModelFinder {
                 }
             }
             BurstOutcome::Overloaded(channels) => {
-                if last {
-                    self.rungs.clear();
-                }
                 self.hold(Hold::Overloaded(channels));
-                return Ok(());
-            }
-            BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } if last => {
-                self.leave_last_burst("the measured response came to its limit");
                 return Ok(());
             }
             BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } => {
@@ -2220,9 +2251,10 @@ impl ModelFinder {
                 if let (BurstOutcome::Cut { .. }, Some((at, _))) = (&outcome, far) {
                     self.rungs.clear();
                     self.note(format!(
-                        "A burst was cut with a line {:.0} dB over its limit on {} frames. The model \
+                        "A burst was cut with a line {:.0} dB over its limit on {}. The model \
                          does not describe the article as it is. The climb is over.",
-                        at.at.over_db, at.frames
+                        at.at.over_db,
+                        words::count(at.frames, "frame")
                     ));
                     self.hold(Hold::FarOver(at));
                     return Ok(());
@@ -2283,10 +2315,7 @@ impl ModelFinder {
             }
         }
         let applied_s = best.map_or(0.0, |f| f.fitted_s);
-        let from = self.predicted_from.take();
-        let held = from
-            .or_else(|| self.hand.clone())
-            .expect("the opening survey");
+        let held = self.hand.clone().expect("the opening survey");
         let floor = self.cfg.burst.direction_floor;
         let (mut hand, directions) =
             InHand::with(Some(&held), &m, floor, applied_s, self.df_hz).map_err(numbers)?;
@@ -2442,13 +2471,13 @@ mod tests {
             asked_db: 0.0,
             kind: BurstKind::Ladder,
         };
-        let ready = f.ready(rung);
-        let drive = ready.unwrap().drive;
+        let Ready { drive, shaping, .. } = f.ready(rung).unwrap();
         let hand = f.hand.as_ref().unwrap();
-        assert!(f.prediction(hand, &drive, rung).refused.is_empty());
-        let said = f.prediction(hand, &at_level(&drive, 6.0), rung).refused;
+        let refused = |g: &HermitianStack| f.prediction(hand, g, &shaping, rung).refused;
+        assert!(refused(&drive).is_empty());
+        let said = refused(&at_level(&drive, 6.0));
         assert!(
-            said.iter().any(|s| s.contains("over its limit")),
+            matches!(said[..], [BurstRefusal::ResponseLimit { channel: 1, .. }]),
             "{said:?}"
         );
     }

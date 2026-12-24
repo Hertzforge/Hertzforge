@@ -6,10 +6,10 @@ is an **article model** (`docs/article-model.md`): the frequency response at eac
 the resonances and where they went, the limits in force, and a record of what the article was
 exposed to.
 
-**Model Finder is not offered in the control service yet.** This page describes the measurement
-engine, the crate `crates/hertzforge-model-finder`. It has been run on the simulator only. It has
-no screen, and nothing in this version of Hertzforge starts it on a station. See What Is Not
-Proven.
+**Model Finder runs on the simulator only.** This page describes the measurement engine, the crate
+`crates/hertzforge-model-finder`. The control service starts it on the simulator and refuses it on
+any other station (`docs/model-finder-service.md`). Its screens are described in
+`docs/model-finder-screens.md`. See What Is Not Proven.
 
 ## What the Measurement Does
 
@@ -34,7 +34,11 @@ goes through these parts in order:
    checks the prediction. After each one it writes the level into the model and compares what was
    measured with what was predicted.
 4. **Closing survey.** The survey again, judged against the opening one on the gates set before
-   the climb. It shows whether the climb changed the article.
+   the climb. It shows whether the climb changed the article. An article that softens with level can
+   take a while to come back, so a survey that does not match is taken again while each one reads
+   nearer to the opening one than one of the two before it did, up to six in all and within the
+   exposure budget. An article still getting nearer at the last one is said to be on its way back, and
+   not changed.
 
 The drives are at zero whenever the engine works out a burst or waits for a person.
 
@@ -136,7 +140,8 @@ readings.
 level. It is played first at 12 dB, then 6, 3 and 1.5 dB under it, long enough at each for the second
 reading. A response that stiffens or jumps between two levels is then met in a step of 1.5 dB near the top. The burst **stays
 where it is** and measures its full length there when that reading, moved up to the next level, would be more than 1 dB over
-the limit, or would be more than 3 dB over it with the resonances moved on by another 2 percent.
+the limit, or would be more than 3 dB over it with the resonances moved on by another 2 percent. A few frames of several
+drives leave scatter in that second reading, so what scatter may add is taken off before it is compared.
 
 **What a cut burst leaves.** A burst that is cut with at least 16 frames at its present level leaves
 that level in the model. One with fewer leaves nothing in the model: too few frames would replace a
@@ -206,6 +211,9 @@ A burst is a short average, so each of these is read with the scatter of the fra
 - A resonance counts as moved only where the measured response differs from the prediction near it; as
   turned back only from a quarter of its bound; as appeared or gone only when the response there changed
   by more than a peak may.
+- A resonance that the averages are too few to fit, most often a low one inside its own dip, is still judged. The size of the
+  response around it says how far a resonance of its known damping would have to move to explain what the prediction missed.
+  Where that is over the bound, and explains it far better than any shift within, the step is abrupt.
 
 **A change during the burst.** A burst's average mixes what came before a change with what came after,
 and a change near the end hardly shows in it. So the parts of the burst are also held against each other. At
@@ -216,28 +224,12 @@ is compared, at every gauge in third-octave bands, with what it does not explain
 the whole burst, and a tenth of the response's power on top. That tenth is of the smaller of what is there and what
 the longer part leads one to expect, so a response that fell counts as much as one that rose. The frames that cut a burst
 are compared too, since they are the ones that show a change. The reason names the gauge, the band and about
-how many frames had passed. A burst that ran fewer than 16 frames is not judged.
+how many frames had passed. No resonance is named beside it: the average holds two sets of them, and one fitted to
+that would be neither. A burst that ran fewer than 16 frames is not judged.
 
 The first burst has bounds twice as wide on the resonances and no direction to agree with. It is compared with a
 survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
 one before it is not judged on direction either.
-
-### The Last Burst With Narrow Dips
-
-This is an option, off by default. The wide dips take drive away exactly where a resonance is, so it is measured at a lower
-amplitude than the tests will ask of it. With the option on, a climb that reached its top level, with no abrupt or unjudged
-step and no cut, plays that level once more with narrower dips:
-
-- Each level gave every resonance a frequency at an amplitude. A straight line through the last three of them, read at the
-  amplitude the reference asks for, says where the resonance will stand. The dip is placed there, and not where
-  the last burst found it.
-- A dip is 1 percent wide either way, or as wide as its track had to be carried on past the last point measured
-  when that is more, and never wider than the ordinary 4 percent. A resonance without a track that can be carried on keeps
-  its wide dip.
-- On any line the drive may rise by 12 dB over the burst before it, since that is what filling in a dip takes.
-
-The limit on the measured response, the bound against neighboring lines, the entry levels and the checks on the prediction
-all stay. The option is refused when a protection is off. A last burst that is held or cut ends the climb with the levels it has.
 
 ### Going On
 
@@ -273,9 +265,11 @@ A host reads the engine between two steps, and reading changes nothing in the ru
 | Call | What it gives |
 |---|---|
 | `playing()` | The burst in progress: its level and kind, the entry level it is at, frames done and planned, what held it, and what was predicted for it |
-| `upcoming()` | The bursts still to come, with half steps and retries. The last burst with narrow dips is listed when it is switched on, though it may not be played |
+| `upcoming()` | The bursts still to come, with half steps and retries. |
 | `running_spectrum()` | The averages so far at the present level, and the line nearest to its limit |
-| `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, and the share of each shaker rating |
+| `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, the share of each shaker rating, and its notches with what made each |
+| `outlook()` | Between two bursts: the same for every burst still to come, each worked out as if those before it go as predicted |
+| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, and whether the article was still coming back |
 | `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
 | `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
 | `stopped_at()` | After an abort: how many samples of its frame the station had returned |
@@ -299,15 +293,15 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Outside that set it fails.** With a resonance that rises more steeply with level, with a quarter of the damping, or with a
   sharp change near the top of the climb, bursts were found at 12.8, 25.3 and 25.7 dB over. The engine has since been changed
   to cut sooner, to enter in finer steps, to come down line by line after a cut, and to end the climb after a cut
-  far over a limit. On 31 such structures used for development the worst burst still replays at 35 dB over, at a mode that is not
+  far over a limit. On 47 such structures used for development the worst burst still replays at 38 dB over, at a mode that is not
   there until the article is driven that hard.
-- **What the protections do hold is time.** On those 31 structures no burst stood 10 dB or more over a limit for longer than
-  4 seconds, two frame lengths, nor 6 dB or more over it for longer than 6. In a burst that stayed under 6 dB over, the worst line's dose was 86
-  equivalent seconds at the full-level limit at exponent 4, and 304 at exponent 8. In one that went further, the dose is set by how far
-  the article goes: at 35 dB over, 4 seconds count as 20 million at exponent 4. These are development figures. The scored
+- **What the protections do hold is time.** On those 47 structures no burst stood 10 dB or more over a limit for longer than
+  4 seconds, two frame lengths, nor 6 dB or more over it for longer than that. In a burst that stayed under 6 dB over, the worst line's dose was 90
+  equivalent seconds at the full-level limit at exponent 4, and 837 at exponent 8. In one that went further, the dose is set by how far
+  the article goes: at 38 dB over, 2 seconds count as 24 million at exponent 4. These are development figures. The scored
   run has not been made, and this is not leave to run on hardware.
-- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 355 bursts, the worst 3.0 dB
-  over and two over the limit at all. On built-up structures of the harder kinds the worst was 8.5 dB over, for 6 seconds.
+- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 276 bursts, the worst 3.0 dB
+  over. On built-up structures of the harder kinds the worst was 13 dB over, for 4 seconds.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
   the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
   level that read well for a whole burst is then no promise for the next time the same drive is played.
@@ -316,12 +310,14 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **The protections cost model quality** on built-up structures with several shakers, and since the review they cost more.
   Before it, the first full-level loop from the resulting model had a median of 9 percent of its lines outside 3 dB on the
   14 built-up structures scored, against 3 without the protections, and 51 percent on the worst. On development
-  seeds it is now a median of 43 percent, and 3 of 14 climbs reached the ceiling. The hold for resonances that may move out of their dips
-  stops most of them short. Loosened from 3 dB to 12 dB, 13 of 14 reached the ceiling, the median was 19 percent, no burst was more than
-  1.9 dB over. But on built-up structures of the harder kinds the worst burst went from 8.5 to 13.0 dB over, with the time at 6 dB or
-  more over the same 6 seconds. The default stays at 3 dB until both are scored.
+  seeds it is now a median of 20 percent and 61 on the worst, and 13 of 14 climbs reached the ceiling. For a time only 3 of 14 did: the hold for
+  resonances that may move out of their dips took the scatter of a few frames for such a move.
   What remains comes mostly from the dips: with less drive at a resonance the article moves less there, so a
   resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
+- **How one burst ends is not a fixed property of the article.** A burst near its limits may be completed on one run and held or
+  cut on the next, because a random signal and the noise of the gauges are never the same twice. The engine no longer lets
+  the last bit of its arithmetic decide it, so a simulated run repeats, on one processor or another. A real station will not repeat like that.
+  Read the levels and the verdicts of a run, not the end of a single burst, and expect a second run to take other steps to the same model.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
@@ -341,8 +337,6 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Which law should shape the bursts** was compared on 42 simulated structures, and the series' own law stays. A pseudo-inverse
   that drops nearly nothing leaves the same model. One that drops the weak directions uses 4.5 dB less drive on built-up
   structures and leaves 42 percent of the lines outside 3 dB in place of 14. A minimum-drive law was not compared.
-- **The last burst with narrow dips** has not been scored and is off by default. In development it did not do what it is for: on built-up
-  structures it was held or cut each time it was played, and the model stayed as it was.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.

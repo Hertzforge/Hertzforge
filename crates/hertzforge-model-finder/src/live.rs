@@ -1,6 +1,8 @@
 //! What a host shows of a climb while it runs. Reading any of it changes nothing.
 
 use crate::engine::{BurstKind, WorstMeasured};
+use crate::refusal::BurstRefusal;
+use crate::shape::Notch;
 use crate::watch::WorstLine;
 
 /// A burst that is still to come.
@@ -38,8 +40,12 @@ pub struct Prediction {
     pub ceiling_share: Vec<f64>,
     /// The ratings of the shakers that were given with one.
     pub ratings: Vec<RatingUse>,
+    /// The lines each shaper lowers, in the order of [`crate::shape::Shaper::ALL`].
+    pub lowered: [usize; 4],
+    /// Where the drive is lowered the most.
+    pub notches: Vec<Notch>,
     /// Why it would not be played, each in words.
-    pub refused: Vec<String>,
+    pub refused: Vec<BurstRefusal>,
 }
 
 /// The burst in progress.

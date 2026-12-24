@@ -2,7 +2,7 @@
 //! often a real change is not called abrupt, and how often a step or a pair of surveys
 //! without one is.
 //!
-//!     verdict_study run <set> <folder> [threads] [structures] [changes]
+//!     verdict_study run <set> <folder> [threads] [structures] [changes] [hair]
 //!
 //! `<set>` is `within` for the comparison of a burst's parts, or one that settings may be
 //! tried on: `development`, `breaks`, which holds only structures that break in, or
@@ -10,7 +10,8 @@
 //! step judged, and `surveys.csv`, one for each pair of opening surveys, `stopped` where the run ended before it had them. The same set
 //! gives the same files. `[structures]` keeps the ones whose name holds one of the words, and
 //! `[changes]` the changes named, `none` among them; `drop_3@` keeps only those made during
-//! a burst.
+//! a burst. An empty word keeps all. `[hair]` puts each line of the reference off by up to four
+//! times its last bit times the number, to show what another processor's rounding may do.
 //!
 //! What a step really was comes from the simulator: where each mode stood in the burst and
 //! in the level before it, played again from the drives as they were measured.
@@ -135,8 +136,13 @@ fn scored(
     change: &str,
     at: Option<usize>,
     after_frames: Option<usize>,
+    hair: f64,
 ) -> (String, String) {
-    let cfg = case.config();
+    let mut cfg = case.config();
+    let sdm = &mut cfg.series[0].spec.sdm;
+    let off = |l: usize| 1.0 + hair * (l * 7919 % 5) as f64 * f64::EPSILON;
+    let off: Vec<f64> = (0..sdm.lines()).map(off).collect();
+    sdm.scale_lines(&off).unwrap();
     let bands = cfg.bands;
     let after = match apply(change, &case.structure) {
         Some(s) => s,
@@ -324,7 +330,9 @@ fn main() {
     let (set, folder, more) = match args[..] {
         ["run", set, folder, ref more @ ..] => (set, Path::new(folder), more),
         _ => {
-            eprintln!("usage: verdict_study run <set> <folder> [threads] [structures] [changes]");
+            eprintln!(
+                "usage: verdict_study run <set> <folder> [threads] [structures] [changes] [hair]"
+            );
             std::process::exit(2);
         }
     };
@@ -333,7 +341,7 @@ fn main() {
         "development" => (3000, 2, 0),
         "breaks" => (1000, 0, 10),
         "scored" => (7000, 2, 0),
-        "within" => (9000, 2, 5),
+        "within" => (16000, 2, 5),
         _ => panic!("there is no set {set}"),
     };
     let threads: usize = more
@@ -378,7 +386,10 @@ fn main() {
                 .for_each(|&n| tasks.push((c, change, Some(3), Some(n))));
         }
     }
-    let kept: Vec<&str> = more.get(2).map_or(Vec::new(), |w| w.split(',').collect());
+    let kept: Vec<&str> = more.get(2).map_or(Vec::new(), |w| {
+        w.split(',').filter(|w| !w.is_empty()).collect()
+    });
+    let hair: f64 = more.get(3).map_or(0.0, |n| n.parse().expect("a number"));
     let named = |t: &(usize, &str, Option<usize>, Option<usize>)| {
         let during = |w: &&str| t.3.is_some() && w.strip_suffix('@') == Some(t.1);
         kept.contains(&t.1) || kept.iter().any(during)
@@ -393,7 +404,7 @@ fn main() {
                 let Some(&(c, change, at, frames)) = tasks.get(i) else {
                     break;
                 };
-                let rows = scored(&cases[c], change, at, frames);
+                let rows = scored(&cases[c], change, at, frames, hair);
                 done.lock().unwrap()[i] = rows;
                 eprintln!("{} of {}", i + 1, tasks.len());
             });

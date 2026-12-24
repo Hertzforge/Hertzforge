@@ -17,7 +17,7 @@
 //! - [`verdict`]: the verdict on each step;
 //! - [`store`]: the result, written through `hertzforge-article-model`.
 //!
-//! The control service does not offer this test type yet.
+//! The control service offers it on the simulator only (`docs/model-finder-service.md`).
 #![forbid(unsafe_code)]
 // Index loops mirror the matrix algebra they implement.
 #![allow(clippy::needless_range_loop)]
@@ -32,26 +32,28 @@ pub mod level;
 pub mod live;
 pub mod plan;
 mod player;
+pub mod refusal;
 pub mod shape;
 pub mod store;
-pub mod tracks;
 pub mod verdict;
 pub mod watch;
 pub mod within;
+pub mod words;
 
 pub use config::{
     BurstLaw, BurstSettings, FinderConfig, MeasuredLimit, NeighborBound, ProtectionSet,
     SeriesReference, SurveySettings, VerdictBands, WidenedDips,
 };
 pub use engine::{
-    Burst, BurstKind, BurstOutcome, CutOn, Ending, FinderError, FinderState, Hold, LevelRecord,
+    Burst, BurstKind, BurstOutcome, Closing, CutOn, FinderError, FinderState, Hold, LevelRecord,
     ModelFinder, WorstMeasured,
 };
 pub use live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 pub use plan::{Plan, PlanPart, PlanRow};
 pub use player::Trip;
+pub use refusal::{BurstRefusal, Ending, Refusal};
+pub use shape::{Notch, Shaper};
 pub use store::Stated;
-pub use tracks::{NarrowDips, Placed};
 pub use verdict::{Reason, StepVerdict, Verdict};
 pub use watch::{Dose, WorstLine, DOSE_EXPONENTS};
 pub use within::{Within, WithinBounds};

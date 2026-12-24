@@ -34,7 +34,6 @@ pub struct StartFacts<'a> {
     pub check: &'a Value,
     pub ceiling: Value,
     pub protections: Value,
-    pub narrow_dips: Value,
     pub table: &'a ChannelTable,
     pub revision: u64,
     pub class: StationClass,
@@ -105,7 +104,6 @@ fn setup(f: &StartFacts<'_>) -> Value {
             "law": f.wire.law.as_ref().map_or("per-line pseudo-inverse", |(id, _)| id.as_str()),
             "ceiling": f.ceiling,
             "protections": f.protections,
-            "narrow_dips": f.narrow_dips,
             "stop": {"depth_db": 40, "ramp_s": num(super::config::STOP_RAMP_S.min(
                 f.wire.first().estimation.n_pts as f64 / f.wire.first().estimation.fs_hz)),
                 "then": "zero"},
@@ -270,10 +268,9 @@ pub fn burst_result(f: &Facts, line: &Value, s: &BurstSpectra) -> Described {
 }
 
 /// The members of the state the outcome keeps.
-const KEPT: [&str; 13] = [
+const KEPT: [&str; 12] = [
     "ceiling",
     "protections",
-    "narrow_dips",
     "progress",
     "surveys",
     "repeat",

@@ -9,12 +9,13 @@
 //! `split` writes `split.csv` instead: where the lines outside 3 dB in the first
 //! full-level loop come from.
 //!
-//! `<set>` is `hard` for the structures that change more sharply than the protections
-//! were set for, with `hard_development` to try settings on, `last_burst` for the last burst with narrower dips, `burst_law` for the
+//! `<set>` is `generated`, or `hard` for the structures that change more sharply than the
+//! protections were set for, with `hard_development` to try settings on, `burst_law` for the
 //! comparison of the laws that shape a burst, or one that settings may be tried on:
 //! `development`, `development_2`, `first` or `scored`, the last two of which earlier
 //! experiments scored. `[arms]` is a list with
 //! commas, each an arm's name with settings to try after it, `all+shift=0.04+entry=12/6`;
+//! `all+hair=1` shows what another processor's rounding may do;
 //! without it, the six arms as they are. `[structures]` keeps the ones whose name holds
 //! one of the words.
 //!
@@ -42,8 +43,8 @@ use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::watch::{worst_line, Dose, DoseSum};
 use hertzforge_model_finder::{
-    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, NarrowDips,
-    ProtectionSet, Stated, Verdict,
+    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
+    Verdict,
 };
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
@@ -70,9 +71,9 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "first" => 5000,
         "scored" => 6000,
         "burst_law" => 8000,
-        "last_burst" => 10000,
         "hard_development" => 1100,
-        "hard" => 11000,
+        "generated" => 15000,
+        "hard" => 15100,
         _ => panic!("the set is one `list` names"),
     };
     let mut out = Vec::new();
@@ -134,20 +135,6 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
             cfg.burst.law = BurstLaw::PerLinePseudoInverse { rcond };
             continue;
         }
-        // `last=1/1/12`: the narrowest dip, percent, its share of what a track was carried,
-        // and the growth cap, dB.
-        if key == "last" {
-            let v: Vec<f64> = value
-                .split('/')
-                .map(|v| v.parse().expect("a number"))
-                .collect();
-            cfg.narrow_dips = Some(NarrowDips {
-                least_shift: v[0] / 100.0,
-                carried_share: v[1],
-                growth_cap_db: v[2],
-            });
-            continue;
-        }
         let numbers = || {
             value
                 .split('/')
@@ -164,6 +151,14 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
             "move" => p.measured_limit.as_mut().unwrap().move_db = number(),
             "move_shift" => p.measured_limit.as_mut().unwrap().move_shift = number(),
             "drop" => cfg.retry_drop_db = number(),
+            // Each line of the reference off by up to four times its last bit, as another
+            // processor would have it.
+            "hair" => {
+                let sdm = &mut cfg.series[0].spec.sdm;
+                let off = |l: usize| 1.0 + number() * (l * 7919 % 5) as f64 * f64::EPSILON;
+                let off: Vec<f64> = (0..sdm.lines()).map(off).collect();
+                sdm.scale_lines(&off).unwrap();
+            }
             "entry" => cfg.burst.entry_db = numbers().map(|v| -v).collect(),
             "entry_frames" => cfg.burst.entry_frames = number() as usize,
             "frames" => cfg.burst.frames = number() as usize,
@@ -566,7 +561,8 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         model.content_hash(),
         f.bursts().iter().map(|b| b.time_s).sum::<f64>()
             + f.opening().iter().map(|s| s.time_s).sum::<f64>()
-            + f.closing().map_or(0.0, |(s, _)| s.time_s),
+            + f.closing()
+                .map_or(0.0, |c| c.taken.iter().map(|(s, _)| s.time_s).sum()),
         surveys_replayed(case, &f, &limit),
     )
     .unwrap();
@@ -594,7 +590,6 @@ fn main() {
                 "first",
                 "scored",
                 "burst_law",
-                "last_burst",
                 "hard_development",
                 "hard",
             ] {

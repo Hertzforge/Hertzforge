@@ -528,7 +528,7 @@ def climb_model() -> tuple[dict, bytes]:
              'worst': {'channel': 2, 'f_hz': 96, 'over_db': -4.5, 'frames': 64},
              'shaped': blocks.add(shaped, 'u1'),
              'verdict': {'step': 'smooth', 'error_db': [2.25]}},
-            {'asked_db': -6, 'kind': 'narrow_dips', 'outcome': 'held', 'stage_db': -3,
+            {'asked_db': -6, 'kind': 'retry', 'outcome': 'held', 'stage_db': -3,
              'over_limit': {'time_s': 0.5, 'exponents': [4, 8], 'equivalent_s': [1.25, 4.5]},
              'verdict': {'step': 'not_judged', 'error_db': [2.5]},
              'worst': {'channel': 2, 'f_hz': 95, 'over_db': -1.5, 'frames': 32}},

@@ -1,6 +1,7 @@
 //! What a run will put on the article, worked out before anything is driven.
 
 use crate::config::FinderConfig;
+use crate::words;
 use hertzforge_random::LoopConfig;
 
 /// One row of the plan: a survey or a level of the climb.
@@ -27,8 +28,6 @@ pub enum PlanPart {
     OpeningSurvey(u8),
     /// A level of the climb, dB under the ceiling.
     Level(f64),
-    /// The top level once more, with narrower dips.
-    NarrowDips(f64),
     ClosingSurvey,
 }
 
@@ -114,9 +113,6 @@ impl Plan {
         for &db in &cfg.ladder_db {
             rows.push(row(PlanPart::Level(db), ceiling_db + db, time, dose));
         }
-        if let (Some(_), Some(&db)) = (cfg.narrow_dips, cfg.ladder_db.last()) {
-            rows.push(row(PlanPart::NarrowDips(db), ceiling_db + db, time, dose));
-        }
         rows.push(survey(PlanPart::ClosingSurvey));
         let full_level_s: f64 = rows.iter().map(|r| r.full_level_s).sum();
         let ceiling_s = full_level_s * 10f64.powf(-ceiling_db / 10.0);
@@ -160,8 +156,9 @@ impl Plan {
         if let Some(budget) = cfg.exposure_budget_s {
             if ceiling_s > budget {
                 warnings.push(format!(
-                    "The plan is {ceiling_s:.0} seconds at the ceiling and the budget is \
-                     {budget:.0}: the climb will stop before its last level."
+                    "The plan is {} at the ceiling and the budget is {budget:.0}: the climb will \
+                     stop before its last level.",
+                    words::seconds(ceiling_s)
                 ));
             }
         }
