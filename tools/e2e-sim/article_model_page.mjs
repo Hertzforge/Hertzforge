@@ -42,7 +42,7 @@ const PREFIX = flag('--prefix') ?? 'article_model';
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-article-model-data-'));
 const GOLDEN = path.join(ROOT, 'schema', 'golden');
-const ENV = { ...process.env, PYTHONPATH: path.join(ROOT, 'src') };
+const ENV = { ...process.env, HERTZFORGE_DATA_ROOT: DATA, PYTHONPATH: path.join(ROOT, 'src') };
 
 // ---- processes --------------------------------------------------------------------------------
 const children = [];
