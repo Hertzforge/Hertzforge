@@ -1041,7 +1041,10 @@ A run given a stored model (`docs/article-model.md`) says so in `setup.json`'s `
 was at arm, and in `end.json`'s `model`, as the run left it: the model's content hash and
 folder, the level read, the mode asked for and the one in force, whether it was held, the
 comparison of the two identities, and every check with its reading, gates, verdict, action
-and exposure (seconds, and each gauge's rms). Each of them is also an entry of kind `model`
+and exposure (seconds, and each gauge's rms). In a Random, Mixed Mode or TWR run the check after
+the test is the last of these: it has the reading against the run's own check before the test
+(`against_before`) and the new model it stored, if any (`renewed`), and a check taken from the test
+before names its ledger entry (`relied_on`). Each of them is also an entry of kind `model`
 in `log.jsonl` as it is made. When the model was held, `results/identification_frf` and
 `results/identification_coherence` are the model's on this test's lines, the spectral
 matrices are the check burst's, and `results/identification` carries the model's hash in

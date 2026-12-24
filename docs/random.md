@@ -19,8 +19,8 @@ identification of a later test of the same article. Nothing else about the test 
 limits, the aborts, the coherence gate and the drive ceiling are the test's own.
 
 It is offered through the control service's `random.model` messages, on the simulator. The screen
-does not offer it yet. On a hardware station a Random test can store a model and compare with one,
-and it identifies for itself.
+does not offer it yet. On a hardware station a Random test can store a model and compare with one;
+it identifies for itself, and nothing made from a model is played there.
 
 ### Storing One
 
@@ -46,6 +46,10 @@ would answer now, and changes nothing.
 | Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and the run holds for nothing. |
 | Step | Uses the model in place of the identification. The schedule is the test's own. |
 | Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
+
+A load that names no mode gets Step, or Compare where the check burst drives the article for longer
+than the test's own identification does. The load and the preview give both times. Step is then a
+person's choice, and what it buys is a verdict on the article before the test rather than time.
 
 Start at Level is only for the same unit on a setup nobody has touched since the model was measured,
 and a person has to say so, with a reason. It needs an automatic schedule whose full level is above
@@ -83,11 +87,44 @@ The reading and its verdicts are those of MIMO Random
 | Compared Only | The unit or the setup is not the model's own: goes on in Step, or holds as below |
 
 On any setup, Compared Only included, the run holds for a person when the reading is over the upper
-gate, when one gain explains the change, or when one gauge changed by more than noise. No other
-check is taken while the run waits for a person, and an acknowledgment is refused while a burst
-plays. A run plays three check bursts at most. An agent can load a model and check it, and
-its run goes on when the reading lets it; it cannot vouch for the setup or go on past a hold for a
-person.
+gate, when one gain explains the change, when one gauge changed by more than noise, when a resonance
+came or went, or when it would read Changed on the model's own setup. No other check is taken while
+the run waits for a person, and an acknowledgment is refused while a burst plays.
+
+A hold carries over. Until a person has acknowledged it, the next run of any test that uses the
+model holds too, whatever its own check reads and whatever serial number is stated.
+
+A run plays three check bursts at most. When they are spent and none could be judged, a person can
+let the test identify in its own way, and the model is then only compared with. An agent can load a
+model and check it, and its run goes on when the reading lets it; it cannot vouch for the setup or go
+on past a hold for a person.
+
+### The Check After the Run
+
+In Step and Start at Level the check burst is played once more when the test has completed, before
+the station is given back. In Compare it can be asked for. It is read against the model and against
+the run's own check before the test, and both readings go into the run's record and the ledger. A
+test that was stopped, or that tripped, has none. A stop during this burst ends the burst; the test
+stays complete.
+
+| What It Finds | What Is Done |
+|---|---|
+| As the model | It is recorded |
+| A small drift from the model | The burst is stored as a new model beside the old one, and both are recorded. The old one is never changed. Load the new one next time |
+| A change from the model, or since the check before the test | It is recorded as a hold, and the next run that uses the model waits for a person |
+
+A new model made this way holds the test's own band at the check's level and nothing else. A drift
+of the new one is measured from the new one, so a long chain of small drifts can add up: compare
+with the first model from time to time.
+
+### One Check Between Two Tests
+
+In a series the check after one test is also the check before the next. `random.model.check` with
+`recent` takes it in place of a burst when the model, the unit, the setup, the lines and the channels
+are the same, nobody has a hold to answer, it is no more than five minutes old, and nothing has
+driven the station since. Otherwise it is refused, and a burst is asked for. The run's record and the
+ledger name the entry it relied on. The five minutes are a limit on what can happen unseen: the
+program cannot tell that somebody touched the article.
 
 ### What It Saves
 
@@ -95,14 +132,15 @@ On the simulator, a structure with resonances that soften as it responds, one sh
 was run from scratch and on a model stored from an earlier run of the same structure. The test had
 671 lines from 160 to 1500 Hz, an identification of ten control loops, a control loop of 8 s, and
 levels of -12, -9, -6 and -3 dB held for 8 s each before full level. The times are the station's own,
-to the nearest control loop. They include the check burst and leave out the time a run waited for a
-person.
+to the nearest control loop, and leave out the time a run waited for a person. They are given with the
+check burst, 64 s with its steps, and without it: in a series the burst is the check after the test
+before, and it is spent either way.
 
-| Start | Start to Full Level | Overall Control Error at Full Level | Error Over the Lines, rms |
-|---|---|---|---|
-| From scratch | 200 s | -0.02 dB | 0.40 dB |
-| Step | 152 s | 0.02 dB | 0.38 dB |
-| Start at Level | 104 s | -0.02 dB | 0.40 dB |
+| Start | To Full Level, With the Burst | Without It | Overall Control Error at Full Level | Error Over the Lines, rms |
+|---|---|---|---|---|
+| From scratch | 200 s | 200 s | -0.03 dB | 0.41 dB |
+| Step | 152 s | 88 s | 0.02 dB | 0.43 dB |
+| Start at Level | 104 s | 40 s | -0.02 dB | 0.40 dB |
 
 The errors are read from the last live frame at full level, and differences this small are the
 estimate's own scatter. The time saved is a matter of the test: a shorter identification or schedule
@@ -111,6 +149,5 @@ figures; no hardware has run it.
 
 ### What Is Not Built
 
-The check cannot be asked for after a Random run, because the run gives its station back when it
-ends; a check before and after every module is a later piece. What a run measured at its higher levels is not stored. The check compares responses at a low
+What a run measured at its higher levels is not stored. The check compares responses at a low
 level: it does not say that a test article is undamaged.

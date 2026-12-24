@@ -141,9 +141,16 @@ A stored model ([article-model.md](article-model.md)) can stand in for the ident
 the control service's `mixed.model` messages, on the simulator. The screen does not offer it yet. On
 a hardware station a Mixed Mode test can store a model and compare with one, and it identifies for
 itself. Storing, loading, the three modes, the check, its verdicts and what only a person may do are
-Random's: see [random.md](random.md), "Starting From a Stored Model". A person's words are a
+Random's: see [random.md](random.md), "Starting From a Stored Model". So are the holds, the check
+after the run, and the one check that serves between two tests of a series. A person's words are a
 person's here too, a run plays three check bursts at most, and the check burst is the
-identification's noise alone, with no tone on it.
+identification's noise alone, with no tone on it, before a run and after it.
+
+**Compare is what a load gets when it names no mode**, wherever the check burst takes longer than the
+test's own identification, which is the usual case here. The test then identifies in its own way, the
+model is compared with what it found, and no burst is played unless a check after the run is asked
+for. Step costs time in such a test. What it is for is a verdict on the test article before the test,
+and a person can ask for it. The load and the preview say both times.
 
 **What the model gives** is the random part's starting identification: the response of each control
 and limit channel to the drive, on the floor's lines. **The tones and the narrowbands start as they
@@ -160,24 +167,23 @@ level counts. When either comparison fails, the test's own schedule comes back.
 
 On the simulator, the structure of Random's figures (resonances that soften as it responds, one
 shaker, two controls) was run with a floor from 160 to 1500 Hz and a 1 g tone at 500 Hz, at levels
-of -12, -9, -6 and -3 dB held for 8 s each before full level. The times are the station's own. They
-include the check burst and leave out the time a run waited for a person.
+of -12, -9, -6 and -3 dB held for 8 s each before full level. The times are the station's own and
+leave out the time a run waited for a person. They are given with the check burst, 57 s with its
+steps, and without it: in a series the burst is the check after the test before, and it is spent
+either way.
 
-| Start | Start to Full Level | Floor Error at Full Level | Error Over the Floor's Lines, rms | Tone Error |
-|---|---|---|---|---|
-| From scratch | 99 s | 0.02 dB | 0.45 dB | -0.19 dB |
-| Step | 130 s | -0.02 dB | 0.45 dB | 0.22 dB |
-| Start at Level | 102 s | 0.01 dB | 0.44 dB | -0.09 dB |
+| Start | To Full Level, With the Burst | Without It | Floor Error at Full Level | Error Over the Floor's Lines, rms | Tone Error |
+|---|---|---|---|---|---|
+| From scratch | 99 s | 99 s | 0.01 dB | 0.46 dB | 0.06 dB |
+| Step | 130 s | 73 s | -0.02 dB | 0.45 dB | 0.09 dB |
+| Start at Level | 102 s | 44 s | 0.00 dB | 0.42 dB | -0.12 dB |
 
-**No time was saved.** This test's own identification is shorter than the check burst, which records
+**A single test saves no time.** Its own identification is shorter than the check burst, which records
 for 40 s whatever the test, so Step costs about 30 s and Start at Level wins that back from the
-schedule. A model pays here when the identification or the schedule below full level is longer than
-in this test. The errors are read from the last live frame at full level, and
+schedule. A model pays in a series, or when the identification or the schedule below full level is
+longer than in this test. The errors are read from the last live frame at full level, and
 differences this small are the estimate's own scatter. These are simulator figures; no hardware has
 run it.
-
-The check before and after every module is a later piece: no check can be asked for after a Mixed
-Mode run.
 
 ## Control
 
