@@ -140,7 +140,8 @@ readings.
 level. It is played first at 12 dB, then 6, 3 and 1.5 dB under it, long enough at each for the second
 reading. A response that stiffens or jumps between two levels is then met in a step of 1.5 dB near the top. The burst **stays
 where it is** and measures its full length there when that reading, moved up to the next level, would be more than 1 dB over
-the limit, or would be more than 3 dB over it with the resonances moved on by another 2 percent.
+the limit, or would be more than 3 dB over it with the resonances moved on by another 2 percent. A few frames of several
+drives leave scatter in that second reading, so what scatter may add is taken off before it is compared.
 
 **What a cut burst leaves.** A burst that is cut with at least 16 frames at its present level leaves
 that level in the model. One with fewer leaves nothing in the model: too few frames would replace a

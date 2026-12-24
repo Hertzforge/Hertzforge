@@ -1295,12 +1295,19 @@ fn a_control_that_does_not_answer_stops_the_survey_search_by_name() {
 }
 
 /// A run on an unchanged structure with frames of `nfft` samples on a station that plays
-/// `block` samples at a time.
+/// `block` samples at a time. Its resonances are damped well enough for lines 4 Hz apart: the
+/// narrowest is two lines wide.
 fn framed(nfft: usize, fs_hz: f64, block: usize, drives: usize) -> ModelFinder {
-    framed_with(nfft, fs_hz, block, drives, 2)
+    framed_with((nfft, fs_hz), block, drives, 2, 3.0)
 }
 
-fn framed_with(nfft: usize, fs_hz: f64, block: usize, drives: usize, seed: u64) -> ModelFinder {
+fn framed_with(
+    (nfft, fs_hz): (usize, f64),
+    block: usize,
+    drives: usize,
+    seed: u64,
+    damping: f64,
+) -> ModelFinder {
     let grid = Grid {
         fs_hz,
         nfft,
@@ -1315,7 +1322,8 @@ fn framed_with(nfft: usize, fs_hz: f64, block: usize, drives: usize, seed: u64) 
         modes: 3,
         seed,
     };
-    let c = Case::new(recipe, grid);
+    let mut c = Case::new(recipe, grid);
+    c.structure.modes.iter_mut().for_each(|m| m.zeta *= damping);
     let mut lc = c.grid.loop_config();
     lc.block_frames = block;
     let mut cfg = c.config();
@@ -1356,7 +1364,7 @@ fn a_frame_shorter_than_the_stations_delay_finds_the_same_model() {
 #[test]
 fn a_resonance_too_sharp_for_the_lines_is_named_and_a_longer_frame_measures_it() {
     let climbed = |nfft: usize, block: usize| {
-        let mut f = framed_with(nfft, 1024.0, block, 1, 310);
+        let mut f = framed_with((nfft, 1024.0), block, 1, 310, 1.0);
         f.start().unwrap();
         f.run(|| 1.7e9).unwrap();
         let mut top = f.bursts().iter().filter(|b| b.asked_db == 0.0);
@@ -1665,4 +1673,57 @@ fn a_survey_that_stays_under_its_level_ends_the_run_by_name() {
     };
     assert!(level_db < target_db - 1.0);
     assert!(f.opening().is_empty());
+}
+
+/// The bursts and the levels of a climb do not turn on the last bit of what it is asked:
+/// the drive's signal is worked out so that a hair's difference stays one.
+#[test]
+fn the_last_bit_of_the_reference_changes_nothing() {
+    let climbed = |bits: i32| {
+        let case = Case::new(several(6, 24, 22), Grid::quick());
+        let mut cfg = case.config();
+        let sdm = &mut cfg.series[0].spec.sdm;
+        let hair = |l: usize| 1.0 + f64::from(bits) * (l % 3) as f64 * f64::EPSILON;
+        let hairs: Vec<f64> = (0..sdm.lines()).map(hair).collect();
+        sdm.scale_lines(&hairs).unwrap();
+        let mut f = case.finder(cfg);
+        run(&mut f);
+        f
+    };
+    let (a, b) = (climbed(0), climbed(4));
+    assert!(!a.bursts().is_empty());
+    assert_eq!(a.levels().len(), b.levels().len());
+    for (a, b) in a.levels().iter().zip(b.levels()) {
+        let (a, b) = (a.response.response.data(), b.response.response.data());
+        let apart: f64 = a.iter().zip(b).map(|(a, b)| (a - b).norm_sqr()).sum();
+        let whole: f64 = a.iter().map(|a| a.norm_sqr()).sum();
+        assert!((apart / whole).sqrt() < 1e-4, "{}", (apart / whole).sqrt());
+    }
+}
+
+/// `n` controls and drives on a structure of `modes` modes that does not change.
+fn several(n: usize, modes: usize, seed: u64) -> Recipe {
+    Recipe {
+        target: Target::Service,
+        controls: n,
+        drives: n,
+        modes,
+        seed,
+        ..recipe(Family::Unchanged)
+    }
+}
+
+/// The scatter of a few frames of several drives is not taken for resonances that moved.
+#[test]
+fn a_structure_that_does_not_change_is_not_held_for_scatter() {
+    for (n, modes, seed) in [(4, 24, 23), (6, 48, 27)] {
+        let case = Case::new(several(n, modes, seed), Grid::quick());
+        let mut f = case.finder(case.config());
+        run(&mut f);
+        assert!(f.bursts().len() > 3);
+        for b in f.bursts() {
+            let held = matches!(b.outcome, BurstOutcome::Held { .. });
+            assert!(!held, "{seed}: {:?}", b.outcome);
+        }
+    }
 }

@@ -224,16 +224,7 @@ impl Player {
 
     /// The synthesizer's factor of a drive matrix over the whole grid.
     pub fn factor(&self, g: &HermitianStack) -> Result<DriveFactor, String> {
-        let l = pool::sqrt_factor(g, self.band).map_err(|e| e.to_string())?;
-        let n = g.n();
-        let mut f = DriveFactor::zeros(g.lines(), n, n);
-        for line in self.band.0..self.band.1 {
-            let to = &mut f.data[line * n * n..(line + 1) * n * n];
-            for (d, s) in to.iter_mut().zip(l.line(line)) {
-                *d = (s.re, s.im);
-            }
-        }
-        Ok(f)
+        factor(g, self.band)
     }
 
     /// Play one frame length of the drive `factor` stands for.
@@ -423,5 +414,62 @@ pub(crate) fn merge(held: Option<Estimate>, new: Estimate) -> Estimate {
             e.blend(&new, w);
             e
         }
+    }
+}
+
+/// The Hermitian square root of a drive matrix, the only factor that moves as little as the
+/// matrix does. The eigenvectors alone may turn over with the last bit of the matrix, which
+/// makes another signal of it.
+fn factor(g: &HermitianStack, band: (usize, usize)) -> Result<DriveFactor, String> {
+    let l = pool::sqrt_factor(g, band).map_err(|e| e.to_string())?;
+    let n = g.n();
+    let mut f = DriveFactor::zeros(g.lines(), n, n);
+    for line in band.0..band.1 {
+        let to = &mut f.data[line * n * n..(line + 1) * n * n];
+        let l = l.line(line);
+        for k in 0..n {
+            let size = (0..n).map(|r| l[r * n + k].norm_sqr()).sum::<f64>().sqrt();
+            if size == 0.0 {
+                continue;
+            }
+            for r in 0..n {
+                for c in 0..n {
+                    let v = l[r * n + k] * l[c * n + k].conj() / size;
+                    let at = &mut to[r * n + c];
+                    *at = (at.0 + v.re, at.1 + v.im);
+                }
+            }
+        }
+    }
+    Ok(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hertzforge_sdm::C64;
+
+    /// Two drives of equal power: every pair of directions is one of its own, so the least
+    /// coupling turns them. The factor stays where it is, and stays a factor.
+    #[test]
+    fn a_hair_of_coupling_does_not_make_another_signal() {
+        let with = |re: f64, im: f64| {
+            let mut g = HermitianStack::zeros(1, 2);
+            g.set(0, 0, 0, C64::new(4.0, 0.0));
+            g.set(0, 1, 1, C64::new(4.0, 0.0));
+            g.set(0, 0, 1, C64::new(re, im));
+            factor(&g, (0, 1)).unwrap().data
+        };
+        let whole = [2.0, 0.0, 0.0, 2.0];
+        for f in [with(1e-14, 0.0), with(-1e-14, 0.0), with(0.0, 1e-14)] {
+            for ((re, im), want) in f.iter().zip(whole) {
+                assert!((re - want).abs() < 1e-9 && im.abs() < 1e-9, "{f:?}");
+            }
+        }
+        let f = with(1.0, 2.0);
+        let of = |r: usize, c: usize| C64::new(f[r * 2 + c].0, f[r * 2 + c].1);
+        let power = |a: usize, b: usize| (0..2).map(|k| of(a, k) * of(b, k).conj()).sum::<C64>();
+        assert!((power(0, 0) - C64::new(4.0, 0.0)).norm() < 1e-12);
+        assert!((power(0, 1) - C64::new(1.0, 2.0)).norm() < 1e-12);
     }
 }

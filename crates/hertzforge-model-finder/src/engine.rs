@@ -1255,11 +1255,9 @@ impl ModelFinder {
                             ..w
                         });
                     } else if self.cfg.protections.widened_dips.is_some() {
-                        let (hand, _) =
-                            InHand::with(None, &m, 1e-9, 0.0, self.df_hz).map_err(numbers)?;
                         let next = at_level(&p.drive, next_db);
                         let shift = set.move_shift;
-                        let w = moved_worst(&hand.response, &next, limit, watched, band, shift);
+                        let w = moved_worst(&m, &next, limit, watched, band, shift);
                         if w.over_db > set.move_db {
                             p.held = Some(w);
                         }

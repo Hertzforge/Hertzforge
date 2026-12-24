@@ -5,7 +5,7 @@
 //! it. No step raises a line. Each says which lines it acted on.
 
 use crate::config::{NeighborBound, WidenedDips};
-use crate::level::median;
+use crate::level::{median, Measured};
 use crate::watch::WorstLine;
 use hertzforge_mimo_random::guards;
 use hertzforge_mimo_random::pool;
@@ -17,6 +17,12 @@ const ACTED: f64 = 0.9977;
 /// A notch shallower than this is not listed, dB, nor more of them than this.
 const LEAST_NOTCH_DB: f64 = 1.0;
 pub const MOST_NOTCHES: usize = 12;
+
+/// How many times the mean square error of a response is taken off [`moved_worst`]. The error
+/// of a line passes it with the chance `exp(-5)`. On built-up structures with six drives, 2
+/// still leaves readings 3 dB over that are nothing but scatter, and 5 leaves none; 11 would
+/// hide resonances that did leave their dips.
+const SCATTER: f64 = 5.0;
 
 /// What lowered a line of a burst's drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,25 +261,31 @@ fn dip_factors(
 }
 
 /// The worst line of the response `g` gives where every resonance may have moved by up to
-/// `shift` from where `response` has it.
+/// `shift` from where `m` measured it.
+///
+/// A few frames of several drives leave a good deal of scatter in the response, most in the
+/// directions that were driven the least, and a notch moved by `shift` weighs those the
+/// most. What scatter may add is therefore taken off first, by [`SCATTER`]. What is left is
+/// over for a cause in the article.
 pub fn moved_worst(
-    response: &MatrixStack,
+    m: &Measured,
     g: &HermitianStack,
     limit: &[f64],
     watched: usize,
     band: (usize, usize),
     shift: f64,
 ) -> WorstLine {
-    let d = g.n();
     let parts = pool::par_map(band, |range| {
         let mut worst = (0.0f64, 0, range.start);
         for line in range {
             let reach = (line as f64 * shift).ceil() as usize;
             for beside in line.saturating_sub(reach).max(band.0)..(line + reach + 1).min(band.1) {
-                let h = response.line(beside);
+                let spread = SCATTER * m.spread(beside, g, line);
                 for i in 0..watched {
                     let full = limit[line * watched + i];
-                    let ratio = quadratic(&h[i * d..(i + 1) * d], g, line) / full;
+                    let read = quadratic(m.row(beside, i), g, line).sqrt();
+                    let error = (spread * m.unexplained(beside, i)).sqrt();
+                    let ratio = (read - error).max(0.0).powi(2) / full;
                     if ratio > worst.0 {
                         worst = (ratio, i, line);
                     }
@@ -329,6 +341,7 @@ fn growth_factors(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hertzforge_mimo_random::estimate::Estimate;
 
     fn one_drive(p: &[f64]) -> HermitianStack {
         let data = p.iter().map(|x| C64::new(*x, 0.0)).collect();
@@ -377,6 +390,32 @@ mod tests {
         }
         assert!(acted.lines(Shaper::WidenedDips).contains(&98));
         assert!(!acted.lines(Shaper::WidenedDips).contains(&100));
+    }
+
+    /// A resonance beside its dip is read, less what the scatter of the frames may add.
+    #[test]
+    fn a_moved_resonance_is_read_less_the_scatter() {
+        let lines = 40;
+        let read = |coherence: f64, frames: usize| {
+            let mut est = Estimate::zeros(lines, 1, 1, 1);
+            for l in 1..lines {
+                let h = if l == 20 { 10.0 } else { 1.0 };
+                est.g_dd.set(l, 0, 0, C64::new(1.0, 0.0));
+                est.g_rd.set(l, 0, 0, C64::new(h, 0.0));
+                est.auto[l] = h * h / coherence;
+            }
+            est.frames = frames;
+            let m = Measured::new(est, (1, lines)).unwrap();
+            let mut p = vec![1.0; lines];
+            p[20] = 0.01;
+            let limit = vec![1.0; lines];
+            moved_worst(&m, &one_drive(&p), &limit, 1, (1, lines), 0.02)
+        };
+        let sure = read(1.0, 8);
+        assert!((sure.over_db - 20.0).abs() < 1e-6, "{sure:?}");
+        assert!([19, 21].contains(&sure.line));
+        let (few, many) = (read(0.8, 8).over_db, read(0.8, 512).over_db);
+        assert!(few < 17.0 && many > 19.0 && many < 20.0, "{few} {many}");
     }
 
     #[test]
