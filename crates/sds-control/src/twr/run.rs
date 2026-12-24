@@ -235,6 +235,8 @@ struct Actor {
     shots_named: u64,
     /// The plays of the check burst in progress.
     burst_parts: usize,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
     /// The stored model the run was given.
     seat: Seat,
     /// The end of a completed run, while the check after it plays.
@@ -292,6 +294,7 @@ pub fn spawn(
             record_table: None,
             shots_named: 0,
             burst_parts: 0,
+            burst_s: 0.0,
             seat: Seat::default(),
             after: None,
             law_calls: 0,
@@ -908,6 +911,7 @@ impl Actor {
         let r = self.call("the check burst", |e| e.begin_check_burst(&response));
         r.unwrap_or_else(|| Err(MethodError::internal("the run failed before its check")))?;
         self.seat.begun();
+        self.burst_s = 0.0;
         self.set(State::Running, "check_burst");
         self.view.model = self.seat.json();
         Ok(())
@@ -931,6 +935,7 @@ impl Actor {
             return false;
         }
         self.seat.begun_after();
+        self.burst_s = 0.0;
         self.after = Some(After {
             message: message.to_owned(),
             at_s: self.at_s(),
@@ -959,9 +964,12 @@ impl Actor {
             Some(Waited::Interrupted) => return true,
             Some(Waited::Due) => {}
         }
+        let from = self.engine.frames_clocked();
         let Some(r) = self.call("the check burst", |e| e.check_burst_step()) else {
             return true;
         };
+        let frames = self.engine.frames_clocked().saturating_sub(from);
+        self.burst_s += frames as f64 / self.view.grid.fs_hz;
         self.forward_log();
         self.name_shot_as(trec::burst_shot_label(self.burst_parts));
         self.burst_parts += 1;
@@ -973,7 +981,7 @@ impl Actor {
             Ok(BurstPart::Over(end)) => self.burst_over(end),
             // The test was complete: a burst that could not be read holds nothing up.
             Ok(BurstPart::Stopped(_)) if self.after.is_some() => {
-                self.seat.after_not_played();
+                self.seat.after_not_played(self.burst_s);
                 let words = "the check after the run could not be read, and nothing of it is kept";
                 self.shared.add_log_data("model", words, None);
                 self.end_completed();
@@ -1832,7 +1840,7 @@ impl Actor {
         // A stop during the check after the run ends the check: the test was complete.
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
         if cut_short {
-            self.seat.after_not_played();
+            self.seat.after_not_played(self.burst_s);
             let words = "the check after the run was stopped, and nothing of it is kept";
             self.shared.add_log_data("model", words, None);
         }
@@ -1868,7 +1876,7 @@ impl Actor {
             frames_done,
             trip,
         });
-        self.seat.ended();
+        self.seat.ended(self.burst_s);
         self.view.model = self.seat.json();
         self.set(State::Finished, phase);
         let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then(|| {

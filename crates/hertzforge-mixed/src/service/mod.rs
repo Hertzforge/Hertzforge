@@ -296,6 +296,8 @@ pub struct MixedService {
     law_kept: Option<Vec<law_records::MixedLawRecord>>,
     /// A stored model's check burst, while one is played.
     burst: Option<held::BurstRun>,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
     /// The run holds a stored model instead of an identification.
     held: bool,
     start: Option<held::StartAtLevel>,
@@ -390,6 +392,7 @@ impl MixedService {
             summaries: Vec::new(),
             law_kept: None,
             burst: None,
+            burst_s: 0.0,
             held: false,
             start: None,
         })

@@ -19,7 +19,7 @@ use hertzforge_article_model::check::{
 };
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{
-    Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, NO_LEDGER,
+    Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, State, NO_LEDGER,
 };
 use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
@@ -1047,6 +1047,8 @@ pub struct ModelRun<B> {
     beside: Map<String, Value>,
     /// The comparisons of a start at level.
     starts: Vec<Value>,
+    /// What bursts that were cut short drove, seconds. No check holds it.
+    cut_short_s: f64,
 }
 
 impl<B> ModelRun<B> {
@@ -1061,6 +1063,7 @@ impl<B> ModelRun<B> {
             compared: false,
             beside: Map::new(),
             starts: Vec::new(),
+            cut_short_s: 0.0,
         }
     }
 
@@ -1267,6 +1270,13 @@ impl<B> ModelRun<B> {
         })
     }
 
+    /// The burst that is playing, if one is, was cut short after `driven_s` seconds.
+    fn cut_short(&mut self, driven_s: f64) {
+        if self.hold.state() == State::Checking {
+            self.cut_short_s += driven_s;
+        }
+    }
+
     /// Show `value` beside the check that is written next.
     fn show_beside(&mut self, name: &str, value: Value) {
         self.beside.insert(name.to_owned(), value);
@@ -1309,7 +1319,7 @@ impl<B> ModelRun<B> {
             json!({"because": because, "message": message})
         }));
         v["bursts"] = json!({"played": played, "left": left});
-        v["check_seconds"] = json!(seconds.sum::<f64>());
+        v["check_seconds"] = json!(self.cut_short_s + seconds.sum::<f64>());
         v["checks"] = Value::from(self.checks.clone());
         let by = self.hold.acknowledged();
         v["acknowledged"] = json!(by.map(|(by, reason)| json!({"by": by, "reason": reason})));

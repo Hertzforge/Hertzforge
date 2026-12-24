@@ -2117,9 +2117,10 @@ impl Actor {
             )
         };
         // A stop during the check after the run ends the check: the test was complete.
+        let burst_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
         if cut_short {
-            self.seat.after_not_played();
+            self.seat.after_not_played(burst_s);
             let words = "the check after the run was stopped, and nothing of it is kept";
             self.shared.add_log_data("model", words, None);
         }
@@ -2169,7 +2170,7 @@ impl Actor {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
         }
         self.svc = None;
-        self.seat.ended();
+        self.seat.ended(burst_s);
         self.view.model = self.seat.json();
         if let Ok(mut r) = self.shared.ramp.lock() {
             *r = None;

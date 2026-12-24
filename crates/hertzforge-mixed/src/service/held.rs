@@ -220,6 +220,11 @@ impl MixedService {
         self.start.as_ref().is_some_and(|s| !s.given_up)
     }
 
+    /// What the last check burst begun has driven so far, seconds, also when it was cut short.
+    pub fn check_burst_seconds(&self) -> f64 {
+        self.burst_s
+    }
+
     fn fits(&self, m: &StoredResponse) -> Result<&Runtime, MixedError> {
         let rt = self.rt.as_deref().ok_or_else(|| blocked("not armed"))?;
         if !m.fits(&rt.model_channels(), rt.lines, rt.band) {
@@ -266,6 +271,7 @@ impl MixedService {
                  from it",
             ));
         }
+        self.burst_s = 0.0;
         self.burst = Some(BurstRun {
             vrms,
             predicted: unit.iter().map(|u| u * vrms).collect(),
@@ -312,6 +318,7 @@ impl MixedService {
         let from = rt.step.frames;
         let played = rt.play_noise(run.vrms * gain, hops, &cancel, None);
         run.seconds += (rt.step.frames - from) as f64 / rt.fs;
+        self.burst_s = run.seconds;
         if let Some(t) = rt.take_step_trip() {
             let part = t.part.map(|i| self.cfg.parts[i].id.clone());
             self.latch_trip(t.kind, part);

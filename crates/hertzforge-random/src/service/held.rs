@@ -102,6 +102,11 @@ impl RandomService {
         self.burst.is_some()
     }
 
+    /// What the last check burst begun has driven so far, seconds, also when it was cut short.
+    pub fn check_burst_seconds(&self) -> f64 {
+        self.burst_s
+    }
+
     fn fits(&self, m: &StoredResponse) -> Result<(), ServiceError> {
         let channels = self.identified_channels();
         if !m.fits(&channels, self.loop_cfg.nbins(), self.band) {
@@ -192,6 +197,7 @@ impl RandomService {
                 vrms_words(vrms)
             ),
         });
+        self.burst_s = 0.0;
         self.burst = Some(BurstRun {
             shape,
             vrms,
@@ -216,6 +222,8 @@ impl RandomService {
         let step_db = CHECK_BURST_STEPS_DB.get(run.step).copied();
         let v = run.vrms * 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let psd: Vec<f64> = run.shape.iter().map(|p| p * v * v).collect();
+        // Counted whole: how far a segment that a protection cut had played is not known.
+        self.burst_s += self.loop_cfg.segment_seconds();
         let Some((drive, seg)) = self.sysid_segment(&psd, run.segments)? else {
             return Ok(None);
         };

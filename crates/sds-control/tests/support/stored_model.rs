@@ -608,6 +608,17 @@ pub async fn a_load_that_names_no_mode_costs_no_time(kind: &'static Kind, mode: 
     assert_eq!(longer, mode == "compare", "{m}");
 }
 
+/// What a check burst that was cut short drove is counted, and no check holds it.
+fn assert_cut_short(end: &Value) {
+    let seconds = end["model"]["check_seconds"].as_f64().unwrap();
+    let checks = end["model"]["checks"].as_array().unwrap().iter();
+    let judged: f64 = checks
+        .filter_map(|c| c["exposure"]["seconds"].as_f64())
+        .sum();
+    let cut = seconds - judged;
+    assert!(cut > 0.1 && cut < 60.0, "{cut} s: {end}");
+}
+
 /// A stop during the check after a run ends the check, and the test stays complete.
 pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
     kind: &'static Kind,
@@ -632,6 +643,7 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
             verb == "abort",
             "{message}"
         );
+        assert_cut_short(&end);
         // Only the comparison with the run's own identification.
         assert_eq!(end["model"]["checks"].as_array().unwrap().len(), 1, "{end}");
         assert_eq!(b.actions().len(), if verb == "stop" { 1 } else { 2 });
@@ -738,10 +750,12 @@ pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &
         c.done("model.load", b.load(&hash, "step")).await;
         start(&mut c).await;
         c.done("model.check", json!({})).await;
+        c.pump(Duration::from_millis(150)).await;
         c.done(verb, json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
         assert_eq!(end["model"]["checks"], json!([]), "{end}");
+        assert_cut_short(&end);
         let e = c
             .not_done("model.acknowledge", json!({"reason": "Go on"}))
             .await;

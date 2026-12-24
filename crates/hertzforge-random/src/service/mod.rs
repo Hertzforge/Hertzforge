@@ -523,6 +523,8 @@ pub struct RandomService {
     held: bool,
     /// The check burst being played.
     burst: Option<held::BurstRun>,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
     /// The shortened start-up, once one was asked for.
     start: Option<held::StartAtLevel>,
 }
@@ -742,6 +744,7 @@ impl RandomService {
             identified: None,
             held: false,
             burst: None,
+            burst_s: 0.0,
             start: None,
         })
     }

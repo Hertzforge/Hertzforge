@@ -321,9 +321,10 @@ impl Seat {
         }
     }
 
-    /// The burst after the run was cut short; nothing of it is kept.
-    pub fn after_not_played(&mut self) {
+    /// The burst after the run was cut short after `driven_s` seconds; nothing of it is kept.
+    pub fn after_not_played(&mut self, driven_s: f64) {
         if let Some(m) = self.model.as_mut() {
+            m.cut_short(driven_s);
             m.hold.not_played();
         }
     }
@@ -504,9 +505,11 @@ impl Seat {
         true
     }
 
-    /// The run has ended.
-    pub fn ended(&mut self) {
+    /// The run has ended. `driven_s` is what the last burst begun has driven, for a run that
+    /// ended while it played.
+    pub fn ended(&mut self, driven_s: f64) {
         if let Some(m) = self.model.as_mut() {
+            m.cut_short(driven_s);
             m.hold.ended();
         }
     }
