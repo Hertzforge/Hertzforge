@@ -3,7 +3,7 @@
 	import type { SeriesDecision } from '$lib/protocol/series';
 	import { sentence } from '../mimo/mimoModel';
 	import SeriesFound from './SeriesFound.svelte';
-	import { actorWords, decisionTitle, STEP_WORDS } from './seriesWords';
+	import { actorWords, decisionTitle, hasFound, STEP_WORDS } from './seriesWords';
 
 	interface Props {
 		entries: SeriesDecision[];
@@ -13,8 +13,6 @@
 
 	const newest = $derived([...entries].reverse());
 	const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString();
-	/** What the step answered has something to show beyond its words. */
-	const has = (e: SeriesDecision) => ['checked', 'completed', 'predicted', 'tailored', 'model'].includes(String(e.saw?.outcome));
 </script>
 
 <section class="aq-panel" aria-labelledby="sr-title" data-testid="series-record">
@@ -37,7 +35,7 @@
 							<td class="did">
 								{sentence(e.did)}
 								{#if e.reason}<div class="aq-small">Reason given: {e.reason}</div>{/if}
-								{#if has(e)}<details><summary>What it saw</summary><SeriesFound saw={e.saw} /></details>{/if}
+								{#if hasFound(e.saw)}<details><summary>What it saw</summary><SeriesFound saw={e.saw} /></details>{/if}
 							</td>
 						</tr>
 					{/each}

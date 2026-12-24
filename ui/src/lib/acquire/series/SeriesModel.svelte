@@ -23,7 +23,7 @@
 			<dt>Article</dt><dd>{model.design || series.status?.given?.design}{model.unit ? `, serial ${model.unit}` : ''}</dd>
 			<dt>Hash</dt><dd class="hash" data-testid="series-model-hash">{model.hash}</dd>
 			<dt>Last check</dt>
-			<dd data-testid="series-model-check">{#if verdict && last}<MimoModelMark mark={verdict.mark} word={verdict.word} /> {STEP_WORDS[last.kind as keyof typeof STEP_WORDS]?.toLowerCase()} {last.test}{:else}None in this series yet{/if}</dd>
+			<dd data-testid="series-model-check">{#if verdict && last}<span class="pair"><MimoModelMark mark={verdict.mark} word={verdict.word} /> <span>{STEP_WORDS[last.kind as keyof typeof STEP_WORDS]?.toLowerCase()} {last.test}</span></span>{:else}None in this series yet{/if}</dd>
 		</dl>
 	{:else}
 		<p class="aq-muted">None yet: the first step after the first signature takes it.</p>
@@ -45,6 +45,12 @@
 
 	dd {
 		margin: 0;
+	}
+
+	.pair {
+		display: flex;
+		align-items: baseline;
+		gap: var(--sp-2);
 	}
 
 	.hash {

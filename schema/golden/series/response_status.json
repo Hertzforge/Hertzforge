@@ -21,7 +21,7 @@
         "by": "rule",
         "state": "done",
         "test": "A",
-        "detail": "keeps B-t1 with 1 changes"
+        "detail": "keeps B-t1 with 1 change"
       },
       {
         "index": 2,

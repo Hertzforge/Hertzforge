@@ -5,10 +5,11 @@
 	 */
 	import type { SeriesChoice, SeriesStatus, SeriesStop } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
+	import { sentence } from '../mimo/mimoModel';
 	import SeriesFound from './SeriesFound.svelte';
 	import SeriesMark from './SeriesMark.svelte';
 	import UntouchedField from './UntouchedField.svelte';
-	import { afterRestart, releaseWords, RULE_WORDS, stepTitle } from './seriesWords';
+	import { afterRestart, hasFound, releaseWords, RULE_WORDS, stepTitle } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -47,8 +48,8 @@
 		<span class="aq-sub">Rule <code data-testid="stop-rule">{stop.rule}</code></span>
 	</div>
 	<p class="where">At step {stop.step + 1}, {step ? stepTitle(step) : ''}{stop.test ? `, test ${stop.test}` : ''}. {restarted ? 'Nothing was carried on by itself: a series read back after a restart waits for a person.' : 'It waits for a person, and no further step begins until one releases it.'}</p>
-	<ul class="why" data-testid="stop-why">{#each stop.why as w, i (i)}<li>{w}</li>{/each}</ul>
-	{#if stop.saw}
+	<ul class="why" data-testid="stop-why">{#each stop.why as w, i (i)}<li>{sentence(w)}</li>{/each}</ul>
+	{#if hasFound(stop.saw)}
 		<h3>What Was Found</h3>
 		<SeriesFound saw={stop.saw} />
 	{/if}

@@ -95,7 +95,7 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	before_burst: 'The Check Before Could Not Be Judged',
 	before_not_this: 'The Check Before Is Not of This Test',
 	run_completed: 'The Test Completed',
-	run_recipe: 'A Pass Condition Was Not Met',
+	run_recipe: 'A Pass Condition Was Not Met or Not Judged',
 	run_not_started: 'The Test Did Not Start',
 	run_held: 'The Test Is Held',
 	run_ended: 'The Test Ended Early',
@@ -265,7 +265,7 @@ export function changeWords(change: unknown): string {
 
 /** The start of a hash, for a line that is read; the whole one is beside it wherever it is signed. */
 export function shortHash(h: string | null | undefined): string {
-	return h ? h.slice(0, 12) : '-';
+	return h ? h.replace(/^sha256:/, '').slice(0, 12) : '-';
 }
 
 export interface SignedTest {
@@ -318,3 +318,6 @@ export function verdictWords(v: unknown): { name: string; mark: Mark; word: stri
 	if (o.verdict === 'fail') return { name, mark: 'fail', word: 'Not Met', why };
 	return { name, mark: 'warn', word: 'Not Judged', why };
 }
+
+/** What a step answered has something to show beyond the rule's words. */
+export const hasFound = (saw: Record<string, unknown> | null | undefined): boolean => ['checked', 'completed', 'predicted', 'tailored', 'model'].includes(str(saw?.outcome));

@@ -114,7 +114,7 @@
 		<label class="read"><input type="checkbox" bind:checked={read} data-testid="sign-read" /> I have read {first ? 'the series, its policy and its terms' : 'each tailored revision and what it changes'}</label>
 		<div class="aq-actions">
 			<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="sg-why" data-testid="sign-act" onclick={sign}>{first ? 'Sign the Series' : 'Sign These Revisions'}</button>
-			<span id="sg-why" class="aq-small" data-testid="sign-why" aria-live="polite">{why ?? `Signs as ${who ?? 'the person in control'}.`}</span>
+			<span id="sg-why" class="aq-small" data-testid="sign-why" aria-live="polite">{why ?? `Signs as ${who ?? 'the person in control'}, the name this screen holds the station under.`}</span>
 		</div>
 		<p class="aq-small agent" data-testid="sign-no-agent">{NO_AGENT_SIGNS}</p>
 	</div>

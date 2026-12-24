@@ -45,6 +45,14 @@
 	const seatFeed = agentSeatFeed();
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	let heading: HTMLElement;
+	let body: HTMLElement;
+
+	// Whatever has come to wait for a person is at the top.
+	const waits = $derived(`${status?.folder}/${status?.to_sign?.phase}/${status?.stop ? status.stops : ''}`);
+	$effect(() => {
+		void waits;
+		body.scrollTo({ top: 0 });
+	});
 
 	onMount(() => {
 		if (app.tests.takeFocus()) heading.focus();
@@ -181,7 +189,7 @@
 		<Notices acq={notices} />
 	</div>
 
-	<div class="body">
+	<div class="body" bind:this={body}>
 		{#if status && series.loaded}
 			<div class="board">
 				<SeriesSteps {status} />
@@ -199,14 +207,15 @@
 						<SeriesLoad {series} />
 					{/if}
 					<SeriesModel {series} />
+					<SeriesRecord entries={series.entries} folder={status.folder} />
 					{#if status.given && !status.to_sign}
 						<section class="aq-panel" aria-labelledby="sp-title" data-testid="series-signed">
 							<div class="aq-head"><h2 id="sp-title">Signed Policy and Terms</h2><span class="aq-sub">{status.given.design}, serial {status.given.unit}</span></div>
 							<SeriesPolicy policy={status.given.policy} />
+							<h3>Terms</h3>
 							<SeriesTerms terms={status.given.terms} />
 						</section>
 					{/if}
-					<SeriesRecord entries={series.entries} folder={status.folder} />
 				</div>
 			</div>
 		{:else}
@@ -438,6 +447,12 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-width: 0;
+	}
+
+	h3 {
+		margin: var(--sp-4) 0 var(--sp-2);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
 	}
 
 	.first {

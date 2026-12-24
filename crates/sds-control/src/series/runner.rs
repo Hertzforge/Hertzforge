@@ -750,7 +750,9 @@ impl Runner {
                 if let Err(why) = signing::sequence_of(&self.given, &[(i, &t.setup)]) {
                     j.refused.push(why);
                 }
-                let words = format!("keeps {} with {} changes", t.revision, t.changes.len());
+                let n = t.changes.len();
+                let changes = if n == 1 { "change" } else { "changes" };
+                let words = format!("keeps {} with {n} {changes}", t.revision);
                 if !j.refused.is_empty() {
                     Does::Stops(
                         Rule::TailoredRefused,

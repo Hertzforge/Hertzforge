@@ -18,8 +18,8 @@ and the event of `schema/PROTOCOL.md` ("Series Run by Rules"). A test of the ser
 series of two tests from a stored model to its end, and one stopped by a structure changed between them.
 
 Not built: Model Finder and the tailoring themselves, which are read from a prepared folder ("What Is
-Prepared"); a screen; tests of any other module; and a signature that covers a range of setups rather
-than the exact ones. A series marked `HARDWARE` is refused by name, and so is any series while a
+Prepared"); tests of any other module; and a signature that covers a range of setups rather than the
+exact ones. A series marked `HARDWARE` is refused by name, and so is any series while a
 hardware station is selected.
 
 The library sits beside the sequence code (`sequence.rs`) and uses it. The signed tests are put in a
@@ -265,6 +265,62 @@ which its ledger records.
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
 stops as well, and a test that had been checked and not started is checked again.
+
+## The Series Board
+
+The shell's screen for a series is Test Series, under Specialized in Acquire & Control. It decides
+nothing: it shows what the control service says and sends what a person does.
+
+![The Series board during the check before the first test](screenshots/series-running-light.png)
+
+**The bar** gives the series' state, the time since it started, the tests run, the stops so far and the
+step under way. **Stop the Series** is beside it with what a stop does, for anybody at the screen,
+whether or not they hold the station. While a test plays, **Abort the Run** (Cmd or Ctrl and period)
+ends that test at once, and the series then stops for a person. **Watch the Run** opens the test's own
+MIMO Random screen. From there, and from any other workspace, the top bar shows the series with its
+Stop and leads back to the board.
+
+**The steps** are in order at the left, those before the tests and then each test's own. Each says its
+state in a word and with a shape of its own (Waiting, Running, Done, Stopped for a Person, Left Out,
+Waiting for a Signature), what it came to, and who acts in it.
+
+**The two signatures** are two forms, each offered only when the service asks for it.
+
+| Signature | What it shows |
+|---|---|
+| First: the series and its policy | The article and where its model comes from; each test with its issued specification and hash, levels, pass conditions and start mode; the policy's four classes with their bounds; the terms, in the words that are signed |
+| Second: the tailored revisions | For each test the revision, what it changes from the issued specification, what is outside the policy and who accepted that, and the hashes of the specification, the derivation, the setup and the model |
+
+Each form opens out to everything the signature covers, as the service sends it, and shows the digest
+that is signed. The digest sent is the one on the screen, so a series that changed meanwhile is refused
+(`not_what_is_signed`). A person signs in the name they hold the station under. The form says why an
+agent cannot sign: the service refuses it (`person_only`).
+
+![The second signature](screenshots/series-second-signature-light.png)
+
+**A stop** brings forward the rule that made it, its reasons, what the step found (a check's reading
+beside its gates, a test's pass conditions, a prediction's shares), and the releases that rule offers,
+each with what it will do. A release waits for its reason, except `resume`. A stop made by a restart of
+the control service says so.
+
+![A stop at a check that read Changed](screenshots/series-stopped-dark.png)
+
+**The model in use** is named by its article, its whole hash and its last check in this series.
+**The record** lists every decision, the newest first, with its rule, who acted, what was done and the
+reason a person gave; what the step answered opens under the entry.
+
+**On a hardware station** the board says Simulator Only with the service's reason, and does not offer
+to start.
+
+Not shown: a choice between rules and an agent, since only the rules run a series; the range a tailored
+setup may lie in, since the second signature covers exact setups; a plot of the issued level beside the
+tailored one, which the service does not send; and a report of the series, which is not built. After a
+stop at the tailoring, what the revision changes is shown with the second signature, not at the stop.
+
+`tools/e2e-sim/series_sim.mjs` runs the board against the control service on the simulator: a series of
+two tests to its end, one stopped by a structure changed between its tests and released, and one
+stopped, run again and resumed after a restart of the service. The hardware station it shows is the
+service's answer rewritten on its way to the page.
 
 ## What Is Never Raised
 

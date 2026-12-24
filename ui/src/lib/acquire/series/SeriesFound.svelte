@@ -47,7 +47,7 @@
 		<tbody>
 			<tr><td>Run</td><td class="wrap">{str(saw.run_uid)}<div class="hash">{str(saw.folder)}</div></td></tr>
 			<tr><td>Started in</td><td>{VALUE_WORDS[saw.started as keyof typeof VALUE_WORDS] ?? str(saw.started)}</td></tr>
-			{#each verdicts as v, i (i)}<tr><td>{v.name || `Pass condition ${i + 1}`}</td><td><MimoModelMark mark={v.mark} word={v.word} /> {v.why}</td></tr>{/each}
+			{#each verdicts as v, i (i)}<tr><td>{v.name || `Pass condition ${i + 1}`}</td><td><span class="pair"><MimoModelMark mark={v.mark} word={v.word} /> <span>{v.why}</span></span></td></tr>{/each}
 		</tbody>
 	</table>
 {:else if shares.length}
@@ -72,6 +72,12 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-2xs);
 		overflow-wrap: anywhere;
+	}
+
+	.pair {
+		display: flex;
+		align-items: baseline;
+		gap: var(--sp-2);
 	}
 
 	.wrap {
