@@ -1,0 +1,716 @@
+/**
+ * The Model Finder's working state, against the control service's `model_finder.*` methods
+ * (schema/PROTOCOL.md, "Model Finder").
+ *
+ * The station, the channel table and the controller seat are the Acquire store's, shared by every
+ * test type. What is here: the setup draft (kept across reloads), the references the service builds
+ * from its breakpoint tables, the dry run with the plan, the run's state and log, a finished
+ * burst's spectra and the frequency responses as they are read, and the verbs. The service plans,
+ * predicts, judges, holds and stores; this store sends what a person chose and shows the answer.
+ * It runs only on the simulator, which is the service's rule: `runsHere` carries its reason.
+ */
+import { untrack } from 'svelte';
+import type { ServiceClient } from '$lib/protocol/client.svelte';
+import type { MimoReference, MimoReferenceResult } from '$lib/protocol/mimo';
+import {
+	isFinderRun,
+	MODEL_FINDER_TOPICS,
+	type FinderBurst,
+	type FinderBurstSpectra,
+	type FinderCheck,
+	type FinderCheckResult,
+	type FinderConfigResult,
+	type FinderConfigureResult,
+	type FinderFrf,
+	type FinderGauge,
+	type FinderLogEntry,
+	type FinderLogResult,
+	type FinderProtectionId,
+	type FinderReleaseAction,
+	type FinderRun,
+	type FinderState
+} from '$lib/protocol/modelFinder';
+import type { ChannelRow, ReportItem, RunRecordRef, StationClass } from '$lib/protocol/types';
+import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
+import { canonical } from '../mimo/mimoSetup';
+import { recheckOnChange } from '../recheck.svelte';
+import { regresses } from '../runOrder';
+import { errorCount, type FieldErrors } from '../setup';
+import type { AcquireState } from '../store.svelte';
+import { toRefusal, type Refusal } from '../words';
+import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
+import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
+
+const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
+/** The setup this screen applied, by run: `{runId, key}`. */
+const HELD_KEY = 'hertzforge.acquire.model_finder.held.v1';
+const LOG_LIMIT = 500;
+
+function browserStorage(): Storage | null {
+	try {
+		return typeof window === 'undefined' ? null : window.localStorage;
+	} catch {
+		return null;
+	}
+}
+
+const nanOut = (_k: string, v: unknown) => (typeof v === 'number' && Number.isNaN(v) ? '__NaN__' : v);
+const nanIn = (_k: string, v: unknown) => (v === '__NaN__' ? NaN : v);
+
+export interface FinderOptions {
+	local?: Storage | null;
+	/** Delay before a dry run after an edit, ms. */
+	checkDelayMs?: number;
+	/** A display window observes: it keeps no draft and checks nothing. */
+	drafts?: boolean;
+	/** The MIMO Random setup's reference as it stands, to copy into a test. */
+	mimoReference?: () => MimoReference | null;
+}
+
+export class ModelFinderStore {
+	readonly control: ServiceClient;
+	private readonly localStore: Storage | null;
+	private readonly checkDelayMs: number;
+	private readonly drafts: boolean;
+	private readonly mimoReference: () => MimoReference | null;
+
+	// ---- the operator's draft --------------------------------------------------------------
+	setup = $state<FinderDraft>(defaultFinderSetup());
+	section = $state<string>('channels');
+	step = $state<'setup' | 'run'>('setup');
+	/** What the run's plots show: view choices, not part of the setup. Null burst: the latest. */
+	shown = $state<{ gauge: number | null; drive: number | null; burst: number | null }>({ gauge: null, drive: null, burst: null });
+
+	// ---- from the service ------------------------------------------------------------------
+	status = $state.raw<FinderState | null>(null);
+	served = $state.raw<FinderConfigResult | null>(null);
+	private judged = $state.raw<FinderCheck | null>(null);
+	/** What the service said of a reference it could not build, by the test's place. */
+	private refErrors = $state.raw<Record<number, string[]>>({});
+	checkedKey = $state('');
+	private checkedAgainst = $state('');
+	checking = $state(false);
+	log = $state.raw<FinderLogEntry[]>([]);
+	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	frf = $state.raw<FinderFrf | null>(null);
+	frfError = $state<string | null>(null);
+	spectra = $state.raw<FinderBurstSpectra | null>(null);
+	spectraError = $state<string | null>(null);
+
+	// ---- feedback --------------------------------------------------------------------------
+	busy = $state<string | null>(null);
+	#refusal = $state.raw<Refusal | null>(null);
+	syncError = $state<string | null>(null);
+
+	private built = new Map<string, MimoReferenceResult>();
+	private checkSeq = 0;
+	private frfSeq = 0;
+	private spectraSeq = 0;
+	/** State events seen: a reply's state is older than any event that came after the call went out. */
+	private events = 0;
+	private logRun: string | null = null;
+	private checkTimer: ReturnType<typeof setTimeout> | null = null;
+
+	constructor(
+		readonly acq: AcquireState,
+		options: FinderOptions = {}
+	) {
+		this.control = acq.control;
+		this.localStore = options.local === undefined ? browserStorage() : options.local;
+		this.checkDelayMs = options.checkDelayMs ?? 300;
+		this.drafts = options.drafts ?? true;
+		this.mimoReference = options.mimoReference ?? (() => null);
+		this.setup = this.read(SETUP_KEY, (v) => mergeFinderSetup(v as Partial<FinderDraft>)) ?? defaultFinderSetup();
+		this.held = this.read(HELD_KEY, (v) => v as { runId: string | null; key: string });
+		this.control.on(MODEL_FINDER_TOPICS.status, (d) => {
+			this.events++;
+			this.onStatus(d as unknown as FinderState);
+		});
+		this.control.on(MODEL_FINDER_TOPICS.log, (d) => {
+			const e = d as unknown as { run_id: string; entries: FinderLogEntry[] };
+			if (this.logRun && e.run_id === this.logRun) this.addLog(e.entries);
+		});
+	}
+
+	private read<T>(key: string, as: (v: unknown) => T): T | null {
+		try {
+			const raw = this.localStore?.getItem(key);
+			return raw ? as(JSON.parse(raw, nanIn)) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	private write(key: string, value: unknown) {
+		try {
+			this.localStore?.setItem(key, JSON.stringify(value, nanOut));
+		} catch {
+			/* storage refused; the draft just does not persist */
+		}
+	}
+
+	// =========================================================================================
+	// Derived state
+
+	get connected(): boolean {
+		return this.acq.connected;
+	}
+
+	get isController(): boolean {
+		return this.acq.isController;
+	}
+
+	get rows(): ChannelRow[] {
+		return this.acq.rows;
+	}
+
+	get channels() {
+		return finderChannels(this.rows, this.setup);
+	}
+
+	/** The run the service holds, or null when it holds none. */
+	get now(): FinderRun | null {
+		return isFinderRun(this.status) ? this.status : null;
+	}
+
+	get isLive(): boolean {
+		return finderIsLive(this.now);
+	}
+
+	get locked(): boolean {
+		return this.isLive || this.acq.isLive;
+	}
+
+	get recordChannels(): number {
+		return this.rows.filter((r) => r.enabled).length;
+	}
+
+	get recordRateHz(): number {
+		return this.setup.estimation.fs_hz;
+	}
+
+	readonly key = $derived.by(() => draftKey(this.setup, this.rows));
+	readonly local = $derived.by((): FieldErrors => localErrors(this.setup, this.rows));
+
+	/** The dry run for the draft, the applied table and the station as they stand, or null. */
+	get current(): FinderCheck | null {
+		return !this.acq.tableDirty && this.checkedKey === this.key && this.checkedAgainst === this.acq.judgedAgainst ? this.judged : null;
+	}
+
+	/** The plan shown in Setup: the draft's, else the applied setup's own. */
+	get plan() {
+		const n = this.now;
+		// a ceiling a person raised is in the run's plan and not in the draft's
+		if (n && this.setupStatus === 'applied') return n.plan;
+		return this.current?.plan ?? null;
+	}
+
+	/** Whether the selected station may run it, as the service last said; null before it has. */
+	get runsHere(): FinderCheck['runs_here'] | null {
+		return this.current?.runs_here ?? (this.checkedAgainst === this.acq.judgedAgainst ? (this.judged?.runs_here ?? null) : null) ?? this.served?.check?.runs_here ?? null;
+	}
+
+	get fieldErrors(): FieldErrors {
+		const out: FieldErrors = {};
+		const add = (k: string, m: string) => {
+			if (!(out[k] ??= []).includes(m)) out[k].push(m);
+		};
+		for (const [k, v] of Object.entries(this.local)) for (const m of v) add(k, m);
+		if (this.current) {
+			for (const e of this.current.errors) add(this.keyFor(e), e.message);
+			for (const [k, v] of Object.entries(this.refErrors)) for (const m of v) add(`series.${k}.reference`, m);
+		}
+		return out;
+	}
+
+	get fieldWarnings(): FieldErrors {
+		const out: FieldErrors = {};
+		for (const w of this.current?.warnings ?? []) (out[this.keyFor(w)] ??= []).push(w.message);
+		return out;
+	}
+
+	private keyFor(item: ReportItem): string {
+		// the service speaks of the plan as a whole in a finding without a place: the Levels tab's
+		return item.reason === ('plan_note' as string) && !item.field ? 'levels' : keyOf(item, this.rows, this.setup);
+	}
+
+	get counts(): Record<string, { errors: number; warnings: number }> {
+		const out = Object.fromEntries(FINDER_SECTIONS.map((s) => [s.id, { errors: 0, warnings: 0 }])) as Record<FinderSection, { errors: number; warnings: number }>;
+		for (const [k, v] of Object.entries(this.fieldErrors)) out[finderSectionOf(k)].errors += v.length;
+		for (const [k, v] of Object.entries(this.fieldWarnings)) out[finderSectionOf(k)].warnings += v.length;
+		out.channels.errors += this.acq.tableErrorCount;
+		return out;
+	}
+
+	get setupErrorCount(): number {
+		return Object.values(this.counts).reduce((n, c) => n + c.errors, 0);
+	}
+
+	get setupStatus(): SetupStatus {
+		const s = this.now;
+		if (!s) return 'none';
+		if (!this.held || this.held.runId !== s.run_id) return 'unread';
+		return this.held.key === this.key ? 'applied' : 'changed';
+	}
+
+	private get verbContext(): FinderVerbContext {
+		return { connected: this.connected, controller: this.isController, run: this.now, setup: this.setupStatus, setupErrors: this.setupErrorCount, pending: null, busy: this.busy, runsHere: this.runsHere };
+	}
+
+	get actions(): Record<ActionId, ActionState> {
+		return finderActions(this.verbContext);
+	}
+
+	get primary(): ActionId | null {
+		return finderPrimary(this.verbContext);
+	}
+
+	holdAction(action: FinderReleaseAction, reason: string): ActionState {
+		return releaseAction(this.verbContext, action, reason);
+	}
+
+	/** Whether the ceiling and the protections can be changed now, and why not. */
+	get setting(): ActionState {
+		return settingAction(this.verbContext);
+	}
+
+	// ---- what the run's plots show ----------------------------------------------------------
+
+	get gauges(): FinderGauge[] {
+		return this.now?.plan.gauges ?? [];
+	}
+
+	get gauge(): FinderGauge | null {
+		return this.gauges.find((g) => g.channel === this.shown.gauge) ?? this.gauges[0] ?? null;
+	}
+
+	get drive(): { channel: number; label: string } | null {
+		const drives = this.now?.plan.drives ?? [];
+		return drives.find((d) => d.channel === this.shown.drive) ?? drives[0] ?? null;
+	}
+
+	/** The finished burst on show: the one picked, else the latest. */
+	get burst(): FinderBurst | null {
+		const all = this.now?.bursts ?? [];
+		return all.find((b) => b.n === this.shown.burst) ?? all.at(-1) ?? null;
+	}
+
+	// ---- the run as the shared run bar and notices read it ---------------------------------
+
+	get record(): RunRecordRef | null {
+		const r = this.now?.record;
+		return r ? { folder: r.folder, streams: r.streams ? 'on' : 'off', problem: r.problem } : null;
+	}
+
+	get run(): RunHead | null {
+		if (!this.status) return null;
+		const s = this.now;
+		const nothing = { mode: null, levels_db: null, level_db: null, at_level_s: null, remaining_at_level_s: null };
+		if (!s) return { ...nothing, run_id: null, state: 'unconfigured', phase: 'idle', title: null, end: null, record: null };
+		return {
+			...nothing,
+			run_id: s.run_id,
+			state: chipState(s.state),
+			phase: s.state === 'running' && s.part ? s.part : s.state,
+			title: s.title,
+			end: s.end ? ({ outcome: s.end.outcome, message: s.end.message, at_s: null, level_db: null, trip: null } as unknown as RunHead['end']) : null,
+			record: this.record
+		};
+	}
+
+	/** The service sends no level of the burst playing and no run clock: the header has numbers of its own. */
+	readonly frame = null;
+	readonly levelHidden = true;
+	readonly clockHidden = true;
+	readonly elapsed = null;
+	readonly outcomeWords = FINDER_OUTCOME_WORDS;
+	readonly stateWords = FINDER_CHIP_WORDS;
+	readonly phaseWords = FINDER_PHASE_WORDS;
+
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
+		const s = this.now;
+		return s ? { source: s.source, cls: s.station_class } : this.acq.source;
+	}
+
+	get session() {
+		return this.acq.session;
+	}
+
+	get orphanDeadline() {
+		return this.acq.orphanDeadline;
+	}
+
+	get refusal(): Refusal | null {
+		return this.#refusal ?? this.acq.refusal;
+	}
+
+	set refusal(r: Refusal | null) {
+		this.#refusal = r;
+	}
+
+	get note() {
+		return this.acq.note;
+	}
+
+	claim() {
+		return this.acq.claim();
+	}
+
+	release() {
+		return this.acq.release();
+	}
+
+	dismissRefusal() {
+		this.#refusal = null;
+		this.acq.dismissRefusal();
+	}
+
+	dismissNote() {
+		this.acq.dismissNote();
+	}
+
+	// =========================================================================================
+	// Wiring
+
+	watch(): () => void {
+		return $effect.root(() => {
+			$effect(() => {
+				const d = $state.snapshot(this.setup);
+				untrack(() => this.write(SETUP_KEY, d));
+			});
+			recheckOnChange(this, this.drafts);
+			// the frequency responses gain a level with each survey and each burst that ends
+			$effect(() => {
+				const n = this.now;
+				const measured = n ? n.surveys.length + n.bursts.length : 0;
+				const [gauge, drive] = [this.gauge?.channel, this.drive?.channel];
+				if (n?.run_id && measured && gauge !== undefined && drive !== undefined && this.step === 'run') untrack(() => void this.loadFrf(gauge, drive));
+			});
+			$effect(() => {
+				const [run, n, gauge] = [this.now?.run_id, this.burst?.n, this.gauge?.channel];
+				if (run && n !== undefined && gauge !== undefined && this.step === 'run') untrack(() => void this.loadSpectra(n, gauge));
+			});
+		});
+	}
+
+	async sync(): Promise<void> {
+		try {
+			const [status, served] = await Promise.all([this.control.request<FinderState>('model_finder.status'), this.control.request<FinderConfigResult>('model_finder.config')]);
+			this.syncError = null;
+			this.served = served;
+			this.onStatus(status);
+		} catch (err) {
+			this.syncError = toRefusal('Read the control service', err).message;
+			return;
+		}
+		if (this.drafts) this.scheduleCheck(0);
+	}
+
+	private onStatus(s: FinderState) {
+		const was = isFinderRun(this.status) ? this.status : null;
+		if (regresses(was, s)) return;
+		this.status = s;
+		const id = s.run_id;
+		if (was?.run_id !== id) {
+			this.frf = null;
+			this.spectra = null;
+			this.shown.burst = null;
+			if (id) void this.readServed();
+		}
+		if (id !== this.logRun) void this.loadLog(id);
+		if (finderIsLive(s) && !finderIsLive(was) && this.step === 'setup') this.step = 'run';
+	}
+
+	private addLog(entries: FinderLogEntry[]) {
+		const have = new Map(this.log.map((e) => [e.seq, e]));
+		for (const e of entries) have.set(e.seq, e);
+		this.log = [...have.values()].sort((a, b) => a.seq - b.seq).slice(-LOG_LIMIT);
+	}
+
+	private async loadLog(runId: string | null): Promise<void> {
+		this.log = [];
+		this.logRun = runId;
+		if (!runId) return;
+		try {
+			const res = await this.control.request<FinderLogResult>('model_finder.log', { since: 0 });
+			if (this.logRun === runId) this.addLog(res.entries);
+		} catch {
+			/* the entries come with each log event */
+		}
+	}
+
+	private async readServed(): Promise<void> {
+		try {
+			this.served = await this.control.request<FinderConfigResult>('model_finder.config');
+		} catch {
+			/* kept as it was */
+		}
+	}
+
+	/** Read the frequency responses at every level so far, at one gauge from one drive. */
+	async loadFrf(gauge: number, drive: number): Promise<void> {
+		const seq = ++this.frfSeq;
+		try {
+			const res = await this.control.request<FinderFrf>('model_finder.frf', { gauge, drive });
+			if (seq !== this.frfSeq) return;
+			this.frf = res;
+			this.frfError = null;
+		} catch (err) {
+			if (seq !== this.frfSeq) return;
+			const r = toRefusal('Read the responses', err);
+			// before the first survey is done there is nothing to draw, which the plot says itself
+			this.frfError = r.reason === 'nothing_measured' ? null : r.message;
+		}
+	}
+
+	/** Read a finished burst's spectra at one gauge. */
+	async loadSpectra(burst: number, gauge: number): Promise<void> {
+		const seq = ++this.spectraSeq;
+		try {
+			const res = await this.control.request<FinderBurstSpectra>('model_finder.burst', { burst, gauge });
+			if (seq !== this.spectraSeq) return;
+			this.spectra = res;
+			this.spectraError = null;
+		} catch (err) {
+			if (seq !== this.spectraSeq) return;
+			this.spectra = null;
+			this.spectraError = toRefusal('Read the burst', err).message;
+		}
+	}
+
+	// =========================================================================================
+	// The draft
+
+	/** Start the draft from the configuration the service holds, so this screen edits that one. */
+	adoptServed(): boolean {
+		const c = this.served?.config;
+		if (!c || this.locked) return false;
+		this.setup = fromFinderConfig(c);
+		if (this.now && this.served?.run_id === this.now.run_id) this.setHeld({ runId: this.now.run_id, key: this.key });
+		return true;
+	}
+
+	/** Copy the MIMO Random setup's reference into a test. False when that setup has none. */
+	takeMimoReference(k: number): boolean {
+		const reference = this.mimoReference();
+		const t = this.setup.tests[k];
+		if (!reference || !t || this.locked) return false;
+		t.held = { reference: JSON.parse(JSON.stringify(reference)) as MimoReference, from: 'Copied from the MIMO Random setup.' };
+		return true;
+	}
+
+	get hasMimoReference(): boolean {
+		return this.mimoReference() !== null;
+	}
+
+	/** Read a test's reference from a file on the control computer, on the setup's frame. */
+	async importReference(k: number): Promise<boolean> {
+		const t = this.setup.tests[k];
+		const path = t?.path.trim();
+		if (!t || !path || this.locked) return false;
+		const res = await this.act<MimoReferenceResult>('Read the Reference', 'mimo_random.reference.import', { path, pair_path: null, grid: { ...this.setup.estimation }, repair: false });
+		if (!res) return false;
+		if (!res.reference) {
+			this.#refusal = { verb: 'Read the Reference', reason: 'reference_invalid', code: 'refused', title: 'Reference Not Accepted', message: res.errors.map((e) => e.message).join(' ') || 'The reference was not accepted.', facts: [], detail: undefined };
+			return false;
+		}
+		t.held = { reference: res.reference, from: `Read from ${path}.` };
+		return true;
+	}
+
+	/** Every test's reference in order, built where it is a table; null when one could not be, which is said on its test. */
+	private async references(d: FinderDraft): Promise<{ list: MimoReference[] | null; errors: Record<number, string[]> }> {
+		const controls = finderChannels(this.rows, d).controls;
+		const errors: Record<number, string[]> = {};
+		const list = await Promise.all(
+			d.tests.map(async (t, k) => {
+				const params = buildParams(d, t, controls);
+				if (!params) return t.held?.reference ?? null;
+				const key = canonical(params);
+				let res = this.built.get(key);
+				if (!res) {
+					res = await this.control.request<MimoReferenceResult>('mimo_random.reference.build_breakpoints', params as unknown as Record<string, unknown>);
+					if (this.built.size > 40) this.built.clear();
+					this.built.set(key, res);
+				}
+				if (!res.reference) errors[k] = res.errors.length ? res.errors.map((e) => e.message) : ['The service could not build this reference.'];
+				return res.reference;
+			})
+		);
+		return { list: list.every((r) => r !== null) ? (list as MimoReference[]) : null, errors };
+	}
+
+	scheduleCheck(delay = this.checkDelayMs) {
+		if (this.checkTimer) clearTimeout(this.checkTimer);
+		this.checkTimer = setTimeout(() => void this.checkSetup(), delay);
+	}
+
+	/** The service's verdict on the draft, with its plan (a dry run: needs no control). */
+	async checkSetup(): Promise<FinderCheck | null> {
+		if (this.checkTimer) clearTimeout(this.checkTimer);
+		this.checkTimer = null;
+		if (!this.connected || errorCount(this.local) > 0) return null;
+		const key = this.key;
+		const against = this.acq.judgedAgainst;
+		const d = $state.snapshot(this.setup) as FinderDraft;
+		const seq = ++this.checkSeq;
+		const say = (check: FinderCheck, refs: Record<number, string[]> = {}) => {
+			if (seq !== this.checkSeq) return;
+			this.judged = check;
+			this.refErrors = refs;
+			this.checkedKey = key;
+			this.checkedAgainst = against;
+		};
+		const nothing = { ok: false, errors: [], warnings: [], runs_here: this.runsHere ?? { allowed: true, reason: null, message: null }, plan: null };
+		this.checking = true;
+		try {
+			const { list, errors } = await this.references(d);
+			if (!list) {
+				say(nothing, errors);
+				return null;
+			}
+			const res = await this.control.request<FinderCheckResult>('model_finder.configure', { config: toFinderConfig(d, this.rows, list), dry_run: true });
+			say(res.check);
+			return res.check;
+		} catch (err) {
+			const r = toRefusal('Check the setup', err);
+			if (r.reason === 'bad_params') say({ ...nothing, errors: [{ reason: 'out_of_range', field: typeof r.detail?.param === 'string' ? r.detail.param : 'config', message: r.message } as ReportItem] });
+			return null;
+		} finally {
+			if (seq === this.checkSeq) this.checking = false;
+		}
+	}
+
+	// =========================================================================================
+	// The run
+
+	private setHeld(h: { runId: string | null; key: string }) {
+		this.held = h;
+		this.write(HELD_KEY, h);
+	}
+
+	/** Send the setup. A table with edits is applied first: the service plans from its own. */
+	async apply(): Promise<boolean> {
+		if (!this.actions.apply.enabled) return false;
+		if (this.acq.tableDirty && !(await this.acq.applyTable())) return false;
+		const key = this.key;
+		const against = this.acq.judgedAgainst;
+		let config;
+		try {
+			const { list, errors } = await this.references($state.snapshot(this.setup) as FinderDraft);
+			if (!list) {
+				this.refErrors = errors;
+				await this.checkSetup();
+				return false;
+			}
+			config = toFinderConfig($state.snapshot(this.setup) as FinderDraft, this.rows, list);
+		} catch (err) {
+			this.#refusal = toRefusal('Apply Setup', err);
+			return false;
+		}
+		const res = await this.act<FinderConfigureResult>('Apply Setup', 'model_finder.configure', { config });
+		if (!res) {
+			const r = this.#refusal;
+			if (r?.reason === ('config_invalid' as string) && r.detail) {
+				this.judged = r.detail as unknown as FinderCheck;
+				this.checkedKey = key;
+				this.checkedAgainst = against;
+			}
+			return false;
+		}
+		this.setHeld({ runId: res.state.run_id, key });
+		this.served = { run_id: res.state.run_id, config, check: res.check };
+		this.onStatus(res.state);
+		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
+		return true;
+	}
+
+	/** A run verb: its answer is the state, unless an event newer than the call has come. */
+	private async verb(words: string, method: string, params: Record<string, unknown> = {}, exclusive = true): Promise<boolean> {
+		const seen = this.events;
+		const res = await this.act<FinderState>(words, method, params, exclusive);
+		if (res && this.events === seen) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** Open the station and the run's record; nothing is driven. */
+	async arm(): Promise<boolean> {
+		if (!this.actions.arm.enabled) return false;
+		const ok = await this.verb('Arm', 'model_finder.arm');
+		if (ok) this.step = 'run';
+		else void this.sync();
+		return ok;
+	}
+
+	/** Start the noise floor, the surveys and the climb, arming first when that is still to do. */
+	async start(): Promise<boolean> {
+		if (!this.actions.start.enabled) return false;
+		if (this.now?.state === 'configured' && !(await this.arm())) return false;
+		const ok = await this.verb('Start', 'model_finder.start');
+		if (!ok) void this.sync();
+		return ok;
+	}
+
+	/** A person's word at a hold, with the reason kept in the record. */
+	releaseHold(action: FinderReleaseAction, reason: string): Promise<boolean> {
+		if (!this.holdAction(action, reason).enabled) return Promise.resolve(false);
+		return this.verb(action === 'continue' ? 'Continue' : 'End the Climb', 'model_finder.release', { action, reason: reason.trim() });
+	}
+
+	/** Turn a protection off or on again: a person's act, with a reason. */
+	async setProtection(protection: FinderProtectionId, on: boolean, reason: string): Promise<boolean> {
+		if (!this.setting.enabled || !reason.trim()) return false;
+		return this.change('Change the Protection', 'model_finder.set_protection', { protection, on, reason: reason.trim() });
+	}
+
+	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. */
+	async setCeiling(ceiling_percent: number, reason: string): Promise<boolean> {
+		if (!this.setting.enabled || !reason.trim() || !Number.isFinite(ceiling_percent)) return false;
+		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim() });
+	}
+
+	private async change(words: string, method: string, params: Record<string, unknown>): Promise<boolean> {
+		const seen = this.events;
+		const res = await this.act<FinderConfigureResult>(words, method, params);
+		if (res && this.events === seen) this.onStatus(res.state);
+		return res !== null;
+	}
+
+	/** Ramp the drives down and end the run: any screen may. */
+	stop(): Promise<boolean> {
+		return this.verb('Stop', 'model_finder.stop', {}, false);
+	}
+
+	/** Take the drives to zero at once: any screen may. */
+	abort(): Promise<boolean> {
+		return this.verb('Abort', 'model_finder.abort', {}, false);
+	}
+
+	/** A new run from the same configuration. */
+	async reset(): Promise<boolean> {
+		const applied = this.setupStatus === 'applied';
+		if (!(await this.verb('New Run', 'model_finder.reset'))) return false;
+		if (applied && this.now) this.setHeld({ runId: this.now.run_id, key: this.key });
+		return true;
+	}
+
+	// The shared run bar's other verbs do not apply to this test type.
+	proceed = () => Promise.resolve(false);
+	setMode = () => Promise.resolve(false);
+	level = () => Promise.resolve(null);
+	goTo = () => Promise.resolve(null);
+
+	private async act<R>(verb: string, method: string, params: Record<string, unknown> = {}, exclusive = true): Promise<R | null> {
+		if (exclusive) this.busy = verb;
+		this.#refusal = null;
+		try {
+			return await this.control.request<R>(method, params);
+		} catch (err) {
+			this.#refusal = toRefusal(verb, err);
+			return null;
+		} finally {
+			if (exclusive && this.busy === verb) this.busy = null;
+		}
+	}
+}

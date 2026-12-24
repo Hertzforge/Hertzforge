@@ -343,7 +343,12 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	no_check_left: 'No Check Is Left in This Run',
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
-	person_only: 'Only a Person Can Do This'
+	person_only: 'Only a Person Can Do This',
+	simulator_only: 'Only on the Simulator',
+	protected_setting: 'A Person Sets This',
+	ceiling_needs_person: 'A Person Raises the Ceiling',
+	nothing_measured: 'Nothing Is Measured Yet',
+	no_such_burst: 'No Burst by That Number'
 };
 
 /** Why a live law parameter was not changed (`adjust_refused`'s `why`). */

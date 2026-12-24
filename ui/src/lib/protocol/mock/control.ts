@@ -85,6 +85,7 @@ import { createTwrMock } from './twr';
 import { createExplorerMock } from './explorer';
 import { createRecorderMock } from './recorder';
 import { createModalTestMock } from './modalTest';
+import { createModelFinderMock } from './modelFinder';
 import { createMimoShockMock } from './mimoShock';
 import { createMimoSineMock, MOCK_STRUCTURES, structureSize } from './mimoSine';
 import { createMimoTwrMock } from './mimoTwr';
@@ -131,6 +132,10 @@ export interface ControlServerOptions {
 	mimoShockAbsoluteAbort?: boolean;
 	/** A MIMO TWR run's second rung trips: on the first control's envelope, or on the first limit channel's peak. */
 	mimoTwrTrip?: 'envelope' | 'limit';
+	/** The Model Finder burst whose step is abrupt, from 1: it holds the run. */
+	modelFinderAbruptAt?: number;
+	/** Every connection is an agent's to the Model Finder, which refuses it what only a person may do. */
+	modelFinderAgent?: boolean;
 	/** Where a Random or Sine run's folder is made (default `~/Hertzforge_Data`). */
 	dataRoot?: string;
 	/** A Random, Sine, classical shock, SRS shock, MIMO Shock, TWR or Explorer run's record: refused at arm or start (`unwritable`), or a stream stops while it runs (`problem`). */
@@ -991,7 +996,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 
 	const isLive = () => random !== null && LIVE_STATES.includes(random.state);
 	/** A run of any test type is live (the seat's countdown runs for every one). */
-	const anyLive = () => isLive() || mimoShock.isLive() || shock.isLive() || srs.isLive() || sine.isLive() || twr.isLive() || explorer.isLive() || recorder.isLive() || mixed.isLive() || mimoSine.isLive() || mimoMixed.isLive() || modalTest.isLive() || mimoTwr.isLive();
+	const anyLive = () => isLive() || mimoShock.isLive() || shock.isLive() || srs.isLive() || sine.isLive() || twr.isLive() || explorer.isLive() || recorder.isLive() || mixed.isLive() || mimoSine.isLive() || mimoMixed.isLive() || modalTest.isLive() || mimoTwr.isLive() || modelFinder.isLive();
 	const orphanS = () => (seatDeadline !== null && anyLive() ? round(Math.max(0, (seatDeadline - Date.now()) / 1000), 1) : null);
 	const seatView = () => (seat ? { name: seat.name, present: seat.conn !== null } : null);
 
@@ -1053,6 +1058,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			mimoTwr.seatExpired();
 			mimoMixed.seatExpired();
 			modalTest.seatExpired();
+			modelFinder.seatExpired();
 		}
 		sessionChanged();
 	}
@@ -1079,7 +1085,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1100,7 +1106,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1117,7 +1123,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1137,7 +1143,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1157,7 +1163,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1176,7 +1182,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? mixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1194,7 +1200,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1216,7 +1222,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		rows: () => rows,
 		station: () => {
@@ -1236,7 +1242,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		rows: () => rows,
 		station: () => {
@@ -1255,7 +1261,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		rows: () => rows,
 		station: () => {
@@ -1275,7 +1281,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		rows: () => rows,
 		station: () => {
@@ -1294,7 +1300,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? mimoTwr.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -1306,6 +1312,22 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		clientName,
 		feasibilityExceeds: false,
 		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'modal_test')}`
+	});
+
+	const modelFinder = createModelFinderMock({
+		speed,
+		own,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices: [] } };
+		},
+		clientName,
+		abruptAt: options.modelFinderAbruptAt,
+		isAgent: options.modelFinderAgent ? () => true : undefined,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'model_finder')}`
 	});
 
 	// ---- stations and the channel table -------------------------------------------------------
@@ -1404,7 +1426,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	}
 
 	/** The arms and the starts that arm, each held behind the one table check. */
-	const GATED = ['random.arm', 'random.start', 'shock.arm', 'shock.start', 'srs.arm', 'srs.start', 'sine.arm', 'sine.start', 'mixed.arm', 'mixed.start', 'twr.arm', 'twr.start', 'explorer.start', 'recorder.start', 'mimo_shock.arm', 'mimo_shock.start', 'mimo_sine.arm', 'mimo_sine.start', 'mimo_mixed.arm', 'mimo_mixed.start', 'mimo_twr.arm', 'mimo_twr.start', 'modal_test.start', 'modal_test.arm', 'modal_test.drive_start'];
+	const GATED = ['random.arm', 'random.start', 'shock.arm', 'shock.start', 'srs.arm', 'srs.start', 'sine.arm', 'sine.start', 'mixed.arm', 'mixed.start', 'twr.arm', 'twr.start', 'explorer.start', 'recorder.start', 'mimo_shock.arm', 'mimo_shock.start', 'mimo_sine.arm', 'mimo_sine.start', 'mimo_mixed.arm', 'mimo_mixed.start', 'mimo_twr.arm', 'mimo_twr.start', 'modal_test.start', 'modal_test.arm', 'modal_test.drive_start', 'model_finder.arm', 'model_finder.start'];
 	function gated(methods: Record<string, MockMethod>): Record<string, MockMethod> {
 		const out: Record<string, MockMethod> = { ...methods };
 		for (const name of GATED) {
@@ -2163,7 +2185,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	}
 
 	function notWhileShock(what: string) {
-		const id = shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId();
+		const id = shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId() ?? modelFinder.liveId();
 		if (id) refuse('refused', 'run_active', `Run ${id} is live; stop it before ${what}.`, { run_id: id });
 	}
 
@@ -2235,6 +2257,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			...mimoTwr.methods,
 			...mimoMixed.methods,
 			...modalTest.methods,
+			...modelFinder.methods,
 			// Station calibration drives the station against a reference meter: the mock has
 			// neither, so it holds no calibration and no records.
 			'calibrate.state': () => ({ run_id: null, state: 'none' }),

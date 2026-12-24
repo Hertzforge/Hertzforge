@@ -1,0 +1,194 @@
+/**
+ * The Model Finder store over the real client and codec, against the mock control service: a setup
+ * checked and planned, a climb to its stored model, an abrupt step that holds until a person
+ * releases it, Stop from a screen without control, and the refusals by name.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { ServiceClient } from '$lib/protocol/client.svelte';
+import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
+import { mockSocketFactory } from '$lib/protocol/mock/socket';
+import type { MimoReference } from '$lib/protocol/mimo';
+import type { ChannelRow } from '$lib/protocol/types';
+import { AcquireState } from '../store.svelte';
+import { ModelFinderStore } from './finderStore.svelte';
+
+const until = async (cond: () => boolean, ms = 10000) => {
+	const t0 = Date.now();
+	while (!cond()) {
+		if (Date.now() - t0 > ms) throw new Error('timed out waiting');
+		await new Promise((r) => setTimeout(r, 5));
+	}
+};
+const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
+const REFERENCE = JSON.parse(readFileSync(`${DIR}request_model_finder_configure.json`, 'utf-8')).params.config.series[0].reference as MimoReference;
+
+const row = (index: number, role: ChannelRow['role']) => ({ index, enabled: true, description: `${role} ${index}`, role, physical: null, interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: role === 'drive' ? 1000 : 100, range_max: 10, polarity: 'positive', control_group: null, abort: { enabled: false } }) as unknown as ChannelRow;
+
+async function screen(options: ControlServerOptions = {}) {
+	const server = createControlServer({ speed: 200, ...options });
+	const connect = async () => {
+		const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
+		const acq = new AcquireState(client, { session: null, local: null, checkDelayMs: 0 });
+		client.connect();
+		await client.whenOpen();
+		await acq.sync();
+		return { client, acq };
+	};
+	const { client, acq } = await connect();
+	await acq.claim();
+	acq.rows = [row(1, 'control'), row(2, 'control'), row(3, 'monitor'), row(4, 'drive'), row(5, 'drive')];
+	expect(await acq.applyTable()).toBe(true);
+	const mf = new ModelFinderStore(acq, { local: null, checkDelayMs: 0, mimoReference: () => REFERENCE });
+	await mf.sync();
+	mf.setup.identity.design = 'Bracket';
+	mf.setup.levels.ladder_db = [-6, -3, 0];
+	mf.setup.tests[0].source = 'held';
+	expect(mf.takeMimoReference(0)).toBe(true);
+	return { client, acq, mf, connect };
+}
+
+async function applied(mf: ModelFinderStore) {
+	await mf.checkSetup();
+	expect(mf.current?.errors).toEqual([]);
+	expect(mf.actions.apply.reason).toBeNull();
+	expect(await mf.apply()).toBe(true);
+	expect(mf.setupStatus).toBe('applied');
+}
+
+describe('the Model Finder store', () => {
+	it("plans on the dry run, and puts the service's findings where they belong", async () => {
+		const { mf } = await screen();
+		await mf.checkSetup();
+		expect(mf.plan?.rows.map((r) => r.part)).toEqual(['opening_survey_1', 'opening_survey_2', 'level', 'level', 'level', 'closing_survey']);
+		expect(mf.now).toBeNull();
+		mf.setup.levels.ladder_db = [-3, -6];
+		expect(mf.plan).toBeNull(); // the old plan is not shown for a new draft
+		await mf.checkSetup();
+		expect(mf.fieldErrors['levels.ladder_db']).toHaveLength(1);
+		expect(mf.counts.levels.errors).toBe(1);
+		expect(mf.actions.apply.enabled).toBe(false);
+		mf.setup.levels = { ...mf.setup.levels, ladder_db: [-6, 0], ceiling_percent: 90 };
+		await mf.checkSetup();
+		expect(mf.fieldErrors['levels.ceiling_percent'][0]).toMatch(/person/);
+	});
+
+	it('climbs to its ceiling, each burst with a verdict, and names the model it stored', async () => {
+		const { mf } = await screen();
+		await applied(mf);
+		expect(await mf.start()).toBe(true);
+		expect(mf.step).toBe('run');
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.end?.outcome).toBe('completed');
+		expect(mf.now?.bursts.map((b) => b.verdict?.what)).toEqual(['as_predicted', 'as_predicted', 'as_predicted']);
+		expect(mf.now?.model?.content_hash).toMatch(/^sha256:/);
+		expect(mf.record?.folder).toMatch(/model_finder/);
+		await mf.loadFrf(1, 4);
+		expect(mf.frf?.levels.map((l) => l.level_db)).toEqual([null, -6, -3, 0]);
+		await mf.loadSpectra(2, 1);
+		expect(mf.spectra?.burst).toBe(2);
+		await mf.loadSpectra(9, 1);
+		expect([mf.spectra, mf.spectraError]).toEqual([null, 'There is no burst 9.']);
+		expect(await mf.reset()).toBe(true);
+		expect([mf.now?.state, mf.setupStatus, mf.now?.bursts.length]).toEqual(['configured', 'applied', 0]);
+	});
+
+	it('holds after an abrupt step until a person says why it goes on', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 2 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.now?.hold?.reasons.length).toBeGreaterThan(0);
+		expect(await mf.releaseHold('continue', '  ')).toBe(false);
+		expect(mf.now?.state).toBe('held');
+		expect(await mf.releaseHold('continue', 'The bolt settled.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.bursts).toHaveLength(3);
+		expect(mf.log.some((e) => e.text.includes('The bolt settled.'))).toBe(true);
+	});
+
+	it('ends the climb from a hold and stores what was measured', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(await mf.releaseHold('end_climb', 'Far enough.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.end?.outcome, mf.now?.bursts.length, mf.now?.model?.levels]).toEqual(['climb_ended', 1, 2]);
+	});
+
+	it('is stopped by a screen that does not hold control', async () => {
+		const { mf, connect } = await screen({ modelFinderAbruptAt: 1 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		const other = new ModelFinderStore((await connect()).acq, { local: null, checkDelayMs: 0 });
+		await other.sync();
+		expect(other.isController).toBe(false);
+		expect(other.actions.stop.enabled).toBe(true);
+		expect(await other.releaseHold('continue', 'why')).toBe(false);
+		expect(await other.stop()).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.end?.outcome).toBe('operator_stop');
+	});
+
+	it('stores no model on Abort, and says so', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(await mf.abort()).toBe(true);
+		expect([mf.now?.end?.outcome, mf.now?.model]).toEqual(['aborted', null]);
+		expect(mf.now?.model_problem).toBeTruthy();
+	});
+
+	it('turns a protection off and raises the ceiling on the applied setup, with a reason, and a new setup has all of them on', async () => {
+		const { mf } = await screen();
+		expect(await mf.setProtection('widened_dips', false, 'why')).toBe(false); // nothing applied
+		await applied(mf);
+		expect(await mf.setProtection('widened_dips', false, ' ')).toBe(false);
+		expect(mf.now?.protections.widened_dips.on).toBe(true);
+		expect(await mf.setProtection('widened_dips', false, 'Its dips are known.')).toBe(true);
+		expect(mf.now?.protections.widened_dips).toMatchObject({ on: false, changed: { reason: 'Its dips are known.' } });
+		expect(await mf.setCeiling(100, 'The article is a spare.')).toBe(true);
+		expect(mf.now?.ceiling.percent).toBe(100);
+		expect(mf.setupStatus).toBe('applied');
+		mf.setup.title = 'Another';
+		await applied(mf);
+		expect(mf.now?.protections.widened_dips.on).toBe(true);
+		expect(mf.now?.ceiling.percent).toBe(75);
+	});
+
+	it('refuses an agent by name what only a person may do', async () => {
+		const { mf } = await screen({ modelFinderAgent: true, modelFinderAbruptAt: 1 });
+		await applied(mf);
+		expect(await mf.setProtection('measured_limit', false, 'why')).toBe(false);
+		expect([mf.refusal?.reason, mf.refusal?.title]).toEqual(['person_only', 'Only a Person Can Do This']);
+		expect(mf.now?.protections.measured_limit.on).toBe(true);
+		expect(await mf.setCeiling(90, 'why')).toBe(false);
+		expect(mf.refusal?.reason).toBe('person_only');
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(await mf.releaseHold('continue', 'why')).toBe(false);
+		expect(mf.refusal?.reason).toBe('person_only');
+		expect(mf.now?.state).toBe('held');
+	});
+
+	it("neither arms nor starts on a hardware station, in the service's own words", async () => {
+		const { mf, acq, client } = await screen({ dt9837Emulator: true });
+		acq.chooseStation('dt9837');
+		expect(await acq.useStation()).toBe(true);
+		acq.rows = acq.rows.filter((r) => r.index !== 5); // this station has one drive output
+		expect(await acq.applyTable()).toBe(true);
+		await mf.checkSetup();
+		expect(mf.runsHere).toMatchObject({ allowed: false, reason: 'simulator_only' });
+		await applied(mf);
+		expect(mf.actions.start).toMatchObject({ enabled: false, reason: mf.runsHere?.message });
+		expect([await mf.arm(), await mf.start()]).toEqual([false, false]);
+		// asked past the screen, the service refuses it too
+		await expect(client.request('model_finder.arm')).rejects.toMatchObject({ reason: 'simulator_only' });
+		expect(mf.now?.state).toBe('configured');
+	});
+});
