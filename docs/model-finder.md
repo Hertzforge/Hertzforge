@@ -361,6 +361,10 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **No cut ends a ring-down.** With the drives off a resonance falls by 54.6 dB a second times its frequency and its damping
   ratio. At 40 Hz and 0.1 percent of damping that is 2.2 dB a second. What the article holds when the drives come off, it
   loses at that rate and no faster.
+- **The frame watch shortens an excess and does not bound it.** On 48 simulated structures of the difficult kinds, used for development,
+  no burst stood 10 dB over a limit for more than 6 seconds, ring-down counted, against 8 before the watch and the fall of the drives. With four
+  other random signals a structure with two responses still went to 28 dB over within one burst. Fewer of those climbs reach the
+  ceiling: 6 of 48 in place of 11.
 - **The verdicts failed their test on one count of seven.** On 56 new simulated structures 5 percent of the
   steps without an abrupt change were called abrupt (15 percent on built-up structures), and one of 392 changes
   made before a burst was missed. But of eight structures that changed for good *during* a burst, two were
