@@ -153,6 +153,10 @@ the bands the table has and fills the rest.
 - **Hold for review:** the run waits after identification with the identified gain and its
   coherence on the Identification page; **Proceed** in the run bar goes on.
 
+**Not from a stored model.** An SRS test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## Control
 
 The **control law** panel lists the laws of the SRS world from the control service: the built-in law

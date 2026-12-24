@@ -133,6 +133,10 @@ of the estimate, the band, the mean coherence it must reach, and the review hold
 hold on, the run waits after identification with the identified system on the Identification page;
 **Proceed** in the run bar goes on.
 
+**Not from a stored model.** A Classical Shock test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## Control
 
 The **control law** panel lists the laws of the classical world from the control service: the

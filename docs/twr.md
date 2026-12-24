@@ -109,9 +109,9 @@ share, by its coherence.
 
 ### Starting From a Stored Model
 
-A stored model ([article-model.md](article-model.md)) can stand in for the identification, through
-the control service's `twr.model` messages, on the simulator. The screen does not offer it yet. On a
-hardware station a TWR test can store a model and compare with one, and it identifies for itself.
+A stored model ([article-model.md](article-model.md)) can stand in for the identification, on
+the simulator: on the screen in the Identification section, and through the control service's
+`twr.model` messages. On a hardware station a TWR test can store a model and compare with one, and it identifies for itself.
 Storing, loading, the check, its verdicts, the holds, the check after the run, the one check that
 serves between two tests of a series, and what only a person may do are Random's: see
 [random.md](random.md), "Starting From a Stored Model".

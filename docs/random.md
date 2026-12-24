@@ -18,9 +18,27 @@ number, the gauges and their places, the station, and how it was mounted. It can
 identification of a later test of the same article. Nothing else about the test changes: the
 limits, the aborts, the coherence gate and the drive ceiling are the test's own.
 
-It is offered through the control service's `random.model` messages, on the simulator. The screen
-does not offer it yet. On a hardware station a Random test can store a model and compare with one;
-it identifies for itself, and nothing made from a model is played there.
+It is offered on the simulator, on the screen and through the control service's `random.model`
+messages. On a hardware station a Random test can store a model and compare with one; it identifies
+for itself, and nothing made from a model is played there.
+
+### On the Screen
+
+**Identification Source**, on the Control & Limits tab, says where the run's identification comes
+from. **Identify at the Start of the Run** is the usual choice. With **Start From a Stored Model**, give the
+model's folder and press **Preview**: the card then shows what the model is and how it was made, its
+history, how it stands against the setup, how it will be used and what a load would refuse.
+**Drive Time Before the Schedule** gives the seconds of drive for each way to start, with a check
+burst and without one. **Load Model** loads it, after the setup and the channel table when the
+service does not hold them yet. Start waits until what is entered is what was loaded.
+
+While the run holds for the check, the **Stored Model** page takes the place of the plots, with
+**Run the Check** and **Use the Last Check**. The verdict is a word and a shape beside the reading,
+the gates it was judged by and the resonances that moved. When the run holds for a person the page
+says why, names an earlier hold that nobody answered, and asks for a reason before the run goes on.
+The plots come back as the run goes on. The Run card keeps a line on the model, with **Show the
+Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
+same card in its Schedule section and TWR in its Identification section.
 
 ### Storing One
 
