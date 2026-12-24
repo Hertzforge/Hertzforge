@@ -133,7 +133,7 @@ run before its climb, by name:
 | How It Ended | What to Do |
 |---|---|
 | The gauges did not follow the drives | Check the wiring and the sensitivities, or lower the noise |
-| A limit is too near the noise | Lower that gauge's noise, or raise its limit if the article allows it |
+| A limit is too near the noise | Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it |
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
 | The survey did not reach its level | Check the amplifier gains, the wiring and the sensitivities |
 

@@ -82,7 +82,7 @@ export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'su
 /** What kept the first survey from being used, by its name. */
 export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: string }> = {
 	poor_coherence: { title: 'Failed: The Gauges Did Not Follow the Drives', next: "Check that every drive reaches its shaker and every gauge its channel, and each channel's sensitivity. If they are right, the survey is too near the noise: lower the noise, or shape to a higher test." },
-	limit_in_noise: { title: 'Failed: A Limit Is Too Near the Noise', next: "Lower that gauge's noise, or raise its limit if the article allows it. Then apply the setup and start again." },
+	limit_in_noise: { title: 'Failed: A Limit Is Too Near the Noise', next: "Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it. Then apply the setup and start again." },
 	control_gauge: { title: 'Failed: A Control Gauge Does Not Answer', next: "Check that gauge, its cable and its channel's sensitivity. Then start again." },
 	survey_too_low: { title: 'Failed: The Survey Did Not Reach Its Level', next: 'Check the amplifier gains, the wiring and the sensitivities. If a gauge was near its limit, check that limit.' }
 };
