@@ -1,1 +1,1 @@
-{"kind":"inputs","fs_hz":4096,"channels":[{"index":1,"unit":"g","description":"control 1X+"},{"index":2,"unit":"g","description":"monitor 2X+"}],"first_station_frame":0,"name":"inputs","frames":256,"gaps":[],"complete":true,"fault":null,"cut_from_frames":205824}
+{"kind":"inputs","fs_hz":4096,"channels":[{"index":1,"unit":"g","description":"control 1X+"},{"index":2,"unit":"g","description":"monitor 2X+"}],"first_station_frame":0,"name":"inputs","frames":128,"gaps":[],"complete":true,"fault":null,"cut_from_frames":205824}

@@ -445,6 +445,7 @@ pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
     // What a person changed on a configured Model Finder run.
     ("model_finder.set_ceiling", None),
     ("model_finder.set_protection", None),
+    ("model_finder.set_narrow_dips", None),
     // A restored channel table (its revision changes as well).
     ("channels.apply", None),
 ];

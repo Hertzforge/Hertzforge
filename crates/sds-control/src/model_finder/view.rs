@@ -12,11 +12,12 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_random::{guards, ReferenceSpec};
 use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::engine::SurveyRecord;
-use hertzforge_model_finder::level::Measured;
+use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::watch::{referred, worst_line};
 use hertzforge_model_finder::{
-    Burst, BurstKind, BurstOutcome, Hold, ModelFinder, PlanPart, StepVerdict, Verdict, WorstLine,
+    Burst, BurstKind, BurstOutcome, Hold, ModelFinder, NowPlaying, PlanPart, Prediction,
+    StepVerdict, Verdict, WorstLine, WorstMeasured, DOSE_EXPONENTS,
 };
 use hertzforge_sdm::{linalg, MatrixStack, C64};
 use serde_json::{json, Map, Value};
@@ -41,6 +42,22 @@ fn rounded(db: f64) -> Value {
     num((db * 1e9).round() / 1e9)
 }
 
+/// How far under `what` a level is, in words: to the tenth of a dB, and at it when that
+/// is nothing.
+fn under(db: f64, what: &str) -> String {
+    let tenths = (-10.0 * db).round() / 10.0;
+    if tenths > 0.0 {
+        format!("{tenths:.1} dB under {what}")
+    } else {
+        format!("at {what}")
+    }
+}
+
+/// [`under`] the ceiling.
+pub fn under_ceiling(db: f64) -> String {
+    under(db, "the ceiling")
+}
+
 fn nums(v: &[f64]) -> Value {
     Value::Array(v.iter().map(|x| fin(*x)).collect())
 }
@@ -62,7 +79,8 @@ pub struct Facts {
     pub df_hz: f64,
     pub ceiling_db: f64,
     pub ladder_db: Vec<f64>,
-    pub budget_s: Option<f64>,
+    /// The most the run may come to, seconds at the ceiling.
+    pub budget_s: f64,
     /// `(time_s of one survey, time_s of one burst)`, as planned.
     pub planned_s: (f64, f64),
 }
@@ -92,7 +110,7 @@ impl Facts {
             df_hz: spec.df_hz,
             ceiling_db: c.ceiling_db(),
             ladder_db: c.ladder_db.clone(),
-            budget_s: c.exposure_budget_s,
+            budget_s: r.plan.budget_s,
             planned_s: (
                 time(|p| !matches!(p, PlanPart::Level(_) | PlanPart::NarrowDips(_))),
                 time(|p| matches!(p, PlanPart::Level(_))),
@@ -114,6 +132,13 @@ impl Facts {
 
     fn worst(&self, w: &WorstLine) -> Value {
         json!({"over_db": fin(w.over_db), "channel": self.channel(w.gauge), "hz": num(self.hz(w.line))})
+    }
+
+    fn worst_measured(&self, w: &WorstMeasured) -> Value {
+        let mut v = self.worst(&w.at);
+        v["frames"] = Value::from(w.frames);
+        v["stage_db"] = rounded(w.stage_db);
+        v
     }
 
     /// The lines a spectrum is sent on: every k-th, k the smallest whole step that
@@ -213,7 +238,8 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
         "series": series,
         "ceiling_percent": num(100.0 * c.ceiling_share), "ceiling_db": num(plan.ceiling_db),
         "burst": {"frames": c.burst.frames, "time_s": num(f.planned_s.1), "entry_db": nums(entry)},
-        "growth_cap_db": num(c.growth_cap_db), "budget_s": c.exposure_budget_s.map(num),
+        "growth_cap_db": num(c.growth_cap_db), "budget_s": num(plan.budget_s),
+        "budget_from": if c.exposure_budget_s.is_some() { "configuration" } else { "plan" },
         "rows": rows,
         "time_s": num(plan.time_s), "full_level_s": num(plan.full_level_s),
         "ceiling_s": num(plan.ceiling_s),
@@ -272,9 +298,9 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
         } => (
             "held",
             format!(
-                "It stayed {:.1} dB under its level: the next step was predicted {:.1} dB over \
-                 the limit at gauge {}, {:.2} Hz.",
-                -stage_db,
+                "It stayed {}: the next step was predicted {:.1} dB over the limit at gauge {}, \
+                 {:.2} Hz.",
+                under(*stage_db, "its level"),
                 projected.over_db,
                 f.channel(projected.gauge),
                 f.hz(projected.line)
@@ -284,9 +310,8 @@ fn outcome_json(f: &Facts, b: &Burst) -> Value {
         BurstOutcome::Cut { stage_db, on, .. } => (
             "cut",
             format!(
-                "It was cut {:.1} dB under its level: gauge {} read {:.1} dB over its limit at \
-                 {:.2} Hz.",
-                -stage_db,
+                "It was cut {}: gauge {} read {:.1} dB over its limit at {:.2} Hz.",
+                under(*stage_db, "its level"),
                 f.channel(on.gauge),
                 on.over_db,
                 f.hz(on.line)
@@ -345,6 +370,54 @@ fn reasons(f: &Facts, r: &[hertzforge_model_finder::Reason]) -> Vec<String> {
     r.iter().map(|r| r.words(&channels)).collect()
 }
 
+fn kind_name(k: BurstKind) -> &'static str {
+    match k {
+        BurstKind::Ladder => "ladder",
+        BurstKind::HalfStep => "half_step",
+        BurstKind::Retry => "retry",
+        BurstKind::NarrowDips => "narrow_dips",
+    }
+}
+
+/// `next`, and `predicted` of the burst that is playing: a burst at the level it asks
+/// for, as the model it is shaped from predicts it.
+pub fn prediction_json(f: &Facts, p: &Prediction) -> Value {
+    let channels: Vec<u32> = f.gauges.iter().map(|g| g.0).collect();
+    let rms = (0..p.gauges).map(|g| f.rms(&p.response, p.gauges, g));
+    let drives = f
+        .drives
+        .iter()
+        .zip(p.drive_vrms.iter().zip(&p.ceiling_share));
+    json!({
+        "asked_db": rounded(p.asked_db), "response_db": num(f.ceiling_db + p.asked_db),
+        "kind": kind_name(p.kind), "gauges": per_channel(&channels, rms),
+        "drives": drives.map(|((c, _), (v, share))| {
+            json!({"channel": c, "rms_v": fin(*v), "ceiling_percent": fin(100.0 * share)})
+        }).collect::<Vec<_>>(),
+        "ratings": p.ratings.iter().map(|r| {
+            json!({"channel": r.channel, "label": r.label, "predicted": num(r.predicted),
+                   "rating": num(r.rating), "percent": fin(100.0 * r.share)})
+        }).collect::<Vec<_>>(),
+        "refused": p.refused,
+    })
+}
+
+/// `playing`: the burst in progress.
+fn playing_json(f: &Facts, p: &NowPlaying) -> Value {
+    json!({
+        "asked_db": rounded(p.asked_db), "response_db": num(f.ceiling_db + p.asked_db),
+        "kind": kind_name(p.kind),
+        "stages_db": nums(&p.stages_db), "stage": p.stage,
+        "level_db": rounded(p.asked_db + p.stages_db.get(p.stage).copied().unwrap_or(0.0)),
+        "settling": p.settling, "frames": p.frames, "frames_planned": p.frames_planned,
+        "burst_frames": p.burst_frames, "burst_frames_planned": p.burst_frames_planned,
+        "held": p.held.map(|w| f.worst(&w)),
+        "time_s": num(p.time_s), "ceiling_s": num(p.ceiling_s),
+        "highest": p.highest.map(|w| f.worst_measured(&w)),
+        "predicted": prediction_json(f, &p.predicted),
+    })
+}
+
 /// `bursts[k]`: one burst that has ended.
 pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
     let b = &m.bursts()[k];
@@ -382,23 +455,20 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
     let lowered = |s: Shaper| b.shaping.lines(s).len();
     json!({
         "n": k + 1, "asked_db": rounded(b.asked_db), "response_db": num(f.ceiling_db + b.asked_db),
-        "kind": match b.kind {
-            BurstKind::Ladder => "ladder",
-            BurstKind::HalfStep => "half_step",
-            BurstKind::Retry => "retry",
-            BurstKind::NarrowDips => "narrow_dips",
-        },
+        "kind": kind_name(b.kind),
         "outcome": outcome_json(f, b),
         "reached_db": reached.map(rounded), "stages_db": nums(&b.stages_db),
         "time_s": num(b.time_s), "ceiling_s": num(b.ceiling_s),
         "controls": controls, "drives": drives, "headroom": headroom,
-        "worst_measured": b.worst.map(|w| {
-            let mut v = f.worst(&w.at);
-            v["frames"] = Value::from(w.frames);
-            v["stage_db"] = rounded(w.stage_db);
-            v
-        }),
+        "worst_measured": b.worst.map(|w| f.worst_measured(&w)),
+        "highest": b.highest.map(|w| f.worst_measured(&w)),
         "worst_expected": b.worst_expected.map(|w| f.worst(&w)),
+        "over_limit": b.dose.map(|d| {
+            let each = DOSE_EXPONENTS.iter().zip(d.equivalent_s);
+            json!({"time_s": num(d.over_s), "equivalents": each.map(|(m, s)| {
+                json!({"exponent": num(*m), "seconds": num(s)})
+            }).collect::<Vec<_>>()})
+        }),
         "lowered_lines": {"neighbor_bound": lowered(Shaper::NeighborBound),
                           "widened_dips": lowered(Shaper::WidenedDips),
                           "growth_cap": lowered(Shaper::GrowthCap),
@@ -503,6 +573,26 @@ pub fn measured_json(
                "levels_done": f.ladder_db.len() - to_come.len(), "levels_planned": f.ladder_db.len(),
                "driven_s": num(driven), "left_s": num(left)}),
     );
+    let playing = m.playing().filter(|_| !over);
+    let coming = if over { Vec::new() } else { m.upcoming() };
+    let (played, rest) = playing.as_ref().map_or((0.0, 0.0), |p| {
+        (p.time_s, (f.planned_s.1 - p.time_s).max(0.0))
+    });
+    let surveys_left = match over {
+        true => 0.0,
+        false => 3usize.saturating_sub(surveys.len()) as f64 * f.planned_s.0,
+    };
+    out.insert(
+        "clock".into(),
+        json!({"driven_s": num(driven + played),
+               "left_s": num(surveys_left + rest + coming.len() as f64 * f.planned_s.1)}),
+    );
+    out.insert(
+        "playing".into(),
+        playing.map_or(Value::Null, |p| playing_json(f, &p)),
+    );
+    let coming = coming.iter().map(|u| upcoming_json(f, u.asked_db, u.kind));
+    out.insert("upcoming".into(), coming.collect());
     out.insert("surveys".into(), Value::Array(surveys));
     out.insert(
         "repeat".into(),
@@ -525,24 +615,37 @@ pub fn measured_json(
     out.insert(
         "exposure".into(),
         json!({"driven_s": num(driven), "ceiling_s": num(m.exposure_s()),
-               "budget_s": f.budget_s.map(num),
-               "left_s": f.budget_s.map(|b| num((b - m.exposure_s()).max(0.0))),
+               "budget_s": num(f.budget_s),
+               "left_s": num((f.budget_s - m.exposure_s()).max(0.0)),
                "highest": if m.levels().is_empty() { json!([]) } else { per_channel(&channels, most) }}),
     );
     out.insert("closing".into(), closing_json(f, m));
     out
 }
 
+fn upcoming_json(f: &Facts, asked_db: f64, kind: BurstKind) -> Value {
+    json!({"asked_db": rounded(asked_db), "response_db": num(f.ceiling_db + asked_db),
+           "kind": kind_name(kind)})
+}
+
 /// The members [`measured_json`] gives, before anything is measured.
-pub fn unmeasured_json(f: &Facts) -> Map<String, Value> {
+pub fn unmeasured_json(f: &Facts, narrow_dips: bool) -> Map<String, Value> {
     let levels = f.ladder_db.len();
     let left = 3.0 * f.planned_s.0 + levels as f64 * f.planned_s.1;
+    let ladder = f.ladder_db.iter().map(|db| (*db, BurstKind::Ladder));
+    let top = f.ladder_db.last().filter(|_| narrow_dips);
+    let coming = ladder.chain(top.map(|db| (*db, BurstKind::NarrowDips)));
+    let coming: Vec<Value> = coming.map(|(db, k)| upcoming_json(f, db, k)).collect();
+    let clock_left = 3.0 * f.planned_s.0 + coming.len() as f64 * f.planned_s.1;
     let v = json!({
+        "clock": {"started_unix": null, "elapsed_s": 0.0, "driven_s": 0.0,
+                  "left_s": num(clock_left)},
+        "playing": null, "next": null, "upcoming": coming,
         "progress": {"next_db": f.ladder_db.first().map(|x| rounded(*x)), "levels_done": 0,
                      "levels_planned": levels, "driven_s": 0.0, "left_s": num(left)},
         "surveys": [], "repeat": null, "bursts": [], "resonances": [],
-        "exposure": {"driven_s": 0.0, "ceiling_s": 0.0, "budget_s": f.budget_s.map(num),
-                     "left_s": f.budget_s.map(num), "highest": []},
+        "exposure": {"driven_s": 0.0, "ceiling_s": 0.0, "budget_s": num(f.budget_s),
+                     "left_s": num(f.budget_s), "highest": []},
         "closing": null,
     });
     match v {
@@ -674,13 +777,12 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
             "far_over",
             format!("A burst read far over a response limit. {WAITS}"),
             vec![format!(
-                "Gauge {} read {:.1} dB over its limit at {:.2} Hz, over {} frames {:.1} dB under \
-                 the level asked for.",
+                "Gauge {} read {:.1} dB over its limit at {:.2} Hz, over {} frames {}.",
                 f.channel(w.at.gauge),
                 w.at.over_db,
                 f.hz(w.at.line),
                 w.frames,
-                -w.stage_db
+                under(w.stage_db, "the level asked for")
             )],
         ),
         Hold::NotRepeatable => (
@@ -696,8 +798,8 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
             "not_reached",
             format!("A level was tried as often as allowed and not reached. {WAITS}"),
             vec![format!(
-                "Each burst at {:.1} dB under the ceiling was held or cut below it.",
-                -asked_db
+                "Each burst for the level {} was held or cut.",
+                under_ceiling(*asked_db)
             )],
         ),
         Hold::Overloaded(c) => (
@@ -752,22 +854,109 @@ pub struct BurstSpectra {
 pub struct Spectra {
     pub levels: Vec<LevelSpectra>,
     pub bursts: Vec<BurstSpectra>,
+    /// The later surveys, by part, with no level of their own.
+    pub surveys: Vec<(&'static str, LevelSpectra)>,
     /// `[band line, watched gauge]`.
     pub limit: Vec<f64>,
+    pub live: Option<LiveSpectra>,
+}
+
+/// What `model_finder.live` answers from, as it was at the last status.
+#[derive(Debug, Clone)]
+pub struct LiveSpectra {
+    /// `survey`, `burst` or `next_burst`.
+    pub what: &'static str,
+    pub part: &'static str,
+    /// The burst's level and kind, and the level under it that the spectra are at.
+    pub burst: Option<(f64, BurstKind, f64)>,
+    pub frames: usize,
+    /// `[band line, control]`.
+    pub asked: Option<Vec<f64>>,
+    /// `[band line, gauge]`.
+    pub predicted: Option<Vec<f64>>,
+    pub measured: Option<Vec<f64>>,
+    pub worst: Option<WorstLine>,
+}
+
+/// What plays in `part` now, or the burst that is `next`.
+pub fn live_spectra(
+    m: &ModelFinder,
+    f: &Facts,
+    part: &'static str,
+    next: Option<&Prediction>,
+) -> Option<LiveSpectra> {
+    let gauges = f.gauges.len();
+    let over = |p: &[f64]| p[f.band.0 * gauges..f.band.1 * gauges].to_vec();
+    let now = m.running_spectrum();
+    let playing = m.playing();
+    let (what, said, stage_db) = match (&playing, next) {
+        (Some(p), _) => {
+            let stage = p.stages_db.get(p.stage).copied().unwrap_or(0.0);
+            ("burst", Some(&p.predicted), stage)
+        }
+        (None, Some(n)) => ("next_burst", Some(n), 0.0),
+        (None, None) => ("survey", None, 0.0),
+    };
+    if said.is_none() && now.is_none() {
+        return None;
+    }
+    // The prediction is for the level asked for; power is lower by the stage.
+    let down = 10f64.powf(stage_db / 10.0);
+    Some(LiveSpectra {
+        what,
+        part,
+        burst: said.map(|p| (p.asked_db, p.kind, stage_db)),
+        frames: now.as_ref().map_or(0, |n| n.frames),
+        asked: said.map(|p| asked_spectrum(m, f, p.asked_db + stage_db)),
+        predicted: said.map(|p| over(&p.response).iter().map(|x| down * x).collect()),
+        measured: now.as_ref().map(|n| over(&n.power)),
+        worst: now.map(|n| n.worst),
+    })
+}
+
+/// The reference at `db` under the ceiling, `[band line, control]`.
+fn asked_spectrum(m: &ModelFinder, f: &Facts, db: f64) -> Vec<f64> {
+    let power = 10f64.powf((f.ceiling_db + db) / 10.0);
+    let sdm = &m.config().shape_reference().spec.sdm;
+    (f.band.0..f.band.1)
+        .flat_map(|l| (0..f.controls).map(move |i| power * sdm.get(l, i, i).re))
+        .collect()
 }
 
 pub fn level_spectra(m: &ModelFinder, f: &Facts, k: usize) -> LevelSpectra {
     let l = &m.levels()[k];
+    let level_db = l.asked_db.map(|db| db - f.ceiling_db);
+    response_spectra(f, level_db, &l.response, &l.measured)
+}
+
+/// The second opening survey or the closing one, once it is measured, its response as it
+/// was measured with the station's own delay.
+pub fn survey_spectra(m: &ModelFinder, f: &Facts, part: &str) -> Option<LevelSpectra> {
+    let measured = match part {
+        "opening_survey_2" => m.second_survey()?,
+        _ => m.closing_survey()?,
+    };
+    let floor = m.config().burst.direction_floor;
+    let (hand, _) = InHand::with(None, measured, floor, 0.0, f.df_hz).ok()?;
+    Some(response_spectra(f, None, &hand, measured))
+}
+
+fn response_spectra(
+    f: &Facts,
+    level_db: Option<f64>,
+    hand: &InHand,
+    measured: &Measured,
+) -> LevelSpectra {
     let lines = f.lines();
-    let (_, gauges, drives) = l.response.response.dims();
+    let (_, gauges, drives) = hand.response.dims();
     let mut response = MatrixStack::zeros(lines.len(), gauges, drives);
     let mut controls = MatrixStack::zeros(lines.len(), f.controls, drives);
     let mut coherence = Vec::with_capacity(lines.len() * gauges);
     for (to, line) in lines.iter().enumerate() {
         for g in 0..gauges {
-            coherence.push(l.measured.coherence(*line, g));
+            coherence.push(measured.coherence(*line, g));
             for d in 0..drives {
-                let h: C64 = l.response.response.get(*line, g, d);
+                let h: C64 = hand.response.get(*line, g, d);
                 response.set(to, g, d, h);
                 if g < f.controls {
                     controls.set(to, g, d, h);
@@ -779,7 +968,7 @@ pub fn level_spectra(m: &ModelFinder, f: &Facts, k: usize) -> LevelSpectra {
     // A decomposition that fails leaves no singular values and the rest as it is.
     let singular = linalg::svd(&controls).map(|s| s.s).unwrap_or_default();
     LevelSpectra {
-        level_db: l.asked_db.map(|db| db - f.ceiling_db),
+        level_db,
         response,
         coherence,
         singular,
@@ -790,17 +979,11 @@ pub fn level_spectra(m: &ModelFinder, f: &Facts, k: usize) -> LevelSpectra {
 pub fn burst_spectra(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> BurstSpectra {
     let b = &m.bursts()[k];
     let gauges = f.gauges.len();
-    let at = f.ceiling_db + b.asked_db + stage(b).unwrap_or(0.0);
-    let power = 10f64.powf(at / 10.0);
-    let sdm = &m.config().shape_reference().spec.sdm;
     let down = 10f64.powf(stage(b).unwrap_or(0.0) / 10.0);
     let band = f.band.0..f.band.1;
     let over = |p: &[f64]| p[f.band.0 * gauges..f.band.1 * gauges].to_vec();
     BurstSpectra {
-        asked: band
-            .clone()
-            .flat_map(|l| (0..f.controls).map(move |i| power * sdm.get(l, i, i).re))
-            .collect(),
+        asked: asked_spectrum(m, f, b.asked_db + stage(b).unwrap_or(0.0)),
         predicted: over(&predicted(m, f, b, from)),
         measured: b
             .level
@@ -815,29 +998,59 @@ pub fn burst_spectra(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Burst
 /// `model_finder.frf` at `gauge` and `drive`, both by place in the engine's order.
 pub fn frf_json(f: &Facts, s: &Spectra, gauge: usize, drive: usize) -> Value {
     let lines = f.lines();
-    let levels: Vec<Value> = s
-        .levels
-        .iter()
-        .enumerate()
-        .map(|(k, l)| {
-            let h = |i: usize| l.response.get(i, gauge, drive);
-            let n = lines.len();
-            let gauges = f.gauges.len();
-            json!({
-                "level": k, "level_db": l.level_db.map(rounded),
-                "magnitude": (0..n).map(|i| num(h(i).norm())).collect::<Vec<_>>(),
-                "phase_deg": (0..n).map(|i| num(h(i).arg().to_degrees())).collect::<Vec<_>>(),
-                "coherence": (0..n).map(|i| num(l.coherence[i * gauges + gauge])).collect::<Vec<_>>(),
-                "singular_values": (0..l.singular.len().min(l.singulars)).map(|j| {
-                    l.singular.iter().skip(j).step_by(l.singulars).map(|x| num(*x)).collect::<Vec<_>>()
-                }).collect::<Vec<_>>(),
-            })
+    let one = |l: &LevelSpectra| {
+        let h = |i: usize| l.response.get(i, gauge, drive);
+        let n = lines.len();
+        let gauges = f.gauges.len();
+        json!({
+            "magnitude": (0..n).map(|i| num(h(i).norm())).collect::<Vec<_>>(),
+            "phase_deg": (0..n).map(|i| num(h(i).arg().to_degrees())).collect::<Vec<_>>(),
+            "coherence": (0..n).map(|i| num(l.coherence[i * gauges + gauge])).collect::<Vec<_>>(),
+            "singular_values": (0..l.singular.len().min(l.singulars)).map(|j| {
+                l.singular.iter().skip(j).step_by(l.singulars).map(|x| num(*x)).collect::<Vec<_>>()
+            }).collect::<Vec<_>>(),
         })
-        .collect();
+    };
+    let levels = s.levels.iter().enumerate().map(|(k, l)| {
+        let mut v = one(l);
+        v["level"] = Value::from(k);
+        v["level_db"] = l.level_db.map_or(Value::Null, rounded);
+        v
+    });
+    let surveys = s.surveys.iter().map(|(part, l)| {
+        let mut v = one(l);
+        v["part"] = Value::from(*part);
+        v
+    });
     json!({"gauge": f.gauges[gauge].0, "drive": f.drives[drive].0,
            "unit": format!("{}/V", f.gauges[gauge].1),
            "frequency_hz": lines.iter().map(|l| num(f.hz(*l))).collect::<Vec<_>>(),
-           "levels": levels})
+           "levels": levels.collect::<Vec<_>>(), "surveys": surveys.collect::<Vec<_>>()})
+}
+
+/// `model_finder.live` for the gauge at place `gauge`.
+pub fn live_json(f: &Facts, s: &Spectra, gauge: usize) -> Value {
+    let lines = f.lines();
+    let pick = |v: &[f64], width: usize| -> Vec<Value> {
+        let at = lines.iter().map(|l| (l - f.band.0) * width + gauge);
+        at.map(|i| num(v[i])).collect()
+    };
+    let l = s.live.as_ref();
+    let burst = l.and_then(|l| l.burst);
+    let all = |v: Option<&Vec<f64>>| v.map(|v| pick(v, f.gauges.len()));
+    json!({
+        "gauge": f.gauges[gauge].0, "unit": format!("{}²/Hz", f.gauges[gauge].1),
+        "what": l.map_or("nothing", |l| l.what), "part": l.map(|l| l.part),
+        "asked_db": burst.map(|b| rounded(b.0)), "kind": burst.map(|b| kind_name(b.1)),
+        "stage_db": burst.map(|b| rounded(b.2)), "frames": l.map_or(0, |l| l.frames),
+        "frequency_hz": lines.iter().map(|l| num(f.hz(*l))).collect::<Vec<_>>(),
+        "asked": l.and_then(|l| l.asked.as_ref()).filter(|_| gauge < f.controls)
+            .map(|v| pick(v, f.controls)),
+        "predicted": all(l.and_then(|l| l.predicted.as_ref())),
+        "measured": all(l.and_then(|l| l.measured.as_ref())),
+        "limit": (gauge < f.watched && !s.limit.is_empty()).then(|| pick(&s.limit, f.watched)),
+        "worst": l.and_then(|l| l.worst).map(|w| f.worst(&w)),
+    })
 }
 
 /// `model_finder.burst` for the burst at place `k` and `gauge` by its place.
@@ -887,7 +1100,7 @@ mod tests {
             df_hz: 1.0,
             ceiling_db: 0.0,
             ladder_db: Vec::new(),
-            budget_s: None,
+            budget_s: 1.0,
             planned_s: (0.0, 0.0),
         };
         let gauges = [(0, 0.01), (1, gauge)].map(|(gauge, value)| GaugeReading {
@@ -937,5 +1150,20 @@ mod tests {
             let message = said["message"].as_str().unwrap();
             assert!(!message.contains("by itself"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_level_is_said_to_the_tenth_and_never_as_minus_nothing() {
+        for (db, words) in [
+            (0.0, "at its level"),
+            (-0.0, "at its level"),
+            (-0.04, "at its level"),
+            (0.04, "at its level"),
+            (-0.06, "0.1 dB under its level"),
+            (-3.0, "3.0 dB under its level"),
+        ] {
+            assert_eq!(under(db, "its level"), words, "{db}");
+        }
+        assert_eq!(under_ceiling(-1e-9), "at the ceiling");
     }
 }

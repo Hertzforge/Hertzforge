@@ -14,7 +14,9 @@ use crate::shock::config::Obj;
 use crate::table::{At, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_model_finder::config::DEFAULT_LADDER_DB;
-use hertzforge_model_finder::{BurstLaw, FinderConfig, Plan, ProtectionSet, SeriesReference};
+use hertzforge_model_finder::{
+    BurstLaw, FinderConfig, NarrowDips, Plan, ProtectionSet, SeriesReference,
+};
 use hertzforge_random::LoopConfig;
 use hertzforge_random_laws::LawChoice;
 use serde_json::{json, Map, Value};
@@ -28,6 +30,14 @@ pub const STOP_RAMP_S: f64 = 1.0;
 const PINV_RCOND: f64 = 0.01;
 /// The fewest frames of a survey.
 const SURVEY_FRAMES: usize = 39;
+
+/// The last burst with narrow dips, when a person turns it on (`docs/model-finder.md`,
+/// "The Last Burst With Narrow Dips").
+const NARROW_DIPS: NarrowDips = NarrowDips {
+    least_shift: 0.01,
+    carried_share: 1.0,
+    growth_cap_db: 12.0,
+};
 
 /// Who changed a person's setting, why and when.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +95,8 @@ pub struct Overrides {
     pub ceiling: Option<(f64, Change)>,
     /// In the order of [`Protection::ALL`]: whether it is on, and who said so.
     pub protections: [Option<(bool, Change)>; 3],
+    /// Whether the climb ends with the burst with narrow dips. Off until a person says so.
+    pub narrow_dips: Option<(bool, Change)>,
 }
 
 impl Overrides {
@@ -96,6 +108,10 @@ impl Overrides {
 
     pub fn change(&self, p: Protection) -> Option<&Change> {
         self.protections[p as usize].as_ref().map(|(_, c)| c)
+    }
+
+    pub fn narrow_dips_on(&self) -> bool {
+        self.narrow_dips.as_ref().is_some_and(|(on, _)| *on)
     }
 
     /// The protections in force.
@@ -121,7 +137,8 @@ pub fn protections_json(o: &Overrides) -> Value {
         let settings = match p {
             Protection::MeasuredLimit => d.measured_limit.map_or(Value::Null, |m| {
                 json!({"cut_db": num(m.cut_db), "hold_db": num(m.hold_db),
-                       "early_db": num(m.early_db), "false_cut_percent": num(100.0 * m.false_cut)})
+                       "early_db": num(m.early_db), "false_cut_percent": num(100.0 * m.false_cut),
+                       "move_shift_percent": num(100.0 * m.move_shift), "move_db": num(m.move_db)})
             }),
             Protection::WidenedDips => d.widened_dips.map_or(
                 Value::Null,
@@ -139,6 +156,16 @@ pub fn protections_json(o: &Overrides) -> Value {
         );
     }
     Value::Object(out)
+}
+
+/// `narrow_dips` as the state and the record say it.
+pub fn narrow_dips_json(o: &Overrides) -> Value {
+    let n = NARROW_DIPS;
+    json!({"on": o.narrow_dips_on(), "label": "Last Burst with Narrow Dips",
+           "settings": {"least_shift_percent": num(100.0 * n.least_shift),
+                        "carried_share": num(n.carried_share),
+                        "growth_cap_db": num(n.growth_cap_db)},
+           "changed": o.narrow_dips.as_ref().map(|(_, c)| c.to_json())})
 }
 
 fn bad(path: &str, message: impl Into<String>) -> MethodError {
@@ -563,6 +590,7 @@ pub fn ready(
     cfg.growth_cap_db = w.levels.growth_cap_db;
     cfg.exposure_budget_s = w.levels.exposure_budget_s;
     cfg.protections = o.set();
+    cfg.narrow_dips = o.narrow_dips_on().then_some(NARROW_DIPS);
     if let Some(seed) = w.seed {
         cfg.seed = seed;
     }

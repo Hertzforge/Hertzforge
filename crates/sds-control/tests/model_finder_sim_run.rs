@@ -18,6 +18,9 @@ fn assert_events(b: &Bench, schema: &Schema) {
     for topic in ["model_finder.status", "model_finder.log"] {
         for e in b.person.of_topic(topic) {
             schema.assert_valid(&e.msg, None);
+            if topic == "model_finder.status" {
+                schema.assert_valid(e.data(), Some("modelFinderStatus"));
+            }
             n += 1;
         }
     }
@@ -122,6 +125,15 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
         .await;
     assert_eq!(r["levels"].as_array().unwrap().len(), levels);
     assert_eq!(r["levels"][0]["level_db"], Value::Null);
+    let surveys = r["surveys"].as_array().unwrap();
+    let parts: Vec<&Value> = surveys.iter().map(|s| &s["part"]).collect();
+    assert_eq!(parts, ["opening_survey_2", "closing_survey"]);
+    let size = |x: &Value| -> f64 {
+        let all = x["magnitude"].as_array().unwrap().iter();
+        all.map(|v| v.as_f64().unwrap()).sum()
+    };
+    let ratio = size(&surveys[0]) / size(&r["levels"][0]);
+    assert!((0.8..1.25).contains(&ratio), "the survey repeats: {ratio}");
     assert_eq!(
         r["levels"][1]["singular_values"].as_array().unwrap().len(),
         4
@@ -310,4 +322,140 @@ async fn a_stop_at_a_hold_stores_the_levels_measured() {
     assert_eq!(end["exposure"], held["exposure"]);
     assert!(end["model"]["content_hash"].is_string(), "{end}");
     record_log(&end).await;
+}
+
+/// While a run climbs its state and `model_finder.live` say what plays, what comes next
+/// and how long it has taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_climb_is_shown_as_it_happens() {
+    let schema = Schema::load();
+    let mut b = Bench::configured("live", 0.24, 15.0).await;
+    let first = b.person.ok("model_finder.status", json!({})).await;
+    assert_eq!(first["clock"]["started_unix"], Value::Null);
+    assert_eq!(first["identity"]["design"]["part_number"], "B-1");
+    // Every row of the plan but its three surveys.
+    let rows = first["plan"]["rows"].as_array().unwrap().len();
+    assert_eq!(first["upcoming"].as_array().unwrap().len(), rows - 3);
+    let live = b.person.ok("model_finder.live", json!({"gauge": 1})).await;
+    assert_eq!(live["what"], "nothing", "{live}");
+
+    b.started().await;
+    let (mut surveyed, mut played, mut halves) = (false, false, false);
+    loop {
+        let s = b.person.ok("model_finder.status", json!({})).await;
+        if s["state"] == "finished" {
+            break;
+        }
+        let id = b
+            .person
+            .send_off_description("model_finder.live", json!({"gauge": 1}))
+            .await;
+        let answer = b.person.answer(id, support::finder::LONG).await.unwrap();
+        schema.assert_valid(&answer["result"], Some("modelFinderLiveResult"));
+        let live = &answer["result"];
+        let lines = live["frequency_hz"].as_array().unwrap().len();
+        let full = |k: &str| live[k].as_array().is_some_and(|v| v.len() == lines);
+        match live["what"].as_str().unwrap() {
+            "survey" => {
+                assert!(full("measured") && full("limit") && live["asked"].is_null());
+                surveyed = true;
+            }
+            "burst" => {
+                assert!(full("asked") && full("predicted"), "{live}");
+                played |= full("measured") && live["frames"].as_u64().unwrap() > 0;
+                halves |= live["kind"] == "half_step";
+            }
+            _ => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(surveyed && played && halves, "{surveyed} {played} {halves}");
+
+    let states: Vec<Value> = b
+        .person
+        .of_topic("model_finder.status")
+        .iter()
+        .map(|e| e.data().clone())
+        .collect();
+    let mut elapsed = 0.0;
+    let mut said = None;
+    let (mut shown, mut half) = (0, false);
+    for s in states
+        .iter()
+        .filter(|s| !s["clock"]["started_unix"].is_null())
+    {
+        let now = s["clock"]["elapsed_s"].as_f64().unwrap();
+        assert!(now >= elapsed, "the clock runs on");
+        elapsed = now;
+        let playing = &s["playing"];
+        assert!(s["next"].is_null() || playing.is_null());
+        if !s["next"].is_null() {
+            assert_eq!(s["next"]["asked_db"], s["upcoming"][0]["asked_db"]);
+            assert!(s["next"]["drives"][0]["rms_v"].as_f64().unwrap() > 0.0);
+            assert_eq!(s["next"]["refused"], json!([]));
+            said = Some(s["next"].clone());
+        }
+        if !playing.is_null() {
+            let stage = playing["stage"].as_u64().unwrap() as usize;
+            let under = playing["stages_db"][stage].as_f64().unwrap();
+            let level = playing["asked_db"].as_f64().unwrap() + under;
+            assert!((playing["level_db"].as_f64().unwrap() - level).abs() < 1e-2);
+            half |= playing["kind"] == "half_step";
+            if let Some(n) = said.take() {
+                if n["asked_db"] == playing["asked_db"] {
+                    assert_eq!(n, playing["predicted"], "played as it was shown");
+                    shown += 1;
+                }
+            }
+        }
+    }
+    assert!(shown > 0 && half, "{shown} {half}");
+    let end = states.last().unwrap();
+    assert!(end["playing"].is_null() && end["next"].is_null());
+    assert_eq!(end["upcoming"], json!([]));
+    assert_eq!(end["clock"]["left_s"], 0);
+    assert_eq!(end["clock"]["driven_s"], end["progress"]["driven_s"]);
+    assert_events(&b, &schema);
+    record_log(end).await;
+}
+
+/// The last burst with narrow dips is off until a person turns it on, and is on record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_burst_with_narrow_dips_is_a_persons_and_recorded() {
+    let schema = Schema::load();
+    let mut b = Bench::configured("narrow", 0.24, 0.0).await;
+    let s = b.person.ok("model_finder.status", json!({})).await;
+    assert_eq!(s["narrow_dips"]["on"], false);
+    let part = |plan: &Value| {
+        let rows = plan["rows"].as_array().unwrap();
+        rows.iter().any(|r| r["part"] == "narrow_dips")
+    };
+    assert!(!part(&s["plan"]), "{}", s["plan"]);
+    let on = json!({"on": true, "reason": "To see the resonances at full level"});
+    let r = b.person.ok("model_finder.set_narrow_dips", on).await;
+    assert!(part(&r["check"]["plan"]), "{r}");
+    // It leans on the protections, so none of them may be off with it.
+    let e = b
+        .person
+        .refused(
+            "model_finder.set_protection",
+            json!({"protection": "widened_dips", "on": false, "reason": "Both"}),
+        )
+        .await;
+    assert_eq!(e["reason"], "config_invalid", "{e}");
+
+    b.started().await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    let bursts = end["bursts"].as_array().unwrap();
+    assert_eq!(bursts.last().unwrap()["kind"], "narrow_dips", "{bursts:?}");
+    let log = record_log(&end).await;
+    let set = &logged(&log, "action", "set_narrow_dips")["data"];
+    assert_eq!((&set["on"], &set["by"]), (&json!(true), &json!(SHELL)));
+    let file = std::fs::read(folder(&end).join("setup.json")).unwrap();
+    let setup: Value = serde_json::from_slice(&file).unwrap();
+    for kept in [&end["narrow_dips"], &setup["resolved"]["narrow_dips"]] {
+        assert_eq!(kept["on"], true, "{kept}");
+        assert_eq!(kept["changed"]["by"], SHELL, "{kept}");
+    }
+    assert_events(&b, &schema);
 }

@@ -694,9 +694,11 @@ sds-control             tests/modal_test_safety.rs             modal_test_no_dri
 # ---------------------------------------------------------------- Model Finder
 sds-control             src/model_finder/mod.rs                only_the_simulator_may_run_a_model_finder  arm-gate  only the simulator passes the gate Model Finder's arm, start and release go through
 sds-control             tests/model_finder_safety.rs           model_finder_refuses_every_starting_verb_on_a_hardware_station  arm-gate  every Model Finder verb that could drive is refused by name on a hardware station, whatever is set
-sds-control             tests/model_finder_safety.rs           an_agent_is_refused_what_is_a_persons_in_model_finder  arm-gate  an agent cannot release a Model Finder hold, turn a protection off or raise the ceiling
+sds-control             tests/model_finder_safety.rs           an_agent_is_refused_what_is_a_persons_in_model_finder  arm-gate  an agent cannot release a Model Finder hold, turn a protection off, turn the last burst with narrow dips on or raise the ceiling
 sds-control             tests/model_finder_safety.rs           a_raised_ceiling_and_a_protection_turned_off_are_a_persons_and_recorded  drive-ceiling  a Model Finder ceiling over 75 percent is only set by a person, with a reason on record
 sds-control             tests/model_finder_safety.rs           model_finder_stop_ramps_down_and_abort_zeroes_at_once_while_it_drives  stop-ramp  a Model Finder stop ramps the drives down and an abort zeroes them at once
+sds-control             src/model_finder/run_tests.rs          an_abort_inside_a_frame_stops_within_a_block_and_nothing_is_driven_after_it  abort-to-zero  a Model Finder abort inside a frame stops the station within one block and nothing is driven after it
+sds-control             src/model_finder/run_tests.rs          a_burst_far_over_its_limit_holds_and_no_higher_level_is_played  envelope  a Model Finder burst far over a response limit holds the run and no higher level is played
 sds-control             tests/model_finder_safety.rs           model_finder_does_not_arm_without_its_record  arm-gate  a Model Finder run whose record cannot be opened does not arm
 sds-control             tests/model_finder_safety.rs           a_model_finder_run_nobody_controls_ends_in_the_safe_stop  dropped-controller  a Model Finder run nobody holds ends in the safe stop
 sds-control             tests/model_finder_safety.rs           the_shutdown_ends_a_model_finder_run_with_its_ramp  stop-ramp  the shutdown ends a Model Finder run with its ramp
