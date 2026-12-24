@@ -773,6 +773,38 @@ fn a_random_alarm_is_judged_by_when_it_ended() {
     assert_eq!(judged(&[alarm(Value::Null, FROM + 5)]), says("fail", 1));
 }
 
+/// A log that lost its lines says nothing of the alarms that were in them.
+#[test]
+fn a_log_without_its_lines_leaves_no_alarm_not_judged() {
+    let m = Made::random("cut-log", &[vec![0.0; 10]], json!({}));
+    let judged = || {
+        let v = verdict_of(&m.dir, json!({"alarms": "none"}));
+        result(&v, ALARM).to_owned()
+    };
+    let log = std::fs::read_to_string(m.at("log.jsonl")).unwrap();
+    assert_eq!(judged(), "pass");
+    let lines: Vec<&str> = log.lines().collect();
+    let alarm = json!({"kind": "alarm", "frame": FROM + 5,
+                       "data": {"event": "alarm", "kind": "envelope"}})
+    .to_string();
+    for (what, text) in [
+        ("empty", String::new()),
+        ("cut before full level", format!("{}\n", lines[0])),
+        ("cut at full level", format!("{}\n{}\n", lines[0], lines[1])),
+        (
+            "a line in the middle",
+            format!("{}\n{}\n{{\n{alarm}\n{}\n", lines[0], lines[1], lines[2]),
+        ),
+        ("a line after the last state", format!("{log}{{\n{alarm}\n")),
+    ] {
+        std::fs::write(m.at("log.jsonl"), text).unwrap();
+        assert_eq!(judged(), "not_judged", "{what}");
+    }
+    // The line being written when the computer stopped.
+    std::fs::write(m.at("log.jsonl"), format!("{log}{{\"kind\": \"al")).unwrap();
+    assert_eq!(judged(), "pass");
+}
+
 /// Four loops of two controls and two lines: the third has one line out, and the one before
 /// full level is not counted.
 #[test]

@@ -15,13 +15,19 @@ fn json_of(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The lines of a `.jsonl` file; a last one cut short is left out.
+/// The lines of a `.jsonl` file; a last one cut short is left out. Any other that cannot be
+/// read is an error: what it said, and whether more was lost with it, is not known.
 fn lines_of(path: &Path) -> Result<Vec<Value>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(text
-        .lines()
-        .map_while(|l| serde_json::from_str(l).ok())
-        .collect())
+    let mut out = Vec::new();
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        match serde_json::from_str(line) {
+            Ok(v) => out.push(v),
+            Err(_) if !line.ends_with('\n') => {}
+            Err(_) => return Err(format!("{}: line {} cannot be read", path.display(), i + 1)),
+        }
+    }
+    Ok(out)
 }
 
 /// The run's module, or why the folder is no finished run.
@@ -78,10 +84,13 @@ pub fn read(folder: &Path, terms: &Terms) -> Result<Facts, String> {
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|l| full_level(l));
-    f.alarms = log
-        .as_ref()
-        .map_err(Clone::clone)
-        .map(|l| alarms(l, f.module == "random"));
+    // A log with no word of a time at full level that the outcome states has lost its lines, and
+    // the alarms among them.
+    let whole = match (&at_level, f.full_level_s) {
+        (Err(why), Some(s)) if s > 0.0 => Err(why.clone()),
+        _ => log,
+    };
+    f.alarms = whole.map(|l| alarms(&l, f.module == "random"));
     if f.module == "mimo_random" {
         if terms.time_percent.is_some() {
             (f.stretches, f.stretch) = (mimo_stretches(folder), "one control loop".into());
