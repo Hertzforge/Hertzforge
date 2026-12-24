@@ -265,7 +265,8 @@ same statistics.
 | `matrices` | object | yes | The arrays, below |
 
 **The resonance table.** Each entry is `mode` (an integer from 1; the same number is the same
-resonance at every level), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
+resonance at every level; a level lists only the ones found in its own measurement and inside the
+band), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
 one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
@@ -434,7 +435,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `bursts` | list | yes | Every burst in the order played, the refused ones included |
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
-| `notes` | list of strings | no | What the operator was told |
+| `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
 
 A burst has:
 

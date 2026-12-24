@@ -40,7 +40,7 @@ fn fin(x: f64) -> Value {
 }
 
 /// A level in dB without the last digits of the arithmetic it came from.
-fn rounded(db: f64) -> Value {
+pub fn rounded(db: f64) -> Value {
     num((db * 1e9).round() / 1e9)
 }
 
@@ -564,7 +564,8 @@ pub fn survey_json(part: &str, s: &SurveyRecord) -> Value {
            "ceiling_s": num(s.ceiling_s)})
 }
 
-/// The highest level measured, dB under the ceiling; none before the first burst's.
+/// The highest level a burst was measured at, dB under the ceiling, as it was asked for;
+/// none before the first burst's.
 pub fn highest_db(m: &ModelFinder, f: &Facts) -> Option<f64> {
     m.levels()
         .iter()
@@ -713,7 +714,7 @@ fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
     let rows = m.resonances().iter().map(|r| {
         let mut by = vec![(None, r.f_hz, r.damping_ratio)];
         for l in m.levels().iter().filter(|l| l.asked_db.is_some()) {
-            let found = l.response.resonances.iter().find(|x| x.mode == r.mode);
+            let found = l.resonances().find(|x| x.mode == r.mode);
             if let (Some(x), Some(db)) = (found, l.asked_db) {
                 by.push((Some(db - f.ceiling_db), x.f_hz, x.damping_ratio));
             }

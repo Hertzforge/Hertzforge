@@ -251,7 +251,7 @@ impl Writer<'_> {
             }
         };
         let mask = self.mask(l.shaping.as_ref())?;
-        let resonances = l.response.resonances.iter().map(|r| {
+        let resonances = l.resonances().map(|r| {
             // The gauge's largest autospectrum value within the half-power band.
             let reach = (r.f_hz * r.damping_ratio / self.df).ceil() as usize;
             let at = (r.f_hz / self.df).round() as usize;

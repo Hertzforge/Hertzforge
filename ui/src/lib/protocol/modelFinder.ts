@@ -108,6 +108,8 @@ export interface FinderPlan {
 	budget_from: 'configuration' | 'plan';
 	rows: FinderPlanRow[];
 	time_s: number;
+	/** `time_s` with the longest wait for the article after the climb. */
+	longest_s: number;
 	full_level_s: number;
 	ceiling_s: number;
 	monitors_without_limit: number[];
@@ -277,6 +279,16 @@ export interface FinderHold {
 	actions: FinderReleaseAction[];
 }
 
+export interface FinderRelease {
+	hold: FinderHoldWhat;
+	/** The level of the burst before the hold; null at a survey. */
+	asked_db: number | null;
+	action: FinderReleaseAction;
+	reason: string;
+	by: string;
+	at_unix: number;
+}
+
 export type FinderClosingVerdict = 'current' | 'coming_back' | 'drifted' | 'changed' | 'not_judged_setup' | 'not_judged_burst' | 'compared_only';
 
 export interface FinderModel {
@@ -286,7 +298,9 @@ export interface FinderModel {
 	design: { name: string; part_number?: string | null; revision?: string | null };
 	unit: { serial?: string | null } | null;
 	levels: number;
+	/** Its highest level as asked, and the highest response measured, both dB against the highest test. */
 	highest_db: number | null;
+	reached_db: number;
 	band_hz: [number, number];
 	df_hz: number;
 	stored_unix: number;
@@ -340,6 +354,8 @@ export interface FinderRun {
 	resonances: FinderResonance[];
 	exposure: { driven_s: number; ceiling_s: number; budget_s: number; left_s: number; highest: FinderRms[] };
 	hold: FinderHold | null;
+	/** Each hold a person released, in order. */
+	released: FinderRelease[];
 	closing: { verdict: FinderClosingVerdict; label: string; message: string; reading: number | null; current_below: number | null; changed_above: number | null; /** How many were taken, and the seconds driven after the climb when the last began. */ surveys: number; after_s: number } | null;
 	model: FinderModel | null;
 	model_problem: string | null;

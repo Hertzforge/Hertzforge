@@ -268,7 +268,7 @@ pub fn burst_result(f: &Facts, line: &Value, s: &BurstSpectra) -> Described {
 }
 
 /// The members of the state the outcome keeps.
-const KEPT: [&str; 12] = [
+const KEPT: [&str; 13] = [
     "ceiling",
     "protections",
     "progress",
@@ -277,6 +277,7 @@ const KEPT: [&str; 12] = [
     "resonances",
     "exposure",
     "closing",
+    "released",
     "model",
     "model_problem",
     "record",
