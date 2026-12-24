@@ -943,6 +943,8 @@ pub struct ServiceDriver {
     /// On the simulator, the plant given as a file (when the station holds one) and
     /// the channel table, for the setup's check; `None` on hardware.
     sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
+    /// The station the setup is checked on.
+    front: Option<StartContext>,
 }
 
 /// The run's [`MimoRunHandle`]: the published state and a sender on the run thread's
@@ -1186,6 +1188,7 @@ impl ServiceDriver {
             pending_model: None,
             stored: Vec::new(),
             sim: None,
+            front: None,
         }
     }
 
@@ -1195,6 +1198,7 @@ impl ServiceDriver {
         self.sim = (ctx.kind == "sim")
             .then(|| ctx.table.clone().map(|table| (ctx.plant.clone(), table)))
             .flatten();
+        self.front = Some(ctx.clone());
         self
     }
 
@@ -1346,7 +1350,16 @@ impl MimoRunDriver for ServiceDriver {
         if let Some(l) = law {
             self.law = l;
         }
-        lock(&self.shared.published).status.law = self.law.clone();
+        let on = self.front.as_ref();
+        let hold = on.and_then(|ctx| {
+            let table = ctx.table.as_ref()?;
+            setup_hold(&self.opts, &setup, table, ctx, None)
+        });
+        {
+            let mut p = lock(&self.shared.published);
+            p.status.law = self.law.clone();
+            p.status.setup_hold = hold.map(|h| h.json());
+        }
         self.setup = Some(setup);
         v
     }
@@ -1695,7 +1708,7 @@ impl MimoRunDriver for ServiceDriver {
         }
         let request = LoadRequest::parse(params, &setup.record.article, &ctx.by)?;
         let place = place_of(&self.opts.data_root, Some(&setup), ctx);
-        let test = in_front(setup, ctx)?.test(&request.stated)?;
+        let test = in_front(setup.clone(), ctx)?.test(&request.stated)?;
         let loaded = Arc::new(Loaded::open(request, test, &place)?);
         let shown = ModelRun::new(loaded.clone()).json();
         self.pending_ident = None;
@@ -1710,10 +1723,13 @@ impl MimoRunDriver for ServiceDriver {
             ),
             Some(json!({"action": "load_model", "by": ctx.by, "model": shown})),
         );
+        let compares = loaded.request.mode == model::Mode::Compare;
         self.pending_model = Some(loaded);
+        let table = ctx.table.as_ref().filter(|_| compares);
+        let hold = table.and_then(|t| setup_hold(&self.opts, &setup, t, ctx, None));
         let mut p = lock(&self.shared.published);
         p.status.model = Some(shown.clone());
-        p.status.setup_hold = None;
+        p.status.setup_hold = hold.map(|h| h.json());
         drop(p);
         Ok(shown)
     }

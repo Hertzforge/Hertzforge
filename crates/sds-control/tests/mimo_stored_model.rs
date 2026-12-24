@@ -2294,6 +2294,20 @@ async fn a_hold_is_met_by_every_measurement_on_the_same_setup() {
     // A run that identifies measures the article as it is. It says that a hold is open, goes on,
     // and closes nothing.
     let (mut c, _) = b.service_with(&near, rows(), setup()).await;
+    // Before the start too, and beside a model that is only compared with.
+    let before = c.ok("mimo_random.status", json!({})).await;
+    let mut compare = load.clone();
+    compare["mode"] = json!("compare");
+    c.ok("mimo_random.model.load", compare).await;
+    let beside = c.ok("mimo_random.status", json!({})).await;
+    for s in [&before, &beside] {
+        assert_eq!(s["setup_hold"]["open_hold"]["run_uid"], raised_on, "{s}");
+        assert_eq!(s["setup_hold"]["waiting"], false, "{s}");
+    }
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s.get("setup_hold"), None, "{s}");
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
     let s = c.ok("mimo_random.start", json!({})).await;
     let notice = &s["setup_hold"];
     assert_eq!(notice["open_hold"]["run_uid"], raised_on, "{s}");
@@ -2854,7 +2868,7 @@ async fn a_hold_is_met_from_the_other_module(kind: &'static Kind) {
     assert!(raised_by(&word["closes"]).contains(&raised[0]), "{word}");
     end_by(&mut c, "abort").await;
     let r = c.ok("mimo_random.setup", json!({"setup": setup()})).await;
-    assert_eq!(r.get("setup_hold"), None, "{r}");
+    assert_eq!(r["state"].get("setup_hold"), None, "{r}");
     let r = c.ok("mimo_random.model.load", load).await;
     assert_eq!(r["model"]["history"]["open_holds"], json!([]), "{r}");
 }

@@ -3980,15 +3980,16 @@ arm in `step` or `start_at_level` is refused by the same name, for any stored mo
 took is entered in the register at the next load of any stored model on that setup.
 
 The status's `setup_hold` is present only in a run that uses no stored model (or only compares with
-one) while a hold is open on its setup, and from the load of an identification set on:
+one) while a hold is open on its setup, from the setup on, so a person reads it before the start:
 
 | Member | Meaning |
 |---|---|
 | `open_hold` | The newest open hold, as in a preview's `ledger`, or null when only a register or a ledger that cannot be used is the reason |
+| `open_holds` | Every one of them, the oldest first |
 | `because` | `earlier_hold`, `ledger_unusable`, or both |
 | `message` | What the run does about it and why, in words |
 | `waiting` | True while the run holds for it at `earlier_hold`; always false in a run that identifies |
-| `acknowledged` | `{"by","reason","recorded_in"}` or null, as in `model` |
+| `acknowledged` | A person's word or null, as in `model` |
 
 The `preview`:
 
@@ -3999,7 +4000,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
+| `ledger` | `{"path","checks","last","last_own","open_hold","open_holds","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
@@ -4029,7 +4030,7 @@ each change of it:
 | `bursts` | Check bursts this run has `played`, and has `left` |
 | `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `would_read` (what a `compared_only` reading would have read on the model's own setup, else null), `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, `resonance`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
 | `check_seconds` | How long the check bursts have driven the test article, s. A burst that a stop, an abort or a limit cut short counts for the time it drove |
-| `acknowledged` | `{"by","reason","recorded_in"}` or null: `recorded_in` lists the files that have it, the model's ledger when it could be written and the service's register of holds; empty when a person let the run identify in its own way |
+| `acknowledged` | `{"by","seat","at_unix","reason","closes","recorded_in"}` or null. `by` is the name the person typed and `seat` what answered. `closes` names every hold the word closed, the oldest first, each `{"seq","run_uid","folder"}`, with a null `seq` for one in no ledger. `recorded_in` lists the files that have it, the model's ledger when it could be written and the service's register of holds; empty when a person let the run identify in its own way |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
 
 | `verdict` | What the run does |
