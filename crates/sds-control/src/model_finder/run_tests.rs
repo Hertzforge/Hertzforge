@@ -905,3 +905,32 @@ fn a_station_fault_is_said_without_the_engines_own_diagnosis() {
     );
     assert!(b.log().contains("[boundary:"), "{}", b.log());
 }
+
+/// The record is closed after the state is finished: a failure there was in the log only.
+#[test]
+fn a_record_that_cannot_be_closed_is_said_in_the_state() {
+    let b = Bench::started("unclosed", configuration(), |run| {
+        let run = Arc::downgrade(run);
+        Box::new(move |_, _| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            if let Some(folder) = v.json["record"]["folder"].as_str() {
+                // A folder where the file goes: it cannot be written over.
+                std::fs::create_dir_all(Path::new(folder).join("end.json/x")).unwrap();
+            }
+        })
+    });
+    // `until` waits for a record that closes, and this one does not.
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let v = b.run.view();
+        if let Some(why) = v.json["record"]["problem"].as_str() {
+            assert!(why.contains("end.json"), "{why}");
+            assert_eq!(v.state, "finished");
+            assert_eq!(v.json["end"]["outcome"], "completed");
+            return;
+        }
+        assert!(Instant::now() < until, "{}", v.json["record"]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

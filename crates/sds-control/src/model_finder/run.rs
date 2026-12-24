@@ -162,7 +162,7 @@ pub struct FinderRun {
     /// The hold the run waits at, as the state names it, and why.
     hold: Mutex<Option<(&'static str, String)>>,
     over: Mutex<Option<Over>>,
-    publishing: Mutex<()>,
+    publishing: Arc<Mutex<()>>,
     /// Put around the simulator as the run opens it, so that a test can act on what the
     /// run reads and watch what it drives.
     #[cfg(test)]
@@ -247,7 +247,7 @@ impl FinderRun {
             request: Mutex::new(None),
             hold: Mutex::new(None),
             over: Mutex::new(None),
-            publishing: Mutex::new(()),
+            publishing: Arc::new(Mutex::new(())),
             #[cfg(test)]
             around: Mutex::new(None),
             #[cfg(test)]
@@ -279,6 +279,11 @@ impl FinderRun {
         }
         if v.is_live() && self.requested().is_some() {
             v.set("stopping");
+        }
+        // One the record's writer has told of since `v` was read.
+        let told = &now.json["record"]["problem"];
+        if told.is_string() && v.json["record"].is_object() {
+            v.json["record"]["problem"] = told.clone();
         }
         if *now != v {
             self.shared.publish(&self.id, v);
@@ -615,8 +620,16 @@ impl FinderRun {
             .map_err(|e| arm_refused(format!("The station cannot be named in a model: {e}.")))?;
         let build = begin.manifest["build"].clone();
         let shared = self.shared.clone();
+        let (publishing, id) = (self.publishing.clone(), self.id.clone());
+        // The record is closed after the state says finished, and that can fail too.
         let problem: ProblemFn = Box::new(move |words: String, data: Value| {
-            shared.add_log_data("record", words, Some(data));
+            shared.add_log_data("record", words.clone(), Some(data));
+            let _one = lock(&publishing);
+            let mut v = (*shared.view()).clone();
+            if v.json["record"].is_object() {
+                v.json["record"]["problem"] = words.into();
+                shared.publish(&id, v);
+            }
         });
         let record = RunRecord::open(begin, &ctx.record, problem).map_err(|e| {
             refuse(
