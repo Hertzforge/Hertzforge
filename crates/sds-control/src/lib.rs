@@ -88,6 +88,7 @@ pub mod sim_plant;
 pub mod sine;
 pub mod srs;
 pub mod station;
+pub mod stored_model;
 pub mod table;
 pub mod table_keep;
 pub mod twr;

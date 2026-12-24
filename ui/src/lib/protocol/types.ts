@@ -1217,7 +1217,8 @@ export const CONTROL_TOPICS = {
 	state: 'random.state',
 	live: 'random.live',
 	data: 'random.data',
-	log: 'random.log'
+	log: 'random.log',
+	model: 'random.model'
 } as const;
 
 export type RefusalReason =
@@ -1925,6 +1926,9 @@ export type RandomPhase =
 	| 'aborted'
 	| 'coherence_hold';
 
+/** The phases of a run given a stored model: holding for its check or a person's word, and its check burst playing. */
+export type RandomModelPhase = 'model_check' | 'check_burst';
+
 export interface StationRef {
 	kind: StationKind;
 	class: StationClass;
@@ -1983,6 +1987,7 @@ export interface PreRunCheck {
 export interface RandomState {
 	run_id: string | null;
 	state: RandomRunState;
+	/** While `model` is present it can also be a `RandomModelPhase`. */
 	phase: RandomPhase;
 	title: string | null;
 	source: DataSource | null;
@@ -2002,6 +2007,8 @@ export interface RandomState {
 	end: RunEnd | null;
 	/** The run's record, from arm on: its folder, whether it holds the streams, and the latest problem writing it. */
 	record?: RunRecordRef;
+	/** The stored model, present only when one is loaded. */
+	model?: import('./mimo').MimoModelStatus;
 }
 
 export interface RunRecordRef {

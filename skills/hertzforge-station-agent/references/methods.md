@@ -34,6 +34,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 1, plan
 
+- random: `random.model.preview`
 - mimo_random: `mimo_random.validate`, `mimo_random.model.preview`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
 - shock: `shock.preview`
 - srs: `srs.preview`, `srs.target.import`, `srs.table.import`
@@ -47,7 +48,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 ## Level 2, prepare
 
 - channels: `channels.set`
-- random: `random.configure`, `random.reset`, `random.clear`
+- random: `random.configure`, `random.reset`, `random.clear`, `random.model.store`, `random.model.load`
 - mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`, `mimo_random.model.store`, `mimo_random.model.load`
 - shock: `shock.configure`, `shock.reset`, `shock.clear`
 - srs: `srs.configure`, `srs.reset`, `srs.clear`
@@ -67,7 +68,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 3, run
 
-- random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`
+- random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`, `random.model.check`
 - mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`, `mimo_random.model.check`
 - shock: `shock.arm`, `shock.start`, `shock.proceed`, `shock.fire`, `shock.level`, `shock.train`, `shock.burst`
 - srs: `srs.arm`, `srs.start`, `srs.proceed`, `srs.fire`, `srs.level`
@@ -116,6 +117,7 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - session: `session.claim`
 - station: `station.select`
 - channels: `channels.apply`
+- random: `random.model.acknowledge`
 - mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`

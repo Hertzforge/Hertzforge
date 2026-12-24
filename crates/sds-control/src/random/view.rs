@@ -274,6 +274,8 @@ pub struct RunView {
     pub streaming: bool,
     /// The run's record, once it is armed.
     pub record: Option<RecordRef>,
+    /// The stored model the run was given, and its checks.
+    pub model: Option<Arc<Value>>,
 }
 
 fn r(x: f64, d: i32) -> f64 {
@@ -340,6 +342,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
     if let Some(r) = &v.record {
         m.insert("record".into(), r.to_json());
     }
+    if let Some(model) = &v.model {
+        m.insert("model".into(), (**model).clone());
+    }
     Value::Object(m)
 }
 
@@ -359,6 +364,7 @@ pub fn state_key(v: Option<&RunView>) -> String {
         s["clock"],
         s["grid"],
         s["record"],
+        s["model"],
     ]))
     .unwrap_or_default()
 }

@@ -166,7 +166,7 @@ instruments, agent notes, notifications and `seat.clients` to the control servic
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
 `1.3` added `project.element_values`. Its `1.4` added the `article_model.*` requests. The control
-service's `1.2` added the `mimo_random.model.*` methods and event.
+service's `1.2` added the `mimo_random.model.*` and `random.model.*` methods and events.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -2134,6 +2134,8 @@ plain words: it never names a protocol method.
 | `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts | |
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was computed and not measured | `identity` |
+| `model_resolution` | `refused` | `random.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
+| `model_hardware_off` | `refused` | `random.model.load` in `step` or `start_at_level` on a hardware station: starting this module from a stored model is offered on the simulator only | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -2396,7 +2398,7 @@ hand-off ends when the last run of an approved series ends.
 **Voiding.** Every request, pending and approved, and the approval of the run in force are void
 when: a setup is configured other than the next approved one; the channel table or the station
 changes; a run's inputs change without a configure (`mimo_random.identification.load`,
-`mimo_random.model.load`,
+`mimo_random.model.load`, `random.model.load`,
 `mimo_mixed.identification.load`, `twr.reference.import`, `mimo_twr.reference.import`,
 `laws.import`, `laws.check` with a `path`, `channels.apply`); or the hand-off they were asked for
 under ends (a take-back, the seat's return, another hand-off). The run in force goes on, but its
@@ -3256,6 +3258,11 @@ grid; the run state's `grid` is the one the run uses once it arms.
 | `random.clear` | `{}` | any but `running`, `review`, `stopping` | state |
 | `random.state` | `{}` | any | state |
 | `random.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
+| `random.model.store` | `{"path","identity"}` | after system identification | `{"model"}` |
+| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
+| `random.model.check` | `{}` | `review`, `model_check` | state |
+| `random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 A run is live while it is armed, running, holding for review or stopping. "state" in the
 Result column is the `random.state` object below.
@@ -3308,6 +3315,32 @@ Result column is the `random.state` object below.
   and its run folder is closed with that end (`end.json`, `run.json` complete), not left as a
   run that did not end.
 
+### Random Stored Models
+
+A stored model in a Random test is that of "MIMO Random Stored Models": the same members, the same
+answers and the same rules, for one drive and its controls. The model is read on this test's own
+lines: averaged down when this test's spacing is a whole multiple of the model's, and between the
+model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs:
+
+- **`random.model.store`** writes the identification this run measured. It is refused `model_held`
+  in a run that holds a stored model, and `wrong_state` before an identification is measured.
+- **`random.model.load`** has no `check_after`: a Random run gives the station back when it ends.
+  It is taken before the arm (`wrong_state` after). The model is compared once more at the arm,
+  with the channels and the station as they stand then. On a hardware station `step` and
+  `start_at_level` are refused `model_hardware_off`; `compare` and a store drive nothing of their
+  own and are taken.
+- **`random.model.check`** and **`random.model.acknowledge`** answer with the state object. An
+  acknowledgment needs a person.
+- In `step` and `start_at_level` nothing is identified: after the start the run holds in `review`,
+  phase `model_check`, until the check is asked for. `random.proceed` does not release that hold.
+- In `start_at_level` the loop engages 6 dB under full level and compares the response with the
+  model's prediction; then it goes to full level and compares again before the time at full level
+  counts. A difference puts the test's own schedule back.
+
+The state's `model` is that of a MIMO Random status, present only when a model is loaded. It is also
+the `model` of the `random.model` text event (`{"run_id","model"}`), sent to every connection at the
+load and at each change of it. `check_after` is always false in it.
+
 ### Shutting Down
 
 The control service does not end its process with a run live: a killed process can leave an
@@ -3352,6 +3385,8 @@ object to every connection on every change of `state`, `phase`, `mode`, `level_d
 | `armed` | `armed` | Station open and gated; nothing driven yet |
 | `running` | `sysid`, `coherence_gate`, `engaged`, `full_level` | Driving: system identification, its gate, the ladder, full level |
 | `review` | `awaiting_review` | System identification passed; nothing drives until `random.proceed` |
+| `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `running` | `check_burst` | The check burst of a stored model plays |
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the level down |
 | `finished` | `stopped`, `aborted`, `coherence_hold` | Ended; `end` says how |
 
@@ -3548,7 +3583,7 @@ has `channels: []` and no views.
 event carries `{"run_id","entries":[...]}` as entries are written. An entry is
 `{"seq","at_unix","kind","text"}`, `kind` one of `state`, `feasibility`, `override`, `station`,
 `gate`, `level`, `alarm`, `overload`, `trip`, `note`, `record` (the run's record could not write
-something), and for classical shock also `pulse` (one
+something), `model` (a stored model loaded, stored, checked or gone on with), and for classical shock also `pulse` (one
 line per pulse fired) and `law` (the law's calls that were not used). The log starts at configure
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 

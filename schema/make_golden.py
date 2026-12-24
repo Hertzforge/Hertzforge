@@ -1277,6 +1277,25 @@ MIMO_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
         'data': {'run_id': 'm-0003', 'model': MODEL_LOADED},
     },
+    # The same in a Random test, which has no check after the run.
+    'request_random_model_store': {
+        'type': 'request', 'id': 47, 'method': 'random.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_random_model_load': {
+        'type': 'request', 'id': 48, 'method': 'random.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_random_model_acknowledge': {
+        'type': 'request', 'id': 49, 'method': 'random.model.acknowledge',
+        'params': {'reason': 'The added mass is intended'},
+    },
+    'event_random_model': {
+        'type': 'event', 'topic': 'random.model', 'seq': 416,
+        'data': {'run_id': 'r-0007', 'model': {**MODEL_LOADED, 'check_after': False}},
+    },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
         'type': 'request', 'id': 37, 'method': 'mimo_random.subscribe',

@@ -4,6 +4,7 @@
 
 pub mod backend;
 pub mod config;
+pub mod model;
 pub mod record;
 pub mod run;
 pub mod subscribe;
@@ -25,6 +26,7 @@ pub struct RandomRun {
     pub shared: Arc<RunShared>,
     /// The configuration as accepted, for `random.reset` and `random.config`.
     pub config: serde_json::Value,
+    setup: config::WireConfig,
     /// Its derived values, as configure returned them.
     pub derived: serde_json::Value,
     /// Its reference and bands on the requested grid, for the reference view.
@@ -37,14 +39,15 @@ impl RandomRun {
         id: String,
         shared: Arc<RunShared>,
         tx: mpsc::Sender<Cmd>,
-        config: serde_json::Value,
+        setup: config::WireConfig,
         derived: serde_json::Value,
         reference: Arc<view::Lines>,
     ) -> RandomRun {
         RandomRun {
             id,
             shared,
-            config,
+            config: setup.raw.clone(),
+            setup,
             derived,
             reference,
             tx: Mutex::new(tx),
@@ -194,6 +197,11 @@ impl RandomRun {
                 ),
             )),
         }
+    }
+
+    /// The configuration, for a model to be read onto.
+    pub fn setup(&self) -> &config::WireConfig {
+        &self.setup
     }
 
     pub fn send(&self, cmd: Cmd) -> Result<(), MethodError> {

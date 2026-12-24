@@ -155,6 +155,8 @@ pub struct ArmFacts<'a> {
     pub law: Value,
     pub armed_unix: f64,
     pub utc_offset_s: Option<i64>,
+    /// The stored model the run was given.
+    pub model: Option<Value>,
     /// `None` when the streams are recorded; otherwise why not.
     pub streams_off: Option<String>,
     pub log: Vec<Value>,
@@ -381,7 +383,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             json!({"first_hz": num(lo as f64 * f.grid.df_hz), "lines": hi.saturating_sub(lo)}),
         );
     }
-    json!({
+    let mut setup = json!({
         "config": cfg.raw,
         "resolved": {
             "profile": profile_json(cfg),
@@ -402,7 +404,11 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "verdict": f.feasibility.map(|(v, _)| *v),
             "message": f.feasibility.map(|(_, m)| m.clone()),
         },
-    })
+    });
+    if let Some(model) = &f.model {
+        setup["model"] = model.clone();
+    }
+    setup
 }
 
 fn stream_channel(c: &Channel) -> Value {
@@ -602,12 +608,14 @@ pub fn frf_to_file(h: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// coherence, on the band's lines. The response is the composite of the control
 /// channels: with one control channel it is that channel; with several, the
 /// results name them all and keep the kind `composite_frf`, which the analysis
-/// side holds as arrays.
+/// side holds as arrays. `held_model` is the content hash of the stored model the run
+/// controls on in place of an identification.
 pub fn identification_results(
     h: &[(f64, f64)],
     coherence: &[f64],
     loop_cfg: &LoopConfig,
     table: &ChannelTable,
+    held_model: Option<&str>,
 ) -> Vec<Described> {
     let (lo, hi) = loop_cfg.band_bins();
     let hi = hi.min(h.len()).min(coherence.len());
@@ -641,10 +649,15 @@ pub fn identification_results(
         axis.clone(),
         channels.clone(),
     );
+    let measured = if held_model.is_some() {
+        "the stored model held for this run"
+    } else {
+        "system identification"
+    };
     frf.insert("convention".into(), Value::from("file"));
     frf.insert(
         "description".into(),
-        Value::from("system identification: drive to control response"),
+        Value::from(format!("{measured}: drive to control response")),
     );
     let mut coh = described(
         if single {
@@ -657,8 +670,15 @@ pub fn identification_results(
     );
     coh.insert(
         "description".into(),
-        Value::from("system identification: ordinary coherence, drive to control response"),
+        Value::from(format!(
+            "{measured}: ordinary coherence, drive to control response"
+        )),
     );
+    if let Some(hash) = held_model {
+        for facts in [&mut frf, &mut coh] {
+            facts.insert("held_model".into(), Value::from(hash));
+        }
+    }
     let shape = vec![1, 1, n];
     vec![
         (

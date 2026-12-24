@@ -454,6 +454,108 @@
         ]
       },
       {
+        "name": "random.model.store",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelStoreResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModelLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "random.model.check",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelCheckParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "seat_folder",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.model.acknowledge",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelAcknowledgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
         "name": "mimo_random.setup",
         "class": "prepare",
         "min_level": 2,
@@ -6444,6 +6546,12 @@
         "topic": "random.display",
         "data": {
           "$ref": "protocol.schema.json#/$defs/displayEvent"
+        }
+      },
+      {
+        "topic": "random.model",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelEvent"
         }
       },
       {

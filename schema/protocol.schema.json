@@ -3632,7 +3632,7 @@
     "runState": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]},
     "runPhase": {
       "enum": ["idle", "feasibility_blocked", "armed", "sysid", "coherence_gate", "engaged", "full_level",
-               "awaiting_review", "ramping_down", "stopped", "aborted", "coherence_hold"]
+               "awaiting_review", "ramping_down", "stopped", "aborted", "coherence_hold", "model_check", "check_burst"]
     },
     "stationRef": {
       "type": ["object", "null"], "required": ["kind", "class", "devices"], "additionalProperties": false,
@@ -3735,7 +3735,8 @@
         "alarm": {"type": "boolean"},
         "feasibility": {"$ref": "#/$defs/feasibilityVerdict"},
         "end": {"$ref": "#/$defs/runEnd"},
-        "record": {"$ref": "#/$defs/runRecordRef"}
+        "record": {"$ref": "#/$defs/runRecordRef"},
+        "model": {"$ref": "#/$defs/mimoModel"}
       },
       "allOf": [
         {"if": {"properties": {"state": {"const": "finished"}}},
@@ -3918,7 +3919,7 @@
         "at_unix": {"type": "number"},
         "kind": {"enum": ["state", "feasibility", "override", "station", "gate", "level", "alarm",
                           "overload", "trip", "note", "pulse", "law", "recording", "mark", "record", "seat",
-                          "agent_note", "sequence"]},
+                          "agent_note", "sequence", "model"]},
         "text": {"type": "string"}
       }
     },
@@ -4459,6 +4460,20 @@
     "mimoModelEvent": {
       "type": "object", "required": ["run_id", "model"], "additionalProperties": false,
       "properties": {"run_id": {"type": "string", "minLength": 1}, "model": {"$ref": "#/$defs/mimoModel"}}
+    },
+    "randomModelLoadParams": {
+      "type": "object", "required": ["path", "content_hash", "mode"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "mode": {"$ref": "#/$defs/mimoModelMode"},
+        "level": {"type": ["object", "null"], "required": ["overall_db"], "additionalProperties": false,
+                  "properties": {"overall_db": {"type": "number"}}},
+        "identity": {"$ref": "#/$defs/mimoModelIdentity"},
+        "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
+                      "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "refresh": {"description": "Refused refresh_not_built when given."}
+      }
     },
     "mimoModelPreviewParams": {
       "type": "object", "required": ["path"], "additionalProperties": false,

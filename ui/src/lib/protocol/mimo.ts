@@ -412,6 +412,9 @@ export interface MimoModelLoadResult {
 	model: MimoModelStatus;
 }
 
+/** `random.model.load`: as MIMO Random's, without a check after the run. */
+export type RandomModelLoadParams = Omit<MimoModelLoadParams, 'check_after'>;
+
 export interface MimoModelAcknowledgeParams {
 	reason: string;
 }

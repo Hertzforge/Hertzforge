@@ -24,9 +24,11 @@ import type {
 	StationList,
 	ChannelTable,
 	RandomLogEvent,
-	SessionChanged
+	SessionChanged,
+	Request
 } from './types';
-import { dt9837StationOf, niStationOf } from './types';
+import { CONTROL_TOPICS, dt9837StationOf, niStationOf } from './types';
+import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelLoadParams } from './mimo';
 
 const golden = (name: string) => fileURLToPath(new URL(`../../../../schema/golden/${name}`, import.meta.url));
 const readBin = (name: string) => new Uint8Array(readFileSync(golden(name)));
@@ -54,6 +56,10 @@ const TEXT = [
 	'event_random_state',
 	'event_session_changed',
 	'event_random_log',
+	'request_random_model_store',
+	'request_random_model_load',
+	'request_random_model_acknowledge',
+	'event_random_model',
 	'request_random_subscribe',
 	'response_random_subscribe',
 	'response_error_controller_held',
@@ -64,6 +70,20 @@ const TEXT = [
 	'request_channels_apply',
 	'response_channels_apply'
 ];
+
+describe('the stored-model messages of a Random test match their types', () => {
+	it('a load has no check after the run, and the event is the MIMO Random one', () => {
+		const load = readJson('request_random_model_load.json') as Request<RandomModelLoadParams>;
+		const store = readJson('request_random_model_store.json') as Request<MimoModelStoreParams>;
+		const ack = readJson('request_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
+		expect([load.method, load.params.mode, 'check_after' in load.params]).toEqual(['random.model.load', 'step', false]);
+		expect([store.method, store.params.path]).toEqual(['random.model.store', load.params.path]);
+		expect([ack.method, ack.params.reason.length > 0]).toEqual(['random.model.acknowledge', true]);
+		const ev = readJson('event_random_model.json') as Event<MimoModelEvent>;
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual([CONTROL_TOPICS.model, false, 'acknowledge']);
+		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
+	});
+});
 
 describe('random.live golden', () => {
 	it('encodes byte for byte from its expected form', () => {

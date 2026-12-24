@@ -47,6 +47,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 #[path = "server_mimo.rs"]
 mod mimo_methods;
+#[path = "server_random_model.rs"]
+mod random_model;
 
 #[path = "server_shock.rs"]
 mod shock_methods;
@@ -163,7 +165,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 89] = [
+pub(crate) const DRIVE_METHODS: [&str; 91] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -175,6 +177,8 @@ pub(crate) const DRIVE_METHODS: [&str; 89] = [
     "random.proceed",
     "random.level",
     "random.mode",
+    "random.model.check",
+    "random.model.acknowledge",
     "sim.start",
     "mimo_random.start",
     "mimo_random.proceed",
@@ -268,7 +272,8 @@ pub fn served_methods() -> Vec<&'static str> {
 pub(crate) const METHODS: &str = "session.state, session.claim, session.release, station.list, \
     station.select, channels.get, channels.set, channels.apply, random.configure, random.arm, random.start, \
     random.proceed, random.level, random.mode, random.stop, random.abort, random.reset, \
-    random.clear, random.state, random.config, random.log, random.subscribe, mimo_random.setup, \
+    random.clear, random.state, random.config, random.log, random.subscribe, random.model.store, \
+    random.model.load, random.model.preview, random.model.check, random.model.acknowledge, mimo_random.setup, \
     mimo_random.validate, mimo_random.start, mimo_random.proceed, mimo_random.override, \
     mimo_random.exclude, mimo_random.iterate_prediction, mimo_random.stop, mimo_random.abort, mimo_random.status, \
     mimo_random.report, mimo_random.subscribe, mimo_random.identification.save, \
@@ -705,6 +710,8 @@ struct Inner {
     /// The last `random.state` sent, and how much of the current run's log.
     state_key: String,
     log_sent: (String, u64),
+    /// The stored model last sent, and its run.
+    random_model: Option<(String, Arc<Value>)>,
 }
 
 impl Inner {
@@ -1416,6 +1423,7 @@ impl Service {
                 sim: SimSlot::default(),
                 state_key: String::new(),
                 log_sent: (String::new(), 0),
+                random_model: None,
             }),
             opts,
             events,
@@ -1824,6 +1832,14 @@ impl Service {
         if key != inner.state_key {
             inner.state_key = key;
             self.emit("random.state", view::state_json(Some(&v)));
+            let shown = v.model.as_ref().filter(|m| {
+                let last = inner.random_model.as_ref();
+                last.is_none_or(|(id, was)| *id != run.id || was != *m)
+            });
+            if let Some(model) = shown.cloned() {
+                self.emit("random.model", json!({"run_id": run.id, "model": *model}));
+                inner.random_model = Some((run.id.clone(), model));
+            }
         }
         let since = if inner.log_sent.0 == run.id {
             inner.log_sent.1
@@ -2858,6 +2874,26 @@ impl Service {
                 MethodError::only_params(params, &["default", "rate_hz", "plots"])?;
                 self.random_subscribe(conn, params).await
             }
+            "random.model.store" => {
+                MethodError::only_params(params, &["path", "identity"])?;
+                self.random_model_store(conn, params).await
+            }
+            "random.model.load" => {
+                MethodError::only_params(params, random_model::LOAD)?;
+                self.random_model_load(conn, params).await
+            }
+            "random.model.preview" => {
+                MethodError::only_params(params, crate::mimo::model::PREVIEW_PARAMS)?;
+                self.random_model_preview(conn, params).await
+            }
+            "random.model.check" => {
+                MethodError::only_params(params, &["refresh"])?;
+                self.random_model_check(conn, params).await
+            }
+            "random.model.acknowledge" => {
+                MethodError::only_params(params, &["reason"])?;
+                self.random_model_acknowledge(conn, params).await
+            }
 
             "mimo_random.setup" => {
                 MethodError::only_params(params, &["setup", "dry_run"])?;
@@ -3775,14 +3811,14 @@ impl Service {
             level_s: None,
             streaming: false,
             record: None,
+            model: None,
         };
         let shared = Arc::new(RunShared::new(initial.clone(), self.notify.clone()));
-        let raw = cfg.raw.clone();
         let reference = Arc::new(view::lines_on(&cfg.loop_config(), &cfg));
         let title = cfg.title.clone();
         let plan = RunPlan {
             run_id: run_id.clone(),
-            config: cfg,
+            config: cfg.clone(),
             sim_speed: self.sim_speed(),
             capture_root: Some(self.opts.records_root()),
             timeout_s: self.opts.timeout.as_secs_f64(),
@@ -3795,7 +3831,7 @@ impl Service {
             run_id,
             shared.clone(),
             tx,
-            raw,
+            cfg,
             derived.to_json(),
             reference,
         ));
@@ -4004,7 +4040,7 @@ impl Service {
     async fn random_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_run(conn).await?;
         let v = run.view();
-        if v.state != State::Review {
+        if v.phase != "awaiting_review" {
             return Err(wrong_state(&v, "Proceeding"));
         }
         let by = self.sender(conn).await;
@@ -4331,7 +4367,7 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
         return;
     }
     run.note_request_level();
-    if v.state == State::Running && matches!(v.phase, "sysid" | "coherence_gate") {
+    if v.state == State::Running && matches!(v.phase, "sysid" | "check_burst" | "coherence_gate") {
         // Who sent it goes first: the signal alone ends the phase, as a stop whose
         // sender the run was not told of.
         run.note_stop(outcome, &by);

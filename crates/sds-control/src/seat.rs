@@ -192,6 +192,11 @@ pub const TABLE: &[Method] = &[
     m("random.config", Read),
     m("random.log", Read),
     m("random.subscribe", Read),
+    m("random.model.store", Prepare),
+    m("random.model.load", Prepare),
+    m("random.model.preview", Plan),
+    m("random.model.check", Run),
+    m("random.model.acknowledge", PersonOnly),
     // MIMO Random.
     dry("mimo_random.setup"),
     m("mimo_random.validate", Plan),
@@ -563,6 +568,8 @@ pub const TABLE: &[Method] = &[
 /// word that nobody touched the setup since a model was measured.
 pub const PERSON_PARAMS: &[(&str, &str)] = &[
     ("laws.check", "path"),
+    ("random.model.load", "untouched"),
+    ("random.model.preview", "untouched"),
     ("mimo_random.model.load", "untouched"),
     ("mimo_random.model.preview", "untouched"),
 ];
