@@ -1418,9 +1418,6 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
         held_objects, handled, unmapped = modal_run.results(run, table, lacked)
         for name, held in held_objects:
             objects[_unique(name, objects)] = held
-    elif run.test == 'model_finder':
-        # it measures an article and controls to no reference; its bursts stay as arrays
-        spec = None
     elif run.test == 'sine':
         spec = _sine_specification(run, table, lacked)
     elif run.test == 'mimo_sine':
