@@ -25,11 +25,12 @@ model/
   model.json   the header, written last
 ```
 
-The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
-A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
-`model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again, and one that holds other files is refused. A measurement that stops early leaves a model of the levels
-it finished, with no closing survey, or no folder when it finished none.
+The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`). A
+copy elsewhere may have any name. A writer finishes `model.bin` first and then puts `model.json` in
+place whole, so a folder with no `model.json` is not a model. A folder that already holds one is
+never written again, and one that holds other files is refused. A measurement that stops early
+leaves a model of the levels it finished, with no closing survey, or no folder when it finished
+none.
 
 ## Conventions
 

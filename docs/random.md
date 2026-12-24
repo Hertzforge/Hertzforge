@@ -47,10 +47,10 @@ on.
 
 A hold that nobody has answered is said beside Start on any run on the same channels, also one that
 identifies by itself: that run is not held. When Compare finds the article changed, or one gauge
-apart from the rest, a line across the run's page says so until the next run. A
-ledger that is missing, damaged or another model's holds a run with the model until a person answers,
-because what it said of earlier checks cannot be known. The Run card keeps a line on the model, with
-**Show the Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
+apart from the rest, a line across the run's page says so until the next run. A ledger that is
+missing, damaged or another model's holds a run with the model until a person answers, because what
+it said of earlier checks cannot be known. The Run card keeps a line on the model, with **Show the
+Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
 same card in its Schedule section and TWR in its Identification section.
 
 ### Storing One

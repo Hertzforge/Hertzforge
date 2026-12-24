@@ -3426,14 +3426,16 @@ time. The holds are those of MIMO Random with these besides, on every setup:
   model's `not_checked` has the others, `[{"channel","label"}]`: a model without them is still of the
   same setup, and each check names them with a `gauge_not_judged` finding and in its message. A
   stored model holds each monitor that has a node and direction of its own and that answered.
+- `one_gauge` is one whose change is at least twice that of any other gauge that changed
+  (`docs/article-model.md`, "The Reading"). A change the gauges share is the article's.
 - A response limit or the abort line of the test that is reached during a check burst cuts the
-  burst, `limit_reached`: Mixed Mode and TWR while it plays, Random at the end of the segment. TWR
-  has the response limit on the rms and no abort line for a burst. The check has what was driven
+  burst, `limit_reached`: Mixed Mode and TWR while it plays, Random at the end of the segment.
+  TWR has the response limit on the rms and no abort line for a burst. The check has what was driven
   until then in `exposure`. A protection that ends the run during a burst writes the same finding,
   and the next run holds for it.
-- A burst that was ended early, `over_prediction` or `limit_reached`, waits for `acknowledge`. A person's word lets the
-  check be played again while bursts are left, and after the last lets the run identify in its own
-  way. The entry written once the run takes the model is that person's.
+- A burst that was ended early, `over_prediction` or `limit_reached`, waits for `acknowledge`. A
+  person's word lets the check be played again while bursts are left, and after the last lets the
+  run identify in its own way. The entry written once the run takes the model is that person's.
 - In `compare` a change does not hold the run. One gauge that disagrees by itself does: the run's
   own identification was measured through it. `review` says so, and the run stops in `review`
   before it drives, whatever its setup says; `random.proceed` goes on.

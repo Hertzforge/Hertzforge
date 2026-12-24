@@ -139,15 +139,15 @@ ceiling, and a warning when it reaches the abort, where the run would end).
 
 ### Starting From a Stored Model
 
-A stored model ([article-model.md](article-model.md)) can stand in for the identification, on
-the simulator: on the screen in the Schedule section, and through the control service's
-`mixed.model` messages. On a hardware station a Mixed Mode test can store a model and compare with
-one, and it identifies for itself. Storing, loading, the three modes, the check, its verdicts and what only a person may do are
-Random's: see [random.md](random.md), "Starting From a Stored Model". So are the holds, the check
-after the run, and the one check that serves between two tests of a series. A person's words are a
-person's here too, a run plays three check bursts at most, and the check burst is the
-identification's noise alone, with no tone on it, before a run and after it. Its peak is held to the
-floor's at full level, with nothing counted for the tones.
+A stored model ([article-model.md](article-model.md)) can stand in for the identification, on the
+simulator: on the screen in the Schedule section, and through the control service's `mixed.model`
+messages. On a hardware station a Mixed Mode test can store a model and compare with one, and it
+identifies for itself. Storing, loading, the three modes, the check, its verdicts and what only a
+person may do are Random's: see [random.md](random.md), "Starting From a Stored Model". So are the
+holds, the check after the run, and the one check that serves between two tests of a series. A
+person's words are a person's here too, a run plays three check bursts at most, and the check burst
+is the identification's noise alone, with no tone on it, before a run and after it. Its peak is held
+to the floor's at full level, with nothing counted for the tones.
 
 **Compare is what a load gets when it names no mode**, wherever the check burst takes longer than the
 test's own identification, which is the usual case here. The test then identifies in its own way, the
