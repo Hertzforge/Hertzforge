@@ -532,7 +532,7 @@ try {
 	await until(light, 'the named end', async (p) => (await state(p)) === 'finished', 120_000);
 	check('a run whose limit is in the noise ends by that name, with what to do', (await attr(light, 'mf-end', 'data-reason')) === 'limit_in_noise' && /Too Near the Noise/.test(await text(light, 'mf-end')) && /noise/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end'));
 	check('no model is stored, and the article is still named', (await tid(light, 'mf-no-model').isVisible()) && /Bracket, part B-1/.test(await text(light, 'mf-end-article')), await text(light, 'mf-end-article'));
-	const page = (await light.locator('main').first().innerText()).replace(/\s+/g, ' ');
+	const page = (await light.locator('body').innerText()).replace(/\s+/g, ' ');
 	check('a run that is over promises nothing more', !/Not yet|once the first survey ends|once a burst ends|has ended yet/.test(page) && /Not measured/.test(await text(light, 'mf-steps')), await text(light, 'mf-steps'));
 	await both('end_named');
 

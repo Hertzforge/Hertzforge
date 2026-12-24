@@ -12,7 +12,8 @@ import FinderHoldCard from './FinderHoldCard.svelte';
 import FinderNarrowDips from './FinderNarrowDips.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
-import { narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import FinderRunPanel from './FinderRun.svelte';
+import { finderActions, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -109,6 +110,18 @@ describe('the panels', () => {
 		expect(words(html)).toContain('The drive may rise by 12 dB');
 		expect(words(html)).toContain('One more burst at the ceiling');
 		expect(words(html)).toContain('Turn On');
+	});
+
+	it('promise nothing more of a run that is over, and give the time driven as one number', () => {
+		const opener = { opening: false, error: null, open: () => {} } as never;
+		const page = (now: FinderRun) => render(FinderRunPanel, { props: { finder: finder(now, { actions: finderActions(ctx({ run: now, setup: 'applied' })), primary: null, run: { state: now.state }, chip: { state: now.state, label: now.state, detail: '' }, burst: null, log: [], logs: [] }), abortKeys: 'Esc', opener, modelOpener: opener } }).body;
+		const failed = words(page({ ...FAILED, surveys: [], bursts: [], closing: null }));
+		expect(failed).toContain('Not measured');
+		expect(failed).toContain('The run ended before a burst was measured.');
+		expect(failed).not.toMatch(/Not yet|once the first survey ends|has ended yet|once a burst ends/);
+		const live = page({ ...PLAYING, clock: { ...PLAYING.clock, driven_s: 27.8 }, exposure: { ...PLAYING.exposure, driven_s: 22.8 } });
+		expect(words(live)).toContain('Not yet');
+		expect(words(live)).not.toContain('22.8 s');
 	});
 
 	it('end a run whose survey could not be used by name, with what to do and whose article it was', () => {
