@@ -275,10 +275,11 @@ struct Played {
 /// The record is taken in parts of one frame length. The spectrum of a part is the mean of
 /// two Hann frames, one that begins with it and one half a frame later. On each line of each
 /// control and limit gauge the part's ratio is that spectrum over the full-level limit. A part
-/// counts as `x` dB or more over when its ratio is, or when it is one of four parts in a row
-/// whose ratios, none taken as more than 3 dB over `x`, have a mean of `x` or more. The second
-/// rule is for an excess near `x`, which one part of two frames reads under it half the time.
-/// The time is of the line with the most, and nothing is taken off for scatter.
+/// counts as `x` dB or more over when its ratio is, or when it is over the limit itself and one
+/// of four parts in a row whose ratios, none taken as more than 3 dB over `x`, have a mean of
+/// `x` or more. The second rule is for an excess near `x`, which one part of two frames reads
+/// under it half the time. The time is of the line with the most, and nothing is taken off for
+/// scatter.
 fn as_played(case: &Case, read: &[f32], limit: &[f64]) -> Played {
     let watched = case.controls + case.limits.len();
     let (n, band) = (case.grid.nfft, case.grid.band());
@@ -336,7 +337,9 @@ fn parts_over(ratios: &[f64], x_db: f64) -> usize {
     let mut over: Vec<bool> = ratios.iter().map(|r| *r >= x).collect();
     for (i, four) in ratios.windows(4).enumerate() {
         if four.iter().map(|r| r.min(2.0 * x)).sum::<f64>() >= 4.0 * x {
-            over[i..i + 4].fill(true);
+            for k in i..i + 4 {
+                over[k] |= ratios[k] >= 1.0;
+            }
         }
     }
     over.iter().filter(|o| **o).count()
