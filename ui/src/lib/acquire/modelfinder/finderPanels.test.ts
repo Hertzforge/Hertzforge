@@ -203,6 +203,13 @@ describe('the panels', () => {
 		expect(cut).not.toContain('A smaller passing');
 	});
 
+	it('offer no model that went with its folder', () => {
+		const at = (status: string) => { const opener = { at: () => status, open: () => {}, refusal: null, busy: false } as never; return render(FinderEndCard, { props: { finder: finder(clean), opener, modelOpener: opener, gone: true } }).body; };
+		expect(at('idle')).toContain('no project here has it');
+		expect(at('idle')).not.toContain('mf-open-model');
+		expect(at('done')).toContain('mf-open-model');
+	});
+
 	it('never end a run that stopped short of its plan as a plain Completed', () => {
 		const short = card({ ...clean, progress: { ...clean.progress, levels_done: 1, levels_planned: 3 } });
 		expect(short).toContain('Completed, 1 of 3 Levels Reached');

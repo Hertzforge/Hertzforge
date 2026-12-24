@@ -294,9 +294,9 @@
 
 	.abort kbd {
 		margin-left: 4px;
-		color: var(--abort-ink);
+		color: inherit;
 		background: transparent;
-		border-color: color-mix(in srgb, var(--abort-ink) 40%, transparent);
+		border-color: color-mix(in srgb, currentColor 40%, transparent);
 	}
 
 	.hint {

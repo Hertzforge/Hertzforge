@@ -377,7 +377,10 @@ export class ModelFinderStore {
 		const more = Math.max(0, before + played - driven_s);
 		return { driven_s: driven_s + more, left_s: Math.max(0, left_s - more), frame: live.frames, frames: Math.max(live.frames, Math.floor(whole / n.plan.grid.frame_s)) };
 	}
-	readonly outcomeWords = FINDER_OUTCOME_WORDS;
+	/** A run let past a hold does not read as a plain Completed in the header either. */
+	get outcomeWords(): Record<string, string> {
+		return this.now?.released.some((r) => r.action === 'continue') ? { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Hold Released' } : FINDER_OUTCOME_WORDS;
+	}
 	readonly stateWords = FINDER_CHIP_WORDS;
 	readonly phaseWords = FINDER_PHASE_WORDS;
 

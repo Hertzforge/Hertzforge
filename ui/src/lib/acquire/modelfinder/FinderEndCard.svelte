@@ -13,8 +13,10 @@
 		opener: RunOpen;
 		/** Opens the stored model on its page. */
 		modelOpener: RunOpen;
+		/** The run's folder was deleted, and the stored model with it. */
+		gone?: boolean;
 	}
-	let { finder, opener, modelOpener }: Props = $props();
+	let { finder, opener, modelOpener, gone = false }: Props = $props();
 
 	const s = $derived(finder.now?.state === 'finished' ? finder.now : null);
 	const m = $derived(s?.model ?? null);
@@ -82,8 +84,9 @@
 				<p class="hash mono" title={m.content_hash} data-testid="mf-model-hash">{m.content_hash}</p>
 				<p class="aq-small aq-muted">The hash names exactly this model. A test that uses it records it, so you can tell later which model it was.</p>
 				<p class="path mono" data-testid="mf-model-folder">{m.folder}</p>
+				{#if gone}<p data-testid="mf-model-gone"><strong>Deleted with the run's folder.</strong> {opening === 'done' ? 'The project keeps its own copy.' : 'It was not opened, so no project here has it.'}</p>{/if}
 				<div class="row">
-					<button class="btn primary" data-testid="mf-open-model" data-status={opening} aria-busy={opening === 'working'} disabled={opening === 'working'} onclick={() => void modelOpener.open(m.folder)}>{opening === 'working' ? 'Opening the Model' : opening === 'done' ? 'Show the Model' : 'Open the Model'}</button>
+					{#if !gone || opening === 'done'}<button class="btn primary" data-testid="mf-open-model" data-status={opening} aria-busy={opening === 'working'} disabled={opening === 'working'} onclick={() => void modelOpener.open(m.folder)}>{opening === 'working' ? 'Opening the Model' : opening === 'done' ? 'Show the Model' : 'Open the Model'}</button>{/if}
 					<button class="btn sm" onclick={() => void copy(m.content_hash)} data-testid="mf-copy-hash">Copy Hash</button>
 					<span class="aq-small" role="status">{copied ?? ''}</span>
 				</div>

@@ -191,6 +191,9 @@ describe('Delete Run', () => {
 		const text = deleteQuestion({ ...PLAN, project_file_exists: false });
 		expect(text).toContain(FOLDER);
 		expect(text).toContain('has no project file');
+		expect(text).toContain('The folder goes from the disk');
+		expect(text).not.toContain('article model');
+		expect(deleteQuestion({ ...PLAN, folder: '/runs/20261224-162740_model_finder_model-finder-0002' })).toContain('The article model the run stored is in this folder');
 		expect(text).toContain('cannot be undone');
 	});
 });

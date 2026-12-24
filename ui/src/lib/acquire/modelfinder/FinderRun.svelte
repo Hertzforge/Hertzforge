@@ -30,8 +30,10 @@
 		abortKeys: string;
 		opener: RunOpen;
 		modelOpener: RunOpen;
+		/** Whether a run's folder was deleted from this screen. */
+		deleted?: (folder: string) => boolean;
 	}
-	let { finder, abortKeys, opener, modelOpener }: Props = $props();
+	let { finder, abortKeys, opener, modelOpener, deleted = () => false }: Props = $props();
 
 	const s = $derived(finder.now);
 	const plan = $derived(s?.plan ?? null);
@@ -97,7 +99,7 @@
 		<FinderHere {finder} />
 		<FinderBefore {finder} />
 		<FinderHoldCard {finder} />
-		<FinderEndCard {finder} {opener} {modelOpener} />
+		<FinderEndCard {finder} {opener} {modelOpener} gone={finder.record ? deleted(finder.record.folder) : false} />
 		{#if !s}
 			<p class="say">No setup is applied. The climb is shown here once a run starts.</p>
 		{:else}

@@ -60,9 +60,10 @@ export function deleteQuestion(plan: Pick<RunDeletePlan, 'folder' | 'project_fil
 	const file = plan.project_file_exists
 		? `and its project file, inside it:\n${plan.project_file}`
 		: `It has not been opened in Analysis, so it has no project file (${plan.project_file}).`;
+	const model = /_model_finder_[^/\\]*$/.test(plan.folder) ? '\n\nThe article model the run stored is in this folder and goes with it. A project that has the model keeps its own copy.' : '';
 	const unclean =
 		plan.complete === false ? '\n\nThis run did not end cleanly: its record may be partial. The control service reports no live run recording into this folder.' : '';
-	return `Delete this run folder?\n${plan.folder}\n\n${file}${unclean}\n\nBoth go from the disk. This cannot be undone.`;
+	return `Delete this run folder?\n${plan.folder}\n\n${file}${model}${unclean}\n\n${plan.project_file_exists ? 'Both go' : 'The folder goes'} from the disk. This cannot be undone.`;
 }
 
 /**

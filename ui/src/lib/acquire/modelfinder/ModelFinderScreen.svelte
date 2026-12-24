@@ -55,7 +55,7 @@
 {/snippet}
 
 {#snippet run()}
-	<FinderRun {finder} {abortKeys} opener={app.modelFinderRunOpen} modelOpener={app.modelFinderModelOpen} />
+	<FinderRun {finder} {abortKeys} opener={app.modelFinderRunOpen} modelOpener={app.modelFinderModelOpen} deleted={(folder) => app.runFiles.at(folder) === 'done'} />
 {/snippet}
 
 <PulseScreen
