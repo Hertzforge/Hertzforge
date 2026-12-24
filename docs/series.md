@@ -314,7 +314,7 @@ always listed from the most cautious to the least: `end`, `leave_out`, `tailor_a
 
 **Stopping.** Anybody may ask for a stop, an agent included, at any time. With nothing under way the
 series stops at once. Otherwise no further step begins, and the service gives a test under way its
-controlled stop.
+controlled stop. A stop asked for while a release is still being carried out wins over the release.
 
 **The seat.** Each step is carried out as a call of the person who last signed, started or released the
 series, through the module's own methods. When that person no longer holds the seat, the next step is

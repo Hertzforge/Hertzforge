@@ -1363,6 +1363,20 @@ impl Runner {
         }
     }
 
+    /// A stop asked for while a person's release of the last one is being carried out: the
+    /// caller does not carry it out, and the series stays stopped.
+    pub fn stop_release(&mut self, by: &Actor, at_unix: f64) {
+        self.record(
+            at_unix,
+            self.m.stop.as_ref().map(|s| s.step),
+            "stop_asked",
+            by.clone(),
+            Value::Null,
+            "Stops the release under way: the series stays stopped".to_owned(),
+            None,
+        );
+    }
+
     /// Release a stop: a person's act, with a reason for all but `resume`.
     pub fn release(
         &mut self,

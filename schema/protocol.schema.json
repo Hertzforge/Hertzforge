@@ -1755,7 +1755,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed",
-               "person_only", "no_series", "series_simulator_only", "bad_series", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_stopped", "not_offered", "no_reason", "not_running", "run_held", "record_altered", "record_not_written", "record_unreadable",
+               "person_only", "no_series", "series_simulator_only", "bad_series", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
                "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
                "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
                "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",

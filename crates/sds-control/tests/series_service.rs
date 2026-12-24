@@ -1035,6 +1035,29 @@ async fn a_release_does_not_go_on_for_a_person_who_lost_the_seat_while_it_waited
     assert!(record.iter().all(|e| e["rule"] != "released"), "{record:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_asked_while_a_release_is_carried_out_wins() {
+    let (b, mut c, mut a) = held_at_a_change("race").await;
+    let id = c.send("series.release", again()).await;
+    stopping_the_run(&mut a).await;
+    let s = a.ok("series.stop", json!({})).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    let r = c.answer(id, LONG).await.unwrap();
+    assert_eq!(r["error"]["reason"], "stopped_meanwhile", "{r}");
+    let s = c.ok("series.status", json!({})).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    let record = entries(&mut c).await;
+    let last = record.last().unwrap();
+    assert_eq!(last["rule"], "stop_asked", "{last}");
+    assert_eq!(last["by"], json!({"agent": AGENT}));
+    // Released again, it goes on: the stop was of that release and of nothing after it.
+    c.ok("series.release", again()).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["step"], 3, "{s}");
+    let e = a.refused("series.stop", json!({})).await;
+    assert_eq!(e["reason"], "not_running", "{e}");
+}
+
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for f in std::fs::read_dir(from).unwrap() {

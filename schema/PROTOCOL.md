@@ -2640,7 +2640,7 @@ A series here is a signed list of tests on one article, with a policy for tailor
 | `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
-| `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `stopped_meanwhile`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
 | `series.read` | read | `{"test"}`, or `{}` for the series whole | `no_series`, `no_such_test` |
 | `series.propose` | note | `{"choice", "reason"}` | `agent_only`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `reason_too_long`, `already_proposed`, `proposal_limit`, `record_not_written` |
@@ -2663,7 +2663,8 @@ is refused each by name, `person_only`, and a person who does not hold the seat 
   release on to the run.
 
 `series.stop` may be anybody's and is refused only when nothing runs; a test under way gets its
-controlled stop.
+controlled stop. One asked for while a release is still stopping a held run, or going on with it, wins:
+the release is refused `stopped_meanwhile` and the series stays stopped.
 
 **Who signs.** `operator` is the person's own name, as they type it. It is required to sign, to put a
 proposal aside and to release a stop, but for `resume`, which then carries the seat's name

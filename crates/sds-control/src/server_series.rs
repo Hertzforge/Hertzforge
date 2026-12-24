@@ -73,6 +73,8 @@ struct Loaded {
     working: bool,
     held: Option<Held>,
     stop: watch::Sender<bool>,
+    /// While a release is being carried out: whether somebody asked for a stop since.
+    releasing: Option<bool>,
 }
 
 /// The run a test and its checks belong to.
@@ -455,6 +457,7 @@ impl Service {
             working: false,
             held: None,
             stop: watch::channel(false).0,
+            releasing: None,
         })
     }
 
@@ -490,6 +493,7 @@ impl Service {
             working: false,
             held: None,
             stop: watch::channel(false).0,
+            releasing: None,
         })
     }
 
@@ -605,6 +609,13 @@ impl Service {
         let work = {
             let mut slot = self.series_slot();
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            if l.releasing == Some(true) {
+                return Err(refused(
+                    "stopped_meanwhile",
+                    "Somebody asked for a stop while the release was being carried out, so the \
+                     series stays stopped. Release it again if it is to go on.",
+                ));
+            }
             let now = now_unix();
             let mut after = l.runner.clone();
             act(&mut after, now).map_err(by_rule)?;
@@ -824,6 +835,12 @@ impl Service {
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
             let now = now_unix();
             match l.runner.stop(&by, now) {
+                // The person's release has yet to stop or go on with the held run. The series
+                // is stopped, and it stays so.
+                StopAnswer::NotRunning if l.releasing.is_some() => {
+                    l.runner.stop_release(&by, now);
+                    l.releasing = Some(true);
+                }
                 StopAnswer::NotRunning => {
                     return Err(refused("not_running", "No series is under way."))
                 }
@@ -878,37 +895,59 @@ impl Service {
         };
         // Refused before anything is done to a held run.
         let (rule, held) = {
-            let slot = self.series_slot();
-            let l = slot.loaded.as_ref().ok_or_else(no_series)?;
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
             act(&mut l.runner.clone(), now_unix()).map_err(by_rule)?;
+            l.releasing = Some(false);
             (
                 l.runner.stopped().map(|s| s.rule),
                 l.held.clone().filter(|h| h.live),
             )
         };
-        if let Some(h) = held {
-            let st = self.series_run_status(conn, &h).await;
-            match st {
-                None => self.series_run_over(&h.run_id),
-                Some(_) if choice != Choice::GoOn => self.series_end_held(conn).await?,
-                Some(_) if rule == Some(Rule::RunHeld) => {
-                    return Err(refused(
-                        "run_held",
-                        "The run is still at its hold. Go on with it (mimo_random.proceed) or \
-                         stop it (mimo_random.stop) first.",
-                    ))
-                }
-                Some(st) if st["model"]["waiting"] == "acknowledge" => {
-                    let mut p = Map::new();
-                    p.insert("reason".into(), json!(reason));
-                    self.series_call(conn, "mimo_random.model.acknowledge", &p)
-                        .await?;
-                }
-                Some(_) => {}
-            }
+        let ready = self
+            .series_release_held(conn, choice, &reason, rule, held)
+            .await;
+        let done = match ready {
+            Ok(()) => self.series_act(conn, "Releasing a stop", act).await,
+            Err(e) => Err(e),
+        };
+        if let Some(l) = self.series_slot().loaded.as_mut() {
+            l.releasing = None;
         }
-        self.series_act(conn, "Releasing a stop", act).await?;
+        done?;
         Ok(self.series_status())
+    }
+
+    /// What a release does to the run held at the stop, before the release is carried out.
+    async fn series_release_held(
+        self: &Arc<Self>,
+        conn: &Conn,
+        choice: Choice,
+        reason: &str,
+        rule: Option<Rule>,
+        held: Option<Held>,
+    ) -> Result<(), MethodError> {
+        let Some(h) = held else {
+            return Ok(());
+        };
+        match self.series_run_status(conn, &h).await {
+            None => self.series_run_over(&h.run_id),
+            Some(_) if choice != Choice::GoOn => self.series_end_held(conn).await?,
+            Some(_) if rule == Some(Rule::RunHeld) => {
+                return Err(refused(
+                    "run_held",
+                    "The run is still at its hold. Go on with it (mimo_random.proceed) or \
+                     stop it (mimo_random.stop) first.",
+                ))
+            }
+            Some(st) if st["model"]["waiting"] == "acknowledge" => {
+                let p = params([("reason", json!(reason))]);
+                self.series_call(conn, "mimo_random.model.acknowledge", &p)
+                    .await?;
+            }
+            Some(_) => {}
+        }
+        Ok(())
     }
 
     // ---- carrying steps out -------------------------------------------------------------

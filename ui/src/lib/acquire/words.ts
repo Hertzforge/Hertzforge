@@ -333,6 +333,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	not_offered: 'Not Offered Here',
 	no_reason: 'A Reason Is Needed',
 	not_running: 'No Step Is Under Way',
+	stopped_meanwhile: 'Stopped Meanwhile',
 	run_held: 'The Test Is Still Held',
 	record_altered: 'The Record Was Altered',
 	record_not_written: 'The Record Could Not Be Written',
