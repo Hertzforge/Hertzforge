@@ -1264,24 +1264,36 @@ async fn a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads() {
     a.ok("mimo_random.stop", json!({})).await;
     wait(&mut a, "the end", |d| d["state"] == "finished").await;
 
-    // The second reads under the gate, and holds for the first; so does a third.
-    for (entries, level) in [(1, -23), (2, -23)] {
+    let raised_on = b.ledger()[0]["run"]["run_uid"].as_str().unwrap().to_owned();
+
+    // The second reads under the gate, and holds for the first; so do a third, which states
+    // another serial number, and a fourth, which states none.
+    let mut other = load.clone();
+    other["identity"] = identity("SN 2");
+    let mut unnamed = load.clone();
+    unnamed["identity"].as_object_mut().unwrap().remove("unit");
+    for (entries, load) in [(1, &load), (2, &other), (3, &unnamed)] {
         let (mut p, mut a) = b.service_with(&near, rows(), quieter.clone()).await;
-        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(load)).await;
         b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
         let before = &r["preview"]["ledger"]["open_hold"];
         assert_eq!(before["seq"], 1, "{r}");
+        assert_eq!(before["unit_serial"], "SN 1", "{r}");
+        assert_eq!(before["run_uid"], raised_on, "{r}");
         assert!(
             before["why"].as_str().unwrap().contains("upper gate"),
             "{r}"
         );
-        agent_loads(&mut p, &mut a, &load).await;
+        agent_loads(&mut p, &mut a, load).await;
         let m = start_and_check(&mut a).await;
         assert_eq!(&m["history"]["open_hold"], before, "{m}");
         let check = &m["checks"][0];
-        println!("near the gate at {level} dB: {}", check["reading"]);
+        println!("near the gate at -23 dB: {}", check["reading"]);
         assert_eq!(check["alarms"]["over_upper_gate"], false, "{check}");
         assert_eq!(because(&m), ["earlier_hold"], "{m}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        assert!(words.contains("serial SN 1"), "{words}");
+        assert!(words.contains(&raised_on), "{words}");
         assert_holds(&mut a, &m).await;
         let e = a.refused("mimo_random.model.check", json!({})).await;
         assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
@@ -1291,10 +1303,10 @@ async fn a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads() {
         assert_eq!(b.ledger().len(), entries + 1);
     }
 
-    // A person's word answers it, for this run and the next.
+    // A person's word answers it, for this run and the next, on whichever unit it is given.
     let answered = |s: &Value| s["preview"]["ledger"]["open_hold"].is_null();
     let (mut c, _) = b.service_with(&near, rows(), quieter).await;
-    c.ok("mimo_random.model.load", load.clone()).await;
+    c.ok("mimo_random.model.load", other.clone()).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(because(&m), ["earlier_hold"], "{m}");
     let go_on = json!({"reason": "The bracket was looked at"});

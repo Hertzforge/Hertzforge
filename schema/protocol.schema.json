@@ -4481,7 +4481,7 @@
       }
     },
     "mimoModelLedger": {
-      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold nobody has answered for the unit stated.",
+      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit.",
       "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
@@ -4505,6 +4505,7 @@
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
         "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
+        "run_uid": {"description": "In open_hold only: the run that check held.", "type": "string", "minLength": 1},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }

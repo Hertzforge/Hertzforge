@@ -723,11 +723,6 @@ impl LoadRequest {
         self.mode != Mode::Compare || self.check_after
     }
 
-    /// The serial number stated of the unit on the station.
-    fn unit_serial(&self) -> Option<&str> {
-        self.stated.unit.as_ref().map(|u| u.serial.as_str())
-    }
-
     pub fn parse(
         params: &Map<String, Value>,
         article: &str,
@@ -1278,7 +1273,7 @@ fn load_read(
         drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
         left_out: from.iter().map(Option::is_none).collect(),
         control_reference,
-        history: ledger_json(&request.path, m.content_hash(), request.unit_serial()),
+        history: ledger_json(&request.path, m.content_hash()),
         standing: st,
         test,
         request,
@@ -1528,13 +1523,19 @@ impl LoadedModel {
         })
     }
 
-    /// The hold of an earlier run of this model on this unit that nobody has answered, in
-    /// words: this run then holds too, whatever its own check reads.
+    /// The hold of an earlier run of this model that no person has answered, on whatever
+    /// unit, in words: this run then holds too, whatever its own check reads.
     pub fn earlier_hold(&self) -> Option<HoldReason> {
-        let seq = self.history["open_hold"]["seq"].as_u64()?;
+        let open = &self.history["open_hold"];
+        let seq = open["seq"].as_u64()?;
+        let run = open["run_uid"].as_str().unwrap_or("not named");
+        let unit = open["unit_serial"].as_str().map_or_else(
+            || "a unit whose serial number was not stated".into(),
+            |s| format!("serial {s}"),
+        );
         let words = format!(
-            "an earlier check of this model held its run (entry {seq} of the ledger), and no \
-             person has acknowledged it since"
+            "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
+             ledger), and no person has acknowledged it since"
         );
         Some(("earlier_hold", words))
     }
@@ -1566,8 +1567,7 @@ impl LoadedModel {
         hardware_gate(&self.request, &armed)?;
         may_use(self.request.mode, &standing)?;
         // Another run may have held since the load.
-        let serial = self.request.unit_serial();
-        let history = ledger_json(&self.request.path, &self.content_hash, serial);
+        let history = ledger_json(&self.request.path, &self.content_hash);
         Ok(LoadedModel {
             standing,
             test: armed,
@@ -1980,8 +1980,7 @@ impl Previewed {
                       "overall_db": h.levels[level].reached.overall_db,
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.level_db},
-            "ledger": ledger_json(&self.path, m.content_hash(),
-                                  self.asked.as_ref().ok().and_then(LoadRequest::unit_serial)),
+            "ledger": ledger_json(&self.path, m.content_hash()),
             "comparison": comparison,
             "modes": modes,
         }))
@@ -1989,10 +1988,10 @@ impl Previewed {
 }
 
 /// What a model's ledger says of it: how many checks, the last, the last made on the
-/// model's own unit and setup, and the hold that nobody has answered for the unit
-/// `serial`, which holds the next run too. A ledger that cannot be used is said to be
-/// so, and stops no load.
-fn ledger_json(dir: &Path, model: &str, serial: Option<&str>) -> Value {
+/// model's own unit and setup, and the hold that no person has answered, on any unit,
+/// which holds the next run too. A ledger that cannot be used is said to be so, and
+/// stops no load.
+fn ledger_json(dir: &Path, model: &str) -> Value {
     let path = ledger_path(dir);
     let shown = |e: &Entry| {
         json!({
@@ -2023,9 +2022,10 @@ fn ledger_json(dir: &Path, model: &str, serial: Option<&str>) -> Value {
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
         "last": ledger.as_ref().and_then(Ledger::last).map(shown),
         "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
-        "open_hold": ledger.as_ref().and_then(|l| l.open_hold(serial)).map(|e| {
+        "open_hold": ledger.as_ref().and_then(Ledger::open_hold).map(|e| {
             let mut v = shown(e);
             v["why"] = json!(e.action.note);
+            v["run_uid"] = json!(e.run.run_uid);
             v
         }),
         "problem": problem,

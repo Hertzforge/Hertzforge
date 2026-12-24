@@ -662,11 +662,11 @@ bursts at most, repeats included, and shows how many are left. The ledger says a
 change only once the run has taken up the model.
 
 **A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and
-the next run that would use the model on that unit holds for a person after its check, whatever the
-check reads. Near a gate one burst reads over it and the next under it, so trying again is no answer.
-The preview and the load say that a hold is open before the run starts. It closes when a person
-acknowledges it, or when another model is stored and used instead. A serial number that is not
-stated may be any unit's, so state it. Compare uses nothing of the model and does not hold.
+the next run that would use the model holds for a person after its check, whatever the check reads
+and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
+The preview and the load say that a hold is open before the run starts, and name the unit and the run
+it was raised on. It closes when a person acknowledges it, or when another model is stored and used
+instead. Compare uses nothing of the model and does not hold.
 
 **When no check could be judged.** Once the three bursts are spent without a verdict, a person may
 stop the run, or give a reason and let it identify in its own way. The model is then only compared

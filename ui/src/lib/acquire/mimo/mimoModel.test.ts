@@ -519,8 +519,8 @@ describe('the words of a stored model', () => {
 
 	it('says which hold is open before a run, why it held and what it does to the next', () => {
 		const h = PREVIEW.ledger.open_hold!;
-		expect(openHoldWords(h)).toBe('Check 1 read Changed on serial SN 1 and held its run: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads.');
-		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^Check 1 read Compared Only and held its run\. Nobody/);
+		expect(openHoldWords(h)).toBe('Check 1 read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.');
+		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^Check 1 read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
 	});
 
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {

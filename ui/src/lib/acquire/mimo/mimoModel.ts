@@ -316,7 +316,7 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 
 /** The hold an earlier run left open, and what it does to the next one. */
 export function openHoldWords(h: NonNullable<MimoModelLedger['open_hold']>): string {
-	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ''} and held its run${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads.`;
+	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.`;
 }
 
 /** Whether the run waits on a person's reason only for what an earlier run left open. */

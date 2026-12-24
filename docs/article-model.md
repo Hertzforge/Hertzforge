@@ -842,11 +842,9 @@ is known: `accepted_by_person` is written when the run takes up the model, not w
 answers.
 
 **An open hold** is a `stopped_for_person` entry with one of those four findings, and no later
-entry of the unit that is `accepted_by_person`, `model_used`, `ladder_run` or `burst_refresh`. A
-later reading that used nothing does not close it, whatever it says: near a gate one check reads
-over it and the next under it. A unit whose serial number is not stated, in the entry or on the
-station, may be the one held. The next test that would use the model on that unit holds for a person
-too.
+`accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
+over it and the next under it. It counts on any unit, because a serial number is only what somebody
+stated. The next test that would use the model holds for a person too.
 
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the

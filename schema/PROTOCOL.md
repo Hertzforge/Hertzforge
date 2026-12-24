@@ -3766,8 +3766,8 @@ check, and once no burst is left `waiting` is `identify`. Below that, `compared_
 `step`.
 
 A hold nobody acknowledged carries over. While the ledger's `open_hold` is not null, the next run that
-uses the model on that unit holds for acknowledgment after its check, whatever the check reads
-(`earlier_hold`). The preview's `ledger` and the load's `history` have it before the start.
+uses the model holds for acknowledgment after its check, whatever the check reads and whatever serial
+number is stated (`earlier_hold`). Only a person's acknowledgment closes it. The preview's `ledger` and the load's `history` have it before the start.
 
 The `preview`:
 
@@ -3778,7 +3778,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","open_hold","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that nobody has answered, for the unit `identity` states or for any when it states none, with `why` it held; or null. `problem` says why a ledger that is there cannot be used, or null |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. `problem` says why a ledger that is there cannot be used, or null |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 

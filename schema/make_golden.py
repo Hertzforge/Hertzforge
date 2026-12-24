@@ -1016,6 +1016,7 @@ MODEL_OPEN_HOLD = {
     **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
     'worst_third_octave': {'center_hz': 500, 'value': 0.199},
     'why': 'the reading is over the upper gate',
+    'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
 }
 
 MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '

@@ -447,7 +447,7 @@ try {
 	await control(a);
 	await tid(a, 'model-preview-go').click();
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
-	check('the preview says a hold is still open, by word and shape', /Open Hold/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
+	check('the preview says a hold is still open, by word and shape', /Open Hold.* on serial SN 1 and held its run \S+:/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
 	await load(a, 'Step');
 	check('the load says so too, before the run starts', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')));
 	await tid(a, 'model-loaded-open-hold').scrollIntoViewIfNeeded();

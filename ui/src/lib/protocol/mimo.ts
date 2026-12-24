@@ -438,8 +438,8 @@ export interface MimoModelLedger {
 	last: MimoModelLedgerEntry | null;
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
-	/** The hold nobody has answered for the unit stated: it holds the next run too. */
-	open_hold: (MimoModelLedgerEntry & { why: string | null }) | null;
+	/** The hold no person has answered, on any unit: it holds the next run too. */
+	open_hold: (MimoModelLedgerEntry & { why: string | null; run_uid: string }) | null;
 	/** Why a ledger that is there cannot be used. */
 	problem: string | null;
 }
