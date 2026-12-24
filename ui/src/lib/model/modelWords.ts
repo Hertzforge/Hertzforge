@@ -82,5 +82,14 @@ export function trackView(r: ArticleModelResonances, of: TrackOf): SpectrumView 
 	};
 }
 
+/** The range of some points with a little room past the outermost, so a marker there is drawn whole. */
+export function padded(values: ArrayLike<number>[]): [number, number] {
+	const all = values.flatMap((v) => Array.from(v));
+	const low = Math.min(...all);
+	const high = Math.max(...all);
+	const room = 0.06 * (high - low) || 0.5;
+	return [low - room, high + room];
+}
+
 /** The look of the `i`th resonance: its points are always marked, since between them nothing was measured. */
-export const trackLook = (i: number): SeriesOverride => ({ ...curveLook(i), marker: MARKER_ORDER[i % MARKER_ORDER.length] });
+export const trackLook = (i: number): SeriesOverride => ({ ...curveLook(i), marker: MARKER_ORDER[i % MARKER_ORDER.length], markEvery: true });

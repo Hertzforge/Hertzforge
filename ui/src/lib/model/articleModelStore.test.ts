@@ -86,6 +86,14 @@ describe('the article model store', () => {
 		expect(store.hidden).toEqual([]);
 	});
 
+	it('keeps a gauge picked just before a drive', async () => {
+		const { asked, store } = service();
+		await store.open('Article Model');
+		await Promise.all([store.choose({ gauge: 3 }), store.choose({ drive: 5 })]);
+		expect(asked.at(-1)?.[1]).toEqual({ object: 'Article Model', gauge: 3, drive: 5 });
+		expect([store.overlay?.gauge, store.overlay?.drive]).toEqual([3, 5]);
+	});
+
 	it('never takes the last level off the plots', async () => {
 		const { store } = service();
 		await store.open('Article Model');
@@ -105,6 +113,18 @@ describe('the article model store', () => {
 		await slow;
 		expect(store.object).toBe('Article Model');
 		expect(store.parts?.summary.design.name).toBe('Example Bracket');
+	});
+
+	it('forgets the copy when another model takes the name', async () => {
+		let hash = 'sha256:one';
+		const { store } = service({ read: () => ({ ...goldenAnswer('read'), content_hash: hash }) });
+		await store.open('Article Model');
+		await store.copyHash({ writeText: async () => {} });
+		await store.open('Article Model');
+		expect(store.copied?.hash).toBe('sha256:one');
+		hash = 'sha256:two';
+		await store.open('Article Model');
+		expect(store.copied).toBeNull();
 	});
 
 	it('copies the whole hash, and says so when it could not', async () => {

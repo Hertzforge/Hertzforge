@@ -260,7 +260,7 @@
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
 			const halo = o?.halo === true;
-			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, markEvery: o?.markEvery === true, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -965,7 +965,7 @@
 		withMarkers.forEach(({ o, k }, n) => {
 			const col = u.data[k + 1] as (number | null)[];
 			ctx.strokeStyle = o.color ?? cssVar(o.colorVar);
-			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), 72 * r, (12 + n * 14) * r);
+			const at = markerIndices(col, (i) => u.valToPos(xs[i], 'x', true), o.markEvery ? 0 : 72 * r, o.markEvery ? 0 : (12 + n * 14) * r);
 			for (const i of at) {
 				const y = col[i];
 				if (y === null || y === undefined) continue;

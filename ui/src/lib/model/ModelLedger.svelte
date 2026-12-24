@@ -21,7 +21,7 @@
 		{#each timeline.checks as c (c.seq)}
 			<li data-testid="model-check" data-verdict={c.verdict}>
 				<p class="top"><MimoModelMark mark={VERDICT_WORDS[c.verdict]?.mark ?? 'unknown'} word={c.verdict_words} /><span class="when mono">{c.when}</span></p>
-				<p class="what">{c.kind_words}, {testWords(c.run.test)}{c.source === 'SIM' ? ', on the simulator' : ''}. {c.setup_words}{c.unit_serial ? ` (${c.unit_serial})` : ''}.{#if c.seq === timeline.own}<b> The model's verdict.</b>{/if}</p>
+				<p class="what">{c.kind_words}, {testWords(c.run.test)}{c.source === 'SIM' ? ', on the simulator' : ''}. {c.setup_words}{c.unit_serial ? ` (${c.unit_serial})` : ''}.{#if c.seq === timeline.own}{' '}<b>The model's verdict.</b>{/if}</p>
 				<ul>{#each c.found as line, i (i)}<li>{line}</li>{/each}</ul>
 				<p class="did">{c.action_words}{c.person ? `: ${c.person}` : ''}.{#if c.note} {c.note}{/if}</p>
 				{#if c.child_model}<p class="did">It stored a new model, <span class="mono" title={c.child_model}>{c.child_model.slice(0, 19)}…</span></p>{/if}

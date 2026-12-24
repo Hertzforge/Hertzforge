@@ -53,6 +53,10 @@ describe('wheel zoom and pan', () => {
 });
 
 describe('marker places', () => {
+	it('marks every point when no gap is asked for', () => {
+		expect(markerIndices([1, null, 2, 3], (i) => i * 2, 0, 0)).toEqual([0, 2, 3]);
+	});
+
 	it('keeps markers a gap apart however dense the samples are', () => {
 		const values = Array.from({ length: 101 }, (_, i) => i);
 		expect(markerIndices(values, (i) => i * 2, 50)).toEqual([0, 25, 50, 75, 100]);

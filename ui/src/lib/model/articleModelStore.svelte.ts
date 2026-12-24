@@ -41,6 +41,8 @@ export class ArticleModelStore {
 	parts = $state.raw<ArticleModelParts | null>(null);
 	overlay = $state.raw<ArticleModelLevels | null>(null);
 	overlayError = $state<string | null>(null);
+	/** The gauge and drive asked for, which the overlay follows. */
+	picked = $state.raw<{ gauge?: number; drive?: number }>({});
 	/** The levels taken off the overlay. */
 	hidden = $state.raw<number[]>([]);
 	/** What was copied last, and whether it reached the clipboard. */
@@ -54,7 +56,7 @@ export class ArticleModelStore {
 	/** Read the model `object` whole. Reading the same one again keeps what is picked on its page. */
 	async open(object: string): Promise<void> {
 		const seq = ++this.seq;
-		this.overlaySeq++;
+		const drawing = ++this.overlaySeq;
 		if (object !== this.object) this.clear();
 		this.object = object;
 		this.loading = true;
@@ -63,7 +65,8 @@ export class ArticleModelStore {
 			const summary = await ask<ArticleModelSummary>('read');
 			if (seq !== this.seq) return;
 			const same = this.parts?.summary.content_hash === summary.content_hash;
-			const at = same && this.overlay ? { gauge: this.overlay.gauge, drive: this.overlay.drive } : {};
+			if (!same) this.picked = {};
+			const at = this.picked;
 			let timelineError: string | null = null;
 			const [resonances, exposure, directions, overlay, timeline] = await Promise.all([
 				ask<ArticleModelResonances>('resonances'),
@@ -76,10 +79,16 @@ export class ArticleModelStore {
 				})
 			]);
 			if (seq !== this.seq) return;
-			if (!same) this.hidden = [];
+			if (!same) {
+				this.hidden = [];
+				this.copied = null;
+			}
 			this.parts = { summary, resonances, exposure, directions, timeline, timelineError };
-			this.overlay = overlay;
-			this.overlayError = null;
+			// a gauge or drive picked while this was on its way is the one drawn
+			if (drawing === this.overlaySeq) {
+				this.overlay = overlay;
+				this.overlayError = null;
+			}
 			this.refused = null;
 			this.error = null;
 		} catch (err) {
@@ -95,16 +104,19 @@ export class ArticleModelStore {
 
 	/** Draw another gauge or another drive at every level. */
 	async choose(at: { gauge?: number; drive?: number }): Promise<void> {
-		const now = this.overlay;
-		if (!now || !this.object) return;
+		if (!this.overlay || !this.object) return;
 		const seq = ++this.overlaySeq;
+		// a second choice made before the first is answered keeps the first
+		this.picked = { gauge: this.overlay.gauge, drive: this.overlay.drive, ...this.picked, ...at };
 		try {
-			const overlay = await this.client.request<ArticleModelLevels>('article_model.levels', { object: this.object, gauge: now.gauge, drive: now.drive, ...at });
+			const overlay = await this.client.request<ArticleModelLevels>('article_model.levels', { object: this.object, ...this.picked });
 			if (seq !== this.overlaySeq) return;
 			this.overlay = overlay;
 			this.overlayError = null;
 		} catch (err) {
-			if (seq === this.overlaySeq) this.overlayError = words(err);
+			if (seq !== this.overlaySeq) return;
+			this.overlayError = words(err);
+			this.picked = {};
 		}
 	}
 
@@ -140,6 +152,7 @@ export class ArticleModelStore {
 		this.refused = null;
 		this.error = null;
 		this.hidden = [];
+		this.picked = {};
 		this.copied = null;
 	}
 }

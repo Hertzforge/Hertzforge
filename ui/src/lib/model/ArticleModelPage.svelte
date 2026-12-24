@@ -14,7 +14,7 @@
 	import type { ArticleModelStore } from './articleModelStore.svelte';
 	import ModelDirections from './ModelDirections.svelte';
 	import ModelLedger from './ModelLedger.svelte';
-	import { changeWords, curveLook, dbWords, levelKind, testWords, timeWords, trackLook, trackView, type TrackOf } from './modelWords';
+	import { changeWords, curveLook, dbWords, levelKind, padded, testWords, timeWords, trackLook, trackView, type TrackOf } from './modelWords';
 
 	interface Props {
 		store: ArticleModelStore;
@@ -106,13 +106,17 @@
 	{:else if !parts || !summary}
 		<p class="say">Reading the model.</p>
 	{:else}
+		<section class="card" aria-label="What this model is of">
+			<h4>What This Model Is Of</h4>
+			<dl data-testid="model-identity">{#each identity as [term, said] (term)}<div><dt>{term}</dt><dd>{said}</dd></div>{/each}</dl>
+		</section>
 		<div class="cols">
 			<div class="col">
 				<section class="card" aria-label="Response at every level">
 					<div class="cardhead">
 						<h4>Response at Every Level</h4>
-						<label>Gauge <select class="field" data-testid="model-gauge" value={overlay?.gauge} onchange={(e) => void store.choose({ gauge: Number(e.currentTarget.value) })}>{#each gauges as c (c.channel)}<option value={c.channel}>{channelWords(c)}</option>{/each}</select></label>
-						<label>Drive <select class="field" data-testid="model-drive" value={overlay?.drive} onchange={(e) => void store.choose({ drive: Number(e.currentTarget.value) })}>{#each drives as c (c.channel)}<option value={c.channel}>{channelWords(c)}</option>{/each}</select></label>
+						<label>Gauge <select class="field" data-testid="model-gauge" value={store.picked.gauge ?? overlay?.gauge} onchange={(e) => void store.choose({ gauge: Number(e.currentTarget.value) })}>{#each gauges as c (c.channel)}<option value={c.channel}>{channelWords(c)}</option>{/each}</select></label>
+						<label>Drive <select class="field" data-testid="model-drive" value={store.picked.drive ?? overlay?.drive} onchange={(e) => void store.choose({ drive: Number(e.currentTarget.value) })}>{#each drives as c (c.channel)}<option value={c.channel}>{channelWords(c)}</option>{/each}</select></label>
 					</div>
 					{#if overlay}
 						<div class="levels" role="group" aria-label="Levels shown">
@@ -124,7 +128,7 @@
 						</div>
 						{#if store.overlayError}<p class="say" role="alert">{store.overlayError}</p>{/if}
 						{#each plots as view, i (i)}
-							<div class="plot" class:first={i === 0} data-testid="model-plot"><SpectrumPane {view} styles={looks} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" scope="article_model" /></div>
+							<div class="plot" class:first={i === 0} data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" scope="article_model" /></div>
 						{/each}
 						<ul class="notes">
 							{#if plots.length < 3}<li>This gauge has no stored autospectrum, so its coherence is not known.</li>{/if}
@@ -152,7 +156,7 @@
 						<p class="say" data-testid="model-none-found">No resonance was found at any level that was searched.</p>
 					{:else}
 						{#if tracks}
-							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} minHeight={170} scope="article_model" /></div>
+							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={padded(tracks.series.map((t) => t.y))} minHeight={170} scope="article_model" /></div>
 							<p class="sub">Each line is one resonance, its change from the quietest level it was found at. The markers are the levels.</p>
 						{:else}<p class="say">No resonance was found at two levels, so there is no change to draw.</p>{/if}
 						<div class="scroll">
@@ -175,10 +179,6 @@
 			</div>
 
 			<div class="col">
-				<section class="card" aria-label="What this model is of">
-					<h4>What This Model Is Of</h4>
-					<dl data-testid="model-identity">{#each identity as [term, said] (term)}<dt>{term}</dt><dd>{said}</dd>{/each}</dl>
-				</section>
 				<section class="card" aria-label="Checks">
 					<h4>Checks</h4>
 					<ModelLedger timeline={parts.timeline} error={parts.timelineError} />
@@ -299,6 +299,11 @@
 		font-size: var(--text-md);
 	}
 
+	h5 {
+		padding-left: var(--sp-1);
+		font-size: var(--text-sm);
+	}
+
 	.cardhead h4 {
 		margin-right: auto;
 	}
@@ -377,10 +382,16 @@
 
 	dl {
 		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 3px var(--sp-3);
+		grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+		gap: 3px var(--sp-5);
 		margin: 0;
 		font-size: var(--text-sm);
+	}
+
+	dl div {
+		display: grid;
+		grid-template-columns: 96px minmax(0, 1fr);
+		gap: var(--sp-2);
 	}
 
 	dt {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ArticleModelResonances } from '$lib/protocol/articleModel';
-import { curveLook, testWords, timeWords, trackView } from './modelWords';
+import { curveLook, padded, testWords, timeWords, trackView } from './modelWords';
 
 const point = (level: number, reached_db: number | null, f_hz: number, damping_ratio: number) => ({ level, reached_db, f_hz, damping_ratio, change: null });
 
@@ -26,6 +26,11 @@ describe('the curves of a model', () => {
 		expect(f?.series[0].y[1]).toBeCloseTo(-2);
 		expect(trackView(r, 'damping')?.series[0].y[1]).toBeCloseTo(0.5);
 		expect(trackView({ ...r, tracks: [r.tracks[1]] }, 'frequency')).toBeNull();
+	});
+
+	it('have room for a marker at each end, even all at one value', () => {
+		expect(padded([[-10, 0], [-5]])).toEqual([-10.6, 0.6]);
+		expect(padded([[3]])).toEqual([2.5, 3.5]);
 	});
 
 	it('say times and tests in words', () => {

@@ -216,7 +216,7 @@ def test_the_models_of_the_open_project_are_read_over_the_socket(tmp_path, valid
         ('project.open', {'path': str(path)}), ('project.show', {'objects': ['Article Model']}),
         ('article_model.read', {'object': 'Article Model'}),
         ('article_model.levels', _golden('request_article_model_levels')['params']))
-    (entry,) = opened['result']['objects']
+    (entry,) = opened['result']['project']['objects']
     assert (entry['kind'], entry['holds']) == (
         'article_model', 'Example Bracket, 3 gauges, 2 drives, 2 levels')
     rows = {row['label']: row['value'] for row in shown['result']['views'][0]['rows']}
