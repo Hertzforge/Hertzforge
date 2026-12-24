@@ -389,10 +389,21 @@ pub fn end_of_trip(t: &TripRecord, predicted_db: f64, table: &ChannelTable) -> E
                 at,
             ),
         ),
-        // The message names the channel and its range.
+        // An input's range is a limit on its channel; the message says which it was.
         TripKind::InputOverload(o) => {
             let w = o.to_string();
-            aborted(format!("{}{}.", w[..1].to_uppercase(), &w[1..]), None)
+            aborted(
+                format!("{}{}.", w[..1].to_uppercase(), &w[1..]),
+                trip(
+                    TripFacts::Monitor {
+                        channel: o.channel,
+                        value: o.value,
+                        limit: o.limit,
+                    },
+                    p,
+                    at,
+                ),
+            )
         }
         TripKind::Plant { message } => EngineEnd {
             outcome: "fault",

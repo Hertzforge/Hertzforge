@@ -6702,28 +6702,9 @@
         }
       },
       "then": {
-        "if": {
-          "properties": {
-            "outcome": {
-              "const": "aborted"
-            }
-          }
-        },
-        "then": {
-          "properties": {
-            "trip": {
-              "type": [
-                "object",
-                "null"
-              ]
-            }
-          }
-        },
-        "else": {
-          "properties": {
-            "trip": {
-              "type": "object"
-            }
+        "properties": {
+          "trip": {
+            "type": "object"
           }
         }
       },
@@ -9434,28 +9415,9 @@
         }
       },
       "then": {
-        "if": {
-          "properties": {
-            "outcome": {
-              "const": "aborted"
-            }
-          }
-        },
-        "then": {
-          "properties": {
-            "trip": {
-              "type": [
-                "object",
-                "null"
-              ]
-            }
-          }
-        },
-        "else": {
-          "properties": {
-            "trip": {
-              "type": "object"
-            }
+        "properties": {
+          "trip": {
+            "type": "object"
           }
         }
       },
