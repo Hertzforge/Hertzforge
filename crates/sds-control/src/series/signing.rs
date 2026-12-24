@@ -8,6 +8,20 @@ use crate::sequence::{self, Sequence};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// Whether `name` can be read as a person's name: it has a letter or a digit, and nothing that
+/// does not show or that turns the order of what does, which would let a record show another
+/// name than the one typed. The two joiners some scripts write names with are let be.
+pub fn is_a_name(name: &str) -> bool {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                | '\u{200e}' | '\u{200f}' | '\u{61c}'
+                | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
+    };
+    name.chars().any(char::is_alphanumeric) && !name.chars().any(hidden)
+}
+
 /// Who acts. The caller knows a person from an agent by the seat, never by what a
 /// client says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,8 +44,11 @@ impl Actor {
     /// The person's name, or the refusal: what only a person does.
     pub(super) fn person(&self, what: &str) -> Result<&str, Refused> {
         match self {
-            Actor::Person(n) if !n.trim().is_empty() => Ok(n),
-            Actor::Person(_) => Err(Refused::new("no_name", format!("{what} names a person."))),
+            Actor::Person(n) if is_a_name(n) => Ok(n),
+            Actor::Person(_) => Err(Refused::new(
+                "no_name",
+                format!("{what} names a person, in letters that can be read."),
+            )),
             _ => Err(Refused::new(
                 "person_only",
                 format!("{what} is a person's act; {} may not.", self.name()),

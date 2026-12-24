@@ -176,7 +176,8 @@ exact setup. It also covers the digest of the sequence those setups make.
 
 A signature names a digest. The person signs the digest that was shown, and another one is refused.
 It also names the person: their own name, typed at signing, is kept with the seat the station knew them
-by and the time. A signature without a name is refused `no_name`. The service checks that a person holds
+by and the time. A signature without a name is refused `no_name`, and so is one whose name has no letter
+or holds characters that do not show. The service checks that a person holds
 the seat; the name itself is that person's word, as it is on paper.
 Only a person signs; an agent and the runner itself are refused `person_only`. Whether a signature
 stands is worked out from what the runner holds each time it is needed and is never stored as an

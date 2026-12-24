@@ -1465,6 +1465,41 @@ fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
 // ---- the signatures -----------------------------------------------------------------------
 
 #[test]
+fn a_name_that_cannot_be_read_signs_nothing() {
+    let sign_as = |name: &str| {
+        let mut r = Runner::new(&series(&["A"])).unwrap();
+        let Next::Sign { digest, .. } = r.begin() else {
+            panic!()
+        };
+        r.sign(&Actor::Person(name.into()), &digest, 1.0)
+            .map_err(|e| e.reason)
+    };
+    for name in [
+        "",
+        "   ",
+        "\u{200b}\u{200b}",
+        "-",
+        "Robin\nPerson",
+        "Robin\u{202e}nosreP",
+        "Robin\u{200b} Person",
+        "\u{0}",
+        // A letter by its kind, and blank on the screen.
+        "\u{3164}",
+    ] {
+        assert_eq!(sign_as(name), Err("no_name"), "{name:?}");
+    }
+    for name in [
+        "Robin Person",
+        "R",
+        "\u{5c71}\u{7530}",
+        "O'Neil-B\u{e9}r",
+        "J. P. 2nd",
+    ] {
+        assert_eq!(sign_as(name), Ok(()), "{name:?}");
+    }
+}
+
+#[test]
 fn only_a_person_signs_and_only_what_was_shown() {
     let mut r = Runner::new(&series(&["A"])).unwrap();
     assert_eq!(r.start(&person(), 1.0).unwrap_err().reason, "not_signed");
