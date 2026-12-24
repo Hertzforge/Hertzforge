@@ -1463,6 +1463,22 @@ fn a_bound_passed_by_a_little_is_shown_passed() {
     }
 }
 
+/// Every stop asked for wrote the whole state again, so an agent that asked in a loop filled
+/// the record and the disk.
+#[test]
+fn a_stop_asked_again_is_one_line_of_the_record() {
+    let mut r = started(&series(&["A"]));
+    let Next::Act(find) = r.begin() else { panic!() };
+    for by in [&agent("Z"), &agent("Z"), &person(), &agent("Z"), &person()] {
+        assert_eq!(r.stop(by, 9.0), StopAnswer::AfterThisStep);
+    }
+    let asked = |r: &Runner| rules(r).iter().filter(|r| **r == "stop_asked").count();
+    assert_eq!(asked(&r), 2, "one for each who asked");
+    let o = Script::default().carry_out(&find);
+    r.answer(o, 10.0).unwrap();
+    assert_eq!(stopped_by(&r), Rule::PersonStopped);
+}
+
 #[test]
 fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
     let raw = series(&["A"]);

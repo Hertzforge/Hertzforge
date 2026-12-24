@@ -834,6 +834,7 @@ impl Service {
             let mut slot = self.series_slot();
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
             let now = now_unix();
+            let said = l.runner.decisions().len();
             match l.runner.stop(&by, now) {
                 // The person's release has yet to stop or go on with the held run. The series
                 // is stopped, and it stays so.
@@ -850,8 +851,10 @@ impl Service {
                 }
             }
             // A stop is taken whether or not it can be recorded.
-            if let Err(e) = l.record.save(&l.runner, now) {
-                eprintln!("series record: {e}");
+            if l.runner.decisions().len() > said {
+                if let Err(e) = l.record.save(&l.runner, now) {
+                    eprintln!("series record: {e}");
+                }
             }
         }
         self.series_changed();

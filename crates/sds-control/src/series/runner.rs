@@ -1339,6 +1339,9 @@ impl Runner {
         if self.state() != State::Running {
             return StopAnswer::NotRunning;
         }
+        if self.m.under_way && self.has_asked(by) {
+            return StopAnswer::AfterThisStep;
+        }
         let at = self.current();
         let did = if self.m.under_way {
             "Stops after the step under way"
@@ -1363,9 +1366,23 @@ impl Runner {
         }
     }
 
+    /// Whether `by` has asked for the stop that is yet to be taken: asked again, it is one
+    /// stop and one line of the record.
+    fn has_asked(&self, by: &Actor) -> bool {
+        self.m
+            .decisions
+            .iter()
+            .rev()
+            .take_while(|d| d.rule == "stop_asked")
+            .any(|d| d.by == *by)
+    }
+
     /// A stop asked for while a person's release of the last one is being carried out: the
     /// caller does not carry it out, and the series stays stopped.
     pub fn stop_release(&mut self, by: &Actor, at_unix: f64) {
+        if self.has_asked(by) {
+            return;
+        }
         self.record(
             at_unix,
             self.m.stop.as_ref().map(|s| s.step),
