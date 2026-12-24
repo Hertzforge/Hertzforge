@@ -224,7 +224,7 @@ export interface FinderBurst {
 	headroom: { channel: number; headroom_db: number; hz: number }[];
 	worst_measured: FinderWorst | null;
 	worst_expected: FinderWorst | null;
-	/** The highest the running response came to in any few frames, stages included. */
+	/** The reading that came nearest to a cut, stages included: fewer frames are allowed more. */
 	highest: FinderWorst | null;
 	/** How long the running response was over a limit, and the time at the limit it equals. */
 	over_limit: { time_s: number; equivalents: { exponent: number; seconds: number }[] } | null;

@@ -83,6 +83,7 @@ describe('the panels', () => {
 		expect(html).toContain('mf-live-plot');
 		expect(words(html)).toContain('Burst 2. Playing -4.5 dB, half step: stage 3 of 4, frame 5 of 8.');
 		expect(words(html)).toContain('Nearest to a limit now: Channel 1, 7.5 dB under at 143 Hz.');
+		expect(words(html)).toContain('Nearest to a cut in this burst: Channel 1,');
 		expect(words(html)).toContain('21.9%');
 		const next = render(FinderPlaying, { props: { finder: finder(NEXT), name } }).body;
 		expect(words(next)).toContain('About to play -4.5 dB, half step.');

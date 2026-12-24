@@ -9,7 +9,7 @@ import { newBreakpoint } from '../setup';
 import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, localErrors, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { burstView, frfView, liveView, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { BURST_OUTCOME_WORDS, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -158,6 +158,9 @@ describe('words, shapes and lines', () => {
 		expect(playingNow({ ...NEXT, next: null })?.line).toBe('Working out the next burst.');
 		expect(playingNow({ ...PLAYING, part: 'noise', playing: null })?.line).toContain('drives at zero');
 		expect([overWords(-7.5), overWords(1.25)]).toEqual(['7.5 dB under', '1.3 dB over']);
+		// not called the highest: a reading over fewer frames may be higher and further from a cut
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`)).toBe('Nearest to a cut in this burst: 1, Base, 8.0 dB under its limit at 92 Hz, over 5 frames.');
+		expect(nearestCut({ over_db: 2, channel: 1, hz: 92 }, () => 'Base')).toBe('Nearest to a cut in this burst: Base, 2.0 dB over its limit at 92 Hz.');
 	});
 
 	it('ends every run in plain words with what to do next, a named end in its own', () => {

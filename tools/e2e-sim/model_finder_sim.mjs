@@ -12,13 +12,18 @@
 // than real time. Not part of `npm test`.
 //
 // 1. Setup on every tab; the plan and what it costs, from the service. A setup error is said on
-//    its field. A protection is turned off and on again and the ceiling raised, each with a
-//    reason. Then a whole climb: each part shown as playing while it plays, each burst against its
-//    prediction with its verdict, the model stored, and opened on its own page in Signals.
+//    its field. The setup is saved by name and opened again. A protection is turned off and on again,
+//    the last burst with narrow dips is switched on and off, and the ceiling raised, each with a
+//    reason. Then a whole climb: the running response of the burst that plays against its limit, the
+//    bursts to come, each burst against its prediction with its verdict, the surveys over each other,
+//    the model stored, and opened on its own page in Signals.
 // 2. The same on a structure whose resonance moves a long way with level: a step is abrupt, the
 //    run holds with the drives at zero, asks for a reason, and goes on once a person gives one,
 //    to its end. In another run the screen that only watches stops the held run.
-// 3. A hardware station, emulated by the shell's own mock control service: the screen says
+// 3. A small structure near the simulator's noise, climbed from a very low level: a step cannot be
+//    judged, the run holds for a person, and the climb is ended there. Then a test so small that its
+//    limit is in the noise: the run ends by name before its climb, says what to do, stores no model.
+// 4. A hardware station, emulated by the shell's own mock control service: the screen says
 //    Simulator Only in the service's words, and does not offer to start.
 //
 // Every state is taken in both themes, the dark one from a second screen that only watches:
@@ -125,18 +130,18 @@ async function fill(locator, value) {
 
 // ---- the structure ----------------------------------------------------------------------------
 /** Two resonances, the first of which moves down by `fraction` as its response reaches `reference`. */
-function structure(name, fraction, reference) {
+function structure(name, fraction, reference, gain = 1) {
 	const body = JSON.stringify({
 		kind: 'modal',
 		name,
 		outputs: [1, 2].map((n) => ({ dof: `${n}X+`, quantity: 'acceleration', unit: 'g' })),
 		drives: [{ dof: '5Z+', unit: 'V' }],
 		modes: [
-			{ f_hz: 95, q: 9, drive_shape: [1], output_shape: [0.8, 0.5] },
-			{ f_hz: 150, q: 10, drive_shape: [1], output_shape: [0.6, -0.7] }
+			{ f_hz: 95, q: 9, drive_shape: [1], output_shape: [0.8 * gain, 0.5 * gain] },
+			{ f_hz: 150, q: 10, drive_shape: [1], output_shape: [0.6 * gain, -0.7 * gain] }
 		],
 		discretization: { kind: 'fitted', band_hz: 400 },
-		softening: { modes: [0], reference_rms: [reference], fraction }
+		...(fraction ? { softening: { modes: [0], reference_rms: [reference], fraction } } : {})
 	});
 	const file = path.join(DATA_ROOT, `${name}.json`);
 	fs.writeFileSync(file, body);
@@ -325,6 +330,22 @@ try {
 	});
 	await both('setup_record', tab('record'));
 
+	// ---- the setup by name, in the project ----
+	await tid(light, 'setup-save').click();
+	await tid(light, 'setup-save-name').fill('Bracket climb');
+	await tid(light, 'setup-save-go').click();
+	await until(light, 'the setup saved', async (p) => /Saved as "Bracket climb"/.test(await text(p, 'setup-file-model_finder')), 20_000);
+	await tab('levels')(light);
+	await fill(tid(light, 'mf-ladder'), '-6, 0');
+	await ready(light);
+	check('the plan follows the edited ladder', (await light.locator('[data-testid="mf-plan"] tbody tr').count()) === 6);
+	await tid(light, 'setup-open').click();
+	await light.locator('[data-testid="setup-open-item"]').filter({ hasText: 'Bracket climb' }).first().click();
+	await until(light, 'the setup opened', async (p) => (await tid(p, 'mf-ladder').inputValue()) === '-12, -6, 0', 20_000);
+	await ready(light);
+	check('a saved setup opens by its name with the plan it had', (await light.locator('[data-testid="mf-plan"] tbody tr').count()) === 7 && /Bracket climb/.test(await text(light, 'setup-file-model_finder')), await text(light, 'setup-file-model_finder'));
+	await both('setup_named', tab('levels'));
+
 	// ---- a person's settings, on the applied setup ----
 	await tab('levels')(light);
 	await tid(light, 'act-apply').click();
@@ -335,6 +356,7 @@ try {
 	await tid(light, 'mf-confirm-widened_dips').click();
 	await until(light, 'the protection off', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'false', 10_000);
 	check('a protection turned off is said in words, with who and why', /Off/.test(await text(light, 'mf-protection-widened_dips')) && /earlier survey/.test(await text(light, 'mf-protection-widened_dips')) && /Off: Widened Dips/.test(await text(light, 'mf-summary-protections')), await text(light, 'mf-protection-widened_dips'));
+	check('the last burst with narrow dips is off, says what it costs, and waits for the protections', (await attr(light, 'mf-narrow-dips', 'data-on')) === 'false' && /may rise by 12 dB/.test(await text(light, 'mf-narrow-cost')) && /all three protections/.test(await text(light, 'mf-narrow-why')), await text(light, 'mf-narrow-why'));
 	await tid(light, 'mf-raise').click();
 	await tid(light, 'mf-raise-percent').fill('80');
 	await tid(light, 'mf-raise-why').fill('The article is a spare');
@@ -349,6 +371,19 @@ try {
 	await tid(light, 'mf-confirm-widened_dips').click();
 	await until(light, 'the protection on', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'true', 10_000);
 
+	await tid(light, 'mf-turn-narrow').click();
+	await tid(light, 'mf-why-narrow').fill('To see what it adds to the plan');
+	await tid(light, 'mf-confirm-narrow').click();
+	await until(light, 'the last burst switched on', async (p) => (await attr(p, 'mf-narrow-dips', 'data-on')) === 'true', 10_000);
+	await until(light, 'the last burst in the plan', async (p) => /Last Burst with Narrow Dips/.test(await text(p, 'mf-plan')), 10_000);
+	check('switched on by a person, the last burst is in the plan and its cost with it', /With narrow dips/.test(await text(light, 'mf-summary-narrow')), await text(light, 'mf-narrow-dips'));
+	await tid(light, 'mf-narrow-dips').scrollIntoViewIfNeeded();
+	await shot(light, 'setup_narrow_dips', 'light');
+	await tid(light, 'mf-turn-narrow').click();
+	await tid(light, 'mf-why-narrow').fill('Not in this climb');
+	await tid(light, 'mf-confirm-narrow').click();
+	await until(light, 'the last burst switched off', async (p) => (await attr(p, 'mf-narrow-dips', 'data-on')) === 'false', 10_000);
+
 	// ---- the climb ----
 	await tid(light, 'proceed-to-run').click();
 	await until(light, 'the run screen', (p) => tid(p, 'mf-run').isVisible());
@@ -360,9 +395,21 @@ try {
 	await until(dark, 'the watching screen on the live run', async (p) => (await state(p)) === 'running');
 	check('a screen that only watches is offered Stop too', (await attr(dark, 'act-stop', 'aria-disabled')) !== 'true' && (await attr(dark, 'session-role', 'data-role')) === 'observer');
 	await both('climb_survey');
-	await until(light, 'a burst playing after one has ended', async (p) => (await steps(p)).length >= 1 && (await attr(p, 'mf-run', 'data-part')) === 'climb' && (await tid(p, 'mf-burst-playing').isVisible()), 120_000, 50);
-	check('the burst playing is shown as playing, its numbers to come', /Playing.*when it ends/.test(await text(light, 'mf-burst-playing')), await text(light, 'mf-burst-playing'));
-	await both('climb_playing', (p) => drawn(p, 'mf-burst-plot'));
+	const nowPlays = (p, bursts) => until(p, 'a burst playing with its running response', async () => (await steps(p)).length >= bursts && (await attr(p, 'mf-now', 'data-what')) === 'burst' && Number(await attr(p, 'mf-now', 'data-frames')) >= 2, 120_000, 40);
+	await nowPlays(light, 1);
+	const line = await text(light, 'mf-now-line');
+	check('the burst playing says its level, stage and frame', /^Burst 2\. Playing .*: stage \d of \d, (frame \d+ of \d+|settling)\.$/.test(line), line);
+	check('how near a limit it is now is said', /dB (under|over) at \d+ Hz/.test(await text(light, 'mf-now-worst')), await text(light, 'mf-now-worst'));
+	check('the reading nearest to a cut is told apart from it', /Nearest to a cut in this burst: .* over \d+ frames?\./.test(await text(light, 'mf-now-nearest')), await text(light, 'mf-now-nearest'));
+	check('its prediction is beside it, each drive as a share of its ceiling', /Shaker.*%/.test(await text(light, 'mf-predicted')), await text(light, 'mf-predicted'));
+	check('the bursts to come are listed', (await light.locator('[data-testid="mf-upcoming"]').count()) >= 1, await text(light, 'mf-steps'));
+	await both('climb_live', async (p) => {
+		await nowPlays(p, 1);
+		await drawn(p, 'mf-live-plot');
+	});
+	const before = await text(light, 'run-elapsed');
+	await until(light, 'the run clock moving on', async (p) => (await text(p, 'run-elapsed')) !== before, 5_000);
+	check('the run clock has elapsed, driven and still to drive', /\d/.test(await text(light, 'run-driven')) && /\d/.test(await text(light, 'run-left')), `${await text(light, 'run-elapsed')}; ${await text(light, 'run-driven')}; ${await text(light, 'run-left')}`);
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
 	const verdicts = await steps(light);
 	check('every burst has a verdict, none abrupt', verdicts.length >= 3 && verdicts.every((v) => ['as_predicted', 'level_dependent'].includes(v)), verdicts.join(', '));
@@ -372,8 +419,16 @@ try {
 	check('the hash shown is the stored model\'s', JSON.parse(fs.readFileSync(path.join(folder, 'model.json'), 'utf-8')).content_hash === hash, hash.slice(0, 20));
 	await until(light, 'the responses at every level', async (p) => Number(await attr(p, 'mf-frf', 'data-levels')) === verdicts.length + 1, 30_000);
 	check('the exposure is within its budget', /of 1 min|of 60/.test(await text(light, 'mf-exposure')), await text(light, 'mf-exposure'));
+	check('the time driven reads the same in the header and beside the article', (await text(light, 'run-driven')) === (await text(light, 'mf-driven')), `${await text(light, 'run-driven')} and ${await text(light, 'mf-driven')}`);
 	check('nothing on the page scrolls the shell', await fits(light));
 	await both('end');
+	check('a completed run says what to do next', /What to do next/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end-next'));
+	await both('surveys', async (p) => {
+		await tid(p, 'mf-frf-surveys').click();
+		await until(p, 'the three surveys', async () => Number(await attr(p, 'mf-frf', 'data-surveys')) === 3, 20_000);
+		await tid(p, 'mf-frf').scrollIntoViewIfNeeded();
+	});
+	for (const p of [light, dark]) await tid(p, 'mf-frf-levels').click();
 	await both('end_plots', async (p) => {
 		await drawn(p, 'mf-burst-plot');
 		await tid(p, 'mf-burst').scrollIntoViewIfNeeded();
@@ -408,6 +463,9 @@ try {
 	check('Stop is in reach while the run is held', await stopInReach(light));
 	check('the watching screen shows the hold and may not release it', (await tid(dark, 'mf-hold').isVisible()) && (await attr(dark, 'mf-release-continue', 'aria-disabled')) === 'true');
 	await both('hold', (p) => drawn(p, 'mf-burst-plot'));
+	const waited = await text(light, 'run-elapsed');
+	await until(light, 'the clock counting through the hold', async (p) => (await text(p, 'run-elapsed')) !== waited, 5_000);
+	check('the clock counts on through a hold', true, `${waited} to ${await text(light, 'run-elapsed')}`);
 	const held = (await steps(light)).length;
 	await tid(light, 'mf-hold-why').fill('The mount was checked and is sound');
 	await tid(light, 'mf-release-continue').click();
@@ -430,7 +488,53 @@ try {
 	check('the watching screen stops a held run', (await attr(light, 'mf-end', 'data-outcome')) === 'operator_stop', await text(light, 'mf-end'));
 	await both('end_stopped');
 
-	// ---- 3: a hardware station -------------------------------------------------------------------------
+	// ---- 3: a step that cannot be judged, and a named end ----------------------------------------------
+	await light.close();
+	await dark.close();
+	const small = 4e-8;
+	const draftOf = (over) => ({ ...DRAFT, identity: { design: 'Bracket', part_number: 'B-1', serial: 'SN 0007' }, ...over });
+	const reopen = async (draft) => {
+		for (const theme of ['light', 'dark']) {
+			const p = await openScreen(contexts[theme], url(theme), theme === 'light');
+			await p.evaluate(([key, d]) => localStorage.setItem(key, JSON.stringify(d)), [KEY, draft]);
+			await p.close();
+		}
+		light = await openScreen(contexts.light, url('light'), true);
+		dark = await openScreen(contexts.dark, url('dark'), false);
+		await ready(light);
+		await tid(light, 'act-apply').click();
+		await until(light, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+		await tid(light, 'proceed-to-run').click();
+		await until(light, 'Start offered', async (p) => (await state(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
+		await tid(light, 'act-start').click();
+	};
+	await station(servicePort, structure('Small-bracket', 0, 0, Math.sqrt(small / 0.001)), 8);
+	await reopen(draftOf({ limits: { 2: small * 50 }, tests: [{ ...DRAFT.tests[1], tables: flat(small) }], levels: { ...DRAFT.levels, ladder_db: [-36, -12, -6, 0], burst_frames: 8 } }));
+	await until(light, 'the first hold', async (p) => (await state(p)) === 'held', 120_000);
+	if ((await attr(light, 'mf-hold', 'data-what')) !== 'not_judged') {
+		// the lowest level is in the noise, which reads as a change; the step after it is the one looked at
+		await tid(light, 'mf-hold-why').fill('The lowest level is in the noise');
+		await tid(light, 'mf-release-continue').click();
+		await until(light, 'the next hold', async (p) => (await state(p)) === 'held' && (await attr(p, 'mf-hold', 'data-what')) === 'not_judged', 120_000);
+	}
+	check('a step that cannot be judged holds the run and says why', /Could Not Be Judged/.test(await text(light, 'mf-hold')) && /scatter/.test(await text(light, 'mf-hold-reasons')) && (await steps(light)).at(-1) === 'not_judged', await text(light, 'mf-hold'));
+	check('only the two words the service lists are offered', (await light.locator('[data-testid^="mf-release-"]').count()) === 2);
+	await both('hold_not_judged');
+	await tid(light, 'mf-hold-why').fill('The gauge noise is looked at first');
+	await tid(light, 'mf-release-end_climb').click();
+	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 120_000);
+	check('ended at the hold, the run says so and stores what was measured', (await attr(light, 'mf-end', 'data-outcome')) === 'climb_ended' && (await tid(light, 'mf-model').isVisible()), await text(light, 'mf-end'));
+	await light.close();
+	await dark.close();
+
+	await station(servicePort, structure('Bracket-quiet', 0, 0), 4);
+	await reopen(draftOf({ tests: [{ ...DRAFT.tests[1], tables: flat(1e-11) }], title: 'Bracket Model, Quiet Test' }));
+	await until(light, 'the named end', async (p) => (await state(p)) === 'finished', 120_000);
+	check('a run whose limit is in the noise ends by that name, with what to do', (await attr(light, 'mf-end', 'data-reason')) === 'limit_in_noise' && /Too Near the Noise/.test(await text(light, 'mf-end')) && /noise/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end'));
+	check('no model is stored, and the article is still named', (await tid(light, 'mf-no-model').isVisible()) && /Bracket, part B-1/.test(await text(light, 'mf-end-article')), await text(light, 'mf-end-article'));
+	await both('end_named');
+
+	// ---- 4: a hardware station -------------------------------------------------------------------------
 	const reference = { kind: 'inline', freqs_hz: [60, 100, 140], n: 1, re: [0.001, 0.001, 0.001], im: [0, 0, 0] };
 	for (const theme of ['light', 'dark']) {
 		const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

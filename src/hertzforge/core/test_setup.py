@@ -224,7 +224,7 @@ class TestSetup:
             whence = f'seeded from {self.origin["object"]}'
         else:
             whence = 'typed'
-        return f'{self.module} setup, {whence}'
+        return f'{self.module.replace("_", " ")} setup, {whence}'
 
     def __repr__(self) -> str:
         return f'TestSetup({self.describe()})'

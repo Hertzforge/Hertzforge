@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRowPart, FinderRun, FinderRunState } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -180,6 +180,11 @@ export function playingNow(r: Pick<FinderRun, 'state' | 'part' | 'playing' | 'ne
 
 /** How near a limit a reading is. */
 export const overWords = (over_db: number): string => (over_db > 0 ? `${over_db.toFixed(1)} dB over` : `${Math.abs(over_db).toFixed(1)} dB under`);
+
+/** The reading of a burst that came nearest to a cut. Fewer frames scatter more, which the service
+ * allows for, so it need not be the highest reading. */
+export const nearestCut = (w: FinderWorst, name: (channel: number) => string): string =>
+	`Nearest to a cut in this burst: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, over ${w.frames} frame${w.frames === 1 ? '' : 's'}` : ''}.`;
 
 /** What the exposure stands at against its budget. */
 export const budgetWords = (e: { ceiling_s: number; budget_s: number }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;

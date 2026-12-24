@@ -20,7 +20,7 @@
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, FINDER_PART_WORDS, overWords, playingNow, shortLevel, verdictMark } from './finderWords';
+	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, FINDER_PART_WORDS, nearestCut, playingNow, shortLevel, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -117,7 +117,7 @@
 									<tbody>{#each burst.drives as d (d.channel)}<tr><td>{name(d.channel)}</td><td class="num">{fixed(d.rms_v)}</td><td class="num">{fixed(d.ceiling_percent)}%</td></tr>{/each}</tbody>
 								</table>
 							</div>
-							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">Highest at any time in the burst: {name(burst.highest.channel)}, {overWords(burst.highest.over_db)} its limit at {fixed(burst.highest.hz, 4)} Hz.{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}Over a limit for {timeWords(burst.over_limit.time_s)}, which is as hard on the article as {burst.over_limit.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}.{/if}</p>{/if}
+							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">{nearestCut(burst.highest, name)}{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}Over a limit for {timeWords(burst.over_limit.time_s)}, which is as hard on the article as {burst.over_limit.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}.{/if}</p>{/if}
 							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small next">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
 						{:else}<p class="say">No burst has ended yet.</p>{/if}
 					</section>
@@ -161,7 +161,7 @@
 					<section class="aq-panel" aria-labelledby="mf-seen-t">
 						<div class="aq-head"><h2 id="mf-seen-t">What the Article Has Seen</h2></div>
 						<dl class="seen">
-							<div><dt>Time driven</dt><dd class="num" data-testid="mf-driven">{timeWords(s.exposure.driven_s)}</dd></div>
+							<div><dt>Time driven</dt><dd class="num" data-testid="mf-driven">{timeWords(s.clock.driven_s)}</dd></div>
 							<div><dt>At the ceiling</dt><dd class="num" data-testid="mf-exposure">{budgetWords(s.exposure)}</dd></div>
 							{#each s.exposure.highest as h (h.channel)}<div><dt>Highest, {name(h.channel)}</dt><dd class="num">{fixed(h.rms)} {plan?.gauges.find((g) => g.channel === h.channel)?.unit ?? ''} rms</dd></div>{/each}
 						</dl>
