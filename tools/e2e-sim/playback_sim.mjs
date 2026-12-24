@@ -11,7 +11,7 @@
 // service (`python -m hertzforge serve`, a free port) and the shell's dev server, and stops all
 // three. It writes two small CSV drives beside the data folder. Not part of `npm --prefix ui test`.
 //
-// 1. The chooser's Specialized section holds the Recorder, Explorer and Playback; Playback opens on
+// 1. The chooser's Specialized section holds Playback among its types; Playback opens on
 //    Setup, and the screen takes control on the simulator.
 // 2. Drive File: a CSV by its full path is read (its signal, its rate from the time column) and
 //    converted; the drive plays on the table's drive row.
@@ -213,7 +213,7 @@ try {
 
 	// ---- 1. The chooser ---------------------------------------------------------------------------
 	const specialized = await a.locator('[data-testid="test-group-specialized"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
-	check('the Specialized section holds the Recorder, Explorer and Playback', specialized.join() === 'recorder,explorer,playback', specialized.join());
+	check('the Specialized section holds the Recorder, Explorer, Playback, Modal Test and Series', specialized.join() === 'recorder,explorer,playback,modal_test,series', specialized.join());
 	check('the section is named Specialized', ((await a.locator('#tg-specialized').textContent()) ?? '').trim() === 'Specialized');
 	const single = await a.locator('[data-testid="test-group-single"] [data-type]').evaluateAll((els) => els.map((e) => e.dataset.type));
 	check('Explorer is no longer under Single Output', !single.includes('explorer'), single.join());
@@ -275,7 +275,7 @@ try {
 		await a.keyboard.press('Control+Period');
 		await until(a, 'the abort by the key', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 30_000);
 		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
-		check('the abort key ends the run at once', by === 'operator_abort', by);
+		check('the abort key ends the run at once', by === 'aborted', by);
 		throw null;
 	}
 	let shotRunning = false;

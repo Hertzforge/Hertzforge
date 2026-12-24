@@ -206,9 +206,6 @@ const MODULES = {
 		arm: true,
 		async setup(a) {
 			await section(a, 'station');
-			await tid(a, 'station-sim').click();
-			if ((await a.locator('[data-testid="station-use"]').count()) > 0) await tid(a, 'station-use').click();
-			await until(a, 'the simulator in use', async (p) => /simulat/i.test(await text(p, 'station-current')));
 			await fill(a.locator('#ch-0-sens'), 1000);
 			await fill(a.locator('#ch-0-range'), 5);
 			await fill(a.locator('#ch-1-range'), 1);

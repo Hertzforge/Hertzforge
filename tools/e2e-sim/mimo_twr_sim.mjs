@@ -360,7 +360,9 @@ try {
 	await a.waitForTimeout(800);
 	const names = await a.locator('[data-testid="project-tree"] [data-testid^="object-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.slice('object-'.length)));
 	await shot(a, 'in_analysis');
-	const missing = [...OBJECTS, ...SHOTS_OF(played)].filter((n) => !names.includes(n));
+	// Plays of one length are one history (`inputs play`), plays that differ each their own.
+	const saved = (n) => names.includes(n) || (/ play \d+$/.test(n) && names.includes(n.replace(/ \d+$/, '')));
+	const missing = [...OBJECTS, ...SHOTS_OF(played)].filter((n) => !saved(n));
 	check('the finished run opens in the analysis side with what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
 
 	// ---- 4. the setup saved, opened again, and opened from the run ------------------------------------

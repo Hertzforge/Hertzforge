@@ -23,7 +23,7 @@
 // 2. Start identifies; the review hold shows the identification; Proceed with words for the log
 //    brings the Controls page forward. The frequency readout moves, every control's trace with its
 //    bands on the Controls page, the article's limit channels take the notch in near 230 Hz, and
-//    the run completes with its one sweep counted and the time the notch was in.
+//    the run completes with its two sweeps counted and the time the notch was in.
 // 3. The run folder holds the operator's words and is complete; Open in Analysis opens the
 //    project with the objects docs/run-folder.md says a MIMO Sine run saves.
 //
@@ -215,13 +215,19 @@ try {
 	await until(a, 'the MIMO Sine screen', async (p) => tid(p, 'mimo-sine-screen').isVisible());
 	await tid(a, 'claim').click();
 	await until(a, 'control', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller');
+	await tid(a, 'configure-open').click();
+	await until(a, 'the station screen', async (p) => tid(p, 'configure-screen').isVisible());
+	await tid(a, 'model-sine_structure').selectOption('sine-base-article-6x4');
+	await tid(a, 'station-use').click();
+	await until(a, 'the structure in use', async (p) => (await tid(p, 'station-use').isDisabled().catch(() => true)) || !(await tid(p, 'station-use').isVisible()), 20_000).catch(() => {});
+	await tid(a, 'configure-back').click();
+	await until(a, 'the MIMO Sine screen again', async (p) => tid(p, 'mimo-sine-screen').isVisible());
 	await section(a, 'channels');
 	await until(a, 'the drives', async (p) => tid(p, 'msine-drives').isVisible());
 	for (let i = 0; i < 4; i++) {
 		await fill(a, `[data-testid="msine-drive-ceiling-${i}"]`, 2);
 		await fill(a, `[data-testid="msine-drive-abort-${i}"]`, 4);
 	}
-	await tid(a, 'msine-structure').selectOption('sine-base-article-6x4');
 	await shot(a, 'channels');
 	await section(a, 'references');
 	await fill(a, '#msine-abort-lo-0', 6);
@@ -233,10 +239,10 @@ try {
 	await fill(a, '#msine-hi', 350);
 	await fill(a, '#msine-rate', 2);
 	await a.locator('#msine-end').selectOption('sweeps');
-	await fill(a, '#msine-sweeps', 1);
+	await fill(a, '#msine-sweeps', 2);
 	await section(a, 'schedule');
 	const levels = a.locator('[data-testid="msine-levels"] button[aria-label^="Remove level"]');
-	while ((await levels.count()) > 0 && (await a.locator('[data-testid="msine-levels"] tbody tr').count()) > 1) await levels.first().click();
+	while ((await levels.count()) > 1) await levels.last().click();
 	await fill(a, '#msine-id-resolution', 0.25);
 	// A field with a default is off until its box is cleared.
 	const framesBox = a.locator('#msine-id-frames').locator('xpath=ancestor::*[.//input[@type="checkbox"]][1]//input[@type="checkbox"]').first();
@@ -304,7 +310,7 @@ try {
 	const notched = await text(a, 'msine-report-limits');
 	check('the finished run gives the time the notch was in per limit channel', /Limit 5/.test(notched) && /notch in [\d.]+ s/.test(notched), notched);
 	const swept = await text(a, 'run-sweep');
-	check('the finished one-sweep run reads 1 of 1', /\b1 of 1$/.test(swept.trim()), swept);
+	check('the finished two-sweep run reads 2 of 2', /\b2 of 2$/.test(swept.trim()), swept);
 	await shot(a, 'finished');
 
 	// ---- 3. the run folder and Open in Analysis -----------------------------------------------------
