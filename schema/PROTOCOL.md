@@ -3874,7 +3874,7 @@ each change of it:
 | `hold` | Why the last check left the run holding, `{"because","message"}`, or null. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge` (the `alarms`), `resonance` (one came or went), `over_prediction` (a response far over the model ended the burst), `setup_fault` and `burst_not_judged` |
 | `bursts` | Check bursts this run has `played`, and has `left` |
 | `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
-| `check_seconds` | How long the check bursts have driven the test article, s |
+| `check_seconds` | How long the check bursts have driven the test article, s. A burst that a stop, an abort or a limit cut short counts for the time it drove |
 | `acknowledged` | `{"by","reason"}` or null |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
 

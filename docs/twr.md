@@ -139,6 +139,11 @@ station, so each measures the output lag again. A TWR drive has to be right in t
 the delay of the day it was measured: the delay between the model and the burst is fitted, and the
 model's phase is turned by it.
 
+**The check reads the control channel alone**, as the test does. A dead, reversed or miscalibrated
+monitor does not change its verdict, and a model that "still describes the test article" says
+nothing about the other gauges. With one gauge to read, a wrong gain on the control cannot be told
+from a wrong gain on the drive: both ask for the setup to be corrected and checked again.
+
 **The lines** are the identification's own, set by its block length, and need not be the model's.
 Lines closer than the model's are read between them where every resonance is wide enough for the
 model's lines to hold it, and refused where one is not. Lines farther apart are averages of the

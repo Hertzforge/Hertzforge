@@ -35,7 +35,8 @@ service does not hold them yet. Start waits until what is entered is what was lo
 While the run holds for the check, the **Stored Model** page takes the place of the plots, with
 **Run the Check** and **Use the Last Check**. The verdict is a word and a shape beside the reading,
 the gates it was judged by and the resonances that moved. When the run holds for a person the page
-says why, names an earlier hold that nobody answered, and asks for a reason before the run goes on.
+says why, names an earlier hold that nobody answered, and asks for a reason before the run goes on. A ledger that is missing, damaged or another model's
+holds the run in the same way, because what it said of earlier checks cannot be known.
 The plots come back as the run goes on. The Run card keeps a line on the model, with **Show the
 Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
 same card in its Schedule section and TWR in its Identification section.
