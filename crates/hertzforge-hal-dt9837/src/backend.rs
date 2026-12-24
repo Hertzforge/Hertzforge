@@ -50,8 +50,8 @@ use crate::DriverChoice;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::iepe_settle::{IepeSettle, SettleChannel, SettleState, SETTLE_LIMIT_S};
 use hertzforge_hal::{
-    AcquisitionConfig, Backend, BackendStatus, Caps, ClockDomain, ConfiguredActual, HalError,
-    InputRead, LoopOwner, OutputBufferContract, UnderrunPolicy,
+    raised_cosine, AcquisitionConfig, Backend, BackendStatus, Caps, ClockDomain, ConfiguredActual,
+    HalError, InputRead, LoopOwner, OutputBufferContract, UnderrunPolicy,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -806,20 +806,6 @@ impl Dt9837Backend {
         let s = frames / self.rate() + ABORT_RAMP_MS / 1000.0;
         Some(Duration::from_secs_f64(s) + ring::SERVICE_POLL)
     }
-}
-
-/// A raised-cosine ramp from `start` to zero over `ms`; empty from zero.
-fn raised_cosine(start: f32, ms: f64, rate: f64) -> Vec<f32> {
-    let n = ((ms / 1000.0) * rate).round() as usize;
-    if start == 0.0 || n < 2 {
-        return Vec::new();
-    }
-    (0..n)
-        .map(|k| {
-            let w = 0.5 * (1.0 + (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
-            (f64::from(start) * w) as f32
-        })
-        .collect()
 }
 
 impl Backend for Dt9837Backend {

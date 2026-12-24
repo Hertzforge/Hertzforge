@@ -1,7 +1,8 @@
 # LAN-XI
 
 Hertzforge can read the inputs of a LAN-XI module over the network, or of several kept in step, for a
-Recorder run or for a Modal Test by hammer. It cannot drive an output on one: every run that drives is refused.
+Recorder run or for a Modal Test by hammer. It drives no output on a module: every such run is refused, in
+every build. Runs that drive work on the emulator. A separate program tests an output that is wired to an input (see Testing an Output).
 
 **The station is experimental. It has been tried only on Hertzforge's own emulator of a module, and
 never on a module.** What this page says of Hertzforge is tested against that emulator. What it says
@@ -35,8 +36,8 @@ The rest of this page is about such a build, except where it speaks of the emula
 |---|---|
 | Recorder | Runs |
 | Modal Test, impact mode | Runs |
-| Modal Test with shakers, Random, Sine, Shock, SRS, TWR, Mixed Mode, Explorer, Playback and every MIMO test | Refused: the station has no outputs |
-| Station calibration, accelerometer calibration | Refused: both drive an output |
+| Modal Test with shakers, Random, Sine, Shock, SRS, TWR, Mixed Mode, Explorer, Playback and every MIMO test | Refused on a module: no output has been measured. On the emulator, Random, Playback and MIMO Random have been run |
+| Station calibration, accelerometer calibration | Refused, on the emulator too: neither has been tried |
 | Several modules in one run | Runs, kept in step by PTP. How closely they keep time has not been measured |
 | Two LAN-XI Light modules (Types 3676 and 3677) in one run | Refused: the type works alone |
 | IEPE sensors (the module's constant-current supply) | Refused on a module until the supply has been measured on its type and firmware |
@@ -117,8 +118,8 @@ own clock when it is opened.
 
 ## The Channel Table
 
-Inputs are bound as the module numbers them: `ai1` is the first input. A drive row finds no output
-to bind and the table is refused while it is on, so turn every drive row off.
+Inputs are bound as the module numbers them: `ai1` is the first input. On a module a drive row finds no
+output to bind and the table is refused while it is on, so turn every drive row off.
 
 - Range. Each row's full scale in volts is its range times its sensitivity. The input is set to
   the smallest of the module's ranges that covers it. A row that needs more than the largest range is
@@ -173,9 +174,100 @@ These need a module on a bench. Until they are measured, Hertzforge refuses rath
 - The delay from an input's connector to the recorded sample. None is applied, and the Recorder says
   "Not stated" for it.
 
+## Testing an Output
+
+No run drives a module's output yet. Before one can, some things have to be measured on a module, because
+the vendor's guide does not give them: the volts at full scale, how long a sample takes to come out, and
+what the output does when it is stopped or its samples end. `lanxi-loopback` measures them. It is a
+program of its own: it plays one fixed signal, a short pattern and a tone, and reads it back on an input.
+
+It needs a module with an output and an input, such as Type 3160, a cable and a meter that reads AC volts
+at 1 kHz.
+
+1. Take everything off the output. No amplifier, shaker or other equipment may be on it.
+2. Connect output 1 to input 1 with the cable, with the meter across it on a tee.
+3. Close every other program that uses the module, and turn its power off and on.
+4. Run this from a copy of the source, with the module's address:
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --only-the-cable
+```
+
+The input's sensor current is off. The first signals are far below the level of the test, because the
+volts at full scale are not known yet, and they go up only until one is read back. The rest are at
+0.5 V peak, and `--level` takes no more than 1 V. If the input ever reads more than 1.3 V the output is
+stopped. It takes a minute or two and writes a folder with `report.txt`, `report.json` and
+every recording. Send the whole folder back, whether or not the test finished. It holds the module's type
+and firmware, and neither its serial number nor its address.
+
+What the recording cannot show has to be read on the meter, because the recording ends with the link. Each
+of these plays the tone for 60 seconds:
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --only-the-cable --hold 60
+```
+
+- While it plays, pull the network cable out of the module. Write down what the meter reads, whether it
+  goes to zero, and after how long.
+- Run it again, and this time end the program itself from another terminal with
+  `pkill -9 lanxi-loopback` (on Windows, `taskkill /F /IM lanxi-loopback.exe`). Write down the same.
+- With nothing running, turn the module's power off and on and watch the meter for a step.
+
+If the output goes on after the link or the program is gone, turn the module's power off. That is the
+answer that matters most: it means a shaker on this output would need an interlock of its own.
+
+With `--emulate` in place of the address and `--only-the-cable`, it runs on an emulated module on this
+computer. That shows how the program works, and nothing about a module.
+
+What it does not measure: how many samples the module holds, how few it can be kept ahead by, several
+outputs or modules started together, and an output's level away from the tone's frequency.
+
+## How an Output Is Driven
+
+All of this is written and tested on the emulator alone. A module's output is opened by adding its type and
+firmware, with what was measured on it, to a table in the source. No setting, variable or build does it, and
+the table has no module in it.
+
+- A run can drive several outputs, of one module and of several. They play in step, each at its own row's
+  level and limit. The outputs of one module start on one command. Across modules each is told to start,
+  and then the first one selected, which gives the others the time, is told to begin them all.
+- A module's line in the table says how many outputs were measured playing at once, and whether outputs on
+  several modules were measured starting together. One that was measured only by itself is refused in a set.
+- A module that drives needs an input that is on as well, because its inputs are how a run knows that it is
+  still there.
+- The rate is the same as the inputs', and is 131,072, 65,536, 32,768 or 16,384 samples a second.
+- The output's gain is set once and never during a run. A drive past the row's limit is held to the limit,
+  with a warning in the log.
+- The module has to have 18,000 samples before it starts, and Hertzforge keeps it that far ahead. A drive is
+  therefore heard late, and more so because some waits on the computer as well: by 0.32 s in all at the
+  highest rate and 1.2 s at the lowest. Use the highest rate the test allows.
+- Random needs 131,072 samples a second. It looks for the delay of its loop within one second, and finds
+  0.95 s at that rate on the emulator, which leaves a module 45 ms more to start its output in. At 65,536
+  the delay is longer than a second: the run does not find it and stops at the coherence check, before it
+  drives at test level.
+- MIMO Random looks for the delay as far back as the station can hold it. Its law acts once for each of its
+  drives that has been heard, and a new level is judged once that level has been heard. It has been run at
+  131,072 samples a second only.
+- On the emulator, Random and Playback with one drive have been run, and MIMO Random with two drives on one
+  module and with four on two modules. The other tests that drive have not.
+- A run that drives reads the inputs three blocks behind the module. A message may hold two blocks, and one
+  that is held up on the network by less than the third changes nothing. One held up for longer ends the run
+  as a scheduling fault. A limit that is passed is seen those three blocks later.
+- A stop fades the drive to zero over a quarter of a second, waits until that has been played, and then
+  stops the output.
+- An abort tells the module to stop at once, again and again until it answers. At the same time the samples
+  end in a fade of 25 ms and silence, so the output goes to zero even if the module does not listen, once it
+  has played what it already had. The longest that takes is what the run states as its abort time.
+- With fewer than 9,000 samples left the run is ended the same way, before the module has none.
+- What ends one output ends them all. Each module is told to stop without waiting for another to answer.
+- If a module, the network or an input's stream is lost, the run is ended the same way. What reaches a
+  module that is out of reach is nothing, so its output has to go to zero by itself. That is the condition a
+  module has to meet to be added.
+
 ## The Emulator
 
 With `HERTZFORGE_LANXI_EMULATOR=1` in its environment, the control service starts one emulated module
 on the computer and lists it, for development. A number up to 4 starts that many, which can be
 chosen together. Each input carries a tone of 0.1 V peak, 50 Hz on the first and 50 Hz more on each
-one after it. No operator sees it unless the variable is set.
+one after it. It has two outputs. Its first two inputs hear them as well, each its own and a fifth of
+the other. No operator sees it unless the variable is set.

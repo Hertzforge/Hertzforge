@@ -1,4 +1,4 @@
-//! The [`Backend`] for the inputs of one LAN-XI module, or of several kept in step.
+//! The [`Backend`] for one LAN-XI module, or for the inputs of several kept in step.
 //!
 //! What a module is told, and when:
 //!
@@ -13,14 +13,25 @@
 //!   between runs and a second arm costs nothing.
 //! - `start` and `stop` mark where a run begins and ends in that stream.
 //!
-//! `start`, `read_input`, `stop` and `emergency_stop` touch no socket. A thread does
-//! that ([`crate::link`]), and `read_input` waits, for a time it sets, on memory alone.
+//! `read_input`, `write_drive`, `stop` and `emergency_stop` touch no socket, and nor does
+//! `start` without an output. A thread does that ([`crate::link`]), and what waits does so
+//! on memory alone, for a time it sets. With an output `start` sends the start command and
+//! waits for its answer, before the run's first tick.
 //!
-//! There are no outputs. A drive row is refused, and no command for a generator is in
-//! this crate.
+//! Outputs can be driven, several on a module and on several modules, and only those whose
+//! type and firmware have been measured ([`crate::shown`]). None has, so on a real module a
+//! drive row is refused. With no drive row the generators are sent nothing. The outputs are
+//! set up in `arm`, started together in `start` and stopped at the end of each run
+//! ([`crate::output`]).
+//!
+//! What is written plays late: 18,000 samples are always on the module, 137 ms at
+//! 131,072 S/s and 1.1 s at 16,384, and more waits here. All of it is in the lookahead the
+//! caps state. A run that drives reads a little behind the module ([`crate::pace`]).
 
 use crate::link::{put_back, reach, Link, Stream};
-use crate::plan::{plan_from_table, LanXiInput};
+use crate::output::{Driven, Output};
+use crate::pace::Pace;
+use crate::plan::{plan_from_table, plan_outputs, LanXiInput, LanXiOutput};
 use crate::set::{wait_for, Member, NotYet, Sync};
 use crate::shown::EMULATED_TYPE;
 use hertzforge_channel_table::ChannelTable;
@@ -29,14 +40,17 @@ use hertzforge_hal::iepe_settle::{
 };
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ClockDomain, ConfiguredActual, HalError,
-    InputRead, LoopOwner,
+    InputRead, LoopOwner, OutputBufferContract, UnderrunPolicy,
 };
+use hertzforge_lanxi_proto::generator::{Generator, StreamedOutput, STREAM_RATES};
 use hertzforge_lanxi_proto::{
-    http, input_setup, Client, HttpError, ModuleInfo, ModuleState, Quality, Recorder, Timeouts,
+    http, input_setup, Client, HttpError, ModuleInfo, ModuleState, Quality, Recorder, Refusal,
+    Timeouts,
 };
 use serde_json::Value;
 use std::net::{SocketAddr, SocketAddrV4, TcpStream};
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long the backend waits, for what. The guide gives no figure for any of these;
@@ -58,6 +72,8 @@ pub struct Limits {
     pub sync: Duration,
     /// How long a running module of a set may not say whether it is still in step.
     pub unsure: Duration,
+    /// For each try at the command that stops the output, which is sent until it is taken.
+    pub stop: Timeouts,
 }
 
 impl Default for Limits {
@@ -72,6 +88,10 @@ impl Default for Limits {
             lock: Duration::from_secs(20),
             sync: Duration::from_secs(10),
             unsure: Duration::from_secs(10),
+            stop: Timeouts {
+                connect: Duration::from_secs(1),
+                answer: Duration::from_secs(2),
+            },
         }
     }
 }
@@ -88,6 +108,9 @@ const MIN_READ_WAIT_S: f64 = 0.010;
 /// messages. This leaves it half of that for the network.
 const MOST_AT_A_TIME_BLOCKS: usize = 2;
 const READ_POLL: Duration = Duration::from_micros(500);
+/// What this side sent the module may not have read yet, and it does not say. A start it
+/// refuses is sent again after this.
+const FILLING: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -109,11 +132,18 @@ pub struct LanXiBackend {
     members: Vec<Member>,
     sync: Sync,
     physicals: Vec<String>,
+    outputs: Vec<String>,
     limits: Limits,
     state: State,
     /// What each module said it is, at `open`.
     infos: Vec<ModuleInfo>,
     plan: Vec<LanXiInput>,
+    /// In the order of the drive rows, which is a frame's.
+    drives: Vec<LanXiOutput>,
+    output: Option<Arc<Output>>,
+    /// With an output: when each tick is due.
+    pace: Option<Pace>,
+    stop_drive: Vec<f32>,
     /// Each module's inputs, as it is told to set them.
     setups: Vec<Value>,
     rate: u32,
@@ -148,6 +178,28 @@ fn failed(device: &str, doing: &str, e: HttpError) -> HalError {
     }
 }
 
+/// A step that `outputs` did not take.
+fn not_done(device: &str, doing: &str, outputs: &[&LanXiOutput], why: &str) -> HalError {
+    let numbers: Vec<&str> = outputs.iter().map(|o| o.physical.as_str()).collect();
+    HalError::Io(format!(
+        "LAN-XI module at {device}, {doing} output {}: {why}",
+        numbers.join(", ")
+    ))
+}
+
+/// Whether a start was refused because the module is not there yet (page 93), so that it
+/// did not start. It may not have read its samples, and nothing else is worth asking for
+/// twice.
+fn not_ready(e: &HttpError) -> bool {
+    matches!(
+        e,
+        HttpError::Refused {
+            refusal: Refusal::WrongState | Refusal::StateOrLicense,
+            ..
+        }
+    )
+}
+
 impl LanXiBackend {
     /// A backend for the module at `addr`. `physicals` are its inputs in the order of
     /// the table's rows, as `<device id>/ai<n>` with 1 the first ([`device_id`]).
@@ -177,10 +229,15 @@ impl LanXiBackend {
             addrs,
             sync,
             physicals,
+            outputs: Vec::new(),
             limits,
             state: State::Closed,
             infos: Vec::new(),
             plan: Vec::new(),
+            drives: Vec::new(),
+            output: None,
+            pace: None,
+            stop_drive: Vec::new(),
             setups: Vec::new(),
             rate: 0,
             block_frames: 0,
@@ -193,6 +250,13 @@ impl LanXiBackend {
             warnings: Vec::new(),
             faulted: false,
         }
+    }
+
+    /// With the outputs the table's drive rows go to, as `<device id>/ao<n>` with 1 the
+    /// first.
+    pub fn with_outputs(mut self, outputs: Vec<String>) -> Self {
+        self.outputs = outputs;
+        self
     }
 
     /// Whether a module is an emulated one. Its runs are simulated ones.
@@ -265,6 +329,133 @@ impl LanXiBackend {
             opened.push(m);
         }
         Ok(())
+    }
+
+    /// Set the outputs up, to be started by [`Backend::start`]. The recording is under way,
+    /// which is the order the guide needs: none may start between this and the outputs'
+    /// start (page 67).
+    fn set_up_output(&mut self) -> Result<(), HalError> {
+        let Some(output) = &self.output else {
+            return Ok(());
+        };
+        let mut sockets: Vec<Option<TcpStream>> = self.drives.iter().map(|_| None).collect();
+        for (k, driven) in output.modules().iter().enumerate() {
+            let on: Vec<&LanXiOutput> = output.on_module(k).collect();
+            let failed = |doing: &str, why: String| not_done(&driven.device, doing, &on, &why);
+            let numbers: Vec<u32> = on.iter().map(|d| d.number).collect();
+            let addr = self.addrs[driven.module];
+            let generator = Generator::new(Client::new(addr, self.limits.timeouts));
+            let _ = generator
+                .prepare(&numbers)
+                .map_err(|e| failed("readying", e.to_string()))?;
+            let setups: Vec<StreamedOutput> = on
+                .iter()
+                .map(|d| StreamedOutput {
+                    number: d.number,
+                    gain: d.shown.gain,
+                    rate: self.rate,
+                })
+                .collect();
+            let ports = generator
+                .set_up(&setups)
+                .map_err(|e| failed("setting up", e.to_string()))?;
+            for (d, at) in on.iter().zip(ports) {
+                let addr = SocketAddr::from((*addr.ip(), at.port));
+                let socket = TcpStream::connect_timeout(&addr, self.limits.timeouts.connect)
+                    .and_then(|s| {
+                        s.set_nodelay(true)?;
+                        s.set_nonblocking(true)?;
+                        Ok(s)
+                    })
+                    .map_err(|e| failed("connecting to", e.to_string()))?;
+                let row = self.drives.iter().position(|own| own == *d);
+                sockets[row.unwrap_or(0)] = Some(socket);
+            }
+        }
+        output.connect(sockets.into_iter().flatten().collect());
+        Ok(())
+    }
+
+    /// Play what has been written, from its first frame. The input frame at which the
+    /// command was sent: the first frame came out then or a little later.
+    ///
+    /// One command starts every output of a module in sync. In a set each module is sent
+    /// it, the master last, and none starts before the command to the master that follows
+    /// (page 67). It is needed however few of the set's modules have an output.
+    fn start_output(&self, output: &Output) -> Result<u64, HalError> {
+        let link = self.link.as_ref().ok_or(HalError::NotConnected)?;
+        let all: Vec<&LanXiOutput> = self.drives.iter().collect();
+        let master = &self.members[0].device;
+        output
+            .fill(self.limits.quiet)
+            .map_err(|why| not_done(master, "filling", &all, &why))?;
+        let until = Instant::now() + self.limits.quiet;
+        let at =
+            |module: usize| Generator::new(Client::new(self.addrs[module], self.limits.timeouts));
+        let start = |k: usize| {
+            let numbers: Vec<u32> = output.on_module(k).map(|d| d.number).collect();
+            at(output.modules()[k].module).start(&numbers)
+        };
+        if self.is_set() {
+            for (k, driven) in output.modules().iter().enumerate() {
+                let on: Vec<&LanXiOutput> = output.on_module(k).collect();
+                while let Err(e) = start(k) {
+                    if !not_ready(&e) || Instant::now() > until {
+                        return Err(not_done(&driven.device, "starting", &on, &e.to_string()));
+                    }
+                    std::thread::sleep(FILLING);
+                }
+            }
+        }
+        let failed = |why: String| not_done(master, "starting", &all, &why);
+        loop {
+            let from = link.shared.ring.complete();
+            output.starting(Some(from));
+            let sent = Instant::now();
+            let done = if self.is_set() {
+                at(0).apply()
+            } else {
+                start(0)
+            };
+            match done {
+                Ok(_) => {
+                    let took = sent.elapsed();
+                    output.started(took).map_err(failed)?;
+                    // The time an abort takes is worked out from this one.
+                    let most = output.start_within();
+                    if took > most {
+                        return Err(failed(format!(
+                            "it took {:.0} ms to answer, and {:.0} ms is the most it was \
+                             measured at",
+                            1e3 * took.as_secs_f64(),
+                            1e3 * most.as_secs_f64()
+                        )));
+                    }
+                    return Ok(from);
+                }
+                Err(e) if not_ready(&e) && Instant::now() < until => {
+                    output.starting(None);
+                    std::thread::sleep(FILLING);
+                }
+                Err(e) => return Err(failed(e.to_string())),
+            }
+        }
+    }
+
+    /// Wait for the output to be off, and say so if it is not.
+    fn output_ends(&mut self, output: &Output, limit: Duration) -> Result<(), HalError> {
+        output.wait_off(limit).map_err(|why| {
+            self.faulted = true;
+            HalError::Io(format!(
+                "a LAN-XI output has not been stopped: {why}. It is being sent silence, and told \
+                 again"
+            ))
+        })
+    }
+
+    /// The longest one try at the stop command takes.
+    fn one_try(&self) -> Duration {
+        self.limits.stop.connect + self.limits.stop.answer
     }
 
     /// The inputs as configured.
@@ -404,6 +595,7 @@ impl LanXiBackend {
             frames,
             self.limits.quiet,
             self.limits.unsure,
+            self.output.clone(),
         )
         .map_err(|e| HalError::Io(format!("no thread for the LAN-XI streams: {e}")))?;
         self.link = Some(link);
@@ -412,7 +604,7 @@ impl LanXiBackend {
     }
 
     /// Frames ready to read, or why there will be no more.
-    fn ready(&self) -> Result<u64, HalError> {
+    pub(crate) fn ready(&self) -> Result<u64, HalError> {
         let shared = &self.link.as_ref().ok_or(HalError::NotConnected)?.shared;
         match shared.fault.get() {
             Some(f) => Err(f.into()),
@@ -433,6 +625,29 @@ impl LanXiBackend {
             })?;
         self.pos += frames as u64;
         Ok(())
+    }
+
+    /// Wait for a block that is due ([`crate::pace`]) and here, for no longer than `limit`
+    /// after it is due.
+    fn wait_for_tick(&mut self, want: u64, limit: Duration) -> Result<u64, HalError> {
+        let Some(mut pace) = self.pace.take() else {
+            return self.wait_for(want, limit);
+        };
+        let tick = loop {
+            let ready = match self.ready() {
+                Ok(n) => n,
+                Err(e) => break Err(e),
+            };
+            let now = Instant::now();
+            pace.arrived(self.pos + ready, now);
+            let due = pace.due(self.pos + want);
+            if (ready >= want && now >= due) || now >= due + limit {
+                break Ok(ready);
+            }
+            std::thread::sleep(READ_POLL);
+        };
+        self.pace = Some(pace);
+        tick
     }
 
     /// Wait for `want` frames, no longer than `limit`. On memory, never on a socket.
@@ -548,12 +763,19 @@ impl Backend for LanXiBackend {
         Caps {
             loop_owner: LoopOwner::HostClosesLoop,
             native_modes: vec![],
-            // Not claimed until a loopback on the module shows it.
-            clock: ClockDomain::Unknown,
+            // Of the output against the inputs. An output is planned only where a loopback
+            // has shown it, and with none there is nothing to say.
+            clock: match self.output {
+                Some(_) => ClockDomain::Shared,
+                None => ClockDomain::Unknown,
+            },
             max_input_channels: self.plan.len() as u32,
-            max_output_channels: 0,
-            abort_latency_bound: None,
-            output_buffer: None,
+            max_output_channels: self.drives.len() as u32,
+            abort_latency_bound: self.output.as_ref().map(|o| o.abort_bound()),
+            output_buffer: self.output.as_ref().map(|o| OutputBufferContract {
+                min_lookahead_frames: o.lookahead() as u32,
+                underrun_policy: UnderrunPolicy::RampDownThenAbort,
+            }),
             sample_rate_hz: f64::from(self.rate),
             delegated_response_observable: false,
             clock_groups: vec![],
@@ -611,6 +833,10 @@ impl Backend for LanXiBackend {
         if self.state == State::Closed {
             return Ok(());
         }
+        // A run that nobody stopped is stopped here, with its taper.
+        if let Err(e) = self.stop() {
+            self.warnings.push(e.to_string());
+        }
         self.end_recording();
         self.state = State::Closed;
         // Each is closed whether or not the one before it was.
@@ -649,6 +875,7 @@ impl Backend for LanXiBackend {
         let names = self.members.iter().map(|m| m.device.as_str());
         let modules: Vec<_> = names.zip(&self.infos).collect();
         let plan = plan_from_table(table, &modules, &self.physicals)?;
+        let drives = plan_outputs(table, &modules, &self.outputs)?;
         // A module runs at the rates it lists and no other, so a rate between them is
         // refused and never moved to the nearest.
         let mut rate = 0;
@@ -665,6 +892,17 @@ impl Backend for LanXiBackend {
                         acq.requested_rate_hz, info.supported_sample_rates
                     ))
                 })?;
+        }
+        if let Some(d) = drives.first() {
+            // The host resamples nothing, so the two have one rate.
+            let rates = STREAM_RATES.map(|(r, _)| r);
+            if !rates.contains(&rate) {
+                return Err(HalError::Config(format!(
+                    "channel-table row {}: a LAN-XI output does not play at {rate} Hz; its rates \
+                     are {rates:?}",
+                    d.row
+                )));
+            }
         }
         let mut setups = Vec::new();
         for (k, (m, info)) in self.members.iter().zip(&self.infos).enumerate() {
@@ -684,6 +922,20 @@ impl Backend for LanXiBackend {
         self.setups = setups;
         self.rate = rate;
         self.block_frames = acq.block_frames;
+        // The master of a set last, as all that readies or starts one is sent.
+        let driven: Vec<Driven> = self
+            .master_last()
+            .filter(|(k, _)| drives.iter().any(|d| d.module == *k))
+            .map(|(module, m)| Driven {
+                device: m.device.clone(),
+                module,
+                generator: Generator::new(Client::new(self.addrs[module], self.limits.stop)),
+            })
+            .collect();
+        self.output = (!drives.is_empty())
+            .then(|| Arc::new(Output::new(driven, drives.clone(), rate, acq.block_frames)));
+        self.drives = drives;
+        self.stop_drive.clear();
         self.state = State::Configured;
         Ok(ConfiguredActual {
             actual_rate_hz: f64::from(rate),
@@ -700,10 +952,19 @@ impl Backend for LanXiBackend {
                 self.state
             )));
         }
+        self.stop_drive.clear();
+        let on = self.output.as_ref().is_some_and(|o| !o.is_off());
         // A stream that ended since the last run, by a fault or an abort, begins anew.
-        let ending = self.link.as_ref().is_some_and(Link::ending);
+        let ending = on || self.link.as_ref().is_some_and(Link::ending);
         if ending || self.ready().is_err() {
             self.end_recording();
+            if self.output.as_ref().is_some_and(|o| !o.is_off()) {
+                return Err(HalError::Io(
+                    "a LAN-XI output of the last run has not been stopped; turn its module off and \
+                     on"
+                        .into(),
+                ));
+            }
             self.faulted = false;
         }
         // What came between runs is nobody's. The arm waits for samples newer than this,
@@ -725,6 +986,8 @@ impl Backend for LanXiBackend {
             self.often_enough()?;
             self.settle()
         });
+        // Nothing drives while the sensors settle.
+        let armed = armed.and_then(|()| self.set_up_output());
         if let Err(e) = armed {
             if self.link.is_some() {
                 self.end_recording();
@@ -746,10 +1009,20 @@ impl Backend for LanXiBackend {
             )));
         }
         self.ready()?;
+        let first = match self.output.clone() {
+            // A start that failed may have started it all the same.
+            Some(o) => Some(self.start_output(&o).inspect_err(|_| {
+                self.faulted = true;
+                o.abort();
+            })?),
+            None => None,
+        };
         let shared = &self.link.as_ref().ok_or(HalError::NotConnected)?.shared;
-        // The run's first frame is the next one. What came before is nobody's.
-        self.pos = shared.ring.complete();
+        // The run's first frame is the next one, or the one the output was started at.
+        // What came before is nobody's.
+        self.pos = first.unwrap_or_else(|| shared.ring.complete());
         self.base = self.pos;
+        self.pace = first.map(|_| Pace::new(f64::from(self.rate), self.block_frames));
         // A flag raised and gone before the run is not the run's. One that is still up
         // is, and the module will not say it again.
         for (now, seen) in shared.flags.iter().zip(&shared.flagged) {
@@ -760,10 +1033,18 @@ impl Backend for LanXiBackend {
     }
 
     fn stop(&mut self) -> Result<(), HalError> {
-        if matches!(self.state, State::Running | State::Armed) {
-            self.state = State::Stopped;
+        if !matches!(self.state, State::Running | State::Armed) {
+            return Ok(());
         }
-        Ok(())
+        self.state = State::Stopped;
+        let Some(output) = self.output.clone().filter(|o| !o.is_off()) else {
+            return Ok(());
+        };
+        self.stop_drive.extend(output.end());
+        let limit = output.plays_for() + output.abort_bound() + self.one_try();
+        self.output_ends(&output, limit).inspect_err(|_| {
+            output.abort();
+        })
     }
 
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
@@ -782,7 +1063,7 @@ impl Backend for LanXiBackend {
         }
         let wait = (READ_WAIT_BLOCKS * want as f64 / f64::from(self.rate)).max(MIN_READ_WAIT_S);
         let got = self
-            .wait_for(want as u64, Duration::from_secs_f64(wait))
+            .wait_for_tick(want as u64, Duration::from_secs_f64(wait))
             .and_then(|ready| {
                 let n = (ready as usize).min(want);
                 self.take(n).map(|()| n)
@@ -815,8 +1096,45 @@ impl Backend for LanXiBackend {
         })
     }
 
-    fn write_drive(&mut self, _drive: &[f32]) -> Result<usize, HalError> {
-        Err(HalError::Unsupported("this LAN-XI backend has no outputs"))
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let Some(output) = &self.output else {
+            return Err(HalError::Unsupported("no drive row is configured"));
+        };
+        if !matches!(self.state, State::Armed | State::Running) {
+            return Err(HalError::Config(format!(
+                "write_drive() requires Armed or Running, was {:?}",
+                self.state
+            )));
+        }
+        if let Err(e) = self.ready() {
+            self.faulted = true;
+            return Err(e);
+        }
+        let (n, held) = output.write(drive);
+        for (d, held) in self.drives.iter().zip(held).filter(|(_, held)| *held > 0) {
+            self.warnings.push(format!(
+                "{held} drive sample(s) past the +/-{} V limit of row {} were held to it",
+                d.ceiling_v, d.row
+            ));
+        }
+        Ok(n)
+    }
+
+    fn output_space(&mut self) -> Option<usize> {
+        let output = self.output.as_ref()?;
+        Some(if self.ready().is_ok() {
+            output.free()
+        } else {
+            0
+        })
+    }
+
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.stop_drive)
+    }
+
+    fn output_step_v(&self) -> Option<f64> {
+        self.output.as_ref().map(|o| o.step_v())
     }
 
     fn input_overloads(&mut self) -> Vec<bool> {
@@ -833,6 +1151,11 @@ impl Backend for LanXiBackend {
             self.rate,
             self.plan.len()
         );
+        if let Some(o) = &self.output {
+            let is = if o.is_off() { "off" } else { "on" };
+            let all: Vec<&str> = self.drives.iter().map(|d| d.physical.as_str()).collect();
+            message.push_str(&format!("; output {} {is}", all.join(", ")));
+        }
         if self.is_emulated() {
             message.push_str("; EMULATED");
         }
@@ -859,18 +1182,88 @@ impl Backend for LanXiBackend {
         }
     }
 
-    /// End the recording. There is no output to bring down, so nothing is waited for:
-    /// the socket thread stops the module.
+    /// Bring every output to zero and end the recording. Only they are waited for, on
+    /// memory: other threads speak to the modules.
     fn emergency_stop(&mut self) -> Result<(), HalError> {
+        let output = self.output.clone().filter(|o| !o.is_off());
+        if let Some(o) = &output {
+            self.stop_drive.extend(o.abort());
+        }
         if let Some(l) = &self.link {
             l.end();
         }
-        self.stop()
+        if matches!(self.state, State::Running | State::Armed) {
+            self.state = State::Stopped;
+        }
+        match output {
+            Some(o) => self.output_ends(&o, o.abort_bound() + self.one_try()),
+            None => Ok(()),
+        }
     }
 }
 
 impl Drop for LanXiBackend {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Emulator, EmulatorParams, GeneratorParams};
+    use hertzforge_channel_table::{Channel, ChannelRole, Interface};
+
+    /// The thread that sends the drive has failed with the output on. Nobody has to notice
+    /// for it to be stopped.
+    ///
+    /// RED-MUTATION: take `catch_unwind` or the call to `silence` out of `Link::spawn`.
+    #[test]
+    fn a_socket_thread_that_panics_stops_the_output_first() {
+        let e = Emulator::start(EmulatorParams {
+            outputs: 1,
+            generator: Some(GeneratorParams::default()),
+            ..EmulatorParams::default()
+        })
+        .unwrap();
+        let device = device_id(e.addr());
+        let mut b = LanXiBackend::new(e.addr(), vec![format!("{device}/ai1")])
+            .with_outputs(vec![format!("{device}/ao1")]);
+        let row = |index, role| {
+            let mut c = Channel::new(index);
+            c.role = role;
+            c.interface = Interface::SingleEnded;
+            c.sensitivity_mv_per_eu = 1000.0;
+            c.range_max = 2.0;
+            c
+        };
+        let table = ChannelTable {
+            channels: vec![row(1, ChannelRole::Control), row(2, ChannelRole::Drive)],
+            ..ChannelTable::default()
+        };
+        b.open().unwrap();
+        b.configure(&table, &AcquisitionConfig::new(65_536.0, 512))
+            .unwrap();
+        b.arm().unwrap();
+        let space = b.output_space().unwrap();
+        b.write_drive(&vec![1.0; space]).unwrap();
+        b.start().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let wait = |what: &str, there: &dyn Fn() -> bool| {
+            while !there() {
+                assert!(Instant::now() < until, "{what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait("it never drove", &|| {
+            e.output().last().is_some_and(|v| *v > 0.9)
+        });
+        let link = b.link.as_ref().unwrap();
+        link.shared.panic.store(true, Ordering::Relaxed);
+        wait("still on", &|| e.output().last() == Some(&0.0));
+        let stopped = |c: &String| c.ends_with("generator/stop");
+        wait("never told to stop", &|| e.commands().iter().any(stopped));
+        let why = b.read_input(&mut [0.0; 512]).unwrap_err().to_string();
+        assert!(why.contains("panicked"), "{why}");
     }
 }

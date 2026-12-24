@@ -1,10 +1,11 @@
-//! The LAN-XI station: the inputs of one module, or of several kept in step, at addresses
-//! the operator typed.
+//! The LAN-XI station: one module, or the inputs of several kept in step, at addresses the
+//! operator typed.
 //!
 //! A module is on a network, so there is no driver to ask what is attached. The station
 //! asks the addresses it is given and no others ([`scan_lanxi`]), and an address with no
-//! module at it says why. The backend has no outputs, so a run that drives is refused
-//! here by name, before anything on the module is changed.
+//! module at it says why. An output is listed only for a type and firmware whose output has
+//! been measured, and none has but the emulator's. A run that drives any other module is
+//! refused here by name, before anything on it is changed.
 
 use crate::{
     calibration, core_build, is_experimental, ProvenanceBasis, StationBackend, StationBuildError,
@@ -17,6 +18,8 @@ use hertzforge_module_abi::StationClass;
 use std::sync::OnceLock;
 
 pub use hertzforge_hal_lanxi::emulator as lanxi_emulator;
+/// The drive a run on the station writes ahead, frames, for a block size.
+pub use hertzforge_hal_lanxi::lookahead_frames as lanxi_lookahead_frames;
 /// A module that answered.
 pub use hertzforge_hal_lanxi::LanXiModule as LanxiModule;
 /// How several modules keep time, and the switch between them.
@@ -45,7 +48,7 @@ pub struct LanxiSelection {
     /// The inputs the channel table binds, `<address>/ai<n>`. Empty = the first
     /// `derive_inputs`.
     pub inputs: Vec<String>,
-    /// The outputs the channel table binds. The station has none, so any is a refusal.
+    /// The outputs the channel table binds, `<address>/ao<n>`. One, on a module by itself.
     pub outputs: Vec<String>,
     pub derive_inputs: usize,
     /// The operator acknowledged that a physical module is an experimental station.
@@ -113,7 +116,8 @@ fn ask(address: &str) -> Result<LanXiModule, StationBuildError> {
 
 /// The addresses of the first `count` of this process's emulated modules, all started on
 /// first use and kept. Each input is a tone of its own, 50 Hz and up, so the channels can
-/// be told apart, and all of them are on one wire.
+/// be told apart, and all of them are on one wire. Each has two outputs, which its inputs 1
+/// and 2 hear as well: each its own, and a fifth of the other.
 fn development_emulators(count: usize) -> impl Iterator<Item = &'static str> {
     const MOST: usize = 4;
     static ALL: OnceLock<Vec<(lanxi_emulator::Emulator, String)>> = OnceLock::new();
@@ -125,6 +129,11 @@ fn development_emulators(count: usize) -> impl Iterator<Item = &'static str> {
             let one = |k: usize| {
                 let params = lanxi_emulator::EmulatorParams {
                     wire: wire.clone(),
+                    outputs: 2,
+                    generator: Some(lanxi_emulator::GeneratorParams {
+                        cross: 0.2,
+                        ..Default::default()
+                    }),
                     signal: std::sync::Arc::new(move |input, sample, rate| {
                         let f = 50.0 * f64::from(4 * k as u32 + input);
                         0.1 * (std::f64::consts::TAU * f * sample as f64 / rate).sin()
@@ -149,6 +158,7 @@ pub struct LanxiBinding {
     pub modules: Vec<LanXiModule>,
     pub station: StationClass,
     pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
 }
 
 /// The class a module gives its station: its own word for whether it is emulated, never
@@ -162,10 +172,11 @@ pub fn lanxi_class_of(module: &LanXiModule) -> StationClass {
 }
 
 /// Resolve a selection against what its addresses came to. Every refusal is typed and none
-/// falls back: no answer, a module another client has, an output asked for, an input that
-/// is on no module or is bound twice, more inputs than there are, modules that cannot
-/// sample as one, a physical module in a build that runs on none ([`LANXI_HARDWARE`]), and
-/// one whose experimental status was not acknowledged.
+/// falls back: no answer, a module another client has, an output no module lists, one of a
+/// set's module that has been measured by itself only, an input that is on no module, an input
+/// or an output bound twice, more inputs than there are, modules that cannot sample as one, a
+/// physical module in a build that runs on none ([`LANXI_HARDWARE`]), and one whose
+/// experimental status was not acknowledged.
 pub fn resolve_lanxi(
     answers: Vec<LanxiAnswer>,
     sel: &LanxiSelection,
@@ -204,11 +215,26 @@ fn resolve_in_build(
         }
     }
     let at = ids.join(", ");
-    if !sel.outputs.is_empty() {
+    let drives = |o: &String| {
+        let alone = modules.len() == 1;
+        let mut can = modules.iter().filter(|m| alone || m.drives_in_set);
+        can.any(|m| m.device.outputs.iter().any(|c| c.id == *o))
+    };
+    if !sel.outputs.iter().all(drives) {
         return Err(StationBuildError::LanxiInputsOnly {
             address: at,
             asked: sel.outputs.clone(),
         });
+    }
+    let refuse = |m: String| Err(StationBuildError::LanxiChannels(m));
+    let twice = |bound: &[String]| {
+        let mut seen = std::collections::HashSet::new();
+        !bound.iter().all(|b| seen.insert(b.clone()))
+    };
+    if twice(&sel.outputs) {
+        return refuse(format!(
+            "a LAN-XI output of {at} is bound to more than one row; channels are never shared."
+        ));
     }
     if modules.len() > 1 {
         can_sample_as_one(&modules, sel.sync)?;
@@ -218,7 +244,6 @@ fn resolve_in_build(
         .flat_map(|m| &m.device.inputs)
         .map(|c| c.id.as_str())
         .collect();
-    let refuse = |m: String| Err(StationBuildError::LanxiChannels(m));
     let inputs = if sel.inputs.is_empty() {
         let want = sel.derive_inputs.max(1);
         if want > has.len() {
@@ -239,10 +264,7 @@ fn resolve_in_build(
                 }
             ));
         }
-        let mut unique = sel.inputs.clone();
-        unique.sort();
-        unique.dedup();
-        if unique.len() != sel.inputs.len() {
+        if twice(&sel.inputs) {
             return refuse(format!(
                 "a LAN-XI input of {at} is bound to more than one row; channels are never \
                  shared."
@@ -257,6 +279,7 @@ fn resolve_in_build(
         modules,
         station,
         inputs,
+        outputs: sel.outputs.clone(),
     })
 }
 
@@ -311,6 +334,7 @@ pub fn lanxi_station_from_answers(
         modules,
         station,
         inputs,
+        outputs,
     } = resolve_lanxi(answers, sel)?;
     let addrs = modules
         .iter()
@@ -327,8 +351,9 @@ pub fn lanxi_station_from_answers(
             serial: m.device.serial.clone(),
         })
         .collect();
-    let cal = calibration::resolve(&cal_devices, &inputs, &[])?;
-    let backend = LanXiBackend::for_set(addrs, inputs, sel.sync, Limits::default());
+    let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
+    let backend =
+        LanXiBackend::for_set(addrs, inputs, sel.sync, Limits::default()).with_outputs(outputs);
     Ok(StationBackend {
         backend: calibration::wrap(Box::new(backend), cal.plan),
         station,
@@ -461,6 +486,10 @@ mod tests {
             assert!(text.contains("\nlanxi-hardware = ["), "{manifest}");
             assert!(!text.contains("\ndefault = "), "{manifest}");
         }
+        // The loopback test's own switch is not the station's, and neither turns the other on.
+        let backend = read("crates/hertzforge-hal-lanxi/Cargo.toml");
+        assert!(backend.contains("\nlanxi-hardware = []"));
+        assert!(!backend.contains("\ndefault = "));
         for made_by in [
             "desktop/packaging/build.sh",
             "desktop/packaging/bundle_windows.sh",
@@ -500,7 +529,17 @@ mod tests {
         assert_eq!(m.device.id, here);
         assert_eq!(m.device.inputs.len(), 4);
         assert_eq!(m.device.inputs[0].id, format!("{here}/ai1"));
-        assert!(m.device.outputs.is_empty(), "no output is listed");
+        assert!(m.device.outputs.is_empty(), "not measured on this firmware");
+        let e = Emulator::start(EmulatorParams {
+            outputs: 2,
+            ..EmulatorParams::default()
+        })
+        .unwrap();
+        let at = hertzforge_hal_lanxi::device_id(e.addr());
+        let measured = scan_lanxi(std::slice::from_ref(&at)).remove(0);
+        let listed = measured.module.unwrap().device.outputs;
+        assert_eq!(listed[0].id, format!("{at}/ao1"));
+        assert_eq!(listed.len(), 2);
         assert_eq!(m.in_use, None);
     }
 
@@ -598,6 +637,99 @@ mod tests {
         }
     }
 
+    /// A drive reaches the outputs that were measured and no other, and its caps are what the
+    /// gate asks for: a bound on the abort and one clock.
+    ///
+    /// RED-MUTATION: list a real module's outputs in `look`, or drop `drives_in_set` in
+    /// `resolve_in_build`.
+    #[test]
+    fn only_measured_lanxi_outputs_are_driven_by_one_module_and_by_a_set() {
+        use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
+        let wire = lanxi_emulator::Wire::default();
+        let two = |firmware: &str| {
+            let e = Emulator::start(EmulatorParams {
+                wire: wire.clone(),
+                outputs: 2,
+                firmware: firmware.into(),
+                generator: Some(lanxi_emulator::GeneratorParams::default()),
+                ..EmulatorParams::default()
+            })
+            .unwrap();
+            let at = hertzforge_hal_lanxi::device_id(e.addr());
+            (e, at)
+        };
+        let ((_a, real), (_b, other)) = (module("3160"), module("EMULATED"));
+        let ((_c, one), (_d, next)) = (two("emulated"), two("emulated"));
+        let (_e, alone) = two("emulated, alone");
+        let driving = |sel: LanxiSelection, on: &[(&str, u32)]| LanxiSelection {
+            outputs: on.iter().map(|(at, n)| format!("{at}/ao{n}")).collect(),
+            ..sel
+        };
+        for refused in [
+            driving(sel(&real), &[(&real, 1)]),
+            driving(sel(&one), &[(&other, 1)]),
+            driving(sel(&one), &[(&one, 3)]),
+            // The one that was not measured, after one that was.
+            driving(both(&one, &other), &[(&one, 1), (&other, 1)]),
+            driving(both(&one, &alone), &[(&one, 1), (&alone, 1)]),
+            driving(sel(&alone), &[(&alone, 2)]),
+        ] {
+            let e = refusal(&refused);
+            assert!(
+                matches!(e, StationBuildError::LanxiInputsOnly { .. }),
+                "{e:?}"
+            );
+        }
+        match refusal(&driving(sel(&one), &[(&one, 1), (&one, 1)])) {
+            StationBuildError::LanxiChannels(m) => assert!(m.contains("more than one row"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(build_lanxi(&driving(sel(&alone), &[(&alone, 1)])).is_ok());
+        let mut set = both(&one, &next);
+        set.inputs = vec![format!("{one}/ai1"), format!("{next}/ai1")];
+        let mut single = sel(&one);
+        single.inputs = vec![format!("{one}/ai1"), format!("{one}/ai2")];
+        for asked in [
+            driving(single, &[(&one, 2), (&one, 1)]),
+            driving(set, &[(&next, 1), (&one, 2)]),
+        ] {
+            let mut built = build_lanxi(&asked).unwrap();
+            let row = |index, role| {
+                let mut c = Channel::new(index);
+                c.role = role;
+                c.units = Units::VoltageV;
+                c.interface = hertzforge_channel_table::Interface::SingleEnded;
+                c.sensitivity_mv_per_eu = 1000.0;
+                c.range_max = 1.0;
+                c
+            };
+            let table = ChannelTable {
+                channels: vec![
+                    row(1, ChannelRole::Control),
+                    row(2, ChannelRole::Control),
+                    row(3, ChannelRole::Drive),
+                    row(4, ChannelRole::Drive),
+                ],
+                ..ChannelTable::default()
+            };
+            let acq = hertzforge_hal::AcquisitionConfig::new(65_536.0, 512);
+            built.backend.open().unwrap();
+            built.backend.configure(&table, &acq).unwrap();
+            let caps = built.backend.caps();
+            assert_eq!(caps.max_output_channels, 2);
+            assert!(caps.abort_latency_bound.is_some());
+            let gate = arm_gate(
+                &caps,
+                built.station,
+                Resolution::host_closed_loop(),
+                None,
+                65_536.0,
+            );
+            assert!(gate.is_ok(), "{gate:?}");
+            built.backend.close().unwrap();
+        }
+    }
+
     #[test]
     fn a_lanxi_set_says_who_gave_the_time() {
         let ((_a, one), (_b, two)) = (module("3050"), module("3050"));
@@ -634,8 +766,8 @@ mod tests {
         assert!(build_lanxi(&sel(&at)).is_ok(), "free once it is closed");
     }
 
-    /// The backend claims no abort latency and no shared clock, so the arm gate refuses
-    /// every run that drives, on a module and on the emulator, and arms the Recorder.
+    /// The backend claims no abort latency and no shared clock with no output, so the arm
+    /// gate refuses every run that drives, and arms the Recorder.
     ///
     /// RED-MUTATION: give `LanxiReal` `is_hardware() == false`, or the backend an
     /// abort-latency bound, and the open-loop refusal goes red.

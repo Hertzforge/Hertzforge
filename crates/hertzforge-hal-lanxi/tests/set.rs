@@ -355,7 +355,7 @@ fn each_refusal_of_a_set_names_the_module() {
     says(
         refused(&on, &[(0, 1), (0, 2)], 8192.0),
         &on[1],
-        "no enabled row is on",
+        "no enabled input row is on",
     );
     let mut held = backend(&on[1..], &[(0, 1)], limits());
     held.open().unwrap();

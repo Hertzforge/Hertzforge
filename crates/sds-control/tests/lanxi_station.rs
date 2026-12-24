@@ -678,7 +678,7 @@ async fn a_hammer_test_on_a_lanxi_module_measures_the_structure() {
 /// becomes a simulated run, and nothing on the module is changed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_that_drives_is_refused_on_a_lanxi_module() {
-    for kind in ["3050", "EMULATED"] {
+    for kind in ["3050", "3160"] {
         let (e, at) = module(kind);
         let (mut c, _) = client().await;
         // A run set up on the simulator, whose table has a drive.

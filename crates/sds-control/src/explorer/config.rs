@@ -51,7 +51,7 @@ pub enum StationFigures {
     Ni,
     /// A DT9837A: the same lookahead, and no group delay stated.
     Dt9837,
-    /// A LAN-XI module: the same, though it has no outputs and a run on one is refused.
+    /// A LAN-XI module: the samples it has to have ahead as well, and no group delay stated.
     Lanxi,
 }
 
@@ -63,11 +63,12 @@ impl StationFigures {
         }
     }
 
-    pub fn lookahead_frames(&self, block_frames: usize) -> u32 {
+    pub fn lookahead_frames(&self, fs_hz: f64, block_frames: usize) -> u32 {
         match self {
             StationFigures::Sim { lookahead_frames } => *lookahead_frames,
-            StationFigures::Ni | StationFigures::Dt9837 | StationFigures::Lanxi => {
-                LOOKAHEAD_BLOCKS * block_frames as u32
+            StationFigures::Ni | StationFigures::Dt9837 => LOOKAHEAD_BLOCKS * block_frames as u32,
+            StationFigures::Lanxi => {
+                hertzforge_station::lanxi_lookahead_frames(fs_hz, block_frames) as u32
             }
         }
     }
@@ -613,7 +614,7 @@ impl WireExplorer {
             return (r, None);
         }
         let block_frames = hertzforge_hal::default_block_frames(fs);
-        let lookahead_frames = ctx.station.lookahead_frames(block_frames);
+        let lookahead_frames = ctx.station.lookahead_frames(fs, block_frames);
         let pipeline = pipeline_frames(lookahead_frames, ctx.station.group_delay_frames(fs));
         let df_hz = fs / n as f64;
         let first = |hz: f64| first_point_frames(pipeline, block_frames, fs, hz) as f64 / fs;
