@@ -135,7 +135,7 @@ def held(name):
     return ArticleModel(json.loads((folder / 'model.json').read_text()), (folder / 'model.bin').read_bytes())
 for name, path in (('article_model_partial', bare), ('article_model', altered)):
     project = Project('Bracket')
-    project.add('Article Model', held(name))
+    project.add('Example Bracket Model', held(name))
     project.save(path)
 with h5py.File(altered, 'r+') as f:
     block = f['objects/0000/block']
@@ -170,8 +170,8 @@ try {
 	});
 	const pick = (file) => page.evaluate((f) => localStorage.setItem('e2e.pick', f), file);
 	const select = async () => {
-		await waitFor('the model in the tree', () => tid(page, 'object-Article Model').isVisible());
-		await tid(page, 'object-Article Model').click();
+		await waitFor('the model in the tree', () => tid(page, 'object-Example Bracket Model').isVisible());
+		await tid(page, 'object-Example Bracket Model').click();
 	};
 	/** Run one of the project's own actions, Import or Open, from the action table. */
 	const act = async (name) => {
@@ -194,7 +194,7 @@ try {
 	await select();
 	await waitFor('the page', () => tid(page, 'model-identity').isVisible());
 	await waitFor('the plots', async () => (await page.locator('[data-testid="model-plot"] canvas').count()) >= 3);
-	check('the tree says what the model holds', (await text(page, 'object-Article Model')).includes('Example Bracket, 3 gauges, 2 drives, 2 levels'));
+	check('the tree says what the model holds', (await text(page, 'object-Example Bracket Model')).includes('Example Bracket, 3 gauges, 2 drives, 2 levels'));
 	check('the page says what it is of', (await text(page, 'model-identity')).includes('Example Bracket, EB-100, revision A'));
 	check('it says how it was made', (await text(page, 'model-identity')).includes('By a survey made for the model, on the simulator'));
 	check('it shows the whole hash', (await text(page, 'model-hash')) === HASH);
@@ -234,7 +234,7 @@ try {
 		await pick(file);
 		await act('Open');
 		await waitFor(`the ${name} project`, async () => {
-			if (!(await tid(page, see).isVisible())) await tid(page, 'object-Article Model').click();
+			if (!(await tid(page, see).isVisible())) await tid(page, 'object-Example Bracket Model').click();
 			return tid(page, see).isVisible();
 		});
 		if (name === 'refused') {

@@ -900,15 +900,21 @@ From the top:
   Changed. A check made of another unit reads Compared Only and never becomes the model's verdict.
   Copy Hash copies the whole content hash.
 - **What This Model Is Of** gives the design, the unit, the setup, and how and when it was made.
-  `SIM` beside the name means it was measured on the simulator.
-- **Response at Every Level** draws one gauge's response to one drive with every random level over
+  `SIM` beside the name means it was measured on the simulator. In a project a model is named for its
+  article, such as "Bracket Model".
+- **How the Climb Went** says whether every level was measured, and names each hold a person released:
+  at which level, why the run held, who let it go on and the reason. After an abrupt step the model is
+  not to be relied on near or above that level until you know what changed.
+- **Response at Every Level** names each level by the response it reached against the highest test. The
+  run's own screen names it by what was asked, from its ceiling. The panel draws one gauge's response to one drive with every random level over
   the others. Each level has its own line style and its name in the legend, and its button takes it
   off or puts it back. Where the curves lie on each other the article is linear between those
   levels. Where a peak moves or widens with level it is not. Under the plots are the levels with
   lines on which a drive direction was carried from another level, and those with lines that have no
   response.
 - **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
-  found at, in frequency or in damping, and lists each step from one level to the next. A model
+  found at, in frequency or in damping, and lists each step from one level to the next. A resonance that was not found at a level has no value there
+  and is listed as not found. A model
   stored from a test may have no resonance table, and the page says so.
 - **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
   found, and what was done about it.
@@ -920,7 +926,9 @@ From the top:
 A model whose hashes do not match is refused. The page gives the reason and nothing else, because
 nothing the file says can be trusted. A model is never edited. To correct one, measure again.
 
-In a report, Insert offers **Article Model** once the project holds one. It adds the identity, the
+**Report**, at the top of the page, makes a report of the model from the **Article model** template: the
+identity, how the climb went, the response at every level, the resonances and the checks. It is saved or
+printed like any other report. In any other report, Insert offers **Article Model** once the project holds one. It adds the identity, the
 response at every level for the gauge and the drive picked in the block's pane, the resonances
 against level and the checks.
 

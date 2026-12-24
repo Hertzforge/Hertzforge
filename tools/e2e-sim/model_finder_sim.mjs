@@ -471,7 +471,7 @@ try {
 	check('the exposure is within its budget', /of 1 min|of 60/.test(await text(light, 'mf-exposure')), await text(light, 'mf-exposure'));
 	check('the time driven reads the same in the header and beside the article', (await text(light, 'run-driven')) === (await text(light, 'mf-driven')), `${await text(light, 'run-driven')} and ${await text(light, 'mf-driven')}`);
 	check('nothing on the page scrolls the shell', await fits(light));
-	await both('end');
+	await both('end', (p) => tid(p, 'mf-run').locator('.scroll').evaluate((e) => e.scrollTo(0, 0)));
 	check('a completed run says what to do next', /What to do next/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end-next'));
 	const scroller = tid(light, 'mf-run').locator('.scroll');
 	await scroller.evaluate((e) => e.scrollTo(0, 0));
@@ -515,6 +515,19 @@ try {
 		await p.waitForTimeout(1500);
 		await shot(p, 'model_page', theme);
 	}
+	await tid(light, 'model-report').click();
+	await until(light, 'the report of the model', () => light.getByRole('heading', { name: 'Article Model Report' }).isVisible(), 60_000);
+	await light.waitForTimeout(1500);
+	await shot(light, 'model_report', 'light');
+	const saved = path.join(DATA_ROOT, 'model_report.html');
+	await tid(light, 'report-save').click();
+	await light.getByPlaceholder('/path/to/report.html').fill(saved);
+	await light.getByRole('button', { name: 'Save', exact: true }).last().click();
+	await until(light, 'the saved page', () => fs.existsSync(saved) && fs.statSync(saved).size > 100_000, 30_000);
+	check('the model has a report of its own, saved as a page', fs.readFileSync(saved, 'utf8').includes('Article Model Report'));
+	await tid(light, 'report-print').click();
+	await light.locator('[data-testid="report-print-frame"]').waitFor({ state: 'attached', timeout: 30_000 });
+	check('and is sent to the print dialog', true);
 
 	// ---- 2: an abrupt step ----------------------------------------------------------------------------
 	await light.close();
@@ -548,6 +561,7 @@ try {
 	check('the reason is in the log', true);
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
 	check('the end is said, and the model of what was measured is stored', (await attr(light, 'mf-end', 'data-outcome')) === 'completed' && (await tid(light, 'mf-model').isVisible()), await text(light, 'mf-end'));
+	check('a run let past an abrupt step is no plain Completed, on its card and in the header', /After 1 Hold Was Released/.test(await text(light, 'mf-end')) && /Hold Released/.test(await text(light, 'run-state')), await text(light, 'run-state'));
 	const tried = await light.locator('[data-testid^="mf-step-"]').evaluateAll((els) => els.map((e) => e.dataset.outcome));
 	check('the burst cut at the abrupt step says it was cut, and why', tried.includes('cut') && /Cut/.test(await text(light, 'mf-steps')), await text(light, 'mf-steps'));
 	await both('end_after_hold', (p) => tid(p, 'mf-steps').scrollIntoViewIfNeeded());
