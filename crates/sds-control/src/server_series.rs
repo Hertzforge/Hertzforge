@@ -131,6 +131,10 @@ fn not_recorded(why: String) -> MethodError {
 
 fn words(method: &str, e: &MethodError) -> String {
     match e.reason {
+        // A reloaded page is enough for this one, and the person who reads it can put it right.
+        Some("not_controller") => "The person the series goes on for no longer holds the seat \
+                                   (not_controller). Take control, then release the series."
+            .to_owned(),
         Some(r) => format!("{method} was refused ({r}): {}", e.message),
         None => format!("{method} failed: {}", e.message),
     }

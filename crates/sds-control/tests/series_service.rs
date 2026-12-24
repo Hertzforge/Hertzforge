@@ -1181,6 +1181,10 @@ async fn a_series_does_not_go_on_for_a_person_who_left_the_seat() {
     assert_eq!(s["stop"]["rule"], "step_failed", "{s}");
     let why = s["stop"]["why"][0].as_str().unwrap();
     assert!(why.contains("not_controller"), "{why}");
+    assert!(
+        why.contains("Take control") && !why.contains("mimo_random"),
+        "{why}"
+    );
     assert!(s["runs"]["done"].as_u64().unwrap() < 2);
     let before = b.ledger().len();
     assert!(before <= 2, "{before}");
