@@ -307,6 +307,39 @@ A frame may be shorter than the station's delay: the delay is found on a stretch
 own, however short the frame. There is no separate refusal for a short frame. When the delay is too
 long to be found the first survey does not follow the drives, and the run ends `poor_coherence`.
 
+## Changes to the Messages
+
+What a client written for the first version of these messages has to change. Each is described above or in
+`schema/PROTOCOL.md`.
+
+| Where | Was | Is |
+|---|---|---|
+| Verb | | `model_finder.survey_again`, parameters `{}`, a person's, from `finished` while `closing.may_survey_again` is true. The button is Survey Again |
+| Refusal | | `nothing_to_survey`, for that verb |
+| `part`, and `part` of an entry in `surveys` | | `survey_again`: the state goes `starting`, `running`, `finished` again |
+| `closing.verdict` | `drifted`, `changed` | `different`, with `closing.size` `drifted` or `changed` |
+| `closing.verdict` | | `came_back`, after a survey taken again |
+| `closing.label` | Still Coming Back | Not Back Within the Time Allowed (`coming_back`) |
+| `closing.label` | Drifted, Changed by This Run | Different at the End of the Run |
+| `closing`, new members | | `size`, `set_aside`, `original`, `again`, `may_survey_again` |
+| `closing.again` entries | | Verdict `not_measured` besides the others. Labels Came Back After N min, Still Different After N min, Not Measured, Not Judged |
+| `closing.surveys` | Up to 6 | Up to 300 seconds of drive, three surveys at least |
+| `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
+| `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
+| `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |
+| `model.reached_db`, always there | | The highest response measured. `model.highest_db` is the highest level asked for: show the reached one as reached |
+| `end.message` | The climb ended LEVEL, the highest level reached | The climb ended with the level LEVEL, the highest that was measured |
+| `resonances[].by_level` | An entry at every level | Only the levels it was found at, inside the measured band |
+| `record.problem` | | Also says that the folder is gone, or that a survey taken again is not in the log |
+| `plan`, new members | | `longest_s`, `limit_gauge_drop_db` |
+| Setting | | `levels.limit_gauge_drop_db`, 10 dB unless set, 3 to 20 |
+| `estimation.n_pts` | From 64 | 64 to 1,048,576. Every number but the seed is under 2^53 |
+| Error of the check | At the arm | `plant_unknown`, field `config.channels`: the simulator has no structure for the table. It now has one for 1 by 1 and 2 by 1 |
+| `clock.left_s` | One closing survey | The most its repeats may still take, once one did not match |
+| A tripped drive's message | Three decimals | Four |
+| The log | | An entry of kind `survey_again` in the run's folder. An `operator` entry with action `limit_removed` when a person takes a limit gauge out after it was dead |
+| The stored model | | `climb.closing_state` (`unchanged`, `not_back`, `different`, `not_judged`); a hold's note ends with who released it; a level lists only the resonances found in it |
+
 ## What Is Not Built
 
 - Hardware. See Where It Runs.
