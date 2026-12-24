@@ -106,6 +106,7 @@
     },
     "growth_cap_db": 3.0,
     "budget_s": 120.0,
+    "budget_from": "configuration",
     "rows": [
      {
       "part": "opening_survey_1",

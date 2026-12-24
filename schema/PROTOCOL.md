@@ -9745,6 +9745,7 @@ verb that acts needs control; everything that only reads is open to every connec
 | `model_finder.config` | read | `{}` | any | `{"run_id","config","check"}` |
 | `model_finder.set_ceiling` | person only | `{"ceiling_percent","reason"}` | `configured` | `{"state","check"}` |
 | `model_finder.set_protection` | person only | `{"protection","on","reason"}` | `configured` | `{"state","check"}` |
+| `model_finder.set_narrow_dips` | person only | `{"on","reason"}` | `configured` | `{"state","check"}` |
 | `model_finder.arm` | run | `{}` | `configured` | state |
 | `model_finder.start` | run | `{}` | `armed` | state |
 | `model_finder.release` | person only | `{"action","reason"}` | `held` | state |
@@ -9753,8 +9754,9 @@ verb that acts needs control; everything that only reads is open to every connec
 | `model_finder.reset`, `model_finder.clear` | prepare | `{}` | any but live | state |
 | `model_finder.status` | read | `{}` | any | state |
 | `model_finder.log` | read | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
-| `model_finder.frf` | read | `{"gauge","drive"}` | once a survey is done | the frequency response at every level |
+| `model_finder.frf` | read | `{"gauge","drive"}` | once a survey is done | the frequency response at every level and survey |
 | `model_finder.burst` | read | `{"burst","gauge"}` | once a burst has ended | one burst's spectra |
+| `model_finder.live` | read | `{"gauge"}` | any | the spectra of what plays now |
 
 "state" is the `model_finder.status` object below. The event `model_finder.status` carries it to
 every connection at each change and about once a frame while the drives are on;
@@ -9775,6 +9777,11 @@ event.
   test. **`model_finder.set_protection`** turns one of `measured_limit`, `widened_dips` and
   `neighbor_bound` off or on again. Each is a person's, needs a `reason`, and is kept with who and
   when in the state, the log and the record. A new `configure` starts from the protections on.
+- **`model_finder.set_narrow_dips`** turns the last burst with narrow dips on or off
+  (`docs/model-finder.md`, "The Last Burst With Narrow Dips"). It is off until a person turns it on,
+  needs a `reason`, is kept as those are, and is off again after a new `configure`. It needs all
+  three protections: with one off, or turning one off while it is on, the call is refused
+  `config_invalid`.
 
 Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
@@ -9809,7 +9816,7 @@ exposure budget, or would go over a ceiling a person set with `model_finder.set_
 | `levels.ladder_db` | -18, -12, -9, -6, -3, 0 | The levels, dB under the ceiling, rising |
 | `levels.burst_frames` | 32 | Half-overlapped frames averaged at each level |
 | `levels.growth_cap_db` | 3 | How far one line of the drive may grow from burst to burst beyond the step |
-| `levels.exposure_budget_s` | none | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
+| `levels.exposure_budget_s` | three times the plan's | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
 | `identity` | none | What a person states of the article for its model, as in `mimo_random.model.store`. The design's name is `article` when it is not given |
 | `seed` | 1296433153 | The bursts' seed |
 | `operator`, `article`, `notes`, `specification`, `record` | as MIMO Random's | For the run's record |
@@ -9840,17 +9847,19 @@ configuration has errors.
 | `series` | Each test: `name`, `below_highest_db` (0 for the highest), `control_rms` (`{"channel","rms"}` over the band), `shaped_to` (true for the one the bursts are shaped to) |
 | `ceiling_percent`, `ceiling_db` | The ceiling against the highest test, in amplitude and in dB |
 | `burst` | `frames`, `time_s` (one burst with its entry levels and ramps), `entry_db` (the levels a burst enters by, dB under its own) |
-| `growth_cap_db`, `budget_s` | As configured; `budget_s` null without one |
+| `growth_cap_db` | As configured |
+| `budget_s`, `budget_from` | The exposure budget in force, seconds at the ceiling, and where it is from: `configuration`, or `plan` (three times the plan's own) without one configured |
 | `rows` | What will be played, in order (below) |
 | `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
 | `monitors_without_limit` | Monitor channels with no response limit |
 
-A row is `part` (`opening_survey_1`, `opening_survey_2`, `level`, `closing_survey`), `level_db` (dB
+A row is `part` (`opening_survey_1`, `opening_survey_2`, `level`, `narrow_dips`, `closing_survey`), `level_db` (dB
 under the ceiling; null for a survey), `response_db` and `response_percent` (against the highest
 test), `control_rms` (each control's rms asked for; a survey is flat in drive, so its figures are the
 reference's at that level), `start_s` (when it would start, from the first), `time_s`,
 `full_level_s` and `ceiling_s`. A half step that a run adds after a level-dependent step, a level
-tried again and the noise floor are not in the plan.
+tried again and the noise floor are not in the plan. The drive a level will take is not known before
+the survey: `next` in the state has it for one burst at a time.
 
 ### Model Finder Run State
 
@@ -9862,20 +9871,26 @@ tried again and the noise floor are not in the plan.
 | `state` | `configured`, `starting` (the station is being opened), `armed`, `running`, `held`, `stopping`, `finished` |
 | `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`; null before the start and after the end |
 | `plan` | The plan, as above |
+| `identity` | `design` (`name` and, as stated, `part_number` and `revision`) and `unit`, null or its members. There from the configuration on, whether or not a model is stored |
 | `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
 | `protections` | The three protections, below |
+| `narrow_dips` | The last burst with narrow dips: `on`, `label`, `settings` (`least_shift_percent`, `carried_share`, `growth_cap_db`) and `changed`, as a protection has them |
 | `progress` | `next_db`: the lowest planned level not yet measured, dB under the ceiling, or null; `levels_done` and `levels_planned`; `driven_s`: seconds the drives have been on in finished parts; `left_s`: the plan's seconds not yet played |
+| `clock` | `started_unix`, null before the start; `elapsed_s`, the time since then with every hold and pause in it, at rest once the run has ended; `driven_s`, as in `progress` and with the burst that is playing; `left_s`, seconds of drive to come: the rest of the burst playing, every burst in `upcoming` and the surveys left |
+| `playing` | The burst in progress, below. Null between bursts, in a survey and at a hold |
+| `next` | The next burst as the model in hand predicts it, below, while the climb stands between two bursts. Null otherwise |
+| `upcoming` | The bursts still to come, in order, half steps and levels tried again included: `asked_db`, `response_db`, `kind`. The one that is playing is not in it |
 | `surveys` | Each survey done: `part`, `started_unix`, `time_s`, `ceiling_s` |
 | `repeat` | After the second survey: `reading` (how far the two differ in their worst third octave, percent), `noise` (what averaging alone would read), and `current_below` and `changed_above`, the gates set from them. Null before |
 | `bursts` | Every burst in order, below |
 | `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey |
-| `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s` and `left_s`, null without a budget; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
+| `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s`, the budget in force, and `left_s`; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
 | `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `label`, `message`, `reading`, `current_below`, `changed_above`. The verdict is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. Null before |
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
-| `end` | Null, or `{"outcome","message","emergency_stop","by","at_unix"}` |
+| `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at"}`, below |
 
 Every gauge and drive is named by its channel table `index`.
 
@@ -9884,7 +9899,7 @@ Every gauge and drive is named by its channel table `index`.
 
 | Protection | What it does | `settings` |
 |---|---|---|
-| `measured_limit` | Reads the running spectrum of every watched gauge each frame against the full-level limit. A burst is cut when it passes it, and stays at a lower entry level when the next is predicted over it | `cut_db`, `hold_db`, `early_db`, `false_cut_percent` |
+| `measured_limit` | Reads the running spectrum of every watched gauge each frame against the full-level limit. A burst is cut when it passes it, and stays at a lower entry level when the next is predicted over it | `cut_db`, `hold_db`, `early_db`, `false_cut_percent`, and `move_shift_percent` and `move_db`: a burst stays where it is when its response, with a resonance moved by that much, would read that far over the limit |
 | `widened_dips` | Widens each dip the drive has at a resonance, so that a resonance that moves stays in it | `shift_percent`, `slack_db` |
 | `neighbor_bound` | Bounds each line of the drive against its neighbors, so that a deep anti-resonance calls for no spike | `octaves`, `over_db` |
 
@@ -9894,7 +9909,7 @@ Every gauge and drive is named by its channel table `index`.
 |---|---|
 | `n` | Its number, from 1 |
 | `asked_db`, `response_db` | The level asked for, under the ceiling and against the highest test |
-| `kind` | `ladder`, `half_step` (added after a level-dependent step) or `retry` (after a hold or a cut) |
+| `kind` | `ladder`, `half_step` (added after a level-dependent step) `retry` (after a hold or a cut) or `narrow_dips` (the last burst with narrow dips) |
 | `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
 | `reached_db` | The level it ended at, under the ceiling; null when it was never played |
 | `stages_db` | The levels it entered by, dB under the one asked |
@@ -9903,7 +9918,9 @@ Every gauge and drive is named by its channel table `index`.
 | `drives` | `channel`, `rms_v` at the level reached, `ceiling_percent` |
 | `headroom` | Per watched gauge (controls and limits): `channel`, `headroom_db`, `hz`: how far the worst line stayed under the full-level limit. Empty when the burst left no level |
 | `worst_measured` | `{"over_db","channel","hz","frames","stage_db"}`: the worst line of the averaged spectrum against the full-level limit, negative below it; few frames read high by scatter. Or null |
+| `highest` | The same of the running reading that came nearest to being cut on, over the whole burst. Or null |
 | `worst_expected` | `{"over_db","channel","hz"}`: the same for the response to the drive's expected spectrum, without the scatter. Or null |
+| `over_limit` | Null, or the time the response is estimated to have stood over its limit: `time_s`, and `equivalents`, each an `exponent` and the `seconds` at the limit that would do the same damage by a fatigue curve of that exponent |
 | `lowered_lines` | Lines where the drive was lowered, by cause: `neighbor_bound`, `widened_dips`, `growth_cap`, `response_limits` |
 | `verdict` | The step's verdict, or null when the burst left none |
 
@@ -9914,14 +9931,42 @@ Every gauge and drive is named by its channel table `index`.
 | `as_predicted` | As Predicted | Goes to the next level |
 | `level_dependent` | Level Dependent and Smooth | Goes on, with a half step first when `half_step` is true |
 | `abrupt` | Abrupt | Holds until a person releases it |
+| `not_judged` | Not Judged | Holds until a person releases it: the averages scatter too much to tell |
 
-with `reasons` (each in words; what made it more than as predicted), `error_rms_db` and
+with `reasons` (the measurement's own words, one for each thing that made it more than as predicted), `error_rms_db` and
 `away_rms_db` (one value per control: measured over predicted across the band, and away from every
 resonance), `share_of_bound` (the largest change as a share of its bound; over 1 is abrupt) and
 `half_step`.
 
+**`next`**, and `playing.predicted`, is a burst at the level it asks for, as the model it is shaped
+from predicts it:
+
+| Member | Meaning |
+|---|---|
+| `asked_db`, `response_db`, `kind` | As in a burst. A half step has its own level here |
+| `gauges` | `{"channel","rms"}` for every gauge, over the band |
+| `drives` | `channel`, `rms_v`, and `ceiling_percent`, that as a share of the drive's ceiling |
+| `ratings` | For each rating of a shaker given with one: `channel`, `label`, `predicted`, `rating`, `percent` |
+| `refused` | Why it would not be played, each in words. Empty when it would |
+
+**`playing`**:
+
+| Member | Meaning |
+|---|---|
+| `asked_db`, `response_db`, `kind` | As in a burst |
+| `stages_db`, `stage`, `level_db` | The levels it goes through, dB under the one asked for, the last 0; the place in that list it is at, from 0; and that level, dB under the ceiling |
+| `settling` | Whether the article is settling at that level, so that nothing is averaged yet |
+| `frames`, `frames_planned` | Frames averaged at that level, and what it is to have |
+| `burst_frames`, `burst_frames_planned` | The same over all its levels |
+| `held` | `{"over_db","channel","hz"}` of the line that would pass its limit at the next level, when it stays where it is. Or null |
+| `time_s`, `ceiling_s` | Seconds driven so far, and as seconds at the ceiling |
+| `highest` | As in a burst, so far |
+| `predicted` | As above |
+
 **`hold`** is `{"what","message","reasons","part","since_unix","actions"}`. `actions` lists what
-`release` takes now. `what` is `abrupt` (the last step), `not_repeatable` (the two opening surveys
+`release` takes now. `what` is `abrupt` (the last step), `not_judged` (the averages of the last step
+scatter too much to judge it; `continue` goes to the next level), `far_over` (a burst read far over a
+response limit; `continue` goes to the closing survey and no higher level is played), `not_repeatable` (the two opening surveys
 differ), `not_reached` (a level was tried as often as allowed; `continue` goes to the closing
 survey), `overloaded` or `survey_over_limit` (`continue` plays the part again). Every hold has the
 drives at zero and is a person's to release.
@@ -9932,19 +9977,35 @@ drives at zero and is a person's to release.
 folder when the run ends on its own or by a stop, once both opening surveys are measured. An aborted
 run stores none.
 
-**`end.outcome`**: `completed`; `budget` (the exposure budget ended the climb); `refused_level` (the
-next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold);
+**`end.outcome`**: `completed`; `budget` (the exposure budget, or the most bursts a run may play,
+ended the climb); `refused_level` (the
+next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold, or
+released a `far_over` one);
 `operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
 `failed`.
 
+**`end.reason`** names why a run `failed`, when it is one of these, and is null otherwise:
+
+| `reason` | Why |
+|---|---|
+| `poor_coherence` | The gauges do not follow the drives in the first survey: its median coherence is under one half. A station delay too long to be found reads the same way |
+| `limit_in_noise` | A gauge's noise with the drives at zero is too near its limit for the limit to be watched |
+| `control_gauge` | A control gauge does not answer the drives, or reads far under the others or its reference while another gauge is near its limit |
+| `survey_too_low` | The survey did not reach its level |
+
+**`end.stopped_at`** is where in its frame an aborted or tripped run was when the drives went to zero:
+`{"samples","of"}`, the samples of that frame the station had returned and the samples of a whole one.
+Equal when the stop came between two frames; null when nothing was playing.
+
 ### Model Finder Spectra
 
-`model_finder.frf` answers `{"run_id","gauge","drive","unit","frequency_hz","levels"}`: at each level
+`model_finder.frf` answers `{"run_id","gauge","drive","unit","frequency_hz","levels","surveys"}`: at each level
 measured, `level` (0 for the survey), `level_db` (under the ceiling, null for the survey),
 `magnitude`, `phase_deg` and `coherence` (the gauge's multiple coherence) on `frequency_hz`, and
 `singular_values`, one list per drive, the largest first, of the response from the drives to the
 controls. `unit` is the gauge's per volt. A level holds each direction it did not drive from the
-level before it.
+level before it. `surveys` has the same members, with `part` in place of `level` and `level_db`, for
+`opening_survey_2` and `closing_survey` once each is done; the first survey is level 0.
 
 `model_finder.burst` answers `{"run_id","burst","gauge","unit","frequency_hz","asked","predicted",
 "measured","limit","drives"}` for burst `n`, PSDs at the level it reached: `asked` (null for a gauge
@@ -9952,8 +10013,16 @@ that is not a control), `predicted` (from the model in hand before it), `measure
 no level), `limit` (the full-level limit; null for a monitor without one) and `drives`, each
 `{"channel","psd"}`.
 
-Both are JSON numbers and take every k-th line, k the smallest whole step that leaves 1024 or fewer.
-What is played now has no spectrum: a burst's are there once it has ended.
+`model_finder.live` answers `{"run_id","gauge","unit","what","part","asked_db","kind","stage_db",
+"frames","frequency_hz","asked","predicted","measured","limit","worst"}` as of the last
+`model_finder.status`. `what` is `survey`, `burst`, `next_burst` (between two bursts: its prediction,
+nothing measured) or `nothing`, and it is never refused for having nothing to show. `asked`,
+`predicted` and `measured` are PSDs at the level under way, `stage_db` under the one asked for;
+`measured` is the average of `frames` frames there and null before the first. `asked`, `predicted`,
+`asked_db`, `kind` and `stage_db` are null in a survey. `limit` is as in `model_finder.burst`. `worst`
+is the line of any watched gauge nearest to its limit, or furthest over it, as `{"over_db","channel","hz"}`.
+
+All are JSON numbers and take every k-th line, k the smallest whole step that leaves 1024 or fewer.
 
 ## Station Calibration
 

@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 231,
+ "method": "model_finder.set_narrow_dips",
+ "params": {
+  "on": true,
+  "reason": "The resonances are to be measured at their own level."
+ }
+}

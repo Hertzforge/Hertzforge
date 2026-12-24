@@ -189,6 +189,7 @@
    "identity": {
     "design": {
      "name": "Bracket",
+     "part_number": "B-1",
      "revision": "B"
     },
     "unit": {
