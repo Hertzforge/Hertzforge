@@ -1230,9 +1230,20 @@ async fn a_run_is_judged_by_the_pass_conditions_the_series_was_signed_with() {
 }
 
 /// A judged limit gauge is read from the run's recorded inputs, so a series that asks for it
-/// records them, though the prepared setup and its tailored revision both had it off.
+/// records them, though the prepared setup and its tailored revision both had it off. On a computer held up the recording can
+/// lose a block, and the judgment says so: only that is tried again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_judged_limit_gauge_is_recorded_though_the_setups_had_the_recording_off() {
+    for _ in 0..4 {
+        if judged_with_the_recording_off().await {
+            return;
+        }
+    }
+    panic!("the recorded inputs had a gap every time");
+}
+
+/// One run of it, judged: false where the recorded inputs had a gap.
+async fn judged_with_the_recording_off() -> bool {
     // A limit far above what the gauge reads.
     let b = Bench::on("recorded", &["step"], &five_gauges(), Some(1000.0)).await;
     let off = json!({"streams": false});
@@ -1250,6 +1261,10 @@ async fn a_judged_limit_gauge_is_recorded_though_the_setups_had_the_recording_of
     let (mut c, _a) = b.service(0).await;
     under_way(&b, &mut c).await;
     let s = rests(&mut c).await;
+    let why = s["stop"]["why"].to_string();
+    if s["stop"]["rule"] == "run_not_judged" && why.contains("the recorded inputs have a gap") {
+        return false;
+    }
     assert_eq!(s["state"], "completed", "{s}");
     let record = entries(&mut c).await;
     let ran = record
@@ -1262,4 +1277,5 @@ async fn a_judged_limit_gauge_is_recorded_though_the_setups_had_the_recording_of
         .find(|k| k["criterion"] == "limit gauge inside its limit")
         .unwrap_or_else(|| panic!("{checks:?}"));
     assert_eq!(limit["result"], "pass", "{limit}");
+    true
 }

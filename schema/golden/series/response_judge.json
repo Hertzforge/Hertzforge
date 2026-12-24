@@ -12,10 +12,10 @@
       "module": "random",
       "run_uid": "golden-random"
     },
-    "verdict": "pass",
+    "verdict": "fail",
     "counts": {
-      "passed": 5,
-      "failed": 0,
+      "passed": 4,
+      "failed": 1,
       "not_judged": 0
     },
     "checks": [
@@ -70,8 +70,8 @@
         "measure": "alarms",
         "test": "at most",
         "limit": 0,
-        "measured": 0,
-        "result": "pass",
+        "measured": 2,
+        "result": "fail",
         "why": null
       }
     ],
@@ -92,11 +92,11 @@
         "value": "none"
       }
     ],
-    "seal": "sha256:377d6079f5a8898e9a7b405e4f5762cebfad7a7146bba5410b64c7372fa9f109",
+    "seal": "sha256:e8ff9c3b3e14b6d35f7471ee29d6d90952b8a23681f09b47c441aa2acf917fd7",
     "judged_on": "the spectra kept at full level, loop 9, record 1 of control_psd",
     "stretch": "",
     "alarms": {
-      "at_level": 0,
+      "at_level": 2,
       "before": 0
     },
     "folder": "/data/runs/random/20261223T120500Z_Golden_Random"

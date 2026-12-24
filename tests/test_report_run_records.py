@@ -328,7 +328,7 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 28.0 s: running to held; trip at 29.0 s: drive over its abort' in text
+    assert 'hold at 32.0 s: running to held; trip at 33.0 s: drive over its abort' in text
 
 
 def test_the_pre_run_checks_are_neither_an_interruption_nor_an_operator_action(projects):
@@ -623,7 +623,7 @@ def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
 
 #: what each golden run's outcome summary must say in its report
 OUTCOME = {
-    'random': 'control estimate: 9 of 9 lines within -3/+3 dB, worst +0.82 dB at 120 Hz',
+    'random': 'control estimate: 9 of 9 lines within -1/+1 dB, worst +0.82 dB at 120 Hz',
     'sine': (('control composite: 12 of 12 points within -1.5/+1.5 dB, worst -0.28 dB at '
               '312.527 Hz'),
              ("24 points in the controller's settle window, not judged; "

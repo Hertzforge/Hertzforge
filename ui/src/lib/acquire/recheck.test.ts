@@ -157,6 +157,7 @@ describe('the check of a setup follows the channel table and the station', () =>
 		// Nothing is edited and nothing else changes from here.
 		busy = false;
 		const lost = asked;
-		await until(() => asked > lost, 'the check asked for again', ASK_AGAIN_MS + 4000);
-	});
+		// A second check lost before this makes the wait twice as long.
+		await until(() => asked > lost, 'the check asked for again', 2 * ASK_AGAIN_MS + 8000);
+	}, 20_000);
 });
