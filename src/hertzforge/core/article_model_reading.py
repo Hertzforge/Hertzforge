@@ -256,13 +256,30 @@ ABRUPT = ('The response jumped between levels here. Do not rely on the model bet
           'and the one below it, or above it, until what changed is known.')
 
 
+#: how the closing survey read when the model was stored: a word, a mark, and
+#: what was measured. None says why
+CLOSING = {
+    'unchanged': ('Unchanged by the Climb', 'pass',
+                  'The closing survey matched the opening one.'),
+    'not_back': ('Not Back Within the Time Allowed', 'returning',
+                 'The article was still coming back when the closing surveys ended.'),
+    'different': ('Different at the End of the Climb', 'warn',
+                  'The closing surveys did not match and did not see it coming back. '
+                  'A low-level survey later will show whether it recovers.'),
+    'not_judged': ('Not Judged', 'unknown',
+                   'The closing survey could not be compared with the opening one.')}
+
+#: the mark of a survey taken after the climb, by its verdict
+AGAIN = {'current': 'pass', 'different': 'warn'}
+
+
 def _asked(climb: Mapping[str, Any], burst: Mapping[str, Any]) -> float:
     """What a burst was asked for against the model's level reference, as a
     level says it; the climb's record has it against the climb's ceiling."""
     return float(burst['asked_db'] + 20.0 * np.log10(climb['ceiling_share']))
 
 
-def climb(model: ArticleModel) -> dict[str, Any] | None:
+def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any] | None:
     """How the climb that made the model went, for a reader who must decide
     whether to use it.
 
@@ -270,6 +287,9 @@ def climb(model: ArticleModel) -> dict[str, Any] | None:
     ----------
     model : hertzforge.io.article_model.ArticleModel
         The model.
+    later : sequence of mapping, optional
+        The surveys taken of the article after the climb, as its run's log has
+        them (`io.article_model_files.later_surveys`).
 
     Returns
     -------
@@ -277,8 +297,12 @@ def climb(model: ArticleModel) -> dict[str, Any] | None:
         `ended` and `ended_words`; `abrupt`, a row for each burst whose
         response jumped, with its `asked_db`, the `level` that holds it (None
         when none does) and the `reasons` recorded; `abrupt_words`, what that
-        means (None with no such burst); and `notes`, the maker's own, which
-        say who released a hold and how the closing survey came out. None for
+        means (None with no such burst); `notes`, the maker's own, which
+        say who released a hold and how the closing survey came out; `closing`,
+        how the closing survey read when the model was stored (`state`,
+        `label`, `mark` and `message`; None when the model does not say); and
+        `again`, each later survey's `when`, `by`, `label`, `mark` and
+        `message`. None for
         a model no climb made.
     """
     held = model.header.get('climb')
@@ -289,7 +313,23 @@ def climb(model: ArticleModel) -> dict[str, Any] | None:
               for burst in held['bursts'] if burst.get('verdict', {}).get('step') == 'abrupt']
     return {'ended': held['ended'], 'ended_words': _words(ENDED, held['ended']),
             'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None,
-            'notes': list(held.get('notes', ()))}
+            'notes': list(held.get('notes', ())), 'closing': _closing(held.get('closing_state')),
+            'again': [_again(survey, model.header['provenance']['measured'].get('utc_offset_s'))
+                      for survey in later]}
+
+
+def _closing(state: str | None) -> dict[str, str] | None:
+    if state is None:
+        return None
+    label, mark, message = CLOSING.get(state, (state, 'unknown', ''))
+    return {'state': state, 'label': label, 'mark': mark, 'message': message}
+
+
+def _again(survey: Mapping[str, Any], offset_s: float | None) -> dict[str, str]:
+    mark = 'fail' if survey.get('size') == 'changed' else AGAIN.get(survey['verdict'], 'unknown')
+    return {'when': moment({'unix': survey['started_unix'],
+                            'utc_offset_s': offset_s}), 'by': str(survey.get('by') or ''),
+            'label': survey['label'], 'mark': mark, 'message': survey['message']}
 
 
 # --- which directions were measured -----------------------------------------------

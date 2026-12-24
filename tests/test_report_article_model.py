@@ -9,7 +9,7 @@ import dataclasses
 import json
 
 import pytest
-from test_article_model_project import held
+from test_article_model_project import GOLDEN, held
 
 from hertzforge import Project
 from hertzforge.core import article_model_reading as reading
@@ -125,6 +125,21 @@ def test_a_climb_with_an_abrupt_change_is_told_and_the_level_a_resonance_left():
     table = section._resonances(reading.resonance_tracks(changed))
     assert table['rows'][-1][1:4] == ['1', '-5.7', 'Not found at this level']
     assert section._climb(model) == [], 'a model no climb made has nothing to say'
+
+
+def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
+    from hertzforge.io import article_model
+
+    model = article_model.read(GOLDEN / 'article_model_climb')
+    header = copy.deepcopy(model.header)
+    header['climb']['closing_state'] = 'different'
+    changed = dataclasses.replace(model, header=header)
+    later = [{'verdict': 'current', 'size': None, 'label': 'Came Back After 25 min', 'by': 'Shell',
+              'message': 'It matches the opening one.', 'started_unix': 1794241500.0}]
+    (said,) = section._climb(changed, later)
+    first = said['text'].index('At the end of the climb: △ Different at the End of the Climb.')
+    since = said['text'].index('by Shell: ✓ Came Back After 25 min. It matches the opening one.')
+    assert first < since
 
 
 def test_the_checks_give_each_verdict_by_word_and_mark():

@@ -18,14 +18,14 @@ station.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
 from hertzforge.core import article_model_reading as reading
 from hertzforge.core.article_model import ArticleModel, empty_ledger
-from hertzforge.io import article_model, article_model_convert
+from hertzforge.io import article_model, article_model_convert, article_model_files
 
 from . import views as v
 from .descriptors import json_type
@@ -131,7 +131,7 @@ def _read(method: str, given: dict[str, Any], project: Any) -> dict[str, Any]:
     else:
         model = article_model.read(given['path'])
     if method == 'article_model.read':
-        said = summary(model)
+        said = summary(model, held.later_surveys if held is not None else None)
         if held is not None:
             del said['path']
             said['object'] = given['object']
@@ -206,9 +206,11 @@ def _checked(method: str, params: Any) -> dict[str, Any]:
     return given
 
 
-def summary(model: article_model.ArticleModel) -> dict[str, Any]:
+def summary(model: article_model.ArticleModel,
+            later: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """What a model holds, in its header's own words, once it is read: its
-    hashes are verified, or there is no answer."""
+    hashes are verified, or there is no answer. The surveys taken after its run
+    are `later`, or those its folder's run logged."""
     header = model.header
     identity = header['identity']
     levels = []
@@ -232,7 +234,8 @@ def summary(model: article_model.ArticleModel) -> dict[str, Any]:
            'storage': header['storage'], 'level_reference': header['level_reference'],
            'levels': levels, 'highest_level': model.highest_level(),
            'validity': header['validity']}
-    climbed = reading.climb(model)
+    climbed = reading.climb(model, article_model_files.later_surveys(model.folder)
+                            if later is None and model.folder else later or ())
     if climbed is not None:
         out['climb'] = climbed
     if 'unit' in identity:

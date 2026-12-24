@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosing, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -31,7 +31,8 @@ export const FINDER_PART_WORDS: Record<FinderPart | FinderRowPart, string> = {
 	opening_survey_2: 'Opening Survey, Repeated',
 	climb: 'Climb',
 	level: 'Level',
-	closing_survey: 'Closing Survey'
+	closing_survey: 'Closing Survey',
+	survey_again: 'Survey Again'
 };
 
 export const FINDER_PHASE_WORDS: Record<string, string> = {
@@ -63,7 +64,8 @@ export const HOLD_WORDS: Record<FinderHoldWhat, string> = {
 	not_repeatable: 'Held: The Opening Surveys Differ',
 	not_reached: 'Held: A Level Was Not Reached',
 	overloaded: 'Held: An Input Overloaded',
-	survey_over_limit: 'Held: The Survey Went Over a Limit'
+	survey_over_limit: 'Held: The Survey Went Over a Limit',
+	limit_gauge: 'Held: A Limit Gauge Reads Far Too Low'
 };
 
 /** What Continue does after each hold, as the service takes it. */
@@ -74,12 +76,13 @@ export const CONTINUE_WORDS: Record<FinderHoldWhat, string> = {
 	not_repeatable: 'accepts the two surveys as they are and climbs.',
 	not_reached: 'goes to the closing survey.',
 	overloaded: 'plays the part again.',
-	survey_over_limit: 'plays the part again.'
+	survey_over_limit: 'plays the part again.',
+	limit_gauge: 'goes to the closing survey. No higher level is played, since the gauge may not be guarding its limit.'
 };
 export const END_CLIMB_WORDS = 'goes straight to the closing survey and stores the model.';
 
 /** The holds a person should read as gone wrong, not as a question of judgement. */
-export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit'];
+export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit', 'limit_gauge'];
 
 /** What ended the run, by its name, and what to do about it. */
 export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: string }> = {
@@ -97,8 +100,13 @@ export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: st
 	far_over: { title: 'Climb Ended: A Burst Read Far Over a Limit', next: 'Look at the article and at that gauge before anything else is played. The model holds the levels measured. Find out why the response was so far from its prediction before you climb again.' },
 	law_failed: { title: 'Failed: A Drive Could Not Be Worked Out', next: 'Check that every drive moves the control gauges. If two drives do the same, take one out. Then start again.' },
 	not_worked_out: { title: 'Failed: A Result Could Not Be Worked Out', next: 'Read the message above. Check that no gauge is dead or overloaded and start again. If it happens again, keep the run folder and report it.' },
-	station_failed: { title: 'Failed: The Station Did Not Answer', next: "Check the station's connection and that nothing else uses it. Then start again." }
+	station_failed: { title: 'Failed: The Station Did Not Answer', next: "Check the station's connection and that nothing else uses it. Then start again." },
+	limit_gauge: { title: 'Climb Ended: A Limit Gauge Read Far Too Low', next: 'Check that gauge, its cable and its mounting: while it reads low, its limit protects nothing. The model holds the levels measured. If the gauge is sound, a resonance moved away from it; raise Limit Gauge Drop only when you know that.' },
+	record_incomplete: { title: "Failed: The Run's Folder Is Not Complete", next: "Note what the article has seen from this screen: the folder may not have it. Check that the folder's disk is there and has room, and that nothing deletes from it. Then start a new run." }
 };
+
+/** The same two names after another end: before a level was played there is no model, and a stop, an abort or a trip came first. */
+const LIMIT_GAUGE_DEAD = { title: 'Failed: A Limit Gauge Does Not Answer', next: 'No level was played. Check that gauge, its cable and its input, and start again. A person may also turn its limit off on the Channels tab; the next run records who did.' };
 
 /** What a person does next, after each other way a run ends. */
 export const NEXT_WORDS: Record<FinderOutcome, string> = {
@@ -118,7 +126,9 @@ const SHORT_OF_PLAN = (done: number, planned: number) => ({ title: `Completed, $
 /** How a run ended and what to do next, in plain words. A run that a person let past a hold is never a plain "Completed". */
 export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = [], progress?: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'>): { title: string; next: string } {
 	const short = end.outcome === 'completed' && progress && progress.levels_done < progress.levels_planned ? SHORT_OF_PLAN(progress.levels_done, progress.levels_planned) : undefined;
-	const named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
+	let named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
+	if (end.reason === 'limit_gauge' && end.outcome === 'failed') named = LIMIT_GAUGE_DEAD;
+	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
 	const said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
 	const past = released.filter((r) => r.action === 'continue');
 	if (end.outcome !== 'completed' || !past.length) return said;
@@ -135,7 +145,8 @@ const HELD_FOR: Record<FinderHoldWhat, string> = {
 	not_repeatable: 'the opening surveys differed',
 	not_reached: 'the level was not reached',
 	overloaded: 'an input overloaded',
-	survey_over_limit: 'the survey went over a limit'
+	survey_over_limit: 'the survey went over a limit',
+	limit_gauge: 'a limit gauge read far under its prediction'
 };
 
 /** One hold that a person released: at which level and why the run held, who let it go on and the reason given. */
@@ -168,10 +179,10 @@ export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>
 }
 
 /** How far the article's resonances depend on level, in a sentence; null when none was followed. */
-export function dependsWords(resonances: FinderResonance[], closing: Pick<Closing, 'verdict'> | null): string | null {
+export function dependsWords(resonances: FinderResonance[], closing: Pick<FinderClosing, 'verdict'> | null): string | null {
 	const moved = resonances.filter((r) => r.by_level.length > 1).sort((a, b) => Math.abs(b.change_percent) - Math.abs(a.change_percent));
 	if (!moved.length) return null;
-	const back = closing?.verdict === 'current' ? ' The closing survey found it back where it was.' : '';
+	const back = closing?.verdict === 'current' ? ' The closing survey found it back where it was.' : closing?.verdict === 'came_back' ? ' A survey taken again after the run found it back where it was.' : '';
 	const top = moved[0];
 	if (Math.abs(top.change_percent) < 1) return 'No resonance moved by as much as 1% from the survey to the highest level it was found at.';
 	const more = moved.filter((r) => Math.abs(r.change_percent) >= 1).length - 1;
@@ -216,17 +227,29 @@ export const BURST_OUTCOME_WORDS: Record<FinderBurst['outcome']['what'], string>
 
 export const BURST_KIND_WORDS: Record<FinderBurst['kind'], string> = { ladder: '', half_step: 'Half Step', retry: 'Tried Again' };
 
-const CLOSING_MARKS: Record<FinderClosingVerdict, Mark> = { current: 'pass', coming_back: 'returning', drifted: 'warn', changed: 'fail', not_judged_setup: 'unknown', not_judged_burst: 'unknown', compared_only: 'compared' };
-export const closingMark = (v: FinderClosingVerdict): Mark => CLOSING_MARKS[v] ?? 'unknown';
-
-type Closing = NonNullable<FinderRun['closing']>;
+const CLOSING_MARKS: Record<FinderReading['verdict'], Mark> = { current: 'pass', came_back: 'pass', coming_back: 'returning', different: 'warn', not_judged_setup: 'unknown', not_judged_burst: 'unknown', not_measured: 'unknown', compared_only: 'compared' };
+/** The mark of a comparison with the opening survey; one that differs a lot has a shape of its own. */
+export const closingMark = (r: Pick<FinderReading, 'verdict' | 'size'>): Mark => (r.verdict === 'different' && r.size === 'changed' ? 'fail' : (CLOSING_MARKS[r.verdict] ?? 'unknown'));
 
 /** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
-export function closingHelp(c: Pick<Closing, 'verdict' | 'surveys'>): string | null {
+export function closingHelp(c: Pick<FinderReading, 'verdict'>): string | null {
 	if (c.verdict === 'current') return 'The article came back from the climb. This does not say that it responds alike at every level.';
-	if (c.verdict === 'coming_back') return null; // the service's own sentence says it all
-	if (c.verdict !== 'drifted' && c.verdict !== 'changed') return null;
-	return 'The closing surveys did not come nearer to the opening one in all the time allowed. Look at the article and its mounting before it is driven again.';
+	if (c.verdict === 'came_back') return 'The article had not come back when the run ended. This does not say that it responds alike at every level.';
+	return null;
+}
+
+/** One gauge that a survey left out, and what to look at. */
+export const setAsideWords = (a: FinderSetAside, name: (channel: number) => string): string =>
+	a.silent ? `${name(a.channel)} reads only its noise floor.` : `${name(a.channel)} reads ${a.under_db.toFixed(1)} dB under what the opening survey predicts; the others read ${a.others_db.toFixed(1)} dB under it at most.`;
+export const SET_ASIDE_HELP = 'It is left out of the comparison. Check the gauge, its cable and its mounting before you trust the reading.';
+
+/** What Survey Again plays and what it adds to the exposure, said before it is pressed. */
+export function againWords(r: Pick<FinderRun, 'plan' | 'exposure'>): string | null {
+	const row = r.plan.rows.find((x) => x.part === 'closing_survey');
+	if (!row) return null;
+	const after = r.exposure.ceiling_s + row.ceiling_s;
+	const over = after > r.exposure.budget_s ? ', which is over it' : '';
+	return `Plays one more survey at ${Number(row.response_percent.toPrecision(2))}% of the highest test for ${timeWords(row.time_s)}, which counts as ${timeWords(row.ceiling_s)} at the ceiling. The article would then have seen ${timeWords(after)} of the budget of ${timeWords(r.exposure.budget_s)}${over}.`;
 }
 
 /** A stored model's levels: how many, and the highest response measured, with what was asked beside it when they differ. */
@@ -271,6 +294,7 @@ export interface Playing {
 export function playingNow(r: Pick<FinderRun, 'state' | 'part' | 'playing' | 'next' | 'bursts'>): Playing | null {
 	if (r.state !== 'running' || !r.part) return null;
 	if (r.part === 'noise') return { title: FINDER_PART_WORDS.noise, line: 'Measuring with the drives at zero.' };
+	if (r.part === 'survey_again') return { title: FINDER_PART_WORDS.survey_again, line: 'Playing once at a low level, to compare with the opening survey.' };
 	if (r.part !== 'climb') return { title: FINDER_PART_WORDS[r.part], line: r.part === 'closing_survey' ? 'Playing at a low level, again until the article is back or its time is up.' : 'Playing at a low level.' };
 	const title = `Burst ${r.bursts.length + 1}`;
 	const at = (b: { asked_db: number; kind: FinderBurst['kind'] }) => [shortLevel(b.asked_db), BURST_KIND_WORDS[b.kind].toLowerCase()].filter(Boolean).join(', ');

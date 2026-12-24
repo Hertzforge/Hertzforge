@@ -11,6 +11,7 @@ import {
 	FINDER_PROTECTIONS,
 	type FinderBurst,
 	type FinderChanged,
+	type FinderClosing,
 	type FinderCheck,
 	type FinderConfig,
 	type FinderEndReason,
@@ -46,11 +47,13 @@ export type ModelFinderMockHost = Pick<ShockMockHost, 'speed' | 'own' | 'otherRu
 	/** The burst whose step is abrupt, from 1; none when absent. */
 	abruptAt?: number;
 	/** What that burst holds as; an abrupt step when absent. */
-	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over'>;
+	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge'>;
 	/** The first survey cannot be used, for this reason. */
 	failsAs?: FinderEndReason;
 	/** The closing survey reads as an article on its way back. */
 	comingBack?: boolean;
+	/** The article differs at the end, and in this many surveys taken again after it. */
+	differs?: number;
 	/** The connection is an agent's: what only a person may do is refused it. */
 	isAgent?: (conn: MockConnection) => boolean;
 };
@@ -131,6 +134,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			ceiling_db: round(ceiling_db),
 			burst: { frames: c.levels?.burst_frames ?? 32, time_s: PART_S, entry_db: [-6, -3] },
 			growth_cap_db: c.levels?.growth_cap_db ?? 3,
+			limit_gauge_drop_db: c.levels?.limit_gauge_drop_db ?? 10,
 			budget_s: c.levels?.exposure_budget_s ?? round(3 * sum('ceiling_s')),
 			budget_from: c.levels?.exposure_budget_s == null ? 'plan' : 'configuration',
 			rows: list,
@@ -280,6 +284,35 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		};
 	}
 
+	function closingOf(): FinderClosing {
+		const rest = { current_below: 5, changed_above: 10, set_aside: [], original: null, again: [] };
+		if (host.comingBack) return { ...rest, verdict: 'coming_back', size: 'drifted', label: 'Not Back Within the Time Allowed', message: 'The article was not back within the time allowed.', reading: 7.5, surveys: 12, after_s: 11 * PART_S, may_survey_again: true };
+		if (host.differs !== undefined) return { ...rest, verdict: 'different', size: 'changed', label: 'Different at the End of the Run', message: 'The closing survey does not match the opening one. A low-level survey later will show whether it recovers.', reading: 24, surveys: 3, after_s: 2 * PART_S, may_survey_again: true };
+		return { ...rest, verdict: 'current', size: null, label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.', reading: 1.6, surveys: 1, after_s: 0, may_survey_again: false };
+	}
+
+	/** A survey taken again has ended, or was stopped before it was measured. */
+	function againDone(measured: boolean) {
+		if (timer) clearInterval(timer);
+		timer = null;
+		const r = run as FinderRun;
+		const c = r.closing as FinderClosing;
+		const still = c.again.filter((a) => a.verdict === 'different').length < (host.differs ?? 0);
+		const said = !measured
+			? { verdict: 'not_measured' as const, size: null, label: 'Not Measured', message: 'The survey 1 min after the run was not measured. It was stopped.', reading: null }
+			: still
+				? { verdict: 'different' as const, size: 'drifted' as const, label: 'Still Different After 1 min', message: 'A survey taken 1 min after the run does not match the opening one.', reading: 8 }
+				: { verdict: 'current' as const, size: null, label: 'Came Back After 1 min', message: 'A survey taken 1 min after the run matches the opening one.', reading: 2 };
+		const back = measured && !still;
+		const again = [...c.again, { ...said, set_aside: [], started_unix: Date.now() / 1000, since_run_s: 40, time_s: measured ? PART_S : 0, ceiling_s: measured ? 0.02 : 0, by }];
+		const { verdict, size, label, message, reading, set_aside } = c;
+		const closing: FinderClosing = { ...c, again, ...(back ? { verdict: 'came_back' as const, size: null, label: said.label, message: said.message, reading: 2, original: { verdict, size, label, message, reading, set_aside }, may_survey_again: false } : {}) };
+		const ceiling_s = round(r.exposure.ceiling_s + (measured ? 0.02 : 0));
+		say('survey_again', said.message);
+		update({ state: 'finished', part: null, closing, exposure: { ...r.exposure, ceiling_s } });
+	}
+	let by = '';
+
 	/** The part in hand has ended: what it left, then the next one. */
 	function partDone() {
 		const r = run as FinderRun;
@@ -297,14 +330,14 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			if (what) {
 				if (timer) clearInterval(timer);
 				timer = null;
-				queue = [more === null || what === 'far_over' ? 'closing_survey' : 'climb'];
-				if (what === 'far_over') [outcome, endedBy] = ['climb_ended', 'far_over'];
-				const said = { abrupt: 'The last step was abrupt.', not_judged: 'The last step could not be judged.', far_over: 'A burst read far over a response limit.' }[what];
+				queue = [more === null || what === 'far_over' || what === 'limit_gauge' ? 'closing_survey' : 'climb'];
+				if (what === 'far_over' || what === 'limit_gauge') [outcome, endedBy] = ['climb_ended', what];
+				const said = { abrupt: 'The last step was abrupt.', not_judged: 'The last step could not be judged.', far_over: 'A burst read far over a response limit.', limit_gauge: 'A limit gauge read far under its prediction.' }[what];
 				return update({ state: 'held', hold: { what, message: `${said} The drives are at zero until a person releases the run.`, reasons: what === 'far_over' ? ['Gauge 1 read 7.5 dB over its limit at 143.00 Hz, over 2 frames at the level asked for.'] : (b.verdict?.reasons ?? []), part: 'climb', since_unix: at_unix, actions: ['continue', 'end_climb'] } });
 			}
 			queue = [more === null ? 'closing_survey' : 'climb'];
 		} else if (part !== 'noise') {
-			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: host.comingBack ? { verdict: 'coming_back', label: 'Not Back Within the Time Allowed', message: 'The article was not back within the time allowed.', reading: 7.5, current_below: 5, changed_above: 10, surveys: 12, after_s: 11 * PART_S } : { verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.', reading: 1.6, current_below: 5, changed_above: 10, surveys: 1, after_s: 0 } } : {}) };
+			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: closingOf() } : {}) };
 		}
 		if (part === 'opening_survey_1' && host.failsAs) return finish('failed', 'The run could not go on: The gauges do not follow the drives.', null, true, host.failsAs);
 		if (!queue.length) return finish(outcome, outcome === 'completed' ? 'The climb reached its ceiling.' : 'The climb was ended at a hold.', null, false, outcome === 'completed' ? null : endedBy);
@@ -348,7 +381,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		isLive,
 		liveId: () => (isLive() ? (run?.run_id ?? null) : null),
 		seatExpired: () => {
-			if (run && isLive()) finish('safe_stop', 'Nobody held control, so the drives were ramped down.', null);
+			if (run?.end && isLive()) againDone(false);
+			else if (run && isLive()) finish('safe_stop', 'Nobody held control, so the drives were ramped down.', null);
 		},
 		methods: {
 			'model_finder.configure': (params, conn) => {
@@ -413,7 +447,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				const reason = reasonOf(params);
 				if (action === 'end_climb') {
 					queue = ['closing_survey'];
-					[outcome, endedBy] = ['climb_ended', r.hold.what === 'far_over' ? 'far_over' : 'ended_at_hold'];
+					[outcome, endedBy] = ['climb_ended', r.hold.what === 'far_over' || r.hold.what === 'limit_gauge' ? r.hold.what : 'ended_at_hold'];
 				}
 				say('operator', `released with ${action}: ${reason}`);
 				clock = 0;
@@ -423,12 +457,30 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				play();
 				return run;
 			},
+			'model_finder.survey_again': (_params, conn) => {
+				host.own(conn);
+				person(conn);
+				simOnly();
+				const r = need('survey_again', 'finished');
+				if (!r.closing?.may_survey_again) refuse('nothing_to_survey', 'This run has nothing to survey again.');
+				by = host.clientName(conn);
+				update({ state: 'starting', part: null });
+				clock = 0;
+				update({ state: 'running', part: 'survey_again' });
+				timer = setInterval(() => {
+					clock += (TICK_MS / 1000) * host.speed;
+					if (clock >= PART_S) againDone(true);
+				}, TICK_MS);
+				return run;
+			},
 			'model_finder.stop': (_params, conn) => {
-				if (run && isLive()) finish('operator_stop', 'The run was stopped.', host.clientName(conn));
+				if (run?.end && isLive()) againDone(false);
+				else if (run && isLive()) finish('operator_stop', 'The run was stopped.', host.clientName(conn));
 				return state();
 			},
 			'model_finder.abort': (_params, conn) => {
-				if (run && isLive()) finish('aborted', 'The run was aborted.', host.clientName(conn), true);
+				if (run?.end && isLive()) againDone(false);
+				else if (run && isLive()) finish('aborted', 'The run was aborted.', host.clientName(conn), true);
 				return state();
 			},
 			'model_finder.reset': (_params, conn) => {
@@ -458,7 +510,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 					const mag = frequency_hz.map((f) => 1 / Math.hypot(1 - (f / f0) ** 2, (0.05 * f) / f0));
 					return { level, level_db, magnitude: mag, phase_deg: frequency_hz.map((f) => (-180 / Math.PI) * Math.atan2((0.05 * f) / f0, 1 - (f / f0) ** 2)), coherence: frequency_hz.map(() => 0.99), singular_values: r.plan.drives.map((_, k) => mag.map((m) => m / (k + 1))) };
 				});
-				return { run_id: r.run_id, gauge: params.gauge, drive: params.drive, unit: 'g/V', frequency_hz, levels, surveys: r.surveys.slice(1).map(({ part }) => ({ part, magnitude: levels[0].magnitude.map((m) => 1.01 * m), phase_deg: levels[0].phase_deg, coherence: levels[0].coherence, singular_values: levels[0].singular_values })) };
+				return { run_id: r.run_id, gauge: params.gauge, drive: params.drive, unit: 'g/V', frequency_hz, levels, surveys: r.surveys.slice(1).map(({ part }) => ({ part: part as 'closing_survey', magnitude: levels[0].magnitude.map((m) => 1.01 * m), phase_deg: levels[0].phase_deg, coherence: levels[0].coherence, singular_values: levels[0].singular_values })) };
 			},
 			'model_finder.frf_matrix': (params) => {
 				if (!run?.surveys.length) refuse('nothing_measured', 'Nothing is measured yet.');

@@ -24,6 +24,7 @@
 		<input id="mf-title" class="field" bind:value={d.title} disabled={finder.locked} autocomplete="off" data-testid="mf-title" />
 		<Findings items={(finder.fieldErrors.title ?? []).map((message) => ({ level: 'error' as const, message }))} />
 	</div>
+	<p class="aq-small aq-muted" data-testid="mf-design-why">The design is needed: it names the model, and a test that starts from the model compares it with the article on the station.</p>
 	<MimoModelIdentity mimo={host} disabled={finder.locked} idPrefix="mf-id" />
 	<Findings {items} testid="mf-identity-said" />
 </section>

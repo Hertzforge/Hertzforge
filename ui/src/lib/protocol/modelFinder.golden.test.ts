@@ -20,17 +20,20 @@ const keys = (o: object) => Object.keys(o).sort();
 const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'released', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
 const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'lowered_lines', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
 
+const CLOSING_KEYS = ['after_s', 'again', 'changed_above', 'current_below', 'label', 'may_survey_again', 'message', 'original', 'reading', 'set_aside', 'size', 'surveys', 'verdict'];
+
 const row = (index: number, role: ChannelRow['role']) => ({ index, role, enabled: true, description: `${role} ${index}` }) as unknown as ChannelRow;
 
 describe('the Model Finder goldens', () => {
 	it('are all here', () => {
 		expect(FILES).toEqual([
+			'event_model_finder_came_back.json',
 			'event_model_finder_failed.json',
 			'event_model_finder_finished.json',
 			'event_model_finder_next.json',
 			'event_model_finder_playing.json',
 			'event_model_finder_status.json',
-			...['arm', 'burst', 'configure', 'frf', 'frf_matrix', 'live', 'release', 'set_ceiling', 'set_protection', 'start', 'stop'].map((m) => `request_model_finder_${m}.json`),
+			...['arm', 'burst', 'configure', 'frf', 'frf_matrix', 'live', 'release', 'set_ceiling', 'set_protection', 'start', 'stop', 'survey_again'].map((m) => `request_model_finder_${m}.json`),
 			'response_error_model_finder_simulator_only.json',
 			'response_model_finder_burst.json',
 			'response_model_finder_frf.json',
@@ -83,9 +86,19 @@ describe('the Model Finder goldens', () => {
 		expect(s.state).toBe('finished');
 		expect(s.model?.content_hash).toMatch(/^sha256:/);
 		expect(s.model?.folder).toMatch(/model$/);
-		expect(keys(s.closing!)).toEqual(['after_s', 'changed_above', 'current_below', 'label', 'message', 'reading', 'surveys', 'verdict']);
+		expect(keys(s.closing!)).toEqual(CLOSING_KEYS);
 		expect(s.end?.reason).toBe('ended_at_hold');
 		expect(isFinderRun({ run_id: null, state: 'none' } as FinderState)).toBe(false);
+	});
+
+	it('a run surveyed again keeps the reading it ended with beside each later one', () => {
+		const s = readJson('event_model_finder_came_back.json').data as FinderRun;
+		expect(keys(s)).toEqual(STATE_KEYS);
+		expect(keys(s.closing!)).toEqual(CLOSING_KEYS);
+		expect([s.closing!.verdict, s.closing!.original?.verdict, s.closing!.may_survey_again]).toEqual(['came_back', 'different', false]);
+		expect(s.closing!.again.map((a) => a.verdict)).toEqual(['different', 'current']);
+		for (const a of s.closing!.again) for (const k of ['by', 'ceiling_s', 'label', 'message', 'reading', 'since_run_s', 'size', 'started_unix', 'time_s', 'verdict']) expect(a).toHaveProperty(k);
+		expect(s.surveys.filter((x) => x.part === 'survey_again')).toHaveLength(2);
 	});
 
 	it('a burst that plays says where it is, and the one to come what it is predicted to do', () => {

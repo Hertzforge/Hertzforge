@@ -63,7 +63,18 @@ export interface ArticleModelSummary {
 		abrupt: { asked_db: number; level: number | null; reasons: string[] }[];
 		abrupt_words: string | null;
 		notes: string[];
+		/** How the closing survey read when the model was stored; null when the model does not say. */
+		closing: ArticleModelSurvey & { state: string } | null;
+		/** The surveys a person took after the climb, from its run's log. */
+		again: (ArticleModelSurvey & { when: string; by: string })[];
 	};
+}
+
+/** One reading of the article against the opening survey. */
+export interface ArticleModelSurvey {
+	label: string;
+	mark: 'pass' | 'returning' | 'warn' | 'fail' | 'unknown';
+	message: string;
 }
 
 export interface ArticleModelLevelRow {

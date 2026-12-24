@@ -1636,6 +1636,8 @@ def save_article_model(model: ArticleModel, group: h5py.Group) -> None:
     text('ledger', model.ledger)
     if model.imported_by is not None:
         text('imported_by', model.imported_by)
+    if model.later_surveys:
+        text('later_surveys', model.later_surveys)
 
 
 def load_article_model(group: h5py.Group) -> ArticleModel:
@@ -1654,6 +1656,7 @@ def load_article_model(group: h5py.Group) -> ArticleModel:
 
     model = ArticleModel(held('header'), group['block'][()].tobytes(), held('ledger'))
     model.imported_by = held('imported_by')
+    model.later_surveys = held('later_surveys') or []
     return model
 
 

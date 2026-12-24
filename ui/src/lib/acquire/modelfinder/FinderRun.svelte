@@ -59,7 +59,9 @@
 	const later = $derived((s?.upcoming ?? []).slice(s?.next ? 1 : 0));
 	const surveyed = (part: string) => s?.surveys.find((x) => x.part === part);
 	/** A run that is over promises nothing more. */
-	const ended = $derived(s?.state === 'finished');
+	const ended = $derived(!!s?.end);
+	/** The closing survey's own reading, which a survey taken again does not replace. */
+	const closed = $derived(s?.closing?.original ?? s?.closing ?? null);
 	const notMeasured = $derived(ended ? 'Not measured' : 'To come');
 	/** The survey's own frame, which the service's state does not carry. */
 	const surveyFrame = $derived(finder.driven.frame ? ` Frame ${finder.driven.frame} of ${finder.driven.frames}.` : '');
@@ -171,7 +173,9 @@
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playingStep(s)}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="marks"><FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if closed}<span class="marks"><FinderMark mark={closingMark(closed)} word={closed.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							{#each s.closing?.again ?? [] as a, i (i)}<li data-testid="mf-step-again"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="marks"><FinderMark mark={closingMark(a)} word={a.label} /></span></li>{/each}
+							{#if s.part === 'survey_again' && playing}<li class="on"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span></li>{/if}
 						</ol>
 					</section>
 

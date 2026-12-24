@@ -67,12 +67,20 @@ describe('the article model page', () => {
 	});
 
 	it('says that the response jumped in the climb, what that means and who let the run go on', async () => {
-		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', notes: ['Continued after a hold: go on (by A. Operator)'] };
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', notes: ['Continued after a hold: go on (by A. Operator)'], closing: null, again: [] };
 		const jumped = await page({ read: { ...goldenAnswer('read'), climb } });
 		expect(jumped.html).toMatch(/data-testid="model-climb" data-abrupt="1"/);
 		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
 		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, abrupt: [], abrupt_words: null } } })).text).not.toContain('Jumped');
 		expect((await page()).html).not.toContain('model-climb');
+	});
+
+	it('keeps the closing reading the model was stored with beside each later survey', async () => {
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, notes: [], closing: { state: 'different', label: 'Different at the End of the Climb', mark: 'warn', message: 'It did not match.' }, again: [{ when: '2026-12-24 10:00 UTC', by: 'Shell', label: 'Came Back After 25 min', mark: 'pass', message: 'It matches the opening one.' }] };
+		const { html, text } = await page({ read: { ...goldenAnswer('read'), climb } });
+		expect(text).toMatch(/At the end of the climb .*Different at the End of the Climb .*Surveyed again 2026-12-24 10:00 UTC, by Shell .*Came Back After 25 min/);
+		expect(html).toContain('data-state="different"');
+		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, closing: null, again: [] } } })).html).not.toContain('model-closing');
 	});
 
 	it('tells every verdict by its word and a shape of its own', async () => {

@@ -30,6 +30,8 @@ export interface FinderLevels {
 	ladder_db?: number[];
 	burst_frames?: number;
 	growth_cap_db?: number;
+	/** How far under its prediction a gauge with a limit may read before the climb is held, dB. */
+	limit_gauge_drop_db?: number;
 	/** Seconds at the ceiling the whole run may put on the article; null for three times the plan's. */
 	exposure_budget_s?: number | null;
 }
@@ -64,7 +66,8 @@ export interface FinderConfigureParams {
 
 export type FinderRowPart = 'opening_survey_1' | 'opening_survey_2' | 'level' | 'closing_survey';
 export type FinderSurveyPart = Exclude<FinderRowPart, 'level'>;
-export type FinderPart = 'noise' | FinderSurveyPart | 'climb';
+/** `survey_again` is a survey a person asked for after the run: the plan has no row for it. */
+export type FinderPart = 'noise' | FinderSurveyPart | 'climb' | 'survey_again';
 
 export interface FinderRms {
 	channel: number;
@@ -103,6 +106,7 @@ export interface FinderPlan {
 	ceiling_db: number;
 	burst: { frames: number; time_s: number; entry_db: number[] };
 	growth_cap_db: number;
+	limit_gauge_drop_db: number;
 	budget_s: number;
 	/** Whether a person set the budget or the service took three times the plan's exposure. */
 	budget_from: 'configuration' | 'plan';
@@ -263,10 +267,11 @@ export interface FinderResonance {
 	change_percent: number;
 	survey_damping_percent: number;
 	damping_percent: number;
+	/** Only the levels it was found at. */
 	by_level: { level_db: number | null; hz: number; damping_percent: number }[];
 }
 
-export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit';
+export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit' | 'limit_gauge';
 export type FinderReleaseAction = 'continue' | 'end_climb';
 
 export interface FinderHold {
@@ -289,7 +294,52 @@ export interface FinderRelease {
 	at_unix: number;
 }
 
-export type FinderClosingVerdict = 'current' | 'coming_back' | 'drifted' | 'changed' | 'not_judged_setup' | 'not_judged_burst' | 'compared_only';
+export type FinderClosingVerdict = 'current' | 'coming_back' | 'different' | 'came_back' | 'not_judged_setup' | 'not_judged_burst' | 'compared_only';
+
+/** A gauge that fell quiet in a survey, which the comparison leaves out. */
+export interface FinderSetAside {
+	channel: number;
+	/** How far it fell, and how far the other gauges did. */
+	under_db: number;
+	others_db: number;
+	/** It reads only its noise floor. */
+	silent: boolean;
+}
+
+/** What one comparison with the opening survey came to. */
+export interface FinderReading {
+	verdict: FinderClosingVerdict | 'not_measured';
+	/** For an article that differs: how large that is against the two gates. */
+	size: 'drifted' | 'changed' | null;
+	label: string;
+	message: string;
+	reading: number | null;
+	set_aside?: FinderSetAside[];
+}
+
+/** A survey a person asked for after the run. */
+export interface FinderSurveyAgain extends FinderReading {
+	started_unix: number;
+	since_run_s: number;
+	time_s: number;
+	ceiling_s: number;
+	by: string;
+}
+
+export interface FinderClosing extends FinderReading {
+	verdict: FinderClosingVerdict;
+	current_below: number | null;
+	changed_above: number | null;
+	/** How many were taken, and the seconds driven after the climb when the last began. */
+	surveys: number;
+	after_s: number;
+	set_aside: FinderSetAside[];
+	/** What the run ended with, once a later survey changed the reading above. */
+	original: FinderReading | null;
+	again: FinderSurveyAgain[];
+	/** Whether a person may ask for one more now. */
+	may_survey_again: boolean;
+}
 
 export interface FinderModel {
 	folder: string;
@@ -309,7 +359,7 @@ export interface FinderModel {
 export type FinderOutcome = 'completed' | 'budget' | 'refused_level' | 'climb_ended' | 'operator_stop' | 'safe_stop' | 'aborted' | 'tripped' | 'failed';
 
 /** What ended the run, by name. */
-export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'far_over', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed'] as const;
+export const FINDER_END_REASONS = ['not_reached', 'exposure_budget', 'most_bursts', 'drive_ceiling', 'response_limit', 'shaker_rating', 'ended_at_hold', 'far_over', 'limit_gauge', 'poor_coherence', 'limit_in_noise', 'control_gauge', 'survey_too_low', 'law_failed', 'not_worked_out', 'station_failed', 'record_incomplete'] as const;
 export type FinderEndReason = (typeof FINDER_END_REASONS)[number];
 
 export interface FinderEnd {
@@ -348,7 +398,7 @@ export interface FinderRun {
 	upcoming: { asked_db: number; response_db: number; kind: FinderBurstKind }[];
 	protections: Record<FinderProtectionId, FinderProtection>;
 	progress: { next_db: number | null; levels_done: number; levels_planned: number; driven_s: number; left_s: number };
-	surveys: { part: FinderSurveyPart; started_unix: number; time_s: number; ceiling_s: number }[];
+	surveys: { part: FinderSurveyPart | 'survey_again'; started_unix: number; time_s: number; ceiling_s: number }[];
 	repeat: { reading: number; noise: number; current_below: number; changed_above: number } | null;
 	bursts: FinderBurst[];
 	resonances: FinderResonance[];
@@ -356,7 +406,7 @@ export interface FinderRun {
 	hold: FinderHold | null;
 	/** Each hold a person released, in order. */
 	released: FinderRelease[];
-	closing: { verdict: FinderClosingVerdict; label: string; message: string; reading: number | null; current_below: number | null; changed_above: number | null; /** How many were taken, and the seconds driven after the climb when the last began. */ surveys: number; after_s: number } | null;
+	closing: FinderClosing | null;
 	model: FinderModel | null;
 	model_problem: string | null;
 	record: { folder: string; streams: boolean; problem: string | null } | null;

@@ -42,7 +42,8 @@ import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
-import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
+import { findingWords } from './finderSetup';
 import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
@@ -50,7 +51,7 @@ const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.model_finder.held.v1';
 const LOG_LIMIT = 500;
 
-const isSurvey = (part: string | null): boolean => !!part && part.endsWith('_survey') || !!part?.startsWith('opening_survey');
+const isSurvey = (part: string | null): boolean => part === 'survey_again' || (!!part && part.endsWith('_survey')) || !!part?.startsWith('opening_survey');
 
 function browserStorage(): Storage | null {
 	try {
@@ -251,7 +252,7 @@ export class ModelFinderStore {
 		};
 		for (const [k, v] of Object.entries(this.local)) for (const m of v) add(k, m);
 		if (this.current) {
-			for (const e of this.current.errors) add(this.keyFor(e), e.message);
+			for (const e of this.current.errors) add(this.keyFor(e), findingWords(e));
 			for (const [k, v] of Object.entries(this.refErrors)) for (const m of v) add(`series.${k}.reference`, m);
 		}
 		return out;
@@ -304,6 +305,11 @@ export class ModelFinderStore {
 		return releaseAction(this.verbContext, action, reason);
 	}
 
+	/** Whether a person may survey the finished run's article again, and why not. */
+	get again(): ActionState {
+		return surveyAgainAction({ ...this.verbContext, run: this.now });
+	}
+
 	/** Whether the ceiling and the protections can be changed now, and why not. */
 	get setting(): ActionState {
 		return settingAction(this.verbContext);
@@ -348,7 +354,8 @@ export class ModelFinderStore {
 			state: chipState(s.state),
 			phase: s.state === 'running' && s.part ? s.part : s.state,
 			title: s.title,
-			end: s.end ? ({ outcome: s.end.outcome, message: s.end.message, at_s: null, level_db: null, trip: null } as unknown as RunHead['end']) : null,
+			// a survey taken again is live while the run it belongs to has its end already
+			end: s.end && s.state === 'finished' ? ({ outcome: s.end.outcome, message: s.end.message, at_s: null, level_db: null, trip: null } as unknown as RunHead['end']) : null,
 			record: this.record
 		};
 	}
@@ -361,7 +368,7 @@ export class ModelFinderStore {
 	get elapsed(): number | null {
 		const n = this.now;
 		if (!n || this.zeroMs === null) return null;
-		return n.state === 'finished' ? n.clock.elapsed_s : Math.max(n.clock.elapsed_s, (this.tick - this.zeroMs) / 1000);
+		return n.end ? n.clock.elapsed_s : Math.max(n.clock.elapsed_s, (this.tick - this.zeroMs) / 1000);
 	}
 	/** Seconds driven and still to drive. A survey is counted by its frames, since the service sends no state while one plays. */
 	get driven(): { driven_s: number; left_s: number; frame: number | null; frames: number | null } {
@@ -370,7 +377,8 @@ export class ModelFinderStore {
 		const { driven_s, left_s } = n.clock;
 		const live = this.live;
 		if (n.state !== 'running' || !isSurvey(n.part) || live?.what !== 'survey' || live.run_id !== n.run_id || live.part !== n.part) return { driven_s, left_s, frame: null, frames: null };
-		const whole = n.plan.rows.find((r) => r.part === n.part)?.time_s ?? 0;
+		const row = n.part === 'survey_again' ? 'closing_survey' : n.part;
+		const whole = n.plan.rows.find((r) => r.part === row)?.time_s ?? 0;
 		const played = Math.min(whole, live.frames * n.plan.grid.frame_s);
 		// what the clock says already of this survey is not counted twice
 		const before = n.surveys.reduce((s, x) => s + x.time_s, 0) + n.bursts.reduce((s, b) => s + b.time_s, 0);
@@ -475,11 +483,13 @@ export class ModelFinderStore {
 	}
 
 	async sync(): Promise<void> {
+		const seen = this.events;
 		try {
 			const [status, served] = await Promise.all([this.control.request<FinderState>('model_finder.status'), this.control.request<FinderConfigResult>('model_finder.config')]);
 			this.syncError = null;
 			this.served = served;
-			this.onStatus(status);
+			// a state event that came meanwhile is newer than this answer
+			if (this.events === seen) this.onStatus(status);
 		} catch (err) {
 			this.syncError = toRefusal('Read the control service', err).message;
 			return;
@@ -489,7 +499,10 @@ export class ModelFinderStore {
 
 	private onStatus(s: FinderState) {
 		const was = isFinderRun(this.status) ? this.status : null;
-		if (regresses(was, s)) return;
+		// A finished run goes live again only for a survey taken again, whose states carry the run's
+		// end; one from before the end has none and is older than what is shown.
+		const again = isFinderRun(s) && s.end !== null && finderIsLive(s);
+		if (!again && regresses(was, s)) return;
 		this.status = s;
 		const id = s.run_id;
 		this.countFrom(isFinderRun(s) ? s : null, was);
@@ -794,6 +807,12 @@ export class ModelFinderStore {
 	releaseHold(action: FinderReleaseAction, reason: string): Promise<boolean> {
 		if (!this.holdAction(action, reason).enabled) return Promise.resolve(false);
 		return this.verb(action === 'continue' ? 'Continue' : 'End the Climb', 'model_finder.release', { action, reason: reason.trim() });
+	}
+
+	/** One more low-level survey of the finished run's article, compared with the opening one. The drives come on at once. */
+	surveyAgain(): Promise<boolean> {
+		if (!this.again.enabled) return Promise.resolve(false);
+		return this.verb('Survey Again', 'model_finder.survey_again');
 	}
 
 	/** Turn a protection off or on again: a person's act, with a reason. */

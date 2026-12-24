@@ -983,6 +983,9 @@ class Project(dict):
                 with contextlib.suppress(ValueError):
                     self.link(*added, name=os.path.basename(str(path)))
         else:
+            held = self._held_already(result)
+            if held is not None:
+                return [held]
             added = [self.add(_single_name(result), result)]
             if large:
                 refer(added[0], '')
@@ -990,6 +993,23 @@ class Project(dict):
         # computed from the file's objects, not read from it, so the
         # index lists what the file holds and these follow it
         return added + self._transformed_on_import(added)
+
+    def _held_already(self, read: Any) -> str | None:
+        """For an article model the project already holds, its name: it is
+        one measurement, and a second copy of it would say nothing new. One
+        read with more of the surveys taken after its run gives them to the
+        held one. None for anything else."""
+        if not isinstance(read, ArticleModel):
+            return None
+        for name, obj in self.items():
+            if not isinstance(obj, ArticleModel) or obj.model_hash != read.model_hash:
+                continue
+            if len(read.later_surveys) > len(obj.later_surveys):
+                obj.later_surveys = read.later_surveys
+                return name
+            if obj == read:
+                return name
+        return None
 
     def _transformed_on_import(self, added: Sequence[str]) -> list[str]:
         """For a run read with its channel table, the rows of each

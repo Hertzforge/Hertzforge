@@ -38,6 +38,8 @@ CAPTION = 'Article model'
 PATTERN_NAMES = ('solid', 'dashed', 'dotted', 'dash-dot', 'long dash', 'dash-dot-dot',
                  'short dash', 'long dash-dot')
 
+#: the marks of a survey compared with the opening one
+SURVEY_MARKS = {'pass': '✓', 'returning': '↺', 'warn': '△', 'fail': '✕'}
 #: the mark beside each verdict's word
 MARKS = {'current': '✓', 'drifted': '△', 'changed': '✕', 'compared_only': '○'}
 
@@ -75,7 +77,7 @@ def build(block: Mapping[str, Any], objects: Mapping[str, Any],
     except ArticleModelError as refusal:
         return [_text(f'**{caption}: refused.** This model cannot be trusted as it stands, so '
                       f'nothing it holds is shown. {_sentence(str(refusal))}')]
-    out = [_identity(model, caption), *_climb(model), *_responses(model, block)]
+    out = [_identity(model, caption), *_climb(model, held.later_surveys), *_responses(model, block)]
     tracks = reading.resonance_tracks(model)
     out.append(_resonances(tracks) if tracks['tracks'] else _text(
         '**Resonances against level:** '
@@ -176,11 +178,12 @@ def _identity(model: ReadModel, caption: str) -> dict[str, Any]:
             'rows': [[item, str(value or 'Not stated')] for item, value in rows]}
 
 
-def _climb(model: ReadModel) -> list[dict[str, Any]]:
-    """How the climb went, when there is more to say than that it completed."""
+def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
+    """How the climb went, when there is more to say than that it completed,
+    and how the article read at its end and in each survey since."""
     from ..core import article_model_reading as reading
 
-    said = reading.climb(model)
+    said = reading.climb(model, later)
     if said is None:
         return []
     lines = [said['ended_words']] if said['ended'] != 'completed' else []
@@ -190,9 +193,18 @@ def _climb(model: ReadModel) -> list[dict[str, Any]]:
                      + ' '.join(map(_sentence, row['reasons'])))
     lines += [said['abrupt_words']] if said['abrupt'] else []
     lines += [_sentence(note) for note in said['notes']]
+    if said['closing']:
+        lines.append(_survey('At the end of the climb', said['closing']))
+    lines += [_survey(f'Surveyed again {row["when"]}{" by " * bool(row["by"])}{row["by"]}', row)
+              for row in said['again']]
     if not lines:
         return []
     return [_text('**How the climb went:**\n\n' + '\n'.join(f'- {line.strip()}' for line in lines))]
+
+
+def _survey(when: str, row: Mapping[str, Any]) -> str:
+    """One reading against the opening survey, by mark and word."""
+    return f'{when}: {SURVEY_MARKS.get(row["mark"], "–")} {row["label"]}. {row["message"]}'
 
 
 def _count(n: int, what: str) -> str:

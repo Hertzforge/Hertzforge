@@ -962,7 +962,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 |---|---|---|
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
-| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
+| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept. The project of a connection that broke off is kept for 10 minutes, and of a page that went away (close code 1001: a reload, or a closed tab) for 1 minute; a page keeps its session across a reload |
 | `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
@@ -1007,7 +1007,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity","climb"?}` |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |

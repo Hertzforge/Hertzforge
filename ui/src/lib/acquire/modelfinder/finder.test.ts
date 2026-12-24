@@ -6,10 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { FINDER_END_REASONS, type FinderPlan, type FinderBurstSpectra, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun } from '$lib/protocol/modelFinder';
 import type { ChannelRow } from '$lib/protocol/types';
 import { newBreakpoint } from '../setup';
-import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
-import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
+import { finderActions, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { timeWords } from '$lib/model/modelWords';
+import { againWords, BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -177,6 +178,40 @@ describe('what a Model Finder run offers', () => {
 	});
 });
 
+describe('the bounds the service holds', () => {
+	it('names a limit gauge drop and a frame it would refuse, and calls what the simulator plays a structure', () => {
+		const at = (drop: number, n_pts: number) => {
+			const d = defaultFinderSetup();
+			d.levels.limit_gauge_drop_db = drop;
+			d.estimation.n_pts = n_pts;
+			const e = localErrors(d, []);
+			return [e['levels.limit_gauge_drop_db']?.[0], e['estimation.n_pts']?.[0]];
+		};
+		expect(defaultFinderSetup().levels.limit_gauge_drop_db).toBe(10);
+		expect([at(3, 1048576), at(20, 64)]).toEqual([[undefined, undefined], [undefined, undefined]]);
+		expect(at(2.9, 2097152)).toEqual(['From 3 to 20 dB.', 'The frame is a power of two from 64 to 1,048,576 samples, such as 2048 or 4096.']);
+		expect(findingWords({ reason: 'plant_unknown', message: 'the plant "A" has no output there; see the plant file' })).toBe('the structure "A" has no output there; see the plant file');
+	});
+});
+
+describe('a survey taken again', () => {
+	const BACK = golden('event_model_finder_came_back').data as FinderRun;
+	const open = { ...BACK, closing: { ...BACK.closing!, may_survey_again: true } };
+	it("is a person's, from a finished run that has something to survey, and says why it waits", () => {
+		expect(surveyAgainAction(ctx({ run: open }))).toEqual({ visible: true, enabled: true, reason: null });
+		expect(surveyAgainAction(ctx({ run: BACK })).visible).toBe(false);
+		expect(surveyAgainAction(ctx({ run: { ...open, state: 'running' } })).visible).toBe(false);
+		expect(surveyAgainAction(ctx({ run: open, controller: false })).reason).toBe('Take control to survey the article again.');
+		expect(surveyAgainAction(ctx({ run: open, runsHere: { allowed: false, reason: 'simulator_only', message: 'Only on the simulator.' } })).reason).toBe('Only on the simulator.');
+	});
+	it('says what it plays and what the article will have seen, and when that is over the budget', () => {
+		const row = open.plan.rows.find((r) => r.part === 'closing_survey')!;
+		expect(againWords(open)).toContain(`for ${timeWords(row.time_s)}`);
+		expect(againWords(open)).toContain(`${timeWords(open.exposure.ceiling_s + row.ceiling_s)} of the budget of ${timeWords(open.exposure.budget_s)}.`);
+		expect(againWords({ ...open, exposure: { ...open.exposure, ceiling_s: open.exposure.budget_s } })).toContain('which is over it');
+	});
+});
+
 describe('words, shapes and lines', () => {
 	it('tells each verdict and each closing by a word and a shape of its own', () => {
 		const of = (what: string | null, label = '') => verdictMark({ verdict: what ? ({ what, label } as never) : null, outcome: { what: 'completed' } as never });
@@ -184,7 +219,9 @@ describe('words, shapes and lines', () => {
 		expect(new Set(marks.map((m) => m.mark)).size).toBe(4);
 		expect(new Set(marks.map((m) => m.word)).size).toBe(4);
 		expect(marks.every((m) => m.word)).toBe(true);
-		expect(new Set(['current', 'coming_back', 'drifted', 'changed', 'not_judged_burst', 'compared_only'].map((v) => closingMark(v as never))).size).toBe(6);
+		const of2 = (verdict: string, size: string | null = null) => closingMark({ verdict, size } as never);
+		expect(new Set([of2('current'), of2('coming_back', 'drifted'), of2('different', 'drifted'), of2('different', 'changed'), of2('not_judged_burst'), of2('compared_only')]).size).toBe(6);
+		expect([of2('came_back'), of2('not_measured')]).toEqual(['pass', 'unknown']);
 		for (const w of [...Object.values(HOLD_WORDS), ...Object.values(BURST_OUTCOME_WORDS)]) expect(w).toMatch(/^[A-Z]/);
 	});
 
@@ -211,15 +248,22 @@ describe('words, shapes and lines', () => {
 		expect(JSON.parse(listed)).toEqual([...FINDER_END_REASONS, null]);
 		expect(Object.keys(END_REASON_WORDS).sort()).toEqual([...FINDER_END_REASONS].sort());
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
-		expect(new Set(titles).size).toBe(15);
+		expect(new Set(titles).size).toBe(17);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
 		expect(endWords({ outcome: 'aborted', reason: null }).title).toBe('Aborted on Command');
+		// a limit gauge dead at a survey is not one that fell in the climb: the first left no model
+		expect(endWords({ outcome: 'failed', reason: 'limit_gauge' }).next).toContain('No level was played');
+		expect(endWords({ outcome: 'climb_ended', reason: 'limit_gauge' }).next).toContain('The model holds the levels measured');
+		// a folder lost while a stop was on its way is said with the stop, and the exposure is to be noted by hand
+		expect(endWords({ outcome: 'operator_stop', reason: 'record_incomplete' }).title).toBe("Stopped on Command, and the Run's Folder Is Not Complete");
+		expect(endWords({ outcome: 'failed', reason: 'record_incomplete' }).next).toContain('Note what the article has seen');
 		expect(stoppedWords({ samples: 256, of: 4096 })).toBe('The drives stopped 256 samples into a frame of 4096.');
 		expect(stoppedWords({ samples: 4096, of: 4096 })).toContain('between two frames');
 		expect(stoppedWords(null)).toBeNull();
 		// each hold says what going on does; after a burst far over a limit it is no higher level
 		expect(Object.keys(CONTINUE_WORDS).sort()).toEqual(Object.keys(HOLD_WORDS).sort());
 		expect(CONTINUE_WORDS.far_over).toContain('No higher level');
+		expect(CONTINUE_WORDS.limit_gauge).toContain('No higher level');
 	});
 
 	it('draws the running response against its limit, and nothing when nothing plays', () => {
@@ -255,10 +299,8 @@ describe('words, shapes and lines', () => {
 	});
 
 	it('says an article on its way back is not shown to be changed, and that unchanged is not linear', () => {
-		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toBeNull();
-		expect(closingHelp({ verdict: 'changed', surveys: 3 })).toMatch(/in all the time allowed/);
-		expect(closingHelp({ verdict: 'not_judged_setup', surveys: 1 })).toBeNull();
-		expect(closingHelp({ verdict: 'current', surveys: 2 })).toMatch(/not say that it responds alike/);
+		for (const verdict of ['coming_back', 'different', 'not_judged_setup', 'not_measured'] as const) expect(closingHelp({ verdict })).toBeNull();
+		for (const verdict of ['current', 'came_back'] as const) expect(closingHelp({ verdict })).toMatch(/not say that it responds alike/);
 	});
 
 	it('gives each level still to come its prediction, and none before there is one', () => {

@@ -6,6 +6,7 @@
 	 * as refused, with the reason and nothing else.
 	 */
 	import { untrack } from 'svelte';
+	import FinderMark from '$lib/acquire/modelfinder/FinderMark.svelte';
 	import MimoModelMark from '$lib/acquire/mimo/MimoModelMark.svelte';
 	import { VERDICT_WORDS } from '$lib/acquire/mimo/mimoModel';
 	import Icon from '$lib/shell/Icon.svelte';
@@ -132,6 +133,8 @@
 						{#each climb.notes as note, i (i)}<li>{note}</li>{/each}
 					</ul>
 				{/if}
+				{#if climb.closing}<div class="survey" data-testid="model-closing" data-state={climb.closing.state}>{#if climb.again.length}<p class="sub">At the end of the climb</p>{/if}<FinderMark mark={climb.closing.mark} word={climb.closing.label} /><p class="say">{climb.closing.message}</p></div>{/if}
+				{#each climb.again as a, i (i)}<div class="survey" data-testid="model-again"><p class="sub">Surveyed again {a.when}{a.by ? `, by ${a.by}` : ''}</p><FinderMark mark={a.mark} word={a.label} /><p class="say">{a.message}</p></div>{/each}
 			</section>
 		{/if}
 		<div class="cols">
@@ -407,6 +410,14 @@
 
 	.plot.track {
 		height: 270px;
+	}
+
+	.survey {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding-top: var(--sp-2);
+		border-top: 1px solid var(--line-1);
 	}
 
 	.say {

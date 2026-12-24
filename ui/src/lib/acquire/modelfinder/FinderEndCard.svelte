@@ -1,11 +1,13 @@
 <script lang="ts">
-	/** The end of a run: how it ended, the closing survey's verdict, the stored model with its hash and the way to its page, and the run's folder. */
+	/** The end of a run: how it ended, the closing survey's verdict with every survey taken again since, the stored model with its hash and the way to its page, and the run's folder. */
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
+	import type { FinderReading } from '$lib/protocol/modelFinder';
 	import type { RunOpen } from '../runOpen.svelte';
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, releasedMeans, releasedWords, stoppedWords } from './finderWords';
+	import { finderIsLive } from './finderVerbs';
+	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -18,7 +20,12 @@
 	}
 	let { finder, opener, modelOpener, gone = false }: Props = $props();
 
-	const s = $derived(finder.now?.state === 'finished' ? finder.now : null);
+	/** The run that ended: its card stays while its article is surveyed again. */
+	const s = $derived(finder.now?.end ? finder.now : null);
+	const surveying = $derived(finderIsLive(s));
+	const closing = $derived(s?.closing ?? null);
+	/** What the run ended with: a later survey that matches moves the reading and leaves this. */
+	const first = $derived(closing?.original ?? closing);
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
@@ -45,6 +52,18 @@
 	{/if}
 {/snippet}
 
+{#snippet reading(r: FinderReading, when: string | null)}
+	{#if when}<p class="aq-small aq-muted">{when}</p>{/if}
+	<FinderMark mark={closingMark(r)} word={r.label} />
+	<p>{r.message}</p>
+	{#if r.set_aside?.length}
+		<div data-testid="mf-set-aside"><FinderMark mark="warn" word={r.set_aside.length === 1 ? 'A Gauge Was Set Aside' : `${r.set_aside.length} Gauges Were Set Aside`} />
+			<ul>{#each r.set_aside as a (a.channel)}<li>{setAsideWords(a, label)}</li>{/each}</ul>
+			<p class="aq-small aq-muted">{SET_ASIDE_HELP}</p>
+		</div>
+	{/if}
+{/snippet}
+
 {#if s?.end && said}
 	<section class="aq-panel end" aria-labelledby="mf-end-t" data-testid="mf-end" data-outcome={s.end.outcome} data-reason={s.end.reason ?? ''}>
 		<h2 id="mf-end-t">{said.title}</h2>
@@ -67,10 +86,17 @@
 		{/if}
 		{#if depends}<p data-testid="mf-end-depends"><strong>How it depends on level.</strong> {depends}</p>{/if}
 		{#if s.closing}
-			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict} data-surveys={s.closing.surveys}>
-				<FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
-				<p>{s.closing.message}</p>
+			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict} data-surveys={s.closing.surveys} data-again={s.closing.again.length}>
+				<div data-testid="mf-closing-first" data-verdict={first?.verdict}>{@render reading(first!, s.closing.again.length ? 'At the End of the Run' : null)}</div>
+				{#each s.closing.again as a, i (i)}<div class="later" data-testid="mf-closing-again" data-verdict={a.verdict}>{@render reading(a, `Surveyed Again ${dateWords(a.started_unix)}, by ${a.by}`)}</div>{/each}
 				{#if closingHelp(s.closing)}<p data-testid="mf-closing-help">{closingHelp(s.closing)}</p>{/if}
+				{#if surveying}<p role="status" data-testid="mf-again-now"><strong>Surveying again.</strong> The drives are on. Stop and Abort are above.</p>
+				{:else if finder.again.visible}
+					<div class="later" data-testid="mf-again">
+						<p>{againWords(s)} <strong>The drives come on as soon as you press it.</strong> Leave the article mounted as it was, and let it rest first.</p>
+						<div class="row"><button class="btn" class:off={!finder.again.enabled} aria-disabled={!finder.again.enabled} title={finder.again.reason ?? 'One more low-level survey, compared with the opening one'} onclick={() => { if (finder.again.enabled) void finder.surveyAgain(); }} data-testid="mf-survey-again">Survey Again</button>{#if finder.again.reason}<span class="aq-small" data-testid="mf-again-wait">{finder.again.reason}</span>{/if}</div>
+					</div>
+				{/if}
 			</div>
 		{/if}
 		{#if m}
@@ -86,7 +112,7 @@
 				<p class="path mono" data-testid="mf-model-folder">{m.folder}</p>
 				{#if gone}<p data-testid="mf-model-gone"><strong>Deleted with the run's folder.</strong> {opening === 'done' ? 'The project keeps its own copy.' : 'It was not opened, so no project here has it.'}</p>{/if}
 				<div class="row">
-					{#if !gone || opening === 'done'}<button class="btn primary" data-testid="mf-open-model" data-status={opening} aria-busy={opening === 'working'} disabled={opening === 'working'} onclick={() => void modelOpener.open(m.folder)}>{opening === 'working' ? 'Opening the Model' : opening === 'done' ? 'Show the Model' : 'Open the Model'}</button>{/if}
+					{#if !gone || opening === 'done'}<button class="btn primary" data-testid="mf-open-model" data-status={opening} aria-busy={opening === 'working'} disabled={opening === 'working'} onclick={() => void modelOpener.open(m.folder, gone ? undefined : (s.closing?.again.length ?? 0))}>{opening === 'working' ? 'Opening the Model' : opening === 'done' ? 'Show the Model' : 'Open the Model'}</button>{/if}
 					<button class="btn sm" onclick={() => void copy(m.content_hash)} data-testid="mf-copy-hash">Copy Hash</button>
 					<span class="aq-small" role="status">{copied ?? ''}</span>
 				</div>
@@ -130,6 +156,11 @@
 		margin: 0;
 		font-size: var(--text-sm);
 		color: var(--text-1);
+	}
+
+	.later {
+		padding-top: var(--sp-2);
+		border-top: 1px solid var(--line-2);
 	}
 
 	.closing,

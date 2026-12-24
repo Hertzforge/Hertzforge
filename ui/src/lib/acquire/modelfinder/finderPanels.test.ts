@@ -16,7 +16,7 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
-import { finderActions, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -33,7 +33,7 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
 
 describe('the panels', () => {
@@ -151,12 +151,36 @@ describe('the panels', () => {
 
 	it('say an article still on its way back by a shape and words of its own, with how long it had', () => {
 		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
-		const card = (verdict: 'coming_back' | 'changed', label: string) => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, label, surveys: 12, after_s: 250 } }), opener, modelOpener: opener } }).body;
+		const card = (verdict: 'coming_back' | 'different', label: string, size: 'drifted' | 'changed' = 'drifted') => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, size, label, surveys: 12, after_s: 250 } }), opener, modelOpener: opener } }).body;
 		const back = card('coming_back', 'Not Back Within the Time Allowed');
 		expect(back).toContain('data-mark="returning"');
 		expect(words(back)).toContain('Not Back Within the Time Allowed');
 		expect(back).toContain('data-surveys="12"');
-		expect(card('changed', 'Changed by This Run')).toContain('data-mark="fail"');
+		expect(card('different', 'Different at the End of the Run', 'changed')).toContain('data-mark="fail"');
+	});
+
+	it('keep the reading a run ended with beside every survey taken again, and offer another in what it costs', () => {
+		const BACK = golden('event_model_finder_came_back').data as FinderRun;
+		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
+		const at = (now: FinderRun, over = {}) => render(FinderEndCard, { props: { finder: finder(now, over), opener, modelOpener: opener } }).body;
+		const back = at(BACK);
+		const order = [BACK.closing!.original!.label, 'Still Different After 2 min', 'Came Back After 25 min'].map((w) => words(back).indexOf(w));
+		expect(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]))).toBe(true);
+		expect(words(back)).toContain('did not see it coming back');
+		expect(back).not.toContain('mf-survey-again');
+		// before one is taken: what it plays, what it adds and that the drives come on
+		const closing = { ...BACK.closing!.original!, set_aside: [], current_below: 5, changed_above: 10, surveys: 2, after_s: 22, original: null, again: [], may_survey_again: true } as FinderRun['closing'];
+		const open = { ...BACK, closing };
+		expect(at(open)).toContain('mf-survey-again');
+		expect(words(at(open))).toMatch(/Plays one more survey at [\d.]+% of the highest test .* The drives come on as soon as you press it\./);
+		// the card stays while the survey plays, and offers no second one
+		const live = at({ ...open, state: 'running', part: 'survey_again' });
+		expect(words(live)).toContain('Surveying again. The drives are on.');
+		expect(words(live)).toContain('Different at the End of the Run');
+		expect(live).not.toContain('mf-survey-again');
+		// a gauge set aside is named with how far it fell
+		const aside = words(at({ ...open, closing: { ...closing!, set_aside: [{ channel: 3, under_db: 22.2, others_db: 0.4, silent: false }] } }));
+		expect(aside).toMatch(/A Gauge Was Set Aside .*22\.2 dB under what the opening survey predicts/);
 	});
 
 	it('promise nothing more of a run that is over, and give the time driven as one number', () => {

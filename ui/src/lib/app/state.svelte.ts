@@ -81,6 +81,7 @@ import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, resca
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
+import { pageSession } from './pageSession';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -2018,11 +2019,8 @@ function readPrefs(): ShowPrefs {
 export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
 const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
 
-/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
-export const PAGE_SESSION: string =
-	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-		? crypto.randomUUID()
-		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+/** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
+export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
@@ -2328,7 +2326,6 @@ export class ProjectState {
 		return this.call('Starting a project', 'project.new', {}, false);
 	}
 
-	/** The service connected: every connection starts with an empty project, which the shell takes up. */
 	/**
 	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
 	 * project the service kept when the connection before broke off. A project the tree shows that

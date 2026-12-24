@@ -907,7 +907,10 @@ From the top:
   article, such as "Bracket Model".
 - **How the Climb Went** says whether every level was measured, and names each hold a person released:
   at which level, why the run held, who let it go on and the reason. After an abrupt step the model is
-  not to be relied on near or above that level until you know what changed.
+  not to be relied on near or above that level until you know what changed. Under it is how the closing
+  survey read when the model was stored, and then each survey a person took with Survey Again since, with
+  when and by whom. The model itself does not change with those: they come from the log of its run. After
+  another survey, press Show the Model on the run's page to bring it here.
 - **Response at Every Level** names each level by the response it reached against the highest test. The
   run's own screen names it by what was asked, from its ceiling. The panel draws one gauge's response to one drive with every random level over
   the others. Each level has its own line style and its name in the legend, and its button takes it

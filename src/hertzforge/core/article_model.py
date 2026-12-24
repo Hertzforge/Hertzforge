@@ -51,6 +51,10 @@ class ArticleModel:
             copy.deepcopy(dict(ledger)) if ledger else empty_ledger(self.model_hash))
         #: who brought it into the project, when a file says; kept as read
         self.imported_by: dict[str, Any] | None = None
+        #: the surveys a person took of the article after the climb that made
+        #: it, from its run's log, oldest first. The model does not change with
+        #: them and its hash does not cover them
+        self.later_surveys: list[dict[str, Any]] = []
         self._read: ReadModel | None = None
         self._refusal: str | None = None
 
@@ -131,9 +135,10 @@ class ArticleModel:
                 f'{d} drive{"s" * (d != 1)}, {n} level{"s" * (n != 1)}')
 
     def __eq__(self, other: object) -> bool:
-        """The same measurement with the same checks."""
+        """The same measurement with the same checks and later surveys."""
         return (isinstance(other, ArticleModel) and self.header == other.header
-                and self.block == other.block and self.ledger == other.ledger)
+                and self.block == other.block and self.ledger == other.ledger
+                and self.later_surveys == other.later_surveys)
 
     __hash__ = None  # type: ignore[assignment]
 

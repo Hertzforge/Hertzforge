@@ -275,6 +275,61 @@ describe('the Model Finder store', () => {
 		expect(of()[0]).toEqual(kept);
 	});
 
+	it('surveys a finished run again with Stop in reach, and keeps the reading it ended with', async () => {
+		const { mf } = await screen({ modelFinderDiffers: 1, speed: 20 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'finished', 20000);
+		const [end, elapsed] = [mf.now!.end, mf.elapsed];
+		expect(mf.again).toEqual({ visible: true, enabled: true, reason: null });
+		expect(await mf.surveyAgain()).toBe(true);
+		// the drives are on: the screen must be live, or nothing could stop them
+		await until(() => mf.now?.state === 'running');
+		expect([mf.isLive, mf.actions.stop.enabled, mf.actions.abort.enabled, mf.again.visible]).toEqual([true, true, true, false]);
+		expect([mf.run?.end, mf.now?.end, mf.elapsed]).toEqual([null, end, elapsed]);
+		// a state from before the run ended is still too old to show
+		const live = mf.now;
+		await until(() => mf.now?.state === 'finished');
+		(mf as unknown as { onStatus(s: unknown): void }).onStatus({ ...live, end: null });
+		expect(mf.now?.state).toBe('finished');
+		expect(mf.now?.closing).toMatchObject({ verdict: 'different', size: 'changed', original: null, may_survey_again: true });
+		expect(mf.now?.closing?.again.map((a) => a.verdict)).toEqual(['different']);
+		// one that is stopped is not measured, and the run may still be surveyed
+		await mf.surveyAgain();
+		await until(() => mf.now?.state === 'running');
+		expect(await mf.stop()).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.closing?.again.at(-1)?.verdict).toBe('not_measured');
+		expect(mf.now?.end).toEqual(end);
+		await mf.surveyAgain();
+		await until(() => mf.now?.state === 'finished' && mf.now.closing?.verdict === 'came_back');
+		expect(mf.now?.closing?.original).toMatchObject({ verdict: 'different', size: 'changed' });
+		expect(mf.again.visible).toBe(false);
+		expect(await mf.surveyAgain()).toBe(false);
+	}, 40000);
+
+	it("refuses an agent's survey, and one with nothing to survey, by name", async () => {
+		const { mf, client } = await screen();
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'finished');
+		await expect(client.request('model_finder.survey_again')).rejects.toMatchObject({ reason: 'nothing_to_survey' });
+		const agent = await screen({ modelFinderAgent: true });
+		await applied(agent.mf);
+		await expect(agent.client.request('model_finder.survey_again')).rejects.toMatchObject({ reason: 'person_only' });
+	});
+
+	it('plays no higher level after a limit gauge reads far too low', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'limit_gauge' });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.now?.hold?.what).toBe('limit_gauge');
+		expect(await mf.releaseHold('continue', 'See what the closing survey says.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.bursts.length, mf.now?.end?.outcome, mf.now?.end?.reason]).toEqual([1, 'climb_ended', 'limit_gauge']);
+	});
+
 	it('tells an article on its way back from one that changed', async () => {
 		const { mf } = await screen({ modelFinderComingBack: true });
 		await applied(mf);

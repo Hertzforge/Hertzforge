@@ -348,6 +348,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	protected_setting: 'A Person Sets This',
 	ceiling_needs_person: 'A Person Raises the Ceiling',
 	nothing_measured: 'Nothing Is Measured Yet',
+	nothing_to_survey: 'Nothing to Survey Again',
 	no_such_burst: 'No Burst by That Number'
 };
 

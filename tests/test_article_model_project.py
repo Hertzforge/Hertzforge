@@ -16,7 +16,7 @@ import pytest
 from hertzforge import Project
 from hertzforge.core import article_model_reading as reading
 from hertzforge.core.article_model import ArticleModel
-from hertzforge.io import article_model, native
+from hertzforge.io import article_model, article_model_files, native
 from hertzforge.io.article_model import ArticleModelError
 
 GOLDEN = pathlib.Path(__file__).resolve().parents[1] / 'schema' / 'golden'
@@ -53,6 +53,58 @@ def test_a_model_is_imported_with_its_ledger_and_saved_whole(tmp_path):
     assert again == model and again.model_hash == model.read().content_hash
     assert again.refusal is None
     assert np.array_equal(again.read().response(1).frf, model.read().response(1).frf)
+
+
+def in_a_run(tmp_path, *surveys):
+    """The golden climb's run folder, with each of `surveys` logged after it."""
+    run = tmp_path / 'run'
+    if not run.exists():
+        shutil.copytree(GOLDEN / 'runs' / 'model_finder' / 'smooth', run)
+    with open(run / 'log.jsonl', 'a', encoding='utf-8') as f:
+        f.writelines(json.dumps({'at_unix': 1.0, 'frame': None, 'kind': 'survey_again',
+                                'text': data.get('message'), 'data': data}) + '\n' for data in surveys)
+    return run
+
+
+def survey(verdict, label, size=None):
+    return {'verdict': verdict, 'size': size, 'label': label, 'message': f'{label}, it says.',
+            'reading': 2.0, 'started_unix': 1794241500.0, 'since_run_s': 1500.0,
+            'time_s': 4.0, 'ceiling_s': 0.25, 'by': 'Shell'}
+
+
+def test_the_surveys_taken_after_the_run_come_with_the_model_and_are_kept(tmp_path):
+    project = Project('Bracket')
+    still = survey('different', 'Still Different After 2 min', 'changed')
+    back = survey('current', 'Came Back After 25 min')
+    run = in_a_run(tmp_path, still)
+    (name,) = project.import_file(run / 'model' / 'model.json')
+    assert project[name].later_surveys == [still]
+    # one more: the model is the same, so the project's own is given it
+    in_a_run(tmp_path, back)
+    with open(run / 'log.jsonl', 'a', encoding='utf-8') as f:
+        f.write('{"kind":"survey_again","data":{"label":"no verdict"}}\n{"kind":"survey_again","da')
+    assert project.import_file(run / 'model' / 'model.json') == [name]
+    assert project.import_file(run / 'model' / 'model.json') == [name], 'nothing new, no copy'
+    assert project[name].later_surveys == [still, back]
+    again = native.load(project.save(tmp_path / 'bracket.hforge'))[name]
+    assert again.later_surveys == [still, back] and again == project[name]
+    said = reading.climb(again.read(), again.later_surveys)
+    assert [(row['label'], row['mark'], row['by']) for row in said['again']] == [
+        ('Still Different After 2 min', 'fail', 'Shell'), ('Came Back After 25 min', 'pass', 'Shell')]
+    assert said['closing']['state'] == 'unchanged', 'the reading it was stored with stays'
+
+
+def test_a_model_outside_a_run_has_no_later_surveys(tmp_path):
+    folder = folder_at(tmp_path)
+    (tmp_path / 'log.jsonl').write_text('{"kind":"survey_again","data":{}}\n')
+    assert article_model_files.later_surveys(str(folder)) == []
+
+
+@pytest.mark.parametrize('state', ['unchanged', 'not_back', 'different', 'not_judged'])
+def test_each_closing_state_has_a_word_and_a_mark_of_its_own(state):
+    label, mark, message = reading.CLOSING[state]
+    assert label and message.endswith('.')
+    assert [m for _, m, _ in reading.CLOSING.values()].count(mark) == 1
 
 
 def test_a_model_with_no_ledger_beside_it_has_not_been_checked(tmp_path):

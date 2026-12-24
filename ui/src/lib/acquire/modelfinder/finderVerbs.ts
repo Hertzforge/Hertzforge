@@ -78,6 +78,11 @@ export function releaseAction(ctx: FinderVerbContext, action: FinderReleaseActio
 	return gateOf(ctx)(offered, 'release the run', refusedHere(ctx) ?? (reason.trim() ? null : 'Say why, for the record.'));
 }
 
+/** One more survey of a finished run's article: a person's act, and the drives come on at once. */
+export function surveyAgainAction(ctx: FinderVerbContext & { run: (Pick<FinderRun, 'state' | 'hold'> & Partial<Pick<FinderRun, 'closing'>>) | null }): ActionState {
+	return gateOf(ctx)(ctx.run?.state === 'finished' && !!ctx.run.closing?.may_survey_again, 'survey the article again', refusedHere(ctx));
+}
+
 /** Changing the ceiling or a protection: a person's act on the applied setup, before it is armed. */
 export function settingAction(ctx: FinderVerbContext): ActionState {
 	const state = ctx.run?.state ?? 'none';
