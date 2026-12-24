@@ -305,6 +305,36 @@ def test_a_number_with_no_canonical_form_is_refused(value):
         am.canonical([value])
 
 
+def _nested(deep: int):
+    value = 1
+    for _ in range(deep):
+        value = [value]
+    return value
+
+
+def test_the_deepest_nesting_is_taken_and_one_more_is_refused(folder, tmp_path):
+    # a member of a later minor version may hold anything; the header is one level
+    _rehash(folder, lambda header: header.update(format_minor=am.FORMAT_MINOR + 1,
+                                                 x=_nested(am.MAX_DEPTH - 1)))
+    model = am.read(folder)
+    text = json.loads((folder / 'model.json').read_text(encoding='utf-8'))
+    text['x'] = _nested(am.MAX_DEPTH)
+    (folder / 'model.json').write_text(json.dumps(text), encoding='utf-8')
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.read(folder)
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.write(tmp_path / 'again', {**_taken_apart(model), 'x': _nested(2000)})
+
+
+@pytest.mark.parametrize('deep', [129, 900, 5000, 200_000])
+def test_nesting_past_the_limit_is_never_a_recursion_error(deep):
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.canonical(_nested(deep))
+    text = '{"it": ' + '[' * deep + ']' * deep + '}'
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am._parse(text.encode(), 'it')
+
+
 # --- tampering ---
 
 
@@ -433,9 +463,10 @@ def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
         header['format_minor'] = 2
         header['levels'][0]['humidity'] = 0.4
         header['weather'] = {'rain': True}
+        header['nothing'] = None
     _rehash(folder, later)
     model = am.read(folder)
-    assert set(model.ignored) == {'weather', 'levels[0].humidity'}
+    assert set(model.ignored) == {'weather', 'nothing', 'levels[0].humidity'}
     assert np.allclose(model.response(0).frf, MADE.truth(0))
     # its hash still covers what this reader does not know
     text = (folder / 'model.json').read_text()
@@ -444,12 +475,27 @@ def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
         am.read(folder)
 
 
+@pytest.mark.parametrize('change', [
+    lambda header: header['identity'].update(unit=['001']),
+    lambda header: header['levels'][1]['resonances'][0].update(mode=2**32),
+    lambda header: header['identity']['setup']['channels'][0].update(polarity='either'),
+    lambda header: header['identity']['setup']['channels'][0].update(sensor=None),
+])
+def test_a_later_minor_version_holds_the_known_members_to_the_schema(folder, change):
+    def later(header):
+        header['format_minor'] = am.FORMAT_MINOR + 1
+        change(header)
+    _rehash(folder, later)
+    with pytest.raises(am.ArticleModelError, match='is not object|at most 4294967295|not one of'):
+        am.read(folder)
+
+
 def test_a_later_minor_version_that_lost_a_member_is_refused_in_words(folder):
     def later(header):
         header['format_minor'] = 2
         del header['storage']
     _rehash(folder, later)
-    with pytest.raises(am.ArticleModelError, match='lacks something every model has'):
+    with pytest.raises(am.ArticleModelError, match='has no "storage"'):
         am.read(folder)
 
 
@@ -868,6 +914,26 @@ def test_an_entry_the_format_does_not_take_is_not_added(tmp_path, change, messag
     assert not path.exists()
 
 
+@pytest.mark.parametrize('members, verdict', [
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.02}}, 'current'),
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.063}}, 'drifted'),
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.2}}, 'changed'),
+    ({'gauges_not_judged': [2]}, 'drifted'),
+    ({'gauges_not_judged': [2],
+      'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.2}}, 'changed'),
+])
+def test_one_gauge_is_judged_beside_the_whole(tmp_path, members, verdict):
+    entry = _entry()
+    entry['reading'] = {**entry['reading'], **members}
+    for given in ('current', 'drifted', 'changed'):
+        path = tmp_path / f'{given}.json'
+        if given == verdict:
+            am.append_entry(path, {**entry, 'verdict': given}, am.read(GOLDEN))
+        else:
+            with pytest.raises(am.ArticleModelError, match=f'gives "{verdict}"'):
+                am.append_entry(path, {**entry, 'verdict': given}, am.read(GOLDEN))
+
+
 def test_the_last_verdict_is_of_the_models_own_setup():
     ledger = am.read_ledger(LEDGER)
     entry = ledger['entries'][0]
@@ -883,6 +949,11 @@ def test_the_last_verdict_is_of_the_models_own_setup():
 def test_a_ledger_with_a_gap_or_a_later_minor_version(tmp_path):
     path = tmp_path / 'ledger.json'
     ledger = json.loads(LEDGER.read_text(encoding='utf-8'))
+    lost = {**ledger, 'entries': [{k: v for k, v in entry.items() if k != 'verdict'}
+                                  for entry in ledger['entries']]}
+    path.write_text(json.dumps({**lost, 'format_minor': 1}))
+    with pytest.raises(am.ArticleModelError, match='has no "verdict"'):
+        am.read_ledger(path)
     path.write_text(json.dumps({**ledger, 'format_minor': 1, 'later': True}))
     assert len(am.read_ledger(path)['entries']) == len(ledger['entries'])
     with pytest.raises(am.ArticleModelError, match='does not write'):

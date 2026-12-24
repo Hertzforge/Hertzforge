@@ -33,6 +33,8 @@ PAYLOADS = {
     'request_mimo_random_model_store': ('params', 'mimoModelStoreParams'),
     'response_mimo_random_model_store': ('result', 'mimoModelStoreResult'),
     'request_mimo_random_model_load': ('params', 'mimoModelLoadParams'),
+    'request_mimo_random_model_preview': ('params', 'mimoModelPreviewParams'),
+    'response_mimo_random_model_preview': ('result', 'mimoModelPreviewResult'),
     'request_mimo_random_model_acknowledge': ('params', 'mimoModelAcknowledgeParams'),
     'event_mimo_random_model': ('data', 'mimoModelEvent'),
     'request_mimo_random_reference_build_breakpoints': ('params', 'mimoReferenceBuildParams'),

@@ -313,10 +313,14 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     header["format_minor"] = json!(2);
     header["levels"][0]["later"] = serde_json::to_value(extra).unwrap();
     header["novel"] = json!({"a": null});
+    header["void"] = json!(null);
     let bytes = blocks.bytes().to_vec();
     let newer = parts(header, bytes.clone()).unwrap();
     assert!(newer.is_newer());
-    assert_eq!(newer.unknown_members(), ["levels[0].later", "novel"]);
+    assert_eq!(
+        newer.unknown_members(),
+        ["levels[0].later", "novel", "void"]
+    );
     assert_eq!(newer.response(1).unwrap().frf, m.response(1).unwrap().frf);
     // A copy keeps them, and the name.
     let scratch = Scratch::new("newer");
@@ -853,6 +857,30 @@ fn every_listed_bad_model_is_refused() {
     }
 }
 
+/// A list with the values of an object's members in their order is not the object, at any
+/// minor version, and the refusal says where it is.
+#[test]
+fn a_list_is_not_taken_for_an_object() {
+    for minor in [0, 1, 2] {
+        for (path, list) in [
+            ("/identity/unit", json!(["x"])),
+            ("/provenance/measured", json!([1.0, 0])),
+            ("/levels/1/resonances/0", json!([1, 94.0, 0.08, [1, 1, 1]])),
+            ("/surveys/gates", json!([0.063, 0.147, "repeat"])),
+        ] {
+            let case =
+                json!({"base": "article_model", "set": {path: list, "/format_minor": minor}});
+            let e = edited(&case).expect_err(path).to_string();
+            assert!(
+                e.contains("is a list where an object belongs"),
+                "{path}: {e}"
+            );
+            let name = path.rsplit('/').find(|n| n.parse::<usize>().is_err());
+            assert!(e.contains(name.unwrap()), "{path}: {e}");
+        }
+    }
+}
+
 /// A reader takes the writer's word for a level's figures, and the writer is held to
 /// them.
 #[test]
@@ -902,7 +930,12 @@ fn edited(case: &Value) -> Result<ArticleModel, ModelError> {
     let mut bytes = std::fs::read(dir.join("model.bin")).unwrap();
     if let Some(swap) = case.get("text") {
         let (from, to) = (swap[0].as_str().unwrap(), swap[1].as_str().unwrap());
-        assert!(text.contains(from));
+        assert!(
+            text.contains(from),
+            "{}: {} does not hold the text {from:?}",
+            case["why"],
+            dir.join("model.json").display()
+        );
         return ArticleModel::from_parts(text.replacen(from, to, 1), bytes);
     }
     for edit in case

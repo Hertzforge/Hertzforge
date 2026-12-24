@@ -590,8 +590,12 @@ gains. The channel table supplies the rest, so each gauge needs its node, direct
 type there, and each drive its node and direction. A stored model is never changed afterward.
 Beside its folder is a ledger that lists every check made against it.
 
-**Loading one.** A model is loaded before the start, by its folder and its content hash, in one of
-three modes:
+**Previewing one.** A preview reads a model's folder and changes nothing. It checks the files
+against the model's content hash, says what the model is, and says for each mode whether a load
+would be taken now, and if not, why. It allows nothing by itself: the load judges the setup again.
+
+**Loading one.** A model is loaded before the start, by its folder and the content hash the preview
+showed, in one of three modes. A folder that has changed since the preview is refused.
 
 | Mode | What the test does |
 |---|---|
@@ -606,7 +610,20 @@ apart and put back, the model is used in Step.
 The model is held. The run never updates it, even when the setup asks for an updated transfer
 function, and the control loop corrects the drive as it does on any held one. If the test asks for
 more response or a wider band than the model was measured at, the load says where. A model whose
-lines are too coarse for the test, or that does not cover the test's band, is refused.
+lines are too coarse for the test, or that does not cover the test's band, is refused. On a
+hardware station, a model measured on the simulator and a model computed from a structure's
+definition are refused in Step and Start at Level, each by name: neither is a measurement of the
+article. The load also shows the last verdict the model had on its own unit and setup.
+
+**On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
+Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
+stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
+levels and its last verdict, and compares it with the setup the control service holds. Say what is
+on the station now, compare again, and load. Loading applies the setup first when it has changed.
+Start at Level can be chosen once a preview or a load has found the same unit on an untouched
+setup. The check, its reading and the acknowledgement of a changed response are on the Predict page,
+and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
+Run view opens the form on the Predict page.
 
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
 check: every drive plays independent low-level random noise for 40 s at the identification level,
@@ -615,27 +632,43 @@ compared with the model. A response far above the model's prediction ends the bu
 and the response it cost the test article are in the run's record and the ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
-of its size. The figure that decides is the worst third-octave band. It is compared with two gates,
-which come from the model's own repeated survey when it has one, and are 0.05 and 0.10 when it does
-not. A model stored from a test has none.
+of its size. The figure that decides is the worst third-octave band, over all the gauges together or
+at the worst gauge by itself, whichever is larger. It is compared with two gates, which come from
+the model's own repeated survey when it has one, and are 0.05 and 0.10 when it does not. A model
+stored from a test has none.
 
 | Verdict | Meaning | What the run does |
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
-| Drifted | Between the gates | Goes on in Step. Look at what the check says moved. |
-| Changed | Over the upper gate, or a resonance came or went | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
+| Changed | Over the upper gate, a resonance appeared, or one of the model's table is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
-| Not Judged (Burst) | The burst was too short or too quiet to tell | Plays it once more, then holds. |
-| Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
+| Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
-Beside the verdict the check sorts what it saw, such as a resonance that moved, one gain on every
-gauge, or one gauge that disagrees with the rest, and says how far the change reaches.
+**When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
+the reading is over the upper gate, when one gain on the drives explains the change, or when one
+gauge changed by more than noise. The status, the event and the ledger say which. A person goes on
+with a reason, in Step, or stops the run; an agent cannot. No other check is taken while the run
+waits for a person, so a second reading never takes the place of the first. A run plays three check
+bursts at most, repeats included, and shows how many are left. The ledger says a person accepted a
+change only once the run has taken up the model.
+
+Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
+disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
+resonance table. A check of one therefore shows a resonance that moved as a difference in the bands
+around it, and never as a named resonance that moved or is gone. One that moved far can read as a
+resonance that appeared at its new frequency.
 
 **What is not judged.** The check compares responses at a low level. It does not say that a test
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
-another unit or a re-mounted setup the difference includes the unit and the mounting, so it is shown
-and not judged. The check can be asked for after the run as well; that reading is recorded and holds
+another unit or a re-mounted setup the difference includes the unit and the mounting, so it is given
+no verdict. The check can be asked for after the run as well; that reading is recorded and holds
 nothing.
+
+**What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
+compared step by step with the levels stored in the model. The check burst is the only comparison,
+and the run's own gates and aborts apply above it.
 
 ### Replay
 

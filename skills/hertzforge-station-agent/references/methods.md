@@ -35,7 +35,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 1, plan
 
-- mimo_random: `mimo_random.validate`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
+- mimo_random: `mimo_random.validate`, `mimo_random.model.preview`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
 - shock: `shock.preview`
 - srs: `srs.preview`, `srs.target.import`, `srs.table.import`
 - mimo_mixed: `mimo_mixed.reference.build_breakpoints`, `mimo_mixed.reference.build_rigid_body`, `mimo_mixed.reference.validate`, `mimo_mixed.reference.import`

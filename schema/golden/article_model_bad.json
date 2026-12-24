@@ -37,6 +37,43 @@
     },
     {"why": "an unknown member", "base": "article_model", "set": {"/surprise": 1}},
     {
+      "why": "a list where an object belongs",
+      "base": "article_model",
+      "set": {"/identity/unit": ["001"]}
+    },
+    {
+      "why": "a computed model from hardware",
+      "base": "article_model",
+      "set": {
+        "/provenance/made_by": "computed",
+        "/provenance/source": "HARDWARE",
+        "/provenance/converted_from": {
+          "format": "hertzforge-plant-file",
+          "sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      }
+    },
+    {
+      "why": "a reading that names a drive as a gauge",
+      "base": "article_model",
+      "set": {
+        "/surveys/repeat_reading/worst_gauge": {"channel": 5, "center_hz": 100, "value": 0.02}
+      }
+    },
+    {
+      "why": "a mode number of 2^32",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/mode": 4294967296}
+    },
+    {
+      "why": "a channel number of 2^32",
+      "base": "article_model",
+      "set": {
+        "/identity/setup/channels/2/channel": 4294967296,
+        "/storage/full_gauges": [1, 2, 4294967296]
+      }
+    },
+    {
       "why": "a line spacing that is not the rate over the frame",
       "base": "article_model",
       "set": {"/grid/df_hz": 8.001}
@@ -270,6 +307,32 @@
       "why": "a measured direction with no power",
       "base": "article_model_partial",
       "bytes": [[28416, "01000000"]]
+    },
+    {
+      "why": "a later minor version with a null for a member left out",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/sensor": null}
+    },
+    {
+      "why": "a later minor version with a new word in a closed list",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/polarity": "either"}
+    },
+    {
+      "why": "a later minor version with a value out of range",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/level_reference/rms/0": -1}
+    },
+    {
+      "why": "a later minor version with a list for an object",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/unit": ["001"]}
+    },
+    {
+      "why": "a later minor version without a member every model has",
+      "base": "article_model",
+      "set": {"/format_minor": 99},
+      "remove": ["/identity/setup/channels/0/label"]
     }
   ],
   "writer_cases": [

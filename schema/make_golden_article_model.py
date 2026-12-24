@@ -42,6 +42,8 @@ import numpy as np
 
 GOLDEN = pathlib.Path(__file__).resolve().parent / 'golden'
 MAGIC = b'HFMDL01\0'
+#: the most objects and lists that may be inside one another, the outermost counted
+DEEPEST = 128
 
 RATE, FRAME, LO, HI = 1024.0, 128, 3, 23
 DF = RATE / FRAME
@@ -66,8 +68,9 @@ def truth(level: int) -> np.ndarray:
     return GAINS * shape[:, None, None] + STATIC
 
 
-def canonical(value) -> bytes:
-    """A parsed JSON value in the canonical form of `docs/article-model.md`."""
+def canonical(value, inside: int = 0) -> bytes:
+    """A parsed JSON value in the canonical form of `docs/article-model.md`; `inside`
+    counts the objects and lists around it."""
     if value is None or isinstance(value, bool):
         return json.dumps(value).encode()
     if isinstance(value, (int, float)):
@@ -77,9 +80,12 @@ def canonical(value) -> bytes:
         return b'#' + struct.pack('>d', number + 0.0).hex().encode()
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False).encode('utf-8')
+    inside += 1
+    if inside > DEEPEST:
+        raise ValueError(f'the values are nested more than {DEEPEST} deep')
     if isinstance(value, list):
-        return b'[' + b','.join(canonical(item) for item in value) + b']'
-    return b'{' + b','.join(canonical(key) + b':' + canonical(value[key])
+        return b'[' + b','.join(canonical(item, inside) for item in value) + b']'
+    return b'{' + b','.join(canonical(key) + b':' + canonical(value[key], inside)
                             for key in sorted(value)) + b'}'
 
 
@@ -297,6 +303,8 @@ def ledger(header: dict) -> dict:
     drifted = reading(0.03, 0.09, 95.4)
     drifted['resonance_shifts'][0].update(peak_change_db=-0.2, damping_before=0.08,
                                           damping_after=0.081, moved=True)
+    drifted.update(worst_gauge={'channel': 3, 'center_hz': 100, 'value': 0.12},
+                   gauges_not_judged=[2])
     out = {
         'format': 'hertzforge-model-ledger/1', 'format_minor': 0, 'model': header['content_hash'],
         'entries': [
@@ -308,7 +316,9 @@ def ledger(header: dict) -> dict:
                   drifted, 'drifted',
                   [{'pattern': 'resonance_moved', 'modes': [1],
                     'gauges': [{'channel': 1, 'node': 201, 'direction': 'Z+'},
-                               {'channel': 3, 'node': 103, 'direction': 'Y+'}]}],
+                               {'channel': 3, 'node': 103, 'direction': 'Y+'}]},
+                   {'pattern': 'gauge_not_judged', 'gauges': [
+                       {'channel': 2, 'node': 102, 'direction': 'X+'}]}],
                   {'kind': 'ladder_run', 'child_model': 'sha256:' + '0' * 64}),
             other]}
     out['entries'][2].update(worst_band_noise=0.011, extent={
@@ -482,6 +492,7 @@ CANONICAL = (
     '[5e-324, 2.2250738585072011e-308, 1e-400]',
     '"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\\u007f\\u00e9\\/"',
     '{"\\ud800\\udc00": 1, "\\uffff": 2, "B": 3, "a": 4, "": 5}',
+    '[' * DEEPEST + '1' + ']' * DEEPEST,
 )
 NO_CANONICAL = (
     ('a whole number of 2^53 or more', '[9007199254740992]'),
@@ -493,6 +504,7 @@ NO_CANONICAL = (
     ('a name twice in one object', '{"a": 1, "a": 1}'),
     ('a name twice, spelled two ways', '{"a": 1, "\\u0061": 1}'),
     ('half of a surrogate pair', '["\\ud800"]'),
+    ('lists nested one deeper than the format takes', '[' * (DEEPEST + 1) + ']' * (DEEPEST + 1)),
 )
 
 
@@ -560,6 +572,18 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a wrong block hash', {'set': {'/binary/sha256': 'sha256:' + '0' * 64}}),
         ('a later major version', {'set': {'/format': 'hertzforge-article-model/2'}}),
         ('an unknown member', {'set': {'/surprise': 1}}),
+        ('a list where an object belongs', {'set': {'/identity/unit': ['001']}}),
+        ('a computed model from hardware', {'set': {
+            '/provenance/made_by': 'computed', '/provenance/source': 'HARDWARE',
+            '/provenance/converted_from': {'format': 'hertzforge-plant-file',
+                                           'sha256': 'sha256:' + '1' * 64}}}),
+        ('a reading that names a drive as a gauge', {'set': {
+            '/surveys/repeat_reading/worst_gauge': {
+                'channel': good['identity']['setup']['channels'][-1]['channel'],
+                'center_hz': 100, 'value': 0.02}}}),
+        ('a mode number of 2^32', {'set': {level + '/resonances/0/mode': 2**32}}),
+        ('a channel number of 2^32', {'set': {
+            '/identity/setup/channels/2/channel': 2**32, '/storage/full_gauges': [1, 2, 2**32]}}),
         ('a line spacing that is not the rate over the frame', {'set': {'/grid/df_hz': 8.001}}),
         ('a line count that is not the frame\'s', {'set': {'/grid/lines': 64}}),
         ('an odd frame', {'set': {'/grid/frame_length': 127}}),
@@ -629,6 +653,17 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a measured direction with no power',
          {'base': 'article_model_partial',
           'bytes': [[kept['direction_source']['offset'] + 8, i4(1)]]}),
+        # a later minor version adds members and changes none that were there
+        ('a later minor version with a null for a member left out',
+         {'set': {'/format_minor': 99, '/identity/setup/channels/0/sensor': None}}),
+        ('a later minor version with a new word in a closed list',
+         {'set': {'/format_minor': 99, '/identity/setup/channels/0/polarity': 'either'}}),
+        ('a later minor version with a value out of range',
+         {'set': {'/format_minor': 99, '/level_reference/rms/0': -1}}),
+        ('a later minor version with a list for an object',
+         {'set': {'/format_minor': 99, '/identity/unit': ['001']}}),
+        ('a later minor version without a member every model has',
+         {'set': {'/format_minor': 99}, 'remove': ['/identity/setup/channels/0/label']}),
     ]
     # figures a reader takes the writer's word for
     writer_cases = [

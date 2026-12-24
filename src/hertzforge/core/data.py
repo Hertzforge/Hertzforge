@@ -548,6 +548,17 @@ SIM = 'SIM'
 HARDWARE = 'HARDWARE'
 
 
+def source_of(labels: Iterable[str | None]) -> str | None:
+    """The `source` of what is made from data labeled `labels`: `SIM` when
+    any is simulated, `HARDWARE` when every one is from hardware, and None
+    when that is not known of all of them."""
+    held = set(labels)
+    if SIM in held:
+        return SIM
+    return HARDWARE if held == {HARDWARE} else None
+
+
+
 class _LogAbscissa:
     """`log_abscissa` on a class or an instance: the viewer's choice
     when one is made and the data is over frequency, else the class's

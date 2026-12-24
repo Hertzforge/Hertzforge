@@ -212,6 +212,8 @@ pub const TABLE: &[Method] = &[
     m("mimo_random.identification.load", Prepare),
     m("mimo_random.model.store", Prepare),
     m("mimo_random.model.load", Prepare),
+    // Reads the folder it names, as `mimo_random.reference.validate` does.
+    m("mimo_random.model.preview", Plan),
     m("mimo_random.model.check", Run),
     // Going on with a model whose check read changed is a person's decision.
     m("mimo_random.model.acknowledge", PersonOnly),
@@ -581,6 +583,7 @@ pub const TABLE: &[Method] = &[
 pub const PERSON_PARAMS: &[(&str, &str)] = &[
     ("laws.check", "path"),
     ("mimo_random.model.load", "untouched"),
+    ("mimo_random.model.preview", "untouched"),
 ];
 
 /// A run-class call that changes the setup at a review hold when it carries the

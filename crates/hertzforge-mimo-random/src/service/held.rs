@@ -25,8 +25,26 @@ pub const START_AT_LEVEL_DB: f64 = -6.0;
 /// A line is out when the response is this many dB from what the model predicts for
 /// the drive that was played.
 pub const START_LINE_DB: f64 = 3.0;
-/// The share of lines that may be out, over every controlled quantity.
+/// The share of its lines that any one controlled quantity may have out.
 pub const START_LINES_OUT: f64 = 0.03;
+
+/// The largest share of the band's lines that are out at one controlled quantity, and
+/// which one that is.
+fn worst_share(
+    band: (usize, usize),
+    controls: usize,
+    is_out: impl Fn(usize, usize) -> bool,
+) -> (f64, usize) {
+    let out = |i: usize| (band.0..band.1).filter(|&line| is_out(line, i)).count();
+    let mut worst = (0, 0);
+    for i in 0..controls {
+        let count = out(i);
+        if count > worst.0 {
+            worst = (count, i);
+        }
+    }
+    (worst.0 as f64 / (band.1 - band.0).max(1) as f64, worst.1)
+}
 
 /// What a burst recorded. Responses are the controls, then the limit channels.
 #[derive(Debug, Clone)]
@@ -444,22 +462,19 @@ impl MimoRandomService {
         };
         let predicted = la(pool::response_from_drive(h, &raw.g_dd, self.band))?;
         let (p, m) = (self.to_control(&predicted)?, self.to_control(&raw.g_cc)?);
-        let (mut out, mut all) = (0usize, 0usize);
-        for line in self.band.0..self.band.1 {
-            for i in 0..self.n_r {
-                let db = 10.0 * (m.get(line, i, i).re / p.get(line, i, i).re).log10();
-                all += 1;
-                // Not a number (nothing predicted, nothing measured) is out.
-                out += usize::from(!db.is_finite() || db.abs() > START_LINE_DB);
-            }
-        }
-        let lines_out = out as f64 / all.max(1) as f64;
+        let (lines_out, control) = worst_share(self.band, self.n_r, |line, i| {
+            let db = 10.0 * (m.get(line, i, i).re / p.get(line, i, i).re).log10();
+            // Not a number (nothing predicted, nothing measured) is out.
+            !db.is_finite() || db.abs() > START_LINE_DB
+        });
         let level_db = self.schedule_level_db;
         let passed = lines_out <= START_LINES_OUT;
         let said = format!(
-            "at {level_db:.1} dB, {:.1} percent of lines are more than {START_LINE_DB:.0} dB from \
-             the model's prediction ({:.0} percent allowed)",
+            "at {level_db:.1} dB, {:.1} percent of the lines of control {} are more than \
+             {START_LINE_DB:.0} dB from the model's prediction, the most of any control ({:.0} \
+             percent allowed)",
             100.0 * lines_out,
+            control + 1,
             100.0 * START_LINES_OUT
         );
         let Some(s) = self.start.as_mut() else {
@@ -503,5 +518,22 @@ impl MimoRandomService {
         ));
         self.set_level(rung, true);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_control_wrong_among_twelve_is_not_averaged_away() {
+        // Control 8 has 36 of its 100 lines out: 3 percent of all the lines there are.
+        let (share, control) = worst_share((10, 110), 12, |line, i| i == 7 && line < 46);
+        assert_eq!((share, control), (0.36, 7));
+        assert!(share > START_LINES_OUT);
+        // The same count spread over all twelve is 3 percent of each.
+        let (share, _) = worst_share((10, 110), 12, |line, _| line < 13);
+        assert_eq!(share, 0.03);
+        assert!(share <= START_LINES_OUT);
     }
 }

@@ -410,6 +410,8 @@ mod tests {
             resonances_appeared: Vec::new(),
             resonances_gone: Vec::new(),
             significant_line_fraction: 0.1,
+            worst_gauge: None,
+            gauges_not_judged: None,
         }
     }
 

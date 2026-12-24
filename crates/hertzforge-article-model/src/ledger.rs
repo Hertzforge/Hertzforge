@@ -80,6 +80,20 @@ pub struct Judgment {
     pub worst_band_noise: Option<f64>,
 }
 
+impl Entry {
+    /// What its check decided.
+    pub fn judgment(&self) -> Judgment {
+        Judgment {
+            reading: self.reading.clone(),
+            gates: self.gates,
+            verdict: self.verdict,
+            sorting: self.sorting.clone(),
+            extent: self.extent.clone(),
+            worst_band_noise: self.worst_band_noise,
+        }
+    }
+}
+
 /// How far a change reaches: the narrowest of these that holds all of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -201,6 +215,8 @@ pub enum Pattern {
     CoherenceLost,
     /// A change that fits none of these.
     Unsorted,
+    /// Fewer than half of the gauge's lines could be judged.
+    GaugeNotJudged,
 }
 
 /// A gauge of the model.
@@ -516,9 +532,14 @@ impl Entry {
         let found = self.gates.judge(reading);
         need(self.verdict == found, || {
             format!(
-                "{at}: the verdict is {:?} and the reading, {} in its worst third octave, gives \
+                "{at}: the verdict is {:?} and the reading, {} in its worst third octave{}, gives \
                  {found:?}",
-                self.verdict, reading.worst_third_octave.value
+                self.verdict,
+                reading.worst_third_octave.value,
+                match &reading.worst_gauge {
+                    Some(g) => format!(" and {} at channel {}", g.value, g.channel),
+                    None => String::new(),
+                }
             )
         })?;
         let came_or_went = |f: &Finding| {

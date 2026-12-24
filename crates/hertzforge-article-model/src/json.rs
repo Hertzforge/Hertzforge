@@ -12,7 +12,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
 
-/// Deepest nesting accepted, so a hostile file cannot exhaust the stack.
+/// The most objects and lists that may be inside one another, the outermost counted, so a
+/// hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 128;
 
 /// 2^53: a number this large or larger is refused, since not every whole number
@@ -221,12 +222,13 @@ impl Parser<'_> {
         }
     }
 
+    /// A value with `depth` objects and lists around it.
     fn value(&mut self, depth: usize) -> Result<Json, ModelError> {
-        if depth > MAX_DEPTH {
-            return Err(self.error("the values are nested too deeply"));
-        }
         self.space();
         match self.peek() {
+            Some(b'{' | b'[') if depth == MAX_DEPTH => {
+                Err(self.error(&format!("the values are nested more than {MAX_DEPTH} deep")))
+            }
             Some(b'{') => self.object(depth),
             Some(b'[') => self.list(depth),
             Some(b'"') => Ok(Json::Text(self.string()?)),
@@ -420,8 +422,62 @@ pub(crate) fn typed<T: Serialize + DeserializeOwned>(
         }
     };
     let known = serde_json::to_value(&read).map_err(rule)?;
-    let unknown = unknown_members(&value, &known);
+    if let Some(at) = list_for_object(&value, &known, "") {
+        return Err(ModelError::Rule(format!(
+            "{what}: {at} is a list where an object belongs"
+        )));
+    }
+    let (unknown, nulls) = unknown_members(&value, &known);
+    if !nulls.is_empty() && null_in_known::<T>(&value, &known) {
+        return Err(ModelError::Rule(format!(
+            "{what}: {} is null where it should be left out",
+            nulls.join(" or ")
+        )));
+    }
     Ok((read, unknown))
+}
+
+/// Whether a member that `T` has is null in `read`, which serde takes for one left out. A member
+/// that `T` does not have takes any value in the null's place, and no member takes both of these.
+fn null_in_known<T: DeserializeOwned>(read: &Value, known: &Value) -> bool {
+    fn filled(read: &Value, known: &Value, with: &Value) -> Value {
+        match (read, known) {
+            (Value::Object(a), Value::Object(b)) => {
+                let member = |(name, value): (&String, &Value)| {
+                    let value = match b.get(name) {
+                        Some(other) => filled(value, other, with),
+                        None if value.is_null() => with.clone(),
+                        None => value.clone(),
+                    };
+                    (name.clone(), value)
+                };
+                Value::Object(a.iter().map(member).collect())
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.iter().zip(b).map(|(x, y)| filled(x, y, with)).collect()
+            }
+            _ => read.clone(),
+        }
+    }
+    let with = [Value::Bool(true), Value::String(String::new())];
+    let mut tries = with.iter().map(|with| filled(read, known, with));
+    tries.any(|value| serde_json::from_value::<T>(value).is_err())
+}
+
+/// The first place where `read` has a list and `known`, the same value after a trip through the
+/// typed form, an object: serde fills a type from the list of its members' values.
+fn list_for_object(read: &Value, known: &Value, at: &str) -> Option<String> {
+    match (read, known) {
+        (Value::Array(_), Value::Object(_)) => Some(at.trim_start_matches('.').into()),
+        (Value::Array(a), Value::Array(b)) => {
+            let mut pairs = a.iter().zip(b).enumerate();
+            pairs.find_map(|(i, (x, y))| list_for_object(x, y, &format!("{at}[{i}]")))
+        }
+        (Value::Object(a), Value::Object(b)) => a
+            .iter()
+            .find_map(|(name, x)| list_for_object(x, b.get(name)?, &format!("{at}.{name}"))),
+        _ => None,
+    }
 }
 
 /// The members that `T` holds as integers and the text writes as whole decimals.
@@ -467,10 +523,11 @@ fn decimals_for_integers<T: Serialize + DeserializeOwned>(value: &Value) -> Vec<
 }
 
 /// The members of `read` that `known` (the same value after a trip through the
-/// typed form) does not hold, each by its path. A `null` in the place of an
-/// optional member lands here too: the typed form leaves it out.
-fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
-    fn walk(read: &Value, known: &Value, at: &str, out: &mut Vec<String>) {
+/// typed form) does not hold, each by its path, and the ones of them that are
+/// null. A `null` in the place of an optional member lands here too: the typed
+/// form leaves it out.
+fn unknown_members(read: &Value, known: &Value) -> (Vec<String>, Vec<String>) {
+    fn walk(read: &Value, known: &Value, at: &str, out: &mut (Vec<String>, Vec<String>)) {
         match (read, known) {
             (Value::Object(a), Value::Object(b)) => {
                 for (name, value) in a {
@@ -481,7 +538,12 @@ fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
                     };
                     match b.get(name) {
                         Some(other) => walk(value, other, &path, out),
-                        None => out.push(path),
+                        None => {
+                            if value.is_null() {
+                                out.1.push(path.clone());
+                            }
+                            out.0.push(path);
+                        }
                     }
                 }
             }
@@ -493,7 +555,7 @@ fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
             _ => {}
         }
     }
-    let mut out = Vec::new();
+    let mut out = (Vec::new(), Vec::new());
     walk(read, known, "", &mut out);
     out
 }
@@ -646,6 +708,16 @@ mod tests {
         }
         assert!(Json::parse("9007199254740991").is_ok());
         assert!(Json::parse(&"[".repeat(5000)).is_err());
+        // The outermost list counts, and what is in the innermost does not.
+        let nested = |deep| format!("{}1{}", "[".repeat(deep), "]".repeat(deep));
+        assert!(Json::parse(&nested(MAX_DEPTH)).is_ok());
+        for text in [
+            nested(MAX_DEPTH + 1),
+            nested(MAX_DEPTH + 1).replace('1', ""),
+        ] {
+            let error = Json::parse(&text).unwrap_err().to_string();
+            assert!(error.contains("nested more than 128 deep"), "{error}");
+        }
     }
 
     #[test]

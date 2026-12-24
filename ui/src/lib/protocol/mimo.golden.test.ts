@@ -20,6 +20,13 @@ import type {
 	MimoStatus,
 	MimoValidation,
 	MimoOverrideParams,
+	MimoModelAcknowledgeParams,
+	MimoModelPreviewParams,
+	MimoModelPreviewResult,
+	MimoModelEvent,
+	MimoModelLoadParams,
+	MimoModelStoreParams,
+	MimoModelStoreResult,
 	MimoData
 } from './mimo';
 import { MIMO_TOPICS, packedCoherence, packedElement, packedIndex } from './mimo';
@@ -54,6 +61,13 @@ describe('the goldens this suite reads', () => {
 		for (const name of [
 			'request_mimo_random_subscribe_coh_error',
 			'request_mimo_random_identification_load',
+			'request_mimo_random_model_store',
+			'request_mimo_random_model_load',
+			'request_mimo_random_model_acknowledge',
+			'request_mimo_random_model_preview',
+			'response_mimo_random_model_preview',
+			'response_mimo_random_model_store',
+			'event_mimo_random_model',
 			'request_mimo_random_override_prediction',
 			'request_mimo_random_setup_virtual',
 			'request_mimo_random_subscribe_pred_sdm'
@@ -167,6 +181,43 @@ describe('MIMO messages match their types', () => {
 		expect(report.cases.map((c) => c.requirement)).toContain('survive');
 		const ev = (readJson('event_laws_check.json') as Event<LawsCheckEvent>).data;
 		expect(ev.result).toEqual(report.cases[ev.index]);
+	});
+});
+
+describe('the stored-model messages match their types', () => {
+	it('a store and a load state the same identity', () => {
+		const store = readJson('request_mimo_random_model_store.json') as Request<MimoModelStoreParams>;
+		const load = readJson('request_mimo_random_model_load.json') as Request<MimoModelLoadParams>;
+		expect([store.method, load.method]).toEqual(['mimo_random.model.store', 'mimo_random.model.load']);
+		expect(load.params.identity).toEqual(store.params.identity);
+		expect([load.params.mode, load.params.level?.overall_db, load.params.check_after]).toEqual(['start_at_level', -18.5, true]);
+		expect(load.params.untouched?.reason).toBe('Nothing was moved since the survey');
+		const stored = (readJson('response_mimo_random_model_store.json') as ResponseOk<MimoModelStoreResult>).result.model;
+		expect(stored.content_hash).toBe(load.params.content_hash);
+	});
+
+	it('a preview names the model a load then pins, and answers for every mode', () => {
+		const ask = readJson('request_mimo_random_model_preview.json') as Request<MimoModelPreviewParams>;
+		const load = readJson('request_mimo_random_model_load.json') as Request<MimoModelLoadParams>;
+		expect([ask.method, ask.params.path]).toEqual(['mimo_random.model.preview', load.params.path]);
+		const p = (readJson('response_mimo_random_model_preview.json') as ResponseOk<MimoModelPreviewResult>).result.preview;
+		expect(p.content_hash).toBe(load.params.content_hash);
+		expect([p.made.by, p.level.index, p.levels.length, p.ledger.last_own?.verdict, p.ledger.last?.verdict]).toEqual(['stored_from_test', 0, 1, 'current', 'compared_only']);
+		expect([p.modes.compare.allowed, p.modes.step.allowed, p.modes.start_at_level.refusal?.reason]).toEqual([true, true, 'start_at_level_refused']);
+		expect(p.comparison?.identity.setup).toBe('remounted');
+	});
+
+	it('the event carries the comparison, the reading and what the run waits for', () => {
+		const ev = readJson('event_mimo_random_model.json') as Event<MimoModelEvent>;
+		expect(ev.topic).toBe(MIMO_TOPICS.model);
+		const m = ev.data.model;
+		expect([m.identity.setup, m.waiting, m.held]).toEqual(['same', 'acknowledge', true]);
+		const [c] = m.checks;
+		expect([c.verdict, c.reading?.worst_third_octave.value, c.gates.changed_above, c.extent?.kind]).toEqual(['changed', 0.199, 0.1, 'one_band']);
+		expect([c.alarms, c.reading?.worst_gauge?.channel, c.reading?.gauges_not_judged, c.gauges.map((g) => g.judged < 0.5)]).toEqual([{ over_upper_gate: true, common_gain: false, one_gauge: false }, 1, [2], [false, true]]);
+		expect([m.hold?.because, m.bursts.left, m.history.last_own?.verdict]).toEqual([['over_upper_gate'], 2, 'current']);
+		const ack = readJson('request_mimo_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
+		expect(ack.params.reason.length).toBeGreaterThan(0);
 	});
 });
 

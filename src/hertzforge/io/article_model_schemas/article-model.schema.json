@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hertzforge-article-model/1",
   "title": "A Hertzforge article model's header (model.json, beside model.bin)",
-  "description": "What a test article answered to its drives at rising response levels: who and what was measured, on what grid, the spectral matrices of each level, and the limits, surveys and resonances that go with them. Written once, never edited, and named by its content_hash. docs/article-model.md describes every member, the block file and the hash. This schema is exact for format_minor 0 and 1; a reader of a later minor version does not validate by it.",
+  "description": "What a test article answered to its drives at rising response levels: who and what was measured, on what grid, the spectral matrices of each level, and the limits, surveys and resonances that go with them. Written once, never edited, and named by its content_hash. docs/article-model.md describes every member, the block file and the hash. This schema is exact for format_minor 0 and 1; a reader of a later minor version leaves out the members it does not know and holds the rest to it.",
   "$ref": "#/$defs/model",
   "$defs": {
     "text": {"type": "string", "pattern": "\\S"},
     "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "maxLength": 71},
-    "channel": {"type": "integer", "minimum": 1},
+    "channel": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "mode": {"type": "integer", "minimum": 1, "maximum": 4294967295},
     "channels": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}},
     "level_index": {"type": "integer", "minimum": 0},
     "positive": {"type": "number", "exclusiveMinimum": 0},
@@ -230,7 +231,13 @@
       },
       "if": {"properties": {"made_by": {"enum": ["converted", "computed"]}}},
       "then": {"required": ["converted_from"]},
-      "else": {"required": ["run"], "not": {"required": ["converted_from"]}}
+      "else": {"required": ["run"], "not": {"required": ["converted_from"]}},
+      "allOf": [
+        {
+          "if": {"properties": {"made_by": {"const": "computed"}}},
+          "then": {"properties": {"source": {"const": "SIM"}}}
+        }
+      ]
     },
     "grid": {
       "type": "object", "additionalProperties": false,
@@ -303,7 +310,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["mode", "f_hz", "damping_ratio", "peak_response"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_hz": {"$ref": "#/$defs/positive"},
         "damping_ratio": {"$ref": "#/$defs/positive"},
         "peak_response": {"$ref": "#/$defs/per_channel"}
@@ -356,7 +363,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["f_low_hz", "f_high_hz", "drive", "sweep_rate_hz_per_s", "frequency", "response", "drive_voltage"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_low_hz": {"$ref": "#/$defs/positive"},
         "f_high_hz": {"$ref": "#/$defs/positive"},
         "drive": {"$ref": "#/$defs/channel"},
@@ -490,7 +497,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["mode", "f_before_hz", "f_after_hz", "shift_percent", "shift_bandwidths"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_before_hz": {"$ref": "#/$defs/positive"},
         "f_after_hz": {"$ref": "#/$defs/positive"},
         "shift_percent": {"type": "number"},
@@ -520,7 +527,7 @@
           "items": {
             "type": "object", "additionalProperties": false,
             "required": ["mode", "f_hz"],
-            "properties": {"mode": {"type": "integer", "minimum": 1}, "f_hz": {"$ref": "#/$defs/positive"}}
+            "properties": {"mode": {"$ref": "#/$defs/mode"}, "f_hz": {"$ref": "#/$defs/positive"}}
           }
         },
         "whole_band_median": {"$ref": "#/$defs/nonnegative"},
@@ -533,7 +540,19 @@
           }
         },
         "resonance_shifts": {"type": "array", "items": {"$ref": "#/$defs/resonance_shift"}},
-        "significant_line_fraction": {"type": "number", "minimum": 0, "maximum": 1}
+        "significant_line_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "worst_gauge": {
+          "type": "object", "additionalProperties": false,
+          "required": ["channel", "center_hz", "value"],
+          "properties": {
+            "channel": {"$ref": "#/$defs/channel"},
+            "center_hz": {"$ref": "#/$defs/positive"},
+            "value": {"$ref": "#/$defs/nonnegative"}
+          }
+        },
+        "gauges_not_judged": {
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}
+        }
       }
     },
     "gates": {

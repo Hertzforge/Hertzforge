@@ -203,6 +203,16 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("mimo_random.model.load", "params", &["mimoModelLoadParams"]),
     ("mimo_random.model.load", "result", &["mimoModelResult"]),
     (
+        "mimo_random.model.preview",
+        "params",
+        &["mimoModelPreviewParams"],
+    ),
+    (
+        "mimo_random.model.preview",
+        "result",
+        &["mimoModelPreviewResult"],
+    ),
+    (
         "mimo_random.model.check",
         "params",
         &["mimoModelCheckParams"],

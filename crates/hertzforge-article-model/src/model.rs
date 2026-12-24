@@ -142,8 +142,8 @@ impl ArticleModel {
         let (header, unknown): (Header, _) = typed(&root, HEADER_FILE)?;
         if !is_newer(header.format_minor) {
             refuse_unknown(&unknown)?;
-            rules::schema(&header)?;
         }
+        rules::schema(&header)?;
         rules::binary(&header, &bytes)?;
         rules::structure(&header, &bytes)?;
         Ok(ArticleModel {

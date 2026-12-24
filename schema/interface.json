@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "1.1",
+  "interface": "1.2",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -743,6 +743,27 @@
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoModelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "mimo_random.model.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoModelPreviewResult"
         },
         "agent_refusals": [
           "level_too_low",

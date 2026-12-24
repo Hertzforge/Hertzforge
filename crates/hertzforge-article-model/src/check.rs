@@ -9,8 +9,11 @@
 //!    response, both Frobenius norms over the gauges and the drive directions the burst measured:
 //!    `r(f) = |H_m e^(+j 2 pi f d) - H_s| / |H_s|`.
 //! 3. Those changes, and a pole fitted around each stored resonance, make the [`Reading`].
-//! 4. The reading's worst third-octave band is judged against the [`Gates`] for a [`Verdict`],
-//!    and what changed is sorted into [`Finding`]s.
+//! 4. Each gauge is read by itself too, on its own lines, so a gauge that answers with little is
+//!    not lost among those that answer with much ([`GaugeReading`]).
+//! 5. The worst third-octave band of the whole and of each gauge are judged against the
+//!    [`Gates`], the worse of them is the [`Verdict`], and what changed is sorted into
+//!    [`Finding`]s.
 //!
 //! **Noise.** Gauge `i` has the multiple coherence `g2` with the `D` drives over `n` averages.
 //! With uncorrelated drives of equal level, which a survey plays, the random error of its row of
@@ -33,13 +36,15 @@ use crate::delay;
 use crate::ledger::{self, Gauge, Judgment};
 use crate::ModelError;
 use num_complex::Complex64;
+use std::cmp::Ordering;
+use std::convert::Infallible;
 use std::f64::consts::PI;
 use std::fmt;
 
 pub use crate::delay::DelayFit;
 pub use crate::header::{
     ChannelRow, GateBasis, Gates, Reading, ResonanceAppeared, ResonanceGone, ResonanceShift,
-    ThirdOctave,
+    ThirdOctave, WorstGauge,
 };
 pub use crate::ledger::{Pattern, SetupState, Verdict};
 
@@ -64,6 +69,8 @@ const COHERENCE_FLOOR: f64 = 0.5;
 const NOISE_MARGIN: f64 = 1.5;
 /// The standard normal deviate exceeded one time in a hundred: the significance of a line.
 const SIGNIFICANCE_Z: f64 = 2.326_347_9;
+/// A gauge judged on a smaller share of the lines than this is not judged.
+pub const MIN_JUDGED: f64 = 0.5;
 /// A third-octave band with fewer lines than this joins the next one up.
 const MIN_BAND_LINES: usize = 5;
 
@@ -258,18 +265,61 @@ impl Default for Gates {
 
 impl Gates {
     /// The verdict these gates give a reading of the model's own setup. A resonance that appeared
-    /// or went is `Changed` at any value; otherwise the worst third-octave band is `Current` below
-    /// the lower gate, `Changed` above the upper one, and `Drifted` between them.
+    /// or went is `Changed` at any value; otherwise the worst third-octave band, of the whole or
+    /// of one gauge, is `Current` below the lower gate, `Changed` above the upper one, and
+    /// `Drifted` between them. With a gauge that was not judged, `Current` is `Drifted`.
     pub fn judge(&self, reading: &Reading) -> Verdict {
-        let value = reading.worst_third_octave.value;
         let same_table =
             reading.resonances_appeared.is_empty() && reading.resonances_gone.is_empty();
-        if !same_table || value > self.changed_above {
+        let all_judged = reading.gauges_not_judged.as_ref().is_none_or(Vec::is_empty);
+        if !same_table || self.is_over(reading) {
             Verdict::Changed
-        } else if value < self.current_below {
+        } else if worst_value(reading) < self.current_below && all_judged {
             Verdict::Current
         } else {
             Verdict::Drifted
+        }
+    }
+
+    /// Whether the worst band of the whole or of one gauge is over the upper gate.
+    fn is_over(&self, reading: &Reading) -> bool {
+        worst_value(reading) > self.changed_above
+    }
+}
+
+/// The larger of the whole's worst band and the worst gauge's.
+fn worst_value(reading: &Reading) -> f64 {
+    let gauge = reading.worst_gauge.as_ref().map_or(0.0, |g| g.value);
+    reading.worst_third_octave.value.max(gauge)
+}
+
+/// What a person looks at before a run goes on, whatever the setup and the verdict: a check that
+/// is only compared has these too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Alarms {
+    /// The worst third-octave band, of the whole or of one gauge, is over the upper gate.
+    pub over_upper_gate: bool,
+    /// A gain on the drives explains the whole change ([`Pattern::CommonGain`]).
+    pub common_gain: bool,
+    /// The change is at one gauge ([`Pattern::OneGauge`]).
+    pub one_gauge: bool,
+}
+
+impl Alarms {
+    pub fn any(&self) -> bool {
+        self.over_upper_gate || self.common_gain || self.one_gauge
+    }
+}
+
+impl Judgment {
+    /// What a person looks at before the run goes on. They follow from what is recorded, so a
+    /// stored entry gives the ones its check did.
+    pub fn alarms(&self) -> Alarms {
+        let found = |pattern| self.sorting.iter().any(|f| f.pattern == pattern);
+        Alarms {
+            over_upper_gate: self.reading.as_ref().is_some_and(|r| self.gates.is_over(r)),
+            common_gain: found(Pattern::CommonGain),
+            one_gauge: found(Pattern::OneGauge),
         }
     }
 }
@@ -338,12 +388,34 @@ pub enum Extent {
     Everywhere,
 }
 
+/// One gauge read by itself, on the lines where it has a stored response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GaugeReading {
+    /// Its index in the input.
+    pub gauge: usize,
+    /// Its worst third-octave band, of those that could be judged.
+    pub worst: Option<ThirdOctave>,
+    /// The share of all the check's lines it was judged on. Not among them are the lines where
+    /// it has no stored response, and the bands that read at or over the lower gate and that
+    /// noise alone could have made read so.
+    pub judged: f64,
+    /// Whether its worst band is a change: at or over the lower gate.
+    pub is_change: bool,
+}
+
 /// The outcome of a check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
+    /// The worse of the whole reading's verdict and each gauge's.
     pub verdict: Verdict,
     /// Absent only when no gauge was left to compare, or the averages do not exceed the drives.
+    /// Its two members that name gauges by channel are filled in by [`Check::judgment`]; here
+    /// they are absent and [`Check::gauges`] has what they are made from.
     pub reading: Option<Reading>,
+    /// Each gauge compared, by itself. Empty without a reading.
+    pub gauges: Vec<GaugeReading>,
+    /// What a person looks at before a run goes on, whatever the setup and the verdict.
+    pub alarms: Alarms,
     pub gates: Gates,
     /// What changed. Empty when nothing did.
     pub sorting: Vec<Finding>,
@@ -404,8 +476,13 @@ impl Check {
             },
             Extent::Everywhere => ledger::Extent::Everywhere,
         };
+        let mut reading = self.reading.clone();
+        if let Some(reading) = &mut reading {
+            let channel = |g: usize| row(gauges, g).map(|g| g.channel);
+            name_gauges(reading, &self.gauges, channel)?;
+        }
         Ok(Judgment {
-            reading: self.reading.clone(),
+            reading,
             gates: self.gates,
             verdict: self.verdict,
             sorting: self.sorting.iter().map(finding).collect::<Result<_, _>>()?,
@@ -414,6 +491,32 @@ impl Check {
             worst_band_noise: self.worst_band_noise,
         })
     }
+}
+
+/// Puts what the gauges read by themselves into the reading, each named by `channel`.
+fn name_gauges<E>(
+    reading: &mut Reading,
+    gauges: &[GaugeReading],
+    channel: impl Fn(usize) -> Result<u32, E>,
+) -> Result<(), E> {
+    let value = |g: &GaugeReading| g.worst.as_ref().map(|w| w.value);
+    let worst = gauges
+        .iter()
+        .filter(|g| g.worst.is_some())
+        .max_by(|a, b| value(a).partial_cmp(&value(b)).unwrap_or(Ordering::Equal));
+    if let Some((g, worst)) = worst.and_then(|g| Some((g, g.worst.as_ref()?))) {
+        reading.worst_gauge = Some(WorstGauge {
+            channel: channel(g.gauge)?,
+            center_hz: worst.center_hz,
+            value: worst.value,
+        });
+    }
+    let not_judged = gauges.iter().filter(|g| g.judged < MIN_JUDGED);
+    let not_judged: Vec<u32> = not_judged
+        .map(|g| channel(g.gauge))
+        .collect::<Result<_, _>>()?;
+    reading.gauges_not_judged = Some(not_judged).filter(|g| !g.is_empty());
+    Ok(())
 }
 
 /// What each gauge's response is divided by before a check, so that gauges in different units
@@ -521,6 +624,8 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         Check {
             verdict,
             reading: None,
+            gauges: Vec::new(),
+            alarms: Alarms::default(),
             gates: input.gates,
             sorting,
             extent: Extent::Nowhere,
@@ -543,7 +648,27 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let bands = third_octaves(input.freqs_hz, &pair.lines);
     let whole = pair.change(&pair.used, None);
     let (worst, noise) = worst_band(&bands, &whole);
-    let resonances = compare_resonances(&pair);
+    let own = pair.used.iter().map(|&g| pair.gauge_reading(g, None));
+    let own: Vec<GaugeReading> = own.collect();
+    let changed: Vec<usize> = own
+        .iter()
+        .filter(|g| g.is_change)
+        .map(|g| g.gauge)
+        .collect();
+    let extent = extent_of(&pair, &bands, &whole, &changed);
+    // A resonance is known by its shape over the gauges, so one gauge's gain or sign would hide
+    // every one of them. Where that gain explains the change, it is taken out first.
+    let gauge_gain = match extent {
+        Extent::OneGauge { gauge } => pair.explaining_gain(gauge).map(|gain| (gauge, gain)),
+        _ => None,
+    };
+    let resonances = match gauge_gain {
+        Some((gauge, gain)) => Resonances {
+            gauge_gain,
+            ..compare_resonances(&pair.without_gain(gauge, gain))
+        },
+        None => compare_resonances(&pair),
+    };
     let reading = Reading {
         method: METHOD.into(),
         whole_band_median: median_of(whole.iter().map(|c| c.ratio)),
@@ -553,11 +678,12 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         resonance_shifts: resonances.shifts.iter().map(Shift::reading).collect(),
         resonances_appeared: resonances.appeared.clone(),
         resonances_gone: resonances.gone.clone(),
+        worst_gauge: None,
+        gauges_not_judged: None,
     };
 
     let is_change = over(worst.value, noise, &input.gates);
     let has_fault = !faults.is_empty();
-    let extent = extent_of(&pair, &bands, &whole);
     let mut sorting = faults;
     sort_change(
         &pair,
@@ -569,8 +695,30 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         &mut sorting,
     );
     let input_gain = sorting.iter().any(|f| f.pattern == Pattern::CommonGain);
-    if sorting.is_empty() && is_change {
-        sorting.push(Finding::new(Pattern::Unsorted));
+    if sorting.is_empty() && (is_change || !changed.is_empty()) {
+        sorting.push(Finding {
+            gauges: if is_change {
+                Vec::new()
+            } else {
+                changed.clone()
+            },
+            ..Finding::new(Pattern::Unsorted)
+        });
+    }
+    // The gates judge the same figures a ledger entry holds; any number tells the gauges apart.
+    let mut judged_reading = reading.clone();
+    let numbered = name_gauges(&mut judged_reading, &own, |g| Ok::<_, Infallible>(g as u32));
+    let Ok(()) = numbered;
+    let judged = input.gates.judge(&judged_reading);
+    let came_or_went = !resonances.appeared.is_empty() || !resonances.gone.is_empty();
+    // The whole reads over the lower gate, noise alone could have made it, and no gauge says more.
+    let in_noise = worst.value >= input.gates.current_below
+        && worst.value < NOISE_MARGIN * noise
+        && changed.is_empty()
+        && !came_or_went;
+    if !in_noise {
+        let not_judged = own.iter().filter(|g| g.judged < MIN_JUDGED);
+        sorting.extend(not_judged.map(|g| gauge_fault(Pattern::GaugeNotJudged, g.gauge)));
     }
 
     let verdict = if has_fault {
@@ -581,19 +729,21 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         Verdict::ComparedOnly
     } else if input_gain {
         Verdict::NotJudgedSetup
+    } else if in_noise {
+        Verdict::NotJudgedBurst
     } else {
-        let judged = input.gates.judge(&reading);
-        let came_or_went = !resonances.appeared.is_empty() || !resonances.gone.is_empty();
-        let in_noise = worst.value < NOISE_MARGIN * noise;
-        if judged != Verdict::Current && !came_or_went && in_noise {
-            Verdict::NotJudgedBurst
-        } else {
-            judged
-        }
+        judged
+    };
+    let alarms = Alarms {
+        over_upper_gate: input.gates.is_over(&judged_reading),
+        common_gain: input_gain,
+        one_gauge: sorting.iter().any(|f| f.pattern == Pattern::OneGauge),
     };
     Ok(Check {
         verdict,
         reading: Some(reading),
+        gauges: own,
+        alarms,
         gates: input.gates,
         sorting,
         extent,
@@ -752,6 +902,7 @@ struct Change {
 }
 
 /// The two responses, the measured one with the common delay taken out.
+#[derive(Clone)]
 struct Pair<'a> {
     input: &'a CheckInput<'a>,
     /// The gauges compared.
@@ -898,6 +1049,44 @@ impl<'a> Pair<'a> {
         }
     }
 
+    /// One gauge by itself, on its own lines and in third-octave bands of those, with `gains`
+    /// divided out of the measured response first.
+    fn gauge_reading(&self, gauge: usize, gains: Option<&[f64]>) -> GaugeReading {
+        let own = |b: &usize| self.power(&self.stored_seen, *b, gauge) > 0.0;
+        let lines: Vec<usize> = self.lines.iter().copied().filter(own).collect();
+        let change: Vec<Change> = lines
+            .iter()
+            .map(|&b| self.change_at(b, &[gauge], gains))
+            .collect();
+        let gates = &self.input.gates;
+        let mut read = GaugeReading {
+            gauge,
+            worst: None,
+            judged: 0.0,
+            is_change: false,
+        };
+        let mut judged = 0;
+        for band in third_octaves(self.input.freqs_hz, &lines) {
+            let Some((value, noise)) = band_median(&band, |at| Some(change[at])) else {
+                continue;
+            };
+            let is_change = over(value, noise, gates);
+            if value >= gates.current_below && !is_change {
+                continue;
+            }
+            judged += band.lines.len();
+            read.is_change |= is_change;
+            if read.worst.as_ref().is_none_or(|w| value > w.value) {
+                read.worst = Some(ThirdOctave {
+                    center_hz: band.center_hz,
+                    value,
+                });
+            }
+        }
+        read.judged = judged as f64 / self.input.freqs_hz.len() as f64;
+        read
+    }
+
     /// Whether the burst measured a drive's own column on a line.
     fn drive_seen(&self, line: usize, drive: usize) -> bool {
         match self.input.directions {
@@ -950,6 +1139,24 @@ impl<'a> Pair<'a> {
             let m = self.row(&self.measured_seen, b, gauge);
             Some((dot(s, m), self.power(&self.stored_seen, b, gauge)))
         })
+    }
+
+    /// One gauge's gain, when it explains that gauge's whole change.
+    fn explaining_gain(&self, gauge: usize) -> Option<f64> {
+        let gain = self.gauge_gain(gauge).filter(|g| g.abs() > 1e-6)?;
+        let gains = vec![gain; self.input.drives];
+        (!self.gauge_reading(gauge, Some(&gains)).is_change).then_some(gain)
+    }
+
+    /// The same two responses with one gauge's gain taken out of the measured one.
+    fn without_gain(&self, gauge: usize, gain: f64) -> Self {
+        let mut pair = self.clone();
+        let (gauges, drives) = (self.input.gauges, self.input.drives);
+        for h in [&mut pair.measured, &mut pair.measured_seen] {
+            let rows = h.chunks_exact_mut(drives).skip(gauge).step_by(gauges);
+            rows.flatten().for_each(|x| *x /= gain);
+        }
+        pair
     }
 
     /// One gain for each drive. Directions that mix drives and were not all measured cannot
@@ -1122,7 +1329,8 @@ fn band_median(band: &Band, at: impl Fn(usize) -> Option<Change>) -> Option<(f64
     })
 }
 
-fn extent_of(pair: &Pair<'_>, bands: &[Band], whole: &[Change]) -> Extent {
+/// `gauges` are those that changed by themselves.
+fn extent_of(pair: &Pair<'_>, bands: &[Band], whole: &[Change], gauges: &[usize]) -> Extent {
     let gates = &pair.input.gates;
     let any_band = |change: &dyn Fn(usize) -> Option<Change>| {
         bands
@@ -1130,15 +1338,6 @@ fn extent_of(pair: &Pair<'_>, bands: &[Band], whole: &[Change]) -> Extent {
             .filter_map(|b| band_median(b, change))
             .any(|(v, n)| over(v, n, gates))
     };
-    let gauges: Vec<usize> = pair
-        .used
-        .iter()
-        .copied()
-        .filter(|&g| {
-            let c = pair.change(&[g], None);
-            any_band(&|at| Some(c[at]))
-        })
-        .collect();
     let drives: Vec<usize> = (0..pair.input.drives)
         .filter(|&j| {
             let c = pair.drive_change(j);
@@ -1221,10 +1420,6 @@ fn sort_change(
         article = true;
         out.push(Finding::new(Pattern::ResonanceAppeared));
     }
-    if article {
-        return;
-    }
-
     let gain_finding = |pattern, gauges, gain: Option<f64>| Finding {
         reversed: gain.is_some_and(|g| g < 0.0),
         gauges,
@@ -1233,6 +1428,13 @@ fn sort_change(
             .filter(|g| g.is_finite()),
         ..Finding::new(pattern)
     };
+    if article {
+        // That one gauge's gain explains the change is said beside them.
+        if let Some((gauge, gain)) = resonances.gauge_gain {
+            out.push(gain_finding(Pattern::OneGauge, vec![gauge], Some(gain)));
+        }
+        return;
+    }
     if let Extent::OneGauge { gauge } = extent {
         let gain = pair.gauge_gain(gauge);
         out.push(gain_finding(Pattern::OneGauge, vec![gauge], gain));
@@ -1330,6 +1532,8 @@ struct Resonances {
     shifts: Vec<Shift>,
     gone: Vec<ResonanceGone>,
     appeared: Vec<ResonanceAppeared>,
+    /// The gauge whose gain was taken out before they were compared, and that gain.
+    gauge_gain: Option<(usize, f64)>,
 }
 
 /// A pole fitted over all elements on a window of lines.
@@ -1365,6 +1569,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         shifts: Vec::new(),
         gone: Vec::new(),
         appeared: Vec::new(),
+        gauge_gain: None,
     };
     let mut found: Vec<Match> = Vec::new();
     for r in pair.input.resonances {

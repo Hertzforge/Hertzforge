@@ -88,6 +88,7 @@ impl Stored {
     fn entry(&self, c: &Check, setup: SetupState, serial: &str) -> Entry {
         let h = self.model.header();
         let j = c.judgment(&h.gauges(), &h.drives()).unwrap();
+        assert_eq!(j.alarms(), c.alarms);
         Entry {
             seq: 0,
             time: h.provenance.measured.clone(),
@@ -179,7 +180,13 @@ fn a_model_is_checked_and_its_ledger_kept() {
     assert_eq!(ledger.last().unwrap().verdict, Verdict::ComparedOnly);
     let own = ledger.last_own().unwrap();
     assert_eq!((own.seq, own.verdict), (3, Verdict::Drifted));
-    assert_eq!(own.reading, shifted.reading);
+    // The entry has the check's reading, and names the worst gauge by its channel.
+    let mut read = own.reading.clone().unwrap();
+    let worst = read.worst_gauge.take().unwrap();
+    assert_eq!(Some(read), shifted.reading);
+    let values = shifted.gauges.iter().filter_map(|g| g.worst.as_ref());
+    let largest = values.map(|w| w.value).fold(0.0, f64::max);
+    assert!((1..=3).contains(&worst.channel) && worst.value == largest);
     let gauge = &ledger.entries[1].sorting[0].gauges.as_ref().unwrap()[0];
     let named = (gauge.channel, gauge.node, gauge.direction.as_deref());
     assert_eq!(named, (3, Some(103), Some("Y+")));
