@@ -5,16 +5,11 @@
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/mimo_twr_mock.mjs [--shots <dir>] [--headed]
 //
-// MIMO TWR's card is still marked as coming, and the chooser offers no way into a card that is not
-// ready. So this flow, and only this flow, serves the chooser's list of test types with MIMO TWR
-// ready, by rewriting that one module as the dev server sends it to this browser; the shell itself
-// is unchanged. A first page without the rewrite checks the card still reads as coming.
-//
 // The mock's numbers are made up so that every panel can be seen; nothing here is a measurement.
 // Not part of `npm test`.
 //
-// 1. The chooser, untouched, shows MIMO TWR as coming.
-// 2. With the card offered: the screen opens on Setup and takes control.
+// 1. The chooser offers MIMO TWR.
+// 2. The screen opens on Setup and takes control.
 // 3. Channels: 4 controls, 2 drives (more controls than drives) and a limit channel with its
 //    bound; each drive's ceiling, which has no default.
 // 4. Reference: a set imported by its path; its rate, length and columns shown, each column offered
@@ -144,15 +139,6 @@ async function pageTo(page, name) {
 
 const runState = (page) => attr(page, 'mtwr-run-view', 'data-state');
 
-/** Serve the chooser's list with MIMO TWR ready, for this context only. */
-async function offerCard(context) {
-	await context.route(/\/src\/lib\/acquire\/testTypes\.svelte\.ts/, async (route) => {
-		const res = await route.fetch();
-		const body = (await res.text()).replace(/(id: ["']mimo_twr["'][^}]*?ready: )false/, '$1true');
-		await route.fulfill({ response: res, body });
-	});
-}
-
 const port = await freePort();
 children.push(spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore', shell: process.platform === 'win32' }));
 const URL_ = (extra = '') => `http://127.0.0.1:${port}/?mock=1&mock_speed=4&theme=light${extra}#acquire`;
@@ -182,17 +168,16 @@ async function importSet(p, name) {
 }
 
 try {
-	// ---- 1. the chooser, untouched ----------------------------------------------------------------
+	// ---- 1. the chooser ----------------------------------------------------------------
 	const plain = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 	const c = await plain.newPage();
 	await c.goto(URL_('&mock_sim=8x4'));
 	await until(c, 'the chooser', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
-	check('the chooser shows MIMO TWR as coming', (await attr(c, 'test-type-mimo_twr', 'aria-disabled')) === 'true' && /coming/i.test(await text(c, 'test-type-mimo_twr')), await text(c, 'test-type-mimo_twr'));
+	check('the chooser offers MIMO TWR', (await attr(c, 'test-type-mimo_twr', 'aria-disabled')) !== 'true' && !/coming/i.test(await text(c, 'test-type-mimo_twr')), await text(c, 'test-type-mimo_twr'));
 	await plain.close();
 
 	// ---- 2. the screen ------------------------------------------------------------------------------
 	const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-	await offerCard(ctx);
 	const a = await openScreen(ctx, '&mock_sim=8x4');
 	check('MIMO TWR opens on Setup', (await attr(a, 'flow-setup', 'aria-current')) === 'step');
 
@@ -220,7 +205,7 @@ try {
 
 	// ---- 5. identification, the prediction, the law -----------------------------------------------------
 	await section(a, 'identification');
-	await until(a, 'the grid stated', async (p) => /Hz/.test(await text(p, 'mtwr-id-spacing')) && /about/i.test(await text(p, 'mtwr-id-time')), 20_000);
+	await until(a, 'the grid stated', async (p) => /Hz/.test(await text(p, 'mtwr-id-spacing')) && /at most/i.test(await text(p, 'mtwr-id-time')), 20_000);
 	check('identification states its grid spacing and its time', true, `${await text(a, 'mtwr-id-spacing')}; ${await text(a, 'mtwr-id-time')}`);
 	await shot(a, 'setup_identification');
 	await section(a, 'prediction');
@@ -272,7 +257,6 @@ try {
 
 	// ---- 7. an envelope abort ---------------------------------------------------------------------------
 	const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-	await offerCard(ctx2);
 	const b = await openScreen(ctx2, '&mock_sim=8x4&mock_twr_trip=envelope');
 	await channelTable(b, 2, 2, 0);
 	await importSet(b, 'road_4096hz_4col');

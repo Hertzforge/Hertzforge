@@ -331,7 +331,7 @@ try {
 	check('a dwell has no sweep verbs', (await tid(a, 'act-goto').count()) === 0 && (await tid(a, 'jog-up').count()) === 0);
 	await tid(a, 'act-abort').click();
 	await until(a, 'the run aborted', async (p) => (await runState(p)) === 'finished', 15_000);
-	check('Abort ends the run in words', /Aborted by the Operator/.test(await text(a, 'msine-end')));
+	check('Abort ends the run in words', /Aborted on Command/.test(await text(a, 'msine-end')));
 
 	// ---- 8. the level card at every dock width ---------------------------------------------------------
 	await levelCardCase(4, 4);
