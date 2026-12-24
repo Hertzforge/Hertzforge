@@ -38,5 +38,15 @@
     "record_inputs",
     "on",
     "The test records its inputs, because whether a limit gauge stayed inside its limit is read from them. Where the prepared setup, or its tailored revision, has the recording off, the series turns it on, and the setup signed here has it on. Recording changes nothing that is played."
+  ],
+  [
+    "two_people",
+    "required",
+    "The two signatures are given by two people. A second signature under the name of the first is refused. Names are compared as they are typed, without regard to capitals or spaces around them; a typed name is a person's statement and no proof of who typed it."
+  ],
+  [
+    "two_people",
+    "not_required",
+    "One person may give both signatures. When the names are the same, the record, the board and the report say that both signatures are by the same person."
   ]
 ]

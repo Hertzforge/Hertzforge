@@ -3,7 +3,7 @@
   "id": 1,
   "method": "series.sign",
   "params": {
-    "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4",
+    "digest": "1bf55368004040d61a742df1124ba2f903da27b9d2087632c08ef86eca7f40bc",
     "operator": "A. Engineer",
     "untouched": {
       "reason": "Nothing was moved since the survey"

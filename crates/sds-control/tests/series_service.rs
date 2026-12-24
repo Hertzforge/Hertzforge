@@ -232,7 +232,7 @@ fn issued(setup: &Value) -> Value {
 fn policy() -> Value {
     json!({
         "format": "hertzforge-tailoring-policy/2", "by": "A. Engineer", "at": "2026-12-23",
-        "basis": "notch agreement 4",
+        "basis": "notch agreement 4", "two_people": "not_required",
         "classes": {
             "feasibility": {"state": "not_allowed", "gauges": [],
                             "response_share": 0.7, "drive_share": 0.8},
@@ -563,6 +563,12 @@ async fn sign(c: &mut Client, status: &Value, more: Value) {
     if let Some(m) = more.as_object() {
         p.as_object_mut().unwrap().extend(m.clone());
     }
+    c.ok("series.sign", p).await;
+}
+
+/// Signed with nothing said of the setup.
+async fn sign_only(c: &mut Client, status: &Value) {
+    let p = json!({"digest": status["to_sign"]["digest"], "operator": PERSON});
     c.ok("series.sign", p).await;
 }
 
@@ -1555,4 +1561,230 @@ async fn judged_with_the_recording_off() -> bool {
         .unwrap_or_else(|| panic!("{checks:?}"));
     assert_eq!(limit["result"], "pass", "{limit}");
     true
+}
+
+/// The status once what waits to be signed can be read.
+async fn shown(c: &mut Client) -> Value {
+    loop {
+        let s = rests(c).await;
+        if s["to_sign"]["not_shown"] != "It is being read." {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The words of a sheet's row.
+fn said(status: &Value, test: usize, row: &str) -> String {
+    let rows = &status["to_sign"]["sheet"]["tests"][test]["rows"];
+    let found = rows.as_array().unwrap().iter().find(|r| r["name"] == row);
+    found.unwrap_or_else(|| panic!("{row}: {rows}"))["words"].to_string()
+}
+
+/// A person signs what they are shown, so a test is shown whole and in its own numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_signature() {
+    let b = Bench::on("shown", &["step", "step"], &five_gauges(), Some(50.0)).await;
+    let mut given = b.given();
+    // The second test is 3 dB up.
+    let up = |v: &mut Value| *v = json!(v.as_f64().unwrap() * 10f64.powf(0.3));
+    for part in ["re", "im"] {
+        let r = &mut given["tests"][1]["setup"]["reference"][part];
+        r.as_array_mut().unwrap().iter_mut().for_each(up);
+    }
+    given["tests"][1]["issued"] = issued(&given["tests"][1]["setup"]);
+    given["series"]["tests"][0]["note"] = json!("Handle with care");
+    b.write("series.json", &given);
+    let (mut c, _a) = b.service(9).await;
+    let s = b.load(&mut c).await;
+    assert_eq!(s["to_sign"]["not_shown"], Value::Null);
+
+    let level = |i: usize| -> f64 {
+        let w = said(&s, i, "Full Level");
+        assert!(w.contains(" g rms"), "{w}");
+        let at = w.find(" g rms").unwrap();
+        w[..at].rsplit(' ').next().unwrap().parse().unwrap()
+    };
+    let db = 20.0 * (level(1) / level(0)).log10();
+    assert!((db - 3.0).abs() < 0.1, "{db} dB apart");
+    let first = said(&s, 0, "Levels, in Order");
+    assert!(
+        first.contains("Full level") && first.contains("12 s"),
+        "{first}"
+    );
+    for (row, words) in [
+        ("Specification", "Life 1, revision B"),
+        ("Plays", "Hz, on 4 drives"),
+        ("Alarm Lines", "dB"),
+        ("Abort Lines", "ramps down in"),
+        ("Limit Gauges", "held under 50 g²/Hz"),
+        ("Drives", "V rms"),
+        (
+            "Exposes the Article To",
+            "two low-level checks of about 40 s",
+        ),
+        ("Passes If", RECIPE),
+        ("Starts", "Start From the Model"),
+    ] {
+        let w = said(&s, 0, row);
+        assert!(w.contains(words), "{row}: {w}");
+    }
+    let sheet = &s["to_sign"]["sheet"];
+    let notes = sheet["tests"][0]["notes"].to_string();
+    assert!(
+        notes.contains("Handle with care") && notes.contains("within 3 dB"),
+        "{notes}"
+    );
+    assert!(sheet["notes_are"]
+        .as_str()
+        .unwrap()
+        .contains("Not part of what is signed"));
+    let rows = sheet["tests"][0]["rows"].to_string();
+    assert!(
+        !rows.contains("within 3 dB"),
+        "an author's words among what is signed: {rows}"
+    );
+
+    // The example of a sheet the clients are tested with.
+    let golden =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/series_sheet.json");
+    if std::env::var_os("HERTZFORGE_WRITE_SERIES_GOLDEN").is_some() {
+        let text = serde_json::to_string_pretty(sheet).unwrap() + "\n";
+        std::fs::write(&golden, text).unwrap();
+    }
+    let mut held: Value = serde_json::from_str(&std::fs::read_to_string(&golden).unwrap()).unwrap();
+    held["model"] = sheet["model"].clone();
+    assert_eq!(&held, sheet, "the golden sheet is not the service's");
+
+    // Every value of the setup that says what is played or what stops it is in the words.
+    let rows = |s: &Value| s["to_sign"]["sheet"]["tests"][0]["rows"].clone();
+    let was = rows(&s);
+    for (at, value) in [
+        ("/channels/controls/0/abort_db", json!([5, 6])),
+        ("/channels/controls/0/alarm_db", json!([2, 3])),
+        ("/channels/drives/0/ceiling_vrms", json!(1.234)),
+        ("/channels/limits/0/ceiling", json!(49)),
+        ("/channels/limits/0/abort_margin_db", json!(2.5)),
+        (
+            "/schedule/levels",
+            json!([{"db": -9, "dwell_s": 7}, {"db": 0}]),
+        ),
+        ("/control/shutdown_ramp_s", json!(1.25)),
+        ("/control/max_loops_out", json!(7)),
+    ] {
+        let mut given = given.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        let setup = &mut given["tests"][0]["setup"];
+        if setup.pointer(parent).is_none() {
+            setup[parent.trim_start_matches('/')] = json!({});
+        }
+        setup.pointer_mut(parent).unwrap()[key] = value;
+        b.write("series.json", &given);
+        let s = b.load(&mut c).await;
+        assert_ne!(rows(&s), was, "{at} changed and no word did");
+    }
+
+    // What was shown has changed with the channel table: it is read again before it is signed.
+    b.write("series.json", &given);
+    let s = b.load(&mut c).await;
+    let mut table = b.rows();
+    table[4]["description"] = json!("Another shaker");
+    let set = |r: &Value, t: &Value| json!({"revision": r["revision"], "channels": t});
+    let r = c.ok("channels.get", json!({})).await;
+    c.ok("channels.set", set(&r, &table)).await;
+    let sign = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
+    let e = c.refused("series.sign", sign.clone()).await;
+    assert_eq!(e["reason"], "not_what_is_signed", "{e}");
+    let s = c.ok("series.status", json!({})).await;
+    let drives = said(&s, 0, "Drives");
+    assert!(drives.contains("Another shaker"), "{drives}");
+
+    // A gauge its table no longer has: the test cannot be shown, so it is not signed.
+    table.as_array_mut().unwrap().remove(0);
+    let r = c.ok("channels.get", json!({})).await;
+    c.ok("channels.set", set(&r, &table)).await;
+    c.refused("series.sign", sign.clone()).await;
+    let e = c.refused("series.sign", sign).await;
+    assert_eq!(e["reason"], "not_shown", "{e}");
+    let s = c.ok("series.status", json!({})).await;
+    assert_eq!(s["state"], "unsigned");
+    assert_eq!(s["to_sign"]["sheet"], Value::Null, "{s}");
+}
+
+/// Not signing is an act of its own: it drives nothing and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signature_can_be_declined_and_a_series_put_down() {
+    let b = Bench::new("declined", &["step", "step"]).await;
+    let (mut c, mut a) = b.service(9).await;
+    b.load(&mut c).await;
+    for m in ["series.decline", "series.unload"] {
+        let e = a.refused(m, json!({"operator": PERSON})).await;
+        assert_eq!(e["reason"], "person_only", "{m}: {e}");
+        let e = c.refused(m, json!({"operator": " "})).await;
+        assert_eq!(e["reason"], "no_name", "{m}: {e}");
+    }
+    let no = json!({"operator": PERSON, "reason": "The level is too high"});
+    let s = c.ok("series.decline", no.clone()).await;
+    assert_eq!(s["state"], "ended");
+    assert_eq!(
+        s["outcome"],
+        "Ended: Robin Person did not sign the series. Nothing was driven."
+    );
+    let record = entries(&mut c).await;
+    let d = record.iter().find(|d| d["rule"] == "declined").unwrap();
+    assert_eq!(d["reason"], "The level is too high");
+
+    // Put down unsigned, and once signed; it can be taken up again.
+    for signed in [false, true] {
+        let s = b.load(&mut c).await;
+        let folder = s["folder"].as_str().unwrap().to_owned();
+        if signed {
+            sign_only(&mut c, &s).await;
+        }
+        let s = c
+            .ok(
+                "series.unload",
+                json!({"operator": PERSON, "reason": "Not today"}),
+            )
+            .await;
+        assert_eq!(s["state"], "none", "{s}");
+        let e = c.refused("series.start", json!({})).await;
+        assert_eq!(e["reason"], "no_series");
+        let s = c.ok("series.load", json!({"resume": folder})).await;
+        assert_eq!(s["state"], if signed { "ready" } else { "unsigned" });
+        let record = entries(&mut c).await;
+        let d = record.iter().find(|d| d["rule"] == "put_down").unwrap();
+        assert_eq!(
+            (&d["did"], &d["reason"]),
+            (
+                &json!("Puts the series down. Nothing was driven"),
+                &json!("Not today")
+            )
+        );
+    }
+
+    // At the second signature one test is not signed: it stops there, and nothing plays.
+    c.ok("series.start", json!({})).await;
+    let s = shown(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature");
+    assert_eq!(s["to_sign"]["sheet"]["tests"].as_array().unwrap().len(), 2);
+    let w = said(&s, 1, "Specification");
+    assert!(
+        w.contains("Tailored: revision B-t1") && w.contains("Notch, 399 to 431 Hz"),
+        "{w}"
+    );
+    let mut one = no;
+    one["test"] = json!("Life 2");
+    c.ok("series.decline", one).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "revision_declined", "{s}");
+    assert_eq!(s["stop"]["test"], "Life 2");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["run_id"], Value::Null, "nothing was driven: {run}");
+    let left = json!({"choice": "leave_out", "reason": "Not wanted", "operator": PERSON});
+    c.ok("series.release", left).await;
+    let s = shown(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature");
+    assert_eq!(s["to_sign"]["sheet"]["tests"].as_array().unwrap().len(), 1);
+    b.assert_events(&c);
 }

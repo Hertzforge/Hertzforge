@@ -200,21 +200,39 @@ export const TAKE_BACK_FROM_ANOTHER = 'Another page is in control, and this one 
 
 // --- what is signed --------------------------------------------------------------------------
 
-export const TERM_WORDS: Record<SeriesTerm['term'], string> = { on_drifted: 'If a Check Reads Drifted', on_compared: 'If a Check Can Only Compare', start_mode: 'How It Starts', record_inputs: 'Recording of Its Inputs' };
+export const TERM_WORDS: Record<SeriesTerm['term'], string> = { on_drifted: 'If a Check Reads Drifted', on_compared: 'If a Check Can Only Compare', start_mode: 'How It Starts', record_inputs: 'Recording of Its Inputs', two_people: 'Who Gives the Second Signature' };
 
-export const VALUE_WORDS: Record<SeriesTerm['value'], string> = { person: 'Stop for a Person', compare: 'Compare', step: 'Step', at_level: 'Start at Level', on: 'On' };
+export const VALUE_WORDS: Record<SeriesTerm['value'], string> = { person: 'Stop for a Person', compare: 'Compare Only', step: 'Start From the Model', at_level: 'Start at Level', on: 'On', required: 'Another Person', not_required: 'May Be the Same Person' };
 
-/** A term's value beside its name: "go on in Step" for a finding, the mode for a start. */
+/** A term's value beside its name: what is done about a finding, the way of a start. */
 export function termValue(t: SeriesTerm): string {
-	return t.term !== 'start_mode' && t.value === 'step' ? 'Go On in Step' : VALUE_WORDS[t.value];
+	return t.term !== 'start_mode' && t.value === 'step' ? 'Go On, Starting From the Model' : VALUE_WORDS[t.value];
 }
 
-/** The service's words with the names it writes in backticks apart, to be set as code. */
-export function codeParts(words: string): { text: string; code: boolean }[] {
-	return words
-		.split('`')
-		.map((text, i) => ({ text, code: i % 2 === 1 }))
-		.filter((p) => p.text !== '');
+/** The service's words, with a value it writes in backticks given the name the board has for it. */
+export function plainWords(words: string): string {
+	return words.replace(/`([^`]*)`/g, (_, v: string) => (VALUE_WORDS as Record<string, string>)[v] ?? v);
+}
+
+/** The words that are signed say "in Step" for this way of starting. */
+export const STEP_MEANS = 'Step, in these words, is Start From the Model: the test begins from the stored model and climbs its own start-up levels.';
+
+/** What signing without the untouched statement leads to, under these terms. */
+export function untouchedMeans(terms: readonly SeriesTerm[]): string {
+	return terms.some((t) => t.term === 'on_compared' && t.value === 'step')
+		? 'Not stated: a check can only compare, so every test starts from the model and none starts at level.'
+		: 'Not stated: with these terms the series will stop at its first check, which can then only compare.';
+}
+
+/** Two typed names are one person's, as the control service compares them. */
+export const sameName = (a: string, b: string): boolean => plainName(a) === plainName(b);
+const plainName = (n: string) => n.trim().split(/\s+/).join(' ').toLowerCase();
+
+/** Why a typed name does not do as a signer's yet, or null. */
+export function nameWanting(name: string): string | null {
+	const n = name.trim();
+	if (!n) return 'Give your full name: it is kept in the record.';
+	return n.length < 2 ? 'Give your full name: one letter does not say who you are.' : null;
 }
 
 type Obj = Record<string, unknown>;
@@ -223,44 +241,6 @@ export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? formatNumber(v) : '');
 const hz = (a: unknown, b: unknown) => (b === null || b === undefined ? `${str(a)} Hz and above` : `${str(a)} to ${str(b)} Hz`);
 const pair = (v: unknown) => `${str(list(v)[0])} to ${str(list(v)[1])}`;
-
-export interface PolicyRow {
-	name: string;
-	/** What may be changed, within what. */
-	within: string[];
-	state: 'not_allowed' | 'with_person' | 'without_person';
-}
-
-export const ALLOWED_WORDS: Record<PolicyRow['state'], { word: string; mark: Mark }> = {
-	without_person: { word: 'By Rule', mark: 'pass' },
-	with_person: { word: 'A Person', mark: 'warn' },
-	not_allowed: { word: 'Not Allowed', mark: 'fail' }
-};
-
-/** The signed policy's four classes, each with its bounds in words. */
-export function policyRows(policy: Obj): PolicyRow[] {
-	const c = obj(policy.classes);
-	const state = (k: string) => (str(obj(c[k]).state) || 'not_allowed') as PolicyRow['state'];
-	const bands = (k: string) => list(obj(c[k]).bands).map(obj);
-	const f = obj(c.feasibility);
-	const n = obj(c.notches);
-	const pct = (v: unknown) => `${Math.round(Number(v) * 100)}%`;
-	const rows: PolicyRow[] = [
-		{ name: 'Control set', state: state('feasibility'), within: [`Chosen from ${list(f.gauges).join(', ') || 'no gauge'}`, `Predicted response at most ${pct(f.response_share)} of its limit, drive at most ${pct(f.drive_share)}`] },
-		{
-			name: 'Notches',
-			state: state('notches'),
-			within: [
-				n.most === null || n.most === undefined ? 'Any number' : `At most ${str(n.most)}`,
-				...bands('notches').map((b) => `${hz(b.low, b.high)}: to ${str(b.deepest_db)} dB deep and ${str(b.widest_octaves)} ${b.widest_octaves === 1 ? 'octave' : 'octaves'} wide${b.limit_channel ? `, on limit channel ${str(b.limit_channel)}` : ''}. ${str(b.owner)}, ${str(b.basis)}`),
-				...list(n.never).map((b) => `Never in ${hz(list(b)[0], list(b)[1])}`)
-			]
-		},
-		{ name: 'Cross terms', state: state('reference'), within: bands('reference').map((b) => `${hz(b.low, b.high)}: coherence ${pair(b.coherence)}, phase ${pair(b.phase_deg)} degrees`) },
-		{ name: 'Levels', state: state('reshape'), within: [`At ${list(obj(c.reshape).gauges).join(', ') || 'no gauge'}`, ...bands('reshape').map((b) => `${hz(b.low, b.high)}: up ${str(b.up_db)} dB, down ${str(b.down_db)} dB`)] }
-	];
-	return rows.map((r) => (r.state === 'not_allowed' ? { ...r, within: [] } : r));
-}
 
 /** One change a tailored revision makes to the issued specification, in words. */
 export function changeWords(change: unknown): string {
@@ -280,47 +260,6 @@ export function changeWords(change: unknown): string {
 /** The start of a hash, for a line that is read; the whole one is beside it wherever it is signed. */
 export function shortHash(h: string | null | undefined): string {
 	return h ? h.replace(/^sha256:/, '').slice(0, 12) : '-';
-}
-
-export interface SignedTest {
-	name: string;
-	module: string;
-	environment: string;
-	specification: string;
-	specificationHash: string;
-	levels: string;
-	pass: string;
-	start: string;
-}
-
-const MODULE_WORDS: Record<string, string> = { mimo_random: 'MIMO Random' };
-export const moduleWords = (m: unknown): string => MODULE_WORDS[str(m)] ?? str(m).replaceAll('_', ' ');
-
-/** The tests of the first signature, from the series and what each is run with. */
-export function signedTests(shown: Obj): SignedTest[] {
-	const said = list(obj(shown.series).tests).map(obj);
-	return list(shown.tests).map((raw, i) => {
-		const t = obj(raw);
-		const s = said[i] ?? {};
-		const spec = obj(s.specification);
-		return {
-			name: str(t.name),
-			module: moduleWords(t.module),
-			environment: str(s.environment) || str(obj(shown.series).environment),
-			specification: [str(spec.name), spec.revision ? `revision ${str(spec.revision)}` : ''].filter(Boolean).join(', '),
-			specificationHash: str(spec.sha256),
-			levels: list(s.levels).map((l) => `${str(obj(l).db)} dB for ${str(obj(l).duration_s)} s`).join(', '),
-			pass: list(s.pass_conditions).map(str).join('; ') || 'None stated',
-			start: VALUE_WORDS[t.start_mode as SeriesTerm['value']] ?? str(t.start_mode)
-		};
-	});
-}
-
-/** Where the article model comes from, as the first signature has it. */
-export function modelFromWords(shown: Obj): string {
-	const m = obj(shown.model);
-	if ('find' in m) return `Measured by Model Finder first, to at most ${str(obj(m.find).ceiling_percent)}% of the highest response a test asks for`;
-	return `Stored model ${str(obj(m.stored).content_hash)}`;
 }
 
 /** A recipe's verdict on a run, sealed by the service that judged it, or why there is none. */

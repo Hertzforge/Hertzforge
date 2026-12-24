@@ -2636,7 +2636,9 @@ A series here is a signed list of tests on one article, with a policy for tailor
 | Method | Class | Params | Refused |
 |---|---|---|---|
 | `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
-| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.decline` | person_only | `{"operator", "test", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `no_such_test`, `record_not_written` |
+| `series.unload` | person_only | `{"operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `series_running`, `record_not_written` |
 | `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
@@ -2654,7 +2656,11 @@ each change.
 is refused each by name, `person_only`, and a person who does not hold the seat `not_controller`:
 
 - loading a series and starting it (`series.load`, `series.start`);
-- signing, both times (`series.sign`);
+- signing, both times (`series.sign`), or not signing (`series.decline`): the first signature declined
+  ends the series; the second stops it, whole or for one `test`, which may then be tailored again or
+  left out;
+- putting a series down (`series.unload`): it is no longer loaded, and stays saved as it is. One under way
+  or with a run held is refused `series_running`;
 - releasing a stop, every one of them (`series.release`), and putting an agent's proposal aside
   (`series.put_aside`);
 - accepting a Changed check, which is `series.release` with `go_on` at a stop whose `rule` is
@@ -2705,9 +2711,19 @@ that was edited is refused `record_altered`.
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
   `stopped` or `left_out`; `detail` what it came to, in words.
+- `same_person`, the words that both signatures are by one person, or null. Where the policy's
+  `two_people` is not `not_required`, a second signature under the first one's name is refused
+  `same_person`; capitals and spaces do not tell two names apart.
 - `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
 - `model`, the content hash of the article model in use.
-- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms"}`. `shown` is what
+- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms", "sheet",
+  "not_shown"}`. `sheet` is what a person reads: every test still to run with its specification, level in
+  engineering units, band, times, alarm and abort lines, limits, drives, start and pass conditions; the
+  policy and its limits; what always stops the series; the check's gates; the terms the file does not
+  state; and the author's own text apart, as notes. The service makes its words from the values it
+  enforces. A test that cannot be shown leaves `sheet` null with the reason in `not_shown`, and
+  `series.sign` is refused `not_shown`. A sheet that has changed since it was shown is refused
+  `not_what_is_signed`. `shown` is what
   the person must be shown before signing: the whole series, or each test's revision, changes, what of
   it is outside the policy (`outside`, in words), start mode and setup digest and who accepted it. `terms` are what the series does at a finding and each
   test at its start, `{"term", "value", "test", "words"}`, `test` null for a term of the whole series.
@@ -2718,7 +2734,7 @@ that was edited is refused `record_altered`.
   that may be sent, the most cautious first, and `proposals` what agents propose, `{"seq", "by",
   "at_unix", "choice", "reason"}`.
 - `given`, what the first signature covers, in short: `{"design", "unit", "policy", "terms"}`, the
-  `terms` as in `to_sign`.
+  `policy` in words as in `to_sign.sheet` and the `terms` as in `to_sign`.
 - `started_unix` and `started_by`, null before the start.
 - `folder`, the series' own folder in `series/` of the service's data folder, and `saved`, while no
   series is loaded, the names `series.load` may `resume`.

@@ -522,6 +522,8 @@ pub const TABLE: &[Method] = &[
     // may read it and ask for a stop.
     m("series.load", PersonOnly),
     m("series.sign", PersonOnly),
+    m("series.decline", PersonOnly),
+    m("series.unload", PersonOnly),
     m("series.start", PersonOnly),
     m("series.status", Read),
     m("series.stop", Stop),

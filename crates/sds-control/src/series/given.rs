@@ -362,7 +362,7 @@ fn plays(setup: &Value, levels: &[LevelRun]) -> bool {
             .all(|(db, _)| db.is_some_and(|db| db < levels[0].db))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Allowed {
     NotAllowed,
@@ -370,11 +370,33 @@ pub enum Allowed {
     WithoutPerson,
 }
 
+/// Whether the two signatures are of two people (`two_people`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TwoPeople {
+    /// A second signature under the first one's name is refused: what a policy that does not
+    /// say is read as.
+    #[default]
+    Required,
+    NotRequired,
+}
+
+impl TwoPeople {
+    pub fn name(self) -> &'static str {
+        match self {
+            TwoPeople::Required => "required",
+            TwoPeople::NotRequired => "not_required",
+        }
+    }
+}
+
 /// The policy: its four classes, each with a state and its bounds.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Policy {
     format: String,
     pub by: String,
+    #[serde(default)]
+    pub two_people: TwoPeople,
     pub classes: Classes,
 }
 
@@ -495,7 +517,7 @@ fn unsound(c: &Classes) -> Vec<String> {
 
 /// What each term of a series means, in the words a person signs: its name, its value and
 /// the words (docs/series.md, "The Terms a Person Signs").
-pub const TERMS: [(&str, &str, &str); 8] = [
+pub const TERMS: [(&str, &str, &str); 10] = [
     (
         "on_drifted",
         "step",
@@ -558,7 +580,180 @@ pub const TERMS: [(&str, &str, &str); 8] = [
                  recording off, the series turns it on, and the setup signed here has it on. \
                  Recording changes nothing that is played.",
     ),
+    (
+        "two_people",
+        "required",
+        "The two signatures are given by two people. A second signature under the name of the \
+                 first is refused. Names are compared as they are typed, without regard to capitals \
+                 or spaces around them; a typed name is a person's statement and no proof of who \
+                 typed it.",
+    ),
+    (
+        "two_people",
+        "not_required",
+        "One person may give both signatures. When the names are the same, the record, the board \
+                 and the report say that both signatures are by the same person.",
+    ),
 ];
+
+// ---- members nobody here knows ------------------------------------------------------------
+
+/// The members a test series and a policy may have, by where they are; `*` stands for each
+/// item of a list. A signature on a member the runner does not know would promise what nothing
+/// holds it to, so one is refused by name. The signatures the Specify workspace kept and its
+/// list of who chose what are its own history, and are not looked into.
+const KNOWN: [(&str, &[&str]); 22] = [
+    (
+        "series",
+        &[
+            "format",
+            "title",
+            "notes",
+            "environment",
+            "created",
+            "software",
+            "tests",
+            "policy",
+            "envelope",
+            "signatures",
+            "chosen",
+        ],
+    ),
+    ("series.policy", &["name", "sha256"]),
+    (
+        "series.tests.*",
+        &[
+            "name",
+            "event",
+            "kind",
+            "required_s",
+            "specification",
+            "derivation",
+            "controls",
+            "article_model",
+            "axis",
+            "control_law",
+            "levels",
+            "pass_conditions",
+            "source",
+            "note",
+        ],
+    ),
+    (
+        "series.tests.*.specification",
+        &["name", "object", "revision", "sha256"],
+    ),
+    ("series.tests.*.derivation", &["name", "sha256"]),
+    (
+        "series.tests.*.article_model",
+        &["name", "model_hash", "level"],
+    ),
+    ("series.tests.*.levels.*", &["db", "duration_s"]),
+    (
+        "policy",
+        &["format", "by", "at", "basis", "classes", "two_people"],
+    ),
+    (
+        "policy.classes",
+        &["feasibility", "notches", "reference", "reshape"],
+    ),
+    (
+        "policy.classes.feasibility",
+        &["state", "gauges", "response_share", "drive_share"],
+    ),
+    (
+        "policy.classes.notches",
+        &["state", "bands", "most", "never"],
+    ),
+    (
+        "policy.classes.notches.bands.*",
+        &[
+            "low",
+            "high",
+            "owner",
+            "limit_channel",
+            "deepest_db",
+            "widest_octaves",
+            "basis",
+        ],
+    ),
+    ("policy.classes.reference", &["state", "bands"]),
+    (
+        "policy.classes.reference.bands.*",
+        &["low", "high", "coherence", "phase_deg"],
+    ),
+    ("policy.classes.reshape", &["state", "gauges", "bands"]),
+    (
+        "policy.classes.reshape.bands.*",
+        &["low", "high", "up_db", "down_db"],
+    ),
+    // The run's own file, whose reader refuses the rest itself.
+    (
+        "",
+        &[
+            "format",
+            "name",
+            "series",
+            "policy",
+            "source",
+            "design",
+            "unit",
+            "identity",
+            "run_by",
+            "model",
+            "on_drifted",
+            "on_compared",
+            "tests",
+        ],
+    ),
+    (
+        "tests.*",
+        &["name", "module", "setup", "start_mode", "issued", "recipes"],
+    ),
+    (
+        "tests.*.recipes.*",
+        &["name", "version", "digest", "parameters"],
+    ),
+    ("tests.*.issued.*", &["gauge", "frequency_hz", "psd"]),
+    ("model", &["find", "stored"]),
+    ("model.find", &["setup", "ceiling_percent"]),
+];
+
+/// Every member of `v` that [`KNOWN`] does not list, by its whole name.
+fn unknown_members(v: &Value) -> Vec<String> {
+    fn look(v: &Value, pattern: &str, at: &str, out: &mut Vec<String>) {
+        let under = |a: &str, b: &str| {
+            if a.is_empty() {
+                b.to_owned()
+            } else {
+                format!("{a}.{b}")
+            }
+        };
+        match v {
+            Value::Object(m) => {
+                let Some((_, known)) = KNOWN.iter().find(|(p, _)| *p == pattern) else {
+                    return;
+                };
+                for (k, x) in m {
+                    if known.contains(&k.as_str()) {
+                        look(x, &under(pattern, k), &under(at, k), out);
+                    } else {
+                        out.push(under(at, k));
+                    }
+                }
+            }
+            Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    look(x, &under(pattern, "*"), &format!("{at}[{i}]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    look(v, "", "", &mut out);
+    out
+}
 
 // ---- the whole --------------------------------------------------------------------------
 
@@ -566,7 +761,7 @@ pub const TERMS: [(&str, &str, &str); 8] = [
 #[derive(Debug, Clone, PartialEq)]
 pub struct Given {
     /// As it was given, with the recording on where a test needs it: what the first
-    /// signature covers, members no reader here knows included.
+    /// signature covers.
     pub raw: Value,
     pub name: String,
     pub policy: Policy,
@@ -601,6 +796,7 @@ impl Given {
         let mut all = vec![
             term(None, "on_drifted", self.on_drifted.name()),
             term(None, "on_compared", self.on_compared.name()),
+            term(None, "two_people", self.policy.two_people.name()),
         ];
         for t in &self.tests {
             all.push(term(Some(&t.name), "start_mode", t.start_mode.name()));
@@ -617,6 +813,23 @@ impl Given {
         let form = |what: &str, e: serde_json::Error| {
             vec![problem(None, "bad_format", format!("{what}: {e}."))]
         };
+        let unknown = unknown_members(raw);
+        if !unknown.is_empty() {
+            return Err(vec![problem(
+                None,
+                "unknown_member",
+                format!(
+                    "It has {} this software does not know, so nobody can sign for {}: {}.",
+                    if unknown.len() == 1 {
+                        "a member"
+                    } else {
+                        "members"
+                    },
+                    if unknown.len() == 1 { "it" } else { "them" },
+                    unknown.join(", ")
+                ),
+            )]);
+        }
         let f = File::deserialize(raw).map_err(|e| form("The series run", e))?;
         let series = TestSeries::deserialize(&f.series).map_err(|e| form("Its test series", e))?;
         let policy = Policy::deserialize(&f.policy).map_err(|e| form("Its policy", e))?;
@@ -661,6 +874,14 @@ impl Given {
                 None,
                 "run_by_person",
                 "The series says a person runs it (run_by), so the runner does not.",
+            ));
+        }
+        if !f.series["envelope"].is_null() {
+            out.push(problem(
+                None,
+                "envelope_not_held",
+                "The test series states an envelope (series.envelope), and the runner does not \
+                 hold its tests to one yet.",
             ));
         }
         // The series names its policy by hash, so another one cannot be put beside it.

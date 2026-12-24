@@ -3,7 +3,7 @@
 //! one place here.
 
 use super::ending::{self, TestEnd};
-use super::given::{Given, ModelFrom, OnFinding, Start};
+use super::given::{Given, ModelFrom, OnFinding, Start, TwoPeople};
 use super::rules::{Choice, Rule};
 use super::signing::{self, Actor, Kept, Phase, Refused, Signature, Signer};
 use super::tailored::{self, Prediction, Tailored};
@@ -550,6 +550,29 @@ impl Runner {
         self.m.model.as_ref()
     }
 
+    /// Who gave the first signature.
+    fn first_signer(&self) -> Option<&str> {
+        let first = self.m.signatures.iter().find(|s| s.phase == Phase::Series);
+        first.map(|s| s.by.as_str())
+    }
+
+    /// That one person gave both signatures, in words; none while two did, or one is missing.
+    pub fn same_person(&self) -> Option<String> {
+        let first = self.first_signer()?;
+        let mut second = self
+            .m
+            .signatures
+            .iter()
+            .filter(|s| s.phase == Phase::Setups);
+        let same = second
+            .next_back()
+            .filter(|s| signing::same_name(first, &s.by))?;
+        Some(format!(
+            "Both signatures are by the same person, {}.",
+            same.by
+        ))
+    }
+
     // ---- where it is -----------------------------------------------------------------
 
     fn signed_series(&self) -> bool {
@@ -672,6 +695,24 @@ impl Runner {
         }
         let (digest, shown) = self.setups_to_sign()?;
         Ok((Phase::Setups, digest, shown))
+    }
+
+    /// The digest of what waits to be signed now.
+    pub fn due(&self) -> Option<String> {
+        match self.state() {
+            State::Unsigned | State::WaitingForSignature => self.to_sign().ok().map(|s| s.1),
+            _ => None,
+        }
+    }
+
+    /// The tests a signature given now is about: all of them at the first, those still to run
+    /// at the second.
+    pub fn to_show(&self) -> Vec<usize> {
+        if self.signed_series() {
+            self.tests_to_run()
+        } else {
+            (0..self.given.tests.len()).collect()
+        }
     }
 
     /// The current step's act. Only called while running, so there is one.
@@ -1429,6 +1470,17 @@ impl Runner {
                 "The digest signed is not that of what is to be signed now. Read it again.",
             ));
         }
+        let first = self.first_signer().filter(|_| phase == Phase::Setups);
+        let same = first.is_some_and(|f| signing::same_name(f, &person));
+        if same && self.given.policy.two_people == TwoPeople::Required {
+            return Err(Refused::new(
+                "same_person",
+                format!(
+                    "{person} gave the first signature, and the policy asks for two people \
+                     (two_people). Another person gives the second."
+                ),
+            ));
+        }
         self.m.untouched = None;
         self.m.signatures.push(Signature {
             phase,
@@ -1443,7 +1495,10 @@ impl Runner {
             Phase::Series => ("signed_series", None),
             Phase::Setups => ("signed_setups", Some(self.at(Step::Sign))),
         };
-        let did = format!("Signed by {person}");
+        let mut did = format!("Signed by {person}");
+        if same {
+            did.push_str(". Both signatures are by the same person");
+        }
         self.record(
             at_unix,
             step,
@@ -2042,6 +2097,7 @@ impl Runner {
                      "of": self.given.tests.len()},
             "tests": self.tests_shown(),
             "outcome": self.outcome(),
+            "same_person": self.same_person(),
             "stops": self.m.decisions.iter()
                 .filter(|d| Rule::ALL.iter().any(|r| r.name() == d.rule && !r.choices().is_empty()))
                 .count(),
@@ -2054,11 +2110,11 @@ impl Runner {
             }
             .map(|(phase, digest, shown)| {
                 json!({"phase": phase, "digest": digest, "shown": shown,
-                       "terms": self.given.terms()})
+                       "terms": self.given.terms(), "sheet": null, "not_shown": null})
             }),
             // What the first signature covers, short enough to come with each status.
             "given": {"design": self.given.design, "unit": self.given.unit,
-                      "policy": self.given.raw["policy"], "terms": self.given.terms()},
+                      "policy": super::sheet::policy(&self.given), "terms": self.given.terms()},
             "started_unix": self.m.decisions.iter()
                 .find(|d| d.rule == "started").map(|d| d.at_unix),
             "started_by": self.m.decisions.iter()

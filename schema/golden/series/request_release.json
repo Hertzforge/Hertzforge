@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 6,
+  "id": 8,
   "method": "series.release",
   "params": {
     "choice": "go_on",

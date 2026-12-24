@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** The terms of a series in the words that are signed: the control service's, shown as they are. */
 	import type { SeriesTerm } from '$lib/protocol/series';
-	import { codeParts, TERM_WORDS, termValue } from './seriesWords';
+	import { plainWords, STEP_MEANS, TERM_WORDS, termValue } from './seriesWords';
 
 	interface Props {
 		terms: SeriesTerm[];
@@ -12,9 +12,10 @@
 <dl data-testid="series-terms">
 	{#each terms as t (`${t.term}.${t.test}`)}
 		<dt>{t.test ? `${t.test}: ${TERM_WORDS[t.term].toLowerCase()}` : TERM_WORDS[t.term]} <span class="value">{termValue(t)}</span></dt>
-		<dd>{#each codeParts(t.words) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</dd>
+		<dd>{plainWords(t.words)}</dd>
 	{/each}
 </dl>
+{#if terms.some((t) => t.term !== 'start_mode' && /in Step/.test(t.words))}<p class="means">{STEP_MEANS}</p>{/if}
 
 <style>
 	dl {
@@ -42,7 +43,9 @@
 		max-width: 90ch;
 	}
 
-	code {
-		font-family: var(--font-mono);
+	.means {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-2);
 	}
 </style>

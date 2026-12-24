@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesProposal, type SeriesStatus, type SeriesStop } from '$lib/protocol/series';
+import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesProposal, type SeriesSheet, type SeriesStatus, type SeriesStop, type SeriesTerm } from '$lib/protocol/series';
 import { AGENT_HOLDS, PERSON_HOLDS, fakeControl } from '$lib/agent/fixtures/seatData';
 import type { SessionState } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
@@ -21,12 +21,25 @@ import SeriesScreen from './SeriesScreen.svelte';
 import SeriesStopPanel from './SeriesStopPanel.svelte';
 import { curvesView, largestChange } from './seriesCurves';
 import { SeriesStore } from './seriesStore.svelte';
-import { afterRestart, NO_AGENT_SIGNS, policyRows, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
+import { afterRestart, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
 
 const at = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), 'utf-8');
 const golden = <T>(name: string): T => JSON.parse(at(`schema/golden/series/${name}.json`)).result as T;
-const first = () => golden<SeriesStatus>('response_load');
-const second = () => golden<SeriesStatus>('response_status');
+const sheet = (): SeriesSheet => JSON.parse(at('schema/golden/series_sheet.json'));
+/** The status with what a person reads filled in by the service, as it is while a signature waits. */
+const read = (name: string): SeriesStatus => {
+	const s = golden<SeriesStatus>(name);
+	return { ...s, to_sign: { ...s.to_sign!, sheet: sheet(), not_shown: null } };
+};
+const first = () => read('response_load');
+/** The sheet's tests under the names the golden's revisions have. */
+const second = () => {
+	const s = read('response_status');
+	(s.to_sign!.sheet!.tests[0] as { test: string }).test = 'A';
+	return s;
+};
+const TWO_PEOPLE = (value: 'required' | 'not_required'): SeriesTerm => ({ term: 'two_people', value, test: null, words: 'The words of the term.' });
+const withTerm = (s: SeriesStatus, term: SeriesTerm): SeriesStatus => ({ ...s, to_sign: { ...s.to_sign!, terms: [...s.to_sign!.terms.filter((t) => t.term !== term.term), term] } });
 const record = () => golden<{ entries: SeriesDecision[] }>('response_record').entries;
 
 /** A check that read Changed, as the service stops on it. */
@@ -119,20 +132,54 @@ describe('the store', () => {
 		series.setOperator('Robin Person');
 		await series.release('again', '  Tightened  ', ' Locked room ', null);
 		expect(sent()).toEqual({ choice: 'again', reason: 'Tightened', operator: 'Robin Person', untouched: { reason: 'Locked room' } });
+		series.setOperator('Robin Person');
 		await series.release('go_on', 'Agreed', null, 9);
 		expect(sent()).toEqual({ choice: 'go_on', reason: 'Agreed', operator: 'Robin Person', proposal: 9 });
 		control.answers['series.put_aside'] = second();
+		series.setOperator('Robin Person');
 		await series.putAside(9, ' ');
 		expect(control.sent.filter((s) => s.method === 'series.put_aside').at(-1)!.params).toEqual({ proposal: 9, operator: 'Robin Person' });
 	});
 
-	it('fills the name from the last one signed with on this computer', async () => {
+	it('has a name typed for each act, so nobody releases in the name of whoever signed before', async () => {
 		const local = kept();
-		const { series } = await board(null);
-		const one = new SeriesStore(series.acq, { local });
-		expect(one.operator).toBe('');
-		one.setOperator('Robin Person');
-		expect(new SeriesStore(series.acq, { local }).operator).toBe('Robin Person');
+		local.setItem('hertzforge.acquire.series.operator.v1', 'Robin Person');
+		const { control, series } = await board(first());
+		expect(new SeriesStore(series.acq, { local }).operator).toBe('');
+		control.answers['series.sign'] = second();
+		series.setOperator('Robin Person');
+		expect(await series.sign(first().to_sign!, null)).toBe(true);
+		expect(series.operator).toBe('');
+		// A refused act keeps it: the person corrects something else and sends it again.
+		series.setOperator('Robin Person');
+		control.refuse['series.sign'] = new RequestError('refused', 'Not that one.', { reason: 'not_what_is_signed' } as never);
+		await series.sign(second().to_sign!, null);
+		expect(series.operator).toBe('Robin Person');
+	});
+
+	it('keeps what was typed at a stop through a look at another workspace, and drops it at another stop', async () => {
+		const { series } = await board(stopped());
+		const draft = series.draftFor('stop 1');
+		draft.reason = 'The bolt was loose';
+		draft.untouched = 'Locked room';
+		expect(series.draftFor('stop 1')).toMatchObject({ reason: 'The bolt was loose', untouched: 'Locked room' });
+		expect(series.draftFor('stop 2')).toMatchObject({ reason: '', untouched: null, choice: null });
+	});
+
+	it('declines the whole or one test, and puts a series down, each with the name', async () => {
+		const { control, series, html } = await board(second());
+		control.answers['series.decline'] = second();
+		series.setOperator('Robin Person');
+		await series.decline(null, ' ');
+		expect(control.sent.filter((s) => s.method === 'series.decline').at(-1)!.params).toEqual({ operator: 'Robin Person' });
+		series.setOperator('Robin Person');
+		await series.decline('A', ' Too deep a notch ');
+		expect(control.sent.filter((s) => s.method === 'series.decline').at(-1)!.params).toEqual({ operator: 'Robin Person', test: 'A', reason: 'Too deep a notch' });
+		control.answers['series.unload'] = { ...second(), state: 'none', name: null, to_sign: null, steps: [], given: null, folder: null };
+		series.setOperator('Robin Person');
+		expect(await series.unload('Wrong article')).toBe(true);
+		expect(control.sent.filter((s) => s.method === 'series.unload').at(-1)!.params).toEqual({ operator: 'Robin Person', reason: 'Wrong article' });
+		expect(words(html())).toContain('Bracket, vertical was put down by Robin Person. It drives nothing');
 	});
 
 	it('sends a stop while another act waits for its answer', async () => {
@@ -181,29 +228,66 @@ describe('words', () => {
 		expect(afterRestart(['The check read Changed.'])).toBe(false);
 	});
 
-	it('says of a class the policy does not allow only that', () => {
-		const rows = policyRows({ classes: { notches: { state: 'not_allowed', bands: [{ low: 1, high: 2 }] } } });
-		expect(rows.every((r) => r.state === 'not_allowed' && r.within.length === 0)).toBe(true);
+	it('gives a value in the signed words the name the board has for it', () => {
+		expect(plainWords('The runner lowers `at_level` to `step` by rule.')).toBe('The runner lowers Start at Level to Start From the Model by rule.');
+	});
+
+	it('takes a whole name and not a letter', () => {
+		expect(nameWanting(' ')).toContain('full name');
+		expect(nameWanting('K')).toContain('one letter');
+		expect(nameWanting('Robin Person')).toBeNull();
 	});
 });
 
 describe('the first signature', () => {
-	it('shows the series, its policy, its terms in the words that are signed, and the digest', async () => {
+	it('shows every sentence the service made of it, with the terms in the words that are signed, and the digest', async () => {
 		const html = (await board(first())).html();
 		const sign = words(part(html, 'series-sign'));
 		const s = first().to_sign!;
 		expect(html).toContain('data-phase="series"');
 		expect(sign).toContain(s.digest);
-		for (const t of s.terms) expect(sign).toContain(t.words.replaceAll('`', '').slice(0, 60));
-		expect(sign).toContain('Bracket, serial SN 7');
-		expect(sign).toContain('revision B');
-		expect(sign).toContain('0 dB for 60 s');
-		expect(sign).toContain('within 3 dB');
-		expect(sign).toContain('Start at Level');
-		expect(sign).toContain('Notches');
-		expect(sign).toContain('Never in 700 to 900 Hz');
-		expect(sign).toContain('at most 75% of the highest response');
+		for (const t of s.terms) expect(sign).toContain(plainWords(t.words).slice(0, 60));
+		const m = s.sheet!;
+		const all = [m.article, m.model, m.gates, m.stops, m.agent, m.unsaid, m.policy.always, ...m.policy.changes.flatMap((c) => [[c.name, c.who], c.within]), ...m.tests.flatMap((t) => t.rows.map((r) => [r.name, ...r.words]))].flat();
+		expect(all.length).toBeGreaterThan(60);
+		for (const w of all) expect(sign).toContain(w);
 		expect(sign).toContain('1 of 2, before the article is measured');
+		expect(sign).not.toContain('{');
+	});
+
+	it('shows two tests of different severity as different, in g rms', async () => {
+		const html = (await board(first())).html();
+		expect(words(part(html, 'sheet-test-0'))).toContain('1X+: 2.6 g rms');
+		expect(words(part(html, 'sheet-test-1'))).toContain('1X+: 3.68 g rms');
+	});
+
+	it("sets an author's own text apart, as no part of what is signed", async () => {
+		const html = (await board(first())).html();
+		const notes = part(part(html, 'sheet-test-0'), 'sheet-notes');
+		expect(words(notes)).toContain('Not part of what is signed');
+		expect(words(notes)).toContain('within 3 dB');
+		expect(words(html.replaceAll(notes, ''))).not.toContain('Handle with care');
+	});
+
+	it('cannot be given while a test cannot be shown, and says why', async () => {
+		const s = first();
+		s.to_sign = { ...s.to_sign!, sheet: null, not_shown: 'Life 1 cannot be shown: channel 9 is not in the table.' };
+		const { series, html } = await board(s);
+		series.setOperator('Robin Person');
+		series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;
+		expect(words(part(html(), 'sign-why'))).toContain('What cannot be shown cannot be signed. Life 1 cannot be shown');
+		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
+		const good = await board(first());
+		good.series.setOperator('Robin Person');
+		good.series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;
+		expect(good.html()).toMatch(/aria-disabled="false"[^>]*data-testid="sign-act"/);
+	});
+
+	it('can be declined, and the series put down', async () => {
+		const html = (await board(first())).html();
+		expect(html).toContain('data-testid="sign-not"');
+		expect(html).toContain('data-testid="unload-act"');
+		expect((await board({ ...second(), state: 'running', to_sign: null })).html()).not.toContain('data-testid="unload-act"');
 	});
 
 	it('shows that a test records its inputs, where its limit gauge is judged from them', async () => {
@@ -230,24 +314,49 @@ describe('the first signature', () => {
 });
 
 describe('the second signature', () => {
-	it('shows each exact revision by its hashes, what it changes, and that nothing is outside', async () => {
+	it('shows each exact revision, its hashes, and that nothing is outside', async () => {
 		const html = (await board(second())).html();
 		const sign = part(html, 'series-sign');
 		const t = (second().to_sign!.shown.tests as Record<string, string>[])[0];
 		expect(html).toContain('data-phase="setups"');
 		for (const h of [t.specification_sha256, t.derivation_sha256, t.setup, second().to_sign!.digest]) expect(words(sign)).toContain(h);
-		expect(words(part(sign, 'sign-changes'))).toContain('Notch, 350 to 450 Hz, 3.1 dB deep');
-		expect(words(part(sign, 'sign-outside'))).toContain('Nothing');
-		expect(words(sign)).toContain('Sign These Revisions');
+		expect(words(part(sign, 'sign-outside'))).toContain('Nothing Is Outside the Policy');
+		expect(words(sign)).toContain('Sign These Tests');
 		// The step itself waits for a signature: nothing runs.
 		expect(part(html, 'series-step-2')).toContain('Waiting for a Signature');
+	});
+
+	it('says who may give it, holds it from the first signer where two people are needed, and says so where one may give both', async () => {
+		const by = second().signatures[0].by;
+		const two = await board(withTerm(second(), TWO_PEOPLE('required')));
+		two.series.draftFor(`${second().folder}/${second().to_sign!.digest}`).read = true;
+		two.series.setOperator(` ${by.toUpperCase()} `);
+		expect(words(part(two.html(), 'sign-for'))).toContain(`Somebody other than ${by} gives it.`);
+		expect(words(part(two.html(), 'sign-why'))).toContain('This series needs a second person');
+		const one = await board(withTerm(second(), TWO_PEOPLE('not_required')));
+		one.series.draftFor(`${second().folder}/${second().to_sign!.digest}`).read = true;
+		one.series.setOperator(by);
+		expect(words(part(one.html(), 'sign-same'))).toContain('Both signatures will be by the same person');
+		expect(one.html()).toMatch(/aria-disabled="false"[^>]*data-testid="sign-act"/);
+	});
+
+	it('says what leaving the setup unstated leads to, under the terms that hold', async () => {
+		const term = (value: 'person' | 'step'): SeriesTerm => ({ term: 'on_compared', value, test: null, words: 'w' });
+		const starts: SeriesTerm = { term: 'start_mode', value: 'step', test: 'A', words: 'w' };
+		expect(words(part((await board(withTerm(withTerm(second(), starts), term('person')))).html(), 'sign-untouched-means'))).toContain('the series will stop at its first check');
+		expect(words(part((await board(withTerm(second(), term('step')))).html(), 'sign-untouched-means'))).toContain('none starts at level');
+	});
+
+	it('says on the board, once armed, that one person gave both', async () => {
+		const said = 'Both signatures are by the same person, A. Engineer.';
+		expect(words((await board({ ...second(), state: 'running', to_sign: null, same_person: said })).html())).toContain(said);
 	});
 
 	it('shows what is outside the policy and who accepted it', async () => {
 		const s = second();
 		Object.assign((s.to_sign!.shown.tests as object[])[0], { outside: ['The notch is 9 dB deep, over the 3 dB allowed.'], accepted_by: 'A. Engineer' });
 		const sign = words(part((await board(s)).html(), 'series-sign'));
-		expect(sign).toContain('Outside The notch is 9 dB deep, over the 3 dB allowed.');
+		expect(sign).toContain('Outside the Policy The notch is 9 dB deep, over the 3 dB allowed.');
 		expect(sign).toContain('Accepted by A. Engineer.');
 	});
 });

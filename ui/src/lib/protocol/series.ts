@@ -82,8 +82,8 @@ export interface SeriesSignature {
 
 /** One thing being signed: `words` is shown as it is, and a client writes none of its own. */
 export interface SeriesTerm {
-	term: 'on_drifted' | 'on_compared' | 'start_mode' | 'record_inputs';
-	value: 'person' | 'compare' | 'step' | 'at_level' | 'on';
+	term: 'on_drifted' | 'on_compared' | 'start_mode' | 'record_inputs' | 'two_people';
+	value: 'person' | 'compare' | 'step' | 'at_level' | 'on' | 'required' | 'not_required';
 	/** null: of the whole series. */
 	test: string | null;
 	words: string;
@@ -95,6 +95,44 @@ export interface SeriesToSign {
 	digest: string;
 	shown: Record<string, unknown>;
 	terms: SeriesTerm[];
+	/** What a person reads of it, made by the service from the values it enforces; null while it cannot be shown, and then nothing can be signed. */
+	sheet: SeriesSheet | null;
+	/** Why it cannot be shown. */
+	not_shown: string | null;
+}
+
+export interface SeriesWords {
+	name: string;
+	words: string[];
+}
+
+/** An author's own text. No rule reads it and it is not part of what is signed. */
+export interface SeriesNote {
+	name: string;
+	text: string;
+}
+
+/** What the policy lets tailoring change, and the limits that hold for every tailored test whatever may be changed. */
+export interface SeriesPolicyWords {
+	changes: { name: string; allowed: 'not_allowed' | 'with_person' | 'without_person'; who: string; within: string[] }[];
+	always: string[];
+}
+
+export interface SeriesSheet {
+	article: string[];
+	model: string[];
+	tests: { test: string; rows: SeriesWords[]; notes: SeriesNote[] }[];
+	policy: SeriesPolicyWords;
+	gates: string[];
+	/** What always stops the series, whatever the terms say. */
+	stops: string[];
+	/** What an agent may do, and what it may not. */
+	agent: string[];
+	/** Terms the file did not state, with what is taken in their place. */
+	unsaid: string[];
+	/** What the notes are, in words. */
+	notes_are: string;
+	notes: SeriesNote[];
 }
 
 /** `series.status`, the answer of every method but `series.record`, and the event's data. */
@@ -116,10 +154,12 @@ export interface SeriesStatus {
 	model: string | null;
 	/** A person's word that nobody has touched the setup since the model was measured. */
 	untouched: { by: string; reason: string } | null;
+	/** That both signatures are by one person, in the record's words; null when they are not. */
+	same_person: string | null;
 	stop: SeriesStop | null;
 	to_sign: SeriesToSign | null;
 	/** What the first signature covers, in short; null while none is loaded. */
-	given: { design: string; unit: string; policy: Record<string, unknown>; terms: SeriesTerm[] } | null;
+	given: { design: string; unit: string; policy: SeriesPolicyWords; terms: SeriesTerm[] } | null;
 	started_unix: number | null;
 	started_by: SeriesActor | null;
 	signatures: SeriesSignature[];
@@ -148,6 +188,19 @@ export interface SeriesReleaseParams {
 	/** The agent's proposal taken, by its entry. */
 	proposal?: number;
 	untouched?: { reason: string };
+}
+
+/** A person does not sign: the whole, or the one test named. */
+export interface SeriesDeclineParams {
+	operator: string;
+	test?: string;
+	reason?: string;
+}
+
+/** A person puts the loaded series down. It stays saved. */
+export interface SeriesUnloadParams {
+	operator: string;
+	reason?: string;
 }
 
 /** An agent's. The shell never sends it. */

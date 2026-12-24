@@ -23,6 +23,7 @@ FRAMES = {path.stem: json.loads(path.read_text(encoding='utf-8'))
           for path in sorted(GOLDEN.glob('*.json'))}
 #: the definition of each request's params, and of what each response and event carries
 PARAMS = {'series.load': 'seriesLoadParams', 'series.sign': 'seriesSignParams',
+          'series.decline': 'seriesDeclineParams', 'series.unload': 'seriesUnloadParams',
           'series.release': 'seriesReleaseParams', 'series.record': 'seriesRecordParams',
           'series.read': 'seriesReadParams', 'series.propose': 'seriesProposeParams',
           'series.put_aside': 'seriesPutAsideParams', 'run.judge': 'runJudgeParams'}
@@ -38,7 +39,7 @@ def _errors(value: object, name: str) -> list[str]:
 def test_every_method_of_the_contract_has_a_frame():
     methods = set(re.findall(r'^\| `((?:series|run)\.\w+)`', CONTRACT, re.MULTILINE))
     asked = {f['method'] for f in FRAMES.values() if f['type'] == 'request'}
-    assert methods == asked and len(methods) == 11
+    assert methods == asked and len(methods) == 13
 
 
 @pytest.mark.parametrize('name', FRAMES)
@@ -101,7 +102,7 @@ def test_the_words_signed_are_the_guides():
         term, _, value = name.rpartition(': ')
         words[term or 'start_mode', value] = ' '.join(text.split()).strip('"')
     held = json.loads((ROOT / 'schema' / 'golden' / 'series_terms.json').read_text(encoding='utf-8'))
-    assert words == {(t, v): w for t, v, w in held} and len(words) == 8
+    assert words == {(t, v): w for t, v, w in held} and len(words) == 10
 
 
 def test_a_prepared_series_keeps_to_its_definition():

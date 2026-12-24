@@ -22,6 +22,16 @@ pub fn is_a_name(name: &str) -> bool {
     name.chars().any(char::is_alphanumeric) && !name.chars().any(hidden)
 }
 
+/// Whether two typed names are one: capitals and the spaces around and between their words do
+/// not tell them apart.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let plain = |n: &str| {
+        let words: Vec<&str> = n.split_whitespace().collect();
+        words.join(" ").to_lowercase()
+    };
+    plain(a) == plain(b)
+}
+
 /// Who acts. The caller knows a person from an agent by the seat, never by what a
 /// client says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

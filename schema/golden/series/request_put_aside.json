@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 5,
+  "id": 7,
   "method": "series.put_aside",
   "params": {
     "proposal": 9,

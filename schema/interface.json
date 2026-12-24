@@ -5879,6 +5879,38 @@
         ]
       },
       {
+        "name": "series.decline",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesDeclineParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.unload",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesUnloadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
         "name": "series.start",
         "class": "person_only",
         "min_level": null,

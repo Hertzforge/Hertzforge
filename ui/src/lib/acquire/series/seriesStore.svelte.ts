@@ -14,7 +14,6 @@ import { toRefusal, type Refusal } from '../words';
 import { obj, str } from './seriesWords';
 
 const PATH_KEY = 'hertzforge.acquire.series.path.v1';
-const OPERATOR_KEY = 'hertzforge.acquire.series.operator.v1';
 
 export interface SeriesOptions {
 	local?: Storage | null;
@@ -32,6 +31,20 @@ function localStorageOf(): Storage | null {
 /** Under way: started, and neither at its end nor ended. */
 const UNDER_WAY: readonly SeriesStatus['state'][] = ['running', 'waiting_for_signature', 'stopped'];
 
+/** What a person has typed at one stop or one signature and not sent yet. */
+export interface SeriesDraft {
+	/** The stop or the signature it is for: at another one it starts empty. */
+	of: string;
+	read: boolean;
+	choice: SeriesChoice | null;
+	/** The agent's proposal being taken, by its entry. */
+	taking: number | null;
+	reason: string;
+	untouched: string | null;
+}
+
+const EMPTY: Omit<SeriesDraft, 'of'> = { read: false, choice: null, taking: null, reason: '', untouched: null };
+
 export class SeriesStore {
 	readonly control: ServiceClient;
 	private readonly local: Storage | null;
@@ -41,8 +54,12 @@ export class SeriesStore {
 	entries = $state.raw<SeriesDecision[]>([]);
 	/** The folder a prepared series is loaded from, as typed. */
 	path = $state('');
-	/** The person's own name, as last signed with on this computer: it fills the field, and they may change it. */
+	/** The person's own name, typed for each act: it is let go once the act is taken, so nobody acts in another's name. */
 	operator = $state('');
+	/** Kept here, so a look at another workspace loses nothing typed. */
+	draft = $state<SeriesDraft>({ of: '', ...EMPTY });
+	/** What the last act came to, where no status says it. */
+	note = $state<string | null>(null);
 	busy = $state<string | null>(null);
 	refusal = $state.raw<Refusal | null>(null);
 	syncError = $state<string | null>(null);
@@ -57,7 +74,6 @@ export class SeriesStore {
 		this.local = options.drafts === false ? null : options.local === undefined ? localStorageOf() : options.local;
 		try {
 			this.path = this.local?.getItem(PATH_KEY) ?? '';
-			this.operator = this.local?.getItem(OPERATOR_KEY) ?? '';
 		} catch {
 			/* storage refused */
 		}
@@ -210,11 +226,12 @@ export class SeriesStore {
 
 	setOperator(name: string): void {
 		this.operator = name;
-		try {
-			this.local?.setItem(OPERATOR_KEY, name);
-		} catch {
-			/* storage refused */
-		}
+	}
+
+	/** The draft for this stop or signature: what was typed for it before, or an empty one. */
+	draftFor(of: string): SeriesDraft {
+		if (this.draft.of !== of) this.draft = { of, ...EMPTY };
+		return this.draft;
 	}
 
 	load(): Promise<boolean> {
@@ -228,6 +245,22 @@ export class SeriesStore {
 	/** Sign what `shown` holds: its digest, whatever has come to be signed since. */
 	sign(shown: SeriesToSign, untouched: string | null): Promise<boolean> {
 		return this.act('Sign', 'series.sign', { digest: shown.digest, operator: this.operator.trim(), ...said(untouched) });
+	}
+
+	/** Not to sign what `status.to_sign` holds: the whole, or one test of the second signature. */
+	decline(test: string | null, reason: string): Promise<boolean> {
+		const why = reason.trim();
+		return this.act('Decline to Sign', 'series.decline', { operator: this.operator.trim(), ...(test ? { test } : {}), ...(why ? { reason: why } : {}) });
+	}
+
+	/** Put the loaded series down. It stays saved as it is, and drives nothing. */
+	async unload(reason: string): Promise<boolean> {
+		const why = reason.trim();
+		const name = this.status?.name ?? 'The series';
+		const by = this.operator.trim();
+		const done = await this.act('Put the Series Down', 'series.unload', { operator: by, ...(why ? { reason: why } : {}) });
+		if (done) this.note = `${name} was put down by ${by}. It drives nothing, and it is kept with the saved series.`;
+		return done;
 	}
 
 	start(): Promise<boolean> {
@@ -261,8 +294,10 @@ export class SeriesStore {
 			this.busy = verb;
 		}
 		this.refusal = null;
+		this.note = null;
 		try {
 			this.onStatus(await this.control.request<SeriesStatus>(method, params));
+			if ('operator' in params) this.operator = '';
 			return true;
 		} catch (err) {
 			this.refusal = toRefusal(verb, err);

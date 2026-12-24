@@ -23,7 +23,8 @@ use crate::sequence::Problem;
 use crate::series::given::Start;
 use crate::series::runner::{Reached, RunReport, Word};
 use crate::series::{
-    Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, Signer, State, StopAnswer, When,
+    sheet, Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, Signer, State, StopAnswer,
+    When,
 };
 use crate::series_parts::SeriesParts;
 use crate::series_record::{settled, SeriesRecord};
@@ -81,6 +82,9 @@ struct Loaded {
     stop: watch::Sender<bool>,
     /// While a release is being carried out: whether somebody asked for a stop since.
     releasing: Option<bool>,
+    /// What a person is shown of what waits to be signed, by its digest, or why it cannot be
+    /// shown.
+    sheet: Option<(String, Result<Value, String>)>,
 }
 
 /// The run a test and its checks belong to.
@@ -290,6 +294,16 @@ impl Service {
         let mut status = match &self.series_slot().loaded {
             Some(l) => {
                 let mut s = l.runner.status();
+                if let Some(digest) = s["to_sign"]["digest"].as_str().map(str::to_owned) {
+                    let sheet = l.sheet.as_ref().filter(|(d, _)| *d == digest);
+                    let (sheet, not_shown) = match sheet.map(|(_, s)| s) {
+                        Some(Ok(v)) => (v.clone(), Value::Null),
+                        Some(Err(why)) => (Value::Null, json!(why)),
+                        None => (Value::Null, json!("It is being read.")),
+                    };
+                    s["to_sign"]["sheet"] = sheet;
+                    s["to_sign"]["not_shown"] = not_shown;
+                }
                 s["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
                 s["saved"] = json!([]);
                 return s;
@@ -299,7 +313,7 @@ impl Service {
                 "runs": {"done": 0, "of": 0}, "stops": 0, "model": null, "untouched": null,
                 "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
                 "signatures": [], "folder": null, "given": null,
-                "tests": [], "outcome": null,
+                "tests": [], "outcome": null, "same_person": null,
             }),
         };
         let mut saved: Vec<String> = std::fs::read_dir(self.series_root())
@@ -451,8 +465,72 @@ impl Service {
         };
         self.series_person(conn, "Loading a series").await?;
         self.series_slot().loaded = Some(loaded);
+        self.series_show().await;
         self.series_changed();
         Ok(self.series_status())
+    }
+
+    /// Work out what a person is shown of what waits to be signed. `false` when it is not what
+    /// was shown before.
+    async fn series_show(&self) -> bool {
+        let of = |s: &Slot| {
+            let r = &s.loaded.as_ref()?.runner;
+            Some((r.clone(), r.due()?))
+        };
+        let Some((runner, digest)) = of(&self.series_slot()) else {
+            return true;
+        };
+        let sheet = self.series_sheet(&runner).await;
+        let mut slot = self.series_slot();
+        if of(&slot).map(|(_, d)| d).as_ref() != Some(&digest) {
+            return false;
+        }
+        let now = Some((digest, sheet));
+        let Some(l) = slot.loaded.as_mut() else {
+            return false;
+        };
+        let same = l.sheet == now;
+        l.sheet = now;
+        same
+    }
+
+    /// What a person reads before they sign: every test still to run, as its setup is read
+    /// here, with the terms, the policy and the limits. A test that cannot be shown keeps the
+    /// whole from being signed.
+    async fn series_sheet(&self, runner: &Runner) -> Result<Value, String> {
+        let units: Vec<(u32, String)> = {
+            let inner = self.inner.lock().await;
+            let rows = &inner.table.table.channels;
+            rows.iter()
+                .map(|c| (c.index, crate::table::unit_name(&c.units)))
+                .collect()
+        };
+        let mut tests = Vec::new();
+        for i in runner.to_show() {
+            let given = runner.given();
+            let kept = runner.kept(i);
+            let raw = kept.map_or(&given.tests[i].setup, |k| &k.tailored.setup);
+            let bad = |e: String| format!("{} cannot be shown: {e}.", given.tests[i].name);
+            let (setup, names) = self.series_setup(raw).await.map_err(bad)?;
+            let (setup, names, curves) = read(move || {
+                let curves =
+                    crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c));
+                (setup, names, curves)
+            })
+            .await
+            .map_err(bad)?;
+            let shown = sheet::Shown {
+                setup: &setup,
+                curves: &curves.map_err(bad)?,
+                gauge: &|c| name_of(&names, c),
+                unit: &|c| {
+                    let u = units.iter().find(|(k, _)| *k == c);
+                    u.map_or_else(String::new, |(_, u)| u.clone())
+                },
+            };
+            tests.push(sheet::of_test(given, i, kept, &shown));
+        }
+        Ok(sheet::whole(runner.given(), tests))
     }
 
     /// A series is carried out on the simulator, and never beside a sequence.
@@ -517,6 +595,7 @@ impl Service {
             held: None,
             stop: watch::channel(false).0,
             releasing: None,
+            sheet: None,
         })
     }
 
@@ -555,6 +634,7 @@ impl Service {
             held: None,
             stop: watch::channel(false).0,
             releasing: None,
+            sheet: None,
         })
     }
 
@@ -639,7 +719,7 @@ impl Service {
             })
             .collect();
         let raw = raw.clone();
-        let setup = self
+        let (setup, report) = self
             .with_catalog(move |cat| {
                 let lookup = |id: &str| cat.entry(id).map(|e| crate::laws::law_info(&e));
                 let ctx = SetupContext {
@@ -647,10 +727,13 @@ impl Service {
                     selected_kind: kind,
                     law: &lookup,
                 };
-                Ok(setup::parse(&raw, &ctx)?.0)
+                setup::parse(&raw, &ctx)
             })
             .await
             .map_err(|e| e.message)?;
+        if let Some(e) = report.errors.first() {
+            return Err(e.message.trim_end_matches('.').to_owned());
+        }
         Ok((setup, names))
     }
 
@@ -696,6 +779,8 @@ impl Service {
         if work {
             let svc = self.clone();
             tokio::spawn(async move { svc.series_work().await });
+        } else {
+            self.series_show().await;
         }
         self.series_changed();
         Ok(())
@@ -717,13 +802,90 @@ impl Service {
         })?;
         let untouched = untouched_of(params)?;
         self.series_may_run().await?;
+        if !self.series_show().await {
+            self.series_changed();
+            return Err(refused(
+                "not_what_is_signed",
+                "What is shown of the series has changed since it was read, for example with the \
+                 channel table. Read it again.",
+            ));
+        }
+        let sheet = {
+            let slot = self.series_slot();
+            match slot.loaded.as_ref().and_then(|l| l.sheet.clone()) {
+                Some((_, Ok(sheet))) => sheet,
+                Some((_, Err(why))) => {
+                    return Err(refused(
+                        "not_shown",
+                        format!("What cannot be shown is not signed. {why}"),
+                    ))
+                }
+                None => Value::Null,
+            }
+        };
         self.series_act(conn, "Signing a series", |r, now| {
-            r.sign(&by, digest, now)?;
+            r.sign_shown(&by, digest, sheet.clone(), now)?;
             untouched
                 .iter()
                 .try_for_each(|why| r.declare_untouched(&by, why, now))
         })
         .await?;
+        Ok(self.series_status())
+    }
+
+    /// `series.decline`: a person does not sign, the whole or (`test`) one test's revision.
+    pub(super) async fn series_decline(
+        self: &Arc<Self>,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["operator", "test", "reason"])?;
+        let seat = self.series_person(conn, "Declining to sign").await?;
+        let by = signer(params, seat, true)?;
+        let test = protocol::named_str(params, "test")?;
+        let reason = protocol::named_str(params, "reason")?.unwrap_or("");
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        self.series_act(conn, "Declining to sign", |r, now| {
+            r.decline(&by, test, reason, now)
+        })
+        .await?;
+        Ok(self.series_status())
+    }
+
+    /// `series.unload`: a person puts the series down. It stays saved as it is.
+    pub(super) async fn series_unload(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["operator", "reason"])?;
+        let seat = self.series_person(conn, "Putting a series down").await?;
+        let by = signer(params, seat, true)?;
+        let reason = protocol::named_str(params, "reason")?.unwrap_or("");
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            if l.guards() {
+                return Err(refused(
+                    "series_running",
+                    if l.runner.stopped().is_some() {
+                        "The series is stopped with its test's run held. Release the stop first, \
+                         for example with End the Series."
+                    } else {
+                        "The series is under way. Stop it first."
+                    },
+                ));
+            }
+            let now = now_unix();
+            let mut after = l.runner.clone();
+            after.put_down(&by, reason, now).map_err(by_rule)?;
+            l.record.save(&after, now).map_err(not_recorded)?;
+            slot.loaded = None;
+        }
+        self.series_changed();
         Ok(self.series_status())
     }
 
@@ -1113,6 +1275,8 @@ impl Service {
             };
             self.series_answer(outcome).await;
         };
+        self.series_show().await;
+        self.series_changed();
         self.series_rest(&conn, unwritten).await;
     }
 

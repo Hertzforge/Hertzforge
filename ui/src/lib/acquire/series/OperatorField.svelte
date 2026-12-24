@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The person's own name, kept with what they sign or release. It fills from the last one given on this computer. */
+	/** The person's own name, typed for each act and kept with it. It never fills itself in. */
 	import type { SeriesStore } from './seriesStore.svelte';
 
 	interface Props {
@@ -11,8 +11,8 @@
 </script>
 
 <div class="who">
-	<label for="{id}-operator">Your name{optional ? ', if you want it kept' : ''}</label>
-	<input id="{id}-operator" class="field" value={series.operator} oninput={(e) => series.setOperator(e.currentTarget.value)} maxlength="200" autocomplete="name" data-testid="{id}-operator" />
+	<label for="{id}-operator">Your full name{optional ? ', if you want it kept' : ', typed each time'}</label>
+	<input id="{id}-operator" class="field" value={series.operator} oninput={(e) => series.setOperator(e.currentTarget.value)} maxlength="200" autocomplete="off" data-testid="{id}-operator" />
 </div>
 
 <style>

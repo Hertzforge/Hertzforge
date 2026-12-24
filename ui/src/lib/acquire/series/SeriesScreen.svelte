@@ -20,6 +20,7 @@
 	import { clock } from '../words';
 	import SeriesLoad from './SeriesLoad.svelte';
 	import SeriesMark from './SeriesMark.svelte';
+	import SeriesPutDown from './SeriesPutDown.svelte';
 	import SeriesReport from './SeriesReport.svelte';
 	import SeriesModel from './SeriesModel.svelte';
 	import SeriesPolicy from './SeriesPolicy.svelte';
@@ -76,8 +77,8 @@
 		get refusal() {
 			return series.refusal ?? acq.refusal;
 		},
-		get note() {
-			return acq.note;
+		get note(): NoticesHost['note'] {
+			return series.note ? { tone: 'info', text: series.note } : acq.note;
 		},
 		get connected() {
 			return acq.connected;
@@ -96,7 +97,10 @@
 			if (series.refusal) series.dismissRefusal();
 			else acq.dismissRefusal();
 		},
-		dismissNote: () => acq.dismissNote()
+		dismissNote() {
+			if (series.note) series.note = null;
+			else acq.dismissNote();
+		}
 	};
 
 </script>
@@ -196,7 +200,7 @@
 				<SeriesSteps {status} />
 				<div class="side">
 					{#if status.to_sign}
-						{#key status.to_sign.phase}<SeriesSign {series} toSign={status.to_sign} />{/key}
+						{#key status.to_sign.digest}<SeriesSign {series} {status} toSign={status.to_sign} />{/key}
 					{:else if status.stop}
 						{#key `${status.stops}/${status.stop.step}/${status.stop.rule}`}<SeriesStopPanel {series} {status} stop={status.stop} />{/key}
 					{/if}
@@ -212,8 +216,10 @@
 						<SeriesReport {app} {series} />
 						<SeriesLoad {series} />
 					{/if}
+					{#if status.same_person}<p class="same" data-testid="series-same-person"><MimoModelMark mark="warn" word="One Signer" /> {status.same_person}</p>{/if}
 					<SeriesModel {series} />
 					<SeriesRecord {series} entries={series.entries} folder={status.folder} />
+					{#if ['unsigned', 'ready', 'waiting_for_signature', 'stopped'].includes(status.state)}<SeriesPutDown {series} />{/if}
 					{#if status.given && !status.to_sign}
 						<section class="aq-panel" aria-labelledby="sp-title" data-testid="series-signed">
 							<div class="aq-head"><h2 id="sp-title">Signed Policy and Terms</h2><span class="aq-sub">{status.given.design}, serial {status.given.unit}</span></div>
@@ -461,6 +467,11 @@
 		margin: var(--sp-4) 0 var(--sp-2);
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
+	}
+
+	.same {
+		margin: 0;
+		font-size: var(--text-sm);
 	}
 
 	.outcome {

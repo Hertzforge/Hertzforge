@@ -2811,6 +2811,8 @@ impl Service {
             "sequence.stop" => self.sequence_stop(conn).await,
             "series.load" => self.series_load(conn, params).await,
             "series.sign" => self.series_sign(conn, params).await,
+            "series.decline" => self.series_decline(conn, params).await,
+            "series.unload" => self.series_unload(conn, params).await,
             "series.start" => self.series_start(conn).await,
             "series.status" => Ok(self.series_status()),
             "series.stop" => self.series_stop(conn).await,

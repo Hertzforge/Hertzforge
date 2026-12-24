@@ -1,10 +1,10 @@
 {
   "type": "response",
-  "id": 4,
+  "id": 6,
   "result": {
     "state": "stopped",
     "name": "Bracket, vertical",
-    "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4",
+    "digest": "1bf55368004040d61a742df1124ba2f903da27b9d2087632c08ef86eca7f40bc",
     "step": 3,
     "steps": [
       {
@@ -29,7 +29,7 @@
         "by": "person",
         "state": "done",
         "test": null,
-        "detail": "Signed by A. Engineer"
+        "detail": "Signed by A. Engineer. Both signatures are by the same person"
       },
       {
         "index": 3,
@@ -68,6 +68,7 @@
       }
     ],
     "outcome": null,
+    "same_person": "Both signatures are by the same person, A. Engineer.",
     "stops": 1,
     "model": "aaaa",
     "untouched": {
@@ -146,73 +147,48 @@
       "design": "Bracket",
       "unit": "SN 7",
       "policy": {
-        "format": "hertzforge-tailoring-policy/2",
-        "by": "A. Engineer",
-        "at": "2026-12-23",
-        "basis": "notch agreement 4",
-        "classes": {
-          "feasibility": {
-            "state": "without_person",
-            "gauges": [
-              "1Z",
-              "2Z"
-            ],
-            "response_share": 0.9,
-            "drive_share": 0.8
-          },
-          "notches": {
-            "state": "without_person",
-            "most": 2,
-            "never": [
-              [
-                700.0,
-                900.0
-              ]
-            ],
-            "bands": [
-              {
-                "low": 150.0,
-                "high": 1000.0,
-                "owner": "A. Engineer",
-                "limit_channel": "9X",
-                "deepest_db": 9.0,
-                "widest_octaves": 1.0,
-                "basis": "agreed"
-              }
+        "changes": [
+          {
+            "name": "Which Gauges Control",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "Chosen from 1Z, 2Z"
             ]
           },
-          "reference": {
-            "state": "without_person",
-            "bands": [
-              {
-                "low": 100.0,
-                "high": 1600.0,
-                "coherence": [
-                  0.0,
-                  0.3
-                ],
-                "phase_deg": [
-                  -180.0,
-                  180.0
-                ]
-              }
+          {
+            "name": "Notches",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "At most 2",
+              "150 to 1000 Hz: at most 9 dB deep and 1 octave wide, with limit gauge 9X. A. Engineer, agreed",
+              "Never in 700 to 900 Hz"
             ]
           },
-          "reshape": {
-            "state": "with_person",
-            "gauges": [
-              "1Z"
-            ],
-            "bands": [
-              {
-                "low": 100.0,
-                "high": 250.0,
-                "up_db": 3.0,
-                "down_db": 3.0
-              }
+          {
+            "name": "Cross Terms",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "100 to 1600 Hz: coherence 0 to 0.3, phase -180 to 180 degrees"
+            ]
+          },
+          {
+            "name": "Levels",
+            "allowed": "with_person",
+            "who": "Only with a person",
+            "within": [
+              "At 1Z",
+              "100 to 250 Hz: up at most 3 dB, down at most 3 dB"
             ]
           }
-        }
+        ],
+        "always": [
+          "The predicted response stays under 90 percent of each gauge's limit.",
+          "The predicted drive stays under 80 percent of each drive's ceiling.",
+          "A test whose prediction is over either stops the series for a person."
+        ]
       },
       "terms": [
         {
@@ -226,6 +202,12 @@
           "value": "step",
           "test": null,
           "words": "If the unit on the table is not the unit the model was measured on, or the setup was not declared untouched since, the check can only compare and gives no verdict. With no alarm, the series goes on without a person, and every test starts from the stored model and climbs its own start-up schedule. No test starts at level."
+        },
+        {
+          "term": "two_people",
+          "value": "not_required",
+          "test": null,
+          "words": "One person may give both signatures. When the names are the same, the record, the board and the report say that both signatures are by the same person."
         },
         {
           "term": "start_mode",
@@ -245,14 +227,14 @@
         "by": "A. Engineer",
         "seat": "Station 1",
         "at_unix": 10.0,
-        "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4"
+        "digest": "1bf55368004040d61a742df1124ba2f903da27b9d2087632c08ef86eca7f40bc"
       },
       {
         "phase": "setups",
         "by": "A. Engineer",
         "seat": null,
         "at_unix": 12.0,
-        "digest": "7d93eaf6951637da20d41a377b619fed3de42c6d694bff678a6684817add86a8"
+        "digest": "47574025937dcaf866960e22235478eaa959ba7f3f5c5d25662ee36855837f96"
       }
     ],
     "folder": "20261223T120000Z_Bracket__vertical",

@@ -76,6 +76,8 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("seat.answer", "result", &["seatAnswer"]),
     ("series.load", "result", &["seriesStatus"]),
     ("series.sign", "result", &["seriesStatus"]),
+    ("series.decline", "result", &["seriesStatus"]),
+    ("series.unload", "result", &["seriesStatus"]),
     ("series.start", "params", &["ignoredParams"]),
     ("series.start", "result", &["seriesStatus"]),
     ("series.status", "params", &["ignoredParams"]),

@@ -19,6 +19,7 @@ pub mod given;
 pub mod reading;
 pub mod rules;
 pub mod runner;
+pub mod sheet;
 pub mod signing;
 pub mod tailored;
 

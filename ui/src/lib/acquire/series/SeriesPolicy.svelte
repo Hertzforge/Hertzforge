@@ -1,42 +1,33 @@
 <script lang="ts">
-	/** What the policy lets tailoring change, within what bounds, and who may allow it. */
+	/** What the policy lets tailoring change, who may allow it, and the limits that always hold: the control service's words. */
+	import type { SeriesPolicyWords } from '$lib/protocol/series';
+	import type { Mark } from '../mimo/mimoModel';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
-	import { ALLOWED_WORDS, obj, policyRows, str } from './seriesWords';
 
 	interface Props {
-		policy: Record<string, unknown>;
+		policy: SeriesPolicyWords;
 	}
 	let { policy }: Props = $props();
-	const rows = $derived(policyRows(policy));
+	const MARKS: Record<SeriesPolicyWords['changes'][number]['allowed'], Mark> = { without_person: 'pass', with_person: 'warn', not_allowed: 'fail' };
 </script>
 
 <table class="aq-table" data-testid="series-policy">
-	<thead><tr><th>May Be Changed</th><th>Within</th><th>Allowed</th></tr></thead>
 	<tbody>
-		{#each rows as r (r.name)}
-			<tr data-state={r.state}>
-				<td>{r.name}</td>
-				<td>{#each r.within as w, i (i)}<div>{w}</div>{:else}-{/each}</td>
-				<td><MimoModelMark mark={ALLOWED_WORDS[r.state].mark} word={ALLOWED_WORDS[r.state].word} /></td>
-			</tr>
+		{#each policy.changes as c (c.name)}
+			<tr data-state={c.allowed}><td>{c.name}</td><td><MimoModelMark mark={MARKS[c.allowed]} word={c.who} />{#each c.within as w, i (i)}<div>{w}</div>{/each}</td></tr>
 		{/each}
+		<tr data-testid="policy-always"><td>Always</td><td>{#each policy.always as w, i (i)}<div>{w}</div>{/each}</td></tr>
 	</tbody>
 </table>
-<p class="aq-small">Everything else stays as issued. {str(obj(policy).by)}, {str(obj(policy).at)}: {str(obj(policy).basis)}.</p>
 
 <style>
 	td {
 		vertical-align: top;
-		padding-block: 6px;
+		padding-block: 5px;
 	}
 
-	td:nth-child(2) {
-		font-size: var(--text-xs);
-		color: var(--text-2);
-	}
-
-	p {
-		margin-top: var(--sp-2);
+	td:first-child {
+		width: 170px;
 		color: var(--text-2);
 	}
 </style>

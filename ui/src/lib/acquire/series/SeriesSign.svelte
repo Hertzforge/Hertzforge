@@ -2,124 +2,157 @@
 	/**
 	 * One of the two signatures, each its own act: first the series with its policy and terms,
 	 * before the article is measured; then the exact tailored revisions, by hash, before the first
-	 * test. The panel shows what the control service says is being signed and sends that digest
-	 * back, so what is signed is what was read.
+	 * test. The panel shows what the control service made to be read (`toSign.sheet`) and sends its
+	 * digest back, so what is signed is what was read. What cannot be shown cannot be signed, and a
+	 * person may as well say that they do not sign.
 	 */
-	import type { SeriesToSign } from '$lib/protocol/series';
+	import type { SeriesStatus, SeriesToSign } from '$lib/protocol/series';
+	import { fileName, saveFile } from '$lib/viz/saveFile';
 	import type { SeriesStore } from './seriesStore.svelte';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import OperatorField from './OperatorField.svelte';
 	import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesMark from './SeriesMark.svelte';
-	import SeriesPolicy from './SeriesPolicy.svelte';
-	import SeriesTerms from './SeriesTerms.svelte';
+	import SeriesSheet from './SeriesSheet.svelte';
 	import UntouchedField from './UntouchedField.svelte';
-	import { changeWords, list, modelFromWords, moduleWords, NO_AGENT_SIGNS, obj, signedTests, str, termValue } from './seriesWords';
+	import { list, nameWanting, NO_AGENT_SIGNS, obj, sameName, str, untouchedMeans } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
+		status: SeriesStatus;
 		toSign: SeriesToSign;
 	}
-	let { series, toSign }: Props = $props();
+	let { series, status, toSign }: Props = $props();
 
 	const first = $derived(toSign.phase === 'series');
-	const shown = $derived(toSign.shown);
-	let read = $state(false);
-	let untouched = $state<string | null>(null);
-	// What was read is this digest: another one to sign is read again.
-	$effect.pre(() => {
-		void toSign.digest;
-		read = false;
-	});
-	const why = $derived(series.whyNot ?? (!read ? 'Say that you have read what is shown.' : !series.operator.trim() ? 'Give your name: the signature is kept in it.' : untouched !== null && !untouched.trim() ? 'Say how you know nobody has touched the setup, or turn that statement off.' : null));
+	const revisions = $derived(first ? [] : list(toSign.shown.tests).map(obj));
+	// What was read is this digest: another one to sign is read again, and the panel is made anew.
+	// svelte-ignore state_referenced_locally
+	const draft = series.draftFor(`${status.folder}/${toSign.digest}`);
+	const signedFirst = $derived(first ? null : (status.signatures.find((s) => s.phase === 'series')?.by ?? null));
+	const same = $derived(signedFirst !== null && series.operator.trim() !== '' && sameName(signedFirst, series.operator));
+	const twoPeople = $derived(toSign.terms.find((t) => t.term === 'two_people')?.value !== 'not_required');
+	const why = $derived(
+		series.whyNot ??
+			(toSign.sheet === null
+				? `What cannot be shown cannot be signed. ${toSign.not_shown ?? ''}`.trim()
+				: !draft.read
+					? 'Say that you have read what is shown.'
+					: (nameWanting(series.operator) ??
+						(same && twoPeople
+							? `This series needs a second person, and ${signedFirst} gave the first signature.`
+							: draft.untouched !== null && !draft.untouched.trim()
+								? 'Say how you know nobody has touched the setup, or turn that statement off.'
+								: null)))
+	);
+
+	let declining = $state(false);
+	/** What is not signed: a test's name, '' for all of it, null until the person says. */
+	// svelte-ignore state_referenced_locally
+	let not = $state<string | null>(first || revisions.length === 1 ? '' : null);
+	let because = $state('');
+	const declineWhy = $derived(series.whyNot ?? nameWanting(series.operator) ?? (not === null ? 'Say what you do not sign.' : null));
 
 	async function sign() {
 		if (why) return;
-		if (await series.sign(toSign, untouched)) untouched = null;
+		await series.sign(toSign, first ? null : draft.untouched);
+	}
+	async function decline() {
+		if (declineWhy) return;
+		await series.decline(not || null, because);
+	}
+
+	let saved = $state<string | null>(null);
+	async function save() {
+		try {
+			const said = await saveFile(fileName(`${status.name ?? 'series'} ${first ? 'first' : 'second'} signature`, 'json', 'series'), JSON.stringify(toSign.shown, null, 2), { name: 'JSON', extensions: ['json'] }, 'Save Everything That Is Signed');
+			saved = said === 'cancelled' ? null : 'Saved.';
+		} catch (e) {
+			saved = `It could not be saved. ${e instanceof Error ? e.message : String(e)}`;
+		}
 	}
 </script>
+
+{#snippet revision(name: string)}
+	{@const t = revisions.find((r) => r.test === name)}
+	{#if t}
+		{@const outside = list(t.outside).map(str)}
+		<div data-testid="sign-revision-{name}">
+			{#if outside.length}
+				<ul class="outside" data-testid="sign-outside">{#each outside as o, i (i)}<li><MimoModelMark mark="warn" word="Outside the Policy" /> <span>{o}</span></li>{/each}</ul>
+				<p class="aq-small">{t.accepted_by ? `Accepted by ${str(t.accepted_by)}.` : 'Not accepted by a person.'}</p>
+			{:else}
+				<p class="aq-small" data-testid="sign-outside"><MimoModelMark mark="pass" word="Nothing Is Outside the Policy" /></p>
+			{/if}
+			<SeriesCurves {series} test={name} revision={str(t.revision)} />
+			<details>
+				<summary>Hashes</summary>
+				<dl class="hashes">
+					<dt>Specification</dt><dd>{str(t.specification_sha256)}</dd>
+					<dt>Derivation</dt><dd>{str(t.derivation_sha256)}</dd>
+					<dt>Setup</dt><dd>{str(t.setup)}</dd>
+					<dt>Model</dt><dd>{str(t.model)}, its {Number(t.level) + 1}{['st', 'nd', 'rd'][Number(t.level)] ?? 'th'} level</dd>
+				</dl>
+			</details>
+		</div>
+	{/if}
+{/snippet}
 
 <section class="aq-panel sign" aria-labelledby="sg-title" data-testid="series-sign" data-phase={toSign.phase}>
 	<div class="aq-head">
 		<SeriesMark mark="sign" />
-		<h2 id="sg-title">{first ? 'First Signature: the Series and Its Policy' : 'Second Signature: the Tailored Revisions'}</h2>
+		<h2 id="sg-title">{first ? 'First Signature: the Series and Its Policy' : 'Second Signature: the Tailored Tests'}</h2>
 		<span class="aq-sub">{first ? '1 of 2, before the article is measured' : '2 of 2, before the first test'}</span>
 	</div>
+	<p class="lead" data-testid="sign-for">
+		{#if first}It says that these tests, at these levels, are the ones this article is to have, and that they may be tailored inside this policy. The person who answers for the test gives it. No test runs until a person has also signed the tailored tests.
+		{:else}It says that these exact tests may be driven, as tailored to the article as measured. {twoPeople ? `Somebody other than ${signedFirst} gives it.` : 'The person who gave the first signature may give it too.'} Each test is read again before it runs, and one that is not as signed here stops the series.{/if}
+	</p>
 
-	{#if first}
-		<p class="lead">Signing lets the series take its article model and tailor each test inside this policy. No test runs until a person has also signed the exact tailored revisions.</p>
-		<dl class="facts">
-			<div><dt>Series</dt><dd>{str(shown.name)}</dd></div>
-			<div><dt>Article</dt><dd>{str(shown.design)}, serial {str(shown.unit)}</dd></div>
-			<div><dt>Article model</dt><dd class="wrap">{modelFromWords(shown)}</dd></div>
-		</dl>
-		<h3>Tests, in Order</h3>
-		<div class="aq-scroll">
-			<table class="aq-table" data-testid="sign-tests">
-				<thead><tr><th>Test</th><th>Issued Specification</th><th>Levels</th><th>Passes If</th><th>Starts</th></tr></thead>
-				<tbody>
-					{#each signedTests(shown) as t (t.name)}
-						<tr><td><strong>{t.name}</strong><div class="aq-small">{t.module}{t.environment ? `, ${t.environment}` : ''}</div></td><td>{t.specification}<div class="hash">{t.specificationHash}</div></td><td>{t.levels}</td><td>{t.pass}</td><td>{t.start}</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<h3>Policy: What Tailoring May Change</h3>
-		<SeriesPolicy policy={obj(shown.policy)} />
-		<h3>Terms</h3>
-		<SeriesTerms terms={toSign.terms} />
+	{#if toSign.sheet}
+		<SeriesSheet sheet={toSign.sheet} terms={toSign.terms} under={first ? undefined : revision} />
 	{:else}
-		<p class="lead">Signing lets these setups run, and no others. Each is read again before its test, and one that is not as signed here stops the series.</p>
-		{#each list(shown.tests).map(obj) as t (str(t.test))}
-			{@const outside = list(t.outside).map(str)}
-			{@const start = toSign.terms.find((x) => x.term === 'start_mode' && x.test === t.test)}
-			<article data-testid="sign-revision-{str(t.test)}">
-				<h3>{str(t.test)}: revision {str(t.revision)}</h3>
-				<div class="cols">
-					<div>
-						<h4>Changed From the Issued Specification</h4>
-						<ul data-testid="sign-changes">{#each list(t.changes) as c, i (i)}<li>{changeWords(c)}</li>{:else}<li>Nothing is changed.</li>{/each}</ul>
-						<h4>Outside the Policy</h4>
-						{#if outside.length}
-							<ul class="outside" data-testid="sign-outside">{#each outside as o, i (i)}<li><MimoModelMark mark="warn" word="Outside" /> <span>{o}</span></li>{/each}</ul>
-							<p class="aq-small">{t.accepted_by ? `Accepted by ${str(t.accepted_by)}.` : 'Not accepted by a person.'}</p>
-						{:else}
-							<p class="aq-small" data-testid="sign-outside"><MimoModelMark mark="pass" word="Nothing" /></p>
-						{/if}
-					</div>
-					<dl class="facts">
-						<div><dt>Controls</dt><dd>{list(t.controls).join(', ')}; {str(t.control_law)}</dd></div>
-						<div><dt>Starts</dt><dd>{start ? termValue(start) : str(t.start_mode)}, {moduleWords(t.module)}</dd></div>
-						<div><dt>Specification</dt><dd class="hash">{str(t.specification_sha256)}</dd></div>
-						<div><dt>Derivation</dt><dd class="hash">{str(t.derivation_sha256)}</dd></div>
-						<div><dt>Setup</dt><dd class="hash">{str(t.setup)}</dd></div>
-						<div><dt>Model</dt><dd class="hash">{str(t.model)}, level {str(t.level)}</dd></div>
-					</dl>
-				</div>
-				<SeriesCurves {series} test={str(t.test)} revision={str(t.revision)} />
-			</article>
-		{/each}
-		<details>
-			<summary>The Terms Signed First</summary>
-			<SeriesTerms terms={toSign.terms} />
-		</details>
+		<p class="lead" role="status" data-testid="sign-not-shown"><MimoModelMark mark="warn" word="Not Shown" /> {toSign.not_shown}</p>
 	{/if}
 
-	<details>
-		<summary>Everything This Signature Covers</summary>
-		<pre data-testid="sign-everything">{JSON.stringify(shown, null, 2)}</pre>
-	</details>
+	<div class="aq-actions raw">
+		<button class="btn sm" data-testid="sign-save" onclick={save}>Save Everything as a File</button>
+		<span class="aq-small" aria-live="polite">{saved ?? 'The raw data behind this page, for a record or another program.'}</span>
+	</div>
 
 	<div class="act">
-		<p class="digest">What is signed, by its digest <span class="hash" data-testid="sign-digest">{toSign.digest}</span></p>
-		<UntouchedField bind:value={untouched} id="sign" />
-		<label class="read"><input type="checkbox" bind:checked={read} data-testid="sign-read" /> I have read {first ? 'the series, its policy and its terms' : 'each tailored revision and what it changes'}</label>
+		{#if !first}<UntouchedField bind:value={draft.untouched} id="sign" means={untouchedMeans(toSign.terms)} />{/if}
+		<label class="read"><input type="checkbox" bind:checked={draft.read} data-testid="sign-read" /> I have read {first ? 'what each test drives, the policy and the terms' : 'what each tailored test drives and what was changed'}</label>
 		<OperatorField {series} id="sign" />
+		{#if same && !twoPeople}<p class="same" data-testid="sign-same"><MimoModelMark mark="warn" word="Same Person" /> Both signatures will be by the same person. The record and the report say so.</p>{/if}
 		<div class="aq-actions">
-			<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="sg-why" data-testid="sign-act" onclick={sign}>{first ? 'Sign the Series' : 'Sign These Revisions'}</button>
+			<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="sg-why" data-testid="sign-act" onclick={sign}>{first ? 'Sign the Series' : 'Sign These Tests'}</button>
+			<button class="btn" aria-expanded={declining} data-testid="sign-not" onclick={() => (declining = !declining)}>Do Not Sign</button>
 			<span id="sg-why" class="aq-small" data-testid="sign-why" aria-live="polite">{why ?? `Signs as ${series.operator.trim()}. The station's name for this screen is kept beside it.`}</span>
 		</div>
+		{#if declining}
+			<div class="decline" data-testid="sign-decline">
+				{#if !first && revisions.length > 1}
+					<fieldset>
+						<legend>What you do not sign</legend>
+						{#each revisions as t (str(t.test))}<label><input type="radio" name="not-signed" value={str(t.test)} bind:group={not} data-testid="decline-{str(t.test)}" /> {str(t.test)} only</label>{/each}
+						<label><input type="radio" name="not-signed" value="" bind:group={not} data-testid="decline-all" /> All of it</label>
+					</fieldset>
+				{/if}
+				<label class="aq-small" for="decline-reason">Reason, if you want one kept</label>
+				<input id="decline-reason" class="field" bind:value={because} autocomplete="off" data-testid="decline-reason" />
+				<p class="aq-small">{first ? 'The series ends here. Nothing is driven, and your no is recorded.' : 'The series stops for a person, who may tailor again, leave a test out or end it. Nothing is driven, and your no is recorded.'}</p>
+				<div class="aq-actions">
+					<button class="btn" class:off={!!declineWhy} aria-disabled={!!declineWhy} aria-describedby="decline-why" data-testid="decline-act" onclick={decline}>Record That I Do Not Sign</button>
+					<span id="decline-why" class="aq-small" data-testid="decline-why" aria-live="polite">{declineWhy ?? `Kept as ${series.operator.trim()}.`}</span>
+				</div>
+			</div>
+		{/if}
 		<p class="aq-small agent" data-testid="sign-no-agent">{NO_AGENT_SIGNS}</p>
+		<details>
+			<summary>Digest of What Is Signed</summary>
+			<p class="hash" data-testid="sign-digest">{toSign.digest}</p>
+		</details>
 	</div>
 </section>
 
@@ -134,70 +167,35 @@
 		max-width: 90ch;
 	}
 
-	h3 {
-		margin: var(--sp-4) 0 var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
-	h4 {
-		margin: var(--sp-2) 0 2px;
-		font-size: var(--text-xs);
-		font-weight: var(--weight-strong);
-		color: var(--text-2);
-	}
-
-	.facts {
+	.hashes {
 		display: grid;
-		gap: 3px;
+		grid-template-columns: 88px minmax(0, 1fr);
+		gap: 3px var(--sp-2);
 		margin: var(--sp-2) 0 0;
 		font-size: var(--text-xs);
 	}
 
-	.facts div {
-		display: grid;
-		grid-template-columns: 88px minmax(0, 1fr);
-		gap: var(--sp-2);
-	}
-
 	dt {
-		color: var(--text-3);
+		color: var(--text-2);
 	}
 
 	dd {
 		margin: 0;
 	}
 
-	.wrap,
-	.hash {
-		overflow-wrap: anywhere;
-	}
-
+	dd,
 	.hash {
 		font-family: var(--font-mono);
 		font-size: var(--text-2xs);
 		color: var(--text-2);
-	}
-
-	.cols {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: var(--sp-2) var(--sp-5);
-	}
-
-	article + article {
-		border-top: 1px solid var(--line-1);
-	}
-
-	ul {
-		margin: 0;
-		padding-left: var(--sp-4);
-		font-size: var(--text-sm);
+		overflow-wrap: anywhere;
 	}
 
 	ul.outside {
+		margin: var(--sp-2) 0 0;
 		padding: 0;
 		list-style: none;
+		font-size: var(--text-sm);
 	}
 
 	ul.outside li {
@@ -206,41 +204,24 @@
 		gap: var(--sp-2);
 	}
 
-	td {
-		vertical-align: top;
-		padding-block: 6px;
-	}
-
 	details {
-		margin-top: var(--sp-3);
+		margin-top: var(--sp-2);
 	}
 
 	summary {
 		cursor: pointer;
-		font-size: var(--text-sm);
+		font-size: var(--text-xs);
 		color: var(--text-2);
 	}
 
-	pre {
-		max-height: 320px;
-		overflow: auto;
-		padding: var(--sp-3);
-		font-family: var(--font-mono);
-		font-size: var(--text-2xs);
-		background: var(--bg-2);
-		border: 1px solid var(--line-1);
-		border-radius: var(--radius-md);
+	.raw {
+		margin-top: var(--sp-4);
 	}
 
 	.act {
-		margin-top: var(--sp-4);
+		margin-top: var(--sp-3);
 		padding-top: var(--sp-3);
 		border-top: 1px solid var(--line-2);
-	}
-
-	.digest {
-		font-size: var(--text-xs);
-		color: var(--text-2);
 	}
 
 	.read {
@@ -251,6 +232,34 @@
 		font-size: var(--text-sm);
 	}
 
+	.same {
+		font-size: var(--text-sm);
+	}
+
+	.decline {
+		display: grid;
+		gap: var(--sp-2);
+		margin-top: var(--sp-3);
+		padding: var(--sp-3);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+	}
+
+	fieldset {
+		display: grid;
+		gap: 4px;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		font-size: var(--text-sm);
+	}
+
+	legend {
+		padding: 0;
+		font-size: var(--text-xs);
+		color: var(--text-2);
+	}
+
 	.btn.off {
 		opacity: 0.55;
 		cursor: default;
@@ -259,11 +268,5 @@
 	.agent {
 		margin-top: var(--sp-2);
 		color: var(--text-2);
-	}
-
-	@media (max-width: 1100px) {
-		.cols {
-			grid-template-columns: minmax(0, 1fr);
-		}
 	}
 </style>

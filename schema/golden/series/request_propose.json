@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 4,
+  "id": 6,
   "method": "series.propose",
   "params": {
     "choice": "again",

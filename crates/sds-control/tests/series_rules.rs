@@ -42,7 +42,7 @@ fn curve(gauge: &str, psd: [f64; 5]) -> Value {
 fn policy() -> Value {
     json!({
         "format": "hertzforge-tailoring-policy/2", "by": "A. Engineer", "at": "2026-12-23",
-        "basis": "notch agreement 4",
+        "basis": "notch agreement 4", "two_people": "not_required",
         "classes": {
             "feasibility": {"state": "without_person", "gauges": ["1Z", "2Z"],
                             "response_share": 0.9, "drive_share": 0.8},
@@ -1453,7 +1453,10 @@ fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
         assert_eq!(phase, Phase::Setups);
         // What was signed first is still shown, now that it is no longer waiting.
         let given = &r.status()["given"];
-        assert_eq!(given["policy"], raw["policy"]);
+        assert_eq!(
+            given["policy"],
+            sds_control::series::sheet::policy(r.given())
+        );
         assert_eq!(given["terms"], r.status()["to_sign"]["terms"]);
         assert_eq!(shown["tests"][0]["accepted_by"], "A. Engineer");
         let outside = shown["tests"][0]["outside"].to_string();
@@ -2474,7 +2477,7 @@ fn the_rules_reach_nothing_outside_themselves() {
             assert!(!text.contains(word), "{}: {word}", path.display());
         }
     }
-    assert_eq!(read, 8);
+    assert_eq!(read, 9);
 }
 
 // ---- the protocol's examples --------------------------------------------------------------
@@ -2529,6 +2532,20 @@ fn the_golden_frames_are_what_the_runner_says() {
                "error": {"code": "refused", "reason": refused.reason, "message": refused.message}}),
     ));
     frames.push(("request_sign", sign_it));
+    frames.push((
+        "request_decline",
+        request(
+            "series.decline",
+            json!({"operator": "A. Engineer", "test": "A", "reason": "The notch is too deep"}),
+        ),
+    ));
+    frames.push((
+        "request_unload",
+        request(
+            "series.unload",
+            json!({"operator": "A. Engineer", "reason": "Not this week"}),
+        ),
+    ));
     r.sign(at_the_seat(), digest.as_str().unwrap(), 10.0)
         .unwrap();
     r.start(&person(), 11.0).unwrap();
@@ -2610,6 +2627,289 @@ fn the_golden_frames_are_what_the_runner_says() {
     for (name, frame) in &frames {
         golden(&format!("series/{name}.json"), frame);
     }
+}
+
+// ---- what a signature shows ---------------------------------------------------------------
+
+/// Every number and text under `v`, by its pointer.
+fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => m
+            .iter()
+            .for_each(|(k, x)| leaves(x, &format!("{at}/{k}"), out)),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .for_each(|(i, x)| leaves(x, &format!("{at}/{i}"), out)),
+        _ => out.push(at.to_owned()),
+    }
+}
+
+#[test]
+fn every_value_of_the_policy_is_in_the_words_signed() {
+    use sds_control::series::sheet;
+    let mut raw = series(&["A"]);
+    raw["policy"]["two_people"] = json!("required");
+    name_policy(&mut raw);
+    let of = |raw: &Value| {
+        let g = Runner::new(raw).map(|r| r.given().clone());
+        g.map(|g| (sheet::policy(&g), g.terms(), sheet::whole(&g, vec![])))
+    };
+    let was = of(&raw).unwrap();
+    let mut all = Vec::new();
+    leaves(&raw["policy"]["classes"], "/policy/classes", &mut all);
+    assert!(all.len() > 25, "{all:?}");
+    for at in all {
+        let mut raw = raw.clone();
+        let v = raw.pointer_mut(&at).unwrap();
+        *v = match &*v {
+            Value::Number(n) if n.as_f64() == Some(0.0) => json!(0.01),
+            Value::Number(n) => json!(n.as_f64().unwrap() * 1.001),
+            Value::String(s) if s == "with_person" => json!("not_allowed"),
+            Value::String(s) if s == "without_person" => json!("with_person"),
+            Value::String(s) => json!(format!("{s} too")),
+            other => panic!("{at}: {other}"),
+        };
+        if at.ends_with("/most") {
+            *raw.pointer_mut(&at).unwrap() = json!(3);
+        }
+        name_policy(&mut raw);
+        let now = of(&raw).unwrap_or_else(|p| panic!("{at}: {p:?}"));
+        assert_ne!(now.0, was.0, "{at} changed and no word did");
+    }
+    // The limits hold when nothing may be changed, and are said then too.
+    for c in ["feasibility", "notches", "reference", "reshape"] {
+        raw["policy"]["classes"][c]["state"] = json!("not_allowed");
+    }
+    name_policy(&mut raw);
+    let always = of(&raw).unwrap().0["always"].to_string();
+    assert!(
+        always.contains("90 percent of each gauge's limit"),
+        "{always}"
+    );
+    assert!(
+        always.contains("80 percent of each drive's ceiling"),
+        "{always}"
+    );
+}
+
+#[test]
+fn every_term_and_pass_condition_is_in_the_words_signed() {
+    use sds_control::series::sheet;
+    let raw = series(&["A"]);
+    let terms = |raw: &Value| Runner::new(raw).unwrap().given().terms();
+    let was = terms(&raw);
+    for (at, value) in [
+        ("/on_drifted", json!("person")),
+        ("/on_compared", json!("person")),
+        ("/tests/0/start_mode", json!("compare")),
+        ("/policy/two_people", json!("required")),
+    ] {
+        let mut raw = raw.clone();
+        *raw.pointer_mut(at).unwrap() = value;
+        name_policy(&mut raw);
+        let now = terms(&raw);
+        let changed = |k: &str| {
+            let of = |v: &Value| -> Vec<Value> {
+                v.as_array().unwrap().iter().map(|t| t[k].clone()).collect()
+            };
+            of(&now) != of(&was)
+        };
+        assert!(changed("words"), "{at}: no word of the terms changed");
+        assert!(now
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["words"].is_string()));
+    }
+
+    let passes = |p: Value| {
+        let mut raw = raw.clone();
+        raw["tests"][0]["recipes"] =
+            json!([{"name": "run.pass_conditions", "version": 1, "parameters": p}]);
+        sheet::passes(&Runner::new(&raw).unwrap().given().tests[0].recipes)
+    };
+    let stated = json!({"lines_percent": 95, "time_percent": 90, "full_level_s": 60,
+                        "limit_over_db": 1, "alarms": "none"});
+    let was = passes(stated.clone());
+    for k in sds_control::judgment::PARAMETERS {
+        let mut p = stated.clone();
+        p[k] = match &p[k] {
+            Value::Number(n) => json!(n.as_f64().unwrap() * 0.5),
+            _ => json!("recorded"),
+        };
+        assert_ne!(passes(p), was, "{k} changed and no word did");
+        let mut p = stated.clone();
+        p.as_object_mut().unwrap().remove(k);
+        assert_ne!(passes(p), was, "{k} was left out and no word changed");
+    }
+    // Another recipe is named whole.
+    let mut raw = raw.clone();
+    raw["tests"][0]["recipes"] =
+        json!([{"name": "own.rule", "version": 7, "digest": "abc", "parameters": {"most": 4}}]);
+    let said = sheet::passes(&Runner::new(&raw).unwrap().given().tests[0].recipes).join(" ");
+    for w in ["own.rule", "7", "abc", "most 4"] {
+        assert!(said.contains(w), "{said}");
+    }
+    raw["tests"][0]["recipes"] = json!([]);
+    raw["series"]["tests"][0]["pass_conditions"] = json!([]);
+    let said = sheet::passes(&Runner::new(&raw).unwrap().given().tests[0].recipes).join(" ");
+    assert!(said.contains("Nothing judges it"), "{said}");
+}
+
+/// The words of the terms and of what always stops, against the rules they speak of.
+#[test]
+fn the_words_of_the_terms_are_those_of_the_rules() {
+    use sds_control::series::{given::TERMS, sheet};
+    let words = |t: &str, v: &str| {
+        let found = TERMS.iter().find(|(n, w, _)| (*n, *w) == (t, v));
+        found.unwrap().2
+    };
+    // What a person may do at the stop a term makes.
+    for (term, rule) in [
+        ("on_drifted", Rule::BeforeDrifted),
+        ("on_compared", Rule::BeforeCompared),
+    ] {
+        let said = words(term, "person");
+        for (c, w) in [
+            (Choice::GoOn, "go on (in Step)"),
+            (Choice::Again, "repeat the check"),
+            (Choice::LeaveOut, "leave the test out"),
+            (Choice::End, "end the series"),
+            (Choice::TailorAgain, "tailor"),
+            (Choice::Resume, "resume"),
+        ] {
+            assert_eq!(rule.choices().contains(&c), said.contains(w), "{term}: {w}");
+        }
+    }
+    for w in sheet::at_level_words() {
+        assert!(words("start_mode", "at_level").contains(&w), "{w}");
+    }
+    // Every rule that stops is said to, or is a term's to decide.
+    let of_terms = [
+        Rule::BeforeDrifted,
+        Rule::AfterDrifted,
+        Rule::BeforeCompared,
+        Rule::AfterCompared,
+    ];
+    for r in Rule::ALL {
+        let stops = !r.choices().is_empty() && !of_terms.contains(r);
+        assert_eq!(sheet::always_stops(*r).is_some(), stops, "{r:?}");
+    }
+}
+
+#[test]
+fn a_term_left_out_is_read_as_the_cautious_one_and_said() {
+    let mut raw = series(&["A"]);
+    raw.as_object_mut().unwrap().remove("on_drifted");
+    raw.as_object_mut().unwrap().remove("on_compared");
+    raw["policy"].as_object_mut().unwrap().remove("two_people");
+    raw["tests"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("start_mode");
+    name_policy(&mut raw);
+    let r = Runner::new(&raw).unwrap();
+    let values: Vec<_> = r
+        .given()
+        .terms()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["value"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(values, ["person", "person", "required", "step"]);
+    let sheet = sds_control::series::sheet::whole(r.given(), vec![]);
+    assert_eq!(sheet["unsaid"].as_array().unwrap().len(), 4, "{sheet}");
+    let r = Runner::new(&series(&["A"])).unwrap();
+    let sheet = sds_control::series::sheet::whole(r.given(), vec![]);
+    assert_eq!(sheet["unsaid"], json!([]));
+}
+
+#[test]
+fn a_member_nobody_here_knows_is_refused_by_name() {
+    for (at, name) in [
+        ("", "policy.extra"),
+        ("/policy/classes/notches", ""),
+        ("/policy/classes/notches/bands/0", ""),
+        ("/series", ""),
+        ("/series/tests/0", ""),
+        ("/series/tests/0/levels/0", ""),
+        ("/series/tests/0/specification", ""),
+        ("/tests/0", ""),
+    ] {
+        let mut raw = series(&["A"]);
+        let (at, member) = if at.is_empty() {
+            ("/policy", name)
+        } else {
+            (at, "extra")
+        };
+        raw.pointer_mut(at).unwrap()["extra"] = json!(1);
+        name_policy(&mut raw);
+        let p = Runner::new(&raw).map(|_| ()).unwrap_err();
+        assert_eq!(p[0].reason, "unknown_member", "{at}: {p:?}");
+        assert!(p[0].message.contains(member), "{}", p[0].message);
+    }
+    let mut raw = series(&["A"]);
+    raw["series"]["extra_a"] = json!(1);
+    raw["policy"]["extra_b"] = json!(null);
+    name_policy(&mut raw);
+    let p = Runner::new(&raw).map(|_| ()).unwrap_err();
+    assert!(
+        p[0].message.contains("series.extra_a") && p[0].message.contains("policy.extra_b"),
+        "{}",
+        p[0].message
+    );
+    // One it knows and does not hold anything to.
+    let mut raw = series(&["A"]);
+    raw["series"]["envelope"] = json!({"sha256": "e"});
+    let p = Runner::new(&raw).map(|_| ()).unwrap_err();
+    assert_eq!(p[0].reason, "envelope_not_held");
+}
+
+/// To the second signature, signed first by `first`.
+fn at_the_second(two_people: Option<&str>, first: &str) -> (Runner, String) {
+    let mut raw = series(&["A"]);
+    raw["policy"].as_object_mut().unwrap().remove("two_people");
+    if let Some(v) = two_people {
+        raw["policy"]["two_people"] = json!(v);
+    }
+    name_policy(&mut raw);
+    let mut r = Runner::new(&raw).unwrap();
+    let digest = r.due().unwrap();
+    r.sign(&Actor::Person(first.into()), &digest, 1.0).unwrap();
+    r.start(&Actor::Person(first.into()), 2.0).unwrap();
+    drive(&mut r, &mut Script::default()).unwrap();
+    assert_eq!(r.state(), State::WaitingForSignature);
+    let digest = r.due().unwrap();
+    (r, digest)
+}
+
+#[test]
+fn both_signatures_by_one_person_are_refused_or_said() {
+    for term in [None, Some("required")] {
+        let (mut r, digest) = at_the_second(term, "K. Cross");
+        for same in ["K. Cross", " k.  cross "] {
+            let e = r.sign(&Actor::Person(same.into()), &digest, 3.0);
+            assert_eq!(e.unwrap_err().reason, "same_person", "{term:?} {same}");
+        }
+        assert_eq!(r.state(), State::WaitingForSignature);
+        r.sign(&Actor::Person("L. Hart".into()), &digest, 3.0)
+            .unwrap();
+        assert_eq!(r.status()["same_person"], Value::Null);
+    }
+    let (mut r, digest) = at_the_second(Some("not_required"), "K. Cross");
+    assert_eq!(r.status()["same_person"], Value::Null);
+    r.sign(&Actor::Person("k. cross".into()), &digest, 3.0)
+        .unwrap();
+    let said = r.status()["same_person"].as_str().unwrap().to_owned();
+    assert_eq!(said, "Both signatures are by the same person, k. cross.");
+    let d = r.decisions().iter().rfind(|d| d.rule == "signed_setups");
+    let did = &d.unwrap().did;
+    assert!(
+        did.contains("Both signatures are by the same person"),
+        "{did}"
+    );
 }
 
 // ---- who signs, and an agent's proposals --------------------------------------------------

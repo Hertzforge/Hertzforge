@@ -8,7 +8,7 @@
     "environment": "Life",
     "policy": {
       "name": "Agreement 4",
-      "sha256": "0cae4d9b2adca786434b5b9e45b371e6befa9751eb6897aea984391becc9ef83"
+      "sha256": "2ff55368e4a73c44096f0e6b0001e740d3b7417d1e688e6f0afa368d826e7bf3"
     },
     "tests": [
       {
@@ -37,6 +37,7 @@
     "by": "A. Engineer",
     "at": "2026-12-23",
     "basis": "notch agreement 4",
+    "two_people": "not_required",
     "classes": {
       "feasibility": {
         "state": "without_person",

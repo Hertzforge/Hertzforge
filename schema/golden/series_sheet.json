@@ -1,0 +1,266 @@
+{
+  "article": [
+    "Bracket, unit SN 1"
+  ],
+  "model": [
+    "The stored model sha256:0db951a5ebf29d3501d80bb6938d8a6b26d662f3ad8d2d0f2c8c26efb7ccdb23 is read. Nothing is driven before the second signature."
+  ],
+  "tests": [
+    {
+      "test": "Life 1",
+      "rows": [
+        {
+          "name": "Specification",
+          "words": [
+            "Life 1, revision B"
+          ]
+        },
+        {
+          "name": "Plays",
+          "words": [
+            "MIMO Random, 160 to 1500 Hz, on 4 drives at once"
+          ]
+        },
+        {
+          "name": "Full Level",
+          "words": [
+            "1X+: 2.6 g rms, with peaks to about 7.81 g",
+            "2X+: 1.78 g rms, with peaks to about 5.34 g",
+            "3X+: 2.51 g rms, with peaks to about 7.53 g",
+            "4X+: 2.2 g rms, with peaks to about 6.59 g"
+          ]
+        },
+        {
+          "name": "Levels, in Order",
+          "words": [
+            "-12 dB from full level, up to 0.654 g rms: 8 s",
+            "-9 dB from full level, up to 0.923 g rms: 8 s",
+            "-6 dB from full level, up to 1.3 g rms: 8 s",
+            "-3 dB from full level, up to 1.84 g rms: 8 s",
+            "Full level, up to 2.6 g rms: 12 s"
+          ]
+        },
+        {
+          "name": "Exposes the Article To",
+          "words": [
+            "44 s at its levels in one run, and two low-level checks of about 40 s. Run again, all of it again.",
+            "The checks stay under 10 percent of each drive's ceiling."
+          ]
+        },
+        {
+          "name": "Alarm Lines",
+          "words": [
+            "1X+, 2X+, 3X+, 4X+: 3 dB either side"
+          ]
+        },
+        {
+          "name": "Abort Lines",
+          "words": [
+            "1X+, 2X+, 3X+, 4X+: 6 dB either side",
+            "The run aborts when more than 10 percent of the lines of a control stay outside for 5 loops in a row, and ramps down in 1 s."
+          ]
+        },
+        {
+          "name": "Limit Gauges",
+          "words": [
+            "9X+: held under 50 g²/Hz on every line at full level; aborts 3 dB above that"
+          ]
+        },
+        {
+          "name": "Drives",
+          "words": [
+            "drive 5Z+, drive 6Z+, drive 7Z+, drive 8Z+: at most 5 V rms and 10 V peak"
+          ]
+        },
+        {
+          "name": "Starts",
+          "words": [
+            "Start From the Model. The test starts from the model and climbs its own start-up levels."
+          ]
+        },
+        {
+          "name": "Passes If",
+          "words": [
+            "The recipe random.within_tolerance, version 1, passes it."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "name": "Environment",
+          "text": "Life"
+        },
+        {
+          "name": "Note",
+          "text": "Handle with care"
+        },
+        {
+          "name": "Pass condition as written",
+          "text": "within 3 dB"
+        }
+      ]
+    },
+    {
+      "test": "Life 2",
+      "rows": [
+        {
+          "name": "Specification",
+          "words": [
+            "Life 2, revision B"
+          ]
+        },
+        {
+          "name": "Plays",
+          "words": [
+            "MIMO Random, 160 to 1500 Hz, on 4 drives at once"
+          ]
+        },
+        {
+          "name": "Full Level",
+          "words": [
+            "1X+: 3.68 g rms, with peaks to about 11 g",
+            "2X+: 2.51 g rms, with peaks to about 7.54 g",
+            "3X+: 3.55 g rms, with peaks to about 10.6 g",
+            "4X+: 3.1 g rms, with peaks to about 9.31 g"
+          ]
+        },
+        {
+          "name": "Levels, in Order",
+          "words": [
+            "-12 dB from full level, up to 0.923 g rms: 8 s",
+            "-9 dB from full level, up to 1.3 g rms: 8 s",
+            "-6 dB from full level, up to 1.84 g rms: 8 s",
+            "-3 dB from full level, up to 2.6 g rms: 8 s",
+            "Full level, up to 3.68 g rms: 12 s"
+          ]
+        },
+        {
+          "name": "Exposes the Article To",
+          "words": [
+            "44 s at its levels in one run, and two low-level checks of about 40 s. Run again, all of it again.",
+            "The checks stay under 10 percent of each drive's ceiling."
+          ]
+        },
+        {
+          "name": "Alarm Lines",
+          "words": [
+            "1X+, 2X+, 3X+, 4X+: 3 dB either side"
+          ]
+        },
+        {
+          "name": "Abort Lines",
+          "words": [
+            "1X+, 2X+, 3X+, 4X+: 6 dB either side",
+            "The run aborts when more than 10 percent of the lines of a control stay outside for 5 loops in a row, and ramps down in 1 s."
+          ]
+        },
+        {
+          "name": "Limit Gauges",
+          "words": [
+            "9X+: held under 50 g²/Hz on every line at full level; aborts 3 dB above that"
+          ]
+        },
+        {
+          "name": "Drives",
+          "words": [
+            "drive 5Z+, drive 6Z+, drive 7Z+, drive 8Z+: at most 5 V rms and 10 V peak"
+          ]
+        },
+        {
+          "name": "Starts",
+          "words": [
+            "Start From the Model. The test starts from the model and climbs its own start-up levels."
+          ]
+        },
+        {
+          "name": "Passes If",
+          "words": [
+            "The recipe random.within_tolerance, version 1, passes it."
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "name": "Environment",
+          "text": "Life"
+        },
+        {
+          "name": "Pass condition as written",
+          "text": "within 3 dB"
+        }
+      ]
+    }
+  ],
+  "policy": {
+    "changes": [
+      {
+        "name": "Which Gauges Control",
+        "allowed": "not_allowed",
+        "who": "Not allowed",
+        "within": []
+      },
+      {
+        "name": "Notches",
+        "allowed": "without_person",
+        "who": "By rule, without a person",
+        "within": [
+          "At most 1",
+          "300 to 600 Hz: at most 3 dB deep and 0.5 octaves wide. A. Engineer, agreed"
+        ]
+      },
+      {
+        "name": "Cross Terms",
+        "allowed": "not_allowed",
+        "who": "Not allowed",
+        "within": []
+      },
+      {
+        "name": "Levels",
+        "allowed": "not_allowed",
+        "who": "Not allowed",
+        "within": []
+      }
+    ],
+    "always": [
+      "The predicted response stays under 70 percent of each gauge's limit.",
+      "The predicted drive stays under 80 percent of each drive's ceiling.",
+      "A test whose prediction is over either stops the series for a person."
+    ]
+  },
+  "gates": [
+    "A check reads Current while the response differs from the model's by less than 5 percent in the worst third-octave band, and Changed above 10 percent. Between them it reads Drifted.",
+    "A model measured with a repeat sets its own gates from it, up to twice as wide. The record of each check states the gates it was judged by."
+  ],
+  "stops": [
+    "Model Finder's closing check does not read Current.",
+    "A step of Model Finder's climb is abrupt.",
+    "The article model is not the one signed.",
+    "Model Finder ends early.",
+    "A tailored test is outside what the policy allows by rule.",
+    "A tailored test is not one the policy allows at all.",
+    "A test cannot be tailored.",
+    "A tailored test is not as it was signed.",
+    "A check raises an alarm: its reading is over the upper gate, one gain explains the difference, or one gauge differs from the rest.",
+    "A check reads Changed.",
+    "A gauge has moved, been added or is missing.",
+    "A check cannot be judged twice running.",
+    "A check is not of the test it stands beside.",
+    "A test does not meet a pass condition.",
+    "A pass condition of a test cannot be judged.",
+    "A test does not start.",
+    "A test holds for a person at its start.",
+    "A test ends early, or an abort ends it.",
+    "A test started higher than it was allowed.",
+    "A step cannot be carried out.",
+    "Somebody asks for a stop.",
+    "Nobody is in control when a step is due.",
+    "A person does not sign."
+  ],
+  "agent": [
+    "An agent may read the series and its record, judge a finished run, ask for a stop, and propose one of a stop's releases for a person to take or put aside.",
+    "An agent may not load, sign, decline, start, release or put down a series, whatever level it was handed."
+  ],
+  "unsaid": [],
+  "notes_are": "The author's notes. Not part of what is signed: no rule reads them.",
+  "notes": []
+}

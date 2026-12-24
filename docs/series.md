@@ -127,6 +127,17 @@ A test's `start_mode`:
   runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode
   above the one signed.
 
+Who gives the second signature is a term of the policy (`two_people`), so that a laboratory sets it once:
+
+- **`two_people: required`.** "The two signatures are given by two people. A second signature under the
+  name of the first is refused. Names are compared as they are typed, without regard to capitals or
+  spaces around them; a typed name is a person's statement and no proof of who typed it."
+- **`two_people: not_required`.** "One person may give both signatures. When the names are the same, the
+  record, the board and the report say that both signatures are by the same person."
+
+A term that is left out reads as the more cautious value: `person` for both findings, `step` for a
+test's start, `required` for two people. What a person reads before signing says which were left out.
+
 A test's recording:
 
 - **`record_inputs: on`.** "The test records its inputs, because whether a limit gauge stayed inside its
@@ -140,6 +151,42 @@ or whose policy lets tailoring add one. It is worked out, not written in the fil
 **That the setup is untouched** is a person's word, given with a signature or a release and with its
 reason. It stands until the next signature or release, which gives it again or drops it, because
 whoever was at the article may have touched it. Without it a check can only compare.
+
+## What a Signature Shows
+
+What a person reads before signing (`to_sign.sheet`) is made by the service from the same values it
+holds the series to. No sentence of it is written beside a value, so a value cannot change without its
+words. For each test:
+
+| Row | What it says |
+|---|---|
+| Specification | Its name and revision. At the second signature, the tailored revision and each change |
+| Plays | The kind of test, the band and the number of drives |
+| Full Level | At each control, g rms (or the channel's own unit) and about where the peaks lie |
+| Levels, in Order | Each level in dB and in g rms, with its time |
+| Exposes the Article To | The whole time at levels in one run, the ramps and the two low-level checks |
+| Alarm Lines, Abort Lines | At each control, in dB, and how much may be outside for how long |
+| Limit Gauges, Drives | Each limit and each drive's ceiling |
+| Starts | How much of the model its start takes |
+| Passes If | One sentence for each condition its run is judged by |
+
+Around the tests stand the article, what the model step does, the policy with who may allow each change,
+the limits on predicted response and drive, what always stops the series, the gates a check is judged
+by, what an agent may do, and the terms the file does not state. **An author's own text** (titles, notes,
+an event, a pass condition written in words) is apart from all that and labeled as notes: no rule reads it.
+
+A series with a test the service cannot show this way cannot be signed: `not_shown`. If what was shown
+has changed by the time it is signed, for example because the channel table was edited, the signature is
+refused `not_what_is_signed` and the sheet is made again. The sheet is kept with the signature.
+
+**A signature can be declined** (`series.decline`), with a name and, if the person likes, a reason. The first one
+declined ends the series and nothing is driven. The second one stops it: for the whole, or for one test,
+which may then be tailored again or left out. **A series can be put down** (`series.unload`) whenever it is
+not under way: it is no longer loaded, and is saved as it is.
+
+**Members nobody here knows.** A series or a policy with a member this software does not know is refused,
+`unknown_member`, with every one named: what is signed must be understood by what enforces it. One that
+states an envelope is refused `envelope_not_held`, because the runner does not hold its tests to one yet.
 
 ## The States of a Series
 
@@ -375,7 +422,7 @@ puts it aside (`put_aside`). A release that takes one names it, and must be the 
 person still gives a reason and a name of their own. A proposal for a release the stop does not offer is
 refused `not_offered`, the same one again `already_proposed`, and a stop takes at most 20.
 
-An agent may never load, sign, start or release a series, or put a proposal aside. Each is refused
+An agent may never load, sign, decline, start, release or put down a series, or put a proposal aside. Each is refused
 `person_only`, whatever level it was handed.
 
 ## The Series Board
@@ -398,16 +445,25 @@ Waiting for a Signature), what it came to, and who acts in it.
 
 **The two signatures** are two forms, each offered only when the service asks for it.
 
-| Signature | What it shows |
+| Signature | What it says |
 |---|---|
-| First: the series and its policy | The article and where its model comes from; each test with its issued specification and hash, levels, pass conditions and start mode; the policy's four classes with their bounds; the terms, in the words that are signed |
-| Second: the tailored revisions | For each test the revision, what it changes from the issued specification, what is outside the policy and who accepted that, and the hashes of the specification, the derivation, the setup and the model |
+| First: the series and its policy | That these tests, at these levels, are the ones the article is to have, and may be tailored inside this policy. The person who answers for the test gives it |
+| Second: the tailored tests | That these exact tests may be driven, as tailored to the article as measured. The policy's `two_people` says whether the first signer may give it too, and the form says so |
 
-Each form opens out to everything the signature covers, as the service sends it, and shows the digest
-that is signed. The digest sent is the one on the screen, so a series that changed meanwhile is refused
-(`not_what_is_signed`). A person types their name to sign. The field fills with the last name given on
-that computer: the shell has no name of its own for who is at it, only one on each screen that asks. The
-form says why an agent cannot sign: the service refuses it (`person_only`).
+Each form shows the service's own sentences ("What a Signature Shows"), test by test: what is driven in
+g rms, what it exposes the article to, its alarm and abort lines, what passes it, and then the policy with
+its limits, the terms, the gates, what always stops the series and what an agent may do. An author's own
+text is in a dashed frame, labeled as not part of what is signed. Save Everything as a File keeps the raw
+data. A form that the service cannot fill cannot be signed, and says why.
+
+The digest sent is the one on the screen, so a series that changed meanwhile is refused
+(`not_what_is_signed`). A person types their full name for each act: the field never fills itself in, so
+nobody signs or releases in another's name. When the second name is the first one again, the form says
+that both signatures will be by the same person, or waits for somebody else where the policy wants two. What
+leaving "nobody has touched the setup" unstated leads to, under the terms being signed, stands beside it.
+**Do Not Sign** records a person's no, for the whole or for one test. **Put the Series Down** is the way
+out of a series that was loaded by mistake. The form says why an agent cannot sign: the service refuses
+it (`person_only`). What a person has typed is kept while they look at another workspace.
 
 The second form draws, for each test, the reference as issued and as tailored on one plot, the issued one
 dashed and the tailored one solid, one control gauge at a time, and says in words where they differ the
@@ -475,7 +531,8 @@ One entry for each decision, in order and never changed: its number, the time, t
 the rule, who acted (`the rules`, or a person or an agent by name), what the step answered, what was
 done, and the reason a person gave. Signatures, starts, stops, releases and the end are entries too.
 Their names, beside the rules above, are `signed_series`, `signed_setups`, `started`,
-`stop_asked`, `released`, `declared_untouched`, `proposed`, `put_aside` and `series_completed`. An entry
+`stop_asked`, `released`, `declared_untouched`, `declined`, `put_down`, `proposed`, `put_aside`, `series_completed`
+and `series_ended`. An entry
 of a person who signed, released or put a proposal aside has their name and their seat.
 
 What each step answered is kept in the entry whole, so a reader needs nothing else to see why the

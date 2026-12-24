@@ -19,7 +19,7 @@ const NAMES = readdirSync(`${DIR}series`).map((f) => f.replace('.json', '')).sor
 const keysOf = <T extends object>(keys: Record<keyof T, true>) => Object.keys(keys).sort();
 const STATUS = keysOf<SeriesStatus>({
 	state: true, name: true, digest: true, step: true, steps: true, runs: true, stops: true, model: true, untouched: true, stop: true, to_sign: true,
-	started_unix: true, started_by: true, signatures: true, folder: true, saved: true, given: true, tests: true, outcome: true
+	started_unix: true, started_by: true, signatures: true, folder: true, saved: true, given: true, tests: true, outcome: true, same_person: true
 });
 
 const statuses = (): [string, SeriesStatus][] => [
@@ -49,7 +49,7 @@ describe('Series goldens', () => {
 	it('send the words being signed, one for each term and each test', () => {
 		const [, loaded] = statuses()[0];
 		expect(loaded.to_sign?.phase).toBe('series');
-		expect(loaded.to_sign?.terms.map((t) => [t.term, t.test])).toEqual([['on_drifted', null], ['on_compared', null], ['start_mode', 'A']]);
+		expect(loaded.to_sign?.terms.map((t) => [t.term, t.test])).toEqual([['on_drifted', null], ['on_compared', null], ['two_people', null], ['start_mode', 'A']]);
 		for (const t of loaded.to_sign?.terms ?? []) expect(t.words.length).toBeGreaterThan(40);
 		const sign = frame<Request<SeriesSignParams>>('request_sign').params;
 		expect(sign.digest).toBe(loaded.to_sign?.digest);
