@@ -83,6 +83,9 @@ REASONS: dict[str, tuple[str, str]] = {
     'no_sequence': (
         'No sequence is loaded.',
         'Load the sequence you were given (`sequence.load`, Prepare level), or ask the person.'),
+    'no_series': (
+        'No test series is loaded, so there is nothing to stop and no record.',
+        'Read `series.status`. Loading, signing and starting a series are a person\'s.'),
     'no_such_request': (
         'That request is gone: used, declined or voided.',
         'Read `session.state` for the requests that stand. Do not answer a gone request.'),
@@ -102,7 +105,7 @@ REASONS: dict[str, tuple[str, str]] = {
         'Do not note it. Tell the person what you wanted to record.'),
     'not_running': (
         'No series is under way, so there is nothing to stop.',
-        'Read `sequence.status`. Nothing more is needed.'),
+        'Read `sequence.status` or `series.status`. Nothing more is needed.'),
     'not_your_request': (
         'That request is another agent\'s.',
         'Leave it alone.'),

@@ -2670,7 +2670,7 @@ review hold (`run_held`) is a person's to go on with or stop, by that module's m
 refused `run_held` while it is still there. Any other release than `go_on` stops a held test first.
 
 **Saved.** Each step is written to the series' folder before it is carried out and after
-(`docs/run-folder.md`, "Series Records"). After a restart of the service `resume` takes a series up
+(`docs/run-folder.md`, "Series records"). After a restart of the service `resume` takes a series up
 again, stopped, with its signatures, in the prepared folder it was loaded from. A record or a state
 that was edited is refused `record_altered`.
 

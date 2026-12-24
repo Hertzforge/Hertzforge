@@ -61,6 +61,11 @@ crates/sds-control/src/sine         Sine's setup and run on the wire
 crates/sds-control/src/srs          SRS shock's setup and run on the wire
 crates/sds-control/src/twr          waveform replication's setup and run on the wire
 crates/sds-control/src/server.rs    the methods that accept a Random setup and report its run
+crates/sds-control/src/series       a signed series' form, decisions and saved state
+crates/sds-control/src/series_record.rs  a series' folder: its record and saved state
+crates/sds-control/src/series_parts.rs   where a series' model and tailored revisions are read from
+crates/sds-control/src/series_predict.rs  the prediction a tailored setup is held to, kept in the series' record
+crates/sds-control/src/server_series.rs  the series methods: they set up, start and judge a series' runs
 crates/sds-control/src/server_explorer.rs  the Explorer methods
 crates/sds-control/src/server_mimo.rs      the multiple-output Random methods
 crates/sds-control/src/server_mimo_mixed.rs  the MIMO Mixed Mode methods

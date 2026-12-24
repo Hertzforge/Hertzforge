@@ -12,13 +12,14 @@ is a term of the series that a person signs ("The Terms a Person Signs").
 
 ## What Is Built
 
-The rules, as a library: `crates/sds-control/src/series/`. It decides; it carries nothing out. It is
-tested against a scripted stand-in for the station, not against the simulator or hardware.
+The rules are a library, `crates/sds-control/src/series/`. It decides and carries nothing out. The
+control service carries the steps out, on the simulator, for MIMO Random tests, and serves the methods
+and the event of `schema/PROTOCOL.md` ("Series Run by Rules"). A test of the service runs a signed
+series of two tests from a stored model to its end, and one stopped by a structure changed between them.
 
-Not built: the part of the control service that carries out the runner's steps, any protocol method
-or screen for it, Model Finder itself, and a signature that covers a range of setups rather than the
-exact ones. A series marked `HARDWARE` is refused by name. The methods and event it will be reached by
-are written down in `schema/PROTOCOL.md` ("Series Run by Rules"), and none is served.
+Not built: Model Finder and the tailoring themselves, which are read from a prepared folder ("What Is
+Prepared"); a screen; tests of any other module; and a signature that covers a range of setups rather
+than the exact ones. A series marked `HARDWARE` is refused by name.
 
 The library sits beside the sequence code (`sequence.rs`) and uses it. The signed tests are put in a
 sequence file and read by the sequence reader. Setups are named by the digest approvals use, recipe
@@ -55,9 +56,33 @@ The formats `hertzforge-test-series/2` and `hertzforge-tailoring-policy/3` will 
 themselves. They are not read yet and are refused by name. The hashes of a specification, a
 derivation and a revision are Specify's: they are compared as text and never worked out here.
 
+## What Is Prepared
+
+`series.load` names a folder in the service's data folder:
+
+| File | Content |
+|---|---|
+| `series.json` | The object above |
+| `model/` | The stored article model, with its ledger beside it (`docs/article-model.md`) |
+| `revisions/1.json`, `2.json` and on | The tailored revision of each test, in the series' order |
+| `model_finder.json` | For a series that has the article measured: `{"closing": <verdict>}`, or `{"abrupt": <words>}`. Without a closing verdict there is no closing check |
+
+The folder stands in for two parts that are not built. Nothing is measured and nothing is tailored: a
+revision made for another model is refused, not made again. The real parts take its place behind one
+interface, `SeriesParts` in `series_parts.rs`, and must give:
+
+- **Model Finder**: from the setup and the ceiling in the series, a stored model folder with its ledger,
+  and the verdict of its closing check; or the words of an abrupt step; or how it ended. It must keep to
+  the ceiling itself, and answer the series' stop.
+- **Tailoring**: from a test and a model's hash, the revision (`revision`, `issued_sha256`,
+  `specification_sha256`, `derivation_sha256`, `model_hash`, `level`, `controls`, `control_law`,
+  `changes`, `outside`) with the module's whole `setup`; and the same revision again, as it is then,
+  each time it is read before a test.
+
 ## The Terms a Person Signs
 
-These are the words a person is shown.
+These are the words a person is shown. The service sends them (`to_sign.terms`), so every screen shows
+the same ones.
 
 - **`on_drifted: step`.** "If the low-level check before or after a test reads Drifted (the response
   has moved by more than the lower gate and less than the upper gate, with no alarm), the series goes
@@ -224,8 +249,17 @@ Only a person releases a stop. Every release but `resume` needs a reason. A rele
 offered at that stop is refused.
 
 **Stopping.** Anybody may ask for a stop, an agent included, at any time. With nothing under way the
-series stops at once. Otherwise no further step begins. The runner does not end a live run itself:
-the caller is told that a step is under way and sends the module's own stop.
+series stops at once. Otherwise no further step begins, and the service gives a test under way its
+controlled stop.
+
+**The seat.** Each step is carried out as a call of the person who last signed, started or released the
+series, through the module's own methods. When that person no longer holds the seat, the next step is
+refused and the series stops.
+
+**A held run.** A test rests at its review hold while the rules decide on its check, and it stays there
+at a stop whose `go_on` takes it further. Any other release stops it first. Going on at a check the
+module itself holds for a person gives the module that person's reason (`mimo_random.model.acknowledge`),
+which its ledger records.
 
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
@@ -247,15 +281,26 @@ Their names, beside the rules above, are `signed_series`, `signed_setups`, `star
 `stop_asked`, `released`, `declared_untouched` and `series_completed`.
 
 What each step answered is kept in the entry whole, so a reader needs nothing else to see why the
-series did what it did. The entries are not yet written to a file or read by the analysis side; that
-comes with the part of the control service that carries out the steps.
+series did what it did. The service writes them to the series' folder in the data folder, each before
+the next step begins, with the state it resumes from (`docs/run-folder.md`, "Series records"), and
+notes those made while a run is the module's in that run's own log. The analysis side does not read the
+folder.
 
-## What the Caller Must Make Sure Of
+## What the Service Checks
 
-The library reads no file and knows no person. These are for the control service:
+The library reads no file and knows no person. The control service makes sure:
 
-- that a caller named as a person is one, by the seat;
-- that the policy given is the one whose hash the test series names, and that a test's setup plays
-  the levels and times the test series states;
-- that `issued` is the reference in the untailored setup;
-- that the setup it configures is the one in the step, by its digest.
+- that a caller named as a person is one, and holds the seat;
+- that `issued` is the reference in the untailored setup, at every gauge and line it controls
+  (`issued_not_the_reference`);
+- that the run it takes on is the one that was checked, on the setup in the step, by its digest;
+- that the run would start no higher than the rules allow, before it goes on from its hold;
+- that the module read the level of the model the test was tailored to.
+
+The library itself refuses a policy that is not the one the test series names (`other_policy`) and a
+setup that does not play the levels and times it states (`other_levels`).
+
+The prediction a tailored setup is held to is worked out on the model's own level: the drives that make
+the reference, and what each control and limit gauge would read. A response's share is of its abort line
+or its limit and a drive's is of its ceiling, both as amplitudes. Lines the model does not know are taken
+to ask for as much drive as the rest, and a setup with more than 10 percent of them is not predicted.

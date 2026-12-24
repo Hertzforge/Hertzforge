@@ -14,21 +14,22 @@ A refusal answers `{"code","reason","message","detail","method"}`. Branch on `re
 | `no_live_run` | Your note named a module with no live run, or there is no live run to take it. | Keep the note for your report to the person. | `run.note` |
 | `no_run_folder` | There is no closed run folder to take your note. | Keep the note for your report to the person. | `run.note` |
 | `no_sequence` | No sequence is loaded. | Load the sequence you were given (`sequence.load`, Prepare level), or ask the person. | `seat.request`, `sequence.start`, `sequence.validate` |
+| `no_series` | No test series is loaded, so there is nothing to stop and no record. | Read `series.status`. Loading, signing and starting a series are a person's. | `series.record`, `series.stop` |
 | `no_such_request` | That request is gone: used, declined or voided. | Read `session.state` for the requests that stand. Do not answer a gone request. | `seat.answer` |
 | `not_approved` | No approved request covers this start, or the setup configured now is not the one approved, or the run in force is no longer under an approval. | Do not start. Ask with `seat.request` and wait for the approval. Never change the setup to fit an approval. | 90 methods |
 | `not_configured` | You asked for a run of a module that has no setup configured. | Configure the setup first, then ask. | `seat.request` |
 | `not_controller` | You do not hold the seat. | Wait for a person to hand it to you (`session.changed`). Never claim it. | 221 methods |
 | `not_participant` | You took no part in that run, so you may not note it. | Do not note it. Tell the person what you wanted to record. | `run.note` |
-| `not_running` | No series is under way, so there is nothing to stop. | Read `sequence.status`. Nothing more is needed. | `sequence.stop` |
+| `not_running` | No series is under way, so there is nothing to stop. | Read `sequence.status` or `series.status`. Nothing more is needed. | `sequence.stop`, `series.stop` |
 | `not_your_request` | That request is another agent's. | Leave it alone. | `seat.answer` |
 | `note_limit` | The run already holds 200 notes. | Write no more notes for this run. Put the rest in your report. | `run.note` |
 | `note_too_large` | The note's data is over 8192 bytes. | Write a shorter note. | `run.note` |
 | `path_outside_data_root` | A path you sent is not absolute, has `..`, or resolves outside the station's data or records folder; `detail.param` names it. | Use an absolute path inside the data folder. Never reach outside it by a link or another spelling. | 19 methods |
 | `person_absent` | A series hand-off needs a person at the station, and none has been connected for 30 s. | Do not start. Write a note and wait for a person. | 29 methods |
-| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 25 methods |
+| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 29 methods |
 | `protected_setting` | The call would change a limit or a protection (an abort limit, a drive ceiling, clipping, a monitor, a review hold, a protected channel-table column); `detail.fields` names each one. | Never change a limit. Send the setup with those fields as they were, or stop and ask the person. Never split the change or send it another way. | 16 methods |
 | `record_open` | The run folder's record has not ended yet. | Wait for the run to end (`run.outcome` shows `complete` true), then write the note. | `run.note` |
-| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 154 methods |
+| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 155 methods |
 | `sequence_bound` | The approval is bound to a sequence: only the series may use it. | Do not start runs yourself. The series starts them (`sequence.start`). | 89 methods |
 | `sequence_invalid` | The loaded sequence cannot run on this station; `problems` says why. | Do not start it. Report the problems to the person. | `seat.request`, `sequence.start` |
 | `sequence_running` | A series is under way. | Wait for it to end. Stop it (`sequence.stop`) only if it must stop. | `sequence.load`, `sequence.start` |

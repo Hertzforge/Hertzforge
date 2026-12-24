@@ -73,7 +73,8 @@ fn cross_terms_changed(now: &MimoSetup, was: &MimoSetup) -> Result<bool, String>
         for (k, (i, wi)) in shared.iter().enumerate() {
             for (j, wj) in &shared[k + 1..] {
                 let change = cross(&a.sdm, line, *i, *j) - cross(&b.sdm, line, *wi, *wj);
-                if !(change.norm() <= SAME_CROSS) {
+                let change = change.norm();
+                if change.is_nan() || change > SAME_CROSS {
                     return Ok(true);
                 }
             }
@@ -195,7 +196,8 @@ pub fn predict(
     let mut responses: Vec<Share> = Vec::new();
     for (i, c) in setup.controls.iter().enumerate() {
         let abort = |line: usize| reference.tolerances.abort_upper[line * n + i];
-        if known.iter().any(|(l, _)| !(abort(*l) > 0.0)) {
+        let held = |line: usize| abort(line).is_finite() && abort(line) > 0.0;
+        if known.iter().any(|(l, _)| !held(*l)) {
             return Err(format!(
                 "{} has no abort line over some of its band, so there is nothing to hold its \
                  prediction to",

@@ -1784,7 +1784,7 @@ fn the_golden_frames_are_what_the_runner_says() {
     frames.push((
         "response_sign_refused",
         json!({"type": "response", "id": sign_it["id"],
-               "error": {"code": refused.reason, "message": refused.message}}),
+               "error": {"code": "refused", "reason": refused.reason, "message": refused.message}}),
     ));
     frames.push(("request_sign", sign_it));
     sign(&mut r, Phase::Series);

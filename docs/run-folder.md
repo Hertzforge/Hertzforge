@@ -212,6 +212,35 @@ in its folder's `log.jsonl` (kind `sequence`), which the analysis side reads
 with the run record, and the file's `data.folder` entries lead to those
 folders. A reader of the series as a whole reads the JSON lines as they are.
 
+### Series records
+
+A test series run by rules (`docs/series.md`) has a folder of its own beside the run folders, in
+the data folder: `series/<UTC time>_<name>/`, named as a sequence's log is. It is made when the
+series is loaded, by a create that fails when the folder is there, so no series takes another's.
+
+- `series.json`: the series as it was given.
+- `record.jsonl`: one JSON object a line, written through as each is made: `n` (from 1), `at_unix`,
+  `kind`, `data`, `previous` (the `sha256` of the line before, empty on the first) and `sha256`, of
+  the text of the line without that member. `kind` is `opened` (`data`: `format`
+  `hertzforge-series-record/1`, `name`, `source`, the series' `digest` and the folder it was
+  `prepared` in), `saved` (`data`: the new `decisions`, each as `series.record` gives it, and the
+  `state` file with its `sha256`) or `resumed` (`data`: who, `by`).
+- `state-<n>.json`: the runner's whole state, written before the line that names it. The one before
+  is deleted after that line is written, so one stands.
+
+A state is saved before a step is carried out and after it answers. When it cannot be written the step
+is not carried out and the series stops.
+
+`series.load` with `resume` checks every line, each against the one before it, and the last state
+against its hash; an edited one is refused `record_altered`. A last line cut short by the service's
+end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
+out every hash again, or puts back a whole earlier copy of the folder, is not found out.
+
+Rule 15: the analysis side does not convert this folder into a project. It is the index from a series to
+its runs: the `run_completed` and `run_recipe` decisions hold each run's `folder` and `run_uid`, and each
+run's own `log.jsonl` has the decisions made while it was the module's run (kind `sequence`,
+`data.action` `series`), which the analysis side reads with the run record.
+
 ### `streams/<name>/`
 
 `telemetry.f32`: little-endian float32, frame-interleaved, in engineering

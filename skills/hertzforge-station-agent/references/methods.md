@@ -29,6 +29,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - seat: `seat.answer`
 - run: `run.outcome`, `run.note`
 - sequence: `sequence.status`
+- series: `series.status`, `series.record`
 - instrument: `instrument.list`, `instrument.read`
 - calibrate: `calibrate.state`, `calibrate.wait`, `calibrate.log`, `calibrate.records`, `calibrate.sensor.state`, `calibrate.sensor.results`, `calibrate.sensor.library`
 
@@ -107,6 +108,7 @@ Open at every level while you hold the seat.
 - playback: `playback.stop`, `playback.abort`
 - modal_test: `modal_test.disarm`, `modal_test.drive_stop`, `modal_test.end`, `modal_test.abort`
 - sequence: `sequence.stop`
+- series: `series.stop`
 - calibrate: `calibrate.stop`, `calibrate.abort`, `calibrate.sensor.interrupt`, `calibrate.sensor.abort`
 
 ## Never Call These
@@ -122,4 +124,5 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`
+- series: `series.load`, `series.sign`, `series.start`, `series.release`
 - calibrate: `calibrate.acknowledge`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.review`

@@ -47,8 +47,8 @@ def test_a_frame_keeps_to_its_definition(name):
         else:
             assert frame['params'] == {}
     elif 'error' in frame:
-        assert set(frame['error']) == {'code', 'message'}
-        assert f"`{frame['error']['code']}`" in CONTRACT
+        assert not _errors(frame, 'response')
+        assert f"`{frame['error']['reason']}`" in CONTRACT
     else:
         held = frame['result'] if frame['type'] == 'response' else frame['data']
         assert not _errors(held, CARRIES.get(name, 'seriesStatus'))
@@ -86,7 +86,7 @@ def test_the_words_signed_are_the_guides():
     guide = (ROOT / 'docs' / 'series.md').read_text(encoding='utf-8')
     told = guide.split('\n## The Terms a Person Signs\n')[1].split('\n## ')[0]
     words = {}
-    for name, text in re.findall(r'^- \*\*`([^`]+)`\.\*\* (.*?)(?=\n- |\n\n)', told, re.S | re.M):
+    for name, text in re.findall(r'^- \*\*`([^`]+)`\.\*\* (.*?)(?=\n- |\n\n)', told, re.DOTALL | re.MULTILINE):
         term, _, value = name.rpartition(': ')
         words[term or 'start_mode', value] = ' '.join(text.split()).strip('"')
     held = json.loads((ROOT / 'schema' / 'golden' / 'series_terms.json').read_text(encoding='utf-8'))
