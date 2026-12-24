@@ -299,16 +299,15 @@ and that nothing is driven after it. The crate's own test does this with a stati
   to cut sooner, to enter in finer steps, to come down line by line after a cut, and to end the climb after a cut
   far over a limit. On 47 such structures used for development the worst burst still replays at 38 dB over, at a mode that is not
   there until the article is driven that hard.
-- **What the protections do hold is time.** On those 47 structures no burst stood 10 dB or more over a limit for longer than
-  4 seconds, two frame lengths, nor 6 dB or more over it for longer than that. In a burst that stayed under 6 dB over, the worst line's dose was 90
-  equivalent seconds at the full-level limit at exponent 4, and 837 at exponent 8. In one that went further, the dose is set by how far
-  the article goes: at 38 dB over, 2 seconds count as 24 million at exponent 4. These are development figures. The scored
-  run has not been made, and this is not leave to run on hardware.
-- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 276 bursts, the worst 3.0 dB
-  over. On built-up structures of the harder kinds the worst was 13 dB over, for 4 seconds.
+- **Time is not bounded in general either.** On 48 such structures scored on fresh seeds and two machines, the experiment failed. In six
+  kinds of eight no burst stood 6 dB or more over a limit for longer than 4 seconds, two frame lengths, with peaks to 32 dB. In the two
+  kinds whose resonances are steep and lightly damped, bursts replay at 10 dB or more over for 12 seconds on one machine and 36 on the
+  other. This is not leave to run on hardware.
+- **The generated set again, on fresh seeds,** on both machines: 42 structures, 273 bursts, the worst 1.3 dB over.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
-  the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
-  level that read well for a whole burst is then no promise for the next time the same drive is played.
+  the same drive spectrum. On one such structure a burst read 0.4 dB under its limit for its whole length, and the same drive read 17.9 dB over
+  with another random signal. Nothing at the levels below announced it. A level that read well for a whole burst is then no promise for the next
+  time the same drive is played, and the model does not say so.
 - **The survey was not checked against limits while it searched for its level** until the review found it: with a control gauge
   reading far low, a healthy limit gauge went to hundreds of times its normal value. It is checked now, at every step.
 - **The protections cost model quality** on built-up structures with several shakers, and since the review they cost more.
@@ -329,6 +328,8 @@ and that nothing is driven after it. The crate's own test does this with a stati
   drive at most. An article that has not begun to come nearer by then reads Changed, whatever it does later. One that was changed for
   good and also came back part of the way reads as not back within the time allowed, so a person has to look at that result too.
   With short surveys there are many of them in that time, and a small lasting change near the gate can then pass one of them by its scatter.
+  On simulated structures kept back for this check it called 12 of 32 with a memory of 300 or 1,000 seconds changed, none of 350
+  others, and missed no lasting change of 1 percent or more in 95. Most lasting changes of half a percent are not seen.
 - **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.
