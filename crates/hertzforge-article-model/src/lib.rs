@@ -13,6 +13,7 @@
 //! - [`response`]: what is formed from the stored matrices: a level's frequency
 //!   response with the directions it measured and the ones it carries, its
 //!   coherence, and both on a coarser grid;
+//! - [`adapt`]: a level on a test module's own lines and in its own form;
 //! - [`select`]: which level to read, and whether a request is inside what was
 //!   measured;
 //! - [`check`]: whether a response measured now still matches the stored one;
@@ -28,6 +29,7 @@
 
 use std::fmt;
 
+pub mod adapt;
 mod blocks;
 pub mod check;
 pub mod compare;

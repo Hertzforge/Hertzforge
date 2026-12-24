@@ -571,8 +571,9 @@ to unit length). This is the only use of such a line.
 ### Reading on Another Grid
 
 A test whose line spacing is the model's reads the model's lines as they are. For any other spacing
-the test's must be a whole multiple `m` of the model's, to 1 part in 10^9. **A finer grid, or one that
-is not a multiple, is refused**: the model does not say what lies between its lines.
+there are two readings: the average below, where the test's is a whole multiple `m` of the model's to 1
+part in 10^9, and the reading [between lines](#between-lines) for a finer grid or one that is not a
+multiple.
 
 On a coarser grid, each new line at `f'` takes the model's lines within `m df_hz / 2` of `f'`, with
 weight 1, or 1/2 for a line exactly at that distance (there are two of these when `m` is even).
@@ -591,6 +592,30 @@ formed response takes its place, with the floor's power for a weight. For the co
 autospectra, average `A`, `G_dd` and `G_rr` as stored with the same weights and use the formulas
 above. The delay is taken out before averaging. The result is close to what a shorter frame would
 measure and not equal to it, since the window's leakage differs.
+
+#### Between Lines
+
+A module that starts from a model may have lines that fall between the model's. Such a line, a share
+`s` of the way from the model's line `l` to line `l + 1`, takes for each gauge and drive
+
+```
+H' = ((1 - s) |H_l| + s |H_l+1|)  x  the phase of ((1 - s) H_l + s H_l+1)
+```
+
+from the formed response, with the delay already taken out. The magnitude goes evenly from one line to
+the next, so no peak and no dip appears that the model's own lines do not have, and nothing reads
+louder than the louder of the two. The coherence is the lower of the two lines', and each direction's
+source is the earlier level of the two. The line is covered only when both are in `validity.band` and
+complete.
+
+**The model is refused by name (`model_resolution`) when its lines are too far apart**: when any
+resonance on the lines the test would use has fewer than 3 of the model's lines across its half-power
+bandwidth, since the true peak may then stand between two lines and be missed. The resonances asked
+about are those of the level's table (bandwidth `2 zeta f`) and every peak of the stored response of
+each gauge to each drive, because a model stored from a test has no table. A peak more than 40 dB under
+the highest of its gauge and drive is not asked about. A noisy response has narrow peaks that are not
+resonances, and is refused by them too: use the test's spacing, or a multiple, for such a model. With
+exactly 3 lines, the straight step between two of them reads up to about half a dB under the true peak.
 
 ## The Content Hash
 
