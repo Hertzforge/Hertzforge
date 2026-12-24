@@ -88,6 +88,8 @@ struct Seen {
     after: Mutex<Vec<f32>>,
     /// The station's own stop breaks down.
     broken: AtomicBool,
+    /// The station's next read fails.
+    fault: AtomicBool,
 }
 
 /// Looks at each read as it comes back, before the run does.
@@ -127,6 +129,9 @@ impl Backend for Watched {
         self.inner.stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if self.seen.fault.swap(false, Ordering::SeqCst) {
+            return Err(HalError::NotConnected);
+        }
         let read = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = read {
             if let Some(m) = self.seen.marked.lock().unwrap().as_mut() {
@@ -886,4 +891,17 @@ fn a_ceiling_under_the_noise_is_named_for_it() {
     let said = v["end"]["message"].as_str().unwrap();
     assert!(said.contains("reads only its noise floor"), "{said}");
     assert!(!said.contains("a rise of -"), "{said}");
+}
+
+#[test]
+fn a_station_fault_is_said_without_the_engines_own_diagnosis() {
+    let fail = |seen: &Seen, _: &mut [f32]| seen.fault.store(true, Ordering::SeqCst);
+    let b = Bench::started("station-fault", configuration(), once_climbed(1, fail));
+    let v = b.until("finished");
+    assert_eq!(v["end"]["outcome"], "tripped", "{}", v["end"]);
+    assert_eq!(
+        v["end"]["message"],
+        "The station stopped the run: backend not connected."
+    );
+    assert!(b.log().contains("[boundary:"), "{}", b.log());
 }

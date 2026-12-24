@@ -761,7 +761,13 @@ impl FinderRun {
                 FinderState::Aborted(trip) => {
                     return match self.requested() {
                         Some(r) if r.outcome == "aborted" => aborted_end(&r),
-                        _ => End::new("tripped", trip_words(trip), true),
+                        _ => {
+                            if let Trip::Station(all) = trip {
+                                self.shared
+                                    .add_log("note", format!("the station's fault: {all}"));
+                            }
+                            End::new("tripped", trip_words(trip), true)
+                        }
                     }
                 }
                 FinderState::Held(_) => {}
@@ -1356,7 +1362,12 @@ fn stopped_end(r: &EndRequest, drives: &str) -> End {
 
 fn trip_words(t: &Trip) -> String {
     super::config::sentence(&match t {
-        Trip::Station(m) | Trip::Host(m) => format!("the station stopped the run: {m}"),
+        Trip::Station(m) | Trip::Host(m) => {
+            // What the engine adds for its own diagnosis is in the log.
+            let said = m.split(" [boundary:").next().unwrap_or(m);
+            let said = said.trim_start_matches("engine backend error: ");
+            format!("the station stopped the run: {said}")
+        }
         Trip::Kinematic {
             channel,
             axis,
