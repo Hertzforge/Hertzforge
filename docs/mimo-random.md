@@ -706,15 +706,16 @@ setup. The check, its reading and the acknowledgement of a changed response are 
 and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
 Run view opens the form on the Predict page.
 
-**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
-check: every drive plays independent low-level random noise for 40 s at the identification level,
-20 dB below full level when the setup does not say otherwise, and the response to each drive is
-compared with the model. A response far above the model's prediction ends the burst early: more than
-10 dB over the prediction and the gauge's own noise floor together, at any control or limit channel.
-The floor is the rms over the band each gauge read with the drives off, measured when the run was
-armed. So a gauge that reads only noise does not end the burst, and one the model predicts under its
-floor still ends it when it responds far more than it should. The time and the response the check cost the test article are in the run's record and the
-ledger.
+**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the check:
+every drive plays independent low-level random noise for 40 s at the identification level, 20 dB below
+full level when the setup does not say otherwise, and the response to each drive is compared with the
+model. A response far above the model's prediction ends the burst early: more than 10 dB over the
+prediction and the gauge's own noise floor together, at any control or limit channel. The floor is the
+rms over the band each gauge read with the drives off, measured when the run was armed. So a gauge that
+reads only noise does not end the burst, and one the model predicts under its floor still ends it when
+it responds far more than it should. The burst rises to its level in three steps, and each is heard
+before the next is played, also on a station that holds more than a loop of drive. The time and the
+response the check cost the test article are in the run's record and the ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or

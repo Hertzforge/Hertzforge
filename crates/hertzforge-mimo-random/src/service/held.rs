@@ -15,7 +15,8 @@ pub const CHECK_BURST_S: f64 = 40.0;
 pub const CHECK_BURST_MIN_FRAMES: usize = 16;
 pub const CHECK_BURST_FRAMES_PER_DRIVE: usize = 4;
 /// The burst rises to its level in these steps, dB below it, one segment each. The
-/// response is looked at after each step before the next one.
+/// response is looked at after each step before the next one. On a station that holds a
+/// segment or more, a step is played until a segment is a response to it.
 pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
 /// A response this many dB over what the model predicts at a step and its own noise floor
 /// together ends the burst, whichever of the two is larger. The floor is what the channel,
@@ -101,8 +102,12 @@ pub(super) struct BurstRun {
     /// Each response's rms over the band at the burst's level, by the model.
     predicted: Vec<f64>,
     step: usize,
+    /// Segments left to play before one is a response to this step.
+    unheard: usize,
     acc: Option<Estimate>,
+    /// How long the drives played, and how long of it is in the record.
     seconds: f64,
+    recorded_s: f64,
 }
 
 /// One comparison of a loop's response with the model's prediction, on the way to
@@ -219,8 +224,10 @@ impl MimoRandomService {
             vrms: vrms.iter().map(|v| v * gain).collect(),
             predicted,
             step: 0,
+            unheard: self.burst_behind(),
             acc: None,
             seconds: 0.0,
+            recorded_s: 0.0,
         });
         Ok(())
     }
@@ -235,6 +242,13 @@ impl MimoRandomService {
                 (p * self.df_hz).sqrt()
             })
             .collect()
+    }
+
+    /// The segments of a step that play before one is a response to it: by the lag, and by
+    /// what the station says it holds, since the lag is not measured yet at the first step.
+    fn burst_behind(&self) -> usize {
+        let held = self.plant_loop.as_ref().map_or(0, |p| p.held_frames());
+        self.segments_behind(held.max(self.lag_frames))
     }
 
     /// The Welch frames a burst records.
@@ -256,7 +270,7 @@ impl MimoRandomService {
         // The station starts anew for a burst, and its first segment reaches the
         // responses sooner than the ones that follow without a gap. The lag is
         // measured on every rising step, so the record is read by the last one's.
-        if step_db.is_some() {
+        if step_db.is_some() && run.unheard == 0 {
             self.need_lag = true;
         }
         let factor = self.ident_factor(&vrms);
@@ -272,7 +286,6 @@ impl MimoRandomService {
         }
         let n = self.n_c + self.n_l;
         if let Some(step_db) = step_db {
-            run.step += 1;
             let measured = self.band_rms(&e.auto, n);
             let over = (0..n).find(|&i| {
                 let noise = self.noise_rms.get(i).copied().unwrap_or(0.0);
@@ -296,12 +309,20 @@ impl MimoRandomService {
                     seconds: run.seconds,
                 }));
             }
+            if run.unheard > 0 {
+                run.unheard -= 1;
+            } else {
+                run.step += 1;
+                if run.step < CHECK_BURST_STEPS_DB.len() {
+                    run.unheard = self.burst_behind();
+                }
+            }
             self.burst = Some(run);
             return Ok(None);
         }
         let acc = merge(run.acc.take(), e);
-        let step = CHECK_BURST_STEPS_DB.len() as f64 * self.loop_cfg.segment_seconds();
-        if acc.frames < self.burst_frames() || run.seconds - step < CHECK_BURST_S {
+        run.recorded_s += self.loop_cfg.segment_seconds();
+        if acc.frames < self.burst_frames() || run.recorded_s < CHECK_BURST_S {
             run.acc = Some(acc);
             self.burst = Some(run);
             return Ok(None);
