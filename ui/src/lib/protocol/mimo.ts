@@ -438,6 +438,8 @@ export interface MimoModelLedger {
 	last: MimoModelLedgerEntry | null;
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
+	/** The hold nobody has answered for the unit stated: it holds the next run too. */
+	open_hold: (MimoModelLedgerEntry & { why: string | null }) | null;
 	/** Why a ledger that is there cannot be used. */
 	problem: string | null;
 }
@@ -559,7 +561,8 @@ export interface MimoModelSorting {
 export interface MimoModelExtent {
 	kind: 'nowhere' | 'one_gauge' | 'one_drive' | 'one_band' | 'everywhere';
 	gauge?: MimoModelGauge;
-	drive?: MimoModelGauge;
+	/** Its channel in the model. */
+	drive?: number;
 	first_center_hz?: number;
 	last_center_hz?: number;
 }
@@ -569,6 +572,7 @@ export interface MimoModelAlarms {
 	over_upper_gate: boolean;
 	common_gain: boolean;
 	one_gauge: boolean;
+	resonance: boolean;
 }
 
 /** One gauge of the test by itself. */
@@ -585,6 +589,8 @@ export interface MimoModelCheck {
 	kind: 'before_test' | 'after_test';
 	at_unix: number;
 	verdict: MimoModelVerdict;
+	/** What a reading that was only compared would have read on the model's own setup. */
+	would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 	message: string;
 	alarms: MimoModelAlarms;
 	/** In the test's order; empty when nothing could be read. */
@@ -611,7 +617,7 @@ export interface MimoModelCheck {
 	ledger_seq: number | null;
 }
 
-export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold';
 
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
@@ -647,7 +653,8 @@ export interface MimoModelStatus {
 		only_in_test: MimoModelRow[];
 		not_same_because: string[];
 	};
-	waiting: 'check' | 'acknowledge' | null;
+	/** `identify` once the bursts are spent and none could be judged. */
+	waiting: 'check' | 'acknowledge' | 'identify' | null;
 	/** Why the last check left the run holding. */
 	hold: { because: MimoModelHoldReason[]; message: string } | null;
 	/** Check bursts this run has played, and may still play. */

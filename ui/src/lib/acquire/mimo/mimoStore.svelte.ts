@@ -463,7 +463,9 @@ export class MimoState {
 				? 'A gate failed at identification. Engage only through an override, on the Predict page.'
 				: s?.phase === 'model_check'
 					? s.model?.waiting === 'acknowledge'
-						? 'The response has changed from the stored model. Acknowledge it on the Predict page, or stop the run.'
+						? 'The check of the stored model holds the run for a person. Acknowledge it on the Predict page, or stop the run.'
+						: s.model?.waiting === 'identify'
+						? 'No check burst is left, and none could be judged. Let the run identify instead on the Predict page, or stop it.'
 						: 'The run holds for the check of the stored model. Run it on the Predict page.'
 				: s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
 					? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
@@ -631,14 +633,20 @@ export class MimoState {
 		if (this.status?.phase !== 'model_check') return 'The check is asked for while the run holds for it.';
 		const m = this.status.model;
 		if (m?.waiting === 'acknowledge') return "Another check does not take the place of a person's reason. Go on with one, or stop the run.";
-		if (m && m.bursts.left === 0) return 'This run has played every check burst it may. Stop it, and find out why the check gives no verdict.';
+		if (m && m.bursts.left === 0) return 'This run has played every check burst it may. Let it identify instead, or stop it and find out why the check gives no verdict.';
 		return this.seatWhy('run the check');
 	}
 
 	/** Why the run cannot be let go on past its check, or null while it waits for a person's reason. */
 	get modelAcknowledgeWhy(): string | null {
-		if (this.status?.phase !== 'model_check' || this.status.model?.waiting !== 'acknowledge') return 'The run does not wait for a reason.';
-		return this.seatWhy('go on with the change');
+		if (this.status?.phase !== 'model_check' || !this.modelNeedsReason) return 'The run does not wait for a reason.';
+		return this.seatWhy('go on past the check');
+	}
+
+	/** The run holds for a person: past a reading, or to identify in its own way. */
+	private get modelNeedsReason(): boolean {
+		const w = this.status?.model?.waiting;
+		return w === 'acknowledge' || w === 'identify';
 	}
 
 	/** Play the check's low-level burst. The reading comes with the service's next word on the model. */
@@ -651,8 +659,8 @@ export class MimoState {
 
 	/** Go on after a check that holds the run for a person, with the operator's reason. */
 	async acknowledgeModel(reason: string): Promise<boolean> {
-		if (!reason.trim() || this.status?.model?.waiting !== 'acknowledge') return false;
-		const res = await this.act<MimoStatus>('Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });
+		if (!reason.trim() || !this.modelNeedsReason) return false;
+		const res = await this.act<MimoStatus>(this.status?.model?.waiting === 'identify' ? 'Identify Instead' : 'Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });
 		if (res) this.onStatus(res);
 		return res !== null;
 	}

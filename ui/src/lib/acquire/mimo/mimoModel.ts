@@ -14,6 +14,7 @@ import type {
 	MimoModelIdentity,
 	MimoModelIdentityItem,
 	MimoModelLoadParams,
+	MimoModelLedger,
 	MimoModelLedgerEntry,
 	MimoModelMode,
 	MimoModelPreview,
@@ -148,7 +149,8 @@ export function loadParams(d: ModelDraft, untouched: string | null, drives: numb
 		...(d.level_db !== null ? { level: { overall_db: d.level_db } } : {}),
 		identity: identityParams(d.identity, drives),
 		...(untouched !== null ? { untouched: { reason: untouched.trim() } } : {}),
-		check_after: d.check_after
+		// Compare plays nothing made from the model unless it is asked to, and the screen does not ask.
+		check_after: d.mode !== 'compare' && d.check_after
 	};
 }
 
@@ -308,8 +310,19 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	resonance: 'A resonance came or went',
 	over_prediction: 'Far over the prediction',
 	setup_fault: 'A gauge could not be used',
-	burst_not_judged: 'The burst could not be judged'
+	burst_not_judged: 'The burst could not be judged',
+	earlier_hold: 'An earlier hold was not acknowledged'
 };
+
+/** The hold an earlier run left open, and what it does to the next one. */
+export function openHoldWords(h: NonNullable<MimoModelLedger['open_hold']>): string {
+	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ''} and held its run${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads.`;
+}
+
+/** Whether the run waits on a person's reason only for what an earlier run left open. */
+export function onlyEarlierHold(m: MimoModelStatus | null | undefined): boolean {
+	return !!m?.hold && m.hold.because.every((b) => b === 'earlier_hold');
+}
 
 /** How many check bursts a run may still play. */
 export function burstsWords(b: MimoModelStatus['bursts']): string {
@@ -355,7 +368,7 @@ export function extentWords(e: MimoModelExtent | null): string | null {
 		case 'one_gauge':
 			return `The change is on one gauge${e.gauge ? `: ${gaugeWords(e.gauge)}` : ''}.`;
 		case 'one_drive':
-			return `The change is from one drive${e.drive ? `: ${gaugeWords(e.drive)}` : ''}.`;
+			return `The change is from one drive${e.drive !== undefined ? `: the model's channel ${e.drive}` : ''}.`;
 		case 'one_band':
 			return e.first_center_hz === undefined || e.last_center_hz === undefined || e.first_center_hz === e.last_center_hz
 				? `The change is in one third-octave band${e.first_center_hz !== undefined ? `, at ${formatNumber(e.first_center_hz, 4)} Hz` : ''}.`

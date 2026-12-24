@@ -7,7 +7,7 @@
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
 // of its own) and the shell's dev server (a free port), and stops both. The simulator plays a
 // structure of two gauges and two drives from a plant file, in real time; the whole takes about
-// six minutes. Not part of `npm test`.
+// nine minutes. Not part of `npm test`.
 //
 // 1. The run identifies unless told otherwise. After it, Store as a Model writes the
 //    identification into a new folder and shows its hash.
@@ -21,6 +21,10 @@
 //    can be asked for: the screen says why, and the service refuses it.
 // 4. The same without the untouched statement: the setup is re-mounted and the verdict is Compared
 //    Only, and the run is blocked all the same, saying why.
+// 5. Nobody answered that hold. On the structure as it was, the preview and the load say a hold is
+//    open, and the run is blocked after a quiet reading too, until a reason is given.
+// 6. With one small resonance more and no untouched statement, the reading is under the upper gate
+//    and Compared Only. The screen says it would have read Changed, and the run is blocked.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>.png` (prefix `model`).
 
@@ -124,15 +128,15 @@ async function fill(locator, value) {
 	await locator.blur();
 }
 
-// ---- the structure, and the same with one resonance moved ---------------------------------------
-function structure(name, second) {
-	const mode = (f_hz, drive_shape, output_shape) => ({ f_hz, q: 25, drive_shape, output_shape, response: 'acceleration' });
+// ---- the structure, the same with one resonance moved, and with one more ------------------------
+function structure(name, second, more = []) {
+	const mode = (f_hz, drive_shape, output_shape, q = 25) => ({ f_hz, q, drive_shape, output_shape, response: 'acceleration' });
 	const text = JSON.stringify({
 		kind: 'modal',
 		name,
 		outputs: [1, 2].map((n) => ({ dof: `${n}X+`, quantity: 'acceleration', unit: 'g' })),
 		drives: [5, 6].map((n) => ({ dof: `${n}Z+`, unit: 'V' })),
-		modes: [mode(180, [1, 0.4], [0.8, 0.5]), mode(second, [0.5, -1], [0.7, -0.9]), mode(1100, [0.9, 0.8], [-0.5, 1])],
+		modes: [mode(180, [1, 0.4], [0.8, 0.5]), mode(second, [0.5, -1], [0.7, -0.9]), mode(1100, [0.9, 0.8], [-0.5, 1]), ...more.map((m) => mode(...m))],
 		residual: [2, 0.3, 0.3, 2],
 		noise_rms: 0.0005
 	});
@@ -432,6 +436,50 @@ try {
 	await noSecondCheck(a);
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'check_compared_held');
+	await stop(a);
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
+	await a.close();
+
+	// ---- 5: nobody answered that hold, and the structure is as it was ---------------------------------
+	await station(servicePort, structure('bracket-again', 420));
+	a = await openScreen(ctx, URL_);
+	await control(a);
+	await tid(a, 'model-preview-go').click();
+	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
+	check('the preview says a hold is still open, by word and shape', /Open Hold/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));
+	await load(a, 'Step');
+	check('the load says so too, before the run starts', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')));
+	await tid(a, 'model-loaded-open-hold').scrollIntoViewIfNeeded();
+	await shot(a, 'loaded_open_hold');
+	await startToCheck(a);
+	check('the run says before its check that a hold is open', /Open Hold/.test(await text(a, 'model-open-hold')));
+	await runCheck(a);
+	check('a quiet reading is no answer: the run holds for the earlier check alone', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /An earlier hold was not acknowledged\.$/.test(await text(a, 'model-hold')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	await noSecondCheck(a);
+	await tid(a, 'model-check').scrollIntoViewIfNeeded();
+	await shot(a, 'check_earlier_hold');
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The mass was taken off again');
+	await tid(a, 'override-arm').click();
+	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
+	await stop(a);
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
+	await a.close();
+
+	// ---- 6: a resonance more, too small to bring a band to the upper gate -----------------------------
+	await station(servicePort, structure('bracket-more', 420, [[760, [0.5, -1], [0.025, -0.032], 100]]));
+	a = await openScreen(ctx, URL_);
+	await control(a);
+	await load(a, 'Step');
+	check('the hold a person answered is no longer open', !(await tid(a, 'model-loaded-open-hold').isVisible()));
+	await startToCheck(a);
+	await runCheck(a);
+	check('a resonance that came holds the run under the upper gate, on a setup nobody vouches for', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /A resonance came or went/.test(await text(a, 'model-hold')) && /(Under the lower gate|Between the gates)/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	check('beside Compared Only the page says it would read Changed, by word and shape', (await attr(a, 'model-would-read', 'data-verdict')) === 'changed' && /Changed/.test(await text(a, 'model-would-read')) && (await tid(a, 'model-would-read').locator('[data-mark="fail"]').isVisible()));
+	await tid(a, 'model-would-read').scrollIntoViewIfNeeded();
+	await shot(a, 'check_would_read');
 	await stop(a);
 } catch (e) {
 	failed = e;

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { MimoModelCheck, MimoModelEvent, MimoModelPreview, MimoModelStatus, MimoModelVerdict, MimoPhase, MimoStatus, MimoValidation } from '$lib/protocol/mimo';
+import type { MimoModelCheck, MimoModelEvent, MimoModelHoldReason, MimoModelPreview, MimoModelStatus, MimoModelVerdict, MimoPhase, MimoStatus, MimoValidation } from '$lib/protocol/mimo';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { refusalTitle } from '../words';
@@ -32,6 +32,7 @@ import {
 	loadWhy,
 	madeWords,
 	modelName,
+	openHoldWords,
 	previewParams,
 	readModelDraft,
 	remember,
@@ -119,6 +120,7 @@ describe('what is sent for a stored model', () => {
 	it('reads the highest level and declares nothing unless told to', () => {
 		const d = { ...defaultModelDraft(), path: PATH, hash: HASH };
 		expect(loadParams(d, null, [])).toEqual({ path: PATH, content_hash: HASH, mode: 'step', identity: {}, check_after: false });
+		expect([loadParams({ ...d, check_after: true }, null, []).check_after, loadParams({ ...d, check_after: true, mode: 'compare' }, null, []).check_after]).toEqual([true, false]);
 		expect(loadParams({ ...d, level_db: -18.5 }, 'Not moved', [])).toMatchObject({ level: { overall_db: -18.5 }, untouched: { reason: 'Not moved' } });
 	});
 
@@ -398,6 +400,18 @@ describe('the store with a stored model', () => {
 		expect(mimo.modelCheckWhy).toBeNull();
 	});
 
+	it('offers a person one way on besides stopping once the bursts are spent', async () => {
+		const { mimo, on, sent } = await screen();
+		const hold = { because: ['over_prediction' as const], message: 'No check burst is left in this run.' };
+		on({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'identify', hold, bursts: { played: 3, left: 0 } }) });
+		expect(mimo.modelCheckWhy).toMatch(/Let it identify instead/);
+		expect(mimo.actions.proceed.reason).toMatch(/Let the run identify instead/);
+		expect(mimo.modelAcknowledgeWhy).toBeNull();
+		expect(await mimo.acknowledgeModel('')).toBe(false);
+		expect(await mimo.acknowledgeModel('The gauge is known to be noisy')).toBe(true);
+		expect(sent).toEqual([{ method: 'mimo_random.model.acknowledge', params: { reason: 'The gauge is known to be noisy' } }]);
+	});
+
 	it('stores only an identification the run measured itself, and lists the model for the next load', async () => {
 		const stored = { path: PATH, content_hash: HASH, ledger: '', design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
 		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }), 'mimo_random.model.preview': () => ({ preview: PREVIEW }) });
@@ -458,6 +472,7 @@ describe('the words of a stored model', () => {
 		expect(sortingWords({ pattern: 'common_gain', gain_change_db: 1.5 })).toContain('+1.50 dB');
 		expect(extentWords(EVENT.model.checks[0].extent)).toBe('The change is in one part of the band, 500 to 630 Hz.');
 		expect(extentWords(null)).toBeNull();
+		expect(extentWords({ kind: 'one_drive', drive: 6 })).toBe('The change is from one drive: the model\'s channel 6.');
 	});
 
 	it('says the design, the unit, the level read and a difference', () => {
@@ -494,6 +509,18 @@ describe('the words of a stored model', () => {
 		expect(at('model_check', 'check')).toEqual({ mark: 'hold', text: 'Held for the check of the stored model', tone: 'info' });
 		expect(at('model_check', 'acknowledge')).toEqual({ mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' });
 		expect(at('check_burst', null).mark).toBe('identify');
+		expect(at('model_check', 'identify').text).toMatch(/no check burst is left/);
+		// Held only for what an earlier run left open, nothing is said to have changed.
+		const hold = (because: MimoModelHoldReason[]) => fresh({ waiting: 'acknowledge', hold: { because, message: 'Held.' } });
+		const words = (because: MimoModelHoldReason[]) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: hold(because) } as MimoStatus).text;
+		expect(words(['earlier_hold'])).toBe('Held: an earlier check of the stored model was not acknowledged');
+		expect(words(['resonance', 'earlier_hold'])).toMatch(/has changed/);
+	});
+
+	it('says which hold is open before a run, why it held and what it does to the next', () => {
+		const h = PREVIEW.ledger.open_hold!;
+		expect(openHoldWords(h)).toBe('Check 1 read Changed on serial SN 1 and held its run: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads.');
+		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^Check 1 read Compared Only and held its run\. Nobody/);
 	});
 
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {

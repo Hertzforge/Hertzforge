@@ -10,7 +10,7 @@
 	import type { MimoModelMode } from '$lib/protocol/mimo';
 	import MimoModelIdentity from './MimoModelIdentity.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerWords, levelWords, levelsWords, madeWords, modelName, sentence } from './mimoModel';
+	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerWords, levelWords, levelsWords, madeWords, modelName, openHoldWords, sentence } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -100,6 +100,9 @@
 						{/if}
 						<div><dt>Content hash</dt><dd class="mono" data-testid="model-hash">{p.content_hash}</dd></div>
 					</dl>
+					{#if p.ledger.open_hold}
+						<p class="aq-notice warn aq-small" data-testid="model-preview-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(p.ledger.open_hold)}</span></p>
+					{/if}
 				</section>
 			{/if}
 
@@ -214,6 +217,9 @@
 						<div><dt>Content hash</dt><dd class="mono">{loaded.content_hash}</dd></div>
 						<div><dt>Ledger</dt><dd class="mono">{loaded.ledger}</dd></div>
 					</dl>
+					{#if loaded.history.open_hold && loaded.mode !== 'compare'}
+						<p class="aq-notice warn aq-small" data-testid="model-loaded-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(loaded.history.open_hold)}</span></p>
+					{/if}
 					{#if loaded.identity.differences.length}
 						<table class="aq-table" data-testid="model-differences">
 							<thead><tr><th>Different</th><th>In the Model</th><th>In This Test</th></tr></thead>

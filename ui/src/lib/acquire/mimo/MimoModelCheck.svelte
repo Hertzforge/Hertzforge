@@ -8,7 +8,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, modelName, sentence, signed, sortingWords, worstGauge } from './mimoModel';
+	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, modelName, onlyEarlierHold, openHoldWords, sentence, signed, sortingWords, worstGauge } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -22,7 +22,11 @@
 	const r = $derived(c?.reading ?? null);
 	const holding = $derived(s?.phase === 'model_check');
 	const playing = $derived(s?.phase === 'check_burst');
-	const blocked = $derived(holding && m?.waiting === 'acknowledge');
+	/** The bursts are spent without a verdict: the run may still identify as it always does. */
+	const spent = $derived(holding && m?.waiting === 'identify');
+	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
+	const earlierOnly = $derived(onlyEarlierHold(m));
+	const open = $derived(m?.history.open_hold ?? null);
 	const why = $derived(mimo.modelCheckWhy);
 	const ackWhy = $derived(mimo.modelAcknowledgeWhy);
 	const worst = $derived(c ? worstGauge(c) : null);
@@ -33,6 +37,15 @@
 	const earlier = $derived((m?.checks ?? []).slice(0, -1).reverse());
 	const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString();
 	let ackOpen = $state(false);
+	const ACK_VERBS = ['Acknowledge the Change', 'Identify Instead'];
+	const differs = $derived(`The response differs from the stored model by ${r ? change(r.worst_third_octave.value) : '-'} in its worst third-octave band${worst?.worst ? ` and by ${change(worst.worst.value)} at its worst gauge, channel ${worst.channel}` : ''}, against an upper gate of ${c ? formatNumber(c.gates.changed_above) : '-'}.`);
+	const ack = $derived(
+		spent
+			? { title: 'Let the Run Identify Instead', lead: 'No check burst is left, and none could be judged. The run then identifies as it always does, and the model is only compared with what it finds.' }
+			: earlierOnly
+				? { title: 'Go On After an Earlier Hold', lead: `${open ? openHoldWords(open) : ''} ${differs}` }
+				: { title: 'Go On With a Changed Response', lead: differs }
+	);
 </script>
 
 {#if m}
@@ -56,6 +69,9 @@
 			{/if}
 			{#if c && !playing}<p class="aq-small message" data-testid="model-message">{c.message}</p>{/if}
 		</div>
+		{#if open && !m.acknowledged && m.mode !== 'compare'}
+			<p class="aq-notice warn aq-small" data-testid="model-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(open)}</span></p>
+		{/if}
 
 		{#if c && !playing}
 			{#if r}
@@ -138,6 +154,9 @@
 			<dl class="facts aq-small">
 				<div><dt>Taken</dt><dd>{c.kind === 'after_test' ? 'After the run' : 'Before the test'}, {time(c.at_unix)}{c.repeat ? ', the second burst' : ''}</dd></div>
 				<div><dt>Setup</dt><dd>{SETUP_WORDS[c.setup].word}</dd></div>
+				{#if c.would_read}
+					<div><dt>On the model's own setup it would read</dt><dd data-testid="model-would-read" data-verdict={c.would_read}><MimoModelMark mark={VERDICT_WORDS[c.would_read].mark} word={VERDICT_WORDS[c.would_read].word} /></dd></div>
+				{/if}
 				<div><dt>Exposure</dt><dd class="num">{formatNumber(c.exposure.seconds, 3)} s{c.overall_db !== null ? ` at ${signed(c.overall_db, 1)} dB from the reference` : ''}</dd></div>
 				<div><dt>Ledger entry</dt><dd class="num">{c.ledger_seq ?? 'Not written'}</dd></div>
 			</dl>
@@ -177,14 +196,16 @@
 			<p class="aq-small" data-testid="model-acknowledged">Acknowledged: "{m.acknowledged.reason}" ({m.acknowledged.by}).</p>
 		{/if}
 
-		{#if blocked}
+		{#if spent}
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><strong data-testid="model-hold">No check burst is left: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> With a person's reason the run identifies as it always does, and the model is only compared with what it finds. Or stop the run and find out why the check gives no verdict.</p>
+		{:else if blocked}
 			<p class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><strong data-testid="model-hold">The run is blocked: {(m.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; ')}.</strong> Look at the article, its fixture and the gauges first. To go on anyway takes a person's reason, and the run then keeps the setup's own schedule.</p>
 		{/if}
 		{#if holding}
 			<div class="aq-actions">
 				<button class="btn" class:primary={!blocked} disabled={why !== null} title={why ?? undefined} onclick={() => mimo.checkModel()} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>
 				{#if blocked}
-					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">Acknowledge the Change</button>
+					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : earlierOnly ? 'Acknowledge the Earlier Hold' : 'Acknowledge the Change'}</button>
 				{/if}
 				{#if why}<span class="aq-small" data-testid="model-check-why">{why}</span>{/if}
 			</div>
@@ -197,12 +218,12 @@
 	acq={mimo.acq}
 	bind:open={ackOpen}
 	variant={{
-		title: 'Go On With a Changed Response',
-		lead: `The response differs from the stored model by ${r ? change(r.worst_third_octave.value) : '-'} in its worst third-octave band${worst?.worst ? ` and by ${change(worst.worst.value)} at its worst gauge, channel ${worst.channel}` : ''}, against an upper gate of ${c ? formatNumber(c.gates.changed_above) : '-'}.`,
+		title: ack.title,
+		lead: ack.lead,
 		verb: 'Going on',
 		confirm: 'Go On With This Reason',
 		send: (text) => mimo.acknowledgeModel(text),
-		refusal: mimo.refusal && mimo.refusal.verb === 'Acknowledge the Change' ? `${mimo.refusal.title}: ${mimo.refusal.message}` : null,
+		refusal: mimo.refusal && ACK_VERBS.includes(mimo.refusal.verb) ? `${mimo.refusal.title}: ${mimo.refusal.message}` : null,
 		busy: mimo.busy !== null
 	}}
 />
