@@ -2,7 +2,7 @@
 
 Hertzforge can read the inputs of a LAN-XI module over the network, or of several kept in step, for a
 Recorder run or for a Modal Test by hammer. It drives no output on a module: every such run is refused, in
-every build. Runs that drive work on the emulator. A separate program tests an output that is wired to an input (see Testing an Output).
+every build. Runs that drive work on the emulator. A separate program tests an output that is wired to an input (see Testing Outputs).
 
 **The station is experimental. It has been tried only on Hertzforge's own emulator of a module, and
 never on a module.** What this page says of Hertzforge is tested against that emulator. What it says
@@ -174,31 +174,83 @@ These need a module on a bench. Until they are measured, Hertzforge refuses rath
 - The delay from an input's connector to the recorded sample. None is applied, and the Recorder says
   "Not stated" for it.
 
-## Testing an Output
+## Testing Outputs
 
 No run drives a module's output yet. Before one can, some things have to be measured on a module, because
 the vendor's guide does not give them: the volts at full scale, how long a sample takes to come out, and
-what the output does when it is stopped or its samples end. `lanxi-loopback` measures them. It is a
-program of its own: it plays one fixed signal, a short pattern and a tone, and reads it back on an input.
+what the output does when it is stopped or its samples end. With several outputs there is also whether they
+start on the same sample and stay together. `lanxi-loopback` measures them. It is a program of its own: it
+plays fixed signals, a short pattern and a tone, and reads each back on the input its output is wired to.
 
-It needs a module with an output and an input, such as Type 3160, a cable and a meter that reads AC volts
-at 1 kHz.
+There are three tests, and each needs the one before it to have gone well.
 
-1. Take everything off the output. No amplifier, shaker or other equipment may be on it.
-2. Connect output 1 to input 1 with the cable, with the meter across it on a tee.
-3. Close every other program that uses the module, and turn its power off and on.
-4. Run this from a copy of the source, with the module's address:
+| Test | Cables | Option |
+|---|---|---|
+| One output | Output 1 to input 1 of one module | none |
+| Two outputs of one module | Output 1 to input 1, output 2 to input 2 | `--two-outputs` |
+| Two modules in different chassis | Outputs 1 and 2 of each to inputs 1 and 2 of the other. Nothing on inputs 3 and 4 | `--crossed` |
+
+They need modules with outputs and inputs, such as Type 3160, a cable for each output, and a meter that
+reads AC volts at 1 kHz. Before each:
+
+1. Take everything off the outputs. No amplifier, shaker or other equipment may be on any of them.
+2. Connect the cables the table gives, with the meter across one output on a tee.
+3. Close every other program that uses the modules, and turn their power off and on.
+
+### One Output
+
+From a copy of the source, with the module's address:
 
 ```bash
 cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --only-the-cable
 ```
 
-The input's sensor current is off. The first signals are far below the level of the test, because the
-volts at full scale are not known yet, and they go up only until one is read back. The rest are at
-0.5 V peak, and `--level` takes no more than 1 V. If the input ever reads more than 1.3 V the output is
-stopped. It takes a minute or two and writes a folder with `report.txt`, `report.json` and
-every recording. Send the whole folder back, whether or not the test finished. It holds the module's type
-and firmware, and neither its serial number nor its address.
+The inputs' sensor current is off. The first signals are far below the level of the test, because the
+volts at full scale are not known yet, and they go up only until each is read back. The rest are at
+0.5 V peak, and `--level` takes no more than 1 V. If an input ever reads more than 1.3 V every output is
+stopped.
+
+A test takes a minute or two and ends with a block of text between two marked lines. It says PASSED or
+FAILED, then the same for each thing that was checked, and then the figures a module's line in the table of
+measured outputs needs. Copy the block and send it back, whether or not the test passed or finished. It
+holds the modules' types and firmware, and neither their serial numbers nor their addresses.
+
+Nothing is written to the disk. `--folder PATH` also keeps every figure and every recording in a folder, for a
+closer look at a test that failed. For two chassis that is about 80 MB.
+
+### Two Outputs of One Module
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --two-outputs --only-the-cable
+```
+
+Both outputs play at once, each a pattern and a tone of its own. A cable on the wrong input is named, and
+nothing louder is sent. Besides what the first test gives, for each output, the report says how many
+samples apart the two came back at every start, how far they moved against each other in 20 seconds, and
+how much of each output the other's input hears.
+
+### Two Chassis
+
+Connect the chassis to each other and to the computer as Several Modules says. The first address is the
+module that gives the other the time:
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 192.168.1.21 --crossed --only-the-cable
+```
+
+If the network switch between them is not set up for PTP, add `--switch nonptp`. If other equipment on the
+network uses PTP domain 45, choose another with `--domain`. The report calls the modules 1 and 2, in the order
+of their addresses. If it ends because a clock is not locked, run it again in a minute.
+
+One command starts all four outputs. The report gives the same figures as for two outputs, each output
+against output 1 of module 1. All four inputs of each module are read, and a signal on one that should have
+none ends the test.
+
+An output is heard only by the other module, so a difference between outputs of different modules is that of
+the outputs and that of the two modules' input clocks together. The test does not tell them apart. The two
+outputs of one module are both heard by the other, so the difference between those is the outputs' alone.
+
+### What Is Read on the Meter
 
 What the recording cannot show has to be read on the meter, because the recording ends with the link. Each
 of these plays the tone for 60 seconds:
@@ -213,14 +265,22 @@ cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware -
   `pkill -9 lanxi-loopback` (on Windows, `taskkill /F /IM lanxi-loopback.exe`). Write down the same.
 - With nothing running, turn the module's power off and on and watch the meter for a step.
 
-If the output goes on after the link or the program is gone, turn the module's power off. That is the
+With two chassis, add `--hold 60` to the crossed command and pull the network cable of one chassis, with the
+meter on an output of that one. Do it once for each chassis, because the first gives the time and the second
+follows it.
+
+If an output goes on after the link or the program is gone, turn the module's power off. That is the
 answer that matters most: it means a shaker on this output would need an interlock of its own.
 
-With `--emulate` in place of the address and `--only-the-cable`, it runs on an emulated module on this
+### Without a Module
+
+With `--emulate` in place of the addresses and `--only-the-cable`, each test runs on emulated modules on this
 computer. That shows how the program works, and nothing about a module.
 
-What it does not measure: how many samples the module holds, how few it can be kept ahead by, several
-outputs or modules started together, and an output's level away from the tone's frequency.
+### What the Tests Do Not Measure
+
+How many samples a module holds, how few it can be kept ahead by, more than two outputs on a module or two
+modules in a set, and an output's level away from its tone's frequency.
 
 ## How an Output Is Driven
 
