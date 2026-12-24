@@ -25,10 +25,10 @@ A refusal answers `{"code","reason","message","detail","method"}`. Branch on `re
 | `note_too_large` | The note's data is over 8192 bytes. | Write a shorter note. | `run.note` |
 | `path_outside_data_root` | A path you sent is not absolute, has `..`, or resolves outside the station's data or records folder; `detail.param` names it. | Use an absolute path inside the data folder. Never reach outside it by a link or another spelling. | 21 methods |
 | `person_absent` | A series hand-off needs a person at the station, and none has been connected for 30 s. | Do not start. Write a note and wait for a person. | 31 methods |
-| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 29 methods |
+| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 28 methods |
 | `protected_setting` | The call would change a limit or a protection (an abort limit, a drive ceiling, clipping, a monitor, a review hold, a protected channel-table column); `detail.fields` names each one. | Never change a limit. Send the setup with those fields as they were, or stop and ask the person. Never split the change or send it another way. | 17 methods |
 | `record_open` | The run folder's record has not ended yet. | Wait for the run to end (`run.outcome` shows `complete` true), then write the note. | `run.note` |
-| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 166 methods |
+| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 167 methods |
 | `sequence_bound` | The approval is bound to a sequence: only the series may use it. | Do not start runs yourself. The series starts them (`sequence.start`). | 92 methods |
 | `sequence_invalid` | The loaded sequence cannot run on this station; `problems` says why. | Do not start it. Report the problems to the person. | `seat.request`, `sequence.start` |
 | `sequence_running` | A series is under way. | Wait for it to end. Stop it (`sequence.stop`) only if it must stop. | `sequence.load`, `sequence.start` |
