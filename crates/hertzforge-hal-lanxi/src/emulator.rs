@@ -44,7 +44,7 @@ use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -67,12 +67,28 @@ pub type Signal = Arc<dyn Fn(u32, u64, f64) -> f64 + Send + Sync>;
 pub struct Wire {
     nodes: Arc<Mutex<Vec<Node>>>,
     said: Arc<Mutex<Vec<(SocketAddrV4, String)>>>,
+    cables: Arc<Mutex<Vec<Cable>>>,
+}
+
+/// A cable from an output of one module on a wire to an input of any of them, as well as
+/// what [`GeneratorParams::wired_to`] connects.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cable {
+    pub from: (SocketAddrV4, u32),
+    pub to: (SocketAddrV4, u32),
+    pub gain: f64,
+    /// Samples later that the input has it. A part of a sample is taken from the two next
+    /// to it. Two modules whose clocks are apart have a delay that is as much longer one
+    /// way as it is shorter the other.
+    pub delay: f64,
 }
 
 /// What a wire carries about one module. Locked after the module's own state, never
 /// before.
 struct Node {
     addr: SocketAddrV4,
+    /// For the cables. Weak, as the module has the wire.
+    module: Weak<Module>,
     ptp: Option<Ptp>,
     since: Instant,
     lost: bool,
@@ -109,6 +125,20 @@ impl Wire {
     /// Every command to every module on the wire so far, in the order they came.
     pub fn commands(&self) -> Vec<(SocketAddrV4, String)> {
         self.said.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Take every cable off, and put these on.
+    pub fn connect(&self, cables: Vec<Cable>) {
+        *self.cables.lock().unwrap_or_else(|e| e.into_inner()) = cables;
+    }
+
+    /// The cables to an input, each with the module it comes from.
+    fn cables_to(&self, to: (SocketAddrV4, u32)) -> Vec<(Cable, Arc<Module>)> {
+        let all = self.cables.lock().unwrap_or_else(|e| e.into_inner());
+        let here: Vec<Cable> = all.iter().filter(|c| c.to == to).copied().collect();
+        drop(all);
+        let from = |c: Cable| Some((c, self.with(c.from.0, |n| n.module.upgrade())??));
+        here.into_iter().filter_map(from).collect()
     }
 
     fn with<T>(&self, addr: SocketAddrV4, f: impl FnOnce(&mut Node) -> T) -> Option<T> {
@@ -186,6 +216,8 @@ pub struct GeneratorParams {
     pub full_scale_v: f64,
     /// Input samples from the start command to the first sample out.
     pub delay: u64,
+    /// How many more there are for each output than for the one before it.
+    pub apart: u64,
     /// Samples it holds. The socket is not read past it.
     pub holds: usize,
     pub dry: Dry,
@@ -209,6 +241,7 @@ impl Default for GeneratorParams {
         GeneratorParams {
             full_scale_v: 10.0,
             delay: 40,
+            apart: 0,
             holds: 32_768,
             dry: Dry::Zero,
             stop_after: 0,
@@ -266,7 +299,8 @@ impl Playing {
     }
 
     /// It was started at `t`, with the recording's sample 0 at `recording`.
-    fn begin(&mut self, recording: Option<Instant>, t: Instant, delay: u64) {
+    fn begin(&mut self, recording: Option<Instant>, t: Instant, g: Option<&GeneratorParams>) {
+        let delay = g.map_or(0, |g| g.delay + g.apart * u64::from(self.number - 1));
         self.begun = Some(recording.unwrap_or(t));
         self.pin_from = self.due_at(t);
         self.from = Some(self.pin_from + delay);
@@ -508,17 +542,6 @@ impl Emulator {
     pub fn start(params: EmulatorParams) -> io::Result<Emulator> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
-        params.wire.lock().push(Node {
-            addr,
-            ptp: None,
-            since: Instant::now(),
-            lost: false,
-            inputs: Inputs::Unknown,
-            waiting: false,
-            started: None,
-            armed: false,
-            fired: None,
-        });
         let module = Arc::new(Module {
             params,
             addr,
@@ -541,6 +564,18 @@ impl Emulator {
                 overruns: 0,
             }),
             end: AtomicBool::new(false),
+        });
+        module.params.wire.lock().push(Node {
+            addr,
+            module: Arc::downgrade(&module),
+            ptp: None,
+            since: Instant::now(),
+            lost: false,
+            inputs: Inputs::Unknown,
+            waiting: false,
+            started: None,
+            armed: false,
+            fired: None,
         });
         let m = Arc::clone(&module);
         let server = thread::Builder::new()
@@ -665,9 +700,8 @@ impl Module {
         let Some((Some(t), recording)) = self.wire(|n| (n.fired.take(), n.started)) else {
             return;
         };
-        let delay = self.params.generator.as_ref().map_or(0, |g| g.delay);
         for p in i.playing.iter_mut().filter(|p| p.from.is_none()) {
-            p.begin(recording, t, delay);
+            p.begin(recording, t, self.params.generator.as_ref());
         }
     }
 
@@ -1034,7 +1068,6 @@ fn generator(
             ok(json!({ "outputs": answers }).to_string())
         }
         ("PUT", "generator/start") => {
-            let delay = module.params.generator.as_ref().map_or(0, |g| g.delay);
             let mine = |p: &&mut Playing| numbers.contains(&p.number);
             if i.playing.iter_mut().filter(mine).count() != numbers.len() {
                 return ("403 Forbidden", "the generator is not set up".into());
@@ -1054,7 +1087,7 @@ fn generator(
             }
             let (now, recording) = (Instant::now(), module.wire(|n| n.started).flatten());
             for p in i.playing.iter_mut().filter(mine) {
-                p.begin(recording, now, delay);
+                p.begin(recording, now, module.params.generator.as_ref());
             }
             ok(String::new())
         }
@@ -1474,6 +1507,7 @@ impl Source {
             self.module.begin_fired(&mut i);
             (g, own, i)
         });
+        let mut all: Vec<f64> = Vec::with_capacity(n as usize);
         for k in first..first + n {
             let mut volts = (self.module.params.signal)(self.input, k, f64::from(self.rate));
             if let Some((g, own, i)) = wired.as_mut() {
@@ -1483,6 +1517,29 @@ impl Source {
                     volts += part * p.heard(k);
                 }
             }
+            all.push(volts);
+        }
+        // One module's lock at a time: two that are wired to each other would wait for ever.
+        drop(wired);
+        let to = (self.module.addr, self.input);
+        for (cable, module) in self.module.params.wire.cables_to(to) {
+            let Some(g) = module.params.generator.as_ref() else {
+                continue;
+            };
+            let mut i = module.lock();
+            module.begin_fired(&mut i);
+            let of = |p: &&mut Playing| p.number == cable.from.1 && p.rate == self.rate;
+            let Some(p) = i.playing.iter_mut().find(of) else {
+                continue;
+            };
+            for (k, volts) in (first..).zip(&mut all) {
+                let at = (k as f64 - cable.delay).max(0.0);
+                let (whole, part) = (at as u64, at.fract());
+                p.play_to(g, whole + 1);
+                *volts += cable.gain * (p.heard(whole) * (1.0 - part) + p.heard(whole + 1) * part);
+            }
+        }
+        for volts in all {
             let count = (volts / self.full_scale * 8_388_608.0).round();
             clips |= !(-8_388_608.0..=8_388_607.0).contains(&count);
             let count = count.clamp(-8_388_608.0, 8_388_607.0) as i32;

@@ -32,7 +32,7 @@ pub mod set;
 pub mod shown;
 
 pub use backend::{device_id, LanXiBackend, Limits};
-pub use emulator::{Dry, Emulator, EmulatorParams, Fault, GeneratorParams, Wire};
+pub use emulator::{Cable, Dry, Emulator, EmulatorParams, Fault, GeneratorParams, Wire};
 pub use hertzforge_lanxi_proto::{PtpSwitch, PTP_DOMAIN_MAX};
 pub use look::{look, parse_address, LanXiModule, LOOK_TIMEOUTS};
 pub use output::lookahead_frames;
