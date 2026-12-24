@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { answerOf, bannerWords, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -112,6 +112,15 @@ describe('answering a hold', () => {
 		expect(a.then).toMatch(/^The drive starts as soon as you confirm: -12, -6, then 0 dB\./);
 		expect(a.confirm).toBe('Start the Schedule With This Reason');
 		expect(answerOf(copy({ mode: 'step', waiting: 'acknowledge' }), { ...next, review: true }).then).toMatch(/nothing is driven until you proceed/);
+	});
+
+	it('says that only the register has a hold the ledger could not take', () => {
+		const last = MODEL.checks.at(-1)!;
+		const held = (recorded: boolean, ledger_seq: number | null) =>
+			onlyInRegister(copy({ checks: [{ ...last, ledger_seq }], hold: { ...MODEL.hold!, recorded } as never }));
+		expect(held(true, null)).toMatch(/register of holds keeps it\.$/);
+		expect(held(true, 3)).toBe('');
+		expect(held(false, null)).toBe('');
 	});
 
 	it('says that nothing is driven when it only allows another check', () => {

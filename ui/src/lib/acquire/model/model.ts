@@ -791,6 +791,12 @@ export function playingWords(p: ModelPlaying, left: number): string {
 
 // --- what went wrong ------------------------------------------------------------------------------
 
+/** What is said behind a reading whose hold the model's ledger could not take. */
+export function onlyInRegister(m: MimoModelStatus): string {
+	const kept = m.hold?.recorded === true && m.checks.at(-1)?.ledger_seq === null;
+	return kept ? " The model's ledger could not take the hold, so the service's register of holds keeps it." : '';
+}
+
 /** A refusal's words without the computer's own: no error numbers, whole hashes or file grammar. */
 export function plainWords(message: string): string {
 	return message

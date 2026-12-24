@@ -15,6 +15,7 @@
 		HOLD_WORDS,
 		PATTERN_WORDS,
 		oneGaugeWords,
+		onlyInRegister,
 		plainWords,
 		MODE_WORDS,
 		VERDICT_WORDS,
@@ -163,7 +164,7 @@
 				<p class="aq-small">Nothing is driven until the check has been run.</p>
 			{/if}
 			{#if c && !playing}
-				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : plainWords(c.message)}</p>
+				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${plainWords(c.message)}${onlyInRegister(m)}`}</p>
 				{#if both}<p class="aq-small" data-testid="model-both">{both}</p>{/if}
 			{/if}
 		</div>
