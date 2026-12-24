@@ -159,7 +159,10 @@ impl Stated {
                     if list[..i].iter().any(|h| h.channel == g.channel) {
                         return Err(bad(
                             "identity.amplifier_gains",
-                            format!("The amplifier of channel {} is given two settings.", g.channel),
+                            format!(
+                                "The amplifier of channel {} is given two settings.",
+                                g.channel
+                            ),
                         ));
                     }
                 }

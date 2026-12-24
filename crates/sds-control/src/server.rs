@@ -3281,7 +3281,7 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        let name = protocol::named_str(params, "name")?;
+        let name = protocol::named_str(params, "name")?.map(str::trim);
         if name.is_some_and(str::is_empty) {
             return Err(MethodError::bad_params(
                 "name",

@@ -251,3 +251,14 @@ async fn a_folder_given_another_model_keeps_that_models_ledger() {
     assert!(log.contains("holds another model now"), "{log}");
     assert_eq!(std::fs::read(&ledger).unwrap(), theirs);
 }
+
+/// A person's word is recorded with a name: a blank one is refused, as none is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn control_is_not_taken_under_a_blank_name() {
+    let b = Bench::new(&RANDOM, "blank");
+    let mut c = b.service(&b.original()).await;
+    for name in ["", "  ", "\t\n"] {
+        let r = c.call("session.claim", json!({"name": name})).await;
+        assert_eq!(r["error"]["reason"], "bad_params", "{r}");
+    }
+}
