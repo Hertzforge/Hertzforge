@@ -680,7 +680,7 @@ try {
 		await tid(light, 'mf-release-continue').click();
 		await until(light, 'the run going on', async (p) => (await state(p)) !== 'held', 20_000, 25);
 	}
-	check('an article not back within the time allowed is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /does not show that the climb changed it/.test(await text(light, 'mf-closing')), await text(light, 'mf-closing'));
+	check('an article not back within the time allowed is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /Not Back Within the Time Allowed.*Let it rest and survey it again/.test(await text(light, 'mf-closing')), await text(light, 'mf-closing'));
 	await both('end_coming_back');
 
 	// ---- 4: what only a fault shows -------------------------------------------------------------------
