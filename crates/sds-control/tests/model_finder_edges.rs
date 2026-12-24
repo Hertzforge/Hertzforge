@@ -60,3 +60,30 @@ async fn a_burst_too_short_for_its_drives_says_how_long_it_must_be() {
         "{e}"
     );
 }
+
+/// A run with such a number climbed to its end and stored no model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_number_no_model_can_hold_is_refused_before_the_run() {
+    let mut b = Bench::new("edge-number", 0.0, 0.0).await;
+    let mut budget = config();
+    budget["levels"]["exposure_budget_s"] = json!(1e300);
+    let mut mass = config();
+    mass["channels"]["article_mass_lb"] = json!(1e300);
+    for (c, at) in [
+        (budget, "config.levels.exposure_budget_s"),
+        (mass, "config.channels.article_mass_lb"),
+    ] {
+        let e = b
+            .person
+            .refused("model_finder.configure", json!({"config": c}))
+            .await;
+        assert_eq!(e["reason"], "config_invalid", "{e}");
+        assert!(e["message"].as_str().unwrap().contains(at), "{e}");
+    }
+    // A seed may be any whole number: it is kept as text.
+    let mut seed = config();
+    seed["seed"] = json!(u64::MAX);
+    b.person
+        .ok("model_finder.configure", json!({"config": seed}))
+        .await;
+}

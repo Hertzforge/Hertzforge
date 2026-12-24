@@ -22,6 +22,8 @@ use serde_json::{json, Map, Value};
 /// The highest ceiling a configuration may ask for, percent of the highest test in
 /// amplitude. A person raises it further with `model_finder.set_ceiling`.
 pub const CEILING_PERCENT: f64 = 75.0;
+/// A model's file refuses a number of 2^53 or more in size.
+const LARGEST: f64 = 9_007_199_254_740_992.0;
 /// The controlled stop's longest ramp, seconds. The engine holds it inside one frame.
 pub const STOP_RAMP_S: f64 = 1.0;
 /// The per-line pseudo-inverse drops singular values under this share of the largest.
@@ -358,6 +360,10 @@ pub fn parse(
     }
 
     let levels = levels(&c, &mut report)?;
+    // The seed is kept as text; every other number goes into the model's file as it is.
+    for (key, v) in c.m.iter().filter(|(k, _)| *k != "seed") {
+        too_large(v, &format!("config.{key}"), &mut report);
+    }
     let article = series[0].1.record.article.clone();
     let mut id = Map::new();
     if let Some(v) = c.m.get("identity") {
@@ -389,6 +395,31 @@ pub fn parse(
         raw: config.clone(),
     };
     Ok((w, report))
+}
+
+/// Name the numbers a model's file does not take. A run with one would climb to its end
+/// and store nothing.
+fn too_large(v: &Value, at: &str, report: &mut Report) {
+    match v {
+        Value::Number(n) if n.as_f64().is_some_and(|x| x.abs() >= LARGEST) => {
+            report.errors.push(Item::field(
+                "out_of_range",
+                at,
+                format!("\"{at}\" is {n}; a number is under {LARGEST} in size."),
+            ));
+        }
+        Value::Array(list) => {
+            for (i, x) in list.iter().enumerate() {
+                too_large(x, &format!("{at}[{i}]"), report);
+            }
+        }
+        Value::Object(m) => {
+            for (k, x) in m {
+                too_large(x, &format!("{at}.{k}"), report);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
