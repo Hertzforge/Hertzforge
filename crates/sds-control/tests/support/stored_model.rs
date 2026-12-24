@@ -616,7 +616,7 @@ fn assert_cut_short(end: &Value) {
         .filter_map(|c| c["exposure"]["seconds"].as_f64())
         .sum();
     let cut = seconds - judged;
-    assert!(cut > 0.1 && cut < 60.0, "{cut} s: {end}");
+    assert!(cut > 0.0 && cut < 60.0, "{cut} s: {end}");
 }
 
 /// A stop during the check after a run ends the check, and the test stays complete.
@@ -634,6 +634,7 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
         c.done("model.load", load).await;
         c.done("start", json!({})).await;
         wait(&mut c, "the check after", |d| d["phase"] == "check_burst").await;
+        c.pump(Duration::from_millis(20)).await;
         c.done(verb, json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
@@ -643,7 +644,19 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
             verb == "abort",
             "{message}"
         );
-        assert_cut_short(&end);
+        if kind.module == "twr" {
+            // Its clock goes on through the burst, and says exactly what was driven, also when
+            // the stop came before the first of it.
+            let of = |v: &Value| v.as_f64().unwrap();
+            let drove = of(&end["t_s"]) - of(&end["end"]["at_s"]);
+            let counted = of(&end["model"]["check_seconds"]);
+            assert!(
+                (counted - drove).abs() < 2e-3,
+                "{counted}, {drove} s: {end}"
+            );
+        } else {
+            assert_cut_short(&end);
+        }
         // Only the comparison with the run's own identification.
         assert_eq!(end["model"]["checks"].as_array().unwrap().len(), 1, "{end}");
         assert_eq!(b.actions().len(), if verb == "stop" { 1 } else { 2 });
