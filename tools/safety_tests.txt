@@ -902,3 +902,5 @@ hertzforge-model-finder  tests/run.rs  an_abort_inside_a_frame_stops_the_drives_
 hertzforge-model-finder  src/engine.rs  a_burst_predicted_over_a_response_limit_is_refused  envelope  a predicted excess is refused
 hertzforge-model-finder  src/shape.rs  a_moved_resonance_is_read_less_the_scatter  envelope  a resonance beside its dip still holds a burst
 hertzforge-model-finder  tests/run.rs  a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances  envelope  a burst whose dips were left goes no higher
+hertzforge-model-finder  tests/run.rs  a_level_that_another_signal_finds_unsafe_is_refused_and_ends_the_climb  envelope  a level cut with another signal is not accepted
+hertzforge-model-finder  tests/run.rs  a_moderate_excess_is_cut_sooner_with_the_quick_cut  envelope  the quick cut ends a burst before the running spectrum does

@@ -80,7 +80,13 @@ pub(crate) fn burst_s(cfg: &FinderConfig, frame_s: f64) -> (f64, f64) {
             dose += t * 10f64.powf(db / 10.0);
         }
     }
-    (time, dose)
+    let Some(r) = cfg.trial.repeat else {
+        return (time, dose);
+    };
+    // Each repeat goes through the entry levels again.
+    let less = whole(cfg.burst.frames) - whole(r.frames);
+    let n = r.signals as f64;
+    (time + n * (time - less), dose + n * (dose - less))
 }
 
 impl Plan {

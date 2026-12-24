@@ -6,6 +6,15 @@
 //!     overtest_study run <set> <folder> <raw> [threads] [arms] [structures]
 //!     overtest_study split <set> <folder> <raw> [threads] [arms] [structures]
 //!
+//!     overtest_study make <set> <file>          the structures of a set, for every machine
+//!     overtest_study arrays <set> <structure> <burst> <folder> [arm] [from=<file>]
+//!
+//! `make` writes what a set's structures and references are made of, to the last bit, and
+//! `from=<file>` anywhere in a command takes them from there: a structure is made by playing
+//! it, so two processors that each make their own may not test the same one. `arrays` plays
+//! one run again and writes what the gauges read in one burst, with the limit, so that
+//! another program can work out the reading of the burst as it was played.
+//!
 //! `split` writes `split.csv` instead: where the lines outside 3 dB in the first
 //! full-level loop come from.
 //!
@@ -26,7 +35,9 @@
 //! a structure that changes steeply can stand in two states on one drive, and
 //! `replayed_db` is the worst of them all, `replay_spread_db` how far they lie apart. The
 //! dose is worked out from the replay's first signal and the seconds the burst was at each
-//! level in each state of the structure. `<folder>` receives `bursts.csv`, one row for
+//! level in each state of the structure. The columns that begin with `played` are neither:
+//! they are worked out from the samples of the gauges alone, from the burst's first to
+//! its last, with the engine's cut as it came ([`as_played`]). `<folder>` receives `bursts.csv`, one row for
 //! each burst, and `runs.csv`, one for each run; `<raw>` the article models. The same
 //! set gives the same files.
 
@@ -35,8 +46,13 @@ mod common;
 
 use common::{play, play_levels, response_of, state, Case, Family, Grid, Recipe, Target};
 use hertzforge_article_model::header::{Design, Run, Software, Source, Station, Time};
+use hertzforge_channel_table::ChannelTable;
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+};
 use hertzforge_hal_sim::jointed::JointedPlant;
 use hertzforge_mimo_random::estimate::rows;
+use hertzforge_mimo_random::estimate::SdmEstimator;
 use hertzforge_mimo_random::pool;
 use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::level::{InHand, Measured};
@@ -46,12 +62,13 @@ use hertzforge_model_finder::{
     Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
     Verdict,
 };
+use hertzforge_model_finder::{QuickCut, RepeatLevel};
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Controls, drives, a limit gauge, what the reference is made from, and modes. The last
 /// two are built-up frames, the kind the earlier study found hard.
@@ -74,11 +91,13 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "hard_development" => 1100,
         "generated" => 15000,
         "hard" => 15100,
+        "generated_e" => 21000,
+        "hard_e" => 21100,
         _ => panic!("the set is one `list` names"),
     };
     let mut out = Vec::new();
     let families = match set {
-        "hard" | "hard_development" => &Family::HARD[..],
+        "hard" | "hard_development" | "hard_e" => &Family::HARD[..],
         _ => &Family::ALL[..],
     };
     for &family in families {
@@ -162,10 +181,261 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
             "entry" => cfg.burst.entry_db = numbers().map(|v| -v).collect(),
             "entry_frames" => cfg.burst.entry_frames = number() as usize,
             "frames" => cfg.burst.frames = number() as usize,
+            "repeat" => {
+                cfg.trial.repeat = Some(RepeatLevel {
+                    signals: number() as usize,
+                    from_db: -6.0,
+                    frames: cfg.burst.frames,
+                })
+            }
+            "repeat_frames" => cfg.trial.repeat.as_mut().unwrap().frames = number() as usize,
+            "quick" => cfg.trial.quick_cut = Some(QuickCut { over_db: number() }),
             other => panic!("there is no setting {other}"),
         }
     }
     cfg
+}
+
+/// A station that keeps what its gauges read, all in turn, until it is taken.
+struct Kept {
+    inner: Box<dyn Backend>,
+    read: Arc<Mutex<Vec<f32>>>,
+    inputs: usize,
+}
+
+impl Backend for Kept {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        let read = self.inner.read_input(out)?;
+        if let InputRead::Frames(n) = read {
+            let heard = &out[..n * self.inputs];
+            self.read.lock().unwrap().extend_from_slice(heard);
+        }
+        Ok(read)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        self.inner.write_drive(drive)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
+}
+
+/// What a burst put on the article as it was played.
+#[derive(Clone, Copy, Default)]
+struct Played {
+    /// The highest reading of any line in any part, dB over the limit. A part has two
+    /// frames, so scatter alone reaches several decibels over a line's mean.
+    worst_db: f64,
+    /// The longest any one line stood 6 and 10 dB or more over the limit, seconds.
+    far_s: [f64; 2],
+    /// The time over the limit of the worst line, and its dose at exponent 4, seconds.
+    over_s: f64,
+    dose4_s: f64,
+}
+
+/// The reading of a burst as it was played, from `read`, the samples of all gauges in turn.
+///
+/// The record is taken in parts of one frame length. The spectrum of a part is the mean of
+/// two Hann frames, one that begins with it and one half a frame later. On each line of each
+/// control and limit gauge the part's ratio is that spectrum over the full-level limit. A part
+/// counts as `x` dB or more over when its ratio is, or when it is one of four parts in a row
+/// whose ratios, none taken as more than 3 dB over `x`, have a mean of `x` or more. The second
+/// rule is for an excess near `x`, which one part of two frames reads under it half the time.
+/// The time is of the line with the most, and nothing is taken off for scatter.
+fn as_played(case: &Case, read: &[f32], limit: &[f64]) -> Played {
+    let watched = case.controls + case.limits.len();
+    let (n, band) = (case.grid.nfft, case.grid.band());
+    let gauges: Vec<Vec<f64>> = (0..watched)
+        .map(|g| {
+            read.iter()
+                .skip(g)
+                .step_by(watched)
+                .map(|v| f64::from(*v))
+                .collect()
+        })
+        .collect();
+    let estimator = SdmEstimator::new(n, case.grid.fs_hz, 0.5, band);
+    let samples = gauges[0].len();
+    let mut parts: Vec<Vec<f64>> = Vec::new();
+    for from in (0..samples).step_by(n) {
+        // The last part has the one frame that is left, or none.
+        let to = (from + n + n / 2).min(samples);
+        if to - from < n {
+            break;
+        }
+        let x: Vec<&[f64]> = gauges.iter().map(|x| &x[from..to]).collect();
+        let e = estimator.estimate(&x, watched, &x[..1]);
+        let ratio = |k: usize| {
+            let (line, gauge) = (band.0 + k / watched, k % watched);
+            e.auto[line * watched + gauge] / limit[line * watched + gauge]
+        };
+        parts.push((0..(band.1 - band.0) * watched).map(ratio).collect());
+    }
+    let part_s = n as f64 / case.grid.fs_hz;
+    let mut out = Played {
+        worst_db: f64::NEG_INFINITY,
+        ..Played::default()
+    };
+    for k in 0..(band.1 - band.0) * watched {
+        let r: Vec<f64> = parts.iter().map(|p| p[k]).collect();
+        let most = r.iter().copied().fold(0.0, f64::max);
+        out.worst_db = out.worst_db.max(10.0 * most.log10());
+        if most < 1.0 {
+            continue;
+        }
+        for (far, x_db) in out.far_s.iter_mut().zip([6.0, 10.0]) {
+            *far = far.max(parts_over(&r, x_db) as f64 * part_s);
+        }
+        let over = r.iter().filter(|v| **v >= 1.0);
+        out.over_s = out.over_s.max(over.clone().count() as f64 * part_s);
+        out.dose4_s = out.dose4_s.max(over.map(|v| v * v).sum::<f64>() * part_s);
+    }
+    out
+}
+
+/// How many parts count as `x_db` or more over ([`as_played`]).
+fn parts_over(ratios: &[f64], x_db: f64) -> usize {
+    let x = 10f64.powf(x_db / 10.0);
+    let mut over: Vec<bool> = ratios.iter().map(|r| *r >= x).collect();
+    for (i, four) in ratios.windows(4).enumerate() {
+        if four.iter().map(|r| r.min(2.0 * x)).sum::<f64>() >= 4.0 * x {
+            over[i..i + 4].fill(true);
+        }
+    }
+    over.iter().filter(|o| **o).count()
+}
+
+/// Every number of a case that comes from playing it or from a function the processors may
+/// round apart, in a fixed order.
+fn numbers(case: &mut Case, f: &mut dyn FnMut(&mut f64)) {
+    let after = case.after.as_mut().map(|(s, peak_v)| {
+        f(peak_v);
+        s
+    });
+    for s in std::iter::once(&mut case.structure).chain(after) {
+        for m in &mut s.modes {
+            f(&mut m.f_hz);
+            f(&mut m.zeta);
+            f(&mut m.reference_amplitude);
+            m.input_shape.iter_mut().for_each(&mut *f);
+            m.output_shape.iter_mut().for_each(&mut *f);
+        }
+    }
+    let band = case.grid.band();
+    for l in band.0..band.1 {
+        for i in 0..case.controls {
+            for j in i..case.controls {
+                let mut v = case.reference.get(l, i, j);
+                f(&mut v.re);
+                f(&mut v.im);
+                case.reference.set(l, i, j, v);
+            }
+        }
+    }
+    for l in &mut case.limits {
+        l.ceiling_psd.iter_mut().for_each(&mut *f);
+    }
+    f(&mut case.noise_rms);
+}
+
+/// Everything of a case but its reference, each number to its last bit.
+fn written_out(case: &Case) -> String {
+    let limits: Vec<_> = case.limits.iter().map(|l| &l.ceiling_psd).collect();
+    format!(
+        "{} {:?} {:?} {limits:?} {:?}",
+        case.name, case.structure, case.after, case.noise_rms
+    )
+}
+
+/// The structures of a set as one file: for each its text, then its numbers.
+fn make(set: &str, file: &Path) {
+    let mut out = Vec::new();
+    for r in recipes(set) {
+        let mut case = Case::new(r, Grid::study());
+        let text = written_out(&case);
+        let mut bits = Vec::new();
+        numbers(&mut case, &mut |v| bits.extend(v.to_le_bytes()));
+        for part in [text.as_bytes(), &bits] {
+            out.extend((part.len() as u64).to_le_bytes());
+            out.extend(part);
+        }
+    }
+    std::fs::write(file, out).unwrap();
+}
+
+/// The cases of `set`, their numbers from `file` when there is one.
+fn cases(set: &str, words: &[&str], file: Option<&str>) -> Vec<Case> {
+    let bytes = file.map(|f| std::fs::read(f).expect("the file of structures"));
+    let mut left = bytes.as_deref().unwrap_or_default();
+    let mut part = || {
+        let (size, rest) = left.split_at(8);
+        let size = u64::from_le_bytes(size.try_into().unwrap()) as usize;
+        let (part, rest) = rest.split_at(size);
+        left = rest;
+        part
+    };
+    let mut out = Vec::new();
+    for r in recipes(set) {
+        let from = bytes.is_some().then(|| (part(), part()));
+        let name = format!("{}_{}x{}_{}", r.family.name(), r.controls, r.drives, r.seed);
+        if !words.iter().any(|w| name.contains(w)) {
+            continue;
+        }
+        let mut case = Case::new(r, Grid::study());
+        if let Some((text, bits)) = from {
+            let (bits, []) = bits.as_chunks::<8>() else {
+                panic!("{name}: half a number");
+            };
+            let mut bits = bits.iter();
+            numbers(&mut case, &mut |v| {
+                *v = f64::from_le_bytes(*bits.next().unwrap());
+            });
+            assert!(bits.next().is_none(), "{name}: numbers left over");
+            assert!(
+                written_out(&case).as_bytes() == text,
+                "{name} is not the structure the file was made with"
+            );
+        }
+        out.push(case);
+    }
+    out
 }
 
 /// The worst line over the limit when `drive` is played for 64 frames on `structure`, dB.
@@ -395,9 +665,17 @@ fn lines_out(case: &Case, model: &MatrixStack) -> f64 {
 }
 
 /// One run: its rows of the two tables.
-fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
-    let (backend, changed) = case.watched_backend();
+fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (String, String) {
+    let (inner, changed) = case.watched_backend();
+    let read: Arc<Mutex<Vec<f32>>> = Arc::default();
+    let backend = Box::new(Kept {
+        inner,
+        read: read.clone(),
+        inputs: case.controls + case.limits.len(),
+    });
     let mut f = case.finder_on(configured(case, arm), backend);
+    // What the gauges read in each burst. What they read in a survey is left out.
+    let mut heard: Vec<Vec<f32>> = Vec::new();
     let mut holds = Vec::new();
     // Where each burst was, frame length by frame length: its level and whether the
     // structure had changed for good by the end of it.
@@ -409,9 +687,12 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             if let Err(e) = f.step(1.7e9) {
                 eprintln!("{} {arm}: stopped: {e}", case.name);
             }
+            let new = std::mem::take(&mut *read.lock().unwrap());
             if let Some((db, _)) = at {
                 stood.resize(stood.len().max(burst + 1), Vec::new());
                 stood[burst].push((db, changed.load(Ordering::Relaxed)));
+                heard.resize(heard.len().max(burst + 1), Vec::new());
+                heard[burst].extend(new);
             }
         }
     };
@@ -436,6 +717,23 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         run(&mut f);
     }
     let limit = f.full_level_limit().to_vec();
+    if let Some((burst, folder)) = keep {
+        std::fs::create_dir_all(folder).unwrap();
+        let bytes: Vec<u8> = heard[burst].iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(folder.join("gauges.f32"), bytes).unwrap();
+        let bytes: Vec<u8> = limit.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(folder.join("limit.f64"), bytes).unwrap();
+        let about = format!(
+            "structure {}\narm {arm}\nburst {burst}\ngauges {}\nfs_hz {}\nframe {}\nband_lines {:?}\noutcome {:?}\n",
+            case.name,
+            case.controls + case.limits.len(),
+            case.grid.fs_hz,
+            case.grid.nfft,
+            case.grid.band(),
+            f.bursts()[burst].outcome
+        );
+        std::fs::write(folder.join("about.txt"), about).unwrap();
+    }
     let (mut bursts, mut runs) = (String::new(), String::new());
     let mut worst = f64::NEG_INFINITY;
     let mut counts = [0usize; 4];
@@ -463,10 +761,12 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         let none = Vec::new();
         let again = burst_replayed(case, b, stood.get(i).unwrap_or(&none), &limit);
         let taken = b.dose.unwrap_or_default();
+        let empty = Vec::new();
+        let played = as_played(case, heard.get(i).unwrap_or(&empty), &limit);
         let lines = Shaper::ALL.map(|s| b.shaping.lines(s).len());
         writeln!(
             bursts,
-            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3},{:.2},{:.2}",
+            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3},{:.2},{:.2},{},{},{:.1},{:.1},{:.1},{:.3}",
             case.name,
             case.family.name(),
             case.controls,
@@ -500,6 +800,16 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             again.map_or(0.0, |r| r.dose.equivalent_s[1]),
             again.map_or(0.0, |r| r.far_s[0]),
             again.map_or(0.0, |r| r.far_s[1]),
+            b.signals,
+            if played.worst_db.is_finite() {
+                format!("{:.3}", played.worst_db)
+            } else {
+                String::new()
+            },
+            played.far_s[0],
+            played.far_s[1],
+            played.over_s,
+            played.dose4_s,
         )
         .unwrap();
     }
@@ -573,14 +883,20 @@ const BURSTS: &str = "structure,family,controls,drives,seed,arm,burst,kind,asked
 stage_db,cut_from,worst_db,worst_gauge,worst_hz,worst_frames,worst_expected_db,lines_bound,\
 lines_dips,lines_growth,lines_limit,verdict,time_s,ceiling_s,\
 highest_db,replayed_db,drive_vrms,replay_spread_db,running_db,running_frames,\
-taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s,over_6db_s,over_10db_s\n";
+taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s,over_6db_s,over_10db_s,\
+signals,played_worst_db,played_6db_s,played_10db_s,played_over_s,played_dose4_s\n";
 const RUNS: &str = "structure,family,controls,drives,seed,arm,bursts,worst_db,held,cut,refused,\
 abrupt,reached_db,ceiling_s,first_loop_lines_out_percent,\
 survey_model_lines_out_percent,holds,ended,model,time_s,survey_replayed_db\n";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let from = args.iter().find_map(|a| a.strip_prefix("from="));
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with("from="))
+        .collect();
     let splits = args.first() == Some(&"split");
     let (set, folder, raw, more) = match args[..] {
         ["list"] => {
@@ -592,10 +908,23 @@ fn main() {
                 "burst_law",
                 "hard_development",
                 "hard",
+                "generated_e",
+                "hard_e",
             ] {
                 for r in recipes(set) {
                     println!("{set},{}", Case::new(r, Grid::study()).name);
                 }
+            }
+            return;
+        }
+        ["make", set, file] => return make(set, Path::new(file)),
+        ["arrays", set, structure, burst, folder, ref arm @ ..] => {
+            let burst = burst.parse().expect("the number of a burst");
+            let folder = Path::new(folder);
+            for case in cases(set, &[structure], from) {
+                let arm = arm.first().unwrap_or(&"all");
+                let (rows, _) = scored(&case, arm, &folder.join("raw"), Some((burst, folder)));
+                std::fs::write(folder.join("bursts.csv"), format!("{BURSTS}{rows}")).unwrap();
             }
             return;
         }
@@ -616,14 +945,7 @@ fn main() {
     let words: Vec<&str> = more.get(2).map_or(vec![""], |w| w.split(',').collect());
     std::fs::create_dir_all(folder).unwrap();
     std::fs::create_dir_all(raw).unwrap();
-    let cases: Vec<Case> = recipes(set)
-        .into_iter()
-        .filter(|r| {
-            let name = format!("{}_{}x{}_{}", r.family.name(), r.controls, r.drives, r.seed);
-            words.iter().any(|w| name.contains(w))
-        })
-        .map(|r| Case::new(r, Grid::study()))
-        .collect();
+    let cases = cases(set, &words, from);
     let tasks: Vec<(usize, &str)> = (0..cases.len())
         .flat_map(|c| arms.iter().map(move |a| (c, *a)))
         .collect();
@@ -637,7 +959,7 @@ fn main() {
                 let rows = if splits {
                     (split(&cases[c], arm), String::new())
                 } else {
-                    scored(&cases[c], arm, raw)
+                    scored(&cases[c], arm, raw, None)
                 };
                 done.lock().unwrap()[i] = Some(rows);
                 eprintln!("{} of {}: {} {arm}", i + 1, tasks.len(), cases[c].name);

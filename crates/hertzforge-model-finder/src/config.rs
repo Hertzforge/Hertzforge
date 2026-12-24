@@ -179,6 +179,34 @@ impl ProtectionSet {
     }
 }
 
+/// Settings of the climb that an experiment has yet to score. All of them are off, and with
+/// them off the climb is what it is without them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Trial {
+    pub repeat: Option<RepeatLevel>,
+    pub quick_cut: Option<QuickCut>,
+}
+
+/// A level is played again from rest with other signals before it is accepted: an article
+/// that can stand in two states on one drive may answer another signal in the other one.
+/// When one of them is cut the level is refused, no model of it is kept and the climb is over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RepeatLevel {
+    /// How many more signals.
+    pub signals: usize,
+    /// Only at this level under the ceiling and higher, dB.
+    pub from_db: f64,
+    /// The frames of each at the level itself, after the entry levels.
+    pub frames: usize,
+}
+
+/// The response to the drive's expected spectrum is read from fewer frames than an entry
+/// level takes, twice the drives and two, and cuts from there at a wider margin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuickCut {
+    pub over_db: f64,
+}
+
 /// The bands a step's verdict is given by.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VerdictBands {
@@ -250,6 +278,7 @@ pub struct FinderConfig {
     pub growth_cap_db: f64,
     pub bands: VerdictBands,
     pub protections: ProtectionSet,
+    pub trial: Trial,
     /// The most the run may put on the article, in seconds at the ceiling. `None` allows
     /// three times what the plan comes to.
     pub exposure_budget_s: Option<f64>,
@@ -304,6 +333,7 @@ impl FinderConfig {
             growth_cap_db: 3.0,
             bands: VerdictBands::default(),
             protections: ProtectionSet::default(),
+            trial: Trial::default(),
             exposure_budget_s: None,
             most_bursts: 24,
             least_step_db: 0.75,

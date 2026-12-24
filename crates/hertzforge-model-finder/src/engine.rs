@@ -217,6 +217,8 @@ pub struct Burst {
     pub within: Option<Within>,
     /// Its place in [`ModelFinder::levels`], when it left one.
     pub level: Option<usize>,
+    /// Signals it was played with, 0 when it was never played.
+    pub signals: usize,
 }
 
 /// A level of the model as it was measured.
@@ -351,6 +353,17 @@ struct Playing {
     /// Frames averaged at the levels before this one.
     earlier: usize,
     seed: u64,
+    /// Signals played before this one, and what the first of them measured.
+    repeats: usize,
+    first: Option<FirstSignal>,
+}
+
+/// What the first signal of a burst measured, kept while others are played.
+#[derive(Debug, Clone)]
+struct FirstSignal {
+    acc: Option<Estimate>,
+    parts: Vec<Estimate>,
+    held: Option<WorstLine>,
 }
 
 impl Playing {
@@ -1121,6 +1134,7 @@ impl ModelFinder {
                 verdict: None,
                 within: None,
                 level: None,
+                signals: p.repeats + 1,
             });
         }
     }
@@ -1234,6 +1248,8 @@ impl ModelFinder {
             } else {
                 self.next_seed()
             },
+            repeats: 0,
+            first: None,
         });
         Ok(())
     }
@@ -1417,7 +1433,7 @@ impl ModelFinder {
                         w
                     };
                     heard = Heard::Cut(on, CutOn::ExpectedDrive);
-                } else if !p.last() && p.held.is_none() {
+                } else if !p.last() && p.held.is_none() && p.repeats == 0 {
                     let next_db = p.stages[p.stage + 1];
                     let up = next_db - p.db();
                     if w.over_db + up > set.hold_db {
@@ -1433,6 +1449,27 @@ impl ModelFinder {
                             p.held = Some(w);
                         }
                     }
+                }
+            }
+        }
+        let quick = protect.and(self.cfg.trial.quick_cut);
+        if let (Heard::Going, Some(q)) = (&heard, quick) {
+            // The fewest latest frames that measure every direction, with one part to spare.
+            let least = 2 * self.cfg.drives.len() + 2;
+            let (mut from, mut have) = (p.parts.len(), 0);
+            while have < least && from > 0 {
+                from -= 1;
+                have += p.parts[from].frames;
+            }
+            if have >= least {
+                let tail = p.parts[from..].iter().cloned();
+                let tail = tail.fold(None, |a, e| Some(merge(a, e)));
+                let tail = Measured::new(tail.expect("a part"), band).map_err(numbers)?;
+                let w = worst_of(&referred(&tail, &p.target()));
+                if w.over_db > q.over_db {
+                    cut_parts = p.parts.len() - from;
+                    expected.get_or_insert(w);
+                    heard = Heard::Cut(w, CutOn::ExpectedDrive);
                 }
             }
         }
@@ -1966,15 +2003,52 @@ impl ModelFinder {
         if self.playing.is_none() {
             return self.start_burst(unix);
         }
-        let Some(heard) = self.listen(self.cfg.burst.frames)? else {
+        let repeats = self.playing.as_ref().map_or(0, |p| p.repeats);
+        let frames = match self.cfg.trial.repeat {
+            Some(r) if repeats > 0 => r.frames,
+            _ => self.cfg.burst.frames,
+        };
+        let Some(heard) = self.listen(frames)? else {
             return Ok(());
         };
         if matches!(heard, Heard::Going) {
             return Ok(());
         }
-        let p = self.playing.take().expect("playing");
+        let mut p = self.playing.take().expect("playing");
         self.stop_drives()?;
+        if matches!(heard, Heard::Complete) {
+            if self.repeats_left(&p) {
+                return self.repeat_from_rest(p);
+            }
+            if let Some(first) = p.first.take() {
+                (p.acc, p.parts, p.held) = (first.acc, first.parts, first.held);
+            }
+        }
         self.end_burst(p, heard)
+    }
+
+    fn repeats_left(&self, p: &Playing) -> bool {
+        let at = self.pending.as_ref().map_or(0.0, |(r, _, _)| r.asked_db) + p.db();
+        let repeat = self.cfg.trial.repeat;
+        repeat.is_some_and(|r| p.repeats < r.signals && at >= r.from_db - 1e-9)
+    }
+
+    /// The burst once more through the levels it was at, with another signal.
+    fn repeat_from_rest(&mut self, mut p: Playing) -> Result<(), FinderError> {
+        let (acc, parts) = (p.acc.take(), std::mem::take(&mut p.parts));
+        let held = p.held.take();
+        p.first.get_or_insert(FirstSignal { acc, parts, held });
+        p.stages = p.reached();
+        p.stage = 0;
+        p.repeats += 1;
+        p.settling = true;
+        p.settled = 0;
+        p.settle_s = 0.0;
+        p.earlier = 0;
+        p.part_s.clear();
+        p.factor = self.player()?.factor(&p.target()).map_err(numbers)?;
+        self.playing = Some(p);
+        Ok(())
     }
 
     fn start_burst(&mut self, unix: f64) -> Result<(), FinderError> {
@@ -2034,6 +2108,7 @@ impl ModelFinder {
                 verdict: None,
                 within: None,
                 level: None,
+                signals: 0,
             });
             self.note(format!("Not played: {}", refusal::words(&ready.refused)));
             self.ending = Some(Ending::Refused(ready.refused));
@@ -2351,7 +2426,7 @@ impl ModelFinder {
         let stage_db = p.db();
         let kept = p.acc.take().filter(|e| match heard {
             Heard::Complete => true,
-            Heard::Cut(..) => e.frames >= self.cfg.burst.least_frames,
+            Heard::Cut(..) => p.repeats == 0 && e.frames >= self.cfg.burst.least_frames,
             _ => false,
         });
         let outcome = match (heard, p.held) {
@@ -2380,6 +2455,7 @@ impl ModelFinder {
             within: within::compare(&p.parts, self.band, self.df_hz, self.cfg.bands.within)
                 .map_err(numbers)?,
             level: None,
+            signals: p.repeats + 1,
         };
         if let Some(acc) = kept {
             let v = self.adopt(
@@ -2430,6 +2506,17 @@ impl ModelFinder {
             }
             BurstOutcome::Overloaded(channels) => {
                 self.hold(Hold::Overloaded(channels));
+                return Ok(());
+            }
+            BurstOutcome::Cut { .. } if p.repeats > 0 => {
+                self.rungs.clear();
+                self.note(format!(
+                    "The level of {:.1} dB read well with one signal and was cut with another. It \
+                     is not in the model. The climb is over.",
+                    rung.asked_db
+                ));
+                let at = p.worst.expect("the reading of a cut");
+                self.hold(Hold::FarOver(far.map_or(at, |(at, _)| at)));
                 return Ok(());
             }
             BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } => {

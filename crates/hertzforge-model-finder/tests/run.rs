@@ -14,8 +14,8 @@ use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
     Burst, BurstKind, BurstLaw, BurstOutcome, BurstRefusal, CutOn, Ending, FinderConfig,
-    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, Reason, Refusal, Stated,
-    Trip, Verdict,
+    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, QuickCut, Reason,
+    Refusal, RepeatLevel, Stated, Trip, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -1904,4 +1904,104 @@ fn a_structure_that_does_not_change_is_not_held_for_scatter() {
             assert!(!held, "{seed}: {:?}", b.outcome);
         }
     }
+}
+
+/// `c` with the change of its structure made once, where `when` says so of the level the
+/// burst is at and the one before it.
+fn with_change(
+    c: &Case,
+    cfg: FinderConfig,
+    mut when: impl FnMut(&ModelFinder, f64, f64) -> bool,
+) -> ModelFinder {
+    let (backend, switch) = c.watched_backend();
+    let mut f = c.finder_on(cfg, backend);
+    let (mut last, mut burst) = (f64::NEG_INFINITY, 0);
+    while !f.idle() {
+        if f.bursts().len() > burst {
+            (last, burst) = (f64::NEG_INFINITY, f.bursts().len());
+        }
+        if let Some((db, _)) = f.playing_at() {
+            if when(&f, last, db) {
+                switch.store(true, Ordering::Relaxed);
+            }
+            last = db;
+        }
+        f.step(1.7e9).unwrap();
+    }
+    f
+}
+
+#[test]
+fn a_level_played_again_with_other_signals_gives_the_same_model() {
+    let c = case(Family::Hardening);
+    let mut cfg = c.config();
+    let mut once = c.finder(cfg.clone());
+    run(&mut once);
+    cfg.trial.repeat = Some(RepeatLevel {
+        signals: 2,
+        from_db: -6.0,
+        frames: 16,
+    });
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    assert_eq!(f.state(), once.state());
+    for b in f.bursts() {
+        let asked = b.asked_db + b.stages_db.last().unwrap();
+        assert_eq!(b.signals, if asked < -6.0 { 1 } else { 3 }, "{asked}");
+    }
+    assert!(f.exposure_s() > 1.5 * once.exposure_s());
+    // The first level played again is still measured from its first signal alone.
+    let at = |f: &ModelFinder| {
+        let b = f.bursts().iter().find(|b| b.asked_db >= -6.0).unwrap();
+        f.levels()[b.level.unwrap()].measured.est.auto.clone()
+    };
+    assert_eq!(at(&f), at(&once));
+}
+
+#[test]
+fn a_level_that_another_signal_finds_unsafe_is_refused_and_ends_the_climb() {
+    let c = jumps(20.0, f64::INFINITY);
+    let mut cfg = c.config();
+    cfg.trial.repeat = Some(RepeatLevel {
+        signals: 1,
+        from_db: -6.0,
+        frames: 32,
+    });
+    // The other state is there once the level has read well and the drives come up again.
+    let f = with_change(&c, cfg, |f, last, now| {
+        f.levels().len() > 2 && last == 0.0 && now < last && f.playing().unwrap().asked_db >= -6.0
+    });
+    let FinderState::Held(Hold::FarOver(_)) = f.state() else {
+        panic!("{:?}", f.state());
+    };
+    let b = f.bursts().last().unwrap();
+    assert!(matches!(b.outcome, BurstOutcome::Cut { .. }));
+    assert_eq!((b.signals, b.level), (2, None));
+    assert!(b.verdict.is_none());
+    let highest = f.levels().iter().filter_map(|l| l.asked_db);
+    let highest = highest.fold(f64::NEG_INFINITY, f64::max);
+    assert!(highest < f.config().ceiling_db() + b.asked_db - 1.0);
+    assert!(f.upcoming().is_empty());
+}
+
+#[test]
+fn a_moderate_excess_is_cut_sooner_with_the_quick_cut() {
+    // Up to 4 dB over the limit from the start of the last level on. A larger jump passes
+    // the margin of the running spectrum in as few frames.
+    let c = jumps(1.4, f64::INFINITY);
+    let cut = |quick| {
+        let mut cfg = c.config();
+        cfg.trial.quick_cut = quick;
+        let f = with_change(&c, cfg, |f, last, now| {
+            f.playing().unwrap().asked_db == 0.0 && last < 0.0 && now == 0.0
+        });
+        let b = f.bursts().iter().find(|b| b.asked_db == 0.0).unwrap();
+        let BurstOutcome::Cut { from, .. } = b.outcome else {
+            panic!("{:?}", b.outcome);
+        };
+        (b.time_s, from)
+    };
+    let (slow, quick) = (cut(None), cut(Some(QuickCut { over_db: 3.0 })));
+    assert_eq!(quick.1, CutOn::ExpectedDrive);
+    assert!(quick.0 <= slow.0 - 2.0, "{quick:?} {slow:?}");
 }
