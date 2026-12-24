@@ -24,7 +24,8 @@
 //! `development`, `development_2`, `first` or `scored`, the last two of which earlier
 //! experiments scored. `[arms]` is a list with
 //! commas, each an arm's name with settings to try after it, `all+shift=0.04+entry=12/6`;
-//! `all+hair=1` shows what another processor's rounding may do;
+//! `all+hair=1` shows what another processor's rounding may do, and `all+signal=1` what
+//! another random signal does;
 //! without it, the six arms as they are. `[structures]` keeps the ones whose name holds
 //! one of the words.
 //!
@@ -178,6 +179,8 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
                 let off: Vec<f64> = (0..sdm.lines()).map(off).collect();
                 sdm.scale_lines(&off).unwrap();
             }
+            // Other random signals on the same structure.
+            "signal" => cfg.seed = cfg.seed.wrapping_add((number() as u64) << 32),
             "entry" => cfg.burst.entry_db = numbers().map(|v| -v).collect(),
             "entry_frames" => cfg.burst.entry_frames = number() as usize,
             "frames" => cfg.burst.frames = number() as usize,
