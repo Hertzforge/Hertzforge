@@ -196,6 +196,8 @@ protections in force; the exposure; and what the operator was told. See the sect
 - **The protections cost model quality** on built-up structures with several shakers. The first full-level
   loop from the resulting model had a median of 9 percent of its lines outside 3 dB, against 3 without the
   protections, and 51 percent on the worst structure.
+  Most of this comes from the dips: with less drive at a resonance the article moves less there, so a
+  resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
@@ -211,7 +213,8 @@ protections in force; the exposure; and what the operator was told. See the sect
   step past such a change.
 - **A small permanent change at the first burst is mostly not seen.** The frequency bound there is 4 percent.
   Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt.
-- **Which law should shape the bursts** is not settled.
+- **Which law should shape the bursts** is not settled. A scored comparison is planned and has not been run. In
+  trials, a pseudo-inverse that drops the weak directions used less drive and left a much worse model.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.
