@@ -31,18 +31,32 @@ struct CheckedMark {
     entries: u64,
 }
 
-/// How many entries the ledger of the model in the folder `dir` had by the folder's own mark;
-/// `None` when it has no mark of that model, so by the folder it was never checked. A mark that
-/// cannot be read is still one, and tells no number.
-pub fn marked(dir: &Path, model: &str) -> Option<u64> {
+/// What the mark in a model's folder says of its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Marked {
+    /// There is none: by the folder, the model was never checked.
+    Never,
+    /// Its ledger had this many entries.
+    Entries(u64),
+    /// There is one that is damaged or another model's, in words. The model was used, and how
+    /// often is not known, so no ledger answers for it.
+    Unknown(String),
+}
+
+/// The mark of the model in the folder `dir`.
+pub fn marked(dir: &Path, model: &str) -> Marked {
     let text = match std::fs::read(dir.join(CHECKED_FILE)) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => return Some(0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marked::Never,
+        Err(e) => return Marked::Unknown(format!("cannot be read: {e}")),
     };
     match serde_json::from_slice::<CheckedMark>(&text) {
-        Ok(m) => (m.model == model).then_some(m.entries),
-        Err(_) => Some(0),
+        Ok(m) if m.format != CHECKED_FORMAT => {
+            Marked::Unknown(format!("cannot be read: its format is {}", m.format))
+        }
+        Ok(m) if m.model != model => Marked::Unknown("is another model's".into()),
+        Ok(m) => Marked::Entries(m.entries),
+        Err(e) => Marked::Unknown(format!("cannot be read: {e}")),
     }
 }
 
@@ -120,6 +134,12 @@ pub struct Judgment {
 }
 
 impl Entry {
+    /// Its check stopped the run for a person with something to look at, which stays open until
+    /// a person has answered it.
+    pub fn opens_hold(&self) -> bool {
+        self.action.kind == ActionKind::StoppedForPerson && self.judgment().alarms().any()
+    }
+
     /// What its check decided.
     pub fn judgment(&self) -> Judgment {
         Judgment {
@@ -377,12 +397,15 @@ impl Ledger {
     /// with something to look at ([`crate::check::Alarms`]), with no later entry in which a person
     /// accepted it. It counts on any unit, since a serial number is only what somebody stated.
     pub fn open_hold(&self) -> Option<&Entry> {
-        let mut newest = self.entries.iter().rev();
-        let last = newest.find(|e| {
-            let held = e.action.kind == ActionKind::StoppedForPerson;
-            e.action.kind == ActionKind::AcceptedByPerson || (held && e.judgment().alarms().any())
-        });
-        last.filter(|e| e.action.kind == ActionKind::StoppedForPerson)
+        self.open_holds().next()
+    }
+
+    /// Every hold that no person has answered, the newest first.
+    pub fn open_holds(&self) -> impl Iterator<Item = &Entry> {
+        let since = self.entries.iter().rev();
+        since
+            .take_while(|e| e.action.kind != ActionKind::AcceptedByPerson)
+            .filter(|e| e.opens_hold())
     }
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's

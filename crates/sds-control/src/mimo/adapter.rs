@@ -31,6 +31,7 @@ use super::driver::{
     QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
     UNDER_OWN_ABORT,
 };
+use super::holds::Holds;
 use super::model::{self, Judged, LoadRequest, LoadedModel, Measured, Mode};
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
@@ -929,6 +930,8 @@ pub struct ServiceDriver {
     pending_ident: Option<PathBuf>,
     /// A stored model to give the run when it starts.
     pending_model: Option<Arc<LoadedModel>>,
+    /// Each model stored so far: what was measured, and the folder.
+    stored: Vec<(Holds, PathBuf)>,
     /// On the simulator, the plant given as a file (when the station holds one) and
     /// the channel table, for the setup's check; `None` on hardware.
     sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
@@ -1172,6 +1175,7 @@ impl ServiceDriver {
             law,
             pending_ident: None,
             pending_model: None,
+            stored: Vec::new(),
             sim: None,
         }
     }
@@ -1580,7 +1584,14 @@ impl MimoRunDriver for ServiceDriver {
                         "content_hash": m.content_hash()}),
             ),
         );
-        Ok(model::stored_json(path, &m))
+        let measured = Holds::of(&self.opts.data_root, &m);
+        let same = self
+            .stored
+            .iter()
+            .filter(|(h, p)| *h == measured && p.is_dir());
+        let before: Vec<PathBuf> = same.map(|(_, p)| p.clone()).collect();
+        self.stored.push((measured, path.to_owned()));
+        Ok(model::stored_json(path, &m, &before))
     }
 
     fn load_model(
@@ -1599,6 +1610,7 @@ impl MimoRunDriver for ServiceDriver {
             &front.setup,
             &front.reference,
             front.test,
+            &self.opts.data_root,
         )?);
         let shown = ModelRun::new(loaded.clone()).json();
         self.pending_ident = None;
@@ -1677,8 +1689,9 @@ fn in_front(
 
 /// What a stored model says of itself, and what loading it onto `target` (a driver's
 /// [`MimoRunDriver::model_target`]) would answer. It takes no driver, so a long read
-/// never keeps a run waiting, and it has nothing to change.
+/// never keeps a run waiting, and it has nothing to change. `root` is the service's data root.
 pub fn preview_model(
+    root: &Path,
     params: &Map<String, Value>,
     ctx: &StartContext,
     target: Result<(Arc<MimoSetup>, Option<MethodError>), MethodError>,
@@ -1686,7 +1699,7 @@ pub fn preview_model(
     let article = target
         .as_ref()
         .map_or("", |(s, _)| s.record.article.as_str());
-    let seen = model::Previewed::open(params, article, &ctx.by)?;
+    let seen = model::Previewed::open(params, article, &ctx.by, root)?;
     let (not_now, front) = match target {
         Ok((setup, not_now)) => {
             let front = seen.stated().and_then(|s| in_front(setup, ctx, s));
@@ -3457,12 +3470,12 @@ impl Actor {
         let mut reasons = loaded.hold_reasons(&judged);
         let not_judged = matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
         if !ask.after && !not_judged {
-            reasons.extend(loaded.carried());
+            reasons.extend(loaded.carried(&self.run_uid()));
         }
         let awaits_person = !reasons.is_empty() && !ask.after && !not_judged;
         let no_ledger = reasons.iter().any(|r| r.0 == "ledger_unusable");
-        let only_earlier = no_ledger || reasons.iter().any(|r| r.0 == "earlier_hold");
-        let only_earlier = only_earlier && reasons.len() == 1;
+        let earlier = |r: &model::HoldReason| matches!(r.0, "earlier_hold" | "ledger_unusable");
+        let only_earlier = !reasons.is_empty() && reasons.iter().all(earlier);
         let as_the_model = loaded.reads_as_the_model(&judged);
         let would_read = judged.would_read.map(|v| {
             let v = json!(v).as_str().unwrap_or_default().replace('_', " ");
@@ -3480,8 +3493,8 @@ impl Actor {
                 ActionKind::StoppedForPerson,
                 if no_ledger {
                     "The setup is not the model's own, so the reading is not judged, and the \
-                     model's ledger cannot be used. The run holds until a person acknowledges it \
-                     with a reason, or stops it."
+                     record of the model's earlier checks cannot be used. The run holds until a \
+                     person acknowledges it with a reason, or stops it."
                 } else {
                     "The setup is not the model's own, so the reading is not judged, and an \
                      earlier hold is still open. The run holds until a person acknowledges it \
@@ -3499,8 +3512,9 @@ impl Actor {
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
                 if no_ledger {
-                    "The response reads as the model does, but the model's ledger cannot be used. \
-                     The run holds until a person acknowledges it with a reason, or stops it."
+                    "The response reads as the model does, but the record of the model's earlier \
+                     checks cannot be used. The run holds until a person acknowledges it with a \
+                     reason, or stops it."
                 } else {
                     "The response reads as the model does, but an earlier hold is still open. The \
                      run holds until a person acknowledges it with a reason, or stops it."
@@ -3615,20 +3629,29 @@ impl Actor {
             }),
             ..model::action(action)
         };
-        let recorded = self.write_check(
+        let kept = self.write_check(
             &loaded, kind, &exposure, judged, action, ask.repeat, message,
         );
+        let recorded = kept.as_ref().is_some_and(model::Kept::anywhere);
+        let in_ledger = kept.as_ref().is_some_and(|k| k.ledger.is_ok());
+        let opens = kept.as_ref().is_some_and(|k| k.register.is_some());
         let hold = holds.then(|| {
             let words = match recorded {
-                true => held_for,
+                true if in_ledger => held_for,
+                true => format!(
+                    "{held_for} The model's ledger could not take the hold, so the service's own \
+                     register of holds keeps it."
+                ),
                 false if no_ledger => format!(
                     "{held_for} The hold could not be recorded; a person's acknowledgment starts \
                      a new ledger."
                 ),
-                false => format!(
-                    "{held_for} The hold could not be recorded in the model's ledger, and nothing \
-                     starts from this model until it can be."
+                false if opens => format!(
+                    "{held_for} The hold could not be recorded, in the model's ledger or in the \
+                     service's register of holds, and nothing starts from a stored model until it \
+                     can be."
                 ),
+                false => format!("{held_for} This could not be recorded in the model's ledger."),
             };
             (because, words, recorded)
         });
@@ -3680,7 +3703,7 @@ impl Actor {
 
     /// Keep a check: in the model's ledger, the run's record and the status. Nothing
     /// is being driven when it is called, so the ledger's file is written here; when
-    /// it cannot be, the run says so. Whether it was written.
+    /// it cannot be, the run says so. Answers where it was kept.
     #[allow(clippy::too_many_arguments)]
     fn write_check(
         &mut self,
@@ -3691,10 +3714,8 @@ impl Actor {
         action: Action,
         repeat: bool,
         message: String,
-    ) -> bool {
-        let Some(run) = lock(&self.shared.armed).clone() else {
-            return false;
-        };
+    ) -> Option<model::Kept> {
+        let run = lock(&self.shared.armed).clone()?;
         let entry = loaded.entry(kind, &run, exposure, judged.judgment, action);
         let band_lines = self.svc.as_ref().map_or(0, |s| s.band().1 - s.band().0);
         let result = model::CheckResult {
@@ -3709,10 +3730,9 @@ impl Actor {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
-        let written = model::record(&loaded.request.path, &loaded.content_hash, &result.entry);
-        let recorded = written.is_ok();
-        shown["ledger_seq"] = json!(written.as_ref().ok().map(|(seq, _)| seq));
-        let fault = match written {
+        let kept = model::record(loaded, &result.entry);
+        shown["ledger_seq"] = json!(kept.ledger.as_ref().ok().map(|(seq, _)| seq));
+        let fault = match &kept.ledger {
             Ok((_, None)) => None,
             Ok((_, Some(e))) => Some(format!(
                 "The model's folder could not be marked as checked, so a ledger that is lost \
@@ -3720,10 +3740,17 @@ impl Actor {
             )),
             Err(e) => Some(format!("The model's ledger was not written: {e}")),
         };
-        self.faults.extend(fault.map(|message| Fault {
-            kind: "records",
-            message,
-        }));
+        let unregistered = match &kept.register {
+            Some(Err(e)) => Some(format!(
+                "The service's register of holds was not written: {e}"
+            )),
+            _ => None,
+        };
+        self.faults
+            .extend(fault.into_iter().chain(unregistered).map(|message| Fault {
+                kind: "records",
+                message,
+            }));
         self.shared.log_line_data(
             "model",
             format!("model check: {}", result.message),
@@ -3733,7 +3760,15 @@ impl Actor {
             m.checks.push(shown);
             m.last = Some(result);
         }
-        recorded
+        Some(kept)
+    }
+
+    /// The run's own name, as its record and a ledger have it.
+    fn run_uid(&self) -> String {
+        let armed = lock(&self.shared.armed);
+        armed
+            .as_ref()
+            .map_or_else(String::new, |r| r.run_uid.clone())
     }
 
     /// Take the model in place of an identification and hold it, by what the burst
@@ -3777,7 +3812,7 @@ impl Actor {
             Mode::Compare,
             "no check could be judged, and a person let the run identify in its own way",
         );
-        m.acknowledged = Some(json!({"by": by, "reason": reason}));
+        m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": []}));
         self.shared.log_line_data(
             "model",
             format!("{by} let the run identify in its own way: {reason}"),
@@ -3803,27 +3838,16 @@ impl Actor {
         let awaited = self
             .model
             .as_ref()
-            .filter(|m| holding && m.changed.is_some());
+            .filter(|m| holding && m.waiting == Some("acknowledge") && m.changed.is_some());
         let no_ledger = awaited.is_some_and(|m| {
             let because = m.hold.as_ref().map(|h| &h.0);
             because.is_some_and(|b| b.contains(&"ledger_unusable"))
         });
-        if let Some(m) = awaited {
-            let (dir, model) = (&m.loaded.request.path, &m.loaded.content_hash);
-            if no_ledger {
-                model::can_start_ledger(dir).map_err(|e| {
-                    refused(
-                        "model_hold_not_recorded",
-                        format!(
-                            "The model's ledger cannot be used, and a new one cannot be written \
-                             in its place: {e}."
-                        ),
-                    )
-                })?;
-            } else {
-                model::waiting_gate(dir, model)?;
-            }
-        }
+        // A word that is not kept is not taken, so the register has it before the run goes on.
+        let before = match awaited {
+            Some(m) => Some(m.loaded.answered(by, reason, &self.run_uid())?),
+            None => None,
+        };
         let taken = self
             .model
             .as_mut()
@@ -3845,6 +3869,12 @@ impl Actor {
         }
         // The ledger and the run say accepted only once the run has taken the model.
         if !self.hold_model(&burst) {
+            if let Some(Err(e)) = before.map(|r| loaded.holds.put_back(&r)) {
+                self.faults.push(Fault {
+                    kind: "records",
+                    message: format!("The service's register of holds was not written: {e}"),
+                });
+            }
             if self.svc_state().is_some_and(|s| s.is_terminal()) {
                 self.finish_from_service();
             }
@@ -3854,7 +3884,7 @@ impl Actor {
             ));
         }
         if let Some(m) = self.model.as_mut() {
-            m.acknowledged = Some(json!({"by": by, "reason": reason}));
+            m.acknowledged = Some(json!({"by": by, "reason": reason, "recorded_in": []}));
         }
         let judged = Judged {
             judgment: last.entry.judgment(),
@@ -3867,8 +3897,9 @@ impl Actor {
             true => model::set_aside(&loaded.request.path, &loaded.content_hash),
             false => Ok(None),
         };
+        let lost = before.and_then(|r| r.lost);
         let note = match aside {
-            Ok(None) => reason.to_owned(),
+            Ok(None) => lost.map_or_else(|| reason.to_owned(), |why| format!("{reason} ({why})")),
             Ok(Some((why, kept))) => {
                 let kept =
                     kept.map_or_else(String::new, |p| format!(" It is kept as {}.", p.display()));
@@ -3896,7 +3927,9 @@ impl Actor {
             drive_rms: burst.drive_rms.clone(),
             seconds: 0.0,
         };
-        self.write_check(
+        let mut kept_in = vec![loaded.holds.path()];
+        // Not in a ledger that is still not to be used: the next run holds for it again.
+        let kept = self.write_check(
             &loaded,
             CheckKind::BeforeTest,
             &exposure,
@@ -3905,6 +3938,12 @@ impl Actor {
             false,
             format!("{by} went on after this reading: {reason}"),
         );
+        if kept.is_some_and(|k| k.ledger.is_ok()) {
+            kept_in.insert(0, model::ledger_path(&loaded.request.path));
+        }
+        if let Some(a) = self.model.as_mut().and_then(|m| m.acknowledged.as_mut()) {
+            a["recorded_in"] = json!(kept_in);
+        }
         if self.svc_state().is_some_and(|s| s.is_terminal()) {
             self.finish_from_service();
         }

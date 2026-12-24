@@ -4227,12 +4227,13 @@
       "type": "object", "required": ["model"], "additionalProperties": false,
       "properties": {"model": {
         "type": "object",
-        "required": ["path", "content_hash", "ledger", "design", "unit", "source", "overall_db", "band_hz", "df_hz"],
+        "required": ["path", "content_hash", "ledger", "already_stored_at", "design", "unit", "source", "overall_db", "band_hz", "df_hz"],
         "additionalProperties": false,
         "properties": {
           "path": {"type": "string", "minLength": 1},
           "content_hash": {"$ref": "#/$defs/mimoModelHash"},
           "ledger": {"type": "string", "minLength": 1},
+          "already_stored_at": {"description": "The folders this identification was stored in before; they have their holds in common with this one.", "type": "array", "items": {"type": "string", "minLength": 1}},
           "design": {"type": "object"},
           "unit": {"type": ["object", "null"]},
           "source": {"$ref": "#/$defs/source"},
@@ -4448,15 +4449,16 @@
             "because": {"type": "array", "minItems": 1, "items": {
               "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "ledger_unusable"]}},
             "message": {"type": "string", "minLength": 1},
-            "recorded": {"description": "False when the hold could not be written to the model's ledger: nothing starts from the model until it can be.", "type": "boolean"}
+            "recorded": {"description": "False when neither the model's ledger nor the service's register of holds could take it.", "type": "boolean"}
           }
         },
         "bursts": {"type": "object", "required": ["played", "left"], "additionalProperties": false,
                    "properties": {"played": {"type": "integer", "minimum": 0}, "left": {"type": "integer", "minimum": 0}}},
         "checks": {"type": "array", "items": {"$ref": "#/$defs/mimoModelCheck"}},
         "check_seconds": {"type": "number", "minimum": 0},
-        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
-                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason", "recorded_in"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1},
+                                        "recorded_in": {"description": "The files that have it: the model's ledger, when it could be written, and the service's register of holds. None when a person let the run identify in its own way.", "type": "array", "items": {"type": "string", "minLength": 1}}}},
         "start_checks": {"type": "array", "items": {
           "type": "object", "required": ["level_db", "lines_out", "passed"], "additionalProperties": false,
           "properties": {"level_db": {"type": "number"}, "lines_out": {"type": "number", "minimum": 0}, "passed": {"type": "boolean"}}}}
@@ -4482,16 +4484,16 @@
       }
     },
     "mimoModelLedger": {
-      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit.",
+      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit and from any folder of the same measurement.",
       "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem", "not_recorded"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "checks": {"type": "integer", "minimum": 0},
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
-        "open_hold": {"$ref": "#/$defs/mimoModelLedgerEntry"},
-        "problem": {"description": "Why the ledger cannot be used; the run then holds for a person.", "type": ["string", "null"], "minLength": 1},
-        "not_recorded": {"description": "The hold of this model that could not be written to its ledger, in words; nothing starts from the model until it can be.", "type": ["string", "null"], "minLength": 1}
+        "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
+        "problem": {"description": "Why the ledger, the mark in the model's folder or the service's register of holds cannot be used; the run then holds for a person.", "type": ["string", "null"], "minLength": 1},
+        "not_recorded": {"description": "Why the service could not keep a hold now, or which one it could not write, in words; nothing starts from any stored model until it can.", "type": ["string", "null"], "minLength": 1}
       }
     },
     "mimoModelLedgerEntry": {
@@ -4506,8 +4508,26 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
-        "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
-        "run_uid": {"description": "In open_hold only: the run that check held.", "type": "string", "minLength": 1},
+        "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
+                                "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
+      }
+    },
+    "mimoModelOpenHold": {
+      "description": "A ledger entry's members, and why that check held, the run it held and the folder that run had the model from. seq is null when that folder's ledger does not have it.",
+      "type": ["object", "null"],
+      "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave", "why", "run_uid", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": {"type": ["integer", "null"], "minimum": 1},
+        "at_unix": {"type": "number"},
+        "kind": {"type": "string", "minLength": 1},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "setup": {"$ref": "#/$defs/mimoModelSetup"},
+        "source": {"$ref": "#/$defs/source"},
+        "unit_serial": {"type": ["string", "null"]},
+        "why": {"type": ["string", "null"]},
+        "run_uid": {"type": "string", "minLength": 1},
+        "folder": {"type": "string", "minLength": 1},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }

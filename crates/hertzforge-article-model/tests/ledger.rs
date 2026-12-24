@@ -344,16 +344,28 @@ fn the_models_last_verdict_is_of_its_own_setup() {
 
 #[test]
 fn a_models_folder_remembers_that_it_was_checked() {
-    use hertzforge_article_model::ledger::{mark, marked, CHECKED_FILE};
+    use hertzforge_article_model::ledger::{mark, marked, Marked, CHECKED_FILE};
     let dir = std::env::temp_dir().join(format!("checked-mark-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let hash = golden().content_hash().to_owned();
-    assert_eq!(marked(&dir, &hash), None);
+    assert_eq!(marked(&dir, &hash), Marked::Never);
     mark(&dir, &hash, 4).unwrap();
-    assert_eq!(marked(&dir, &hash), Some(4));
-    // Another model's mark says nothing of this one; one that is damaged is still a mark.
-    assert_eq!(marked(&dir, "sha256:other"), None);
+    assert_eq!(marked(&dir, &hash), Marked::Entries(4));
+    // One that is another model's, damaged, or of another format says that the model was used
+    // and not how often, which is never less than no mark says.
+    let unknown = |model: &str, word: &str| match marked(&dir, model) {
+        Marked::Unknown(why) => assert!(why.contains(word), "{why}"),
+        m => panic!("{m:?}"),
+    };
+    unknown("sha256:other", "another model's");
+    let good = std::fs::read_to_string(dir.join(CHECKED_FILE)).unwrap();
+    std::fs::write(
+        dir.join(CHECKED_FILE),
+        good.replace("checked/1", "checked/9"),
+    )
+    .unwrap();
+    unknown(&hash, "checked/9");
     std::fs::write(dir.join(CHECKED_FILE), "{").unwrap();
-    assert_eq!(marked(&dir, &hash), Some(0));
+    unknown(&hash, "cannot be read");
     std::fs::remove_dir_all(&dir).unwrap();
 }

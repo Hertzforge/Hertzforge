@@ -1018,6 +1018,7 @@ MODEL_OPEN_HOLD = {
     'worst_third_octave': {'center_hz': 500, 'value': 0.199},
     'why': 'the reading is over the upper gate',
     'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+    'folder': '/home/operator/hertzforge/models/bracket',
 }
 
 MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '
@@ -1260,6 +1261,7 @@ MIMO_TEXT_GOLDENS = {
         'type': 'response', 'id': 43, 'result': {'model': {
             'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
             'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+            'already_stored_at': [],
             'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
             'source': 'SIM', 'overall_db': -20.1, 'band_hz': [160, 1500], 'df_hz': 2}},
     },

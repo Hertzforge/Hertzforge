@@ -23,6 +23,7 @@ pub mod adapter;
 pub mod check;
 pub mod display;
 pub mod driver;
+pub mod holds;
 pub mod law_check;
 pub mod model;
 pub mod record;

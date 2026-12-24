@@ -637,12 +637,13 @@ impl Service {
         let id = run.as_ref().map_or("", |r| r.id.as_str()).to_owned();
         let ctx = self.model_context(conn, &id).await;
         let params = params.clone();
+        let root = self.opts.data_root.clone();
         let preview = tokio::task::spawn_blocking(move || {
             let target = match run {
                 Some(r) => r.with(|d| d.model_target()),
                 None => Err(crate::mimo::adapter::not_configured()),
             };
-            crate::mimo::adapter::preview_model(&params, &ctx, target)
+            crate::mimo::adapter::preview_model(&root, &params, &ctx, target)
         })
         .await
         .map_err(|e| MethodError::internal(format!("the preview task failed: {e}")))??;
