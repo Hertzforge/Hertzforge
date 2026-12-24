@@ -1038,6 +1038,32 @@ fn a_drive_over_its_abort_level_ends_the_run_at_once() {
     assert!(f.exposure_s() > 0.0);
 }
 
+/// The survey started at 0.01 V rms whatever the drive's own ceiling was.
+#[test]
+fn a_survey_starts_no_higher_than_the_drive_may_go() {
+    for (ceiling, pretest) in [(0.002, 0.1), (1.0, 0.002)] {
+        let c = case(Family::Unchanged);
+        let mut cfg = c.config();
+        cfg.drives[0].ceiling_vrms = ceiling;
+        cfg.drives[0].pretest_max_vrms = pretest;
+        // Loud enough to pass if it is asked for.
+        cfg.drives[0].peak_v = 1.0;
+        cfg.drives[0].abort_vrms = Some(0.004);
+        let mut f = c.finder(cfg);
+        while !f.idle() {
+            if let Err(why) = f.step(0.0) {
+                assert!(matches!(why, FinderError::Refused(_)), "{why}");
+            }
+        }
+        assert!(f.driven_s() > 0.0);
+        assert!(
+            !matches!(f.state(), FinderState::Aborted(_)),
+            "{:?}",
+            f.state()
+        );
+    }
+}
+
 #[test]
 fn going_on_from_a_level_not_reached_ends_the_climb() {
     let c = jumps(2.8, 1.7);

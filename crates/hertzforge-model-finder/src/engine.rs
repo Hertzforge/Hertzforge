@@ -30,7 +30,7 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::estimate::{rows, Estimate};
 use hertzforge_mimo_random::law::{builtin_factory, guarded_call};
-use hertzforge_mimo_random::{guards, pool, ConfigError};
+use hertzforge_mimo_random::{guards, pool, ConfigError, DriveSpec};
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::engine::{DriveFactor, LoopConfig};
 use hertzforge_random::service::law::{LawClock, MonotonicClock};
@@ -241,6 +241,11 @@ pub struct LevelRecord {
 
 /// The fewest lines across a resonance's half-power width that measure its peak.
 const LEAST_WIDTH_LINES: f64 = 2.0;
+/// The most a survey may give a drive, V rms, however low the drive's own ceiling is.
+fn survey_most(d: &DriveSpec) -> f64 {
+    d.pretest_max_vrms.min(d.ceiling_vrms)
+}
+
 /// The closing surveys the budget is kept for: the one that is planned, and one more to
 /// see whether an article that does not match is on its way back.
 const KEPT_CLOSINGS: f64 = 2.0;
@@ -469,7 +474,11 @@ impl ModelFinder {
             rows: crate::store::rows(&cfg, &table),
             limit: cfg.full_level_limit(),
             reference_ms: (0..cfg.controls.len()).map(mean_square).collect(),
-            survey_vrms: vec![cfg.survey.start_vrms; cfg.drives.len()],
+            survey_vrms: cfg
+                .drives
+                .iter()
+                .map(|d| cfg.survey.start_vrms.min(survey_most(d)))
+                .collect(),
             rungs: rungs.collect(),
             band,
             df_hz,
@@ -1408,7 +1417,7 @@ impl ModelFinder {
         let gain = 10f64.powf(db / 20.0);
         let mut moved = false;
         for (v, d) in self.survey_vrms.iter_mut().zip(&self.cfg.drives) {
-            let to = (*v * gain).min(d.pretest_max_vrms);
+            let to = (*v * gain).min(survey_most(d));
             moved |= (to / *v - 1.0).abs() > 1e-9;
             *v = to;
         }
