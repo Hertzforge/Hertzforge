@@ -1446,6 +1446,23 @@ fn notches_that_make_one_together_are_judged_as_the_one_they_make() {
     }
 }
 
+/// A bound passed by less than the digits shown read "9.00 dB deep, and the policy allows 9".
+#[test]
+fn a_bound_passed_by_a_little_is_shown_passed() {
+    for (stop_hz, depth_db, words) in [
+        (600.0, 9.001, "9.001 dB deep, and the policy allows 9 dB"),
+        (600.1, 9.0, "1.0002 octaves wide, and the policy allows 1"),
+    ] {
+        let notch = move |r: &mut Value| {
+            r["changes"] = json!([{"class": "notches", "start_hz": 300.0, "stop_hz": stop_hz,
+                                   "depth_db": depth_db}]);
+        };
+        let (r, _) = tailoring(&series(&["A"]), &notch, &|_| ());
+        let why = r.stopped().unwrap().why.join(" ");
+        assert!(why.contains(words), "{why}");
+    }
+}
+
 #[test]
 fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
     let raw = series(&["A"]);

@@ -212,6 +212,14 @@ fn over(value: f64, bound: f64) -> bool {
     value.is_nan() || value > bound * (1.0 + ROUNDING)
 }
 
+/// A value past its bound, with as many digits as it takes to be seen past it.
+fn past(value: f64, bound: f64, digits: usize) -> String {
+    (digits..12)
+        .map(|d| format!("{value:.d$}"))
+        .find(|t| t.parse::<f64>().is_ok_and(|shown| shown > bound))
+        .unwrap_or_else(|| value.to_string())
+}
+
 /// What of a notch is past the band agreed for it. Nothing when one agreed band holds all of
 /// it, at its depth and width.
 fn past_agreed(c: &Notches, what: &str, start: f64, stop: f64, depth_db: f64) -> Vec<String> {
@@ -223,13 +231,15 @@ fn past_agreed(c: &Notches, what: &str, start: f64, stop: f64, depth_db: f64) ->
             let mut out = Vec::new();
             if over(depth_db, b.deepest_db) {
                 out.push(format!(
-                    "{what}: {depth_db:.2} dB deep, and the policy allows {} dB.",
+                    "{what}: {} dB deep, and the policy allows {} dB.",
+                    past(depth_db, b.deepest_db, 2),
                     b.deepest_db
                 ));
             }
             if over(octaves, b.widest_octaves) {
                 out.push(format!(
-                    "{what}: {octaves:.3} octaves wide, and the policy allows {}.",
+                    "{what}: {} octaves wide, and the policy allows {}.",
+                    past(octaves, b.widest_octaves, 3),
                     b.widest_octaves
                 ));
             }
