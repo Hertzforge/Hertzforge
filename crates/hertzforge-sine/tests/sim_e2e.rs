@@ -16,6 +16,10 @@
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
+use hertzforge_engine::{
+    Engine, EngineConfig, ProcessStep, StopReason, TimebaseEvent, VecCaptureSink,
+    TEST_DISABLE_JITTER_GUARD, TEST_RELAX_COMPUTE_BUDGET,
+};
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ClockDomain, ConfiguredActual, HalError,
     InputRead, LoopOwner, OutputBufferContract, UnderrunPolicy,
@@ -792,6 +796,86 @@ fn rstd_dwell_entry_does_not_spuriously_abort() {
 }
 
 // =============================================================================
+// Driving a step directly through the engine
+// =============================================================================
+
+/// The engine settings every directly driven step runs under.
+///
+/// Both wall-clock guards are relaxed by name, as the engine asks of a simulator
+/// harness: the loop runs flat out, so neither the spacing of its ticks nor a pause
+/// inside one says anything about the control math. Under the default budget, one
+/// tick (61 to 122 us here), a loaded machine stopped runs part way.
+fn engine_config(in_channels: usize, out_channels: usize) -> EngineConfig {
+    let mut e = EngineConfig::new(in_channels, out_channels);
+    e.frames_per_tick = 1;
+    e.ring_frames = 256;
+    e.watchdog_sustain = 64;
+    e.jitter_frac = TEST_DISABLE_JITTER_GUARD;
+    e.compute_budget = Some(TEST_RELAX_COMPUTE_BUDGET);
+    e
+}
+
+/// Run `frames` frames through the engine, to the last one, and return its tick count.
+///
+/// A run that stops early fails the test here, by its stop reason. It must not be
+/// judged: a run cut before its fault develops shows no trip, which is what several of
+/// these tests assert.
+fn run_to_last_frame(
+    engine: &mut Engine,
+    backend: &mut dyn Backend,
+    step: &mut dyn ProcessStep,
+    frames: u64,
+) -> u64 {
+    let mut sink = VecCaptureSink::new();
+    let report = engine.run(backend, step, &mut sink, frames);
+    assert_eq!(
+        (&report.reason, report.frames_in),
+        (&StopReason::InputEnded, frames),
+        "the run stopped before its last frame"
+    );
+    report.ticks
+}
+
+/// Runs a step, and pauses once for longer than a tick, as a loaded machine does when
+/// it takes the core away inside a `process` call.
+struct PausedStep<S> {
+    inner: S,
+    frames: usize,
+    pause_at: usize,
+}
+impl<S: ProcessStep> ProcessStep for PausedStep<S> {
+    fn process(&mut self, input: &[f32], n_frames: usize, drive_out: &mut Vec<f32>) {
+        if self.frames == self.pause_at {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.frames += n_frames;
+        self.inner.process(input, n_frames, drive_out);
+    }
+    fn on_discontinuity(&mut self, event: TimebaseEvent) {
+        self.inner.on_discontinuity(event);
+    }
+}
+
+#[test]
+fn a_pause_inside_a_tick_does_not_cut_a_run_short() {
+    use hertzforge_sine::service::engine::SineProcessStep;
+    let fs = 8_192.0;
+    let (inner, _handles) = SineProcessStep::new(build_fault_fraction_step(fs, 0.0));
+    let mut step = PausedStep {
+        inner,
+        frames: 0,
+        pause_at: 1000,
+    };
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<f32>>::new()));
+    let mut backend = ScriptedBackend::new(1, 1, fs, captured);
+    backend.open().unwrap();
+    backend.start().unwrap();
+    let mut engine = Engine::new(engine_config(1, 1), &table_1ctrl(), &backend);
+    run_to_last_frame(&mut engine, &mut backend, &mut step, 2000);
+    assert_eq!(step.frames, 2000);
+}
+
+// =============================================================================
 // 7. cola_on_aux_channel - ScriptedBackend capturing write_drive
 // =============================================================================
 
@@ -935,7 +1019,6 @@ fn cola_on_aux_channel() {
     // carries a constant-amplitude signal at the swept frequency while ch0 is the
     // control drive. This is the only way to observe COLA.
     use hertzforge_dsp::sine::AmplitudeServo;
-    use hertzforge_engine::{Engine, EngineConfig, VecCaptureSink};
     use hertzforge_sine::service::engine::{
         ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild,
     };
@@ -1027,28 +1110,8 @@ fn cola_on_aux_channel() {
     backend.open().unwrap();
     backend.start().unwrap();
 
-    let mut ecfg = EngineConfig::new(1, 2);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
-    let mut engine = Engine::new(ecfg, &table_cola(), &backend);
-    let mut sink = VecCaptureSink::new();
-    // Retry on the parallel-load scheduling-fault artifact: a wall-clock
-    // scheduling fault would otherwise stop the engine early and capture too few
-    // frames, panicking the assertion below under parallel contention.
-    let mut attempts = 0;
-    loop {
-        let report = engine.run(&mut backend, &mut step, &mut sink, 4000);
-        match report.reason {
-            hertzforge_engine::StopReason::SchedulingFault(_) if attempts < 8 => {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            }
-            _ => break,
-        }
-    }
+    let mut engine = Engine::new(engine_config(1, 2), &table_cola(), &backend);
+    run_to_last_frame(&mut engine, &mut backend, &mut step, 4000);
 
     // Inspect the captured drive frames.
     let frames = captured.lock().unwrap();
@@ -1111,7 +1174,6 @@ fn cola_ramps_down_with_drive_on_abort() {
     // Drive-role DAC (never a cliff). Before the fix, ch1 stayed at full
     // amplitude for the whole post-abort ramp.
     use hertzforge_dsp::sine::AmplitudeServo;
-    use hertzforge_engine::{Engine, EngineConfig, VecCaptureSink};
     use hertzforge_sine::service::engine::{
         ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild,
     };
@@ -1203,27 +1265,8 @@ fn cola_ramps_down_with_drive_on_abort() {
     backend.open().unwrap();
     backend.start().unwrap();
 
-    let mut ecfg = EngineConfig::new(1, 2);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
-    let mut engine = Engine::new(ecfg, &table_cola(), &backend);
-    let mut sink = VecCaptureSink::new();
-    // Retry on the parallel-load scheduling-fault artifact so the run reaches the
-    // abort + a long ramp-down deterministically.
-    let mut attempts = 0;
-    loop {
-        let report = engine.run(&mut backend, &mut step, &mut sink, 8000);
-        match report.reason {
-            hertzforge_engine::StopReason::SchedulingFault(_) if attempts < 8 => {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            }
-            _ => break,
-        }
-    }
+    let mut engine = Engine::new(engine_config(1, 2), &table_cola(), &backend);
+    run_to_last_frame(&mut engine, &mut backend, &mut step, 8000);
 
     // The run must have aborted (drive-Vpk) so a ramp-down happened.
     let trip = handles.abort.take_record();
@@ -1365,30 +1408,12 @@ fn run_plain_step(
     mut step: hertzforge_sine::service::engine::SineProcessStep,
     handles: &hertzforge_sine::service::engine::StepHandles,
 ) -> Option<TripKind> {
-    use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
     let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<f32>>::new()));
     let mut backend = ScriptedBackend::new(1, 1, fs, captured);
     backend.open().unwrap();
     backend.start().unwrap();
-    let mut ecfg = EngineConfig::new(1, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
-    let mut engine = Engine::new(ecfg, &table_1ctrl(), &backend);
-    let mut sink = VecCaptureSink::new();
-    let mut attempts = 0;
-    loop {
-        let report = engine.run(&mut backend, &mut step, &mut sink, 6000);
-        match report.reason {
-            StopReason::SchedulingFault(_) if attempts < 8 => {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            }
-            _ => break,
-        }
-    }
+    let mut engine = Engine::new(engine_config(1, 1), &table_1ctrl(), &backend);
+    run_to_last_frame(&mut engine, &mut backend, &mut step, 6000);
     handles.abort.take_record().map(|r| r.kind)
 }
 
@@ -1436,7 +1461,6 @@ fn trace_log_stays_bounded_on_a_long_run() {
     // progressive downsampling. Assert the trace length never exceeds the bound
     // even after > 8x the cap in ticks, and that a meaningful trace still exists
     // (the report's channel_traces still works).
-    use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
     use hertzforge_sine::service::engine::{SineProcessStep, TRACE_CAP};
 
     let fs = 8_192.0;
@@ -1451,29 +1475,11 @@ fn trace_log_stays_bounded_on_a_long_run() {
     let mut backend = ScriptedBackend::new(1, 1, fs, captured);
     backend.open().unwrap();
     backend.start().unwrap();
-    let mut ecfg = EngineConfig::new(1, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
-    let mut engine = Engine::new(ecfg, &table_1ctrl(), &backend);
-    let mut sink = VecCaptureSink::new();
+    let mut engine = Engine::new(engine_config(1, 1), &table_1ctrl(), &backend);
 
-    // Run > 8x the cap worth of control ticks (with SchedulingFault retries).
+    // Run > 8x the cap worth of control ticks.
     let target_ticks = (TRACE_CAP as u64) * 8 + 2000;
-    let mut done = 0u64;
-    let mut attempts = 0;
-    while done < target_ticks && attempts < 40 {
-        let report = engine.run(&mut backend, &mut step, &mut sink, target_ticks - done);
-        done += report.ticks;
-        if matches!(report.reason, StopReason::SchedulingFault(_)) {
-            attempts += 1;
-            let _ = backend.arm();
-            let _ = backend.start();
-        } else if !matches!(report.reason, StopReason::InputEnded) {
-            break;
-        }
-    }
+    let done = run_to_last_frame(&mut engine, &mut backend, &mut step, target_ticks);
     assert!(
         done > 2 * TRACE_CAP as u64,
         "did not run enough control ticks to exercise the cap ({done})"
@@ -1521,7 +1527,6 @@ fn drive_is_continuous_across_chunk_boundaries() {
     // the drive, and PIN the continuity: at each chunk boundary the drive must NOT
     // show a run of >= 3 consecutive near-zero frames (there is no re-prime).
     use hertzforge_dsp::sine::AmplitudeServo;
-    use hertzforge_engine::{Engine, EngineConfig, VecCaptureSink};
     use hertzforge_sine::service::engine::{
         ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild,
     };
@@ -1606,35 +1611,13 @@ fn drive_is_continuous_across_chunk_boundaries() {
     backend.open().unwrap();
     backend.start().unwrap();
 
-    let mut ecfg = EngineConfig::new(1, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
     // ONE persistent engine, re-run per chunk. Each chunk consumes exactly
-    // `chunk` frames (retrying on the parallel-load scheduling-fault artifact so a
-    // fault cannot short a chunk and shift the boundary we probe).
-    let mut engine = Engine::new(ecfg, &table_1ctrl(), &backend);
-    let mut sink = VecCaptureSink::new();
+    // `chunk` frames: one cut short would shift the boundary we probe.
+    let mut engine = Engine::new(engine_config(1, 1), &table_1ctrl(), &backend);
     let chunk = 1500u64;
     let boundaries: Vec<usize> = (1..4).map(|k| (k as u64 * chunk) as usize).collect();
     for _ in 0..4 {
-        let mut done = 0u64;
-        let mut attempts = 0;
-        while done < chunk && attempts < 16 {
-            let report = engine.run(&mut backend, &mut step, &mut sink, chunk - done);
-            done += report.ticks;
-            if matches!(
-                report.reason,
-                hertzforge_engine::StopReason::SchedulingFault(_)
-            ) {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            } else if report.ticks == 0 {
-                break;
-            }
-        }
+        run_to_last_frame(&mut engine, &mut backend, &mut step, chunk);
     }
 
     let frames = captured.lock().unwrap();
@@ -1731,7 +1714,6 @@ fn fault_debounce() {
     // step directly against a backend whose response we can zero out on demand to
     // simulate a control-channel dropout, so the composite collapses vs target.
     use hertzforge_dsp::sine::AmplitudeServo;
-    use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
     use hertzforge_sine::service::engine::{
         ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild,
     };
@@ -1934,29 +1916,8 @@ fn fault_debounce() {
         };
         backend.open().unwrap();
         backend.start().unwrap();
-        let mut ecfg = EngineConfig::new(1, 1);
-        ecfg.frames_per_tick = 1;
-        ecfg.ring_frames = 256;
-        ecfg.jitter_frac = 1e12;
-        ecfg.watchdog_sustain = 64;
-        let mut engine = Engine::new(ecfg, &table_1ctrl(), &backend);
-        let mut sink = VecCaptureSink::new();
-        // Run enough frames for the fault to develop + debounce. Retry on the
-        // parallel-load scheduling-fault artifact: a wall-clock scheduling
-        // fault would otherwise stop the engine before the 25-tick debounce is
-        // reached, making the sustained-dropout assertion flaky under contention.
-        let mut attempts = 0;
-        loop {
-            let report = engine.run(&mut backend, &mut step, &mut sink, 20_000);
-            match report.reason {
-                StopReason::SchedulingFault(_) if attempts < 8 => {
-                    attempts += 1;
-                    let _ = backend.arm();
-                    let _ = backend.start();
-                }
-                _ => break,
-            }
-        }
+        let mut engine = Engine::new(engine_config(1, 1), &table_1ctrl(), &backend);
+        run_to_last_frame(&mut engine, &mut backend, &mut step, 20_000);
         handles.abort.is_tripped()
     };
 
@@ -2209,7 +2170,6 @@ fn watchdog_arms_accel_axis_from_profile_abort_ceiling() {
     // control tick, so the scalar abort (which reads `tracked` at control-tick
     // cadence) cannot see the sub-frame peak the raw watchdog trips on.
     use hertzforge_dsp::sine::AmplitudeServo;
-    use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
     use hertzforge_sine::service::engine::{
         ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild,
     };
@@ -2322,26 +2282,14 @@ fn watchdog_arms_accel_axis_from_profile_abort_ceiling() {
     backend.open().unwrap();
     backend.start().unwrap();
 
-    let mut ecfg = EngineConfig::new(1, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
+    let mut ecfg = engine_config(1, 1);
     // Spike-sensitive: a single raw frame over the limit trips (the coarse fast
     // backstop). This is the safety point: raw-sample resolution, not tick.
     ecfg.watchdog_sustain = 1;
     let mut engine = Engine::new(ecfg, &armed_table, &backend);
     let mut sink = VecCaptureSink::new();
-    // A scheduling fault on this single-threaded harness is a wall-clock artifact
-    // under parallel test load (mirrors the service's run_engine_chunk retry);
-    // re-run until we get a real stop reason or the spike has been consumed.
-    let mut report = engine.run(&mut backend, &mut step, &mut sink, 5000);
-    let mut attempts = 0;
-    while matches!(report.reason, StopReason::SchedulingFault(_)) && attempts < 8 {
-        attempts += 1;
-        let _ = backend.arm();
-        let _ = backend.start();
-        report = engine.run(&mut backend, &mut step, &mut sink, 5000);
-    }
+    // The spike ends this run, so it is judged below by its stop reason.
+    let report = engine.run(&mut backend, &mut step, &mut sink, 5000);
 
     match &report.reason {
         StopReason::AbortTripped(trip) => {
@@ -2853,7 +2801,6 @@ fn run_notch_step_inner(
     limit_offset: f32,
     kill_ctrl_after_reads: Option<u64>,
 ) -> Option<TripKind> {
-    use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
     let mut backend = TwoChannelBackend {
         fs_hz: fs,
         counter: 0,
@@ -2871,25 +2818,8 @@ fn run_notch_step_inner(
     };
     backend.open().unwrap();
     backend.start().unwrap();
-    let mut ecfg = EngineConfig::new(2, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.jitter_frac = 1e12;
-    ecfg.watchdog_sustain = 64;
-    let mut engine = Engine::new(ecfg, &table_ctrl_and_limit(), &backend);
-    let mut sink = VecCaptureSink::new();
-    let mut attempts = 0;
-    loop {
-        let report = engine.run(&mut backend, &mut step, &mut sink, 8000);
-        match report.reason {
-            StopReason::SchedulingFault(_) if attempts < 8 => {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            }
-            _ => break,
-        }
-    }
+    let mut engine = Engine::new(engine_config(2, 1), &table_ctrl_and_limit(), &backend);
+    run_to_last_frame(&mut engine, &mut backend, &mut step, 8000);
     handles.abort.take_record().map(|r| r.kind)
 }
 
