@@ -54,7 +54,8 @@ pub const STOP_RAMP_DEPTH_DB: f64 = 40.0;
 /// No envelope judgement on an estimate with fewer degrees of freedom.
 pub const MIN_ENVELOPE_DOF: f64 = 16.0;
 
-/// The most frames the lag search looks back.
+/// The most frames the lag search looks back, on a station that does not hold more than a
+/// segment ([`MimoRandomService::longest_lag`]).
 const MAX_LAG_FRAMES: usize = 4096;
 
 /// Why a service call could not do what was asked.
@@ -154,6 +155,8 @@ struct LiveIdent {
 /// Where a running identification is: the level search, then the record.
 struct IdentRun {
     vrms: Vec<f64>,
+    /// Segments left to play before one is a response to `vrms`.
+    unheard: usize,
     steps: usize,
     acc: Option<Estimate>,
     recording: bool,
@@ -191,6 +194,13 @@ struct LoopState {
     /// held it back in, one bit per loop, newest lowest.
     cap_hist: Vec<u32>,
     settle: u32,
+    /// On a station whose lag is a segment or more: the segments left to play before one is
+    /// a response to the level now, the highest level still to be heard, dB, and the segments
+    /// left before one is a response to the law's last drive.
+    unheard_level: usize,
+    level_is_heard: bool,
+    highest_unheard_db: f64,
+    unheard_drive: usize,
     caps: Option<DriveFactors>,
     diagnostics: Vec<DiagnosticValue>,
     drive_rms: Vec<f64>,
@@ -508,6 +518,10 @@ impl MimoRandomService {
             div_best: vec![f64::INFINITY; n_r],
             cap_hist: vec![0; lines * n_d],
             settle: 0,
+            unheard_level: 0,
+            level_is_heard: true,
+            highest_unheard_db: f64::NEG_INFINITY,
+            unheard_drive: 0,
             caps: None,
             diagnostics: Vec::new(),
             drive_rms: vec![0.0; n_d],
@@ -1299,7 +1313,7 @@ impl MimoRandomService {
         }
         // Aligned drive: response frame t pairs with stream frame t - lag.
         let lag = self.lag_frames;
-        let keep = MAX_LAG_FRAMES.max(lag) + 1;
+        let keep = self.longest_lag().max(lag) + 1;
         let mut aligned = Vec::with_capacity(n);
         for s in &mut streams {
             let end = s.len();
@@ -1329,8 +1343,48 @@ impl MimoRandomService {
             t.clear();
         }
         self.gap_input = None;
+        self.heard();
         if let Some(p) = self.plant_loop.as_mut() {
             p.suspend();
+        }
+    }
+
+    /// The station holds nothing from before: what it plays next is heard at once.
+    fn heard(&mut self) {
+        self.ls.unheard_level = 0;
+        self.ls.level_is_heard = true;
+        self.ls.highest_unheard_db = f64::NEG_INFINITY;
+        self.ls.unheard_drive = 0;
+    }
+
+    /// The segments that play before one is wholly a response to a change made now, for a
+    /// lag of `frames`. 0 for a lag under a segment: that segment's response is mostly to its
+    /// own drive, and the drive it is paired with is moved by the lag.
+    fn segments_behind(&self, frames: usize) -> usize {
+        let segment = self.loop_cfg.window_len();
+        match frames / segment.max(1) {
+            0 => 0,
+            whole => whole + 1,
+        }
+    }
+
+    /// The most frames the lag can be: [`MAX_LAG_FRAMES`], or on a station that holds a
+    /// segment or more, what it holds and a third more.
+    fn longest_lag(&self) -> usize {
+        let held = self.plant_loop.as_ref().map_or(0, |p| p.held_frames());
+        match self.segments_behind(held) {
+            0 => MAX_LAG_FRAMES,
+            _ => MAX_LAG_FRAMES.max(held + held / 3),
+        }
+    }
+
+    /// The level leaves `from_db`: the response to it goes on arriving for as long as the
+    /// station is behind.
+    fn level_changed(&mut self, from_db: f64) {
+        let behind = self.segments_behind(self.lag_frames);
+        if behind > 0 {
+            self.ls.unheard_level = behind;
+            self.ls.highest_unheard_db = self.ls.highest_unheard_db.max(from_db);
         }
     }
 
@@ -1588,13 +1642,19 @@ impl MimoRandomService {
             return 0;
         }
         let offset = stream0.len() - len;
+        let longest = self.longest_lag();
         let max_lag = MAX_LAG_FRAMES.min(offset).min(len / 2);
         let controls: Vec<&[f64]> = resp
             .iter()
             .take(self.n_c.min(4))
             .map(|r| r.as_slice())
             .collect();
-        crate::estimate::whitened_lag(&controls, stream0, self.band, self.loop_cfg.nfft, max_lag)
+        let (band, nfft) = (self.band, self.loop_cfg.nfft);
+        if longest > MAX_LAG_FRAMES {
+            // Such a station holds a segment or more, so it waits for the longer search.
+            return crate::estimate::long_whitened_lag(&controls, stream0, band, nfft, longest);
+        }
+        crate::estimate::whitened_lag(&controls, stream0, band, nfft, max_lag)
     }
 
     /// System identification (Q34): uncorrelated random on every drive, stepped
@@ -1624,6 +1684,7 @@ impl MimoRandomService {
         let target = -id.below_reference_db;
         let mut run = self.ident_run.take().unwrap_or_else(|| IdentRun {
             vrms: vec![id.start_vrms; self.n_d],
+            unheard: self.segments_behind(self.plant_loop.as_ref().map_or(0, |p| p.held_frames())),
             steps: 0,
             acc: None,
             recording: false,
@@ -1631,7 +1692,7 @@ impl MimoRandomService {
         if !run.recording {
             // A step of the level search.
             let factor = self.ident_factor(&run.vrms);
-            if run.steps == 0 {
+            if run.steps == 0 && run.unheard == 0 {
                 self.need_lag = true;
             }
             let (seg, drives) = self.play(&factor, None)?;
@@ -1643,8 +1704,21 @@ impl MimoRandomService {
             if !self.limit_aborts(&e, 0.0) {
                 return Ok(());
             }
+            if run.unheard > 0 {
+                run.unheard -= 1;
+                self.ident_run = Some(run);
+                return Ok(());
+            }
             let level = self.level_vs_reference(&e.g_cc)?;
             run.steps += 1;
+            let behind = self.segments_behind(self.lag_frames);
+            if run.steps == 1 && behind > 0 {
+                self.note(format!(
+                    "The inputs hear the drive {:.2} s after it is worked out, longer than a \
+                     loop. A new level or drive is judged {behind} loops after it is played.",
+                    self.lag_frames as f64 / self.loop_cfg.fs_hz.max(1.0)
+                ));
+            }
             self.show_identification(&e, false);
             if (level - target).abs() <= id.tolerance_db {
                 run.acc = Some(e);
@@ -1671,6 +1745,7 @@ impl MimoRandomService {
                 for (v, d) in run.vrms.iter_mut().zip(&self.cfg.drives) {
                     *v = (*v * gain).min(d.pretest_max_vrms);
                 }
+                run.unheard = self.segments_behind(self.lag_frames);
             }
             self.ident_run = Some(run);
             return Ok(());
@@ -2469,6 +2544,9 @@ impl MimoRandomService {
             let rate = ((level_db - from).abs() / self.cfg.level_ramp_s).max(0.1);
             self.ramp.ramp_to(level_db, rate);
         } else {
+            if driving && (level_db - from).abs() > 1e-9 {
+                self.level_changed(from);
+            }
             self.set_level_now(level_db);
             self.ramp.set(level_db);
         }
@@ -2517,6 +2595,10 @@ impl MimoRandomService {
             return;
         }
         if self.level_index + 1 < self.cfg.schedule.table_db.len() {
+            // A level nobody has heard is not left for a higher one.
+            if !self.ls.level_is_heard {
+                return;
+            }
             self.level_index += 1;
             let next = self.cfg.schedule.table_db[self.level_index];
             self.set_level(next, true);
@@ -3056,19 +3138,45 @@ impl MimoRandomService {
         }
         let end_db = self.ramp.level_db();
         let moved = (end_db - base_db).abs() > 1e-9;
+        // On a station that is behind, what this segment is a response to.
+        let behind = self.segments_behind(self.lag_frames);
+        self.ls.level_is_heard = self.ls.unheard_level == 0 && !(moved && behind > 0);
+        let drive_is_heard = self.ls.unheard_drive == 0;
+        self.ls.unheard_level = self.ls.unheard_level.saturating_sub(1);
+        self.ls.unheard_drive = self.ls.unheard_drive.saturating_sub(1);
         if moved {
+            self.level_changed(base_db);
             if let Some(s) = self.synth.as_mut() {
                 s.scale_carry(10f64.powf((end_db - base_db) / 20.0));
             }
             self.set_level_now(end_db);
         }
-        if self.ramp.stop_requested().is_some() && !self.ramp.moving() {
+        // The ramp has been written. A station that is behind has yet to play the end of it.
+        let played = self.ls.unheard_level == 0;
+        if self.ramp.stop_requested().is_some() && !self.ramp.moving() && played {
             self.stop();
             return Ok(false);
         }
         // 3. Estimate; fold into the accumulated estimate at the level reached.
         let t0 = Instant::now();
         let mut raw = self.estimate(&seg, &drives);
+        if !self.ls.level_is_heard {
+            // To a level from before: held to the limits at the highest it can be, and
+            // neither judged nor averaged.
+            let highest = self.ls.highest_unheard_db.max(self.schedule_level_db);
+            if !self.limit_aborts(&raw, highest) {
+                return Ok(false);
+            }
+            if self.ls.unheard_level == 0 {
+                self.ls.highest_unheard_db = f64::NEG_INFINITY;
+            }
+            self.ls.settle = self.ls.settle.saturating_sub(1);
+            self.ls.est = None;
+            self.ls.est_loops = 0;
+            self.timing.estimate_ms = t0.elapsed().as_secs_f64() * 1e3;
+            self.after_loop();
+            return Ok(self.state.is_running());
+        }
         if moved {
             let k = 10f64.powf((end_db - base_db) / 10.0) / seg.drive_power_gain.max(1e-12);
             raw.scale(k);
@@ -3145,7 +3253,9 @@ impl MimoRandomService {
                 DivergenceMeasure::Lines,
             ),
         };
-        if !self.check_divergence(&err_ach, measure) {
+        // Once for each drive the law made: until its own response is in, the error is that of
+        // the one before.
+        if drive_is_heard && !self.check_divergence(&err_ach, measure) {
             return Ok(false);
         }
         // 6. The FRF the law sees.
@@ -3183,7 +3293,7 @@ impl MimoRandomService {
             }
         }
         // 7. The law.
-        if !self.law_retired {
+        if !self.law_retired && drive_is_heard {
             let csd = if self.law_needs.contains(&MimoInput::ResponseDriveCsd) {
                 self.csd_to_law(&g_cd_full).ok()
             } else {
@@ -3193,6 +3303,7 @@ impl MimoRandomService {
             match self.call_law(idx, &resp, dof, csd.as_ref()) {
                 Ok(out) => match self.accept(out) {
                     Ok(()) => {
+                        self.ls.unheard_drive = behind;
                         if !self.check_cap_divergence() {
                             return Ok(false);
                         }
