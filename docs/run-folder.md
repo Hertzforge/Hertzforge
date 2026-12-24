@@ -1267,8 +1267,8 @@ law, and `log.jsonl`. `setup.json` holds `config` as accepted; `check`, the
 check the run was configured with, whose `plan` is the levels, the ceiling, the
 expected time and the expected exposure; and `resolved`: `control` (open loop:
 each burst is shaped from the model in hand and not corrected while it plays),
-`law`, the `ceiling` and the `protections` in force, each with who changed it,
-when and why, and the `stop`. Then these, each checked against the golden run
+`law`, the `ceiling`, the `protections` and the last burst with `narrow_dips` in
+force, each with who changed it, when and why, and the `stop`. Then these, each checked against the golden run
 folder (`schema/golden/runs/model_finder/smooth/`) by
 `tests/test_run_folder_golden_model_finder.py`:
 
@@ -1277,16 +1277,16 @@ folder (`schema/golden/runs/model_finder/smooth/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame: the noise floor, the surveys, the bursts and the pauses between them |
 | `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs |
 | `results/finder_limit` | The full-level limit every burst was held under (`kind` `limit`, `layout` `["watched gauge","line"]`, the abscissa in Hz from the band's first line; the watched gauges are the controls and then the limit gauges): array `limit`, `f8` `[watched gauges, lines]`, unit squared per Hz |
-| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `worst_expected`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
-| `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
+| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
+| `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `narrow_dips`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
 | `model` | The article model the run stored (`docs/article-model.md`), a folder: the response, coherence and noise at every level reached, the resonances and the limits. Its `made_by` is `model_finder` and it names this run. Absent when the run ended before both opening surveys were measured, or was aborted |
 | `end.json` | The end, as the run's state reports it, the `model`, each stream's frames, drops, gaps and fault, and the state itself |
 
 A burst's record is written when the burst ends, off the run's thread, so a run
 cut off part way keeps every burst before that.
 
-The log has an entry for each change a person made to the ceiling or a
-protection (`operator`, with `data.by` and `data.reason`), the arm and the
+The log has an entry for each change a person made to the ceiling, a
+protection or the last burst with narrow dips (`operator`, with `data.by` and `data.reason`), the arm and the
 start, each part and each burst with its verdict, each hold and its release,
 a stop or an abort and who asked, the stored model and the outcome.
 
