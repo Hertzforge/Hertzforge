@@ -9811,6 +9811,7 @@ exposure budget, or would go over a ceiling a person set with `model_finder.set_
 | `levels.ladder_db` | -18, -12, -9, -6, -3, 0 | The levels, dB under the ceiling, rising |
 | `levels.burst_frames` | 32 | Half-overlapped frames averaged at each level |
 | `levels.growth_cap_db` | 3 | How far one line of the drive may grow from burst to burst beyond the step |
+| `levels.limit_gauge_drop_db` | 10 | How far a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB |
 | `levels.exposure_budget_s` | three times the plan's | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
 | `identity` | none | What a person states of the article for its model, as in `mimo_random.model.store`. The design's name is `article` when it is not given |
 | `seed` | 1296433153 | The bursts' seed |
@@ -9843,7 +9844,7 @@ configuration has errors.
 | `series` | Each test: `name`, `below_highest_db` (0 for the highest), `control_rms` (`{"channel","rms"}` over the band), `shaped_to` (true for the one the bursts are shaped to) |
 | `ceiling_percent`, `ceiling_db` | The ceiling against the highest test, in amplitude and in dB |
 | `burst` | `frames`, `time_s` (one burst with its entry levels and ramps), `entry_db` (the levels a burst enters by, dB under its own) |
-| `growth_cap_db` | As configured |
+| `growth_cap_db`, `limit_gauge_drop_db` | As configured |
 | `budget_s`, `budget_from` | The exposure budget in force, seconds at the ceiling, and where it is from: `configuration`, or `plan` (three times the plan's own) without one configured |
 | `rows` | What will be played, in order (below) |
 | `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
@@ -9973,7 +9974,10 @@ from predicts it:
 scatter too much to judge it; `continue` goes to the next level), `far_over` (a burst read far over a
 response limit; `continue` goes to the closing survey and no higher level is played), `not_repeatable` (the two opening surveys
 differ), `not_reached` (a level was tried as often as allowed; `continue` goes to the closing
-survey), `overloaded` or `survey_over_limit` (`continue` plays the part again). Every hold has the
+survey), `limit_gauge` (a gauge with a response limit read more
+than `limit_gauge_drop_db` under its prediction, or fell into its noise floor; `continue` goes to the
+closing survey and no higher level is played), `overloaded` or `survey_over_limit` (`continue` plays
+the part again). Every hold has the
 drives at zero and is a person's to release.
 
 **`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
@@ -9985,7 +9989,7 @@ run stores none.
 **`end.outcome`**: `completed`; `budget` (the exposure budget, or the most bursts a run may play,
 ended the climb); `refused_level` (the
 next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold, or
-released a `far_over` one);
+released a `far_over` or `limit_gauge` one);
 `operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
 `failed`.
 
@@ -10002,8 +10006,10 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `refused_level` | `shaker_rating` | It was predicted past a shaker's rating. `end.message` has every refusal, `reason` the first |
 | `climb_ended` | `ended_at_hold` | A person ended the climb at a hold |
 | `climb_ended` | `far_over` | A burst read far over a response limit, so no higher level was played |
+| `climb_ended` | `limit_gauge` | A limit gauge fell far under its prediction, so no higher level was played |
 | `failed` | `poor_coherence` | The gauges do not follow the drives in the first survey: its median coherence is under one half. A station delay too long to be found reads the same way |
 | `failed` | `limit_in_noise` | A gauge's noise with the drives at zero is too near its limit for the limit to be watched |
+| `failed` | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
 | `failed` | `control_gauge` | A control gauge does not answer the drives, or reads far under the others or its reference while another gauge is near its limit |
 | `failed` | `survey_too_low` | The survey did not reach its level |
 | `failed` | `law_failed` | The control law could not work out a burst's drive |

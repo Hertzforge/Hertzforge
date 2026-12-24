@@ -14,6 +14,9 @@ use hertzforge_sdm::HermitianStack;
 pub const DEFAULT_LADDER_DB: [f64; 6] = [-18.0, -12.0, -9.0, -6.0, -3.0, 0.0];
 /// The ceiling as a share of the highest response asked for, in amplitude.
 pub const DEFAULT_CEILING_SHARE: f64 = 0.75;
+/// How far a limit gauge may read under its prediction, dB, and the bounds of it.
+pub const DEFAULT_LIMIT_GAUGE_DROP_DB: f64 = 10.0;
+pub const LIMIT_GAUGE_DROP_DB: std::ops::RangeInclusive<f64> = 3.0..=20.0;
 
 /// One test of the series: its name in words and its reference at full level.
 #[derive(Debug, Clone)]
@@ -250,6 +253,9 @@ pub struct FinderConfig {
     pub growth_cap_db: f64,
     pub bands: VerdictBands,
     pub protections: ProtectionSet,
+    /// A gauge with a response limit that reads this far under its prediction after a
+    /// burst, dB, no longer protects anything, and the climb waits for a person.
+    pub limit_gauge_drop_db: f64,
     /// The most the run may put on the article, in seconds at the ceiling. `None` allows
     /// three times what the plan comes to.
     pub exposure_budget_s: Option<f64>,
@@ -302,6 +308,7 @@ impl FinderConfig {
                 closing_allowance_s: 300.0,
             },
             growth_cap_db: 3.0,
+            limit_gauge_drop_db: DEFAULT_LIMIT_GAUGE_DROP_DB,
             bands: VerdictBands::default(),
             protections: ProtectionSet::default(),
             exposure_budget_s: None,
@@ -545,6 +552,10 @@ impl FinderConfig {
         need(
             self.growth_cap_db.is_finite() && self.growth_cap_db >= 0.0,
             "the growth cap is a number of dB, 0 or more",
+        )?;
+        need(
+            LIMIT_GAUGE_DROP_DB.contains(&self.limit_gauge_drop_db),
+            "a limit gauge may read 3 to 20 dB under its prediction before the climb waits",
         )?;
         need(
             (0.5..=12.0).contains(&self.retry_drop_db) && self.retries <= 10,

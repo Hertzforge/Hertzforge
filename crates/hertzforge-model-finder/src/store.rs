@@ -502,7 +502,11 @@ impl Writer<'_> {
                 Some(Ending::Budget { .. } | Ending::MostBursts { .. }) => ClimbEnd::Budget,
                 Some(Ending::Refused(_)) => ClimbEnd::Refused,
                 Some(
-                    Ending::FarOver(_) | Ending::EndedAtHold | Ending::Stopped | Ending::Failed(_),
+                    Ending::FarOver(_)
+                    | Ending::LimitGauge(_)
+                    | Ending::EndedAtHold
+                    | Ending::Stopped
+                    | Ending::Failed(_),
                 )
                 | None => ClimbEnd::Stopped,
             },

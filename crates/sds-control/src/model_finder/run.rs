@@ -163,6 +163,8 @@ pub struct FinderRun {
     hold: Mutex<Option<(&'static str, String)>>,
     over: Mutex<Option<Over>>,
     publishing: Arc<Mutex<()>>,
+    /// Response limits a configuration before this one had, and who took each out.
+    pub limits_out: Vec<(u32, String)>,
     /// Put around the simulator as the run opens it, so that a test can act on what the
     /// run reads and watch what it drives.
     #[cfg(test)]
@@ -248,6 +250,7 @@ impl FinderRun {
             hold: Mutex::new(None),
             over: Mutex::new(None),
             publishing: Arc::new(Mutex::new(())),
+            limits_out: Vec::new(),
             #[cfg(test)]
             around: Mutex::new(None),
             #[cfg(test)]
@@ -991,6 +994,14 @@ impl FinderRun {
                 ),
                 &|r| r["hold"] == "far_over",
             ),
+            Ending::LimitGauge(g) => released(
+                climb(
+                    "climb_ended",
+                    "limit_gauge",
+                    format!("{} No higher level was played.", view::fell_words(g)),
+                ),
+                &|r| r["hold"] == "limit_gauge",
+            ),
             Ending::EndedAtHold => released(
                 climb(
                     "climb_ended",
@@ -1327,6 +1338,7 @@ fn failure_name(e: &FinderError) -> Option<&'static str> {
         FinderError::Refused(why) => match why {
             Refusal::PoorCoherence { .. } => "poor_coherence",
             Refusal::LimitInNoise { .. } => "limit_in_noise",
+            Refusal::LimitGaugeSilent { .. } => "limit_gauge",
             Refusal::ControlUnderLimit { .. }
             | Refusal::ControlSilent { .. }
             | Refusal::ControlLow { .. } => "control_gauge",

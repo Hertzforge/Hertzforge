@@ -130,10 +130,23 @@ pub enum Hold {
     /// A burst was cut with its response so far over a limit that the article is not the
     /// one the model describes. No higher level is played.
     FarOver(WorstMeasured),
+    /// A gauge with a response limit fell far under what the last level predicts of it, so
+    /// its limit protects nothing. No higher level is played.
+    LimitGauge(GaugeFell),
     /// An input was overloaded, so what it measured cannot be used.
     Overloaded(Vec<u32>),
     /// A survey ran into a response limit.
     SurveyOverLimit(WorstLine),
+}
+
+/// A limit gauge that reads far under its prediction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GaugeFell {
+    pub channel: u32,
+    /// How far under it the gauge's power over the band is, dB.
+    pub under_db: f64,
+    /// It reads no more than its noise floor.
+    pub silent: bool,
 }
 
 /// Why a level is played.
@@ -838,6 +851,10 @@ impl ModelFinder {
                 self.rungs.clear();
                 self.next_part();
             }
+            Hold::LimitGauge(fell) => {
+                self.ending = Some(Ending::LimitGauge(fell));
+                self.next_part();
+            }
             Hold::SurveyOverLimit(_) | Hold::Overloaded(_) => {
                 self.state = match (self.opening.len(), self.ending.is_some()) {
                     (0, _) => FinderState::OpeningSurvey(1),
@@ -867,7 +884,11 @@ impl ModelFinder {
             self.state = FinderState::Done(ending.clone());
             return Ok(());
         }
-        self.ending = Some(Ending::EndedAtHold);
+        self.ending = Some(match self.state {
+            // What stopped the climb is the gauge, whichever way the person goes on.
+            FinderState::Held(Hold::LimitGauge(fell)) => Ending::LimitGauge(fell),
+            _ => Ending::EndedAtHold,
+        });
         self.state = FinderState::ClosingSurvey;
         Ok(())
     }
@@ -1494,6 +1515,9 @@ impl ModelFinder {
         };
         let acc = p.acc.take().expect("a complete play has averages");
         let measured = Measured::new(acc, self.band).map_err(numbers)?;
+        if opening.is_some() {
+            self.limit_gauges_answer(&measured.est.auto, measured.gauges())?;
+        }
         if first {
             let mut coherence = measured.median_coherence();
             coherence.sort_by(f64::total_cmp);
@@ -1681,7 +1705,7 @@ impl ModelFinder {
                     at.line as f64 * self.df_hz
                 ));
             }
-            self.note_silent(&e.auto, gauges);
+            self.limit_gauges_answer(&e.auto, gauges)?;
             self.survey_set = true;
             // The delay again, now that the response is well over the noise.
             self.player()?.find_lag();
@@ -1739,20 +1763,64 @@ impl ModelFinder {
         power(auto) / power(&noise.auto).max(f64::MIN_POSITIVE)
     }
 
-    /// Say which limit gauges do not rise out of their noise floor at the survey's level.
-    /// One may sit where little moves; one that is dead never cuts a burst.
-    fn note_silent(&mut self, auto: &[f64], gauges: usize) {
-        let limits = self.cfg.controls.len()..self.cfg.n_watched();
-        let silent = limits.filter(|g| self.over_noise(auto, gauges, *g) < SILENT_UNDER);
-        let names = self.cfg.gauges();
-        let silent: Vec<u32> = silent.map(|g| names[g]).collect();
-        for g in silent {
-            self.note(format!(
-                "Limit gauge {g} does not rise out of its noise floor in the survey. If it, its \
-                 cable or its input is dead, its limit can not stop a burst: check it before the \
-                 climb goes on."
-            ));
+    /// The places of the gauges with a response limit, controls among them.
+    fn limited(&self) -> impl Iterator<Item = usize> + '_ {
+        let limits = self.cfg.limits.iter().map(|l| l.channel_index);
+        (0..self.cfg.n_watched()).filter(move |g| {
+            let channel = self.cfg.gauges()[*g];
+            limits.clone().any(|c| c == channel)
+        })
+    }
+
+    /// Refused when a gauge with a response limit does not rise out of its noise floor at
+    /// the survey's level, where the controls do: its limit could never cut a burst.
+    fn limit_gauges_answer(&self, auto: &[f64], gauges: usize) -> Result<(), FinderError> {
+        let over = |g: usize| self.over_noise(auto, gauges, g);
+        let silent = |g: &usize| over(*g).is_nan() || over(*g) < SILENT_UNDER;
+        match self.limited().find(silent) {
+            Some(g) => Err(FinderError::Refused(Refusal::LimitGaugeSilent {
+                channel: self.cfg.gauges()[g],
+            })),
+            None => Ok(()),
         }
+    }
+
+    /// The gauge with a response limit that fell furthest under its prediction in a burst
+    /// that measured `e`, when that is over the margin. A check on the gauge: its power
+    /// over the band against what the response in hand gives for the drive as played. One
+    /// that reads its noise floor alone is held against the first survey's response as
+    /// well, since a response measured on a dead gauge predicts nothing of it.
+    fn limit_gauge_fell(&self, e: &Estimate) -> Option<GaugeFell> {
+        let n = e.g_rd.rows();
+        let sum = |of: &[f64], g: usize| -> f64 {
+            (self.band.0..self.band.1).map(|l| of[l * n + g]).sum()
+        };
+        let said = |by: &InHand| guards::predict_limits(&by.response, &e.g_dd, self.band);
+        let last = said(self.hand.as_ref()?);
+        let survey = said(&self.levels.first()?.response);
+        let noise = &self.noise.as_ref()?.auto;
+        let fell = |g: usize| {
+            let (found, floor) = (sum(&e.auto, g), SILENT_UNDER * sum(noise, g));
+            let silent = found < floor;
+            let under = |said: f64| -10.0 * (found / said).max(1e-20).log10();
+            let clear = |said: f64, times: f64| said > times * floor && said > 0.0;
+            let mut under_db = 0.0;
+            if clear(sum(&last, g), 1.0) {
+                under_db = under(sum(&last, g));
+            }
+            let past = under_db > self.cfg.limit_gauge_drop_db;
+            let gone = silent && clear(sum(&survey, g), 2.0);
+            if gone {
+                under_db = under_db.max(under(sum(&survey, g)));
+            }
+            (past || gone).then_some(GaugeFell {
+                channel: self.cfg.gauges()[g],
+                under_db,
+                silent,
+            })
+        };
+        let fallen = self.limited().filter_map(fell);
+        fallen.max_by(|a, b| a.under_db.total_cmp(&b.under_db))
     }
 
     /// Refused when a control does not rise out of its noise floor while the drives rise,
@@ -2270,6 +2338,8 @@ impl ModelFinder {
 
     fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
+        // Against the response in hand, before this burst is worked into it.
+        let fell = p.acc.as_ref().and_then(|e| self.limit_gauge_fell(e));
         let stage_db = p.db();
         let kept = p.acc.take().filter(|e| match heard {
             Heard::Complete => true,
@@ -2332,6 +2402,11 @@ impl ModelFinder {
         let far = p.highest.filter(|(_, over)| *over > FAR_OVER_DB);
         self.bursts.push(burst);
         let reached = self.last.as_ref().map(|(_, db)| *db);
+        if let Some(fell) = fell.filter(|_| !matches!(outcome, BurstOutcome::Overloaded(_))) {
+            self.rungs.clear();
+            self.hold(Hold::LimitGauge(fell));
+            return Ok(());
+        }
         match outcome {
             BurstOutcome::Completed => {
                 self.rungs.remove(0);

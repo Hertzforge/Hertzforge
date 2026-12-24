@@ -856,29 +856,91 @@ fn a_gauge_that_gives_no_number_in_the_noise_is_named_for_it() {
     );
 }
 
-/// A limit on a dead gauge never cuts a burst, and the run said nothing of it.
+/// The limit gauge times `by`.
+fn limit_gauge(by: f32) -> impl Fn(&Seen, &mut [f32]) + Send + 'static {
+    move |_, x| x.chunks_mut(2).for_each(|c| c[1] *= by)
+}
+
+/// A limit on a dead gauge never cuts a burst, so there is no climb on one.
 #[test]
-fn a_limit_gauge_that_does_not_answer_is_named() {
-    let dead = |x: &mut [f32]| x.chunks_mut(2).for_each(|c| c[1] = 0.0);
-    for (name, is_dead) in [("limit-dead", true), ("limit-live", false)] {
-        let b = Bench::started(name, configuration(), |_| {
-            Box::new(move |_, x| {
-                if is_dead {
-                    dead(x);
+fn a_limit_gauge_dead_in_either_opening_survey_refuses_the_climb() {
+    for at in ["opening_survey_1", "opening_survey_2"] {
+        let b = Bench::started(&format!("dead-{at}"), configuration(), |run| {
+            let run = Arc::downgrade(run);
+            Box::new(move |seen, x| {
+                let Some(run) = run.upgrade() else { return };
+                if part(&run).as_deref() == Some(at) {
+                    limit_gauge(0.0)(seen, x);
                 }
             })
         });
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], "failed", "{}", v["end"]);
+        assert_eq!(v["end"]["reason"], "limit_gauge", "{}", v["end"]);
+        let said = v["end"]["message"].as_str().unwrap();
+        assert!(
+            said.contains("Limit gauge 2 reads only its noise"),
+            "{said}"
+        );
+        assert_eq!(v["bursts"], json!([]));
+        assert!(v["exposure"]["driven_s"].as_f64().unwrap() > 0.0);
+    }
+}
+
+#[test]
+fn a_limit_gauge_that_dies_or_falls_during_the_climb_ends_it_at_the_level_reached() {
+    // Dead, and 20 dB down; either way for the person to go on.
+    for (by, release) in [(0.0, Release::Continue), (0.1, Release::EndClimb)] {
+        let b = Bench::started(
+            &format!("fell-{by}"),
+            configuration(),
+            once_climbed(1, limit_gauge(by)),
+        );
+        let held = b.until("held");
+        assert_eq!(held["hold"]["what"], "limit_gauge", "{}", held["hold"]);
+        let said = held["hold"]["reasons"][0].as_str().unwrap();
+        assert!(said.starts_with("Limit gauge 2 read "), "{said}");
+        assert_eq!(said.contains("noise floor"), by == 0.0, "{said}");
+        assert_eq!(held["bursts"].as_array().unwrap().len(), 2);
+        b.run
+            .release(release, "The gauge came off".into(), "A".into())
+            .unwrap();
+        // The closing surveys are not what is looked at here.
         let end = Instant::now() + Duration::from_secs(60);
-        while part(&b.run).as_deref() != Some("climb") && b.run.view().state != "finished" {
-            assert!(Instant::now() < end, "{}", b.run.view().json["part"]);
-            std::thread::sleep(Duration::from_millis(2));
+        while part(&b.run).as_deref() != Some("closing_survey") {
+            assert!(Instant::now() < end && b.run.view().state != "held");
+            std::thread::sleep(Duration::from_millis(1));
         }
-        let said = b
-            .log()
-            .contains("Limit gauge 2 does not rise out of its noise");
-        assert_eq!(said, is_dead, "{}", b.log());
-        b.run.end("aborted", "Test");
-        ended(&b.run);
+        let v = b.until("finished");
+        assert_eq!(
+            v["bursts"].as_array().unwrap().len(),
+            2,
+            "no level after it"
+        );
+        assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
+        assert_eq!(v["end"]["reason"], "limit_gauge");
+        assert_eq!(v["end"]["by"], "A");
+        assert!(b.record(&v).contains("\"limit_gauge_drop_db\":10"));
+    }
+}
+
+/// A gauge 6 dB down is inside the margin, unless the margin is set under that.
+#[test]
+fn the_margin_a_limit_gauge_may_fall_by_is_the_one_set() {
+    for (margin, holds) in [(10.0, false), (4.0, true)] {
+        let mut c = configuration();
+        c["levels"]["limit_gauge_drop_db"] = json!(margin);
+        let b = Bench::started(
+            &format!("margin-{margin}"),
+            c,
+            once_climbed(1, limit_gauge(0.5)),
+        );
+        let v = b.until(if holds { "held" } else { "finished" });
+        assert_eq!(v["hold"]["what"] == "limit_gauge", holds, "{}", v["hold"]);
+        if holds {
+            b.run.end("aborted", "Test");
+            ended(&b.run);
+        }
     }
 }
 

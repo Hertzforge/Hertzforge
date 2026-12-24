@@ -11,7 +11,7 @@ use hertzforge_article_model::ledger::Verdict as Judged;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_random::{guards, ReferenceSpec};
 use hertzforge_model_finder::config::at_level;
-use hertzforge_model_finder::engine::SurveyRecord;
+use hertzforge_model_finder::engine::{GaugeFell, SurveyRecord};
 use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::refusal;
 use hertzforge_model_finder::shape::{Notch, Shaper};
@@ -244,7 +244,9 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
         "series": series,
         "ceiling_percent": num(100.0 * c.ceiling_share), "ceiling_db": num(plan.ceiling_db),
         "burst": {"frames": c.burst.frames, "time_s": num(f.planned_s.1), "entry_db": nums(entry)},
-        "growth_cap_db": num(c.growth_cap_db), "budget_s": num(plan.budget_s),
+        "growth_cap_db": num(c.growth_cap_db),
+        "limit_gauge_drop_db": num(c.limit_gauge_drop_db),
+        "budget_s": num(plan.budget_s),
         "budget_from": if c.exposure_budget_s.is_some() { "configuration" } else { "plan" },
         "rows": rows,
         "time_s": num(plan.time_s), "full_level_s": num(plan.full_level_s),
@@ -843,6 +845,19 @@ fn gauge_alone(f: &Facts, c: &Check) -> Option<String> {
     ))
 }
 
+/// How a limit gauge reads under its prediction.
+pub fn fell_words(g: &GaugeFell) -> String {
+    let only = if g.silent {
+        ", no more than its noise floor"
+    } else {
+        ""
+    };
+    format!(
+        "Limit gauge {} read {:.0} dB under what the levels before predict{only}.",
+        g.channel, g.under_db
+    )
+}
+
 /// A hold's `what`, `message` and `reasons`.
 pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
     const WAITS: &str = "The drives are at zero until a person releases the run.";
@@ -868,6 +883,17 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
                 words::count(w.frames, "frame"),
                 under(w.stage_db, "the level asked for")
             )],
+        ),
+        Hold::LimitGauge(g) => (
+            "limit_gauge",
+            format!("A limit gauge fell far under its prediction. {WAITS}"),
+            vec![
+                fell_words(g),
+                "Its limit can not protect anything while it reads low, so no higher level is \
+                 played. Check the gauge, its cable and its input. This is a check on the gauge; \
+                 the verdict and the closing survey judge the article."
+                    .into(),
+            ],
         ),
         Hold::NotRepeatable => (
             "not_repeatable",
