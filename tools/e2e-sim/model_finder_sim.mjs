@@ -1,0 +1,476 @@
+// The Model Finder on the simulator, end to end: the real control service, the real analysis
+// service and the shell, driven through the installed Chrome, every check made on what the screen
+// shows.
+//
+//   npm --prefix tools/e2e-sim ci
+//   node tools/e2e-sim/model_finder_sim.mjs [--python <python with hertzforge installed>]
+//                                           [--exe <built sds-control>] [--shots <dir>] [--headed]
+//
+// Without --exe it builds `sds-control` (release). It starts that (simulations only, loopback, a
+// free port, a data root of its own), `python -m hertzforge serve` and the shell's dev server, and
+// stops them. The simulator plays a structure of two gauges and one drive from a plant file, faster
+// than real time. Not part of `npm test`.
+//
+// 1. Setup on every tab; the plan and what it costs, from the service. A setup error is said on
+//    its field. A protection is turned off and on again and the ceiling raised, each with a
+//    reason. Then a whole climb: each part shown as playing while it plays, each burst against its
+//    prediction with its verdict, the model stored, and opened on its own page in Signals.
+// 2. The same on a structure whose resonance moves a long way with level: a step is abrupt, the
+//    run holds with the drives at zero, asks for a reason, and goes on once a person gives one,
+//    to its end. In another run the screen that only watches stops the held run.
+// 3. A hardware station, emulated by the shell's own mock control service: the screen says
+//    Simulator Only in the service's words, and does not offer to start.
+//
+// Every state is taken in both themes, the dark one from a second screen that only watches:
+// `<prefix>_<name>_<theme>.png` (1,440 by 900, prefix `finder`).
+
+import { chromium } from 'playwright-core';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const args = process.argv.slice(2);
+const flag = (name) => {
+	const i = args.indexOf(name);
+	return i >= 0 ? args[i + 1] : undefined;
+};
+const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-model-finder'));
+const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+const PREFIX = flag('--prefix') ?? 'finder';
+fs.mkdirSync(SHOTS, { recursive: true });
+const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-finder-data-'));
+
+// ---- processes --------------------------------------------------------------------------------
+const children = [];
+const stopAll = () => {
+	for (const c of children) if (c.exitCode === null) c.kill('SIGTERM');
+};
+process.on('exit', stopAll);
+process.on('SIGINT', () => process.exit(130));
+
+function freePort() {
+	return new Promise((resolve, reject) => {
+		const s = net.createServer();
+		s.unref();
+		s.on('error', reject);
+		s.listen(0, '127.0.0.1', () => {
+			const { port } = s.address();
+			s.close(() => resolve(port));
+		});
+	});
+}
+
+function start(name, cmd, argv, opts = {}) {
+	const child = spawn(cmd, argv, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+	const log = [];
+	const keep = (b) => {
+		log.push(b.toString());
+		if (log.length > 200) log.shift();
+	};
+	child.stdout.on('data', keep);
+	child.stderr.on('data', keep);
+	child.on('exit', (code) => {
+		if (code !== 0 && code !== null) console.error(`${name} exited ${code}\n${log.join('')}`);
+	});
+	children.push(child);
+	return { child, log };
+}
+
+async function waitFor(what, test, ms = 60_000, every = 200) {
+	const t0 = Date.now();
+	for (;;) {
+		try {
+			if (await test()) return;
+		} catch {
+			/* not yet */
+		}
+		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((r) => setTimeout(r, every));
+	}
+}
+
+// ---- checks -----------------------------------------------------------------------------------
+const results = [];
+function check(name, ok, detail = '') {
+	results.push({ name, ok, detail });
+	console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+	if (!ok) throw new Error(`check failed: ${name} ${detail}`);
+}
+
+const tid = (page, id) => page.locator(`[data-testid="${id}"]`).first();
+const text = async (page, id) => ((await tid(page, id).textContent()) ?? '').replace(/\s+/g, ' ').trim();
+const attr = (page, id, name) => tid(page, id).getAttribute(name);
+const until = (page, what, fn, ms, every) => waitFor(what, () => fn(page), ms, every);
+const shots = [];
+
+async function shot(page, name, theme) {
+	const file = path.join(SHOTS, `${PREFIX}_${name}_${theme}.png`);
+	await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+	await page.waitForTimeout(300);
+	await page.screenshot({ path: file });
+	const kb = Math.round(fs.statSync(file).size / 1024);
+	shots.push({ file, kb });
+	console.log(`      screenshot ${file} (${kb} kB)`);
+}
+
+async function fill(locator, value) {
+	await locator.fill(String(value));
+	await locator.blur();
+}
+
+// ---- the structure ----------------------------------------------------------------------------
+/** Two resonances, the first of which moves down by `fraction` as its response reaches `reference`. */
+function structure(name, fraction, reference) {
+	const body = JSON.stringify({
+		kind: 'modal',
+		name,
+		outputs: [1, 2].map((n) => ({ dof: `${n}X+`, quantity: 'acceleration', unit: 'g' })),
+		drives: [{ dof: '5Z+', unit: 'V' }],
+		modes: [
+			{ f_hz: 95, q: 9, drive_shape: [1], output_shape: [0.8, 0.5] },
+			{ f_hz: 150, q: 10, drive_shape: [1], output_shape: [0.6, -0.7] }
+		],
+		discretization: { kind: 'fitted', band_hz: 400 },
+		softening: { modes: [0], reference_rms: [reference], fraction }
+	});
+	const file = path.join(DATA_ROOT, `${name}.json`);
+	fs.writeFileSync(file, body);
+	return { path: file, sha256: createHash('sha256').update(body).digest('hex') };
+}
+
+const row = (index, role, node, direction, description) => ({
+	index,
+	enabled: true,
+	description,
+	role,
+	physical: null,
+	interface: 'single_ended',
+	iepe_bias_v: null,
+	units: role === 'drive' ? 'V' : 'g',
+	sensitivity_mv_per_eu: role === 'drive' ? 1000 : 100,
+	range_max: role === 'drive' ? 10 : 100,
+	polarity: 'positive',
+	control_group: null,
+	abort: { accel_g: null, velocity_ips: null, displacement_mil: null },
+	node,
+	direction,
+	...(role === 'drive' ? {} : { channel_type: 'acceleration' })
+});
+const ROWS = [row(1, 'control', 1, 'X+', 'Base'), row(2, 'monitor', 2, 'X+', 'Cover'), row(3, 'drive', 5, 'Z+', 'Shaker')];
+
+/** Put a structure and its channel table on the service from a connection of its own, then let go. */
+async function station(port, plant, speed) {
+	const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+	const pending = new Map();
+	let id = 0;
+	await new Promise((resolve, reject) => {
+		ws.onerror = () => reject(new Error('cannot reach the service'));
+		ws.onmessage = (m) => {
+			if (typeof m.data !== 'string') return;
+			const v = JSON.parse(m.data);
+			if (v.type === 'hello') resolve();
+			else if (v.type === 'response') {
+				const p = pending.get(v.id);
+				pending.delete(v.id);
+				if (v.error) p?.reject(new Error(`${p.method}: ${v.error.message}`));
+				else p?.resolve(v.result);
+			}
+		};
+	});
+	const call = (method, params = {}) =>
+		new Promise((resolve, reject) => {
+			pending.set(++id, { resolve, reject, method });
+			ws.send(JSON.stringify({ type: 'request', id, method, params }));
+		});
+	await call('session.claim', { name: 'Station setup' });
+	await call('station.select', { kind: 'sim', simulator: { plant, speed } });
+	const { revision } = await call('channels.get');
+	await call('channels.set', { revision, channels: ROWS });
+	await call('session.release');
+	ws.close();
+}
+
+const KEY = 'hertzforge.acquire.model_finder.setup.v1';
+const flat = (g2) => ({ all: [64, 176].map((freq_hz) => ({ freq_hz, kind: 'psd', psd_g2_hz: g2, slope_db_oct: 0, alarm_db: null, abort_db: null })) });
+/** The setup draft the screen opens with: a short frame and a short ladder; the rest is typed or usual. */
+const DRAFT = {
+	title: 'Bracket Model',
+	drives: { 3: { ceiling_vrms: 5, peak_v: 10, abort_vrms: null, shaker_text: '', moving_mass_lb: 0 } },
+	limits: { 2: 0.05 },
+	estimation: { fs_hz: 4096, n_pts: 1024 },
+	tests: [
+		{ name: 'Acceptance', source: 'profile', same: true, tables: flat(0.0005), held: null, path: '' },
+		{ name: 'Qualification', source: 'profile', same: true, tables: flat(0.001), held: null, path: '' }
+	],
+	levels: { ceiling_percent: 75, ladder_db: [-12, -6, 0], burst_frames: 32, growth_cap_db: 3, exposure_budget_s: 60 }
+};
+
+const state = (p) => attr(p, 'mf-run', 'data-state');
+const steps = (p) => p.locator('[data-testid^="mf-step-"]').evaluateAll((els) => els.map((e) => e.dataset.verdict));
+
+/** Open the Model Finder, and take control unless it is only to watch. */
+async function openScreen(ctx, url, claim) {
+	const p = await ctx.newPage();
+	await p.goto(url);
+	await until(p, 'the shell', async () => (await attr(p, 'conn-control', 'data-status')) === 'open');
+	await until(p, 'the chooser or the live run', async () => (await tid(p, 'test-type-chooser').isVisible()) || (await tid(p, 'model-finder-screen').isVisible()));
+	if (await tid(p, 'test-type-chooser').isVisible()) await tid(p, 'test-type-model_finder').click();
+	await until(p, 'the Model Finder screen', () => tid(p, 'model-finder-screen').isVisible());
+	if (claim) {
+		await tid(p, 'claim').click();
+		await until(p, 'control', async () => (await attr(p, 'session-role', 'data-role')) === 'controller');
+	}
+	return p;
+}
+const ready = (p) => until(p, 'a setup with nothing missing', async () => (await attr(p, 'mf-ready', 'data-ready')) === 'true', 60_000);
+const drawn = (p, id) => until(p, `${id} drawn`, () => p.locator(`[data-testid="${id}"] canvas`).first().isVisible(), 30_000);
+/** What is on screen is reached without the page itself scrolling sideways or down. */
+const fits = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight);
+/** Stop is on the screen, whole, wherever the climb is scrolled to. */
+async function stopInReach(p) {
+	await p.locator('.climb .scroll').evaluate((e) => (e.scrollTop = e.scrollHeight));
+	const box = await tid(p, 'act-stop').boundingBox();
+	await p.locator('.climb .scroll').evaluate((e) => (e.scrollTop = 0));
+	return !!box && box.y >= 0 && box.y + box.height <= 900 && (await tid(p, 'act-stop').isVisible());
+}
+
+// ---- the services -----------------------------------------------------------------------------
+let exe = flag('--exe');
+if (!exe) {
+	console.log('building the control service (release)');
+	execFileSync('cargo', ['build', '--release', '-q', '-p', 'sds-control', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+	const target = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
+	exe = path.join(target, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
+}
+const [servicePort, analysisPort, shellPort] = [await freePort(), await freePort(), await freePort()];
+const ENV = { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT, PYTHONPATH: path.join(ROOT, 'src') };
+const service = start('sds-control', exe, ['--simulate', '--port', String(servicePort)], { env: ENV });
+await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+start('analysis', PYTHON, ['-m', 'hertzforge', 'serve', '--port', String(analysisPort)], { env: ENV });
+await waitFor('the analysis service', () => new Promise((resolve) => {
+	const s = net.connect(analysisPort, '127.0.0.1', () => {
+		s.end();
+		resolve(true);
+	});
+	s.on('error', () => resolve(false));
+}));
+start('shell', process.execPath, [path.join(ROOT, 'ui', 'node_modules', 'vite', 'bin', 'vite.js'), 'dev', '--host', '127.0.0.1', '--port', String(shellPort), '--strictPort'], { cwd: path.join(ROOT, 'ui') });
+await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok);
+const url = (theme) => `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&analysis=ws://127.0.0.1:${analysisPort}/&theme=${theme}#acquire`;
+
+const browser = await chromium.launch({ channel: 'chrome', headless: !args.includes('--headed') });
+const contexts = {};
+const errors = [];
+for (const theme of ['light', 'dark']) {
+	const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	await ctx.addInitScript(([key, draft]) => {
+		if (location.protocol === 'about:') return;
+		if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));
+	}, [KEY, DRAFT]);
+	ctx.on('weberror', (e) => errors.push(`${theme}: ${e.error().message}`));
+	contexts[theme] = ctx;
+}
+/** The state shown on the driving screen and on the one that watches, each in its theme. */
+let light, dark;
+async function both(name, prepare = async () => {}) {
+	for (const [p, theme] of [[light, 'light'], [dark, 'dark']]) {
+		await prepare(p);
+		await shot(p, name, theme);
+	}
+}
+let failed = null;
+
+try {
+	// ---- 1: the setup -------------------------------------------------------------------------------
+	await station(servicePort, structure('Bracket', 0.02, 8e-6), 4);
+	light = await openScreen(contexts.light, url('light'), true);
+	dark = await openScreen(contexts.dark, url('dark'), false);
+	const tab = (id) => async (p) => {
+		await tid(p, `tab-${id}`).click();
+		await p.waitForTimeout(300);
+	};
+	await tab('article')(light);
+	check('with no design named the screen says what is left, and does not apply', /Article & Setup: 1 error/.test(await text(light, 'mf-ready')) && (await attr(light, 'proceed-to-run', 'aria-disabled')) === 'true', await text(light, 'mf-ready'));
+	for (const p of [light, dark]) {
+		await tab('article')(p);
+		await fill(tid(p, 'mf-id-design'), 'Bracket');
+		await fill(tid(p, 'mf-id-revision'), 'A');
+		await fill(tid(p, 'mf-id-serial'), 'SN 0007');
+		await ready(p);
+	}
+	await both('setup_channels', tab('channels'));
+	await both('setup_article', tab('article'));
+	await both('setup_tests', tab('tests'));
+	check('the service says which test the bursts are shaped to', /Qualification.*Shaped to this test/.test(await text(light, 'mf-series')), await text(light, 'mf-series'));
+	await tab('levels')(light);
+	await fill(tid(light, 'mf-ladder'), '-6, -12, 0');
+	await until(light, 'the refusal of a ladder that falls', async (p) => /Levels: \d error/.test(await text(p, 'mf-ready')), 30_000);
+	check("the service's refusal of a falling ladder is said on the Levels tab", await tid(light, 'mf-said').isVisible(), await text(light, 'mf-said'));
+	await shot(light, 'setup_levels_refused', 'light');
+	await fill(tid(light, 'mf-ladder'), '-12, -6, 0');
+	await ready(light);
+	const rows = await light.locator('[data-testid="mf-plan"] tbody tr').count();
+	check('the plan has two opening surveys, three levels, the closing survey and a total', rows === 7, `${rows} rows; total ${await text(light, 'mf-plan-time')} s, ${await text(light, 'mf-plan-ceiling')} s at the ceiling`);
+	check('the plan is read against its budget', /budget of/.test(await text(light, 'mf-plan-budget')), await text(light, 'mf-plan-budget'));
+	check('every protection is on for a new setup', (await light.locator('[data-testid^="mf-protection-"][data-on="true"]').count()) === 3);
+	check('a protection is not changed before the setup is applied, and it says so', (await attr(light, 'mf-turn-widened_dips', 'aria-disabled')) === 'true', await text(light, 'mf-setting-why'));
+	await both('setup_levels', async (p) => {
+		await tab('levels')(p);
+		await drawn(p, 'mf-plan-plot');
+	});
+	await both('setup_record', tab('record'));
+
+	// ---- a person's settings, on the applied setup ----
+	await tab('levels')(light);
+	await tid(light, 'act-apply').click();
+	await until(light, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await tid(light, 'mf-turn-widened_dips').click();
+	check('turning a protection off waits for a reason', await tid(light, 'mf-confirm-widened_dips').isDisabled());
+	await tid(light, 'mf-why-widened_dips').fill('Its dips are known from an earlier survey');
+	await tid(light, 'mf-confirm-widened_dips').click();
+	await until(light, 'the protection off', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'false', 10_000);
+	check('a protection turned off is said in words, with who and why', /Off/.test(await text(light, 'mf-protection-widened_dips')) && /earlier survey/.test(await text(light, 'mf-protection-widened_dips')) && /Off: Widened Dips/.test(await text(light, 'mf-summary-protections')), await text(light, 'mf-protection-widened_dips'));
+	await tid(light, 'mf-raise').click();
+	await tid(light, 'mf-raise-percent').fill('80');
+	await tid(light, 'mf-raise-why').fill('The article is a spare');
+	await tid(light, 'mf-raise-confirm').click();
+	await until(light, 'the ceiling raised', (p) => tid(p, 'mf-ceiling-changed').isVisible(), 10_000);
+	check('a ceiling over 75 percent names who set it and why', /80%.*spare/.test(await text(light, 'mf-ceiling-changed')), await text(light, 'mf-ceiling-changed'));
+	await until(light, 'the plan at the new ceiling', async (p) => /80% \(/.test(await text(p, 'mf-plan')), 10_000);
+	await tid(light, 'mf-protections').scrollIntoViewIfNeeded();
+	await shot(light, 'setup_levels_changed', 'light');
+	await tid(light, 'mf-turn-widened_dips').click();
+	await tid(light, 'mf-why-widened_dips').fill('On for this climb');
+	await tid(light, 'mf-confirm-widened_dips').click();
+	await until(light, 'the protection on', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'true', 10_000);
+
+	// ---- the climb ----
+	await tid(light, 'proceed-to-run').click();
+	await until(light, 'the run screen', (p) => tid(p, 'mf-run').isVisible());
+	await until(light, 'Start offered', async (p) => (await tid(p, 'act-start').isEnabled()), 10_000);
+	await tid(light, 'act-start').click();
+	await until(light, 'the first survey playing', async (p) => (await attr(p, 'mf-run', 'data-part')) === 'opening_survey_1', 60_000, 50);
+	check('a survey is shown as playing', /Playing/.test(await text(light, 'mf-playing')), await text(light, 'mf-playing'));
+	check('Stop is in reach wherever the climb is scrolled to', await stopInReach(light));
+	await until(dark, 'the watching screen on the live run', async (p) => (await state(p)) === 'running');
+	check('a screen that only watches is offered Stop too', (await attr(dark, 'act-stop', 'aria-disabled')) !== 'true' && (await attr(dark, 'session-role', 'data-role')) === 'observer');
+	await both('climb_survey');
+	await until(light, 'a burst playing after one has ended', async (p) => (await steps(p)).length >= 1 && (await attr(p, 'mf-run', 'data-part')) === 'climb' && (await tid(p, 'mf-burst-playing').isVisible()), 120_000, 50);
+	check('the burst playing is shown as playing, its numbers to come', /Playing.*when it ends/.test(await text(light, 'mf-burst-playing')), await text(light, 'mf-burst-playing'));
+	await both('climb_playing', (p) => drawn(p, 'mf-burst-plot'));
+	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
+	const verdicts = await steps(light);
+	check('every burst has a verdict, none abrupt', verdicts.length >= 3 && verdicts.every((v) => ['as_predicted', 'level_dependent'].includes(v)), verdicts.join(', '));
+	check('the run ends at its ceiling', (await attr(light, 'mf-end', 'data-outcome')) === 'completed', await text(light, 'mf-end'));
+	const folder = await text(light, 'mf-model-folder');
+	const hash = await text(light, 'mf-model-hash');
+	check('the hash shown is the stored model\'s', JSON.parse(fs.readFileSync(path.join(folder, 'model.json'), 'utf-8')).content_hash === hash, hash.slice(0, 20));
+	await until(light, 'the responses at every level', async (p) => Number(await attr(p, 'mf-frf', 'data-levels')) === verdicts.length + 1, 30_000);
+	check('the exposure is within its budget', /of 1 min|of 60/.test(await text(light, 'mf-exposure')), await text(light, 'mf-exposure'));
+	check('nothing on the page scrolls the shell', await fits(light));
+	await both('end');
+	await both('end_plots', async (p) => {
+		await drawn(p, 'mf-burst-plot');
+		await tid(p, 'mf-burst').scrollIntoViewIfNeeded();
+		await p.locator('.climb .scroll').evaluate((e) => (e.scrollTop += 380));
+	});
+
+	// ---- the model on its page ----
+	for (const [p, theme] of [[light, 'light'], [dark, 'dark']]) {
+		await tid(p, 'mf-open-model').click();
+		await until(p, 'the model on its page', () => p.locator('[data-testid="model-page"]').first().isVisible(), 60_000);
+		check(`the stored model opens on its own page (${theme})`, (await text(p, 'model-hash')) === hash);
+		await p.waitForTimeout(1500);
+		await shot(p, 'model_page', theme);
+	}
+
+	// ---- 2: an abrupt step ----------------------------------------------------------------------------
+	await light.close();
+	await dark.close();
+	await station(servicePort, structure('Bracket-moves', 0.35, 1e-6), 4);
+	light = await openScreen(contexts.light, url('light'), true);
+	dark = await openScreen(contexts.dark, url('dark'), false);
+	await ready(light);
+	await tid(light, 'proceed-to-run').click();
+	// the same setup as the last run's, so the service still holds it: a new run from it
+	await until(light, 'the last run', async (p) => (await state(p)) === 'finished', 30_000);
+	await tid(light, 'act-reset').click();
+	await until(light, 'Start offered', async (p) => (await state(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
+	await tid(light, 'act-start').click();
+	await until(light, 'the hold', async (p) => (await state(p)) === 'held', 180_000);
+	check('an abrupt step holds the run, and says what changed', (await attr(light, 'mf-hold', 'data-what')) === 'abrupt' && (await steps(light)).at(-1) === 'abrupt', await text(light, 'mf-hold'));
+	check('going on waits for a reason', (await attr(light, 'mf-release-continue', 'aria-disabled')) === 'true', await text(light, 'mf-hold-wait'));
+	check('Stop is in reach while the run is held', await stopInReach(light));
+	check('the watching screen shows the hold and may not release it', (await tid(dark, 'mf-hold').isVisible()) && (await attr(dark, 'mf-release-continue', 'aria-disabled')) === 'true');
+	await both('hold', (p) => drawn(p, 'mf-burst-plot'));
+	const held = (await steps(light)).length;
+	await tid(light, 'mf-hold-why').fill('The mount was checked and is sound');
+	await tid(light, 'mf-release-continue').click();
+	await until(light, 'the run going on', async (p) => (await state(p)) !== 'held' || (await steps(p)).length > held, 20_000, 50);
+	check('released, the run goes on', ['running', 'finished', 'held'].includes(await state(light)), await state(light));
+	const log = async (p) => (await p.locator('[data-testid="mf-log"]').first().textContent()) ?? '';
+	await until(light, 'the reason in the log', async (p) => (await log(p)).includes('The mount was checked and is sound'), 10_000);
+	check('the reason is in the log', true);
+	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
+	check('the end is said, and the model of what was measured is stored', (await attr(light, 'mf-end', 'data-outcome')) === 'completed' && (await tid(light, 'mf-model').isVisible()), await text(light, 'mf-end'));
+	const tried = await light.locator('[data-testid^="mf-step-"]').evaluateAll((els) => els.map((e) => e.dataset.outcome));
+	check('the burst cut at the abrupt step says it was cut, and why', tried.includes('cut') && /Cut/.test(await text(light, 'mf-steps')), await text(light, 'mf-steps'));
+	await both('end_after_hold', (p) => tid(p, 'mf-steps').scrollIntoViewIfNeeded());
+	await tid(light, 'act-reset').click();
+	await until(light, 'Start offered', async (p) => (await state(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
+	await tid(light, 'act-start').click();
+	await until(light, 'the hold again', async (p) => (await state(p)) === 'held', 180_000);
+	await tid(dark, 'act-stop').click();
+	await until(light, 'the stop', async (p) => (await state(p)) === 'finished', 60_000);
+	check('the watching screen stops a held run', (await attr(light, 'mf-end', 'data-outcome')) === 'operator_stop', await text(light, 'mf-end'));
+	await both('end_stopped');
+
+	// ---- 3: a hardware station -------------------------------------------------------------------------
+	const reference = { kind: 'inline', freqs_hz: [60, 100, 140], n: 1, re: [0.001, 0.001, 0.001], im: [0, 0, 0] };
+	for (const theme of ['light', 'dark']) {
+		const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+		await ctx.addInitScript(([key, draft]) => location.protocol !== 'about:' && localStorage.setItem(key, JSON.stringify(draft)), [KEY, { ...DRAFT, drives: {}, limits: {}, identity: { design: 'Bracket' }, tests: [{ name: 'Qualification', source: 'held', same: true, tables: {}, held: { reference, from: 'Copied from the MIMO Random setup.' }, path: '' }] }]);
+		const p = await ctx.newPage();
+		await p.goto(`http://127.0.0.1:${shellPort}/?mock=1&mock_dt9837=emulator&theme=${theme}#acquire`);
+		await until(p, 'the chooser', () => tid(p, 'test-type-chooser').isVisible());
+		await tid(p, 'test-type-model_finder').click();
+		await tid(p, 'claim').click();
+		await until(p, 'control', async () => (await attr(p, 'session-role', 'data-role')) === 'controller');
+		await tid(p, 'configure-open').click();
+		await tid(p, 'station-dt9837').click();
+		await tid(p, 'station-use').click();
+		await until(p, 'the station in use', async () => /DT9837/.test(await text(p, 'station-current')), 30_000);
+		await tid(p, 'configure-back').click();
+		await until(p, 'the screen saying it runs only on the simulator', () => tid(p, 'mf-simulator-only').isVisible(), 30_000);
+		check(`on a hardware station the screen says why it does not run (${theme})`, (await attr(p, 'mf-simulator-only', 'data-reason')) === 'simulator_only' && /only on the simulator/.test(await text(p, 'mf-simulator-only')), await text(p, 'mf-simulator-only'));
+		await tid(p, 'tab-levels').click();
+		await shot(p, 'simulator_only_setup', theme);
+		await tid(p, 'proceed-to-run').click();
+		await until(p, 'the run screen', () => tid(p, 'mf-run').isVisible(), 30_000);
+		check('Start is not offered there, and says why', (await tid(p, 'act-start').isDisabled()) && (await tid(p, 'act-arm').isDisabled()) && /only on the simulator/.test(await text(p, 'run-bar')), await text(p, 'run-bar'));
+		await shot(p, 'simulator_only_run', theme);
+		await ctx.close();
+	}
+	check('no page error was raised', errors.length === 0, errors.join('; '));
+} catch (e) {
+	failed = e;
+	console.error(e);
+	for (const [k, ctx] of browser.contexts().entries()) {
+		const p = ctx.pages().at(-1);
+		if (p) await p.screenshot({ path: path.join(SHOTS, `failure_${k}.png`) }).catch(() => {});
+	}
+	console.error(errors.join('\n'), service.log.slice(-10).join(''));
+} finally {
+	await browser.close();
+	stopAll();
+	fs.rmSync(DATA_ROOT, { recursive: true, force: true });
+}
+
+const big = shots.filter((s) => s.kb > 1024);
+console.log(`\n${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots, largest ${Math.max(0, ...shots.map((s) => s.kb))} kB${big.length ? `; over 1 MB: ${big.map((s) => s.file).join(', ')}` : ''}`);
+if (failed || big.length) process.exit(1);
