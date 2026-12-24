@@ -1881,3 +1881,23 @@ fn a_survey_that_gives_no_result_is_in_the_exposure() {
         assert!((whole(&f).0 - f.driven_s()).abs() < 1e-9);
     }
 }
+
+/// A burst is made ready with the drives at zero. A stop that comes before its first
+/// frame leaves them there.
+#[test]
+fn a_stop_before_a_bursts_first_frame_drives_nothing() {
+    let c = case(Family::Unchanged);
+    let backend = Changing::new(c.sim(&c.structure), c.sim(&c.structure), f64::INFINITY);
+    let (peaks, running) = (backend.peaks.clone(), backend.running.clone());
+    let mut f = c.finder_on(c.config(), Box::new(backend));
+    until(&mut f, |f| f.playing().is_some());
+    assert_eq!(f.playing().unwrap().time_s, 0.0);
+    assert!(!running.load(Ordering::Relaxed), "the drives are off");
+    *peaks.lock().unwrap().last_mut().unwrap() = 0.0;
+    let before = f.driven_s();
+    f.drive_ramp().unwrap().request_stop();
+    f.step(1.7e9).unwrap();
+    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    assert_eq!(*peaks.lock().unwrap().last().unwrap(), 0.0);
+    assert_eq!(f.driven_s(), before);
+}

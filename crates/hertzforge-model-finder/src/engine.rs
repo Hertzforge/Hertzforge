@@ -901,7 +901,8 @@ impl ModelFinder {
     pub fn step(&mut self, unix: f64) -> Result<&FinderState, FinderError> {
         let ramp = self.drive_ramp();
         if let Some(ramp) = ramp.filter(|r| r.stop_requested().is_some() && !self.idle()) {
-            if self.playing.is_some() && ramp.moving() {
+            // A burst that has not played its first frame has its drives at zero.
+            if self.playing_s() > 0.0 && ramp.moving() {
                 // Play on while the drives come down; what is heard is only counted.
                 self.play_out()?;
                 if self.idle() {

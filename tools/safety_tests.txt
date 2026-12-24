@@ -878,6 +878,7 @@ hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the
 hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
 hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb
 hertzforge-model-finder  tests/run.rs  a_stop_asked_for_ends_the_run_with_what_it_measured  stop-ramp  a Model Finder stop ramps the drives down
+hertzforge-model-finder  tests/run.rs  a_stop_before_a_bursts_first_frame_drives_nothing  stop-ramp  a stop between two Model Finder bursts leaves the drives at zero
 hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt_in_that_burst  envelope  a change during a burst stops the climb after that burst
 hertzforge-model-finder  tests/run.rs  a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst  envelope  the frames that cut a burst are read for a change, and it stops the climb
 hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
