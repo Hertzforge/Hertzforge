@@ -305,10 +305,21 @@ try {
 	const firstUrl = url('light').replace(`:${servicePort}/`, `:${firstPort}/`);
 	light = await openScreen(first, firstUrl, true);
 	check('the first screen says what the run does to the article', /shakes the article/.test(await text(light, 'mf-does')), await text(light, 'mf-does'));
-	const top = () => light.evaluate(() => [...document.querySelectorAll('*')].filter((e) => e.scrollTop > 0 && getComputedStyle(e).overflowY !== 'auto' && getComputedStyle(e).overflowY !== 'scroll').length);
-	for (const box of (await light.locator('.aq-switch:has(input:enabled):visible').all()).slice(-3)) for (const _ of [1, 2]) await box.click();
-	for (let i = 0; i < 40; i++) await light.keyboard.press('Tab');
-	check('clicking a switch and tabbing through the page leave the shell where it was', (await top()) === 0 && (await tid(light, 'tab-channels').boundingBox()).y > 0);
+	await light.setViewportSize({ width: 1280, height: 640 });
+	// every box the shell does not mean to scroll stays at its top, with a switch far down the page in hand
+	const slid = () => light.evaluate(() => [document.scrollingElement, ...document.querySelectorAll('*')].filter((e) => e.scrollTop > 0 && !/auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => `${e.tagName}.${e.className} ${e.scrollTop}`));
+	const moved = [];
+	for (const box of await light.locator('.aq-switch:has(input:enabled):visible').all())
+		for (const _ of [1, 2]) {
+			await box.click();
+			moved.push(...(await slid()));
+		}
+	for (let i = 0; i < 60; i++) {
+		await light.keyboard.press('Tab');
+		moved.push(...(await slid()));
+	}
+	check('using a switch and tabbing through the page leave the shell where it was', !moved.length, moved.slice(0, 2).join('; '));
+	await light.setViewportSize({ width: 1440, height: 900 });
 	await tid(light, 'tab-channels').click();
 	await tid(light, 'tab-article').click();
 	await fill(tid(light, 'mf-id-design'), 'First Article');
