@@ -2019,6 +2019,20 @@ fn a_policy_with_a_band_or_a_bound_that_cannot_be_meant_is_refused() {
     );
 }
 
+#[test]
+fn a_test_whose_levels_a_person_steps_or_without_a_name_is_refused() {
+    let with = |mode: Value| {
+        let mut raw = series(&["A"]);
+        raw["tests"][0]["setup"]["schedule"]["mode"] = mode;
+        Runner::new(&raw).map(|_| ()).map_err(|p| p[0].reason)
+    };
+    assert_eq!(with(json!("auto")), Ok(()));
+    assert_eq!(with(Value::Null), Ok(()));
+    assert_eq!(with(json!("manual")), Err("manual_levels"));
+    let nameless = Runner::new(&series(&[" "])).unwrap_err();
+    assert_eq!(nameless[0].reason, "no_name", "{nameless:?}");
+}
+
 /// The hash Python's canonical JSON gives, worked out by Python.
 #[test]
 fn a_policy_is_hashed_as_the_workspace_that_wrote_it_does() {

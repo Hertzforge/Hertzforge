@@ -753,7 +753,22 @@ impl Given {
                     format!("{} states two issued references for one gauge.", t.name),
                 ));
             }
+            if t.name.trim().is_empty() {
+                out.push(problem(Some(i), "no_name", "A test has a name."));
+            }
             let schedule = t.module == "mimo_random" && t.setup.is_object();
+            let mode = &t.setup["schedule"]["mode"];
+            if schedule && !mode.is_null() && mode != "auto" {
+                out.push(problem(
+                    Some(i),
+                    "manual_levels",
+                    format!(
+                        "{}'s setup leaves its levels to a person (schedule.mode), and in a series \
+                         nobody steps them: it would stay at its first.",
+                        t.name
+                    ),
+                ));
+            }
             if schedule && !plays(&t.setup, &said.levels) {
                 out.push(problem(
                     Some(i),

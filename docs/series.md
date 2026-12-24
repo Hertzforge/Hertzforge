@@ -57,6 +57,9 @@ more. A series with one that does not is refused, `no_review_hold`.
 A policy with a band that does not go from a lower frequency to a higher one, or with a bound below 0, is
 refused, `bad_policy`: such a band holds nothing, and a band for no notch would let every notch by.
 
+Its schedule must step its levels by itself (`schedule.mode` `auto`, the default). One whose levels a
+person steps is refused, `manual_levels`: in a series nobody would.
+
 The formats `hertzforge-test-series/2` and `hertzforge-tailoring-policy/3` will carry these terms
 themselves. They are not read yet and are refused by name. The hashes of a specification, a
 derivation and a revision are Specify's: they are compared as text and never worked out here.
