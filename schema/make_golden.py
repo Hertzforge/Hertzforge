@@ -7282,9 +7282,10 @@ MODEL_FINDER_HELD = {
     'playing': None, 'next': None, 'upcoming': _mf_coming((0.0, 'ladder')),
     'progress': {'next_db': 0.0, 'levels_done': 2, 'levels_planned': 3, 'driven_s': 118.0,
                  'left_s': 59.0},
-    'surveys': [{'part': 'opening_survey_1', 'started_unix': _MF_START, 'time_s': 22.0, 'ceiling_s': 0.25},
+    'surveys': [{'part': 'opening_survey_1', 'started_unix': _MF_START, 'time_s': 22.0, 'ceiling_s': 0.25,
+                 'stage_db': 0.0},
                 {'part': 'opening_survey_2', 'started_unix': _MF_START + 24, 'time_s': 22.0,
-                 'ceiling_s': 0.25}],
+                 'ceiling_s': 0.25, 'stage_db': 0.0}],
     'repeat': {'reading': 1.5, 'noise': 1.25, 'current_below': 5.0, 'changed_above': 10.0},
     'bursts': [_mf_burst(1, -6.0, 0.375, _MF_SMOOTH, -6.5), _mf_burst(2, -3.0, 0.53125, _MF_ABRUPT, -3.5)],
     'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 134.0, 'level_db': -3.0,
@@ -7358,7 +7359,7 @@ _MF_DIFFERENT = {
                'third octave, Changed against the gates of 5.0% and 10.0%. The closing surveys ran '
                'for 44 s and did not see it coming back; a low-level survey later will show whether '
                'it recovers.',
-    'reading': 24.0,
+    'reading': 24.0, 'stage_db': 0.0,
 }
 
 #: The same run finished after a person ended the climb, its model stored.
@@ -7369,7 +7370,7 @@ MODEL_FINDER_FINISHED = {
     'upcoming': [],
     'surveys': [*MODEL_FINDER_HELD['surveys'],
                 {'part': 'closing_survey', 'started_unix': _MF_START + 200, 'time_s': 22.0,
-                 'ceiling_s': 0.25}],
+                 'ceiling_s': 0.25, 'stage_db': 0.0}],
     'exposure': {**MODEL_FINDER_HELD['exposure'], 'driven_s': 140.0, 'ceiling_s': 18.0, 'left_s': 102.0},
     'released': [{'hold': 'abrupt', 'asked_db': -3.0, 'action': 'end_climb',
                   'reason': 'The bracket may have slipped', 'by': 'Shell',
@@ -7388,7 +7389,7 @@ MODEL_FINDER_FINISHED = {
             'stopped_at': None},
 }
 
-_MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0,
+_MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0, 'stage_db': 0.0,
             'message': 'A survey taken 25 min after the run matches the opening one.'}
 
 #: That run once two surveys taken again were done: the second one matches.
@@ -7398,7 +7399,7 @@ MODEL_FINDER_CAME_BACK = {
     'clock': {**MODEL_FINDER_FINISHED['clock'], 'driven_s': 184.0},
     'surveys': [*MODEL_FINDER_FINISHED['surveys'],
                 *({'part': 'survey_again', 'started_unix': _MF_START + at, 'time_s': 22.0,
-                   'ceiling_s': 0.25} for at in (344, 1724))],
+                   'ceiling_s': 0.25, 'stage_db': 0.0} for at in (344, 1724))],
     'exposure': {**MODEL_FINDER_FINISHED['exposure'], 'driven_s': 184.0, 'ceiling_s': 18.5,
                  'left_s': 101.5},
     'closing': {**MODEL_FINDER_FINISHED['closing'], **_MF_BACK, 'verdict': 'came_back',
@@ -7409,7 +7410,7 @@ MODEL_FINDER_CAME_BACK = {
                                       'one. It differs by 8.0% in the worst third octave, Drifted '
                                       'against the gates of 5.0% and 10.0%.',
                            'reading': 8.0, 'started_unix': _MF_START + 344, 'since_run_s': 120.0,
-                           'time_s': 22.0, 'ceiling_s': 0.25, 'by': 'Shell'},
+                           'stage_db': 0.0, 'time_s': 22.0, 'ceiling_s': 0.25, 'by': 'Shell'},
                           {**_MF_BACK, 'verdict': 'current', 'started_unix': _MF_START + 1724,
                            'since_run_s': 1500.0, 'time_s': 22.0, 'ceiling_s': 0.25,
                            'by': 'Shell'}]},

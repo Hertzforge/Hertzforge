@@ -303,31 +303,36 @@
     "part": "opening_survey_1",
     "started_unix": 1700000000.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    },
    {
     "part": "opening_survey_2",
     "started_unix": 1700000024.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    },
    {
     "part": "closing_survey",
     "started_unix": 1700000200.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    },
    {
     "part": "survey_again",
     "started_unix": 1700000344.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    },
    {
     "part": "survey_again",
     "started_unix": 1700001724.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    }
   ],
   "repeat": {
@@ -653,6 +658,7 @@
    "label": "Came Back After 25 min",
    "message": "A survey taken 25 min after the run matches the opening one.",
    "reading": 2.0,
+   "stage_db": 0.0,
    "current_below": 5.0,
    "changed_above": 10.0,
    "surveys": 2,
@@ -662,7 +668,8 @@
     "size": "changed",
     "label": "Different at the End of the Run",
     "message": "The closing survey does not match the opening one. It differs by 24.0% in the worst third octave, Changed against the gates of 5.0% and 10.0%. The closing surveys ran for 44 s and did not see it coming back; a low-level survey later will show whether it recovers.",
-    "reading": 24.0
+    "reading": 24.0,
+    "stage_db": 0.0
    },
    "again": [
     {
@@ -673,6 +680,7 @@
      "reading": 8.0,
      "started_unix": 1700000344.0,
      "since_run_s": 120.0,
+     "stage_db": 0.0,
      "time_s": 22.0,
      "ceiling_s": 0.25,
      "by": "Shell"
@@ -681,6 +689,7 @@
      "label": "Came Back After 25 min",
      "size": null,
      "reading": 2.0,
+     "stage_db": 0.0,
      "message": "A survey taken 25 min after the run matches the opening one.",
      "verdict": "current",
      "started_unix": 1700001724.0,

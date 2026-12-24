@@ -85,6 +85,8 @@ pub struct Facts {
     pub budget_s: f64,
     /// `(time_s of one survey, time_s of one burst)`, as planned.
     pub planned_s: (f64, f64),
+    /// Seconds a closing survey takes on its way up to its level, as planned.
+    pub entry_s: f64,
     /// The most closing surveys the time allowance covers.
     pub most_closings: usize,
 }
@@ -115,11 +117,15 @@ impl Facts {
             ceiling_db: c.ceiling_db(),
             ladder_db: c.ladder_db.clone(),
             budget_s: r.plan.budget_s,
-            most_closings: c
-                .survey
-                .most_closings(time(|p| matches!(p, PlanPart::ClosingSurvey))),
+            most_closings: {
+                let survey_s = time(|p| matches!(p, PlanPart::OpeningSurvey(1)));
+                let closing_s = time(|p| matches!(p, PlanPart::ClosingSurvey));
+                c.survey.most_closings(survey_s, closing_s - survey_s)
+            },
+            entry_s: time(|p| matches!(p, PlanPart::ClosingSurvey))
+                - time(|p| matches!(p, PlanPart::OpeningSurvey(1))),
             planned_s: (
-                time(|p| !matches!(p, PlanPart::Level(_))),
+                time(|p| matches!(p, PlanPart::OpeningSurvey(1))),
                 time(|p| matches!(p, PlanPart::Level(_))),
             ),
         }
@@ -563,7 +569,21 @@ fn headroom(m: &ModelFinder, f: &Facts, b: &Burst, measured: &Measured) -> Vec<V
 
 pub fn survey_json(part: &str, s: &SurveyRecord) -> Value {
     json!({"part": part, "started_unix": num(s.started_unix), "time_s": num(s.time_s),
-           "ceiling_s": num(s.ceiling_s)})
+           "ceiling_s": num(s.ceiling_s), "stage_db": rounded(s.stage_db)})
+}
+
+/// Say of a survey after the climb that it was taken under the opening one's level.
+fn say_stage(v: &mut Value, s: &SurveyRecord) {
+    v["stage_db"] = rounded(s.stage_db);
+    if s.stage_db < 0.0 {
+        let said = v["message"].as_str().unwrap_or_default();
+        v["message"] = format!(
+            "{said} It was taken {:.0} dB under the opening survey's level: the next level up would \
+             have passed a response limit.",
+            -s.stage_db
+        )
+        .into();
+    }
 }
 
 /// The highest level a burst was measured at, dB under the ceiling, as it was asked for;
@@ -580,7 +600,7 @@ pub fn highest_db(m: &ModelFinder, f: &Facts) -> Option<f64> {
 /// then on the most the wait for the article may still take.
 fn surveys_left_s(m: &ModelFinder, f: &Facts) -> f64 {
     match m.closings().len() {
-        0 => 3usize.saturating_sub(m.opening().len()) as f64 * f.planned_s.0,
+        0 => 3usize.saturating_sub(m.opening().len()) as f64 * f.planned_s.0 + f.entry_s,
         n => f.most_closings.saturating_sub(n) as f64 * f.planned_s.0,
     }
 }
@@ -686,7 +706,7 @@ fn upcoming_json(f: &Facts, asked_db: f64, kind: BurstKind) -> Value {
 /// The members [`measured_json`] gives, before anything is measured.
 pub fn unmeasured_json(f: &Facts) -> Map<String, Value> {
     let levels = f.ladder_db.len();
-    let left = 3.0 * f.planned_s.0 + levels as f64 * f.planned_s.1;
+    let left = 3.0 * f.planned_s.0 + f.entry_s + levels as f64 * f.planned_s.1;
     let ladder = f.ladder_db.iter();
     let coming: Vec<Value> = ladder
         .map(|db| upcoming_json(f, *db, BurstKind::Ladder))
@@ -782,6 +802,7 @@ fn closing_json(f: &Facts, c: &Closing, may_survey_again: bool) -> Value {
         .into();
     }
     say_aside(&mut v, &c.set_aside);
+    say_stage(&mut v, &c.last().0);
     v["surveys"] = c.taken.len().into();
     v["after_s"] = num(c.after_s());
     v["original"] = Value::Null;
@@ -832,6 +853,7 @@ pub fn again_json(
         o.remove("changed_above");
     }
     say_aside(&mut v, &a.set_aside);
+    say_stage(&mut v, &a.survey);
     v["started_unix"] = num(a.survey.started_unix);
     v["since_run_s"] = num(since_run_s.max(0.0));
     v["time_s"] = num(a.survey.time_s);
@@ -853,7 +875,8 @@ pub fn add_again(closing: &mut Value, again: &[Value]) {
     if last["verdict"] != "current" {
         return;
     }
-    const READ: [&str; 6] = [
+    const READ: [&str; 7] = [
+        "stage_db",
         "verdict",
         "size",
         "label",
@@ -1429,6 +1452,7 @@ mod tests {
             budget_s: 1.0,
             planned_s: (0.0, 0.0),
             most_closings: 3,
+            entry_s: 0.0,
         }
     }
 
@@ -1537,6 +1561,8 @@ mod tests {
                     started_unix: 0.0,
                     time_s: 21.0,
                     ceiling_s: 0.1,
+                    entry_s: 0.0,
+                    stage_db: 0.0,
                 };
                 (time, check(*v, 0.3, 0.3))
             };
@@ -1592,6 +1618,8 @@ mod tests {
                     started_unix: 0.0,
                     time_s: 21.0,
                     ceiling_s: 0.1,
+                    entry_s: 0.0,
+                    stage_db: 0.0,
                 };
                 let taken = vec![(time, check(verdict, 0.3, 0.3)); 3];
                 let v = closing_json(
@@ -1617,6 +1645,8 @@ mod tests {
             started_unix: 1000.0,
             time_s: 21.0,
             ceiling_s: 0.1,
+            entry_s: 0.0,
+            stage_db: 0.0,
         };
         let at_end = Closing {
             taken: vec![(survey, check(Judged::Changed, 0.3, 0.3))],

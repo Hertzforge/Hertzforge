@@ -309,13 +309,15 @@
     "part": "opening_survey_1",
     "started_unix": 1700000000.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    },
    {
     "part": "opening_survey_2",
     "started_unix": 1700000024.0,
     "time_s": 22.0,
-    "ceiling_s": 0.25
+    "ceiling_s": 0.25,
+    "stage_db": 0.0
    }
   ],
   "repeat": {

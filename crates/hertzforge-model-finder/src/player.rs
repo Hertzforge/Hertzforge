@@ -6,6 +6,7 @@
 //! abort and the inputs' overloads.
 
 use crate::config::FinderConfig;
+use crate::inside::{Excess, Guard, Inside, Known, Watched, DOWN_DB, DOWN_S};
 use crate::live::StoppedAt;
 use crate::words;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -19,7 +20,7 @@ use hertzforge_random::service::engine::{
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_sdm::HermitianStack;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The most frames the lag search looks back.
 const MAX_LAG_FRAMES: usize = 4096;
@@ -60,6 +61,8 @@ pub(crate) struct Chunk {
     pub seconds: f64,
     /// Channels whose input was overloaded.
     pub overloads: Vec<u32>,
+    /// What the watch inside the frame length cut the drives on, now or before.
+    pub excess: Option<Excess>,
 }
 
 /// What a trip left of the frame length it met.
@@ -92,12 +95,30 @@ pub(crate) struct Player {
     heard: Signals,
     stopped: Option<StoppedAt>,
     cut_short: Option<CutShort>,
-    /// The end of the last steady chunk, for the frame that straddles two.
+    /// The last frame length of steady drive: its end is the start of the frame that
+    /// straddles two chunks.
     overlap: Option<(Signals, Signals)>,
+    /// The watch inside a frame length, when the run has one.
+    inside: Option<Arc<Mutex<Inside>>>,
 }
 
 /// One record per channel.
 type Signals = Vec<Vec<f64>>;
+
+fn held(watch: &Mutex<Inside>) -> MutexGuard<'_, Inside> {
+    watch.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The last `frames` samples of each stream as a response `lag` samples later hears them.
+fn aligned(streams: &[Vec<f64>], frames: usize, lag: usize) -> Signals {
+    let one = |s: &Vec<f64>| {
+        let start = s.len() - frames;
+        (start..s.len())
+            .map(|t| t.checked_sub(lag).map_or(0.0, |i| s[i]))
+            .collect()
+    };
+    streams.iter().map(one).collect()
+}
 
 /// The mean square of `x` about its mean.
 fn mean_square(x: &[f64]) -> f64 {
@@ -107,8 +128,10 @@ fn mean_square(x: &[f64]) -> f64 {
 }
 
 impl Player {
+    /// `limit` is the full-level limit the watch inside a frame length holds to.
     pub fn open(
         cfg: &FinderConfig,
+        limit: &[f64],
         table: &ChannelTable,
         lc: &LoopConfig,
         backend: Box<dyn Backend>,
@@ -118,7 +141,7 @@ impl Player {
         lc.blocks_per_window = 1;
         lc.overlap = 0.5;
         let df = lc.df();
-        let plant = PlantLoop::open_outputs(backend, station, &mut lc, table.clone())?;
+        let mut plant = PlantLoop::open_outputs(backend, station, &mut lc, table.clone())?;
         if (lc.df() - df).abs() > 1e-9 * df {
             return Err(format!(
                 "the station runs at {} Hz and the references are built on another rate; set the \
@@ -141,9 +164,27 @@ impl Player {
         let slot = |g: &u32| inputs.iter().position(|(c, _)| c == g);
         let gauges = cfg.gauges();
         let slots = gauges.iter().map(|g| slot(g).expect("validated"));
-        let slots = slots.collect();
+        let slots: Vec<usize> = slots.collect();
         let band = cfg.series[0].spec.band;
         let kinematic = KinematicMonitor::new(table, lc.fs_hz, 5.0, 1, 5.0);
+        let ramp = Arc::new(DriveRamp::new(STOP_DEPTH_DB, cfg.burst.stop_ramp_s));
+        let guarded = cfg.trial.frame_watch.is_some() && cfg.protections.measured_limit.is_some();
+        let inside = guarded.then(|| {
+            let set = Watched {
+                slots: slots[..cfg.n_watched()].to_vec(),
+                drives: cfg.drives.len(),
+                limit: limit.to_vec(),
+                band,
+                nfft: lc.nfft,
+                fs_hz: lc.fs_hz,
+            };
+            Inside::new(set, ramp.clone())
+        });
+        if let Some(watch) = inside.clone() {
+            plant.set_block_observer(Some(Arc::new(move |block: &[f32], frames: usize| {
+                held(&watch).hear(block, frames);
+            })));
+        }
         Ok(Player {
             synth: DriveSynth::with_outputs(&lc, cfg.drives.len()),
             estimator: SdmEstimator::with_window(
@@ -154,7 +195,7 @@ impl Player {
                 band,
             ),
             kinematic: kinematic.is_active().then_some(kinematic),
-            ramp: Arc::new(DriveRamp::new(STOP_DEPTH_DB, cfg.burst.stop_ramp_s)),
+            ramp,
             slots,
             inputs,
             overload_fraction: cfg.overload_fraction,
@@ -171,6 +212,7 @@ impl Player {
             stopped: None,
             cut_short: None,
             overlap: None,
+            inside,
             plant,
             lc,
             band,
@@ -225,6 +267,10 @@ impl Player {
     /// a new signal, from zero, with its own seed.
     pub fn stop(&mut self, next_seed: u64) {
         self.plant.suspend();
+        self.ramp.set(0.0);
+        if let Some(watch) = &self.inside {
+            held(watch).clear();
+        }
         self.lc.cola_seed = next_seed;
         self.synth = DriveSynth::with_outputs(&self.lc, self.peaks.len());
         self.drive_tail.iter_mut().for_each(Vec::clear);
@@ -232,9 +278,35 @@ impl Player {
         self.overlap = None;
     }
 
+    /// One frame length in which the drives go down and the article is heard ringing. The
+    /// outputs are still to be stopped after it.
+    pub fn fall(&mut self, factor: &DriveFactor) -> Result<Chunk, Trip> {
+        self.guard(None, Known::default());
+        self.ramp.ramp_to(-DOWN_DB, DOWN_DB / DOWN_S);
+        let fell = self.play(factor);
+        if fell.is_err() {
+            self.ramp.set(0.0);
+        }
+        fell
+    }
+
     /// The next chunk is at another level: no frame may straddle the change.
     pub fn level_changes(&mut self) {
         self.overlap = None;
+    }
+
+    /// Whether a frame length is watched as it is played, how far over a limit one frame
+    /// then cuts, and what the article is taken to do.
+    pub fn guard(&mut self, guard: Option<Guard>, known: Known) {
+        if let Some(watch) = &self.inside {
+            let mut watch = held(watch);
+            watch.guard(guard);
+            watch.know(known);
+        }
+    }
+    /// Whether the run has that watch.
+    pub fn watches_inside(&self) -> bool {
+        self.inside.is_some()
     }
 
     /// The synthesizer's factor of a drive matrix over the whole grid.
@@ -281,6 +353,13 @@ impl Player {
         }
         let driven = (fed.len() + leadin.len() + record.len()) / n;
         self.plant.set_drive_ramp(Some((self.ramp.clone(), 0.0)));
+        if let Some(watch) = &self.inside {
+            let told = match self.need_lag {
+                true => Vec::new(),
+                false => aligned(&streams, frames, self.lag),
+            };
+            held(watch).begin(told, before.is_none());
+        }
         let seg = self.plant.run_segment(leadin, record);
         self.plant.keep_fed(filler);
         let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
@@ -314,15 +393,7 @@ impl Player {
             self.lag = whitened_lag(&few, &streams[0], self.band, self.lc.nfft, most);
             self.need_lag = have < LAG_WINDOW;
         }
-        let drives: Vec<Vec<f64>> = streams
-            .iter()
-            .map(|s| {
-                let start = s.len() - frames;
-                (start..s.len())
-                    .map(|t| t.checked_sub(self.lag).map_or(0.0, |i| s[i]))
-                    .collect()
-            })
-            .collect();
+        let drives = aligned(&streams, frames, self.lag);
         for (d, (channel, limit_v)) in drives.iter().zip(&self.aborts) {
             let rms_v = (d.iter().map(|x| x * x).sum::<f64>() / frames as f64).sqrt();
             if rms_v >= *limit_v {
@@ -348,6 +419,7 @@ impl Player {
             mean_square: responses.iter().map(|r| mean_square(r)).collect(),
             seconds: driven as f64 / self.lc.fs_hz,
             overloads: self.overloaded(&seg),
+            excess: self.inside.as_ref().and_then(|w| held(w).excess()),
             responses,
             drives,
         })
@@ -408,23 +480,43 @@ impl Player {
     /// The averages of one steady chunk, with the frame that straddles the one before
     /// it where they join.
     pub fn estimate(&mut self, chunk: Chunk) -> Estimate {
-        let half = self.lc.nfft / 2;
-        let join = |tails: &[Vec<f64>], now: &[Vec<f64>]| -> Vec<Vec<f64>> {
-            tails
-                .iter()
-                .zip(now)
-                .map(|(t, x)| [&t[..], &x[..]].concat())
+        let (n, half) = (self.lc.nfft, self.lc.nfft / 2);
+        let join = |tails: &[Vec<f64>], now: &[Vec<f64>]| -> Signals {
+            let both = tails.iter().zip(now);
+            both.map(|(t, x)| [&t[t.len() - half..], &x[..]].concat())
                 .collect()
         };
         let (r, d) = match self.overlap.take() {
             Some((r, d)) => (join(&r, &chunk.responses), join(&d, &chunk.drives)),
             None => (chunk.responses, chunk.drives),
         };
-        let tail = |x: &[Vec<f64>]| x.iter().map(|v| v[v.len() - half..].to_vec()).collect();
+        let tail = |x: &[Vec<f64>]| x.iter().map(|v| v[v.len() - n..].to_vec()).collect();
         self.overlap = Some((tail(&r), tail(&d)));
+        self.averages(&r, &d)
+    }
+
+    /// The averages of the frame and a half that end where the watch cut a chunk, its first
+    /// `before` samples; none when the drive had not stood as long at its level.
+    pub fn estimate_to_cut(&self, chunk: &Chunk, before: usize) -> Option<Estimate> {
+        let n = self.lc.nfft;
+        let none = (Vec::new(), Vec::new());
+        let (r, d) = self.overlap.as_ref().unwrap_or(&none);
+        let end = |held: &[Vec<f64>], now: &[Vec<f64>]| -> Signals {
+            let one = |(k, x): (usize, &Vec<f64>)| {
+                let held = held.get(k).map_or(&[][..], Vec::as_slice);
+                let all = [held, &x[..before.min(x.len())]].concat();
+                all[all.len().saturating_sub(n + n / 2)..].to_vec()
+            };
+            now.iter().enumerate().map(one).collect()
+        };
+        let (r, d) = (end(r, &chunk.responses), end(d, &chunk.drives));
+        (r[0].len() >= n).then(|| self.averages(&r, &d))
+    }
+
+    /// Every gauge with every other: the model keeps the whole matrix.
+    fn averages(&self, r: &[Vec<f64>], d: &[Vec<f64>]) -> Estimate {
         let r: Vec<&[f64]> = r.iter().map(Vec::as_slice).collect();
         let d: Vec<&[f64]> = d.iter().map(Vec::as_slice).collect();
-        // Every gauge with every other: the model keeps the whole matrix.
         self.estimator.estimate(&r, r.len(), &d)
     }
 }

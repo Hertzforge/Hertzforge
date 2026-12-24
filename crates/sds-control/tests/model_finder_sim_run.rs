@@ -30,7 +30,7 @@ fn assert_events(b: &Bench, schema: &Schema) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
     let schema = Schema::load();
-    let mut b = Bench::new("smooth", 0.24, 0.0).await;
+    let mut b = Bench::remembering("smooth", 0.24, 0.1).await;
     let dry = b
         .person
         .ok(

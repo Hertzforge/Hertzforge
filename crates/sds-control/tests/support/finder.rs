@@ -248,8 +248,14 @@ impl Bench {
     /// [`Bench::new`], unpaced, with a structure that is still coming back when the closing
     /// surveys end.
     pub async fn slow(name: &str, fraction: f64) -> Bench {
+        Bench::remembering(name, fraction, 0.004).await
+    }
+
+    /// [`Bench::new`], unpaced, with `smoothing` for the weight of the newest second in what
+    /// the structure remembers: the smaller, the longer it takes to come back.
+    pub async fn remembering(name: &str, fraction: f64, smoothing: f64) -> Bench {
         let mut plant = softening(StandardPlant::Modal4x4.build(), fraction);
-        plant.softening.as_mut().unwrap().smoothing = 0.004;
+        plant.softening.as_mut().unwrap().smoothing = smoothing;
         Bench::on(name, &structure(&plant), rows(), 0.0, LONG).await
     }
 

@@ -1705,6 +1705,7 @@ dependencies = [
  "hertzforge-article-model",
  "hertzforge-breakpoints",
  "hertzforge-channel-table",
+ "hertzforge-dsp",
  "hertzforge-hal",
  "hertzforge-hal-sim",
  "hertzforge-mimo-random",

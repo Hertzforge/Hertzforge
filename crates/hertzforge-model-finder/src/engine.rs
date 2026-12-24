@@ -10,9 +10,10 @@
 //! climb and the closing survey: `next_part` is the one place that orders the parts.
 
 use crate::config::{at_level, BurstLaw, FinderConfig};
+use crate::inside::{Excess, Guard, Known, DOWN_S};
 use crate::level::{self, compare, InHand, Measured};
 use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
-use crate::plan::{burst_s, entry_frames, frames_s, Plan};
+use crate::plan::{burst_s, entry_frames, frames_s, survey_entry_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::refusal::{self, BurstRefusal, Ending, Refusal};
 use crate::shape::{moved_worst, shape, ShapeInput, Shaper, Shaping};
@@ -303,6 +304,11 @@ pub struct SurveyRecord {
     pub started_unix: f64,
     pub time_s: f64,
     pub ceiling_s: f64,
+    /// Seconds of it at entry levels, after the climb.
+    pub entry_s: f64,
+    /// The level it was taken at, dB against the opening one's: under 0 when the next level
+    /// up would have passed a limit.
+    pub stage_db: f64,
 }
 
 /// The closing survey, taken again until the article matches what it was or the time or
@@ -317,6 +323,18 @@ pub struct Closing {
     pub coming_back: bool,
     /// The gauges that were not counted.
     pub set_aside: Vec<GaugeAside>,
+}
+
+impl SurveyRecord {
+    fn of(p: &Playing) -> SurveyRecord {
+        SurveyRecord {
+            started_unix: p.started_unix,
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+            entry_s: p.entry_s,
+            stage_db: p.db(),
+        }
+    }
 }
 
 impl Closing {
@@ -402,11 +420,15 @@ struct Playing {
     /// Seconds each of `parts` took, the settling before the first in it.
     part_s: Vec<f64>,
     settle_s: f64,
+    /// Seconds at the levels before this one.
+    entry_s: f64,
     /// Frame lengths of that settling so far.
     settled: usize,
     /// Frames averaged at the levels before this one.
     earlier: usize,
     seed: u64,
+    /// The watch inside a frame length has cut it.
+    cut_inside: bool,
     /// Signals played before this one, and what the first of them measured.
     repeats: usize,
     first: Option<FirstSignal>,
@@ -497,6 +519,8 @@ pub struct ModelFinder {
     made_ready: Option<(Rung, Ready)>,
     /// Frame lengths left to wait at zero drive for an article that was driven too far.
     rest: usize,
+    /// What the run is held for once the article has rung down.
+    hold_after: Option<Hold>,
     /// A person took an abrupt step as the model: the next burst grows by the step alone.
     accepted: bool,
     /// The most drive power of each line after a cut.
@@ -601,6 +625,7 @@ impl ModelFinder {
             survey_steps: 0,
             survey_rise_db: 0.0,
             rest: 0,
+            hold_after: None,
             accepted: false,
             most: None,
             survey_set: false,
@@ -727,6 +752,10 @@ impl ModelFinder {
         self.pending.as_ref()?;
         let p = self.playing.as_ref()?;
         Some((p.db(), p.acc.as_ref().map_or(0, |e| e.frames)))
+    }
+    /// The drives are at zero and the article is read while it rings down after a cut.
+    pub fn resting(&self) -> bool {
+        self.playing.is_none() && self.rest > 0
     }
     /// The burst in progress; none between bursts and outside the climb.
     pub fn playing(&self) -> Option<NowPlaying> {
@@ -890,7 +919,8 @@ impl ModelFinder {
                     .into(),
             ));
         }
-        let player = Player::open(&self.cfg, &self.table, &self.lc, backend, self.station);
+        let (cfg, limit) = (&self.cfg, &self.limit);
+        let player = Player::open(cfg, limit, &self.table, &self.lc, backend, self.station);
         self.player = Some(player.map_err(FinderError::Station)?);
         self.state = FinderState::Noise;
         Ok(())
@@ -1006,16 +1036,19 @@ impl ModelFinder {
         self.plays += 1;
         let mut lc = self.lc.clone();
         lc.cola_seed = self.next_seed();
-        let player = Player::open(&self.cfg, &self.table, &lc, backend, self.station);
+        let (cfg, limit) = (&self.cfg, &self.limit);
+        let player = Player::open(cfg, limit, &self.table, &lc, backend, self.station);
         let mut player = player.map_err(FinderError::Station)?;
         player.find_lag();
         self.player = Some(player);
         self.playing = None;
-        self.rest = 0;
+        (self.rest, self.hold_after) = (0, None);
         let survey = SurveyRecord {
             started_unix: unix,
             time_s: 0.0,
             ceiling_s: 0.0,
+            entry_s: 0.0,
+            stage_db: 0.0,
         };
         self.again = Some(TakenAgain { ending, survey });
         self.state = FinderState::SurveyAgain;
@@ -1043,7 +1076,10 @@ impl ModelFinder {
             self.end_again(Err("It was stopped.".into()));
             return down;
         }
-        let did = self.survey_step(None, unix);
+        let did = match self.resting() {
+            true => self.rest_step(),
+            false => self.survey_step(None, unix),
+        };
         let why = match (&did, &self.state) {
             (Err(e), _) => e.to_string(),
             (_, FinderState::Held(Hold::SurveyOverLimit(at))) => format!(
@@ -1155,9 +1191,9 @@ impl ModelFinder {
             return Ok(&self.state);
         }
         let was_idle = self.idle();
-        let resting = self.playing.is_none() && self.rest > 0;
+        let resting = self.resting();
         let did = match self.state.clone() {
-            FinderState::Climb | FinderState::ClosingSurvey if resting => self.rest_step(),
+            _ if resting && !was_idle => self.rest_step(),
             FinderState::Noise => self.noise_step(),
             FinderState::OpeningSurvey(n) => self.survey_step(Some(n), unix),
             FinderState::ClosingSurvey => self.survey_step(None, unix),
@@ -1200,6 +1236,26 @@ impl ModelFinder {
         self.player()?.stop(seed);
         self.playing = None;
         Ok(())
+    }
+
+    /// Take the drives of `p` down and stop them, in this one step so that nothing is left
+    /// playing. `false` when a protection ended the run on the way.
+    fn end_play(&mut self, p: &mut Playing) -> Result<bool, FinderError> {
+        if !p.cut_inside {
+            match self.player()?.fall(&p.factor) {
+                Ok(c) => {
+                    // What is driven is the fall; the rest of the frame length is silence.
+                    let share = c.mean_square.iter().map(|m| m * c.seconds / DOWN_S);
+                    self.count(p, DOWN_S, &share.collect::<Vec<_>>());
+                }
+                Err(trip) => {
+                    self.tripped(p.clone(), trip);
+                    return Ok(false);
+                }
+            }
+        }
+        self.stop_drives()?;
+        Ok(true)
     }
 
     /// Keep what a stopped burst was, so that its exposure is not lost.
@@ -1251,16 +1307,13 @@ impl ModelFinder {
             1 => ClimbPart::OpeningSurvey,
             _ => ClimbPart::ClosingSurvey,
         };
-        let record = SurveyRecord {
-            started_unix: p.started_unix,
-            time_s: p.time_s,
-            ceiling_s: p.ceiling_s,
-        };
+        let record = SurveyRecord::of(&p);
         self.unfinished.push((part, record));
     }
 
     /// Play a chunk; a trip ends the run and gives `None`.
     fn play(&mut self, factor: &DriveFactor) -> Result<Option<Chunk>, FinderError> {
+        self.player()?.guard(None, Known::default());
         match self.player()?.play(factor) {
             Ok(c) => Ok(Some(c)),
             Err(trip) => {
@@ -1296,6 +1349,9 @@ impl ModelFinder {
         }
         if self.rest == 0 {
             self.stop_drives()?;
+            if let Some(why) = self.hold_after.take() {
+                self.hold(why);
+            }
         }
         Ok(())
     }
@@ -1361,6 +1417,7 @@ impl ModelFinder {
             dose: DoseSum::default(),
             part_s: Vec::new(),
             settle_s: 0.0,
+            entry_s: 0.0,
             settled: 0,
             earlier: 0,
             seed: if self.plays == 0 {
@@ -1368,6 +1425,7 @@ impl ModelFinder {
             } else {
                 self.next_seed()
             },
+            cut_inside: false,
             repeats: 0,
             first: None,
         });
@@ -1432,6 +1490,19 @@ impl ModelFinder {
     /// the run.
     fn listen(&mut self, frames: usize) -> Result<Option<Heard>, FinderError> {
         let mut p = self.playing.take().expect("something is playing");
+        if self.player()?.watches_inside() {
+            // As far over as one frame alone must read, with the looks inside it counted.
+            let looks = 8.0 * self.looks(frames, p.stages.len());
+            let lines = ((self.band.1 - self.band.0) * self.cfg.n_watched()) as f64;
+            let set = self.cfg.protections.measured_limit;
+            let guard = set.zip(self.cfg.trial.frame_watch).map(|(m, w)| Guard {
+                alone: scatter_ratio(1, m.false_cut / (lines * looks))
+                    * 10f64.powf(-m.early_db / 10.0),
+                changed: 10f64.powf(w.changed_db / 10.0),
+            });
+            let known = self.known_at(&p.target());
+            self.player()?.guard(guard, known);
+        }
         let chunk = match self.player()?.play(&p.factor) {
             Ok(chunk) => chunk,
             Err(trip) => {
@@ -1445,9 +1516,103 @@ impl ModelFinder {
         heard.map(Some)
     }
 
+    /// What the article is taken to do under `drive`: in a burst what it did at the level
+    /// before, in a survey what it did in the first one, which set the survey's level.
+    fn known_at(&self, drive: &HermitianStack) -> Known {
+        let held = match self.pending {
+            Some(_) => self.hand.as_ref(),
+            None => self.levels.first().map(|l| &l.response),
+        };
+        let Some(held) = held else {
+            return Known::default();
+        };
+        let (watched, drives) = (self.cfg.n_watched(), self.cfg.drives.len());
+        let gauges = held.response.rows();
+        let said = guards::predict_limits(&held.response, drive, self.band);
+        let mut known = Known::default();
+        for line in self.band.0..self.band.1 {
+            for gauge in 0..watched {
+                known
+                    .response
+                    .extend((0..drives).map(|d| held.response.get(line, gauge, d)));
+                let limit = self.limit[line * watched + gauge];
+                known.expected.push(said[line * gauges + gauge] / limit);
+            }
+        }
+        known
+    }
+
+    /// The watch inside a frame length cut the drives. The frame length is over by now, and
+    /// one that was cut near its end is followed by another, so that the reading shows the
+    /// excess and not only that there is one.
+    fn read_cut(
+        &mut self,
+        p: &mut Playing,
+        chunk: Chunk,
+        met: Excess,
+    ) -> Result<Heard, FinderError> {
+        let (watched, band) = (self.cfg.n_watched(), self.band);
+        let lines = (band.1 - band.0) * watched;
+        let chance = 0.01 / lines as f64;
+        let stage_db = p.db();
+        let first = !std::mem::replace(&mut p.cut_inside, true);
+        let last = first.then(|| self.player.as_ref()?.estimate_to_cut(&chunk, met.before));
+        let seconds = chunk.seconds + std::mem::take(&mut p.settle_s);
+        let e = self.player()?.estimate(chunk);
+        let gauges = e.g_rd.rows();
+        let limit = &self.limit;
+        let ratio = |power: &[f64], k: usize| {
+            let (line, gauge) = (band.0 + k / watched, k % watched);
+            power[line * gauges + gauge] / limit[line * watched + gauge]
+        };
+        // What the frame length held after the cut is in it: that is what the article took.
+        let whole = Some((e.frames, chance));
+        p.dose.add(lines, |k| ratio(&e.auto, k), seconds, whole);
+        if first {
+            if !p.parts.is_empty() {
+                let (power, n) = p.latest(p.parts.len());
+                let took: f64 = p.part_s.iter().sum();
+                let before = Some((n, chance));
+                p.dose.add(lines, |k| ratio(&power, k), took, before);
+                let at = worst_line(&power, gauges, limit, watched, band);
+                if p.worst.is_none_or(|w| at.over_db > w.at.over_db) {
+                    p.worst = Some(WorstMeasured {
+                        at,
+                        frames: n,
+                        stage_db,
+                    });
+                }
+            }
+            // The frames that cut are where a change shows.
+            if let (Some(Some(last)), false) = (last, p.settling) {
+                p.parts.push(last);
+                p.part_s.push(0.0);
+            }
+            if met.after < self.lc.nfft / 2 {
+                return Ok(Heard::Going);
+            }
+        }
+        let reading = WorstMeasured {
+            at: met.at,
+            frames: 1,
+            stage_db,
+        };
+        let past = met.at.over_db - met.margin_db;
+        if p.highest.is_none_or(|(_, was)| past > was) {
+            p.highest = Some((reading, past));
+        }
+        if p.worst.is_none_or(|w| met.at.over_db > w.at.over_db) {
+            p.worst = Some(reading);
+        }
+        Ok(Heard::Cut(met.at, CutOn::RunningSpectrum))
+    }
+
     fn read(&mut self, p: &mut Playing, chunk: Chunk, frames: usize) -> Result<Heard, FinderError> {
         if !chunk.overloads.is_empty() {
             return Ok(Heard::Overloaded(chunk.overloads));
+        }
+        if let Some(met) = chunk.excess {
+            return self.read_cut(p, chunk, met);
         }
         let (watched, band) = (self.cfg.n_watched(), self.band);
         let seconds = chunk.seconds;
@@ -1573,7 +1738,8 @@ impl ModelFinder {
                             over_db: w.over_db + up,
                             ..w
                         });
-                    } else if self.cfg.protections.widened_dips.is_some() {
+                    } else if self.cfg.protections.widened_dips.is_some() && self.pending.is_some()
+                    {
                         let next = at_level(&p.drive, next_db);
                         let shift = set.move_shift;
                         let w = moved_worst(&m, &next, limit, watched, band, shift);
@@ -1641,6 +1807,7 @@ impl ModelFinder {
         p.acc = Some(acc);
         if done && !leaves {
             p.stage += 1;
+            p.entry_s = p.time_s;
             p.earlier += n;
             p.acc = None;
             p.parts.clear();
@@ -1697,7 +1864,15 @@ impl ModelFinder {
                 self.player()?.find_lag();
             }
             let drive = self.survey_drive();
-            self.begin(drive, vec![0.0], unix)?;
+            let mut stages = Vec::new();
+            // One taken at its own level just before says that this one may go there.
+            let there = self.closings.last().is_some_and(|(s, _)| s.stage_db == 0.0);
+            let limited = self.cfg.protections.measured_limit.is_some();
+            if opening.is_none() && limited && !there {
+                stages.extend(s.entry_db);
+            }
+            stages.push(0.0);
+            self.begin(drive, stages, unix)?;
         }
         if first && !self.survey_set {
             return self.survey_level_step();
@@ -1711,7 +1886,7 @@ impl ModelFinder {
             (Heard::Cut(..), true) => Some(-SURVEY_BACK_OFF_DB),
             (Heard::Complete, true) => p
                 .worst_expected
-                .map(|w| -(w.over_db + s.line_margin_db))
+                .map(|w| p.db() - (w.over_db + s.line_margin_db))
                 .filter(|db| *db < 0.0),
             _ => None,
         };
@@ -1732,9 +1907,14 @@ impl ModelFinder {
         match heard {
             Heard::Going => return Ok(()),
             Heard::Cut(at, _) => {
+                let mut p = self.playing.take().expect("playing");
+                if !self.end_play(&mut p)? {
+                    return Ok(());
+                }
+                self.playing = Some(p);
                 self.set_aside();
-                self.stop_drives()?;
-                self.hold(Hold::SurveyOverLimit(at));
+                self.rest = MOST_REST;
+                self.hold_after = Some(Hold::SurveyOverLimit(at));
                 return Ok(());
             }
             Heard::Overloaded(channels) => {
@@ -1751,11 +1931,17 @@ impl ModelFinder {
             p.time_s += self.survey_time.0;
             p.ceiling_s += self.survey_time.1;
         }
-        let record = SurveyRecord {
-            started_unix: p.started_unix,
-            time_s: p.time_s,
-            ceiling_s: p.ceiling_s,
-        };
+        let record = SurveyRecord::of(&p);
+        if let Some(at) = p.held {
+            self.note(format!(
+                "A survey after the climb was taken {:.0} dB under the opening one's level: at the \
+                 next level up gauge {} would have read {:.1} dB over its limit at {:.1} Hz.",
+                -record.stage_db,
+                self.cfg.gauges()[at.gauge],
+                at.over_db,
+                at.line as f64 * self.df_hz
+            ));
+        }
         let acc = p.acc.take().expect("a complete play has averages");
         let measured = Measured::new(acc, self.band).map_err(numbers)?;
         if opening.is_some() {
@@ -1838,7 +2024,8 @@ impl ModelFinder {
         } else {
             self.fall_out(&measured.est);
             let c = self.against_uncounted(&stored, &again)?;
-            if self.again.is_some() {
+            if let Some(again) = &mut self.again {
+                (again.survey.entry_s, again.survey.stage_db) = (record.entry_s, record.stage_db);
                 self.end_again(Ok(c));
                 return Ok(());
             }
@@ -1973,6 +2160,12 @@ impl ModelFinder {
             // The delay again, now that the response is well over the noise.
             self.player()?.find_lag();
             p.settling = true;
+            // Few frames do not tell a line near its limit from one well over it.
+            if at.over_db > -s.line_margin_db && self.cfg.protections.measured_limit.is_some() {
+                p.stages = [&s.entry_db[..], &[0.0]].concat();
+                let lower = p.target();
+                p.factor = self.player()?.factor(&lower).map_err(numbers)?;
+            }
             self.playing = Some(p);
             return Ok(());
         }
@@ -2257,9 +2450,10 @@ impl ModelFinder {
         if !self.closings.last().is_some_and(away) {
             return Wait::Over;
         }
-        let longest = self.closings.iter().map(|(s, _)| s.time_s);
+        let longest = self.closings.iter().map(|(s, _)| s.time_s - s.entry_s);
         let longest = longest.fold(0.0, f64::max);
-        if self.closings.len() >= self.cfg.survey.most_closings(longest) {
+        let entry: f64 = self.closings.iter().map(|(s, _)| s.entry_s).sum();
+        if self.closings.len() >= self.cfg.survey.most_closings(longest, entry) {
             Wait::OutOfTime
         } else if self.exposure_s + self.closing_s() > self.budget_s() {
             Wait::OutOfExposure
@@ -2288,9 +2482,9 @@ impl ModelFinder {
     fn closing_s(&self) -> f64 {
         let frame_s = self.lc.nfft as f64 / self.lc.fs_hz;
         let measured = self.opening.iter().map(|s| s.ceiling_s).fold(0.0, f64::max);
-        let planned = (frames_s(self.cfg.survey.frames, frame_s) + 2.0 * frame_s)
-            * 10f64.powf(-self.cfg.survey.below_ceiling_db / 10.0);
-        measured.max(planned)
+        let survey_s = frames_s(self.cfg.survey.frames, frame_s) + 2.0 * frame_s;
+        let planned = survey_s * 10f64.powf(-self.cfg.survey.below_ceiling_db / 10.0);
+        measured.max(planned) * (1.0 + survey_entry_s(&self.cfg, frame_s).1 / survey_s)
     }
 
     fn climb_step(&mut self, unix: f64) -> Result<(), FinderError> {
@@ -2309,7 +2503,11 @@ impl ModelFinder {
             return Ok(());
         }
         let mut p = self.playing.take().expect("playing");
-        self.stop_drives()?;
+        if matches!(heard, Heard::Overloaded(_)) {
+            self.stop_drives()?;
+        } else if !self.end_play(&mut p)? {
+            return Ok(());
+        }
         if matches!(heard, Heard::Complete) {
             if self.repeats_left(&p) {
                 return self.repeat_from_rest(p);
@@ -2339,6 +2537,7 @@ impl ModelFinder {
         p.settled = 0;
         p.settle_s = 0.0;
         p.earlier = 0;
+        p.entry_s = p.time_s;
         p.part_s.clear();
         p.factor = self.player()?.factor(&p.target()).map_err(numbers)?;
         self.playing = Some(p);

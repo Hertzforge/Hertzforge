@@ -15,6 +15,7 @@ description = "The Model Finder measurement: low-level surveys and a climb of sh
 hertzforge-article-model = { path = "../hertzforge-article-model" }
 hertzforge-breakpoints = { path = "../hertzforge-breakpoints" }
 hertzforge-channel-table = { path = "../hertzforge-channel-table" }
+hertzforge-dsp = { path = "../hertzforge-dsp" }
 hertzforge-hal = { path = "../hertzforge-hal" }
 hertzforge-mimo-random = { path = "../hertzforge-mimo-random" }
 hertzforge-module-abi = { path = "../hertzforge-module-abi" }

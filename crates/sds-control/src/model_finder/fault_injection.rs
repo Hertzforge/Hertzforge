@@ -1,5 +1,5 @@
 //! Test only: an input of a run on the simulator that goes quiet when the test says, as a
-//! gauge that came off does. Built into debug builds only, never a release.
+//! gauge that came off does, or loud, as one does on an article that changed. Built into debug builds only, never a release.
 
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{

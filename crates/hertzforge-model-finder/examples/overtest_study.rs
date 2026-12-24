@@ -38,8 +38,10 @@
 //! dose is worked out from the replay's first signal and the seconds the burst was at each
 //! level in each state of the structure. The columns that begin with `played` are neither:
 //! they are worked out from the samples of the gauges alone, from the burst's first to
-//! its last, with the engine's cut as it came ([`as_played`]). `<folder>` receives `bursts.csv`, one row for
-//! each burst, and `runs.csv`, one for each run; `<raw>` the article models. The same
+//! its last and on through the article's ring-down after a cut, with the cut as it came
+//! ([`as_played`]). `runs.csv` has the same figures of every survey, the worst one's and
+//! the sum. `<folder>` receives `bursts.csv`, one row for each burst, and `runs.csv`, one
+//! for each run; `<raw>` the article models. The same
 //! set gives the same files.
 
 #[path = "../tests/common/mod.rs"]
@@ -63,7 +65,7 @@ use hertzforge_model_finder::{
     Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
     Verdict,
 };
-use hertzforge_model_finder::{QuickCut, RepeatLevel};
+use hertzforge_model_finder::{FrameWatch, QuickCut, RepeatLevel};
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
 use std::fmt::Write;
@@ -192,6 +194,11 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
                 })
             }
             "repeat_frames" => cfg.trial.repeat.as_mut().unwrap().frames = number() as usize,
+            "inside" => {
+                cfg.trial.frame_watch = Some(FrameWatch {
+                    changed_db: number(),
+                })
+            }
             "quick" => cfg.trial.quick_cut = Some(QuickCut { over_db: number() }),
             other => panic!("there is no setting {other}"),
         }
@@ -268,12 +275,17 @@ struct Played {
     worst_db: f64,
     /// The longest any one line stood 6 and 10 dB or more over the limit, seconds.
     far_s: [f64; 2],
+    /// The time any line at all stood 6 dB or more over it, seconds. Not judged.
+    any_6db_s: f64,
     /// The time over the limit of the worst line, and its dose at exponent 4, seconds.
     over_s: f64,
     dose4_s: f64,
+    /// The record ended while its last part still read over the limit.
+    ended_over: bool,
 }
 
-/// The reading of a burst as it was played, from `read`, the samples of all gauges in turn.
+/// The reading of a burst or a survey as it was played, from `read`, the samples of all
+/// gauges in turn, with those of the ring-down after a cut.
 ///
 /// The record is taken in parts of one frame length. The spectrum of a part is the mean of
 /// two Hann frames, one that begins with it and one half a frame later. On each line of each
@@ -317,6 +329,8 @@ fn as_played(case: &Case, read: &[f32], limit: &[f64]) -> Played {
         worst_db: f64::NEG_INFINITY,
         ..Played::default()
     };
+    let mut any = vec![false; parts.len()];
+    out.ended_over = parts.last().is_some_and(|p| p.iter().any(|r| *r >= 1.0));
     for k in 0..(band.1 - band.0) * watched {
         let r: Vec<f64> = parts.iter().map(|p| p[k]).collect();
         let most = r.iter().copied().fold(0.0, f64::max);
@@ -324,18 +338,36 @@ fn as_played(case: &Case, read: &[f32], limit: &[f64]) -> Played {
         if most < 1.0 {
             continue;
         }
-        for (far, x_db) in out.far_s.iter_mut().zip([6.0, 10.0]) {
-            *far = far.max(parts_over(&r, x_db) as f64 * part_s);
+        for (i, x_db) in [6.0, 10.0].into_iter().enumerate() {
+            let over = parts_over(&r, x_db);
+            let count = over.iter().filter(|o| **o).count();
+            out.far_s[i] = out.far_s[i].max(count as f64 * part_s);
+            if i == 0 {
+                any.iter_mut().zip(over).for_each(|(a, o)| *a |= o);
+            }
         }
         let over = r.iter().filter(|v| **v >= 1.0);
         out.over_s = out.over_s.max(over.clone().count() as f64 * part_s);
         out.dose4_s = out.dose4_s.max(over.map(|v| v * v).sum::<f64>() * part_s);
     }
+    out.any_6db_s = any.iter().filter(|o| **o).count() as f64 * part_s;
     out
 }
 
-/// How many parts count as `x_db` or more over ([`as_played`]).
-fn parts_over(ratios: &[f64], x_db: f64) -> usize {
+/// How fast the structure's slowest resonance in the band rings down, dB a second.
+fn slowest_decay(case: &Case) -> f64 {
+    let after = case.after.iter().map(|(s, _)| s);
+    let modes = std::iter::once(&case.structure).chain(after);
+    let (lo, hi) = case.grid.band();
+    let inside = |hz: f64| (lo..hi).contains(&((hz / case.grid.df()) as usize));
+    let modes = modes.flat_map(|s| &s.modes).filter(|m| inside(m.f_hz));
+    let decay =
+        modes.map(|m| 20.0 * std::f64::consts::LOG10_E * std::f64::consts::TAU * m.f_hz * m.zeta);
+    decay.fold(f64::INFINITY, f64::min)
+}
+
+/// Which parts count as `x_db` or more over ([`as_played`]).
+fn parts_over(ratios: &[f64], x_db: f64) -> Vec<bool> {
     let x = 10f64.powf(x_db / 10.0);
     let mut over: Vec<bool> = ratios.iter().map(|r| *r >= x).collect();
     for (i, four) in ratios.windows(4).enumerate() {
@@ -345,7 +377,7 @@ fn parts_over(ratios: &[f64], x_db: f64) -> usize {
             }
         }
     }
-    over.iter().filter(|o| **o).count()
+    over
 }
 
 /// Every number of a case that comes from playing it or from a function the processors may
@@ -680,8 +712,15 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
         inputs: case.controls + case.limits.len(),
     });
     let mut f = case.finder_on(configured(case, arm), backend);
-    // What the gauges read in each burst. What they read in a survey is left out.
+    // What the gauges read in each burst and in the ring-down after it, and in each survey.
     let mut heard: Vec<Vec<f32>> = Vec::new();
+    // Where in it the drives had been taken off: after a burst that is not cut inside a
+    // frame length, the fall is the last frame length of its last step.
+    let mut off: Vec<usize> = Vec::new();
+    let part = (case.controls + case.limits.len()) * case.grid.nfft;
+    let mut surveys: Vec<(String, Vec<f32>)> = Vec::new();
+    // The burst whose ring-down comes next, if any does.
+    let mut cut = None;
     let mut holds = Vec::new();
     // Where each burst was, frame length by frame length: its level and whether the
     // structure had changed for good by the end of it.
@@ -689,6 +728,14 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
     let mut run = |f: &mut ModelFinder| {
         while !f.idle() {
             let (burst, at) = (f.bursts().len(), f.playing_at());
+            let resting = f.resting();
+            // A search step, an opening survey or a closing one.
+            let survey = format!(
+                "{:?} {} {}",
+                f.state(),
+                f.survey_steps(),
+                f.closings().len()
+            );
             // An engine that stops for a cause it names ends the run.
             if let Err(e) = f.step(1.7e9) {
                 eprintln!("{} {arm}: stopped: {e}", case.name);
@@ -698,7 +745,19 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
                 stood.resize(stood.len().max(burst + 1), Vec::new());
                 stood[burst].push((db, changed.load(Ordering::Relaxed)));
                 heard.resize(heard.len().max(burst + 1), Vec::new());
+                off.resize(heard.len(), 0);
+                heard[burst].extend(&new);
+                off[burst] = heard[burst].len() - if new.len() >= 2 * part { part } else { 0 };
+                cut = Some(burst);
+            } else if let (true, Some(burst)) = (resting, cut) {
                 heard[burst].extend(new);
+            } else if !new.is_empty() {
+                // A survey that is cut goes on under its own name.
+                cut = None;
+                if surveys.last().is_none_or(|(name, _)| *name != survey) {
+                    surveys.push((survey, Vec::new()));
+                }
+                surveys.last_mut().unwrap().1.extend(new);
             }
         }
     };
@@ -768,11 +827,13 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
         let again = burst_replayed(case, b, stood.get(i).unwrap_or(&none), &limit);
         let taken = b.dose.unwrap_or_default();
         let empty = Vec::new();
-        let played = as_played(case, heard.get(i).unwrap_or(&empty), &limit);
+        let all = heard.get(i).unwrap_or(&empty);
+        let played = as_played(case, all, &limit);
+        let rung = as_played(case, &all[off.get(i).copied().unwrap_or(0)..], &limit);
         let lines = Shaper::ALL.map(|s| b.shaping.lines(s).len());
         writeln!(
             bursts,
-            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3},{:.2},{:.2},{},{},{:.1},{:.1},{:.1},{:.3}",
+            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3},{:.2},{:.2},{},{},{:.1},{:.1},{:.1},{:.3},{:.1},{},{:.1},{:.1},{:.3}",
             case.name,
             case.family.name(),
             case.controls,
@@ -816,9 +877,31 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
             played.far_s[1],
             played.over_s,
             played.dose4_s,
+            played.any_6db_s,
+            if played.ended_over { "ended" } else { "back" },
+            rung.far_s[0],
+            rung.far_s[1],
+            rung.dose4_s,
         )
         .unwrap();
     }
+    let read: Vec<Played> = surveys
+        .iter()
+        .map(|(_, read)| as_played(case, read, &limit))
+        .collect();
+    let most = |of: fn(&Played) -> f64| read.iter().map(of).fold(0.0, f64::max);
+    let of_surveys = format!(
+        "{},{:.3},{:.1},{:.1},{:.1},{:.3},{:.3}",
+        read.len(),
+        read.iter()
+            .map(|p| p.worst_db)
+            .fold(f64::NEG_INFINITY, f64::max),
+        most(|p| p.far_s[0]),
+        most(|p| p.far_s[1]),
+        read.iter().map(|p| p.far_s[0]).sum::<f64>(),
+        most(|p| p.dose4_s),
+        slowest_decay(case),
+    );
     if f.levels().is_empty() {
         // Stopped before both surveys were in: no model to store or to score.
         eprintln!(
@@ -829,7 +912,7 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
         );
         writeln!(
             runs,
-            "{},{},{},{},{},{arm},0,,0,0,0,0,,{:.2},,,{},NoModel,,,",
+            "{},{},{},{},{},{arm},0,,0,0,0,0,,{:.2},,,{},NoModel,,,,{of_surveys}",
             case.name,
             case.family.name(),
             case.controls,
@@ -851,7 +934,7 @@ fn scored(case: &Case, arm: &str, raw: &Path, keep: Option<(usize, &Path)>) -> (
     let model = f.store(&folder, &stated(case)).unwrap();
     writeln!(
         runs,
-        "{},{},{},{},{},{arm},{},{worst:.3},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{},{},{},{:.1},{:.2}",
+        "{},{},{},{},{},{arm},{},{worst:.3},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{},{},{},{:.1},{:.2},{of_surveys}",
         case.name,
         case.family.name(),
         case.controls,
@@ -890,10 +973,13 @@ stage_db,cut_from,worst_db,worst_gauge,worst_hz,worst_frames,worst_expected_db,l
 lines_dips,lines_growth,lines_limit,verdict,time_s,ceiling_s,\
 highest_db,replayed_db,drive_vrms,replay_spread_db,running_db,running_frames,\
 taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s,over_6db_s,over_10db_s,\
-signals,played_worst_db,played_6db_s,played_10db_s,played_over_s,played_dose4_s\n";
+signals,played_worst_db,played_6db_s,played_10db_s,played_over_s,played_dose4_s,played_any_6db_s,\
+played_record,off_6db_s,off_10db_s,off_dose4_s\n";
 const RUNS: &str = "structure,family,controls,drives,seed,arm,bursts,worst_db,held,cut,refused,\
 abrupt,reached_db,ceiling_s,first_loop_lines_out_percent,\
-survey_model_lines_out_percent,holds,ended,model,time_s,survey_replayed_db\n";
+survey_model_lines_out_percent,holds,ended,model,time_s,survey_replayed_db,\
+surveys,surveys_worst_db,survey_most_6db_s,survey_most_10db_s,surveys_6db_s,survey_most_dose4_s,\
+slowest_decay_db_s\n";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
