@@ -1286,8 +1286,10 @@ impl ModelFinder {
             p.dose
                 .add(lines, |k| ratio(&after, k), took, Some((n, dose_chance)));
             if before > 0 {
-                p.parts.truncate(before);
+                let last = p.parts.split_off(before);
                 let (power, n) = p.latest(before);
+                // The frames that cut are where a change shows: they stay to be compared.
+                p.parts.extend(last);
                 let took: f64 = p.part_s[..before].iter().sum();
                 p.dose
                     .add(lines, |k| ratio(&power, k), took, Some((n, dose_chance)));

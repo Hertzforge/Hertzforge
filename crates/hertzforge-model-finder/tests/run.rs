@@ -799,6 +799,31 @@ fn a_change_late_in_a_burst_is_called_abrupt_in_that_burst() {
     assert!(reasons.iter().any(during), "{reasons:?}");
 }
 
+/// The frames that cut a burst are the ones that show the change, so they are compared too.
+#[test]
+fn a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst() {
+    let mut c = case(Family::Unchanged);
+    let mut after = c.structure.clone();
+    let shapes = after.modes.iter_mut().flat_map(|m| &mut m.output_shape);
+    shapes.for_each(|v| *v *= 4.0);
+    c.after = Some((after, f64::INFINITY));
+    let f = changed_when(&c, c.config(), |f| {
+        f.bursts().len() == 3
+            && f.playing_at()
+                .is_some_and(|(db, frames)| db == 0.0 && frames >= 16)
+    });
+    let b = &f.bursts()[3];
+    assert!(
+        matches!(b.outcome, BurstOutcome::Cut { .. }),
+        "{:?}",
+        b.outcome
+    );
+    let reasons = &b.verdict.as_ref().unwrap().reasons;
+    let during = |r: &Reason| matches!(r, Reason::ChangedDuring { .. });
+    assert!(reasons.iter().any(during), "{reasons:?}");
+    assert_eq!(f.bursts().len(), 4, "no burst was played after it");
+}
+
 fn narrow() -> NarrowDips {
     NarrowDips {
         least_shift: 0.01,

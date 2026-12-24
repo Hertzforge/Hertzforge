@@ -20,7 +20,8 @@ pub struct Within {
     /// The unexplained share of the shorter part over the most its own scatter and the
     /// longer part's allow. Over 1 is a change.
     pub ratio: f64,
-    /// The share of the response's power the shorter part leaves unexplained.
+    /// What the shorter part leaves unexplained, as a share of the response's power: of the
+    /// smaller of what it is and what the longer part leads one to expect.
     pub share: f64,
     /// The gauge's place in the run's gauge order.
     pub gauge: usize,
@@ -48,10 +49,12 @@ struct Sums {
     rest: f64,
     squares: f64,
     whole: f64,
+    explains: f64,
 }
 
 impl Sums {
-    fn add(&mut self, rest: f64, whole: f64) {
+    fn add(&mut self, (rest, explains): (f64, f64), whole: f64) {
+        self.explains += explains;
         self.rest += rest;
         self.squares += rest * rest;
         self.whole += whole;
@@ -117,12 +120,18 @@ pub fn compare(
                 let expected = fitted * own.share();
                 let independent = 1.0 / (own.variance(n) + other.variance(n_short));
                 let scatter = scatter_of(independent, bounds.false_change / looks);
-                let most = expected * scatter + bounds.share;
-                let ratio = other.share() / most;
+                // Scatter goes with the power that is there. What counts as a change goes with
+                // the smaller of that and what the longer part leads one to expect, so a
+                // response that fell counts as much as one that rose.
+                let expects = other.explains * own.whole / own.explains.max(f64::MIN_POSITIVE);
+                let smaller = other.whole.min(expects).max(f64::MIN_POSITIVE);
+                let most = expected * scatter * other.whole + bounds.share * smaller;
+                let ratio = other.rest / most.max(f64::MIN_POSITIVE);
+                let share = other.rest / smaller;
                 if worst.is_none_or(|w| ratio > w.ratio) {
                     worst = Some(Within {
                         ratio,
-                        share: other.share(),
+                        share,
                         gauge: g,
                         center_hz: ((from * to) as f64).sqrt() * df_hz,
                         frames: (before.frames, total),
@@ -134,19 +143,21 @@ pub fn compare(
     Ok(worst)
 }
 
-/// The power at a gauge that the response of `m` does not explain in `e`.
-fn rest(m: &Measured, e: &Estimate, line: usize, gauge: usize) -> f64 {
+/// The power at a gauge that the response of `m` does not explain in `e`, and the power it
+/// gives for the drive of `e`.
+fn rest(m: &Measured, e: &Estimate, line: usize, gauge: usize) -> (f64, f64) {
     let d = e.g_dd.n();
     let mut row = vec![C64::new(0.0, 0.0); d];
     m.driven_row(line, gauge, &mut row);
     let mut out = e.auto[line * e.g_rd.rows() + gauge];
+    let mut explains = 0.0;
     for a in 0..d {
         out -= 2.0 * (row[a].conj() * e.g_rd.get(line, gauge, a)).re;
         for b in 0..d {
-            out += (row[a] * e.g_dd.get(line, a, b) * row[b].conj()).re;
+            explains += (row[a] * e.g_dd.get(line, a, b) * row[b].conj()).re;
         }
     }
-    out.max(0.0)
+    ((out + explains).max(0.0), explains.max(0.0))
 }
 
 /// The band in thirds of an octave, of eight lines or more each.
@@ -215,6 +226,18 @@ mod tests {
             assert!(w.ratio > 1.0, "at part {at}: {w:?}");
             // Scatter may put the division one part to either side.
             assert!(w.frames.0.abs_diff(2 * at) <= 2, "at part {at}: {w:?}");
+        }
+    }
+
+    /// 3 dB, up or down, early in the burst or late.
+    #[test]
+    fn a_response_that_fell_counts_as_much_as_one_that_rose() {
+        for gain in [0.7, 1.4] {
+            for at in [3, 13] {
+                let w = compare(&parts(16, at, gain), (8, LINES), 1.0, BOUNDS);
+                let share = w.unwrap().unwrap().share;
+                assert!((0.13..0.25).contains(&share), "{gain} at {at}: {share}");
+            }
         }
     }
 
