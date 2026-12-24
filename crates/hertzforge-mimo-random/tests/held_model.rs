@@ -3,11 +3,12 @@
 mod common;
 
 use common::*;
-use hertzforge_dsp::check_burst::BurstCap;
+use hertzforge_dsp::check_burst::{BurstCap, Loudness};
 use hertzforge_hal_sim::plants::StandardPlant;
 use hertzforge_mimo_random::service::{CHECK_BURST_S, START_AT_LEVEL_DB};
 use hertzforge_mimo_random::{
-    check_times, BurstEnd, CheckBurst, FrfMode, MimoRandomService, MimoState, VirtualLimit,
+    burst_plan, check_times, BurstEnd, CheckBurst, FrfMode, MimoRandomService, MimoState,
+    VirtualLimit,
 };
 use hertzforge_sdm::{MatrixStack, C64};
 
@@ -138,7 +139,7 @@ fn the_burst_sits_at_the_identification_level_and_measures_the_model() {
 
 /// What is said of a burst before it is played is what it does.
 ///
-/// RED-MUTATION: leave the test's own level out of the caps, or a rising step out of the time.
+/// RED-MUTATION: leave a rising step out of the time.
 #[test]
 fn a_burst_is_as_loud_and_as_long_as_it_was_said() {
     let (mut svc, h) = at_sysid("held-said", FrfMode::Hold);
@@ -174,6 +175,28 @@ fn a_burst_is_as_loud_and_as_long_as_it_was_said() {
         );
         assert!(b.response_peak[i] > 2.0 * r.rms && b.response_peak[i] < 1.3 * r.peak);
     }
+}
+
+/// A test that a drive's ceiling keeps under its reference is quieter than the identification
+/// level, so the burst goes down to the test's own.
+///
+/// RED-MUTATION: leave the test's own level out of the caps.
+#[test]
+fn a_burst_is_no_louder_than_a_test_its_drives_hold_down() {
+    let (svc, h) = at_sysid("held-quiet-test", FrfMode::Hold);
+    let mut cfg = svc.config().clone();
+    let free = burst_plan(&cfg, svc.loop_config(), &h, &[3.0; 4]).unwrap();
+    assert_ne!(free.capped_by, BurstCap::Test);
+    let least = (free.drives.iter()).fold(f64::MAX, |a, d| a.min(d.rms));
+    for d in &mut cfg.drives {
+        d.ceiling_vrms = least / 10.0;
+    }
+    let plan = burst_plan(&cfg, svc.loop_config(), &h, &[3.0; 4]).unwrap();
+    assert_eq!(plan.capped_by, BurstCap::Test);
+    let over = |(b, t): (&Loudness, &Loudness)| b.rms / t.rms;
+    let most = plan.burst.iter().zip(&plan.test).map(over);
+    let most = most.fold(0.0, f64::max);
+    assert!((most - 1.0).abs() < 1e-9, "{most}");
 }
 
 /// A model of what is still there is judged under a limit; an article that answers more than

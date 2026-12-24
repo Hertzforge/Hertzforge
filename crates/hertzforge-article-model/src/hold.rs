@@ -1521,7 +1521,10 @@ mod tests {
             panic!()
         };
         // A person looks at the setup first, and then the check may be played again.
-        assert_eq!(h.because().unwrap().0[0].0, "over_prediction");
+        let (because, words) = h.because().unwrap();
+        assert_eq!(because[0].0, "over_prediction");
+        let look = "its sensitivity in the channel table, then its cable and its mounting";
+        assert!(words.contains(look), "{words}");
         assert_eq!(h.waiting(), Some("acknowledge"));
         assert_eq!(h.may_check().unwrap_err().name, "acknowledgment_awaited");
         assert_eq!(h.acknowledge("Kim", "cables"), Ok(Released::CheckAgain));
