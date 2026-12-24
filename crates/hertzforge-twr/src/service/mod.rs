@@ -52,7 +52,7 @@ use crate::TwrError;
 
 pub use closed::{TwrCallPayload, TwrCallRecord};
 pub use config::TwrConfig;
-pub use held::identification_lines;
+pub use held::{check_times, identification_lines};
 pub use plays::{PlayLawCall, PlayRow};
 
 /// The service state machine.
@@ -566,11 +566,16 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
     }
 
-    fn do_sysid(&mut self) -> Result<Advanced, TwrError> {
+    fn arm_player(&mut self) -> Result<(), TwrError> {
         if !self.player_armed {
             self.player.arm()?;
             self.player_armed = true;
         }
+        Ok(())
+    }
+
+    fn do_sysid(&mut self) -> Result<Advanced, TwrError> {
+        self.arm_player()?;
         let fs = self.player.fs_hz();
         let mut excitation = self.config.sysid.build_excitation(fs);
         let Some(response) = self.play_excitation(&mut excitation)? else {

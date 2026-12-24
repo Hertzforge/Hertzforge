@@ -913,7 +913,11 @@ impl ProcessStep for MixedProcessStep {
                 let rand_part = r * rg * lev;
                 self.records.rand_sumsq += rand_part * rand_part;
                 self.records.rand_n += 1;
-                let tones = self.bank.drive_frame(lev);
+                // Noise alone: a burst after a run finds the run's tones still installed.
+                let tones = match self.mode {
+                    StepMode::Identify => 0.0,
+                    _ => self.bank.drive_frame(lev),
+                };
                 self.gain_ring[self.gain_head] = rg * lev;
                 self.gain_head = (self.gain_head + 1) % w;
                 let ab = self.abort_ramp.next();

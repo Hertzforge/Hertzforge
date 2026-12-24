@@ -47,6 +47,28 @@ fn blocked(text: impl Into<String>) -> ServiceError {
     ServiceError::Config(ConfigError::BadConfig(text.into()))
 }
 
+/// How long the drive plays in this test's own identification of `segments` segments,
+/// `referenced` when it first finds its level, and in a check burst.
+pub fn check_times(lc: &LoopConfig, referenced: bool, segments: usize) -> CheckTimes {
+    let whole = |frames: f64| {
+        let window = lc.window_len().max(1) as f64;
+        (frames / window).ceil() * window / lc.fs_hz
+    };
+    let blocks = |n: usize| (n + 1) as f64 * lc.nfft as f64 / 2.0;
+    let step = whole(config::PRETEST_SETTLE_S * lc.fs_hz + blocks(config::PRETEST_STEP_MIN_BLOCKS));
+    let found = if referenced {
+        USUAL_LEVEL_STEPS as f64 * step
+    } else {
+        0.0
+    };
+    let own = segments.max(1) as f64 * lc.segment_seconds();
+    CheckTimes {
+        identification_s: found + own.max(whole(lc.fs_hz + 8.0 * lc.nfft as f64)),
+        burst_s: CHECK_BURST_STEPS_DB.len() as f64 * step
+            + whole((CHECK_BURST_S * lc.fs_hz).max(blocks(CHECK_BURST_MIN_FRAMES))),
+    }
+}
+
 impl RandomService {
     /// Whether the run holds a stored model instead of an identification.
     pub fn model_held(&self) -> bool {
@@ -93,9 +115,11 @@ impl RandomService {
     /// Set up a check burst from the model's response. It plays what the model was
     /// measured at, or less: the level is lowered until the model predicts the control
     /// no higher than the identification level, and the drive is within the
-    /// identification's limit. It is never raised.
+    /// identification's limit. It is never raised. It is played before the model is
+    /// used, and may be played again once a test has ended by itself.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), ServiceError> {
-        if !matches!(self.state, RunState::SysId) || self.burst.is_some() {
+        let ended = self.state == RunState::Stopped && self.trip.is_none();
+        if !(self.state == RunState::SysId || ended) || self.burst.is_some() {
             return Err(ServiceError::BadState(format!(
                 "begin_check_burst from {:?}",
                 self.state
@@ -151,6 +175,13 @@ impl RandomService {
             .cfg
             .pretest_reference_db
             .unwrap_or(self.cfg.sysid_level_db);
+        // The drive a run that is over still had to come is none of this burst's.
+        if ended {
+            self.suspend_plant();
+            if let Some(synth) = self.synth.as_mut() {
+                synth.scale_carry(0.0);
+            }
+        }
         // Clipping is judged for this burst alone.
         for o in &mut self.overloads {
             o.latched = false;

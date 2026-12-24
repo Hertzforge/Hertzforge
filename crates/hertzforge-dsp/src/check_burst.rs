@@ -15,6 +15,18 @@ pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
 /// A response this many dB over what the model predicts at a step ends the burst.
 pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
 
+/// How many levels an identification is taken to try before it finds its own, for a
+/// time stated ahead of it.
+pub const USUAL_LEVEL_STEPS: usize = 4;
+
+/// What a check burst costs a test, stated before either is played: how long the drive
+/// plays in the test's own identification, about, and in one check burst, seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckTimes {
+    pub identification_s: f64,
+    pub burst_s: f64,
+}
+
 /// The level a start at level begins at, dB.
 pub const START_AT_LEVEL_DB: f64 = -6.0;
 /// A line is out when the response is this many dB from what the model predicts for
@@ -281,7 +293,8 @@ pub struct StepReading {
 
 /// Look at a step: what the drive explains of each response against `predicted`, the
 /// model's rms at this step, and what it does not explain against that prediction and
-/// `noise`, what was there at the first step (empty at the first).
+/// `noise`, what was there at the first step (empty at the first). A channel the model
+/// predicts under its own noise is held to that noise: it does not end a burst below it.
 pub fn read_step(
     spectra: &Spectra,
     band: (usize, usize),
@@ -298,7 +311,13 @@ pub fn read_step(
         let explained = spectra.rms(band, |l| coherence[l] * spectra.auto[l * n + i]);
         let rest = (all * all - explained * explained).max(0.0).sqrt();
         let floor = noise.get(i).copied().unwrap_or(rest);
-        if explained > margin * predicted[i] || rest > margin * predicted[i].hypot(floor) {
+        let both = predicted[i].hypot(floor);
+        let most = if predicted[i] > floor {
+            predicted[i]
+        } else {
+            both
+        };
+        if explained > margin * most || rest > margin * both {
             over = over.or(Some((i, all, predicted[i])));
         }
         unexplained.push(rest);
@@ -361,6 +380,37 @@ pub fn predicted_rms(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One line of one channel: what the drive explains of it and what it does not, rms.
+    fn step(explained: f64, rest: f64, predicted: f64, noise: &[f64]) -> bool {
+        let (e, r) = (explained * explained, rest * rest);
+        let s = Spectra {
+            channels: vec![1],
+            controls: 1,
+            lines: 1,
+            df_hz: 1.0,
+            frames: 16,
+            g_dd: vec![1.0],
+            g_rd: vec![(explained, 0.0)],
+            auto: vec![e + r],
+            g_cc: vec![(e + r, 0.0)],
+        };
+        read_step(&s, (0, 1), &[predicted], noise).over.is_some()
+    }
+
+    #[test]
+    fn a_channel_predicted_under_its_noise_ends_no_burst_below_it() {
+        // Chance alone lets a drive explain some of a noise: 30 times what is predicted
+        // here, and a third of the noise.
+        assert!(!step(0.03, 0.1, 0.001, &[]));
+        assert!(!step(0.03, 0.1, 0.001, &[0.1]));
+        // Ten decibels over its noise it does, explained or not.
+        assert!(step(0.4, 0.1, 0.001, &[0.1]));
+        assert!(step(0.0, 0.4, 0.001, &[0.1]));
+        // Over its noise a channel is held to the prediction.
+        assert!(step(0.4, 0.05, 0.1, &[0.05]));
+        assert!(!step(0.3, 0.05, 0.1, &[0.05]));
+    }
 
     /// Two responses, the second of them the drive four frames late and turned over.
     #[test]

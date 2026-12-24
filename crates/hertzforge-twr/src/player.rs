@@ -207,6 +207,10 @@ pub trait ReferencePlayer {
     /// not align host-side has nothing to measure.
     fn measure_lag_afresh(&mut self) {}
 
+    /// Keep `frames` as the alignment of the plays that follow, measured on this station
+    /// by a play of a stored model's check.
+    fn hold_lag(&mut self, _frames: usize) {}
+
     /// Frames the device ACCEPTED before `start()` on the last play - the
     /// commit depth. `None` = this path does not commit ahead of the clock.
     ///
@@ -401,6 +405,8 @@ pub struct BackendReferencePlayer<B: Backend> {
     configured: bool,
     /// The rate the backend answered at configure. `None` until then.
     actual_fs_hz: Option<f64>,
+    /// Whether this player holds the station open, playing or stopped.
+    opened: bool,
     /// Frames the response trails the drive by on this delivery path. Set to
     /// the DERIVED baseline at configure and replaced by the xcorr measurement
     /// off the first (sysid) record; see [`LagSource`].
@@ -550,6 +556,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
             reference_rate_hz: None,
             configured: false,
             actual_fs_hz: None,
+            opened: false,
             pipeline_lag_frames: 0,
             lag_source: LagSource::Derived,
             lookahead_frames: 0,
@@ -798,13 +805,19 @@ impl<B: Backend> BackendReferencePlayer<B> {
     /// refusal (the rate policy's, the width, the driver's) closes the backend
     /// before it returns, so a refused run holds nothing open and the same arm
     /// asked again meets the same refusal, not "already open".
+    ///
+    /// Armed again after a stop, it closes the station it left stopped and opens it anew.
     pub fn open_and_configure(&mut self) -> Result<(), TwrError> {
+        if std::mem::take(&mut self.opened) {
+            self.backend.close().map_err(hal_err)?;
+        }
         self.backend.open().map_err(hal_err)?;
         let up = self.configure_gate_and_park();
         if up.is_err() {
             self.configured = false;
             let _ = self.backend.close();
         }
+        self.opened = up.is_ok();
         up
     }
 
@@ -1305,6 +1318,11 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
 
     fn measure_lag_afresh(&mut self) {
         self.lag_source = LagSource::Derived;
+    }
+
+    fn hold_lag(&mut self, frames: usize) {
+        self.pipeline_lag_frames = frames;
+        self.lag_source = LagSource::Measured;
     }
 
     fn committed_frames(&self) -> Option<usize> {

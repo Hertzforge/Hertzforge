@@ -41,6 +41,7 @@ pub use service::display::{
     BandHistory, LineGrid, MixedDisplay, MixedDisplayChannel, MixedFrf, ToneHistory,
 };
 #[cfg(feature = "service")]
+pub use service::held::check_times;
 pub use service::run::line_grid;
 #[cfg(feature = "service")]
 pub use service::status::{

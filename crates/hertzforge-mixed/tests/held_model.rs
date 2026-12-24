@@ -229,6 +229,21 @@ fn a_held_model_is_not_changed_by_the_run_and_the_tone_comes_in_as_ever() {
 }
 
 #[test]
+fn a_burst_after_a_run_plays_none_of_the_runs_tones() {
+    let m = stored();
+    let mut s = on_model(structure(300.0, 1.0), false);
+    while s.run_chunk().unwrap() {}
+    assert_eq!(s.state(), MixedState::Stopped);
+    let b = recorded(&mut s, &m);
+    let before = recorded(&mut armed(structure(300.0, 1.0), 11, setup()), &m);
+    let (after, before) = (b.response_rms[0], before.response_rms[0]);
+    assert!(
+        (after / before - 1.0).abs() < 0.1,
+        "{after} against {before}"
+    );
+}
+
+#[test]
 fn a_start_at_level_compares_twice_before_full_level_counts() {
     let mut s = on_model(structure(300.0, 1.0), true);
     let mut most = f64::MIN;

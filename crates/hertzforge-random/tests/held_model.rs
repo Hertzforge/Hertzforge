@@ -3,12 +3,16 @@
 
 use hertzforge_breakpoints::{BreakpointRow, BreakpointTable};
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
-use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimConfig, C64};
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+};
+use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimBackend, SimConfig, C64};
 use hertzforge_random::service::config::{LevelSchedule, RandomTestConfig, RunMode};
 use hertzforge_random::service::held::{BurstEnd, CheckBurst, StoredResponse, CHECK_BURST_S};
 use hertzforge_random::service::report::RunState;
 use hertzforge_random::service::RandomService;
 use hertzforge_random::{LoopConfig, TripKind};
+use std::sync::{Arc, Mutex};
 
 const TABLE: [f64; 4] = [-18.0, -12.0, -6.0, 0.0];
 
@@ -52,8 +56,71 @@ fn config() -> RandomTestConfig {
     cfg
 }
 
+/// The Sim, with every accepted drive sample recorded in order.
+struct DriveTap {
+    inner: SimBackend,
+    drive: Arc<Mutex<Vec<f32>>>,
+}
+
+impl Backend for DriveTap {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn take_warnings(&mut self) -> Vec<String> {
+        self.inner.take_warnings()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        self.inner.read_input(out)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let n = self.inner.write_drive(drive)?;
+        self.drive.lock().unwrap().extend_from_slice(&drive[..n]);
+        Ok(n)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+}
+
 /// The service on a structure, armed: nothing identified and nothing driven.
 fn armed(plant: FrfPlant, seed: u64, cfg: RandomTestConfig) -> RandomService {
+    armed_and_tapped(plant, seed, cfg).0
+}
+
+/// [`armed`], with every sample of drive the station takes.
+fn armed_and_tapped(
+    plant: FrfPlant,
+    seed: u64,
+    cfg: RandomTestConfig,
+) -> (RandomService, Arc<Mutex<Vec<f32>>>) {
     let lc = loop_cfg();
     let mut t = ChannelTable::new();
     let mut control = Channel::new(1);
@@ -73,6 +140,11 @@ fn armed(plant: FrfPlant, seed: u64, cfg: RandomTestConfig) -> RandomService {
         .max_input_channels(1)
         .max_output_channels(1)
         .build();
+    let drive = Arc::new(Mutex::new(Vec::new()));
+    let backend = DriveTap {
+        inner: backend,
+        drive: drive.clone(),
+    };
     let mut s = RandomService::new(
         cfg,
         t,
@@ -86,7 +158,7 @@ fn armed(plant: FrfPlant, seed: u64, cfg: RandomTestConfig) -> RandomService {
     s.assess_feasibility().expect("feasibility");
     s.arm().expect("arm");
     assert_eq!(s.state(), RunState::SysId);
-    s
+    (s, drive)
 }
 
 /// What a run's own identification of the unchanged structure would be stored as.
@@ -235,6 +307,35 @@ fn a_held_model_is_not_changed_by_the_run() {
         );
     }
     assert!(s.start_checks().is_empty() && !s.starts_at_level());
+}
+
+#[test]
+fn a_burst_after_a_run_starts_as_quietly_as_one_before_it() {
+    let m = stored();
+    let (mut s, drive) = armed_and_tapped(structure(150.0, 1.0), 11, config());
+    let peak = |of: &[f32]| of.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+    let first = |s: &mut RandomService| {
+        drive.lock().unwrap().clear();
+        s.begin_check_burst(&m).expect("begins");
+        assert!(s.check_burst_step().expect("plays").is_none());
+        let of = drive.lock().unwrap().clone();
+        loop {
+            match s.check_burst_step().expect("plays") {
+                Some(BurstEnd::Recorded(b)) => return (peak(&of), b),
+                None => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let (before, b) = first(&mut s);
+    s.adopt_model(&m, &b).expect("taken");
+    assert!(s.coherence_gate().expect("gate"));
+    while s.loop_tick().expect("tick") {}
+    let (after, _) = first(&mut s);
+    assert!(
+        before > 0.0 && after < 1.5 * before,
+        "{after} V against {before} V"
+    );
 }
 
 #[test]

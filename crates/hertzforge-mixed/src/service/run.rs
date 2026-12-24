@@ -35,11 +35,11 @@ pub(crate) const TICKS_PER_BATCH: u64 = 4;
 /// Station time per chunk, seconds.
 pub(crate) const CHUNK_S: f64 = 0.25;
 /// The identification's random part ramps in and out over this, seconds.
-const SYSID_RAMP_S: f64 = 0.25;
+pub(super) const SYSID_RAMP_S: f64 = 0.25;
 /// Analysis frames the identification averages.
-const SYSID_FRAMES: usize = 48;
+pub(super) const SYSID_FRAMES: usize = 48;
 /// Hops a level probe of the identification reads its gain on.
-const PROBE_FRAMES: usize = 8;
+pub(super) const PROBE_FRAMES: usize = 8;
 /// The identification preview sums at most this many blocks between two batches.
 const PREVIEW_BLOCKS_PER_BATCH: usize = 2;
 /// Longest pipeline lag the identification searches, seconds.
@@ -564,6 +564,14 @@ impl Runtime {
     }
 
     // ---- identification ---------------------------------------------------
+
+    /// Drop the drive a run that is over had ready to play, and what it last read, so
+    /// noise played after it holds none of either.
+    pub(super) fn forget_drive(&mut self) {
+        self.step.ring.clear();
+        self.synth.scale_tail(0.0);
+        clear(&mut self.step.records);
+    }
 
     /// Broadband identification on the line grid: flat in the floor's band at
     /// `vrms`, ramped in and out. Fills [`Self::ident`].

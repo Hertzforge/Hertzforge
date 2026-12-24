@@ -200,7 +200,9 @@ impl MixedService {
     /// [`Self::sysid_cancel_flag`].
     pub fn run_sysid(&mut self, pretest_frames: usize) -> Result<(), MixedError> {
         let _ = pretest_frames;
-        if self.rt.is_none() || self.state != MixedState::Idle {
+        // After a stored model's check bursts, when none of them was one to go on by.
+        let checked = self.state == MixedState::SysId && self.burst.is_none();
+        if self.rt.is_none() || !(self.state == MixedState::Idle || checked) {
             return Err(MixedError::BadState("identify after arm".into()));
         }
         self.set_state(MixedState::SysId);

@@ -12,6 +12,7 @@ use super::live::Ladder;
 use super::run::{lag_of, Ident, Played, Runtime, MAX_LAG_S};
 use super::status::{MixedEventKind, MixedOutcome, MixedPhase, MixedState};
 use super::{MixedError, MixedService};
+use crate::{line_grid, MixedConfig};
 use hertzforge_dsp::check_burst::*;
 use hertzforge_dsp::frf::CrossSpectra;
 use hertzforge_random::service::config::PRETEST_STEP_MIN_BLOCKS;
@@ -170,6 +171,22 @@ fn blocked(text: impl Into<String>) -> MixedError {
     MixedError::BadState(text.into())
 }
 
+/// How long the drive plays in this test's own identification and in a check burst.
+pub fn check_times(cfg: &MixedConfig, fs_hz: f64) -> CheckTimes {
+    let (nfft, _) = line_grid(cfg, fs_hz);
+    let hop = nfft / 2;
+    let played = |hops: usize| {
+        (hops * hop + nfft) as f64 / fs_hz + MAX_LAG_S + 2.0 * super::run::SYSID_RAMP_S
+    };
+    let record = ((CHECK_BURST_S * fs_hz / hop as f64).ceil() as usize).max(CHECK_BURST_MIN_FRAMES);
+    CheckTimes {
+        identification_s: USUAL_LEVEL_STEPS as f64 * played(super::run::PROBE_FRAMES)
+            + played(super::run::SYSID_FRAMES),
+        burst_s: CHECK_BURST_STEPS_DB.len() as f64 * played(PRETEST_STEP_MIN_BLOCKS)
+            + played(record),
+    }
+}
+
 impl MixedService {
     /// Whether the run holds a stored model instead of an identification.
     pub fn model_held(&self) -> bool {
@@ -216,9 +233,14 @@ impl MixedService {
     /// Set up a check burst from the model's response. It plays what the model was
     /// measured at, or less: the level is lowered until the model predicts the control
     /// no higher than the identification level, and the drive is within the
-    /// identification's limit. It is never raised.
+    /// identification's limit. It is never raised. It is played before the model is
+    /// used, and may be played again once a test has ended by itself.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), MixedError> {
-        if !matches!(self.state, MixedState::Idle | MixedState::SysId) || self.burst.is_some() {
+        let ended = self.state == MixedState::Stopped
+            && self.outcome == Some(MixedOutcome::Completed)
+            && self.trip.is_none();
+        let before = matches!(self.state, MixedState::Idle | MixedState::SysId);
+        if !(before || ended) || self.burst.is_some() {
             return Err(blocked(format!(
                 "a check burst does not begin from {}",
                 self.state.name()
@@ -253,6 +275,9 @@ impl MixedService {
         });
         // Clipping is judged for this burst alone.
         if let Some(rt) = self.rt.as_mut() {
+            if ended {
+                rt.forget_drive();
+            }
             rt.step.overloads.clear();
         }
         self.set_state(MixedState::SysId);
@@ -353,7 +378,8 @@ impl MixedService {
         m: &StoredResponse,
         burst: &CheckBurst,
     ) -> Result<(), MixedError> {
-        if self.state != MixedState::SysId || self.burst.is_some() {
+        // From idle, by the burst of a check made a moment before this run.
+        if !matches!(self.state, MixedState::Idle | MixedState::SysId) || self.burst.is_some() {
             return Err(blocked(format!(
                 "a stored model is taken after its check burst; the run is {}",
                 self.state.name()

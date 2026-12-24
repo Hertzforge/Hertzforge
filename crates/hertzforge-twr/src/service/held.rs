@@ -51,6 +51,21 @@ pub fn identification_lines(cfg: &SysIdConfig, fs_hz: f64) -> (usize, usize) {
     (lo.min(cfg.nfft / 2), hi.min(cfg.nfft / 2 + 1))
 }
 
+/// How long the drive plays in this test's own identification and in a check burst.
+pub fn check_times(cfg: &SysIdConfig, fs_hz: f64) -> CheckTimes {
+    let hop = cfg.nfft / 2;
+    let steps = CHECK_BURST_STEPS_DB.len() * (STEP_BLOCKS + 1) + record_hops(fs_hz, hop);
+    CheckTimes {
+        identification_s: cfg.duration_s,
+        burst_s: (steps * hop) as f64 / fs_hz,
+    }
+}
+
+/// The hops a burst's record takes.
+fn record_hops(fs_hz: f64, hop: usize) -> usize {
+    ((CHECK_BURST_S * fs_hz / hop as f64).ceil() as usize).max(CHECK_BURST_MIN_FRAMES + 1)
+}
+
 impl<P: ReferencePlayer> TwrService<P> {
     /// Whether the run holds a stored model instead of an identification.
     pub fn model_held(&self) -> bool {
@@ -111,9 +126,12 @@ impl<P: ReferencePlayer> TwrService<P> {
     }
 
     /// Set up a check burst from the model's response: the identification's drive, or
-    /// what the model was measured with where that is less. It is never raised.
+    /// what the model was measured with where that is less. It is never raised. It is
+    /// played before the model is used, and may be played again once a test is complete.
     pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), TwrError> {
-        if self.state != TwrState::Configured || self.held.burst.is_some() {
+        if !matches!(self.state, TwrState::Configured | TwrState::Complete)
+            || self.held.burst.is_some()
+        {
             return Err(blocked(format!(
                 "a check burst does not begin from {:?}",
                 self.state
@@ -121,6 +139,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
         self.fits(m)?;
         let (band, sysid) = (self.identification_band(), &self.config.sysid);
+        let sysid = sysid.clone();
         let df = self.player.fs_hz() / sysid.nfft as f64;
         let shape = vec![1.0 / ((band.1 - band.0) as f64 * df); sysid.nfft / 2 + 1];
         let vrms = m.drive_vrms.min(sysid.drive_rms);
@@ -131,6 +150,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                  from it",
             ));
         }
+        self.arm_player()?;
         self.held.burst = Some(BurstRun {
             vrms,
             predicted,
@@ -155,9 +175,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         let step_db = CHECK_BURST_STEPS_DB.get(run.step).copied();
         let hops = match step_db {
             Some(_) => STEP_BLOCKS + 1,
-            None => {
-                ((CHECK_BURST_S * fs / hop as f64).ceil() as usize).max(CHECK_BURST_MIN_FRAMES + 1)
-            }
+            None => record_hops(fs, hop),
         };
         let gain = 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let mut drive = SysIdConfig {
@@ -224,7 +242,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         burst: &CheckBurst,
         delay_s: f64,
     ) -> Result<Advanced, TwrError> {
-        if self.state != TwrState::Configured || !self.player_armed {
+        if self.state != TwrState::Configured {
             return Err(blocked(format!(
                 "a model is not taken from {:?}",
                 self.state
@@ -254,6 +272,10 @@ impl<P: ReferencePlayer> TwrService<P> {
                  and its check burst"
             ))));
         }
+        // The plays that follow stand at the burst's lag. With the burst of a check made
+        // before this run, this run's player has measured none.
+        self.arm_player()?;
+        self.player.hold_lag(burst.lag_frames);
         self.held.taken = true;
         self.take_response(
             SysIdResult {
