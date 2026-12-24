@@ -7,7 +7,9 @@ mod common;
 use common::{arg, cdiv, condition_number, inverse, mag, Rng};
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable};
 use hertzforge_hal::{AcquisitionConfig, Backend, HalError};
-use hertzforge_hal_sim::plants::{Conditioning, Placement, StandardPlant, RIGID_DOFS};
+use hertzforge_hal_sim::plants::{
+    modal_4x4_moved, Conditioning, Placement, StandardPlant, MOVED_MODE, RIGID_DOFS,
+};
 use hertzforge_hal_sim::{
     Discretization, ModalPlant, Mode, ModeResponse, PlantModel, Resonator, SimBackend, SimConfig,
     C64,
@@ -583,4 +585,20 @@ fn every_drive_reaches_every_input_and_drives_superpose() {
         .fold(0.0, f64::max);
     let scale = both.iter().map(|v| v.abs() as f64).fold(0.0, f64::max);
     assert!(err < 1e-5 * scale, "superposition error {err} of {scale}");
+}
+
+#[test]
+fn the_moved_variant_differs_in_one_resonance() {
+    let (before, after) = (StandardPlant::Modal4x4.build(), modal_4x4_moved());
+    let (PlantModel::Modal(a), PlantModel::Modal(b)) = (&before.model, &after.model) else {
+        panic!("both are modal");
+    };
+    assert_eq!(a.modes.len(), b.modes.len());
+    for (k, (a, b)) in a.modes.iter().zip(&b.modes).enumerate() {
+        println!("mode {k}: {} Hz", a.f_hz);
+        let ratio = if k == MOVED_MODE { 0.98 } else { 1.0 };
+        assert!((b.f_hz / a.f_hz - ratio).abs() < 1e-12, "mode {k}");
+    }
+    let moved = a.modes[MOVED_MODE].f_hz;
+    assert!((160.0..1500.0).contains(&moved), "{moved}");
 }

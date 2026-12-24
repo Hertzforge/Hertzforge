@@ -189,6 +189,12 @@ pub struct MimoStatus {
     /// The run's record from arm on: its folder, whether it keeps the streams, and
     /// the latest problem writing it.
     pub record: Option<crate::random::view::RecordRef>,
+    /// The stored model the run was given, its checks and what was made of them, as
+    /// the wire shows it (`mimoModel`).
+    pub model: Option<serde_json::Value>,
+    /// A hold that is open on the run's setup, in a run that uses no stored model, as the
+    /// wire shows it (`mimoSetupHold`).
+    pub setup_hold: Option<serde_json::Value>,
 }
 
 /// One quantity a display asks for, with its selector resolved to positions
@@ -492,12 +498,11 @@ pub trait MimoRunDriver: Send {
     /// Use the identification set in the folder `path` for this run, before it
     /// starts: the run then skips the noise floor and identification. Refused
     /// (`identification_mismatch`) when it was measured on another setup, checked
-    /// against `table` as it stands.
+    /// against the channel table of `ctx` as it stands.
     fn load_identification(
         &mut self,
         _path: &std::path::Path,
-        _table: &hertzforge_channel_table::ChannelTable,
-        _by: &str,
+        _ctx: &StartContext,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Loading an identification set"))
     }
@@ -518,6 +523,41 @@ pub trait MimoRunDriver: Send {
         _path: &std::path::Path,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Saving the identification set"))
+    }
+    /// Write the identification this run measured as an article model into the new
+    /// folder `path`, with what `stated` says of the unit and its setup.
+    fn store_model(
+        &mut self,
+        _path: &std::path::Path,
+        _params: &serde_json::Map<String, serde_json::Value>,
+        _by: &str,
+    ) -> Result<serde_json::Value, MethodError> {
+        Err(not_offered("Storing a model"))
+    }
+    /// Read a stored article model onto this test before it starts. `ctx` is the
+    /// station and the channel table as they stand; nothing is opened.
+    fn load_model(
+        &mut self,
+        _params: &serde_json::Map<String, serde_json::Value>,
+        _ctx: &StartContext,
+    ) -> Result<serde_json::Value, MethodError> {
+        Err(not_offered("Loading a model"))
+    }
+    /// The setup a model would be loaded onto, and why none can be loaded now. A look:
+    /// nothing changes.
+    fn model_target(
+        &self,
+    ) -> Result<(Arc<super::setup::MimoSetup>, Option<MethodError>), MethodError> {
+        Err(not_offered("Previewing a model"))
+    }
+    /// Play the check burst on the armed setup. It answers once the burst is taken;
+    /// what it read is in the status.
+    fn check_model(&mut self, _by: &str) -> Result<(), MethodError> {
+        Err(not_offered("Checking a model"))
+    }
+    /// A person goes on with a model whose check read changed, with their reason.
+    fn acknowledge_model(&mut self, _reason: &str, _by: &str) -> Result<(), MethodError> {
+        Err(not_offered("Acknowledging a changed model"))
     }
 }
 

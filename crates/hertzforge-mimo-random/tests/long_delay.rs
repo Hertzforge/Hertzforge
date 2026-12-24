@@ -15,7 +15,8 @@ use hertzforge_hal::{
 use hertzforge_hal_sim::plants::StandardPlant;
 use hertzforge_hal_sim::SimConfig;
 use hertzforge_mimo_random::{
-    LimitSpec, MimoEventKind, MimoRandomService, MimoState, MimoTripKind, ReferenceSpec,
+    BurstEnd, LimitSpec, MimoEvent, MimoEventKind, MimoRandomService, MimoState, MimoTripKind,
+    ReferenceSpec,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::HermitianStack;
@@ -44,6 +45,10 @@ struct Wire {
     dry: usize,
     /// How much more the structure answers than it did, as a fraction.
     louder: f32,
+    /// The rms of a block over which it answers twenty times as much, when it does.
+    rattles_over: Option<f64>,
+    /// What the station refuses its next read with.
+    refusal: Option<&'static str>,
 }
 
 impl Backend for LongQueue {
@@ -79,6 +84,9 @@ impl Backend for LongQueue {
         self.inner.stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if let Some(why) = self.wire.lock().unwrap().refusal {
+            return Err(HalError::Io(why.into()));
+        }
         let n = out.len() / self.n_in * self.n_out;
         let mut due: Vec<f32> = self.queue.drain(..n.min(self.queue.len())).collect();
         {
@@ -88,7 +96,13 @@ impl Backend for LongQueue {
             wire.rms.push((power / n as f64).sqrt());
         }
         due.resize(n, 0.0);
-        let louder = self.wire.lock().unwrap().louder;
+        let louder = {
+            let wire = self.wire.lock().unwrap();
+            match wire.rattles_over {
+                Some(most) if wire.rms.last().is_some_and(|r| *r > most) => 19.0,
+                _ => wire.louder,
+            }
+        };
         due.iter_mut().for_each(|v| *v *= 1.0 + louder);
         assert_eq!(self.inner.write_drive(&due)?, n / self.n_out);
         self.inner.read_input(out)
@@ -201,6 +215,49 @@ fn service(tag: &str, test: Test) -> (MimoRandomService, Arc<Mutex<Wire>>) {
     )
     .expect("the service builds");
     (svc, wire)
+}
+
+/// A stop or an abort that somebody asked for reaches the run as the station's refusal. The
+/// log says what was asked for; only another refusal is a fault, and a trip.
+///
+/// RED-MUTATION: take the refusal of the run's own signal for a fault.
+#[test]
+fn a_requested_end_that_the_station_took_is_no_trip() {
+    let device = "device gone";
+    for (refusal, abort) in [
+        (hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL, Some(false)),
+        (hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL, Some(true)),
+        (device, None),
+    ] {
+        for engaged in [false, true] {
+            let (mut svc, wire) = service(&format!("asked-{abort:?}-{engaged}"), LONG);
+            if engaged {
+                svc.run_auto(0).unwrap();
+                assert!(svc.loop_tick().unwrap());
+            } else {
+                svc.start().unwrap();
+            }
+            wire.lock().unwrap().refusal = Some(refusal);
+            if engaged {
+                assert!(!svc.loop_tick().unwrap());
+            } else {
+                svc.noise_floor_step().ok();
+            }
+            assert_eq!(svc.state(), MimoState::Aborted);
+            let events = svc.log().events();
+            let ends: Vec<bool> = events
+                .iter()
+                .filter_map(|e| match e.kind {
+                    MimoEventKind::RequestedEnd { abort } => Some(abort),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ends, Vec::from_iter(abort), "{refusal}");
+            let tripped = |e: &MimoEvent| matches!(e.kind, MimoEventKind::Trip { .. });
+            assert_eq!(events.iter().any(tripped), abort.is_none(), "{refusal}");
+            assert_eq!(svc.trip().is_some(), abort.is_none(), "{refusal}");
+        }
+    }
 }
 
 /// Every loop judged on the way up and at full level is near its level, as on a station with
@@ -341,4 +398,90 @@ fn a_correction_on_its_way_is_not_divergence() {
         "{:?}",
         svc.error_db()
     );
+}
+
+/// The check burst of a stored model waits as well: each step is heard before the next one is
+/// played, the record is all of the burst's own level, and a start at level compares loops that
+/// have been heard.
+///
+/// RED-MUTATION: play no segment before one is taken for a step's response.
+#[test]
+fn a_check_burst_is_judged_on_what_was_heard() {
+    let grid = Grid {
+        fs_hz: FS_HZ,
+        nfft: 2048,
+        band_hz: (160.0, 1600.0),
+    };
+    let mut model = exact_frf(&StandardPlant::Modal4x4.build(), &grid);
+    let (lo, hi) = grid.band();
+    for line in (0..grid.lines()).filter(|l| !(lo..hi).contains(l)) {
+        for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
+            model.set(line, i, j, Default::default());
+        }
+    }
+    let end = |svc: &mut MimoRandomService| loop {
+        if let Some(end) = svc.check_burst_step().unwrap() {
+            break end;
+        }
+        assert!(svc.check_burst_running(), "{:?}", svc.trip());
+    };
+    let armed = |tag: &str, lookahead: usize| {
+        let (mut svc, wire) = service(tag, Test { lookahead, ..LONG });
+        svc.start().unwrap();
+        svc.run_noise_floor().unwrap();
+        (svc, wire)
+    };
+    // The drives' own burst on a station: how far its response is from the model, as a
+    // fraction, its level and the most that was played.
+    let burst = |tag: &str, lookahead: usize| {
+        let (mut svc, wire) = armed(tag, lookahead);
+        svc.begin_check_burst(&model, &[0.05; 4]).unwrap();
+        let BurstEnd::Recorded(b) = end(&mut svc) else {
+            panic!("the burst was ended early");
+        };
+        let (mut off, mut all) = (0.0, 0.0);
+        for (a, m) in b.frf.data().iter().zip(model.data()) {
+            off += (a.norm() - m.norm()).powi(2);
+            all += m.norm_sqr();
+        }
+        let most = wire.lock().unwrap().rms.iter().copied().fold(0.0, f64::max);
+        println!(
+            "{lookahead}: {} {} {}",
+            (off / all).sqrt(),
+            b.level_db,
+            b.lag_frames
+        );
+        (svc, b, (off / all).sqrt(), most)
+    };
+
+    let (_, short, short_off, _) = burst("burst-short", 512);
+    let (mut svc, b, off, played) = burst("burst", LOOKAHEAD);
+    assert!(b.lag_frames >= 3 * LOOKAHEAD, "{} frames", b.lag_frames);
+    assert!((off - short_off).abs() < 0.01, "{off}, not {short_off}");
+    let apart = b.level_db - short.level_db;
+    assert!(apart.abs() < 0.1, "{apart} dB");
+    svc.adopt_model(model.clone(), None, &b).unwrap();
+    svc.start_at_level().unwrap();
+    svc.proceed().unwrap();
+    svc.proceed().unwrap();
+    for _ in 0..60 {
+        assert!(svc.loop_tick().unwrap(), "{:?}", svc.trip());
+    }
+    assert_eq!(svc.state(), MimoState::FullLevel);
+    let checks = svc.start_checks();
+    assert!(checks.len() == 2 && svc.starts_at_level(), "{checks:?}");
+
+    // A structure that answers twenty times what the model says, from the start or once the
+    // second step comes out: the burst ends at that step, and the next one never comes out.
+    for (over, at) in [(0.0, -20.0), (0.2 * played, -10.0)] {
+        let (mut svc, wire) = armed(&format!("burst-over{at}"), LOOKAHEAD);
+        wire.lock().unwrap().rattles_over = Some(over);
+        svc.begin_check_burst(&model, &[0.05; 4]).unwrap();
+        let BurstEnd::OverPrediction { step_db, .. } = end(&mut svc) else {
+            panic!("the burst went on");
+        };
+        let most = wire.lock().unwrap().rms.iter().copied().fold(0.0, f64::max);
+        assert_eq!(step_db, at, "{most} of {played}");
+        assert!(most < 0.5 * played, "{most} of {played}");
+    }
 }

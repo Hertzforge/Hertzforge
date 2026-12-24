@@ -212,6 +212,13 @@ pub const TABLE: &[Method] = &[
     m("mimo_random.subscribe", Read),
     m("mimo_random.identification.save", Prepare),
     m("mimo_random.identification.load", Prepare),
+    m("mimo_random.model.store", Prepare),
+    m("mimo_random.model.load", Prepare),
+    // Reads the folder it names, as `mimo_random.reference.validate` does.
+    m("mimo_random.model.preview", Plan),
+    m("mimo_random.model.check", Run),
+    // Going on with a model whose check read changed is a person's decision.
+    m("mimo_random.model.acknowledge", PersonOnly),
     m("mimo_random.reference.build_breakpoints", Plan),
     m("mimo_random.reference.build_rigid_body", Plan),
     m("mimo_random.reference.validate", Plan),
@@ -554,8 +561,13 @@ pub const TABLE: &[Method] = &[
 /// Calls a person alone may make in one form: the method with this member set
 /// (not null) is refused to every agent connection, at every level, whatever the
 /// method's class. `laws.check` with `path` imports the law file into the catalog
-/// first, as `laws.import` does, in every module's route.
-pub const PERSON_PARAMS: &[(&str, &str)] = &[("laws.check", "path")];
+/// first, as `laws.import` does, in every module's route. `untouched` is a person's
+/// word that nobody touched the setup since a model was measured.
+pub const PERSON_PARAMS: &[(&str, &str)] = &[
+    ("laws.check", "path"),
+    ("mimo_random.model.load", "untouched"),
+    ("mimo_random.model.preview", "untouched"),
+];
 
 /// A run-class call that changes the setup at a review hold when it carries the
 /// named parameter (not null): going on past warnings with an acknowledgement, or
@@ -1107,6 +1119,15 @@ mod tests {
                 "{name} starts or raises a drive but is {:?}",
                 m.class
             );
+        }
+    }
+
+    /// A check of a stored model plays a burst, and an acknowledgment lets the run go
+    /// on to its levels.
+    #[test]
+    fn a_stored_models_check_and_acknowledgment_are_drive_methods() {
+        for name in ["mimo_random.model.check", "mimo_random.model.acknowledge"] {
+            assert!(crate::server::DRIVE_METHODS.contains(&name), "{name}");
         }
     }
 

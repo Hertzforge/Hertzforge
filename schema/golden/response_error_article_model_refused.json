@@ -1,0 +1,8 @@
+{
+ "type": "response",
+ "id": 67,
+ "error": {
+  "code": "refused",
+  "message": "/Users/someone/tests/bracket/model already holds an article model, and a model is never written over"
+ }
+}

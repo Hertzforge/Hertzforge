@@ -653,6 +653,187 @@ their sensitivities, the transformations and the frequency grid are compared by 
 from a different setup is refused with a message to identify again or restore the setup. These are
 messages of the control service's protocol (`schema/PROTOCOL.md`).
 
+A saved set does not measure the article as it is now. So when a check of a stored model left a hold
+open on this setup, the run holds once the set is loaded, until a person acknowledges it with a reason.
+See "What a hold follows" below. With no hold open nothing changes.
+
+### Starting From a Stored Model
+
+A stored model is an identification kept with the test article it was measured on: the design and
+the unit's serial number, the gauges and their places, the station, and how it was mounted. It can
+stand in for the identification of a later test of the same article. Nothing else about the test
+changes: the limits, the aborts, the gates and the prediction are those of the setup.
+
+**Storing one.** After a run has identified, store its identification into a new folder and say
+what it was measured on: the design, the serial number, the fixture, the mounting and the amplifier
+gains. The channel table supplies the rest, so each gauge needs its node, direction and channel
+type there, and each drive its node and direction. A stored model is never changed afterward.
+Beside its folder is a ledger that lists every check made against it.
+
+**Previewing one.** A preview reads a model's folder and changes nothing. It checks the files
+against the model's content hash, says what the model is, and says for each mode whether a load
+would be taken now, and if not, why. It allows nothing by itself: the load judges the setup again.
+
+**Loading one.** A model is loaded before the start, by its folder and the content hash the preview
+showed, in one of three modes. A folder that has changed since the preview is refused.
+
+| Mode | What the test does |
+|---|---|
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest. |
+| Step | Uses the model in place of the identification. The schedule is the setup's own. |
+| Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
+
+Start at Level is only for the same unit on a setup nobody has touched since the model was
+measured, and somebody has to say so, with a reason. On another unit, or a setup that was taken
+apart and put back, the model is used in Step.
+
+The model is held. The run never updates it, even when the setup asks for an updated transfer
+function, and the control loop corrects the drive as it does on any held one. If the test asks for
+more response or a wider band than the model was measured at, the load says where. A model whose
+lines are too coarse for the test, or that does not cover the test's band, is refused. On a
+hardware station, a model measured on the simulator and a model computed from a structure's
+definition are refused in Step and Start at Level, each by name: neither is a measurement of the
+article. A measured model is refused there too for now, see "What is not built" below. The load also
+shows the last verdict the model had on its own unit and setup.
+
+**On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
+Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
+stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
+levels and its last verdict, and compares it with the setup the control service holds. Say what is
+on the station now, compare again, and load. Loading applies the setup first when it has changed.
+Start at Level can be chosen once a preview or a load has found the same unit on an untouched
+setup. The check, its reading and the acknowledgement of a changed response are on the Predict page,
+and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
+Run view opens the form on the Predict page.
+
+**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the check:
+every drive plays independent low-level random noise for 40 s at the identification level, 20 dB below
+full level when the setup does not say otherwise, and the response to each drive is compared with the
+model. A response far above the model's prediction ends the burst early: more than 10 dB over the
+prediction and the gauge's own noise floor together, at any control or limit channel. The floor is the
+rms over the band each gauge read with the drives off, measured when the run was armed. So a gauge that
+reads only noise does not end the burst, and one the model predicts under its floor still ends it when
+it responds far more than it should. The burst rises to its level in three steps, and each is heard
+before the next is played, also on a station that holds more than a loop of drive. The time and the
+response the check cost the test article are in the run's record and the ledger.
+
+The reading is a relative difference: 0.05 means the response differs from the model by five percent
+of its size. The figure that decides is the worst third-octave band, over all the gauges together or
+at the worst gauge by itself, whichever is larger. It is compared with two gates, which come from
+the model's own repeated survey when it has one, and are 0.05 and 0.10 when it does not. A model
+stored from a test has none.
+
+| Verdict | Meaning | What the run does |
+|---|---|---|
+| Current | The response is the model's | Goes on in the mode asked for |
+| Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
+| Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
+| Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
+
+**When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
+the reading is over the upper gate, when a resonance came or went, when one gain on the drives explains
+the change, when one gauge changed by more than noise, or when a response far over the prediction ended
+the burst early. That last one is Not Judged, since there is no reading, and it holds like the others:
+with a person's reason the check can be played again, or, once no burst is left, the run identifies in
+its own way. So a reading that would be Changed on the model's own setup always holds. The verdict stays
+Compared Only, and beside it the check says what it would have read. The status, the event and the
+ledger say why the run held. A person goes on with a reason, in Step, or stops the run; an agent cannot.
+No other check is taken while the run waits for a person, so a second reading never takes the place of
+the first. A run plays three check bursts at most, repeats included, and shows how many are left. The
+ledger says a person accepted a change only once the run has taken up the model.
+
+**What holds in Compare.** In Compare the run uses nothing of the model, so it is not held for an
+earlier hold or for a changed article, which it measures as it is. It holds for one finding of its own:
+the change is at one gauge, or at a channel whose row in the channel table states the other polarity
+than the model's. Polarity is not applied to the samples, so the comparison turns such a channel and
+names it. That gauge measured the run's own identification too. A person goes on with a reason, or stops
+the run.
+
+**A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and the
+next run that would use a model on this setup holds for a person after its check, whatever the check
+reads and whatever serial number is stated. Near a gate one burst reads over it and the next under it,
+so trying again is no answer. The preview and the load say that a hold is open before the run starts,
+and name the unit and the run it was raised on, and the folder that run had the model from. Only a
+person's acknowledgment closes it. The run says that it is an earlier hold that awaits a person, and
+what it was for. That stays so when the cause has been put right since, a gain on the drives for one:
+the check then reads Current, and a person still answers the hold. A check that was not judged and found
+nothing to look at, such as a lost gauge, leaves no hold open, because the next run plays its own burst
+and finds it again.
+
+**What a hold follows.** A hold follows the article on its setup. The setup is the station's channels
+the test uses, its controls, limit channels and drives, and not what the channel table calls them. The
+service cannot see which article is on them. So a hold is met by the next article on the same channels
+too, until a person acknowledges it. The service keeps the hold in the ledger beside the model and in a
+register of its own, in `model_holds` under its data root. While a hold is open:
+
+| The next run on the setup | What it does |
+|---|---|
+| Starts from a stored model, whichever folder or measurement it is, older or newer | Holds for a person after its check |
+| Loads a saved identification set, however old | Holds for a person before anything is driven at level |
+| Identifies from scratch, or uses Compare | Goes on past that hold, since it measures the article as it is, and says that a hold is open and why |
+
+A person's acknowledgment closes it for the setup and for every folder of the measurement. The words of
+the hold name the folder and the run that raised it. A run that identifies closes nothing. After a check
+that was ended early, or a comparison, the run does not take up the model, so the person's answer is
+kept in the register and not in the ledger. That closes the hold all the same.
+
+A hold is not met in these cases: the article is taken to other channels and another measurement or a
+saved set is used; the service has a different data root, on another computer or in Simulate mode for
+instance, and so another register; or somebody with access to the disk edits both the ledger and the
+register, which are plain files. A saved set says nothing of the article it was measured on, so it is
+held only by a hold on the channels it is loaded on. The record of the run that raised a hold remains in
+that run's folder.
+
+**A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
+it. The model's folder has a mark, `checked.json`, that it was checked. So the next run that would use
+the model holds for a person after its check when the ledger is damaged, is another model's, has lost
+entries, was deleted, or was not copied along with the folder. It holds as well when the mark itself is
+damaged or another model's, and when the service's register cannot be read. The run says what is wrong.
+Stop it and put the right file back, or go on with a reason: that starts a new ledger, whose entry says
+that the earlier history could not be read, and the old file is kept beside it under another name. To
+copy a model, copy the folder and the ledger beside it, `<folder>.ledger.json`, and give both the new
+name. A link to a folder uses the ledger of the folder itself.
+
+**A folder that cannot be written.** When the ledger cannot be written, the disk being full or the
+folder read-only, the service's register keeps the hold, also when the service is started again. A
+person's acknowledgment is taken when the register has it, and the run says which files it was recorded
+in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
+register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
+is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
+could be written nowhere is kept for as long as the service runs. One that only the ledger took is entered
+in the register at the next load of a stored model on the setup, also after a restart. Compare is still
+offered.
+
+**When no check could be judged.** Once the three bursts are spent without a verdict, a person may
+stop the run, or give a reason and let it identify in its own way. The model is then only compared
+with that identification, as in Compare. An agent cannot do this, and nothing in the ledger says that
+anybody accepted the model.
+
+Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
+disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
+resonance table. A check of one therefore shows a resonance that moved as a difference in the bands
+around it, and never as a named resonance that moved. One that is gone is still named, by its
+frequency and with no number. One that moved far can read as a resonance that is gone from the old
+frequency and one that appeared at the new.
+
+**What is not judged.** The check compares responses at a low level. It does not say that a test
+article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
+another unit or a re-mounted setup the difference includes the unit and the mounting, so it is given
+no verdict. The check can be asked for after the run as well; that reading is recorded and holds
+nothing, and it is offered on the simulator only.
+
+**What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
+compared step by step with the levels stored in the model. The check burst is the only comparison,
+and the run's own gates and aborts apply above it.
+
+Starting from a model is offered on the simulator only, until a bench pass has been made. On a
+hardware station nothing made from a stored model is played. A model can be stored, previewed and
+loaded in Compare there. Step and Start at Level are refused for every model, and so is a check after
+the run, whose burst is scaled by the model: at the load, and again when the run is armed. The check
+there is Compare's: the test's own identification is compared with the model, and nothing more.
+
 ### Replay
 
 The run service's own records (`hertzforge_mimo_random::records`, kept for a run made with the

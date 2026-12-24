@@ -1,0 +1,222 @@
+{
+ "type": "response",
+ "id": 65,
+ "result": {
+  "path": "/Users/someone/tests/bracket/model",
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
+  "verified": true,
+  "ignored": [],
+  "design": {
+   "name": "Example Bracket",
+   "part_number": "EB-100",
+   "revision": "A"
+  },
+  "unit": {
+   "serial": "001"
+  },
+  "channels": [
+   {
+    "channel": 1,
+    "label": "Base",
+    "node": 201,
+    "direction": "Z+",
+    "role": "control",
+    "quantity": "acceleration",
+    "units": "g",
+    "polarity": "positive",
+    "sensor": {
+     "serial": "A1"
+    },
+    "sensitivity": {
+     "mv_per_unit": 100,
+     "source": "entered"
+    }
+   },
+   {
+    "channel": 2,
+    "label": "Arm",
+    "node": 102,
+    "direction": "X+",
+    "role": "limit",
+    "quantity": "acceleration",
+    "units": "g",
+    "polarity": "positive",
+    "sensor": {
+     "serial": "A2"
+    },
+    "sensitivity": {
+     "mv_per_unit": 100,
+     "source": "entered"
+    }
+   },
+   {
+    "channel": 3,
+    "label": "Tip",
+    "node": 103,
+    "direction": "Y+",
+    "role": "monitor",
+    "quantity": "acceleration",
+    "units": "g",
+    "polarity": "positive",
+    "sensor": {
+     "serial": "A3"
+    },
+    "sensitivity": {
+     "mv_per_unit": 100,
+     "source": "entered"
+    }
+   },
+   {
+    "channel": 4,
+    "label": "Shaker 1",
+    "node": 201,
+    "direction": "Z+",
+    "role": "drive",
+    "units": "V"
+   },
+   {
+    "channel": 5,
+    "label": "Shaker 2",
+    "node": 202,
+    "direction": "Z+",
+    "role": "drive",
+    "units": "V"
+   }
+  ],
+  "station": {
+   "kind": "sim",
+   "devices": []
+  },
+  "provenance": {
+   "source": "SIM",
+   "made_by": "model_finder",
+   "measured": {
+    "unix": 1798000000,
+    "utc_offset_s": 0
+   },
+   "run": {
+    "run_uid": "golden-article-model",
+    "test": "model_finder"
+   },
+   "software": {
+    "version": "0.0.0"
+   }
+  },
+  "grid": {
+   "df_hz": 8.0,
+   "lines": 65,
+   "band": [
+    3,
+    23
+   ],
+   "sample_rate_hz": 1024.0,
+   "frame_length": 128
+  },
+  "storage": {
+   "form": "full",
+   "full_gauges": [
+    1,
+    2,
+    3
+   ],
+   "diagonal_gauges": [],
+   "timing_level": 0
+  },
+  "level_reference": {
+   "description": "Highest response the series asks for",
+   "rms": [
+    2.0
+   ]
+  },
+  "levels": [
+   {
+    "level": 0,
+    "kind": "random_survey",
+    "reached": {
+     "statistic": "band_rms",
+     "gauges": [
+      0.41091,
+      0.224183,
+      0.298748
+     ],
+     "overall_db": -13.7457
+    },
+    "drive_rms_v": [
+     0.141421,
+     0.141421
+    ],
+    "time_at_level_s": 4.125,
+    "time_basis": "measured",
+    "resonances": [
+     {
+      "mode": 1,
+      "f_hz": 96.0,
+      "damping_ratio": 0.08,
+      "peak_response": [
+       0.006641,
+       0.00197729,
+       0.00356459
+      ]
+     }
+    ],
+    "directions": {
+     "measured": 40,
+     "carried": 0,
+     "unknown": 0
+    }
+   },
+   {
+    "level": 1,
+    "kind": "random_shaped",
+    "reached": {
+     "statistic": "band_rms",
+     "gauges": [
+      1.03664,
+      0.548743,
+      0.62687
+     ],
+     "overall_db": -5.70802
+    },
+    "asked_db": -6.0,
+    "drive_rms_v": [
+     0.394534,
+     0.295918
+    ],
+    "time_at_level_s": 4.125,
+    "time_basis": "measured",
+    "resonances": [
+     {
+      "mode": 1,
+      "f_hz": 94.0,
+      "damping_ratio": 0.085,
+      "peak_response": [
+       0.0398546,
+       0.0112482,
+       0.0147189
+      ]
+     }
+    ],
+    "directions": {
+     "measured": 20,
+     "carried": 20,
+     "unknown": 0
+    }
+   }
+  ],
+  "highest_level": 1,
+  "validity": {
+   "band": [
+    3,
+    23
+   ],
+   "highest": {
+    "overall_db": -5.70802,
+    "gauges": [
+     1.03664,
+     0.548743,
+     0.62687
+    ]
+   }
+  }
+ }
+}

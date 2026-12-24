@@ -1593,6 +1593,131 @@
                          "after": {"$ref": "#/$defs/driveEnds"}}}}
       }
     },
+    "articleModelReadParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1}}
+    },
+    "articleModelSummary": {
+      "description": "What an article model holds, its hashes verified. Every member but path, verified, ignored, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
+      "type": "object",
+      "required": ["path", "content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
+      "properties": {
+        "path": {"type": "string"},
+        "content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "verified": {"const": true},
+        "ignored": {"type": "array", "items": {"type": "string"}},
+        "design": {"type": "object", "required": ["name"]},
+        "unit": {"type": "object", "required": ["serial"]},
+        "channels": {"type": "array", "minItems": 2, "items": {"type": "object", "required": ["channel", "label", "role", "units"]}},
+        "station": {"type": "object", "required": ["kind", "devices"]},
+        "provenance": {"type": "object", "required": ["source", "made_by", "measured", "software"]},
+        "grid": {"type": "object", "required": ["df_hz", "lines", "band", "sample_rate_hz", "frame_length"]},
+        "storage": {"type": "object", "required": ["form", "full_gauges", "diagonal_gauges", "timing_level"]},
+        "level_reference": {"type": "object", "required": ["description", "rms"]},
+        "levels": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["level", "kind", "reached", "drive_rms_v"],
+          "properties": {
+            "level": {"type": "integer", "minimum": 0},
+            "kind": {"type": "string"},
+            "reached": {"type": "object", "required": ["statistic", "gauges"]},
+            "asked_db": {"type": "number"},
+            "drive_rms_v": {"type": "array", "items": {"type": "number"}},
+            "time_at_level_s": {"type": "number"},
+            "time_basis": {"type": "string"},
+            "resonances": {"type": "array", "items": {"type": "object"}},
+            "directions": {
+              "type": "object", "required": ["measured", "carried", "unknown"], "additionalProperties": false,
+              "properties": {"measured": {"type": "integer"}, "carried": {"type": "integer"}, "unknown": {"type": "integer"}}
+            }
+          }}},
+        "highest_level": {"type": "integer", "minimum": 0},
+        "validity": {"type": "object", "required": ["band", "highest"]}
+      }
+    },
+    "articleModelResponseParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "not": {"required": ["level", "overall_db"]},
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "level": {"type": "integer", "minimum": 0},
+        "overall_db": {"type": "number"},
+        "gauges": {"type": "array", "minItems": 1, "items": {"type": "integer"}},
+        "drives": {"type": "array", "minItems": 1, "items": {"type": "integer"}}
+      }
+    },
+    "articleModelResponseResult": {
+      "type": "object",
+      "required": ["content_hash", "source", "level", "reached_db", "outside", "gauges", "drives", "curves", "drawn", "frequency", "direction_source", "usable", "views"],
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "level": {"type": "integer", "minimum": 0},
+        "reached_db": {"type": "number"},
+        "outside": {"enum": ["above", "below", null]},
+        "gauges": {"type": "array", "items": {"type": "integer"}},
+        "drives": {"type": "array", "items": {"type": "integer"}},
+        "curves": {"type": "integer", "minimum": 1},
+        "drawn": {"type": "integer", "minimum": 1},
+        "views": {"$ref": "#/$defs/views"}
+      }
+    },
+    "articleModelConvertParams": {
+      "type": "object", "required": ["path", "folder", "out"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "folder": {"type": "string", "minLength": 1},
+        "out": {"type": "string", "minLength": 1},
+        "name": {"type": ["string", "null"]},
+        "serial": {"type": ["string", "null"]},
+        "quantity_units": {"description": "The unit of each controlled quantity, one each in the order of the rows of the setup's response transformation. Needed for a run controlled in virtual coordinates, whose saved setup does not give them, and refused for any other.", "type": ["array", "null"], "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "articleModelSimulateParams": {
+      "type": "object", "required": ["path", "out", "sample_rate_hz", "frame_length", "band_hz"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "out": {"type": "string", "minLength": 1},
+        "sample_rate_hz": {"type": "number", "exclusiveMinimum": 0},
+        "frame_length": {"type": "integer", "minimum": 4},
+        "band_hz": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}},
+        "levels_db": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "reference_rms": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+        "controls": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+        "frames": {"type": "integer", "minimum": 1}
+      }
+    },
+    "articleModelLedgerParams": {
+      "description": "The params of article_model.ledger and of article_model.verdict.",
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "model": {"type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
+    "articleModelLedger": {
+      "description": "A model's check ledger. Each entry is as model-ledger.schema.json defines it; own is the seq of the last one made on the model's own unit and setup, and verdict is its verdict. Both are null when the model has not been checked.",
+      "type": "object", "required": ["path", "model", "newer", "verdict", "own", "entries"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string"},
+        "model": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "newer": {"type": "boolean"},
+        "verdict": {"type": ["string", "null"]},
+        "own": {"type": ["integer", "null"], "minimum": 1},
+        "entries": {"type": "array", "items": {"type": "object", "required": ["seq", "time", "kind", "source", "setup", "verdict"]}}
+      }
+    },
+    "articleModelVerdict": {
+      "description": "A model's last verdict and the ledger entry it is from, both null when the model has not been checked. checks is how many entries the ledger holds.",
+      "type": "object", "required": ["path", "model", "newer", "verdict", "entry", "checks"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string"},
+        "model": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "newer": {"type": "boolean"},
+        "verdict": {"type": ["string", "null"]},
+        "entry": {"type": ["object", "null"], "required": ["seq", "time", "kind", "source", "setup", "verdict"]},
+        "checks": {"type": "integer", "minimum": 0}
+      }
+    },
     "catalog": {
       "type": "object", "required": ["operations"],
       "properties": {
@@ -1631,7 +1756,10 @@
                "law_wrong_world", "adjust_not_built", "exclude_not_built",
                "budget_cannot_fit", "tone_model_not_finite",
                "identification_save_not_built", "identification_load_not_built",
-               "ceiling_missing", "station_changed", "law_over_budget"]
+               "ceiling_missing", "station_changed", "law_over_budget",
+               "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
+               "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
+               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4236,6 +4364,452 @@
         }
       }}
     },
+    "mimoModelIdentity": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "design": {"type": "object", "additionalProperties": false, "properties": {
+          "name": {"type": ["string", "null"]}, "part_number": {"type": ["string", "null"]}, "revision": {"type": ["string", "null"]}}},
+        "unit": {"type": ["object", "null"], "additionalProperties": false, "properties": {"serial": {"type": ["string", "null"]}}},
+        "fixture": {"type": ["object", "null"], "required": ["name"], "additionalProperties": false, "properties": {
+          "name": {"type": "string", "minLength": 1}, "part_number": {"type": ["string", "null"]}, "serial": {"type": ["string", "null"]}}},
+        "mounting": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+          "fasteners": {"type": ["string", "null"]}, "torque": {"type": ["string", "null"]},
+          "orientation": {"type": ["string", "null"]}, "notes": {"type": ["string", "null"]}}},
+        "amplifier_gains": {"type": ["array", "null"], "items": {
+          "type": "object", "required": ["channel", "setting"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "setting": {"type": "string", "minLength": 1}}}}
+      }
+    },
+    "mimoModelStoreParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1}, "identity": {"$ref": "#/$defs/mimoModelIdentity"}}
+    },
+    "mimoModelStoreResult": {
+      "type": "object", "required": ["model"], "additionalProperties": false,
+      "properties": {"model": {
+        "type": "object",
+        "required": ["path", "content_hash", "ledger", "already_stored_at", "design", "unit", "source", "overall_db", "band_hz", "df_hz"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+          "ledger": {"type": "string", "minLength": 1},
+          "already_stored_at": {"description": "The folders this identification was stored in before; they have their holds in common with this one.", "type": "array", "items": {"type": "string", "minLength": 1}},
+          "design": {"type": "object"},
+          "unit": {"type": ["object", "null"]},
+          "source": {"$ref": "#/$defs/source"},
+          "overall_db": {"type": "number"},
+          "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "df_hz": {"type": "number", "exclusiveMinimum": 0}
+        }
+      }}
+    },
+    "mimoModelHash": {"description": "sha256: and the digest in lowercase hexadecimal.", "type": "string", "minLength": 71},
+    "mimoModelMode": {"enum": ["compare", "step", "start_at_level"]},
+    "mimoModelLoadParams": {
+      "type": "object", "required": ["path", "content_hash", "mode"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "mode": {"$ref": "#/$defs/mimoModelMode"},
+        "level": {"type": ["object", "null"], "required": ["overall_db"], "additionalProperties": false,
+                  "properties": {"overall_db": {"type": "number"}}},
+        "identity": {"$ref": "#/$defs/mimoModelIdentity"},
+        "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
+                      "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "check_after": {"type": "boolean"},
+        "refresh": {"description": "Refused refresh_not_built when given."}
+      }
+    },
+    "mimoModelCheckParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"refresh": {"description": "Refused refresh_not_built when given."}}
+    },
+    "mimoModelAcknowledgeParams": {
+      "type": "object", "required": ["reason"], "additionalProperties": false,
+      "properties": {"reason": {"type": "string", "minLength": 1}}
+    },
+    "mimoModelComparisonItem": {
+      "type": "object", "required": ["part", "name", "outcome", "model", "test"], "additionalProperties": false,
+      "properties": {
+        "part": {"enum": ["design", "unit", "station", "channels", "transformations", "declared"]},
+        "name": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["same", "differs", "only_in_model", "only_in_test", "not_stated"]},
+        "model": {"type": ["string", "null"]},
+        "test": {"type": ["string", "null"]},
+        "channel": {"type": "integer", "minimum": 0}
+      }
+    },
+    "mimoModelSetup": {"enum": ["same", "remounted", "other_unit", "partial"]},
+    "mimoModelRow": {
+      "type": "object", "required": ["channel", "label", "node", "direction", "quantity", "has_place"], "additionalProperties": false,
+      "properties": {
+        "channel": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "node": {"type": ["integer", "null"]},
+        "direction": {"type": ["string", "null"]},
+        "quantity": {"type": ["string", "null"]},
+        "has_place": {"type": "boolean"}
+      }
+    },
+    "mimoModelGates": {
+      "type": "object", "required": ["current_below", "changed_above", "basis"], "additionalProperties": false,
+      "properties": {
+        "current_below": {"type": "number", "exclusiveMinimum": 0},
+        "changed_above": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"enum": ["repeat", "floor"]}
+      }
+    },
+    "mimoModelReading": {
+      "description": "The reading as docs/article-model.md defines it.",
+      "type": ["object", "null"],
+      "required": ["method", "whole_band_median", "worst_third_octave", "resonance_shifts", "resonances_appeared", "resonances_gone", "significant_line_fraction"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "whole_band_median": {"type": "number", "minimum": 0},
+        "worst_third_octave": {"type": "object", "required": ["center_hz", "value"], "additionalProperties": false,
+                                "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}},
+        "resonance_shifts": {"type": "array", "items": {"type": "object"}},
+        "resonances_appeared": {"type": "array", "items": {"type": "object"}},
+        "resonances_gone": {"type": "array", "items": {"type": "object"}},
+        "significant_line_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "worst_gauge": {
+          "description": "The gauge whose own worst band reads the most, by its channel in the model.",
+          "type": "object", "required": ["channel", "center_hz", "value"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "center_hz": {"type": "number", "exclusiveMinimum": 0},
+                         "value": {"type": "number", "minimum": 0}}
+        },
+        "gauges_not_judged": {
+          "description": "Gauges judged on under half of the lines, by their channels in the model.",
+          "type": "array", "items": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "mimoModelCheck": {
+      "type": "object",
+      "required": ["kind", "at_unix", "verdict", "would_read", "message", "alarms", "gauges", "setup", "reading", "gates", "sorting", "extent", "worst_band_noise",
+                   "lines", "repeat", "overall_db", "exposure", "action", "ledger_seq"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["before_test", "after_test"]},
+        "at_unix": {"type": "number", "exclusiveMinimum": 0},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "would_read": {
+          "description": "What a compared_only reading would have read on the model's own setup; null for every other verdict.",
+          "enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]
+        },
+        "message": {"type": "string", "minLength": 1},
+        "alarms": {
+          "type": "object", "required": ["over_upper_gate", "common_gain", "one_gauge", "resonance"], "additionalProperties": false,
+          "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"},
+                         "resonance": {"type": "boolean"}}
+        },
+        "gauges": {"type": "array", "items": {
+          "type": "object", "required": ["channel", "label", "judged", "changed", "worst"], "additionalProperties": false,
+          "properties": {
+            "channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"},
+            "judged": {"type": "number", "minimum": 0, "maximum": 1}, "changed": {"type": "boolean"},
+            "worst": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
+                      "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
+          }}},
+        "setup": {"$ref": "#/$defs/mimoModelSetup"},
+        "reading": {"$ref": "#/$defs/mimoModelReading"},
+        "gates": {"$ref": "#/$defs/mimoModelGates"},
+        "sorting": {"type": "array", "items": {
+          "type": "object", "required": ["pattern"], "properties": {"pattern": {"type": "string", "minLength": 1}}}},
+        "extent": {"type": ["object", "null"], "required": ["kind"],
+                   "properties": {"kind": {"enum": ["nowhere", "one_gauge", "one_drive", "one_band", "everywhere"]}}},
+        "worst_band_noise": {"type": ["number", "null"]},
+        "lines": {"type": "object", "required": ["compared", "band"], "additionalProperties": false,
+                  "properties": {"compared": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
+        "repeat": {"type": "boolean"},
+        "overall_db": {"type": ["number", "null"]},
+        "exposure": {
+          "type": "object", "required": ["seconds", "response_rms", "drive_rms_v"], "additionalProperties": false,
+          "properties": {
+            "seconds": {"type": "number", "minimum": 0},
+            "response_rms": {"type": "array", "items": {
+              "type": "object", "required": ["channel", "label", "unit", "rms"], "additionalProperties": false,
+              "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"},
+                             "unit": {"type": "string", "minLength": 1}, "rms": {"type": ["number", "null"], "minimum": 0}}}},
+            "drive_rms_v": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}}
+          }
+        },
+        "action": {
+          "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["recorded", "model_used", "ladder_run", "burst_repeated", "stopped_for_person", "accepted_by_person"]},
+            "person": {"type": "string"}, "note": {"type": "string"}
+          }
+        },
+        "ledger_seq": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "mimoModel": {
+      "type": "object",
+      "required": ["path", "content_hash", "ledger", "history", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
+                   "check_after", "declared_by", "identity", "mode_in_force", "mode_reason", "waiting", "hold", "bursts", "checks", "check_seconds",
+                   "acknowledged", "start_checks"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "ledger": {"type": "string", "minLength": 1},
+        "history": {"$ref": "#/$defs/mimoModelLedger"},
+        "source": {"$ref": "#/$defs/source"},
+        "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
+        "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},
+        "level": {
+          "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
+          "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
+                         "overall_db": {"type": ["number", "null"]}, "chosen": {"enum": ["highest", "nearest"]},
+                         "asked_db": {"type": ["number", "null"]}}
+        },
+        "outside": {
+          "type": ["object", "null"], "required": ["band_hz", "overall_db", "gauges", "message"], "additionalProperties": false,
+          "properties": {
+            "band_hz": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+              "asked": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+              "measured": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}},
+            "overall_db": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+              "asked": {"type": "number"}, "measured": {"type": "number"}}},
+            "gauges": {"type": "array", "items": {
+              "type": "object", "required": ["model_channel", "asked", "highest"], "additionalProperties": false,
+              "properties": {"model_channel": {"type": "integer", "minimum": 0}, "asked": {"type": "number"}, "highest": {"type": ["number", "null"]}}}},
+            "message": {"type": "string", "minLength": 1}
+          }
+        },
+        "lines": {"type": "object", "required": ["known", "band"], "additionalProperties": false,
+                  "properties": {"known": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
+        "gates": {"$ref": "#/$defs/mimoModelGates"},
+        "mode": {"$ref": "#/$defs/mimoModelMode"},
+        "held": {"type": "boolean"},
+        "check_after": {"type": "boolean"},
+        "declared_by": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
+                        "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
+        "identity": {
+          "type": "object", "required": ["setup", "unit", "differences", "only_in_model", "only_in_test", "not_same_because"],
+          "additionalProperties": false,
+          "properties": {
+            "setup": {"$ref": "#/$defs/mimoModelSetup"},
+            "unit": {"$ref": "#/$defs/mimoModelComparisonItem"},
+            "differences": {"type": "array", "items": {"$ref": "#/$defs/mimoModelComparisonItem"}},
+            "only_in_model": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+            "only_in_test": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+            "not_same_because": {"type": "array", "items": {"type": "string", "minLength": 1}}
+          }
+        },
+        "mode_in_force": {"$ref": "#/$defs/mimoModelMode"},
+        "mode_reason": {"type": ["string", "null"]},
+        "waiting": {"enum": ["check", "acknowledge", "identify", null]},
+        "hold": {
+          "description": "Why the last check left the run holding; null before a check and once the run goes on.",
+          "type": ["object", "null"], "required": ["because", "message", "recorded"], "additionalProperties": false,
+          "properties": {
+            "because": {"type": "array", "minItems": 1, "items": {
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "polarity", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "ledger_unusable"]}},
+            "message": {"type": "string", "minLength": 1},
+            "recorded": {"description": "False when neither the model's ledger nor the service's register of holds could take it.", "type": "boolean"}
+          }
+        },
+        "bursts": {"type": "object", "required": ["played", "left"], "additionalProperties": false,
+                   "properties": {"played": {"type": "integer", "minimum": 0}, "left": {"type": "integer", "minimum": 0}}},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/mimoModelCheck"}},
+        "check_seconds": {"type": "number", "minimum": 0},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason", "recorded_in"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1},
+                                        "recorded_in": {"description": "The files that have it: the model's ledger, when it could be written, and the service's register of holds. None when a person let the run identify in its own way.", "type": "array", "items": {"type": "string", "minLength": 1}}}},
+        "start_checks": {"type": "array", "items": {
+          "type": "object", "required": ["level_db", "lines_out", "passed"], "additionalProperties": false,
+          "properties": {"level_db": {"type": "number"}, "lines_out": {"type": "number", "minimum": 0}, "passed": {"type": "boolean"}}}}
+      }
+    },
+    "mimoModelResult": {
+      "type": "object", "required": ["model"], "additionalProperties": false,
+      "properties": {"model": {"$ref": "#/$defs/mimoModel"}}
+    },
+    "mimoModelEvent": {
+      "type": "object", "required": ["run_id", "model"], "additionalProperties": false,
+      "properties": {"run_id": {"type": "string", "minLength": 1}, "model": {"$ref": "#/$defs/mimoModel"}}
+    },
+    "mimoModelPreviewParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "level": {"type": ["object", "null"], "required": ["overall_db"], "additionalProperties": false,
+                  "properties": {"overall_db": {"type": "number"}}},
+        "identity": {"$ref": "#/$defs/mimoModelIdentity"},
+        "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
+                      "properties": {"reason": {"type": "string", "minLength": 1}}}
+      }
+    },
+    "mimoModelLedger": {
+      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit and from any folder of the same measurement.",
+      "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem", "not_recorded"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "checks": {"type": "integer", "minimum": 0},
+        "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
+        "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
+        "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
+        "problem": {"description": "Why the ledger, the mark in the model's folder or the service's register of holds cannot be used; the run then holds for a person.", "type": ["string", "null"], "minLength": 1},
+        "not_recorded": {"description": "Why the service could not keep a hold now, or which one it could not write, in words; nothing starts from any stored model until it can.", "type": ["string", "null"], "minLength": 1}
+      }
+    },
+    "mimoModelLedgerEntry": {
+      "type": ["object", "null"],
+      "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "at_unix": {"type": "number"},
+        "kind": {"type": "string", "minLength": 1},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "setup": {"$ref": "#/$defs/mimoModelSetup"},
+        "source": {"$ref": "#/$defs/source"},
+        "unit_serial": {"type": ["string", "null"]},
+        "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
+                                "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
+      }
+    },
+    "mimoModelOpenHold": {
+      "description": "A ledger entry's members, and why that check held, the run it held and the folder that run had the model from. seq is null when that folder's ledger does not have it.",
+      "type": ["object", "null"],
+      "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave", "why", "run_uid", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": {"type": ["integer", "null"], "minimum": 1},
+        "at_unix": {"type": "number"},
+        "kind": {"type": "string", "minLength": 1},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "setup": {"$ref": "#/$defs/mimoModelSetup"},
+        "source": {"$ref": "#/$defs/source"},
+        "unit_serial": {"type": ["string", "null"]},
+        "why": {"type": ["string", "null"]},
+        "run_uid": {"type": "string", "minLength": 1},
+        "folder": {"type": "string", "minLength": 1},
+        "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
+                                "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
+      }
+    },
+    "mimoSetupHold": {
+      "description": "A hold that no person has answered on the setup of a run that uses no stored model. waiting is true while the run holds for it, which only a run with a loaded identification set does.",
+      "type": "object",
+      "required": ["open_hold", "because", "message", "waiting", "acknowledged"],
+      "additionalProperties": false,
+      "properties": {
+        "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
+        "because": {"type": "array", "minItems": 1, "items": {"enum": ["ledger_unusable", "earlier_hold"]}},
+        "message": {"type": "string", "minLength": 1},
+        "waiting": {"type": "boolean"},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason", "recorded_in"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1},
+                                        "recorded_in": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
+      }
+    },
+    "mimoModelModeAnswer": {
+      "type": "object", "required": ["allowed", "refusal"], "additionalProperties": false,
+      "properties": {
+        "allowed": {"type": "boolean"},
+        "refusal": {"type": ["object", "null"], "required": ["reason", "message"], "additionalProperties": false,
+                    "properties": {"reason": {"type": ["string", "null"], "minLength": 1}, "message": {"type": "string", "minLength": 1}}}
+      },
+      "if": {"properties": {"allowed": {"const": true}}},
+      "then": {"properties": {"refusal": {"type": "null"}}},
+      "else": {"properties": {"refusal": {"type": "object"}}}
+    },
+    "mimoModelPreviewResult": {
+      "type": "object", "required": ["preview"], "additionalProperties": false,
+      "properties": {"preview": {
+        "type": "object",
+        "required": ["path", "content_hash", "design", "unit", "setup", "made", "band_hz", "df_hz", "levels", "level", "ledger", "comparison", "modes"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+          "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
+          "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},
+          "setup": {
+            "type": "object", "required": ["station", "controls", "limits", "drives", "declared"], "additionalProperties": false,
+            "properties": {
+              "station": {"type": "object", "required": ["kind", "devices"], "properties": {"kind": {"type": "string", "minLength": 1}, "devices": {"type": "array", "items": {"type": "object"}}}},
+              "controls": {"type": "integer", "minimum": 0},
+              "limits": {"type": "integer", "minimum": 0},
+              "drives": {"type": "integer", "minimum": 1},
+              "declared": {"type": ["object", "null"]}
+            }
+          },
+          "made": {
+            "type": "object", "required": ["source", "by", "at_unix", "utc_offset_s", "run", "software"], "additionalProperties": false,
+            "properties": {
+              "source": {"$ref": "#/$defs/source"},
+              "by": {"enum": ["model_finder", "stored_from_test", "converted", "computed"]},
+              "at_unix": {"type": "number"},
+              "utc_offset_s": {"type": ["integer", "null"]},
+              "run": {"type": ["object", "null"], "required": ["run_uid", "test"], "additionalProperties": false,
+                      "properties": {"run_uid": {"type": "string"}, "test": {"type": "string"}, "folder": {"type": "string"}}},
+              "software": {"type": "string"}
+            }
+          },
+          "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "df_hz": {"type": "number", "exclusiveMinimum": 0},
+          "levels": {"type": "array", "minItems": 1, "items": {
+            "type": "object", "required": ["overall_db", "seconds"], "additionalProperties": false,
+            "properties": {"overall_db": {"type": ["number", "null"]}, "seconds": {"type": "number", "minimum": 0}}}},
+          "level": {
+            "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
+            "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
+                           "overall_db": {"type": ["number", "null"]}, "chosen": {"enum": ["highest", "nearest"]},
+                           "asked_db": {"type": ["number", "null"]}}
+          },
+          "ledger": {"$ref": "#/$defs/mimoModelLedger"},
+          "comparison": {
+            "type": ["object", "null"], "required": ["run_id", "identity", "cannot_stand_in_because", "lines", "outside"], "additionalProperties": false,
+            "properties": {
+              "run_id": {"type": "string", "minLength": 1},
+              "identity": {
+                "type": "object", "required": ["setup", "unit", "differences", "only_in_model", "only_in_test", "not_same_because"],
+                "additionalProperties": false,
+                "properties": {
+                  "setup": {"$ref": "#/$defs/mimoModelSetup"},
+                  "unit": {"$ref": "#/$defs/mimoModelComparisonItem"},
+                  "differences": {"type": "array", "items": {"$ref": "#/$defs/mimoModelComparisonItem"}},
+                  "only_in_model": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+                  "only_in_test": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+                  "not_same_because": {"type": "array", "items": {"type": "string", "minLength": 1}}
+                }
+              },
+              "cannot_stand_in_because": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "lines": {"type": ["object", "null"], "required": ["known", "band"], "additionalProperties": false,
+                        "properties": {"known": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
+              "outside": {
+                "type": ["object", "null"], "required": ["band_hz", "overall_db", "gauges", "message"], "additionalProperties": false,
+                "properties": {
+                  "band_hz": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+                    "asked": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                    "measured": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}},
+                  "overall_db": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+                    "asked": {"type": "number"}, "measured": {"type": "number"}}},
+                  "gauges": {"type": "array", "items": {
+                    "type": "object", "required": ["model_channel", "asked", "highest"], "additionalProperties": false,
+                    "properties": {"model_channel": {"type": "integer", "minimum": 0}, "asked": {"type": "number"}, "highest": {"type": ["number", "null"]}}}},
+                  "message": {"type": "string", "minLength": 1}
+                }
+              }
+            }
+          },
+          "modes": {
+            "type": "object", "required": ["compare", "step", "start_at_level"], "additionalProperties": false,
+            "properties": {
+              "compare": {"$ref": "#/$defs/mimoModelModeAnswer"},
+              "step": {"$ref": "#/$defs/mimoModelModeAnswer"},
+              "start_at_level": {"$ref": "#/$defs/mimoModelModeAnswer"}
+            }
+          }
+        }
+      }}
+    },
     "mimoIterateParams": {
       "type": "object", "additionalProperties": false,
       "properties": {"law": {"oneOf": [{"$ref": "#/$defs/mimoLawChoice"}, {"type": "null"}]}}
@@ -4276,7 +4850,8 @@
       "properties": {"prediction": {"$ref": "#/$defs/mimoPrediction"}}
     },
     "mimoPhase": {"enum": ["idle", "starting", "armed", "sysid_noise", "sysid", "awaiting_review", "gate_failed",
-                           "prediction_exceeded", "engaged", "full_level", "ramping_down", "stopped", "aborted"]},
+                           "prediction_exceeded", "engaged", "full_level", "ramping_down", "stopped", "aborted",
+                           "model_check", "check_burst", "earlier_hold"]},
     "mimoGates": {
       "type": ["object", "null"],
       "required": ["coherence_min", "coherence_floor", "condition_max", "condition_limit", "passed"],
@@ -4352,7 +4927,9 @@
         "prediction": {"oneOf": [{"$ref": "#/$defs/mimoPrediction"}, {"type": "null"}]},
         "excluded": {"type": "array", "items": {"$ref": "#/$defs/mimoPosition"}},
         "end": {"$ref": "#/$defs/runEnd"},
-        "record": {"oneOf": [{"$ref": "#/$defs/runRecordRef"}, {"type": "null"}]}
+        "record": {"oneOf": [{"$ref": "#/$defs/runRecordRef"}, {"type": "null"}]},
+        "model": {"$ref": "#/$defs/mimoModel"},
+        "setup_hold": {"$ref": "#/$defs/mimoSetupHold"}
       },
       "allOf": [
         {"if": {"properties": {"state": {"const": "finished"}}},

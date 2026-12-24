@@ -30,7 +30,7 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
 use hertzforge_law_band_average_math::band_line_ranges;
 use hertzforge_module_abi::StationClass;
-use hertzforge_random::service::config::RunMode;
+use hertzforge_random::service::config::{LevelSchedule, RunMode};
 use hertzforge_random::service::engine::{
     crossfade_head, DriveFactor, DriveSynth, KinematicMonitor, LoopConfig, PlantLoop, SegmentResult,
 };
@@ -47,6 +47,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+
+mod held;
+pub use held::{BurstEnd, CheckBurst, StartCheck};
+pub use held::{
+    CHECK_BURST_MARGIN_DB, CHECK_BURST_S, CHECK_BURST_STEPS_DB, START_AT_LEVEL_DB, START_LINES_OUT,
+    START_LINE_DB,
+};
 
 /// The depth of a controlled stop's ramp-down, dB (the single-output value).
 pub const STOP_RAMP_DEPTH_DB: f64 = 40.0;
@@ -288,6 +295,9 @@ pub struct MimoRandomService {
     ident_loaded: bool,
     noise: Option<HermitianStack>,
     noise_acc: Option<Estimate>,
+    /// Each response's rms over the band with the drives off, its own units: the controls,
+    /// then the limit channels. Measured with `noise`.
+    noise_rms: Vec<f64>,
     ident_run: Option<IdentRun>,
     live: LiveIdent,
     /// Physical FRF of the controls and of the limit channels.
@@ -341,6 +351,10 @@ pub struct MimoRandomService {
     lag_frames: usize,
     /// Measure the lag on the next segment played.
     need_lag: bool,
+    /// The run holds a stored model: the loop never updates the FRF.
+    held: bool,
+    burst: Option<held::BurstRun>,
+    start: Option<held::StartAtLevel>,
     kinematic: Option<KinematicMonitor>,
     overloads: Vec<(u32, f64, bool)>,
     trip: Option<MimoTripRecord>,
@@ -624,6 +638,7 @@ impl MimoRandomService {
             ident_loaded: false,
             noise: None,
             noise_acc: None,
+            noise_rms: Vec::new(),
             ident_run: None,
             live: LiveIdent::default(),
             frf_c: None,
@@ -657,6 +672,9 @@ impl MimoRandomService {
             gap_feed: None,
             lag_frames: 0,
             need_lag: false,
+            held: false,
+            burst: None,
+            start: None,
             kinematic: None,
             overloads,
             trip: None,
@@ -1485,6 +1503,11 @@ impl MimoRandomService {
             }
         }
         if let Some(msg) = seg.faulted.clone() {
+            if let Some(abort) = requested_end(&msg) {
+                self.log.push(MimoEventKind::RequestedEnd { abort });
+                self.end_aborted();
+                return false;
+            }
             self.abort(MimoTripKind::Plant { message: msg });
             return false;
         }
@@ -1690,6 +1713,7 @@ impl MimoRandomService {
         }
         let e = self.noise_acc.take().expect("at least one segment");
         self.noise = Some(e.g_cc.clone());
+        self.noise_rms = self.band_rms(&e.auto, self.n_c + self.n_l);
         self.note(format!("Noise floor measured over {} frames.", e.frames));
         self.transition(MimoState::SysId);
         Ok(())
@@ -2077,6 +2101,13 @@ impl MimoRandomService {
                 self.state
             )));
         }
+        if self.held {
+            return Err(MimoError::Blocked(
+                "the run holds a stored model, which was checked with every control; to take a \
+                 control out, change the setup and load the model again"
+                    .into(),
+            ));
+        }
         if ack.trim().is_empty() {
             return Err(MimoError::Blocked(
                 "excluding a control needs the operator's reason in words".into(),
@@ -2302,6 +2333,11 @@ impl MimoRandomService {
                 "a frequency response replaces the identification's at the gate; the run is {:?}",
                 self.state
             )));
+        }
+        if self.held {
+            return Err(MimoError::Blocked(
+                "the run holds a stored model, and nothing replaces its frequency response".into(),
+            ));
         }
         let mut set = self.ident.clone().ok_or_else(|| {
             MimoError::BadState("there is no identification set to replace".into())
@@ -2754,7 +2790,10 @@ impl MimoRandomService {
         if self.state != MimoState::Engaged || self.cfg.schedule.mode != RunMode::Auto {
             return;
         }
-        if self.elapsed_at_level_s < self.cfg.schedule.dwell_for(self.level_index) {
+        if self.start_waits()
+            || self.start_gives_up()
+            || self.elapsed_at_level_s < self.cfg.schedule.dwell_for(self.level_index)
+        {
             return;
         }
         if self.level_index + 1 < self.cfg.schedule.table_db.len() {
@@ -2763,6 +2802,7 @@ impl MimoRandomService {
                 return;
             }
             self.level_index += 1;
+            self.start_level_left();
             let next = self.cfg.schedule.table_db[self.level_index];
             self.set_level(next, true);
         } else if self.schedule_level_db >= -1e-9 {
@@ -2802,7 +2842,14 @@ impl MimoRandomService {
 
     /// The operator's abort: the drive to zero at once.
     pub fn abort_now(&mut self, why: &str) {
-        self.note(format!("Abort command: {why}"));
+        match requested_end(why) {
+            Some(abort) => self.log.push(MimoEventKind::RequestedEnd { abort }),
+            None => self.note(format!("Abort command: {why}")),
+        }
+        self.end_aborted();
+    }
+
+    fn end_aborted(&mut self) {
         if let Some(p) = self.plant_loop.as_mut() {
             p.suspend();
         }
@@ -2820,11 +2867,7 @@ impl MimoRandomService {
             record: record.clone(),
         });
         self.trip = Some(record);
-        if let Some(p) = self.plant_loop.as_mut() {
-            p.suspend();
-        }
-        self.transition(MimoState::Aborted);
-        self.finish_records();
+        self.end_aborted();
     }
 
     fn stop_for_law(&mut self, reason: MimoFaultReason) {
@@ -3457,6 +3500,7 @@ impl MimoRandomService {
         if drive_is_heard && !self.check_divergence(&err_ach, measure) {
             return Ok(false);
         }
+        self.check_start(&raw)?;
         // 6. The FRF the law sees.
         let g_cd_full = {
             let mut c = est.g_cd(self.n_c);
@@ -3465,7 +3509,12 @@ impl MimoRandomService {
             }
             c
         };
-        if let FrfMode::Update { blend } = self.cfg.frf_mode {
+        let mode = if self.held {
+            FrfMode::Hold
+        } else {
+            self.cfg.frf_mode
+        };
+        if let FrfMode::Update { blend } = mode {
             let mut g_dd = est.g_dd.clone();
             let _ = g_dd.scale_lines(&vec![to_full; self.lines]);
             if let Ok(h) = pool::h1_frf(

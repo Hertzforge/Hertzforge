@@ -73,8 +73,10 @@ jobs:
     if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # The core suite takes about eight minutes on four workers on a recent
-    # Mac; hosted runners take several times that.
-    timeout-minutes: 45
+    # Mac; hosted runners take several times that. The job has run from 33 to
+    # over 45 minutes on the same code, so the limit leaves room for a slow
+    # runner.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +105,8 @@ jobs:
       # The agent clients' end-to-end tests (tests/test_client_agent_seat.py,
       # tests/test_agent_clients.py) run against seat_test_service, an example
       # of the sds-control package for tests only; they skip without it. It is
-      # built on one entry, from the rust job's cache.
+      # built on one entry, from the rust job's cache. So is model_exchange, for
+      # tests/test_article_model_rust.py.
       - name: Install the toolchain rust-toolchain.toml names
         if: matrix.python-version == '3.14'
         run: rustup toolchain install --no-self-update
@@ -121,6 +124,9 @@ jobs:
       - name: Build the agent seat's test station
         if: matrix.python-version == '3.14'
         run: cargo build -p sds-control --example seat_test_service --locked
+      - name: Build the article model's exchange with the Python side
+        if: matrix.python-version == '3.14'
+        run: cargo build -p hertzforge-article-model --example model_exchange --locked
       - name: Test
         # The analysis service's tests run in the `analysis` job, on every
         # platform. On 3.14 they run here as well, a few seconds, so that the

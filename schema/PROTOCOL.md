@@ -160,12 +160,13 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `hello` carries `interface` (optional), the version of the methods a service serves, as
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
-renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-The control service sends `1.1` and the analysis service `1.3`. `1.1` added sequences,
+renamed, a member removed, renamed or made required, a value's meaning changed.
+The control service sends `1.2` and the analysis service `1.4`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
-`1.3` added `project.element_values`.
+`1.3` added `project.element_values`. Its `1.4` added the `article_model.*` requests. The control
+service's `1.2` added the `mimo_random.model.*` methods and event.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1001,6 +1002,12 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
+| `article_model.read` | `{"path"}` | `{"path","content_hash","verified","ignored","design","unit"?,"channels","station","provenance","grid","storage","level_reference","levels","highest_level","validity"}` |
+| `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
+| `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
+| `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
+| `article_model.ledger` | `{"path","model"?}` | `{"path","model","newer","verdict","own","entries"}` |
+| `article_model.verdict` | `{"path","model"?}` | `{"path","model","newer","verdict","entry","checks"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
@@ -1964,6 +1971,58 @@ unpickled); a folder that exists. `not_found` is a file or an object that is not
 `bad_request` is params of the wrong shape. Golden frames: `request_drive_*`, `response_drive_*`
 and `response_error_drive_refused`.
 
+**Article models.** An article model is a test article's measured response at rising levels
+(`docs/article-model.md`), a folder named by its `path` on the analysis service's computer. These
+requests only read and write files, and never drive a station.
+
+`article_model.read` checks a model by every rule a reader has and answers what it holds, in its
+header's own words: `design`, `unit` when known, `channels`, `station`, `provenance`, `grid`,
+`storage`, `level_reference` and `validity`; and `levels`, each its number `level`, `kind`,
+`reached`, `asked_db`, `drive_rms_v`, `time_at_level_s`, `time_basis` and `resonances` as the
+header has them, and for a random level `directions`: over every line, how many drive directions it
+`measured`, how many are `carried` from an earlier level and how many are `unknown`.
+`highest_level` is the level read when none is asked for. `verified` is always true: a model whose
+hashes do not match is refused. `ignored` lists the members of a later minor version that this
+service does not know, empty otherwise, and a client says so.
+
+`article_model.response` forms the frequency response at `level`, or at the level that reached the
+response nearest `overall_db`, or at the highest. `outside` says whether `overall_db` is `above` or
+`below` what was measured, null otherwise: the model is held at the level it answers and not
+extended. `gauges` and `drives` are channel numbers, every one when left out. `views` are the
+magnitude, the phase and each gauge's multiple coherence; at most 24 pairs are drawn, `drawn` of
+`curves`. `frequency` is the lines in Hz (f64), `direction_source` (i32, lines by directions, the
+strongest direction first) the level each direction's response comes from, -1 where it is not known
+(such a line is left out of the curves), and `usable` (u8) whether the model may be read on the
+line.
+
+`article_model.convert` makes a one-level model in the new folder `out` from the identification a
+MIMO Random run saved in the folder `path`, with the setup, channel table, station and time from
+`folder`, the run folder of the run that measured it. It is refused for a run on another setup, and
+for one that loaded the identification. `name` is the article's design name (the run's `article`
+when left out), `serial` its serial number, and `quantity_units` the controlled quantities' units,
+one each in the order of the setup's response transformation. A run controlled in virtual
+coordinates needs them, since the saved setup does not give them, and any other run is refused them.
+`article_model.simulate` computes a model from the definition of the simulated structure in the
+plant file `path` (`docs/plant-file.md`); nothing is measured, and the model's `made_by` is
+`computed`. `levels_db` are the response levels, rising, against `reference_rms` (one value for
+every control or one each, 1 when left out); a structure that does not soften takes one level.
+`controls` are the outputs that are controls, from 1, every one when left out.
+
+`article_model.ledger` reads the check ledger in the file `path` and answers its `entries`, oldest
+first, as `docs/article-model.md` ("The Check Ledger") lays them out. `model` is the `content_hash`
+of the model it belongs to; a request that gives `model` is refused when the ledger is another's.
+`verdict` is the model's last verdict: that of the last entry made on the model's own unit and
+setup, whose `seq` is `own`. Both are null when the model has not been checked, which a client shows
+as not checked and never as `current`. `newer` says that the ledger is of a later minor version, so
+its entries may hold members this service does not know. `article_model.verdict` answers the same
+`verdict` with that one `entry`, null when there is none, and `checks`, how many entries the ledger
+holds. Neither changes a ledger.
+
+Each refusal is `refused` with its reason; `not_found` is a file or folder that is not there;
+`bad_request` is params of the wrong shape. Golden frames: `request_article_model_*`,
+`response_article_model_read`, `response_article_model_ledger`, `response_article_model_verdict`
+and `response_error_article_model_refused`.
+
 **Control service**
 
 The hardware and Random methods are in "Hardware and Random Control" below. The `sim.*` methods
@@ -2069,6 +2128,25 @@ plain words: it never names a protocol method.
 | `gate_failed` | `refused` | `mimo_random.proceed` after identification failed a gate; `mimo_random.override` with reason `gate_failed` goes on anyway | `gates` |
 | `prediction_exceeded` | `refused` | `mimo_random.proceed` while the prediction asks a drive for more than its ceiling; `mimo_random.override` with reason `prediction_exceeded` engages anyway | |
 | `identification_mismatch` | `refused` | `mimo_random.identification.load` (or the start that loads it) with a set measured on another setup | `setup_hash`, `identification_hash` |
+| `no_model` | `refused` | `mimo_random.model.check` in a run that was given no stored model | |
+| `model_held` | `refused` | `mimo_random.identification.save` or `mimo_random.model.store` in a run that holds a stored model: it measured nothing new to keep | |
+| `model_incomplete` | `refused` | `mimo_random.model.store`: the service does not hold what the format requires (the message says what is missing) | |
+| `model_exists` | `refused` | `mimo_random.model.store` into a folder that is there already | |
+| `model_damaged` | `refused` | `mimo_random.model.load`: a file of the model is not what its hash says | |
+| `model_unreadable` | `refused` | `mimo_random.model.load`: the folder is not a model this program reads | |
+| `model_hash_mismatch` | `refused` | `mimo_random.model.load`: the folder holds another model than the one named | `content_hash`, `asked` |
+| `model_mismatch` | `refused` | `mimo_random.model.load` (or the start that uses it): the model cannot stand in for an identification of this test | `identity` |
+| `model_grid` | `refused` | `mimo_random.model.load`: the test's lines are finer than the model's | |
+| `model_incomplete_lines` | `refused` | `mimo_random.model.load`: the model does not know the response on every line of the test | |
+| `start_at_level_refused` | `refused` | `mimo_random.model.load` (or the start that uses it) with mode `start_at_level` on another unit, a setup that is not the model's own, or a manual schedule | `identity` |
+| `refresh_not_built` | `refused` | `mimo_random.model.load` or `mimo_random.model.check` with `refresh` | |
+| `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place; or `proceed`, `override` or `exclude` while the run holds at `earlier_hold` | |
+| `check_playing` | `refused` | `mimo_random.model.acknowledge` while a check burst plays: there is no reading to acknowledge yet | |
+| `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts; a person may acknowledge with a reason, and the run identifies in its own way | |
+| `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
+| `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
+| `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, while the service's register of holds cannot be written | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -2332,6 +2410,7 @@ hand-off ends when the last run of an approved series ends.
 **Voiding.** Every request, pending and approved, and the approval of the run in force are void
 when: a setup is configured other than the next approved one; the channel table or the station
 changes; a run's inputs change without a configure (`mimo_random.identification.load`,
+`mimo_random.model.load`,
 `mimo_mixed.identification.load`, `twr.reference.import`, `mimo_twr.reference.import`,
 `laws.import`, `laws.check` with a `path`, `channels.apply`); or the hand-off they were asked for
 under ends (a take-back, the seat's return, another hand-off). The run in force goes on, but its
@@ -3659,6 +3738,11 @@ what every index on the wire counts.
 | `mimo_random.subscribe` | see "MIMO Random Display" | any | as there |
 | `mimo_random.identification.save` | `{"path"}` | after identification | `{"identification"}` |
 | `mimo_random.identification.load` | `{"path"}` | `configured` | `{"identification"}` |
+| `mimo_random.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
+| `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured` | `{"model"}` |
+| `mimo_random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
+| `mimo_random.model.check` | `{}` | `review`, `model_check` | status |
+| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` or `earlier_hold` | status |
 | `mimo_random.reference.build_breakpoints` | see "MIMO Random Reference" | any | the reference result |
 | `mimo_random.reference.build_rigid_body` | as there | any | the rigid-body result |
 | `mimo_random.reference.validate` | as there | any | the reference result |
@@ -3674,7 +3758,152 @@ a saved set before `mimo_random.start`: it is checked against the setup and the 
 they stand (the channels, their sensitivities, the transformations and the grid), refused
 `identification_mismatch` when they differ, and the start that follows skips the noise floor and
 identification and goes to the gates. `{"identification"}` is
-`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's.
+`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's. When a check of
+a stored model left a hold open on this setup, the run holds at `earlier_hold` once the set is loaded,
+until `mimo_random.model.acknowledge`; see `setup_hold` under "MIMO Random Stored Models".
+
+### MIMO Random Stored Models
+
+A stored model (`docs/article-model.md`) keeps an identification with the test article, the
+channels and the station it was measured on. All of these methods but
+`mimo_random.model.preview`, which is open to every connection, need control;
+`mimo_random.model.acknowledge`, and `untouched` in a load or a preview, are a person's
+(`person_only` for an agent).
+
+- **`mimo_random.model.store`** writes the identification this run measured into the new folder
+  `path`, as a model of the kind `stored_from_test`. `identity` is what the service cannot know:
+  `{"design":{"name","part_number","revision"},"unit":{"serial"},"fixture":{"name","part_number",
+  "serial"},"mounting":{"fasteners","torque","orientation","notes"},
+  "amplifier_gains":[{"channel","setting"}]}`, every member optional; the design's name is the
+  setup's `article` when it is not given. The channels, the sensitivities, the devices and the
+  calibration come from the service. Every control, limit channel and drive needs its place in the
+  channel table (`node` and `direction`, and `channel_type` for a gauge). An identification that was
+  loaded, or that has had controls excluded, is not stored. `{"model"}` is `{"path","content_hash",
+  "ledger","already_stored_at","design","unit","source","overall_db","band_hz","df_hz"}`. One
+  identification may be stored more than once: `already_stored_at` lists the folders that have it
+  already, which have their holds in common with the new one.
+- **`mimo_random.model.load`** reads the model in `path` onto the setup before the start.
+  `content_hash` names the model that is meant. `mode` is `compare` (the test identifies as always,
+  and its identification is compared with the model; nothing of the model is used), `step` (the
+  model is used in place of an identification, and the schedule is the setup's) or
+  `start_at_level` (the same, and the start is shortened). The level read is the highest;
+  `level` `{"overall_db"}` asks for the nearest to a response instead. `identity` says what is on
+  the station now, as in a store. `untouched` `{"reason"}` is a person's word that the unit and the
+  setup were not touched since the model was measured; without it the setup is `remounted`.
+  `check_after` plays the check once more after a run that completed. On a hardware station
+  nothing made from a model is played: `step`, `start_at_level` and `check_after` with any mode are
+  refused, `model_hardware_off`, at the load and again at the arm. A load takes the place of
+  an identification set named before it, and the other way round.
+- **`mimo_random.model.preview`** reads the model in `path` and says what it is and what a load of
+  it would answer now. It changes nothing: no model is loaded, no ledger entry is written and no
+  event is sent, so a mode it allows is still judged again by the load. `level`, `identity` and
+  `untouched` are as in a load. A folder a load could not read is refused in the same words
+  (`model_damaged`, `model_unreadable`). `{"preview"}` is below.
+- **`mimo_random.model.check`** plays the check burst while the run holds at `model_check`. It
+  answers when the burst is taken; the reading comes with the next `mimo_random.model` event. A
+  run plays at most three check bursts, the repeat of one that could not be judged and the check
+  after the run among them; a fourth is refused, `no_check_left`. While `waiting` is `acknowledge`
+  a check is refused, `acknowledgment_awaited`.
+- **`mimo_random.model.acknowledge`** goes on while `waiting` is `acknowledge`, with the person's
+  `reason`. The run keeps the setup's schedule. It is refused while a burst plays,
+  `check_playing`. The ledger says `accepted_by_person` once the run has taken the model. While
+  `waiting` is `identify` it lets the run identify in its own way: `mode_in_force` becomes
+  `compare`, `held` false, the model is only compared with the identification, and the ledger has
+  nobody accept it. After a burst that was ended early (`over_prediction`) `waiting` becomes `check`,
+  or the run identifies in its own way when no burst is left. After a comparison in `compare` the run
+  goes on with its own identification. These two are kept in the service's register of holds alone.
+
+A run holds for a person's acknowledgment after a check that read `changed`, and after any other
+verdict but the two not judged whose `alarms` has a true member, `compared_only` among them: a
+reading whose `would_read` is `changed` always has one. A burst that was ended early because a
+response read far over the model's prediction holds for it too, though its verdict is
+`not_judged_setup`. Any other check that is not judged holds for another check, and once no burst is
+left `waiting` is `identify`. Below that, `compared_only` goes on in `step`.
+
+A run in `compare` holds for one thing, at `model_check` once it has identified: its own
+identification differs from the model at one gauge (`one_gauge`), or at a channel whose row states
+the other `polarity`. No polarity is applied to samples, so the comparison turns such a channel. The
+identification was measured through that gauge. While it holds, `mimo_random.proceed` and
+`mimo_random.override` are refused, `acknowledgment_awaited`.
+
+A hold nobody acknowledged carries over, to its measurement and to its setup. A setup is known by the
+station's channels that the test uses (its controls, limit channels and drives), which an agent cannot
+change; what the table calls them is no part of it, and two setups that share a channel are one here.
+While a hold is open for either, the next run in `step` or `start_at_level` holds for acknowledgment
+after its check, whichever model it uses, whatever the check reads and whatever serial number is stated
+(`earlier_hold`), and a run with a loaded identification set holds at `earlier_hold` before anything is
+driven at level. A run that identifies is not held; its status says that the hold is open. `open_hold`
+is the newest hold, in the ledger beside the folder or in the register the service keeps under its data
+root, whichever folder it was raised on. Only a person's acknowledgment closes the holds, all of those
+of the measurement and of the setup. While the ledger's `problem` is not null the next run holds in the
+same way (`ledger_unusable`): the ledger, the mark in the model's folder or the register cannot be used.
+The acknowledgment starts a new one, the old file kept beside it. The acknowledgment is refused,
+`model_hold_not_recorded`, unless the register has it. While the register cannot be written, a load or an
+arm in `step` or `start_at_level` is refused by the same name, for any stored model. The preview's
+`ledger` and the load's `history` have it before the start, in `not_recorded`. A hold that only a ledger
+took is entered in the register at the next load of any stored model on that setup.
+
+The status's `setup_hold` is present only in a run that uses no stored model (or only compares with
+one) while a hold is open on its setup, and from the load of an identification set on:
+
+| Member | Meaning |
+|---|---|
+| `open_hold` | The newest open hold, as in a preview's `ledger`, or null when only a register or a ledger that cannot be used is the reason |
+| `because` | `earlier_hold`, `ledger_unusable`, or both |
+| `message` | What the run does about it and why, in words |
+| `waiting` | True while the run holds for it at `earlier_hold`; always false in a run that identifies |
+| `acknowledged` | `{"by","reason","recorded_in"}` or null, as in `model` |
+
+The `preview`:
+
+| Member | Meaning |
+|---|---|
+| `path`, `content_hash` | The folder, and the hash its files were verified against: the `content_hash` a load of this model takes. A folder changed since is refused by the load, `model_hash_mismatch` or `model_damaged` |
+| `design`, `unit`, `setup` | What the model was measured on; `setup` is `{"station","controls","limits","drives","declared"}`, the rows counted, and `declared` the fixture, mounting and amplifier gains stated, or null |
+| `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
+| `band_hz`, `df_hz` | The band and line spacing measured |
+| `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
+| `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
+| `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
+
+A run with a model in `step` or `start_at_level` measures its noise floor and holds at
+`model_check` until the check is asked for. The model is held: the run never updates it, whatever
+`control.frf` says, and controls cannot be excluded. Every check, limit and abort of a run without
+a model applies.
+
+The status's `model`, present only when a model is loaded, is also the `model` of the
+`mimo_random.model` text event (`{"run_id","model"}`), sent to every connection at the load and at
+each change of it:
+
+| Member | Meaning |
+|---|---|
+| `path`, `content_hash`, `ledger`, `source`, `design`, `unit` | The model: its folder, its hash, the ledger beside it, and what it says of itself |
+| `history` | What that ledger said when the model was loaded, and once a run is armed when it was, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
+| `level` | The level read: `{"index","of","overall_db","chosen","asked_db"}`, `chosen` `highest` or `nearest` |
+| `outside` | Where this test asks for more than was measured, `{"band_hz","overall_db","gauges","message"}`, or null |
+| `lines` | `{"known","band"}`: the test's lines the model knows, and all of them |
+| `gates` | `{"current_below","changed_above","basis"}`, `basis` `repeat` (from the model's own repeated survey) or `floor` |
+| `mode`, `mode_in_force`, `mode_reason` | The mode asked for, the one the run is in, and why they differ, or null |
+| `held` | Whether the run uses the model, unchanged throughout: false in `compare`, asked for or in force |
+| `check_after`, `declared_by` | As asked; `declared_by` is `{"by","reason"}` or null |
+| `identity` | The comparison: `setup` (`same`, `remounted`, `other_unit` or `partial`), `unit`, `differences` (each `{"part","name","outcome","model","test"}`, with the test's `channel` for a row), `only_in_model`, `only_in_test`, and `not_same_because` in words |
+| `waiting` | What the run holds for: `check`, `acknowledge`, `identify` (the bursts are spent and none could be judged) or null |
+| `hold` | Why the last check left the run holding, `{"because","message","recorded"}`, or null; `recorded` is false when neither the ledger nor the service's register of holds could take it. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge`, `resonance` (one came or went; these are the `alarms`), `polarity` (a channel whose row states the other polarity, by number), `over_prediction` (a response far over the model ended the burst), `setup_fault`, `burst_not_judged`, `earlier_hold` (the `history` has an `open_hold`) and `ledger_unusable` (the ledger has a `problem`) |
+| `bursts` | Check bursts this run has `played`, and has `left` |
+| `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `would_read` (what a `compared_only` reading would have read on the model's own setup, else null), `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, `resonance`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
+| `check_seconds` | How long the check bursts have driven the test article, s |
+| `acknowledged` | `{"by","reason","recorded_in"}` or null: `recorded_in` lists the files that have it, the model's ledger when it could be written and the service's register of holds; empty when a person let the run identify in its own way |
+| `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
+
+| `verdict` | What the run does |
+|---|---|
+| `current` | Goes on, in the mode asked for |
+| `drifted` | Goes on with the setup's schedule |
+| `changed` | Holds until a person acknowledges it |
+| `not_judged_setup` | Holds; correct the setup and check again. After a burst that was ended early, holds until a person acknowledges it |
+| `not_judged_burst` | Plays the burst once more, then holds |
+| `compared_only` | Goes on with the setup's schedule; the setup is not the model's own, so nothing is judged |
 
 ### MIMO Random Setup
 
@@ -3802,8 +4031,12 @@ alarm, faults or prediction.
 | `armed` | `starting` | The start is building and locking the station (on NI hardware this can take a minute); nothing is armed or driven yet |
 | `armed` | `armed` | Station open; nothing driven yet |
 | `running` | `sysid_noise`, `sysid`, `engaged`, `full_level` | Driving: the noise floor with the drives off, identification, the ladder, full level |
+| `running` | `check_burst` | The check burst of a stored model is playing |
+| `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `review` | `earlier_hold` | The run was given a saved identification set while a hold is open on its setup, and waits for a person's acknowledgment (`setup_hold`); nothing drives |
 | `review` | `awaiting_review`, `gate_failed`, `prediction_exceeded` | Identification is done; nothing drives until `proceed` (gates passed, prediction within every ceiling) or an `override` of what holds the run (a failed gate, or a prediction over a ceiling) |
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the level down |
+| `stopping` | `check_burst` | The run has completed and the check asked for after it is playing |
 | `finished` | `stopped`, `aborted` | Ended; `end` says how (Random's outcomes and trips) |
 
 `labels` and `drive_labels` name what the indexes count: the controlled quantities (control

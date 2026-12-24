@@ -249,6 +249,9 @@
 		<div class="body fit" bind:this={body} data-testid="run-view">
 			<MimoRunView views={app.mimoViews} onpopout={(id) => app.openDisplayWindow(id, 'mimo_random')} {geometry} bands={runBands} diagnostics={mimo.law?.diagnostics ?? []} limits={mimo.heldCheck} opener={app.mimoRunOpen}>
 				{#snippet end()}
+					{#if mimo.canStoreModel}
+						<button class="btn sm" data-testid="to-model-store" onclick={() => (mimo.step = 'predict')} title="Keep this run's identification for a later test of the same article, on the Predict page.">Store as a Model</button>
+					{/if}
 					<button class="btn sm" data-testid="back-to-setup" onclick={() => (mimo.step = 'setup')} title={mimo.isLive ? 'Look at the setup. It stays locked while the run is live.' : 'Back to the setup.'}>
 						<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 						Back to Setup

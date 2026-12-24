@@ -142,6 +142,8 @@ fn configured() -> MimoStatus {
         end: None,
         streaming: false,
         record: None,
+        model: None,
+        setup_hold: None,
     }
 }
 
@@ -776,6 +778,44 @@ fn the_identification_goldens_name_a_folder_and_describe_the_set() {
         &want["result"],
         "identification",
     );
+}
+
+#[test]
+fn the_model_load_golden_is_read_whole() {
+    use sds_control::mimo::model::{LoadRequest, Mode, LOAD_PARAMS};
+    let parsed =
+        sds_control::protocol::parse_request(&golden("request_mimo_random_model_load.json"))
+            .unwrap();
+    assert_eq!(parsed.method, "mimo_random.model.load");
+    assert!(parsed
+        .params
+        .keys()
+        .all(|k| LOAD_PARAMS.contains(&k.as_str())));
+    let r = LoadRequest::parse(&parsed.params, "", "Shell").unwrap();
+    assert_eq!(r.mode, Mode::StartAtLevel);
+    assert_eq!(r.level_db, Some(-18.5));
+    assert_eq!(
+        r.untouched.as_deref(),
+        Some("Nothing was moved since the survey")
+    );
+    assert!(r.check_after);
+    let declared = r.stated.declared.unwrap();
+    assert_eq!(declared.amplifier_gains.unwrap()[0].setting, "80 %");
+    assert_eq!(r.stated.unit.unwrap().serial, "SN 1");
+}
+
+#[test]
+fn the_model_preview_golden_asks_with_a_loads_members() {
+    use sds_control::mimo::model::{LOAD_PARAMS, PREVIEW_PARAMS};
+    let parsed =
+        sds_control::protocol::parse_request(&golden("request_mimo_random_model_preview.json"))
+            .unwrap();
+    assert_eq!(parsed.method, "mimo_random.model.preview");
+    assert!(parsed
+        .params
+        .keys()
+        .all(|k| PREVIEW_PARAMS.contains(&k.as_str())));
+    assert!(PREVIEW_PARAMS.iter().all(|k| LOAD_PARAMS.contains(k)));
 }
 
 #[test]

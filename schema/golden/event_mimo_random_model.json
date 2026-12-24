@@ -1,0 +1,238 @@
+{
+ "type": "event",
+ "topic": "mimo_random.model",
+ "seq": 415,
+ "data": {
+  "run_id": "m-0003",
+  "model": {
+   "path": "/home/operator/hertzforge/models/bracket",
+   "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+   "ledger": "/home/operator/hertzforge/models/bracket.ledger.json",
+   "history": {
+    "path": "/home/operator/hertzforge/models/bracket.ledger.json",
+    "checks": 3,
+    "last": {
+     "seq": 3,
+     "at_unix": 1794664800,
+     "kind": "before_test",
+     "verdict": "compared_only",
+     "setup": "other_unit",
+     "source": "SIM",
+     "unit_serial": "SN 2",
+     "worst_third_octave": {
+      "center_hz": 630,
+      "value": 0.31
+     }
+    },
+    "last_own": {
+     "seq": 2,
+     "at_unix": 1794578400.5,
+     "kind": "before_test",
+     "verdict": "current",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.0157
+     }
+    },
+    "open_hold": null,
+    "problem": null,
+    "not_recorded": null
+   },
+   "source": "SIM",
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "level": {
+    "index": 0,
+    "of": 1,
+    "overall_db": -20.1,
+    "chosen": "nearest",
+    "asked_db": -18.5
+   },
+   "outside": {
+    "band_hz": null,
+    "overall_db": {
+     "asked": 0,
+     "measured": -20.1
+    },
+    "gauges": [
+     {
+      "model_channel": 1,
+      "asked": 2.6,
+      "highest": 0.28
+     }
+    ],
+    "message": "This test goes past what the model was measured at. The model is held as it was measured, and how the test article answers above that is not known from it."
+   },
+   "lines": {
+    "known": 671,
+    "band": 671
+   },
+   "gates": {
+    "current_below": 0.05,
+    "changed_above": 0.1,
+    "basis": "floor"
+   },
+   "mode": "start_at_level",
+   "held": true,
+   "check_after": true,
+   "declared_by": {
+    "by": "Shell (controller)",
+    "reason": "Nothing was moved since the survey"
+   },
+   "identity": {
+    "setup": "same",
+    "unit": {
+     "part": "unit",
+     "name": "serial",
+     "outcome": "same",
+     "model": "SN 1",
+     "test": "SN 1"
+    },
+    "differences": [],
+    "only_in_model": [],
+    "only_in_test": [],
+    "not_same_because": []
+   },
+   "mode_in_force": "start_at_level",
+   "mode_reason": null,
+   "waiting": "acknowledge",
+   "hold": {
+    "because": [
+     "over_upper_gate"
+    ],
+    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+    "recorded": true
+   },
+   "bursts": {
+    "played": 1,
+    "left": 2
+   },
+   "checks": [
+    {
+     "kind": "before_test",
+     "at_unix": 1794750000,
+     "verdict": "changed",
+     "would_read": null,
+     "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+     "alarms": {
+      "over_upper_gate": true,
+      "common_gain": false,
+      "one_gauge": false,
+      "resonance": false
+     },
+     "gauges": [
+      {
+       "channel": 1,
+       "label": "Control X",
+       "judged": 1,
+       "changed": true,
+       "worst": {
+        "center_hz": 500,
+        "value": 0.214
+       }
+      },
+      {
+       "channel": 2,
+       "label": "Control Y",
+       "judged": 0.42,
+       "changed": false,
+       "worst": {
+        "center_hz": 800,
+        "value": 0.031
+       }
+      }
+     ],
+     "setup": "same",
+     "reading": {
+      "method": "response_change/1",
+      "whole_band_median": 0.028,
+      "worst_third_octave": {
+       "center_hz": 500,
+       "value": 0.199
+      },
+      "resonance_shifts": [],
+      "resonances_appeared": [],
+      "resonances_gone": [],
+      "significant_line_fraction": 0.857,
+      "worst_gauge": {
+       "channel": 1,
+       "center_hz": 500,
+       "value": 0.214
+      },
+      "gauges_not_judged": [
+       2
+      ]
+     },
+     "gates": {
+      "current_below": 0.05,
+      "changed_above": 0.1,
+      "basis": "floor"
+     },
+     "sorting": [
+      {
+       "pattern": "unsorted"
+      },
+      {
+       "pattern": "gauge_not_judged",
+       "gauges": [
+        {
+         "channel": 2
+        }
+       ]
+      }
+     ],
+     "extent": {
+      "kind": "one_band",
+      "first_center_hz": 500,
+      "last_center_hz": 630
+     },
+     "worst_band_noise": 0.0054,
+     "lines": {
+      "compared": 671,
+      "band": 671
+     },
+     "repeat": false,
+     "overall_db": -20.05,
+     "exposure": {
+      "seconds": 54,
+      "response_rms": [
+       {
+        "channel": 1,
+        "label": "Control X",
+        "unit": "g",
+        "rms": 0.282
+       },
+       {
+        "channel": 2,
+        "label": "Control Y",
+        "unit": "g",
+        "rms": 0.187
+       }
+      ],
+      "drive_rms_v": [
+       0.0454,
+       0.0455
+      ]
+     },
+     "action": {
+      "kind": "stopped_for_person",
+      "note": "the reading is over the upper gate"
+     },
+     "ledger_seq": 4
+    }
+   ],
+   "check_seconds": 54,
+   "acknowledged": null,
+   "start_checks": []
+  }
+ }
+}

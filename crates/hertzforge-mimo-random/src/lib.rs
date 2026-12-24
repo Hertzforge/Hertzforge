@@ -44,6 +44,6 @@ pub use report::{
     MimoState, MimoStatus, MimoTripKind, MimoTripRecord, Prediction, VirtualLimitActed,
 };
 pub use service::{
-    setup_hash_of, IdentificationSet, JudgedLoop, Kept, KeptLawCall, KeptLoop, MimoError,
-    MimoRandomService, VirtualLimitTrace,
+    setup_hash_of, BurstEnd, CheckBurst, IdentificationSet, JudgedLoop, Kept, KeptLawCall,
+    KeptLoop, MimoError, MimoRandomService, StartCheck, VirtualLimitTrace,
 };

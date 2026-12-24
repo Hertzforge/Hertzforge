@@ -1002,6 +1002,139 @@ LAW_CHECKED = {**LAW_IMPORTED, 'check': {
     'message': 'Checked against the simulated test articles and passed: cleared for hardware.',
 }}
 
+MODEL_HASH = 'sha256:' + '4b' * 32
+
+MODEL_IDENTITY = {
+    'design': {'name': 'Bracket', 'part_number': 'B-1', 'revision': 'A'},
+    'unit': {'serial': 'SN 1'},
+    'fixture': {'name': 'Plate'},
+    'mounting': {'torque': '12 N m'},
+    'amplifier_gains': [{'channel': 3, 'setting': '80 %'}],
+}
+
+MODEL_LEDGER_ENTRY = {
+    'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
+    'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
+}
+
+#: What the ledger beside a model says of it.
+MODEL_LEDGER = {
+    'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
+    'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
+             'verdict': 'compared_only', 'unit_serial': 'SN 2',
+             'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
+    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+    'not_recorded': None,
+}
+
+#: An earlier check that held its run and that nobody has acknowledged since.
+MODEL_OPEN_HOLD = {
+    **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.199},
+    'why': 'the reading is over the upper gate',
+    'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+    'folder': '/home/operator/hertzforge/models/bracket',
+}
+
+MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '
+                    'acknowledges it with a reason, or stops it. Too few lines could be judged at '
+                    'channel 2 (Control Y). Here, the reading is over the upper gate.')
+
+#: A model whose check read changed: the run holds for a person.
+MODEL_LOADED = {
+    'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+    'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+    'history': MODEL_LEDGER,
+    'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
+    'outside': {
+        'band_hz': None, 'overall_db': {'asked': 0, 'measured': -20.1},
+        'gauges': [{'model_channel': 1, 'asked': 2.6, 'highest': 0.28}],
+        'message': 'This test goes past what the model was measured at. The model is held as '
+                   'it was measured, and how the test article answers above that is not known '
+                   'from it.'},
+    'lines': {'known': 671, 'band': 671},
+    'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
+    'mode': 'start_at_level', 'held': True, 'check_after': True,
+    'declared_by': {'by': 'Shell (controller)', 'reason': 'Nothing was moved since the survey'},
+    'identity': {
+        'setup': 'same',
+        'unit': {'part': 'unit', 'name': 'serial', 'outcome': 'same', 'model': 'SN 1',
+                 'test': 'SN 1'},
+        'differences': [], 'only_in_model': [], 'only_in_test': [], 'not_same_because': []},
+    'mode_in_force': 'start_at_level', 'mode_reason': None, 'waiting': 'acknowledge',
+    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS,
+             'recorded': True},
+    'bursts': {'played': 1, 'left': 2},
+    'checks': [{
+        'kind': 'before_test', 'at_unix': 1794750000, 'verdict': 'changed',
+        'would_read': None, 'message': MODEL_HOLD_WORDS,
+        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False,
+                   'resonance': False},
+        'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
+                    'worst': {'center_hz': 500, 'value': 0.214}},
+                   {'channel': 2, 'label': 'Control Y', 'judged': 0.42, 'changed': False,
+                    'worst': {'center_hz': 800, 'value': 0.031}}],
+        'setup': 'same',
+        'reading': {
+            'method': 'response_change/1', 'whole_band_median': 0.028,
+            'worst_third_octave': {'center_hz': 500, 'value': 0.199}, 'resonance_shifts': [],
+            'resonances_appeared': [], 'resonances_gone': [],
+            'significant_line_fraction': 0.857,
+            'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': 0.214},
+            'gauges_not_judged': [2]},
+        'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
+        'sorting': [{'pattern': 'unsorted'},
+                    {'pattern': 'gauge_not_judged', 'gauges': [{'channel': 2}]}],
+        'extent': {'kind': 'one_band', 'first_center_hz': 500, 'last_center_hz': 630},
+        'worst_band_noise': 0.0054, 'lines': {'compared': 671, 'band': 671}, 'repeat': False,
+        'overall_db': -20.05,
+        'exposure': {
+            'seconds': 54,
+            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282},
+                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187}],
+            'drive_rms_v': [0.0454, 0.0455]},
+        'action': {'kind': 'stopped_for_person', 'note': 'the reading is over the upper gate'},
+        'ledger_seq': 4}],
+    'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
+}
+
+#: What a preview says of the same model on a setup nobody vouches for.
+MODEL_PREVIEW = {
+    'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+    'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+    'setup': {'station': {'kind': 'sim', 'devices': []}, 'controls': 2, 'limits': 0, 'drives': 2,
+              'declared': {'fixture': MODEL_IDENTITY['fixture'],
+                           'mounting': MODEL_IDENTITY['mounting'],
+                           'amplifier_gains': MODEL_IDENTITY['amplifier_gains']}},
+    'made': {'source': 'SIM', 'by': 'stored_from_test', 'at_unix': 1794492000.25,
+             'utc_offset_s': -25200,
+             'run': {'run_uid': '0f6c2b1e-5d1a-4a7e-9c55-2f1f7a3f9b10', 'test': 'mimo_random',
+                     'folder': '20261112-120000_mimo_random_m-0002'},
+             'software': '0.1.54'},
+    'band_hz': [160, 1500], 'df_hz': 2,
+    'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
+    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD},
+    'comparison': {
+        'run_id': 'm-0003',
+        'identity': {
+            **MODEL_LOADED['identity'], 'setup': 'remounted',
+            'not_same_because': [('nobody declared the setup untouched since the model was '
+                                  'measured')]},
+        'cannot_stand_in_because': [], 'lines': MODEL_LOADED['lines'],
+        'outside': MODEL_LOADED['outside']},
+    'modes': {
+        'compare': {'allowed': True, 'refusal': None},
+        'step': {'allowed': True, 'refusal': None},
+        'start_at_level': {'allowed': False, 'refusal': {
+            'reason': 'start_at_level_refused',
+            'message': "Start at level is for the model's own unit and untouched setup: nobody "
+                       'declared the setup untouched since the model was measured. Load the '
+                       'model with mode step.'}}},
+}
+
 MIMO_TEXT_GOLDENS = {
     'request_mimo_random_setup': {
         'type': 'request', 'id': 31, 'method': 'mimo_random.setup',
@@ -1138,6 +1271,60 @@ MIMO_TEXT_GOLDENS = {
             'path': '/home/operator/hertzforge/identification/two_axis',
             'setup_hash': '9f3c2a7e5b1d0c84', 'frames': 64, 'level_db': -20.3,
             'drive_vrms': [0.0512, 0.0498]}},
+    },
+    # A stored model: named by its folder and its hash, and the check that read it.
+    'request_mimo_random_model_store': {
+        'type': 'request', 'id': 43, 'method': 'mimo_random.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'response_mimo_random_model_store': {
+        'type': 'response', 'id': 43, 'result': {'model': {
+            'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+            'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+            'already_stored_at': [],
+            'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+            'source': 'SIM', 'overall_db': -20.1, 'band_hz': [160, 1500], 'df_hz': 2}},
+    },
+    'request_mimo_random_model_load': {
+        'type': 'request', 'id': 44, 'method': 'mimo_random.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'start_at_level',
+                   'level': {'overall_db': -18.5}, 'identity': MODEL_IDENTITY,
+                   'untouched': {'reason': 'Nothing was moved since the survey'},
+                   'check_after': True},
+    },
+    # A model looked at before it is loaded: nobody has said the setup is untouched.
+    'request_mimo_random_model_preview': {
+        'type': 'request', 'id': 46, 'method': 'mimo_random.model.preview',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'response_mimo_random_model_preview': {
+        'type': 'response', 'id': 46, 'result': {'preview': MODEL_PREVIEW},
+    },
+    'request_mimo_random_model_acknowledge': {
+        'type': 'request', 'id': 45, 'method': 'mimo_random.model.acknowledge',
+        'params': {'reason': 'The added mass is intended'},
+    },
+    'event_mimo_random_model': {
+        'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
+        'data': {'run_id': 'm-0003', 'model': MODEL_LOADED},
+    },
+    # A saved identification set loaded onto a setup that a hold is open on: the run waits.
+    'event_mimo_random_setup_hold': {
+        'type': 'event', 'topic': 'mimo_random.status', 'seq': 418, 'data': _mimo_state(
+            state='review', phase='earlier_hold', elapsed_s=0, gates=MIMO_GATES,
+            setup_hold={
+                'open_hold': MODEL_OPEN_HOLD, 'because': ['earlier_hold'],
+                'message': 'A loaded identification set does not measure the article as it is now, '
+                           'so the run holds until a person acknowledges it with a reason, or '
+                           "stops it. Here, an earlier hold still awaits a person's "
+                           'acknowledgment: a check on serial SN 1 of the model in '
+                           '/home/operator/hertzforge/models/bracket held its run '
+                           '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading is over the '
+                           'upper gate.',
+                'waiting': True, 'acknowledged': None}),
     },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
@@ -6662,6 +6849,93 @@ DRIVE_TEXT_GOLDENS = {
 
 
 
+# ---- Article models ---------------------------------------------------------------
+
+_MODEL_FOLDER = '/Users/someone/tests/bracket/model'
+
+
+def _article_model_summary() -> dict:
+    """What `article_model.read` answers for the golden model
+    (`make_golden_article_model.py` writes it, and is run first)."""
+    model = json.loads((HERE / 'article_model' / 'model.json').read_text(encoding='utf-8'))
+    lines, drives = model['grid']['band'][1] - model['grid']['band'][0], 2
+    # level 0 measured both directions of every line; level 1 one, and carries the other
+    directions = [{'measured': lines * drives, 'carried': 0, 'unknown': 0},
+                  {'measured': lines, 'carried': lines, 'unknown': 0}]
+    return {
+        'path': _MODEL_FOLDER, 'content_hash': model['content_hash'], 'verified': True,
+        'ignored': [], 'design': model['identity']['design'], 'unit': model['identity']['unit'],
+        'channels': model['identity']['setup']['channels'],
+        'station': model['identity']['setup']['station'],
+        **{key: model[key] for key in ('provenance', 'grid', 'storage', 'level_reference')},
+        'levels': [{'level': i, 'kind': level['signal']['kind'],
+                    **{key: level[key] for key in ('reached', 'asked_db', 'drive_rms_v',
+                                                   'time_at_level_s', 'time_basis', 'resonances')
+                       if key in level},
+                    'directions': directions[i]} for i, level in enumerate(model['levels'])],
+        'highest_level': 1, 'validity': model['validity']}
+
+
+_MODEL_LEDGER = '/Users/someone/tests/bracket/checks.json'
+
+
+def _model_ledger() -> dict:
+    """The golden check ledger, written as the golden model is."""
+    return json.loads((HERE / 'model_ledger.json').read_text(encoding='utf-8'))
+
+
+ARTICLE_MODEL_TEXT_GOLDENS = {
+    'request_article_model_read': {
+        'type': 'request', 'id': 65, 'method': 'article_model.read',
+        'params': {'path': _MODEL_FOLDER},
+    },
+    'response_article_model_read': {
+        'type': 'response', 'id': 65, 'result': _article_model_summary(),
+    },
+    'request_article_model_response': {
+        'type': 'request', 'id': 66, 'method': 'article_model.response',
+        'params': {'path': _MODEL_FOLDER, 'overall_db': -6.0, 'gauges': [1, 3], 'drives': [4]},
+    },
+    'request_article_model_convert': {
+        'type': 'request', 'id': 67, 'method': 'article_model.convert',
+        'params': {'path': '/Users/someone/tests/bracket/identification',
+                   'folder': '/Users/someone/tests/bracket/run', 'out': _MODEL_FOLDER,
+                   'serial': '001'},
+    },
+    'request_article_model_simulate': {
+        'type': 'request', 'id': 68, 'method': 'article_model.simulate',
+        'params': {'path': '/Users/someone/tests/bracket/structure.json', 'out': _MODEL_FOLDER,
+                   'sample_rate_hz': 4096.0, 'frame_length': 4096, 'band_hz': [20.0, 1000.0],
+                   'levels_db': [-12.0, -6.0, 0.0], 'reference_rms': [2.0], 'controls': [1]},
+    },
+    'request_article_model_ledger': {
+        'type': 'request', 'id': 69, 'method': 'article_model.ledger',
+        'params': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model']},
+    },
+    'response_article_model_ledger': {
+        'type': 'response', 'id': 69,
+        'result': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model'], 'newer': False,
+                   'verdict': 'drifted', 'own': 3, 'entries': _model_ledger()['entries']},
+    },
+    'request_article_model_verdict': {
+        'type': 'request', 'id': 70, 'method': 'article_model.verdict',
+        'params': {'path': _MODEL_LEDGER},
+    },
+    # the last entry is about another unit, so the one before it is the model's own
+    'response_article_model_verdict': {
+        'type': 'response', 'id': 70,
+        'result': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model'], 'newer': False,
+                   'verdict': 'drifted', 'entry': _model_ledger()['entries'][2], 'checks': 4},
+    },
+    'response_error_article_model_refused': {
+        'type': 'response', 'id': 67,
+        'error': {'code': 'refused',
+                  'message': (f'{_MODEL_FOLDER} already holds an article model, and a model is '
+                              'never written over')},
+    },
+}
+
+
 # ---- Playback ---------------------------------------------------------------------
 
 PLAYBACK_SHA = 'f666797717864a172ae04b75aba761c0a6745264592de24a0241f9bd22819f02'
@@ -7296,7 +7570,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.3', 'working_s': 2.0}) + '\n')
+         'interface': '1.4', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')
@@ -7375,6 +7649,7 @@ def main() -> None:
                           **TWR_TEXT_GOLDENS, **EXPLORER_TEXT_GOLDENS,
                           **RECORDER_TEXT_GOLDENS, **MSHOCK_TEXT_GOLDENS, **MSINE_TEXT_GOLDENS,
                           **PLAYBACK_TEXT_GOLDENS, **DRIVE_TEXT_GOLDENS,
+                          **ARTICLE_MODEL_TEXT_GOLDENS,
                           **MODAL_TEXT_GOLDENS, **MTWR_TEXT_GOLDENS}.items():
         (HERE / f'{name}.json').write_text(
             json.dumps(message, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')

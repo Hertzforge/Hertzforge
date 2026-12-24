@@ -112,6 +112,7 @@ crates/hertzforge-dsp               the control math: synthesis, servos, estimat
 crates/hertzforge-sdm               spectral density matrices and the multiple-output law boundary
 crates/hertzforge-breakpoints       references and limit profiles, read from files
 crates/hertzforge-reference         the multiple-output reference, read from files and checked
+crates/hertzforge-article-model     the measured response of a test article, read from files and checked
 crates/hertzforge-channel-table     channel sensitivities, ranges and abort limits, read from files
 crates/hertzforge-shaker-db         shaker ratings the kinematic limits come from
 
@@ -148,5 +149,8 @@ schema/instruments.schema.json      the station instrument list's schema; its li
 schema/calibration.schema.json      the calibration record's schema; its corrections reach the drive path through crates/hertzforge-calibration
 schema/sensor-calibration.schema.json   the sensor calibration record's schema; it sets nothing a drive or a run reads
 schema/sensor-library.schema.json   the sensor library entry's schema; an accepted sensitivity reaches a channel table only through crates/sds-control
+schema/article-model.schema.json    the article model's schema; a model reaches the drive path only through the crates that read it
+schema/model-ledger.schema.json     the schema of an article model's check ledger; it sets nothing a drive or a run reads
+schema/make_golden_article_model.py   writes the golden article model and its ledger; the services never run it
 src/hertzforge                      the analysis service and the Python package; it has no route to a drive
 ui                                  the shell: a client of the control service, never the only protection (invariant 4)

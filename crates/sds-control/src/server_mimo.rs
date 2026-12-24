@@ -546,30 +546,151 @@ impl Service {
                 )
             })?
             .to_owned();
-        let (run, table, by) = {
+        let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
-            let run = inner.mimo.clone().ok_or_else(|| {
+            inner.mimo.clone().ok_or_else(|| {
                 MethodError::named(
                     ErrorCode::Refused,
                     "not_configured",
                     "MIMO Random is not set up; send a setup first.",
                 )
-            })?;
-            let by = inner.session.client_name(conn.id, &conn.peer);
-            (run, inner.table.table.clone(), by)
+            })?
         };
+        let ctx = self.model_context(conn, &run.id).await;
+        let held = run.clone();
         let info = tokio::task::spawn_blocking(move || {
             let p = std::path::PathBuf::from(&path);
             if load {
-                run.with(|d| d.load_identification(&p, &table, &by))
+                held.with(|d| d.load_identification(&p, &ctx))
             } else {
-                run.with(|d| d.save_identification(&p))
+                held.with(|d| d.save_identification(&p))
             }
         })
         .await
         .map_err(|e| MethodError::internal(format!("the identification task failed: {e}")))??;
+        // A hold that the start will meet is told before anybody approves it.
+        let status = run.status().1;
+        if load && !status["setup_hold"].is_null() {
+            self.emit("mimo_random.status", status);
+        }
         Ok(json!({"identification": info.to_json()}))
+    }
+
+    /// `mimo_random.model.store` and `.load`: controller only (they write files, or
+    /// change what the next start does).
+    pub(super) async fn mimo_model(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+        load: bool,
+    ) -> Result<Value, MethodError> {
+        let path = protocol::named_str(params, "path")?
+            .filter(|p| !p.trim().is_empty())
+            .ok_or_else(|| {
+                MethodError::bad_params("path", "Name the model's folder with \"path\".")
+            })?
+            .to_owned();
+        let run = self.controlled_mimo(conn).await?;
+        let ctx = self.model_context(conn, &run.id).await;
+        let (params, held) = (params.clone(), run.clone());
+        let model = tokio::task::spawn_blocking(move || {
+            if load {
+                held.with(|d| d.load_model(&params, &ctx))
+            } else {
+                let p = std::path::PathBuf::from(&path);
+                held.with(|d| d.store_model(&p, &params, &ctx.by))
+            }
+        })
+        .await
+        .map_err(|e| MethodError::internal(format!("the model task failed: {e}")))??;
+        if load {
+            self.emit(
+                "mimo_random.model",
+                json!({"run_id": run.id, "model": model}),
+            );
+            self.emit("mimo_random.status", run.status().1);
+        }
+        Ok(json!({ "model": model }))
+    }
+
+    /// The station and the channel table as they stand, for a model to be compared with.
+    async fn model_context(&self, conn: &Conn, run_id: &str) -> StartContext {
+        let inner = self.inner.lock().await;
+        StartContext {
+            class: station::class_name(inner.stations.class()),
+            kind: inner.stations.selected().kind(),
+            table: Some(inner.table.table.clone()),
+            selection: inner.stations.selected().clone(),
+            plant: inner.stations.given_plant().cloned(),
+            run_id: run_id.to_owned(),
+            revision: inner.table.revision,
+            devices: inner.stations.devices().to_vec(),
+            by: inner.session.client_name(conn.id, &conn.peer),
+        }
+    }
+
+    /// `mimo_random.model.preview`: what a stored model is and what a load of it would
+    /// answer, open to every connection. The run is asked for its setup only and not
+    /// held while the model is read; nothing is sent to other clients or kept.
+    pub(super) async fn mimo_model_preview(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        let run = self.inner.lock().await.mimo.clone();
+        let id = run.as_ref().map_or("", |r| r.id.as_str()).to_owned();
+        let ctx = self.model_context(conn, &id).await;
+        let params = params.clone();
+        let root = self.opts.data_root.clone();
+        let preview = tokio::task::spawn_blocking(move || {
+            let target = match run {
+                Some(r) => r.with(|d| d.model_target()),
+                None => Err(crate::mimo::adapter::not_configured()),
+            };
+            crate::mimo::adapter::preview_model(&root, &params, &ctx, target)
+        })
+        .await
+        .map_err(|e| MethodError::internal(format!("the preview task failed: {e}")))??;
+        Ok(json!({ "preview": preview }))
+    }
+
+    /// `mimo_random.model.check`: play the check burst. It answers once the burst is
+    /// taken, so a stop or an abort from the same client is never behind it; the
+    /// reading comes as a `mimo_random.model` event and in the status.
+    pub(super) async fn mimo_model_check(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        crate::mimo::model::refuse_refresh(params)?;
+        let run = self.controlled_mimo(conn).await?;
+        let by = self.sender(conn).await;
+        run.with(|d| d.check_model(&by))?;
+        Ok(run.status().1)
+    }
+
+    /// `mimo_random.model.acknowledge`: a person goes on with a model whose check
+    /// read changed.
+    pub(super) async fn mimo_model_acknowledge(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        let reason = protocol::named_str(params, "reason")?
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| {
+                MethodError::bad_params(
+                    "reason",
+                    "Going on with a changed model needs your reason in words.",
+                )
+            })?
+            .to_owned();
+        let run = self.controlled_mimo(conn).await?;
+        let by = self.sender(conn).await;
+        run.with(|d| d.acknowledge_model(&reason, &by))?;
+        Ok(run.status().1)
     }
 
     pub(super) async fn laws_list(
@@ -713,6 +834,8 @@ impl Service {
             let mut tick = tokio::time::interval(LIVE_TICK);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut key = String::new();
+            // What the run was given; its later states are events of their own.
+            let mut model = run.status().0.model;
             loop {
                 tick.tick().await;
                 let current = svc
@@ -736,6 +859,13 @@ impl Service {
                 if k != key {
                     key = k;
                     svc.emit("mimo_random.status", state);
+                }
+                if s.model.is_some() && s.model != model {
+                    model = s.model.clone();
+                    svc.emit(
+                        "mimo_random.model",
+                        json!({"run_id": run.id, "model": model}),
+                    );
                 }
                 let last = s.state == State::Finished || !current;
                 let s2 = s.clone();

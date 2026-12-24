@@ -163,7 +163,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 89] = [
+pub(crate) const DRIVE_METHODS: [&str; 91] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -180,6 +180,8 @@ pub(crate) const DRIVE_METHODS: [&str; 89] = [
     "mimo_random.proceed",
     "mimo_random.override",
     "mimo_random.exclude",
+    "mimo_random.model.check",
+    "mimo_random.model.acknowledge",
     "shock.arm",
     "shock.start",
     "shock.proceed",
@@ -272,7 +274,9 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     mimo_random.validate, mimo_random.start, mimo_random.proceed, mimo_random.override, \
     mimo_random.exclude, mimo_random.iterate_prediction, mimo_random.stop, mimo_random.abort, mimo_random.status, \
     mimo_random.report, mimo_random.subscribe, mimo_random.identification.save, \
-    mimo_random.identification.load, mimo_random.reference.build_breakpoints, \
+    mimo_random.identification.load, mimo_random.model.store, mimo_random.model.load, \
+    mimo_random.model.preview, mimo_random.model.check, mimo_random.model.acknowledge, \
+    mimo_random.reference.build_breakpoints, \
     mimo_random.reference.build_rigid_body, mimo_random.reference.validate, \
     mimo_random.reference.import, shock.configure, shock.config, shock.preview, shock.arm, \
     shock.start, shock.proceed, shock.fire, shock.level, shock.train, shock.burst, shock.stop, \
@@ -2889,6 +2893,26 @@ impl Service {
                 self.mimo_identification(conn, params, false).await
             }
             "mimo_random.identification.load" => self.mimo_identification(conn, params, true).await,
+            "mimo_random.model.store" => {
+                MethodError::only_params(params, &["path", "identity"])?;
+                self.mimo_model(conn, params, false).await
+            }
+            "mimo_random.model.load" => {
+                MethodError::only_params(params, crate::mimo::model::LOAD_PARAMS)?;
+                self.mimo_model(conn, params, true).await
+            }
+            "mimo_random.model.preview" => {
+                MethodError::only_params(params, crate::mimo::model::PREVIEW_PARAMS)?;
+                self.mimo_model_preview(conn, params).await
+            }
+            "mimo_random.model.check" => {
+                MethodError::only_params(params, &["refresh"])?;
+                self.mimo_model_check(conn, params).await
+            }
+            "mimo_random.model.acknowledge" => {
+                MethodError::only_params(params, &["reason"])?;
+                self.mimo_model_acknowledge(conn, params).await
+            }
             "shock.arm" => self.shock_arm(conn, params, false).await,
             "shock.start" => self.shock_arm(conn, params, true).await,
             "shock.proceed" => self.shock_proceed(conn).await,

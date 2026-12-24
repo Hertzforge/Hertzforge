@@ -100,7 +100,14 @@ fn the_golden_requests_are_described() {
     let schema = schema();
     let golden = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
     let analysis_side: BTreeSet<&str> = [
-        "project.", "op.", "report.", "catalog.", "units.", "drive.", "tables.",
+        "project.",
+        "op.",
+        "report.",
+        "catalog.",
+        "units.",
+        "drive.",
+        "tables.",
+        "article_model.",
     ]
     .into_iter()
     .collect();

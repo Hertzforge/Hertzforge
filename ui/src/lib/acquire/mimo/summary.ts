@@ -33,6 +33,8 @@ export interface SummaryInputs {
 	check: MimoValidation | null;
 	counts: Record<MimoSection, { errors: number; warnings: number }>;
 	setupStatus: SetupStatus;
+	/** A run chosen to start from a stored model, and whether the service holds the one entered; absent: it identifies. */
+	model?: { ready: boolean } | null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -98,12 +100,13 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		if (!x.lawsLoaded) missing.push('The law catalog is read from the control service once it is connected.');
 		else if (!law) missing.push('Choose a control law.');
 		if (x.check?.law && !x.check.law.admitted) missing.push('The chosen law does not admit this test; choose another, or change its parameters.');
+		if (x.model && !x.model.ready) missing.push('Load the stored model, under Identification.');
 		const n = x.counts.control.errors;
 		if (n > 0) missing.push(fixWords(n));
 		out.push({
 			section: 'control',
 			title: 'Control',
-			state: law ? `${law.name} ${law.version}; FRF ${d.frf === 'hold' ? 'held from identification' : 'updated each loop'}` : 'No law chosen',
+			state: law ? `${law.name} ${law.version}; FRF ${x.model ? 'from a stored model' : d.frf === 'hold' ? 'held from identification' : 'updated each loop'}` : 'No law chosen',
 			missing,
 			errors: n,
 			warnings: x.counts.control.warnings

@@ -23,7 +23,8 @@ export const MIMO_TOPICS = {
 	status: 'mimo_random.status',
 	validate: 'mimo_random.validate',
 	data: 'mimo_random.data',
-	report: 'mimo_random.report'
+	report: 'mimo_random.report',
+	model: 'mimo_random.model'
 } as const;
 
 // --- setup ---------------------------------------------------------------------------------
@@ -312,6 +313,12 @@ export type MimoPhase =
 	| 'sysid_noise'
 	| 'sysid'
 	| 'awaiting_review'
+	/** A stored model is loaded and the run holds for its check, or for a person after it. */
+	| 'model_check'
+	/** The check's low-level burst is playing. */
+	| 'check_burst'
+	/** A saved identification set is loaded while a hold is open on the setup: a person goes on. */
+	| 'earlier_hold'
 	| 'gate_failed'
 	| 'prediction_exceeded'
 	| 'engaged'
@@ -377,6 +384,19 @@ export interface MimoStatus {
 	end: RunEnd | null;
 	/** The run's record from arm on: its folder, whether it keeps the streams, a problem writing it. */
 	record?: RunRecordRef | null;
+	/** The stored model, present only when one is loaded. */
+	model?: MimoModelStatus;
+	/** A hold open on the setup of a run that uses no stored model, present only when there is one. */
+	setup_hold?: MimoSetupHold;
+}
+
+/** A hold that no person has answered on the run's setup. The run waits for it only when it was given a saved identification set. */
+export interface MimoSetupHold {
+	open_hold: MimoModelLedger['open_hold'];
+	because: ('earlier_hold' | 'ledger_unusable')[];
+	message: string;
+	waiting: boolean;
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
 }
 
 export interface MimoReport {
@@ -397,6 +417,336 @@ export interface MimoReport {
 
 export interface MimoReportResult {
 	report: MimoReport | null;
+}
+
+// --- stored models (PROTOCOL.md, "MIMO Random Stored Models") -------------------------------
+
+export type MimoModelMode = 'compare' | 'step' | 'start_at_level';
+
+export interface MimoModelDesign {
+	name?: string;
+	part_number?: string;
+	revision?: string;
+}
+
+/** What the service cannot know of the test article and its mounting; every member is optional. */
+export interface MimoModelIdentity {
+	/** The design's name is the setup's `article` when it is not given. */
+	design?: MimoModelDesign;
+	unit?: { serial?: string };
+	fixture?: { name?: string; part_number?: string; serial?: string };
+	mounting?: { fasteners?: string; torque?: string; orientation?: string; notes?: string };
+	amplifier_gains?: { channel: number; setting: string }[];
+}
+
+export interface MimoModelStoreParams {
+	/** The new folder's full path on the computer that runs the test. */
+	path: string;
+	identity?: MimoModelIdentity;
+}
+
+/** The model `mimo_random.model.store` wrote. */
+export interface MimoModelStored {
+	path: string;
+	content_hash: string;
+	ledger: string;
+	/** The folders this identification was stored in before: they have their holds in common. */
+	already_stored_at: string[];
+	design: MimoModelDesign;
+	unit: { serial?: string } | null;
+	source: DataSource;
+	overall_db: number;
+	band_hz: [number, number];
+	df_hz: number;
+}
+
+export interface MimoModelStoreResult {
+	model: MimoModelStored;
+}
+
+export interface MimoModelLoadParams {
+	path: string;
+	/** The hash of the model that is meant; another model in the folder is refused. */
+	content_hash: string;
+	mode: MimoModelMode;
+	/** The level nearest to this response; absent: the highest. */
+	level?: { overall_db: number };
+	identity?: MimoModelIdentity;
+	/** A person's word that the unit and the setup were not touched since the model was measured. */
+	untouched?: { reason: string };
+	/** Play the check once more after a run that completed. */
+	check_after?: boolean;
+}
+
+export interface MimoModelLoadResult {
+	model: MimoModelStatus;
+}
+
+export interface MimoModelAcknowledgeParams {
+	reason: string;
+}
+
+/** A load's members that say which model and what is on the station; nothing is loaded. */
+export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
+
+/** One check in a model's ledger. */
+export interface MimoModelLedgerEntry {
+	seq: number;
+	at_unix: number;
+	kind: string;
+	verdict: MimoModelVerdict;
+	setup: MimoModelSetupState;
+	source: DataSource;
+	unit_serial: string | null;
+	worst_third_octave: { center_hz: number; value: number } | null;
+}
+
+/** What the ledger beside a model says of it. */
+export interface MimoModelLedger {
+	path: string;
+	checks: number;
+	last: MimoModelLedgerEntry | null;
+	/** The last check on the model's own unit and setup: its verdict is the model's. */
+	last_own: MimoModelLedgerEntry | null;
+	/** The hold no person has answered, on any unit and from any folder of the same measurement:
+	 * it holds the next run too. `seq` is null when that folder's ledger does not have it. */
+	open_hold: (Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string }) | null;
+	/** Why the ledger, the folder's mark or the service's register of holds cannot be used: the
+	 * next run holds for a person. */
+	problem: string | null;
+	/** Why the service cannot keep a hold now: nothing starts from any stored model until it can. */
+	not_recorded: string | null;
+}
+
+/** What a load in one mode would answer now. */
+export interface MimoModelModeAnswer {
+	allowed: boolean;
+	refusal: { reason: string | null; message: string } | null;
+}
+
+/** What a stored model is, and what a load of it would answer now. */
+export interface MimoModelPreview {
+	path: string;
+	/** Verified against the folder's files; a load names it. */
+	content_hash: string;
+	design: MimoModelDesign;
+	unit: { serial?: string } | null;
+	setup: { station: { kind: string; devices: { id: string; model: string; serial?: string }[] }; controls: number; limits: number; drives: number; declared: Pick<MimoModelIdentity, 'fixture' | 'mounting' | 'amplifier_gains'> | null };
+	made: { source: DataSource; by: 'model_finder' | 'stored_from_test' | 'converted' | 'computed'; at_unix: number; utc_offset_s: number | null; run: { run_uid: string; test: string; folder?: string } | null; software: string };
+	band_hz: [number, number];
+	df_hz: number;
+	levels: { overall_db: number | null; seconds: number }[];
+	level: MimoModelStatus['level'];
+	ledger: MimoModelLedger;
+	/** Against the setup the service holds; null when there is none, or it could not be compared. */
+	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
+	modes: Record<MimoModelMode, MimoModelModeAnswer>;
+}
+
+export interface MimoModelPreviewResult {
+	preview: MimoModelPreview;
+}
+
+/** How the test's setup stands against the model's. */
+export type MimoModelSetupState = 'same' | 'remounted' | 'other_unit' | 'partial';
+export type MimoModelOutcome = 'same' | 'differs' | 'only_in_model' | 'only_in_test' | 'not_stated';
+
+export interface MimoModelIdentityItem {
+	part: string;
+	name: string;
+	outcome: MimoModelOutcome;
+	model: string | null;
+	test: string | null;
+	/** The test's channel, for a row of the channel table. */
+	channel?: number;
+}
+
+export interface MimoModelRow {
+	channel: number;
+	label: string;
+}
+
+export type MimoModelVerdict = 'current' | 'drifted' | 'changed' | 'not_judged_setup' | 'not_judged_burst' | 'compared_only';
+
+export interface MimoModelGates {
+	current_below: number;
+	changed_above: number;
+	/** `repeat`: from the model's own repeated survey; `floor`: it has none. */
+	basis: 'repeat' | 'floor';
+}
+
+export interface MimoModelReading {
+	method: string;
+	whole_band_median: number;
+	/** Over every gauge together; the gates judge the larger of this and the worst gauge's. */
+	worst_third_octave: { center_hz: number; value: number };
+	/** By the model's channel. */
+	worst_gauge?: { channel: number; center_hz: number; value: number };
+	/** Gauges judged on under half of the lines, by the model's channels. */
+	gauges_not_judged?: number[];
+	resonance_shifts: {
+		mode: number;
+		f_before_hz: number;
+		f_after_hz: number;
+		shift_percent: number;
+		shift_bandwidths: number;
+		peak_change_db?: number;
+		damping_before?: number;
+		damping_after?: number;
+		/** Whether the shift is more than the fit's own scatter. */
+		moved?: boolean;
+	}[];
+	resonances_appeared: { f_hz: number; damping_ratio?: number }[];
+	/** Without a mode when the model has no table that names it. */
+	resonances_gone: { mode?: number; f_hz: number }[];
+	/** The fraction of the lines whose change is more than noise. */
+	significant_line_fraction: number;
+}
+
+export type MimoModelPattern =
+	| 'resonance_moved'
+	| 'resonance_appeared'
+	| 'resonance_gone'
+	| 'damping_changed'
+	| 'common_gain'
+	| 'one_gauge'
+	| 'low_frequency_disagreement'
+	| 'delay_changed'
+	| 'gauge_missing'
+	| 'gauge_saturated'
+	| 'coherence_lost'
+	| 'gauge_not_judged'
+	| 'over_prediction'
+	| 'unsorted';
+
+export interface MimoModelGauge {
+	channel: number;
+	node?: number;
+	direction?: string;
+}
+
+export interface MimoModelSorting {
+	pattern: MimoModelPattern;
+	gauges?: MimoModelGauge[];
+	modes?: number[];
+	gain_change_db?: number;
+	delay_change_s?: number;
+	note?: string;
+}
+
+export interface MimoModelExtent {
+	kind: 'nowhere' | 'one_gauge' | 'one_drive' | 'one_band' | 'everywhere';
+	gauge?: MimoModelGauge;
+	/** Its channel in the model. */
+	drive?: number;
+	first_center_hz?: number;
+	last_center_hz?: number;
+}
+
+/** What a person looks at before a run goes on, whatever the setup and the verdict are. */
+export interface MimoModelAlarms {
+	over_upper_gate: boolean;
+	common_gain: boolean;
+	one_gauge: boolean;
+	resonance: boolean;
+}
+
+/** One gauge of the test by itself. */
+export interface MimoModelGaugeReading {
+	channel: number;
+	label: string;
+	/** The share of the band's lines it could be judged on; under half, it was not judged. */
+	judged: number;
+	changed: boolean;
+	worst: { center_hz: number; value: number } | null;
+}
+
+export interface MimoModelCheck {
+	kind: 'before_test' | 'after_test';
+	at_unix: number;
+	verdict: MimoModelVerdict;
+	/** What a reading that was only compared would have read on the model's own setup. */
+	would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
+	message: string;
+	alarms: MimoModelAlarms;
+	/** In the test's order; empty when nothing could be read. */
+	gauges: MimoModelGaugeReading[];
+	setup: MimoModelSetupState;
+	/** Null when nothing could be read. */
+	reading: MimoModelReading | null;
+	gates: MimoModelGates;
+	sorting: MimoModelSorting[];
+	extent: MimoModelExtent | null;
+	/** How much of the worst band noise alone could make. */
+	worst_band_noise: number | null;
+	lines: { compared: number; band: number };
+	/** Whether the burst was played a second time by itself. */
+	repeat: boolean;
+	overall_db: number | null;
+	exposure: {
+		seconds: number;
+		response_rms: { channel: number; label: string; unit: string; rms: number | null }[];
+		drive_rms_v: number[] | null;
+	};
+	action: { kind: string; person?: string; note?: string; child_model?: string };
+	/** Null when the ledger could not be written. */
+	ledger_seq: number | null;
+}
+
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'polarity' | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
+
+/** The status's `model`, and the `mimo_random.model` event's. */
+export interface MimoModelStatus {
+	path: string;
+	content_hash: string;
+	ledger: string;
+	/** What the ledger said when the model was loaded. */
+	history: MimoModelLedger;
+	source: DataSource;
+	design: MimoModelDesign;
+	unit: { serial?: string } | null;
+	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null };
+	/** Where this test asks for more than the model was measured at. */
+	outside: {
+		band_hz: { asked: [number, number]; measured: [number, number] } | null;
+		overall_db: { asked: number; measured: number } | null;
+		gauges: { model_channel: number; asked: number; highest: number }[];
+		message: string;
+	} | null;
+	lines: { known: number; band: number };
+	gates: MimoModelGates;
+	mode: MimoModelMode;
+	mode_in_force: MimoModelMode;
+	mode_reason: string | null;
+	held: boolean;
+	check_after: boolean;
+	declared_by: { by: string; reason: string } | null;
+	identity: {
+		setup: MimoModelSetupState;
+		unit: MimoModelIdentityItem;
+		differences: MimoModelIdentityItem[];
+		only_in_model: MimoModelRow[];
+		only_in_test: MimoModelRow[];
+		not_same_because: string[];
+	};
+	/** `identify` once the bursts are spent and none could be judged. */
+	waiting: 'check' | 'acknowledge' | 'identify' | null;
+	/** Why the last check left the run holding, and whether the model's ledger or the service's
+	 * register has it. */
+	hold: { because: MimoModelHoldReason[]; message: string; recorded: boolean } | null;
+	/** Check bursts this run has played, and may still play. */
+	bursts: { played: number; left: number };
+	checks: MimoModelCheck[];
+	check_seconds: number;
+	/** `recorded_in`: the files that have it. */
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
+	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
+}
+
+/** The `mimo_random.model` event, sent at the load and at each change of the model's status. */
+export interface MimoModelEvent {
+	run_id: string;
+	model: MimoModelStatus;
 }
 
 // --- the law catalog -----------------------------------------------------------------------

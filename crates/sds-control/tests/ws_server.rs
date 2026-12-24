@@ -114,7 +114,7 @@ async fn hello_methods_errors_and_a_live_display_stream() {
     assert_eq!(
         hello,
         json!({"type": "hello", "protocol": "sds/1", "service": "control",
-                             "version": sds_control::protocol::VERSION, "interface": "1.1"})
+                             "version": sds_control::protocol::VERSION, "interface": "1.2"})
     );
 
     let r = c.call("sim.state", json!({})).await;

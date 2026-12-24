@@ -1,0 +1,175 @@
+{
+ "type": "response",
+ "id": 46,
+ "result": {
+  "preview": {
+   "path": "/home/operator/hertzforge/models/bracket",
+   "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "setup": {
+    "station": {
+     "kind": "sim",
+     "devices": []
+    },
+    "controls": 2,
+    "limits": 0,
+    "drives": 2,
+    "declared": {
+     "fixture": {
+      "name": "Plate"
+     },
+     "mounting": {
+      "torque": "12 N m"
+     },
+     "amplifier_gains": [
+      {
+       "channel": 3,
+       "setting": "80 %"
+      }
+     ]
+    }
+   },
+   "made": {
+    "source": "SIM",
+    "by": "stored_from_test",
+    "at_unix": 1794492000.25,
+    "utc_offset_s": -25200,
+    "run": {
+     "run_uid": "0f6c2b1e-5d1a-4a7e-9c55-2f1f7a3f9b10",
+     "test": "mimo_random",
+     "folder": "20261112-120000_mimo_random_m-0002"
+    },
+    "software": "0.1.54"
+   },
+   "band_hz": [
+    160,
+    1500
+   ],
+   "df_hz": 2,
+   "levels": [
+    {
+     "overall_db": -20.1,
+     "seconds": 40.25
+    }
+   ],
+   "level": {
+    "index": 0,
+    "of": 1,
+    "overall_db": -20.1,
+    "chosen": "highest",
+    "asked_db": null
+   },
+   "ledger": {
+    "path": "/home/operator/hertzforge/models/bracket.ledger.json",
+    "checks": 3,
+    "last": {
+     "seq": 3,
+     "at_unix": 1794664800,
+     "kind": "before_test",
+     "verdict": "compared_only",
+     "setup": "other_unit",
+     "source": "SIM",
+     "unit_serial": "SN 2",
+     "worst_third_octave": {
+      "center_hz": 630,
+      "value": 0.31
+     }
+    },
+    "last_own": {
+     "seq": 2,
+     "at_unix": 1794578400.5,
+     "kind": "before_test",
+     "verdict": "current",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.0157
+     }
+    },
+    "open_hold": {
+     "seq": 1,
+     "at_unix": 1794495600,
+     "kind": "before_test",
+     "verdict": "changed",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.199
+     },
+     "why": "the reading is over the upper gate",
+     "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+     "folder": "/home/operator/hertzforge/models/bracket"
+    },
+    "problem": null,
+    "not_recorded": null
+   },
+   "comparison": {
+    "run_id": "m-0003",
+    "identity": {
+     "setup": "remounted",
+     "unit": {
+      "part": "unit",
+      "name": "serial",
+      "outcome": "same",
+      "model": "SN 1",
+      "test": "SN 1"
+     },
+     "differences": [],
+     "only_in_model": [],
+     "only_in_test": [],
+     "not_same_because": [
+      "nobody declared the setup untouched since the model was measured"
+     ]
+    },
+    "cannot_stand_in_because": [],
+    "lines": {
+     "known": 671,
+     "band": 671
+    },
+    "outside": {
+     "band_hz": null,
+     "overall_db": {
+      "asked": 0,
+      "measured": -20.1
+     },
+     "gauges": [
+      {
+       "model_channel": 1,
+       "asked": 2.6,
+       "highest": 0.28
+      }
+     ],
+     "message": "This test goes past what the model was measured at. The model is held as it was measured, and how the test article answers above that is not known from it."
+    }
+   },
+   "modes": {
+    "compare": {
+     "allowed": true,
+     "refusal": null
+    },
+    "step": {
+     "allowed": true,
+     "refusal": null
+    },
+    "start_at_level": {
+     "allowed": false,
+     "refusal": {
+      "reason": "start_at_level_refused",
+      "message": "Start at level is for the model's own unit and untouched setup: nobody declared the setup untouched since the model was measured. Load the model with mode step."
+     }
+    }
+   }
+  }
+ }
+}

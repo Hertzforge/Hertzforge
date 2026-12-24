@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 69,
+ "method": "article_model.ledger",
+ "params": {
+  "path": "/Users/someone/tests/bracket/checks.json",
+  "model": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41"
+ }
+}

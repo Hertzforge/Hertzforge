@@ -1,0 +1,11 @@
+{
+ "type": "request",
+ "id": 67,
+ "method": "article_model.convert",
+ "params": {
+  "path": "/Users/someone/tests/bracket/identification",
+  "folder": "/Users/someone/tests/bracket/run",
+  "out": "/Users/someone/tests/bracket/model",
+  "serial": "001"
+ }
+}

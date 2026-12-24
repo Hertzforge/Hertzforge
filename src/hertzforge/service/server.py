@@ -47,6 +47,7 @@ from ..recipes import service as recipe_service
 from . import (
     agent_levels,
     agent_paths,
+    article_models,
     dialogs,
     display_units,
     drive_files,
@@ -1136,6 +1137,11 @@ class Connection:
                     result = await self.service.in_worker(drive_files.request, method, params)
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
+            elif method in article_models.ARTICLE_MODEL_METHODS:
+                # a model by its path needs nothing of the connection
+                result = await self.service.in_worker(article_models.request, method, params)
+                frame = await self.service.in_worker(
+                    frames.pack, {'type': 'response', 'id': ident, 'result': result})
             elif method in fitting.FIT_METHODS:
                 result = await self.fit_request(method, params)
                 frame = await self.service.in_worker(
@@ -1155,6 +1161,7 @@ class Connection:
                     f'{", ".join(run_logs.RUN_LOG_METHODS)}, '
                     f'{", ".join(table_files.TABLE_METHODS)}, '
                     f'{", ".join(drive_files.DRIVE_METHODS)}, '
+                    f'{", ".join(article_models.ARTICLE_MODEL_METHODS)}, '
                     f'{", ".join(run_files.RUN_METHODS)}, '
                     f'{", ".join(recipe_service.RECIPE_METHODS)} and '
                     f'{", ".join(reports.REPORT_METHODS)}.')

@@ -17,6 +17,9 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import { db } from '../words';
 	import { controlOf, lawParamDescriptor } from './mimoSetup';
+	import MimoModelCheck from './MimoModelCheck.svelte';
+	import MimoSetupHold from './MimoSetupHold.svelte';
+	import MimoModelStore from './MimoModelStore.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -112,12 +115,16 @@
 </script>
 
 <div class="predict" data-testid="mimo-predict" data-state={s?.state ?? 'none'} data-phase={s?.phase ?? ''}>
+	<MimoSetupHold {mimo} />
+	<MimoModelCheck {mimo} />
 	{#if !p && !gateFailed}
 		<section class="aq-panel">
 			<div class="aq-head"><h2>Prediction</h2></div>
 			<p class="aq-muted aq-small">
 				{#if s?.state === 'running' && (s.phase === 'sysid' || s.phase === 'sysid_noise')}
 					Identification is running; the prediction appears here when it is done.
+				{:else if s?.model?.held && s.state !== 'configured'}
+					The prediction appears here once the stored model is checked, before anything drives at test level.
 				{:else}
 					After identification the service predicts what the law would ask of each drive and leave on each control, and holds here until you engage. Start the run from the run bar to identify the system.
 				{/if}
@@ -355,6 +362,8 @@
 						</div>
 					{/if}
 				</section>
+
+				<MimoModelStore {mimo} />
 			</div>
 		</div>
 	{/if}

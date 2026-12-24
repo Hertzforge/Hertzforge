@@ -1,0 +1,111 @@
+{
+ "type": "response",
+ "id": 70,
+ "result": {
+  "path": "/Users/someone/tests/bracket/checks.json",
+  "model": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
+  "newer": false,
+  "verdict": "drifted",
+  "entry": {
+   "seq": 3,
+   "time": {
+    "unix": 1798086400
+   },
+   "kind": "before_test",
+   "source": "SIM",
+   "run": {
+    "run_uid": "golden-later-test",
+    "test": "mimo_random"
+   },
+   "checked": {
+    "unit_serial": "001",
+    "setup_sha256": "sha256:5fc370f7c62ee9a43aa8639df2da01c72b86f9279828c07e6688f6aa69f5bc74"
+   },
+   "setup": "same",
+   "time_at_level_s": 4.125,
+   "drive_rms_v": [
+    0.141421,
+    0.141421
+   ],
+   "reading": {
+    "method": "example/1",
+    "whole_band_median": 0.03,
+    "worst_third_octave": {
+     "center_hz": 100,
+     "value": 0.09
+    },
+    "resonance_shifts": [
+     {
+      "mode": 1,
+      "f_before_hz": 96.0,
+      "f_after_hz": 95.4,
+      "shift_percent": -0.625,
+      "shift_bandwidths": -0.0390625,
+      "peak_change_db": -0.2,
+      "damping_before": 0.08,
+      "damping_after": 0.081,
+      "moved": true
+     }
+    ],
+    "resonances_appeared": [],
+    "resonances_gone": [],
+    "significant_line_fraction": 0.4,
+    "worst_gauge": {
+     "channel": 3,
+     "center_hz": 100,
+     "value": 0.12
+    },
+    "gauges_not_judged": [
+     2
+    ]
+   },
+   "gates": {
+    "current_below": 0.063,
+    "changed_above": 0.147,
+    "basis": "repeat"
+   },
+   "verdict": "drifted",
+   "sorting": [
+    {
+     "pattern": "resonance_moved",
+     "modes": [
+      1
+     ],
+     "gauges": [
+      {
+       "channel": 1,
+       "node": 201,
+       "direction": "Z+"
+      },
+      {
+       "channel": 3,
+       "node": 103,
+       "direction": "Y+"
+      }
+     ]
+    },
+    {
+     "pattern": "gauge_not_judged",
+     "gauges": [
+      {
+       "channel": 2,
+       "node": 102,
+       "direction": "X+"
+      }
+     ]
+    }
+   ],
+   "action": {
+    "kind": "ladder_run",
+    "child_model": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "worst_band_noise": 0.011,
+   "extent": {
+    "kind": "one_band",
+    "first_center_hz": 100,
+    "last_center_hz": 100
+   }
+  },
+  "checks": 4
+ }
+}

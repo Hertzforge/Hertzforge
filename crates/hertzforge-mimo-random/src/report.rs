@@ -313,12 +313,32 @@ pub enum MimoEventKind {
     Note {
         text: String,
     },
+    /// The station ended the run because somebody asked for it. Not a trip: nothing
+    /// faulted.
+    RequestedEnd {
+        /// The run's abort, at once; otherwise its stop, ramped.
+        abort: bool,
+    },
     /// A control taken out of control at the gate (low coherence, say): measured
     /// and recorded as a monitor from then on, the reference reduced to the rest.
     ControlExcluded {
         channel_index: u32,
         ack: String,
     },
+}
+
+/// Whether `fault`, a station's error as a loop passed it on, is only the run's own abort
+/// (`Some(true)`) or stop (`Some(false)`) reaching it.
+pub fn requested_end(fault: &str) -> Option<bool> {
+    hertzforge_hal::HalError::is_run_signal(fault).map(|kind| kind == "abort")
+}
+
+/// A requested end in words.
+pub fn requested_end_words(abort: bool) -> &'static str {
+    match abort {
+        true => "The run's abort was asked for, and the station stopped the drives at once.",
+        false => "The run's stop was asked for, and the station ramped the drives down.",
+    }
 }
 
 /// A timestamped event.

@@ -1,0 +1,304 @@
+{
+  "how": "Start from the golden model `base`. Write each [offset, hex] of `bytes` into model.bin; put each value of `set` at its JSON pointer and take out each pointer of `remove`. Then set binary.sha256 and content_hash to the right values, except one that `set` names, so that only the rule is broken. A `text` case instead replaces the first string by the second, once, in the text of model.json. Every reader refuses each of `cases`; a reader takes each of `writer_cases`, and a writer refuses to write it.",
+  "cases": [
+    {
+      "why": "a name twice",
+      "base": "article_model",
+      "text": ["\"format_minor\": 0", "\"format_minor\": 0, \"format_minor\": 0"]
+    },
+    {
+      "why": "an integer written as a decimal",
+      "base": "article_model",
+      "text": ["\"frames\": 64", "\"frames\": 64.0"]
+    },
+    {
+      "why": "a byte order mark",
+      "base": "article_model",
+      "text": ["{\n  \"format\"", "﻿{\n  \"format\""]
+    },
+    {
+      "why": "a wrong content hash",
+      "base": "article_model",
+      "set": {
+        "/content_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "why": "a wrong block hash",
+      "base": "article_model",
+      "set": {
+        "/binary/sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "why": "a later major version",
+      "base": "article_model",
+      "set": {"/format": "hertzforge-article-model/2"}
+    },
+    {"why": "an unknown member", "base": "article_model", "set": {"/surprise": 1}},
+    {
+      "why": "a list where an object belongs",
+      "base": "article_model",
+      "set": {"/identity/unit": ["001"]}
+    },
+    {
+      "why": "a computed model from hardware",
+      "base": "article_model",
+      "set": {
+        "/provenance/made_by": "computed",
+        "/provenance/source": "HARDWARE",
+        "/provenance/converted_from": {
+          "format": "hertzforge-plant-file",
+          "sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      }
+    },
+    {
+      "why": "a reading that names a drive as a gauge",
+      "base": "article_model",
+      "set": {
+        "/surveys/repeat_reading/worst_gauge": {"channel": 5, "center_hz": 100, "value": 0.02}
+      }
+    },
+    {
+      "why": "a mode number of 2^32",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/mode": 4294967296}
+    },
+    {
+      "why": "a channel number of 2^32",
+      "base": "article_model",
+      "set": {
+        "/identity/setup/channels/2/channel": 4294967296,
+        "/storage/full_gauges": [1, 2, 4294967296]
+      }
+    },
+    {
+      "why": "a line spacing that is not the rate over the frame",
+      "base": "article_model",
+      "set": {"/grid/df_hz": 8.001}
+    },
+    {
+      "why": "a line count that is not the frame's",
+      "base": "article_model",
+      "set": {"/grid/lines": 64}
+    },
+    {"why": "an odd frame", "base": "article_model", "set": {"/grid/frame_length": 127}},
+    {"why": "a reversed band", "base": "article_model", "set": {"/grid/band": [23, 3]}},
+    {
+      "why": "a band past the last line",
+      "base": "article_model",
+      "set": {"/grid/band": [46, 66], "/validity/band": [46, 66]}
+    },
+    {
+      "why": "a validity band outside the stored one",
+      "base": "article_model",
+      "set": {"/validity/band": [2, 23]}
+    },
+    {
+      "why": "two rows with one channel",
+      "base": "article_model",
+      "set": {"/identity/setup/channels/2/channel": 2}
+    },
+    {
+      "why": "two gauges at one place",
+      "base": "article_model",
+      "set": {
+        "/identity/setup/channels/2": {
+          "channel": 3,
+          "label": "Tip",
+          "node": 102,
+          "direction": "X+",
+          "role": "monitor",
+          "quantity": "acceleration",
+          "units": "g",
+          "polarity": "positive",
+          "sensor": {"serial": "A3"},
+          "sensitivity": {"mv_per_unit": 100, "source": "entered"}
+        }
+      }
+    },
+    {
+      "why": "two drives at one place",
+      "base": "article_model",
+      "set": {"/identity/setup/channels/4/node": 201}
+    },
+    {
+      "why": "a gauge with a node and no quantity",
+      "base": "article_model",
+      "remove": ["/identity/setup/channels/2/quantity"]
+    },
+    {
+      "why": "a stored gauge that is no row",
+      "base": "article_model",
+      "set": {"/storage/full_gauges": [1, 2, 9]}
+    },
+    {
+      "why": "stored gauges out of order",
+      "base": "article_model",
+      "set": {"/storage/full_gauges": [2, 1, 3]}
+    },
+    {
+      "why": "a gauge in both lists",
+      "base": "article_model_partial",
+      "set": {"/storage/diagonal_gauges": [4]}
+    },
+    {
+      "why": "a control that is not a full gauge",
+      "base": "article_model_partial",
+      "set": {"/storage/full_gauges": [1, 2, 4, 5], "/storage/diagonal_gauges": [6]}
+    },
+    {
+      "why": "a partial form with every gauge full",
+      "base": "article_model",
+      "set": {"/storage/form": "partial"}
+    },
+    {
+      "why": "a limit on a drive among the response limits",
+      "base": "article_model",
+      "set": {"/limits/response/0/channel": 4}
+    },
+    {
+      "why": "a timing level that is not there",
+      "base": "article_model",
+      "set": {"/storage/timing_level": 2}
+    },
+    {
+      "why": "a reference level that is not random",
+      "base": "article_model_partial",
+      "set": {"/surveys/reference_level": 3}
+    },
+    {
+      "why": "a delay on the timing level",
+      "base": "article_model",
+      "set": {"/levels/0/random/delay/applied_s": 0.001}
+    },
+    {
+      "why": "too few values for the gauges",
+      "base": "article_model",
+      "set": {"/levels/1/reached/gauges": [1, 1]}
+    },
+    {
+      "why": "too few values for the drives",
+      "base": "article_model",
+      "set": {"/levels/1/drive_rms_v": [1]}
+    },
+    {
+      "why": "one mode twice",
+      "base": "article_model",
+      "set": {
+        "/levels/1/resonances": [
+          {
+            "mode": 1,
+            "f_hz": 94.0,
+            "damping_ratio": 0.085,
+            "peak_response": [0.0398546, 0.0112482, 0.0147189]
+          },
+          {
+            "mode": 1,
+            "f_hz": 94.0,
+            "damping_ratio": 0.085,
+            "peak_response": [0.0398546, 0.0112482, 0.0147189]
+          }
+        ]
+      }
+    },
+    {
+      "why": "gates in the wrong order",
+      "base": "article_model",
+      "set": {"/surveys/gates/current_below": 0.2}
+    },
+    {
+      "why": "a highest response no level reached",
+      "base": "article_model",
+      "set": {"/validity/highest/overall_db": 0}
+    },
+    {"why": "a mask with no limits", "base": "article_model", "remove": ["/limits"]},
+    {
+      "why": "a station limit with a name and no figure",
+      "base": "article_model",
+      "set": {"/station_limits/0": {"channel": 4, "source": "entered", "shaker": "Shaker 1"}}
+    },
+    {
+      "why": "bytes that belong to no array",
+      "base": "article_model",
+      "remove": ["/levels/0/limit_mask"]
+    },
+    {"why": "padding that is not zero", "base": "article_model", "bytes": [[6788, "01"]]},
+    {
+      "why": "an array past the end of the file",
+      "base": "article_model",
+      "set": {"/levels/1/random/matrices/cross/offset": 13256}
+    },
+    {
+      "why": "arrays that overlap",
+      "base": "article_model",
+      "set": {"/levels/1/random/matrices/cross/offset": 9664}
+    },
+    {
+      "why": "an array of another shape",
+      "base": "article_model",
+      "set": {"/levels/1/random/matrices/cross/shape": [20, 2, 3]}
+    },
+    {"why": "a wrong magic", "base": "article_model", "bytes": [[0, "48464d444c3032"]]},
+    {
+      "why": "a value that is not finite",
+      "base": "article_model",
+      "bytes": [[9672, "000000000000f87f"]]
+    },
+    {
+      "why": "a diagonal that is not real",
+      "base": "article_model",
+      "bytes": [[6800, "ac43d2d15d72323c"]]
+    },
+    {
+      "why": "a negative autospectrum",
+      "base": "article_model",
+      "bytes": [[6792, "2d431cebe2361abf"]]
+    },
+    {"why": "a mask of 2", "base": "article_model", "bytes": [[13192, "02"]]},
+    {
+      "why": "directions that are not unit vectors",
+      "base": "article_model",
+      "bytes": [[11752, "cdccccccccccec3f"]]
+    },
+    {
+      "why": "a direction carried from a later level",
+      "base": "article_model",
+      "bytes": [[13036, "02000000"]]
+    },
+    {"why": "a source below -1", "base": "article_model", "bytes": [[13036, "feffffff"]]},
+    {
+      "why": "a direction carried from a level that knows it only in part",
+      "base": "article_model_partial",
+      "bytes": [[28532, "00000000"]]
+    },
+    {
+      "why": "a direction carried from a level with no directions that did not drive it",
+      "base": "article_model",
+      "bytes": [[1960, "0000000000000000"]]
+    },
+    {
+      "why": "a measured direction with no power",
+      "base": "article_model_partial",
+      "bytes": [[28416, "01000000"]]
+    }
+  ],
+  "writer_cases": [
+    {
+      "why": "a response the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/0/reached/gauges/1": 0.2242054183}
+    },
+    {
+      "why": "an overall response the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/0/reached/overall_db": -13.7447}
+    },
+    {
+      "why": "a drive voltage the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/1/drive_rms_v/0": 0.3945734534}
+    }
+  ]
+}

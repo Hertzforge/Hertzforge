@@ -34,7 +34,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 ## Level 1, plan
 
-- mimo_random: `mimo_random.validate`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
+- mimo_random: `mimo_random.validate`, `mimo_random.model.preview`, `mimo_random.reference.build_breakpoints`, `mimo_random.reference.build_rigid_body`, `mimo_random.reference.validate`, `mimo_random.reference.import`
 - shock: `shock.preview`
 - srs: `srs.preview`, `srs.target.import`, `srs.table.import`
 - mimo_mixed: `mimo_mixed.reference.build_breakpoints`, `mimo_mixed.reference.build_rigid_body`, `mimo_mixed.reference.validate`, `mimo_mixed.reference.import`
@@ -48,7 +48,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 - channels: `channels.set`
 - random: `random.configure`, `random.reset`, `random.clear`
-- mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`
+- mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`, `mimo_random.model.store`, `mimo_random.model.load`
 - shock: `shock.configure`, `shock.reset`, `shock.clear`
 - srs: `srs.configure`, `srs.reset`, `srs.clear`
 - mimo_shock: `mimo_shock.configure`, `mimo_shock.reset`, `mimo_shock.clear`
@@ -68,7 +68,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 ## Level 3, run
 
 - random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`
-- mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`
+- mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`, `mimo_random.model.check`
 - shock: `shock.arm`, `shock.start`, `shock.proceed`, `shock.fire`, `shock.level`, `shock.train`, `shock.burst`
 - srs: `srs.arm`, `srs.start`, `srs.proceed`, `srs.fire`, `srs.level`
 - mimo_shock: `mimo_shock.arm`, `mimo_shock.start`, `mimo_shock.proceed`, `mimo_shock.fire`
@@ -116,7 +116,7 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - session: `session.claim`
 - station: `station.addresses`, `station.select`
 - channels: `channels.apply`
-- mimo_random: `mimo_random.override`, `mimo_random.exclude`
+- mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
 - laws: `laws.import`

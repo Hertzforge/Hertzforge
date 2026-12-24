@@ -505,6 +505,8 @@ pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
     // The identification a MIMO run starts from, loaded from a file.
     ("mimo_random.identification.load", None),
     ("mimo_mixed.identification.load", None),
+    // The stored model a MIMO run starts from, loaded from a folder.
+    ("mimo_random.model.load", None),
     // The reference a TWR run's setup names, written into the store.
     ("twr.reference.import", None),
     ("mimo_twr.reference.import", None),
@@ -555,6 +557,9 @@ pub const PATH_FORMS: &[(&str, &str)] = &[
     ("laws.check", "path"),                            // imports the file first, every route
     ("mimo_random.identification.save", "path"),       // writes the set
     ("mimo_random.identification.load", "path"),       // reads the set
+    ("mimo_random.model.store", "path"),               // writes the model
+    ("mimo_random.model.load", "path"),                // reads the model
+    ("mimo_random.model.preview", "path"),             // reads the model and its ledger
     ("mimo_mixed.identification.save", "path"),        // writes the set
     ("mimo_mixed.identification.load", "path"),        // reads the set
     ("mimo_random.reference.import", "path"),          // the reference file, and `pair_path`
@@ -972,6 +977,7 @@ mod tests {
             "station.select",
             "twr.reference.import",
             "mimo_random.identification.load",
+            "mimo_random.model.load",
         ] {
             assert!(serialized(m, &none), "{m}");
         }

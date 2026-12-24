@@ -184,6 +184,14 @@ pub fn status_json(f: Option<(&RunFacts<'_>, &MimoStatus)>) -> Value {
         "record".into(),
         s.record.as_ref().map_or(Value::Null, |r| r.to_json()),
     );
+    // Only a run that was given a stored model says anything of one.
+    if let Some(model) = &s.model {
+        m.insert("model".into(), model.clone());
+    }
+    // Only a setup that a hold is open on says so.
+    if let Some(hold) = &s.setup_hold {
+        m.insert("setup_hold".into(), hold.clone());
+    }
     Value::Object(m)
 }
 
@@ -193,7 +201,7 @@ pub fn status_key(s: Option<&MimoStatus>) -> String {
     match s {
         None => "unconfigured".into(),
         Some(s) => format!(
-            "{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}",
             s.state.name(),
             s.phase,
             s.level_db,
@@ -202,7 +210,9 @@ pub fn status_key(s: Option<&MimoStatus>) -> String {
             s.faults.len(),
             s.prediction.as_ref().map_or(0, |p| p.iteration),
             s.end.is_some(),
-            s.record.as_ref().map(|r| (&r.folder, &r.problem))
+            s.record.as_ref().map(|r| (&r.folder, &r.problem)),
+            s.model.as_ref().map(Value::to_string),
+            s.setup_hold.as_ref().map(Value::to_string)
         ),
     }
 }
