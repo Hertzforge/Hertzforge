@@ -22,16 +22,20 @@ use hertzforge_article_model::hold::{Decision, Hold, Mode, Outcome, Reading as H
 use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
 use hertzforge_article_model::{ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
+use hertzforge_dsp::check_burst::CheckTimes;
 use hertzforge_sdm::MatrixStack;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod desk;
 mod seat;
 mod store;
 
+pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
-    as_model, not_acknowledged, Armed, ModelCmd, ModelSlot, Next, RunLog, Seat, LOAD_NOT_NOW,
+    as_model, not_acknowledged, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next, Programmed,
+    RunLog, Seat, LOAD_NOT_NOW,
 };
 pub use store::{one_drive, preview, response_of, store, InFront, OneDrive, Own, TestSetup};
 
@@ -67,8 +71,10 @@ pub struct Test {
     pub window: Window,
     pub overlap: f64,
     pub short_start: ShortStart,
-    /// Whether the module may hold a model on a hardware station.
+    /// Whether the module may play anything made from a model on a hardware station.
     pub on_hardware: bool,
+    /// What a check burst costs beside the test's own identification.
+    pub times: CheckTimes,
     pub identity: IdentityRecord,
 }
 
@@ -85,6 +91,55 @@ pub enum ShortStart {
 impl Test {
     fn gauges(&self) -> Vec<u32> {
         self.controls.iter().chain(&self.limits).copied().collect()
+    }
+
+    /// Whether the station may play what is made from a model.
+    fn may_play(&self) -> bool {
+        self.on_hardware || self.identity.identity.setup.station.kind == "sim"
+    }
+
+    /// How a model is used when the load names no mode: in place of the identification
+    /// only where the check it takes is no longer than what it replaces.
+    pub fn default_mode(&self) -> WireMode {
+        if self.may_play() && self.times.burst_s <= self.times.identification_s {
+            WireMode::Step
+        } else {
+            WireMode::Compare
+        }
+    }
+
+    /// Whether the check after the run is played when the load does not say.
+    pub fn default_check_after(&self, mode: WireMode) -> bool {
+        mode != WireMode::Compare && self.may_play()
+    }
+
+    /// The times a person chooses a mode by, and in plain words.
+    fn times_json(&self) -> Value {
+        let CheckTimes {
+            identification_s: own,
+            burst_s: burst,
+        } = self.times;
+        let mode = self.default_mode();
+        let message = if !self.may_play() {
+            "On a hardware station the test identifies in its own way and the model is only \
+             compared with it."
+                .to_owned()
+        } else if mode == WireMode::Compare {
+            format!(
+                "This test identifies in about {own:.0} s and a check burst takes about \
+                 {burst:.0} s, so step costs about {:.0} s here and saves none. What it is for is \
+                 a verdict on the test article before the test. Unless step is asked for, the \
+                 test identifies in its own way and the model is compared.",
+                burst - own
+            )
+        } else {
+            format!(
+                "This test identifies in about {own:.0} s, and the check burst that takes its \
+                 place in step takes about {burst:.0} s."
+            )
+        };
+        json!({"identification_s": own, "check_burst_s": burst,
+               "default_mode": mode.name(), "message": message})
     }
 
     fn band_hz(&self) -> (f64, f64) {
@@ -352,14 +407,26 @@ impl Loaded {
         let st = standing(&own, &test.identity, request.untouched.is_some()).map_err(unreadable)?;
         let detail = json!({"identity": comparison_json(&st)});
         let replaces = mode != Mode::Compare;
+        // The run itself, or the check burst after it.
+        let plays = replaces || request.check_after;
         let h = m.header();
         // No other setup, station or model would change this one.
         if let (Mode::StartAtLevel, ShortStart::NotOffered(why)) = (mode, &test.short_start) {
             let words = format!("{why} Load the model with mode step.");
             return Err(refused("start_at_level_not_offered", words).with_detail(detail));
         }
+        if plays && !replaces && !test.may_play() {
+            return Err(refused(
+                "model_hardware_off",
+                "The check after the run plays a burst made from the stored model, and on a \
+                 hardware station nothing made from a model is played: that is offered on the \
+                 simulator only until it has been tried on the bench. Load the model in compare \
+                 without check_after.",
+            )
+            .with_detail(detail));
+        }
         // Before the station's own differences, which say less of why.
-        if replaces && test.identity.identity.setup.station.kind != "sim" {
+        if plays && test.identity.identity.setup.station.kind != "sim" {
             let not_measured = if h.provenance.made_by == MadeBy::Computed {
                 Some(("model_computed", "it was computed and not measured"))
             } else if h.provenance.source == Source::Sim {
@@ -373,7 +440,10 @@ impl Loaded {
             }
         }
         may_use(mode, &st)?;
-        if replaces && !test.on_hardware && test.identity.identity.setup.station.kind != "sim" {
+        if let Some(first) = st.unusable.first().filter(|_| plays) {
+            return Err(unusable(first).with_detail(detail));
+        }
+        if replaces && !test.may_play() {
             return Err(refused(
                 "model_hardware_off",
                 "On a hardware station this test identifies for itself: only a run on the \
@@ -387,7 +457,7 @@ impl Loaded {
         let mut on = m
             .adapted(level_of(request.level_db), test.grid)
             .map_err(adapt_refused)?;
-        if replaces {
+        if plays {
             on = on.whole(m).map_err(adapt_refused)?;
         }
         let level = on.level;
@@ -458,7 +528,7 @@ impl Loaded {
             })
             .collect();
         if let Some(k) = drive_vrms.iter().position(|v| *v <= 0.0) {
-            if replaces {
+            if plays {
                 return Err(unusable(format!(
                     "its level {level} did not play drive {}",
                     test.drives[k]
@@ -521,6 +591,10 @@ impl Loaded {
         })
     }
 
+    pub fn level(&self) -> usize {
+        self.level
+    }
+
     pub fn mode(&self) -> Mode {
         mode_of(self.request.mode)
     }
@@ -544,7 +618,39 @@ impl Loaded {
     }
 
     /// Compare a measured response with the model.
-    fn judge(&self, m: &Measured) -> Result<Judged, String> {
+    fn judge(&self, m: &Measured) -> Result<Read, String> {
+        self.judge_by(
+            m,
+            &Against {
+                frf: &self.frf,
+                coherence: &self.coherence,
+                averages: self.averages,
+                resonances: &self.resonances,
+                setup: self.standing.state,
+            },
+        )
+    }
+
+    /// Compare a measured response with one measured earlier in the same run, by the
+    /// model's gates.
+    fn judge_since(&self, m: &Measured, before: &Measured) -> Result<Read, String> {
+        self.judge_by(
+            m,
+            &Against {
+                frf: &before.frf,
+                coherence: &before.coherence,
+                averages: self.averages_of(before.frames),
+                resonances: &[],
+                setup: SetupState::Same,
+            },
+        )
+    }
+
+    fn averages_of(&self, frames: usize) -> f64 {
+        frames as f64 * frame_worth(self.test.window, self.test.overlap)
+    }
+
+    fn judge_by(&self, m: &Measured, to: &Against) -> Result<Read, String> {
         let (_, n, nd) = self.frf.dims();
         let rms = &m.exposure.response_rms;
         let conditions: Vec<GaugeCondition> = (self.test.gauges().iter().enumerate())
@@ -565,7 +671,7 @@ impl Loaded {
             let mut on = s.line(l).iter();
             on.all(|v| v.re.is_finite() && v.im.is_finite())
         };
-        let known = |l: &usize| *l > 0 && finite(&m.frf, *l) && finite(&self.frf, *l);
+        let known = |l: &usize| *l > 0 && finite(&m.frf, *l) && finite(to.frf, *l);
         let lines: Vec<usize> = self.covered.iter().copied().filter(known).collect();
         let band = self.band_lines();
         if 2 * lines.len() < band {
@@ -588,10 +694,10 @@ impl Loaded {
         };
         let gauges: Vec<&ChannelRow> = self.gauge_rows.iter().collect();
         let drives: Vec<&ChannelRow> = self.drive_rows.iter().collect();
-        let (stored, measured) = (take(&self.frf), take(&m.frf));
+        let (stored, measured) = (take(to.frf), take(&m.frf));
         let scales = unit_scales(&gauges, nd, &stored).map_err(|e| e.to_string())?;
         let (stored, measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
-        let (burst, own) = (share(&m.coherence), share(&self.coherence));
+        let (burst, own) = (share(&m.coherence), share(to.coherence));
         // Each drive is a direction of its own; one that did not play measured none.
         let drive_rms = &m.exposure.drive_rms;
         let played: Vec<bool> = lines
@@ -601,7 +707,7 @@ impl Loaded {
         // Where the model's own coherence is not known, the measurement's stands for both.
         let own_known = lines
             .iter()
-            .all(|&l| (0..n).all(|i| self.left_out[i] || self.coherence[l * n + i].is_finite()));
+            .all(|&l| (0..n).all(|i| self.left_out[i] || to.coherence[l * n + i].is_finite()));
         let found = check(&CheckInput {
             gauges: n,
             drives: nd,
@@ -610,30 +716,74 @@ impl Loaded {
             measured: &measured,
             burst: Uncertainty {
                 coherence: &burst,
-                averages: m.frames as f64 * frame_worth(self.test.window, self.test.overlap),
+                averages: self.averages_of(m.frames),
             },
             stored_uncertainty: own_known.then_some(Uncertainty {
                 coherence: &own,
-                averages: self.averages,
+                averages: to.averages,
             }),
             directions: Some(Directions {
                 measured: &played,
                 vectors: None,
             }),
             conditions: Some(&conditions),
-            resonances: &self.resonances,
+            resonances: to.resonances,
             gates: self.gates,
-            setup: self.standing.state,
+            setup: to.setup,
         })
         .map_err(|e| e.to_string())?;
         let judgment = found
             .judgment(&gauges, &drives)
             .map_err(|e| e.to_string())?;
-        Ok(Judged {
-            judgment,
-            lines: lines.len(),
-            gauges: found.gauges,
+        let mut judged = Judged::from(judgment);
+        judged.lines = lines.len();
+        judged.gauges = found.gauges;
+        Ok(Read {
+            judged,
+            would_read: (found.verdict == Verdict::ComparedOnly).then_some(found.if_same),
         })
+    }
+
+    /// Whether nothing that was judged is over the lower gate, so what keeps the reading
+    /// from current is only a gauge that could not be judged.
+    fn reads_as_the_model(&self, j: &Judgment) -> bool {
+        j.reading.clone().is_some_and(|mut r| {
+            r.gauges_not_judged = None;
+            self.gates.judge(&r) == Verdict::Current
+        })
+    }
+
+    /// The hold of an earlier run of this model that no person has answered, on whatever
+    /// unit, in words.
+    fn earlier_hold(&self) -> Option<String> {
+        let open = &self.history["open_hold"];
+        let seq = open["seq"].as_u64()?;
+        let run = open["run_uid"].as_str().unwrap_or("not named");
+        let unit = open["unit_serial"].as_str().map_or_else(
+            || "a unit whose serial number was not stated".into(),
+            |s| format!("serial {s}"),
+        );
+        Some(format!(
+            "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
+             ledger), and no person has acknowledged it since"
+        ))
+    }
+
+    /// A reading as [`Hold`] is asked about it.
+    fn reading(&self, r: &Read, over: Option<String>, failed: Option<String>) -> HoldReading {
+        let short = self.named(&r.judged, |g| g.judged < MIN_JUDGED);
+        let j = &r.judged.judgment;
+        HoldReading {
+            verdict: j.verdict,
+            alarms: j.alarms(),
+            one_gauge: self.named(&r.judged, |g| g.is_change),
+            gauges_short: (!short.is_empty()).then_some(short),
+            over_prediction: over,
+            not_judged: failed,
+            would_read: r.would_read,
+            as_the_model: self.reads_as_the_model(j),
+            earlier_hold: self.earlier_hold(),
+        }
     }
 
     fn band_lines(&self) -> usize {
@@ -641,16 +791,19 @@ impl Loaded {
     }
 
     /// Nothing was compared, and why it is `verdict`.
-    fn not_judged(&self, verdict: Verdict) -> Judged {
-        Judgment {
+    fn not_judged(&self, verdict: Verdict) -> Read {
+        let judgment = Judgment {
             reading: None,
             gates: self.gates,
             verdict,
             sorting: Vec::new(),
             extent: None,
             worst_band_noise: None,
+        };
+        Read {
+            judged: judgment.into(),
+            would_read: None,
         }
-        .into()
     }
 
     /// The ledger's entry for a judgment, with what was done about it.
@@ -720,10 +873,40 @@ impl Loaded {
             "mode": self.request.mode.name(),
             "held": self.mode() != Mode::Compare,
             "check_after": self.request.check_after,
+            "time": self.test.times_json(),
             "declared_by": self.request.untouched.as_ref().map(|why| json!({
                 "by": self.request.by, "reason": why})),
             "identity": comparison_json(&self.standing),
         })
+    }
+}
+
+/// What a measured response is compared with.
+struct Against<'a> {
+    frf: &'a MatrixStack,
+    coherence: &'a [f64],
+    averages: f64,
+    resonances: &'a [Resonance],
+    setup: SetupState,
+}
+
+/// A comparison, and what one that was only compared would have read on the model's own
+/// setup.
+struct Read {
+    judged: Judged,
+    would_read: Option<Verdict>,
+}
+
+impl Clone for Read {
+    fn clone(&self) -> Read {
+        Read {
+            judged: Judged {
+                judgment: self.judged.judgment.clone(),
+                lines: self.judged.lines,
+                gauges: self.judged.gauges.clone(),
+            },
+            would_read: self.would_read,
+        }
     }
 }
 
@@ -787,18 +970,16 @@ pub struct ModelRun<B> {
     pub hold: Hold<B>,
     checks: Vec<Value>,
     /// The last check's reading and what it asked of the test article.
-    last: Option<(Judged, Exposure)>,
+    last: Option<(Read, Exposure)>,
+    /// What the run was judged by before it drove: its check burst, or in compare mode its
+    /// own identification.
+    before: Option<Measured>,
+    /// The run's own identification was compared with the model.
+    compared: bool,
+    /// What else is shown of the check being written.
+    beside: Map<String, Value>,
     /// The comparisons of a start at level.
     starts: Vec<Value>,
-}
-
-/// A judgment again, for a second entry about the same reading.
-fn again(j: &Judged) -> Judged {
-    Judged {
-        judgment: j.judgment.clone(),
-        lines: j.lines,
-        gauges: j.gauges.clone(),
-    }
 }
 
 impl<B> ModelRun<B> {
@@ -809,6 +990,9 @@ impl<B> ModelRun<B> {
             loaded,
             checks: Vec::new(),
             last: None,
+            before: None,
+            compared: false,
+            beside: Map::new(),
             starts: Vec::new(),
         }
     }
@@ -816,35 +1000,69 @@ impl<B> ModelRun<B> {
     /// What the run does with a burst that is over. `take` is what the module takes the
     /// model by; it is given back in [`Decision::Take`] only.
     pub fn over(&mut self, burst: Burst, take: Option<B>) -> Decision<B> {
-        let (judged, exposure, over, failed) = match burst {
-            Burst::Measured(m) => match self.loaded.judge(&m) {
-                Ok(j) => (j, m.exposure, None, None),
-                Err(e) => {
-                    let j = self.loaded.not_judged(Verdict::NotJudgedBurst);
-                    (j, m.exposure, None, Some(e))
-                }
-            },
+        let after = self.hold.checking_after();
+        let mut measured = None;
+        let (read, exposure, over, failed) = match burst {
+            Burst::Measured(m) => {
+                let (read, failed) = match self.loaded.judge(&m) {
+                    Ok(r) => (r, None),
+                    Err(e) => (self.loaded.not_judged(Verdict::NotJudgedBurst), Some(e)),
+                };
+                let exposure = m.exposure.clone();
+                measured = Some(m);
+                (read, exposure, None, failed)
+            }
             Burst::Over(why, exposure) => {
-                let j = self.loaded.not_judged(Verdict::NotJudgedSetup);
-                (j, exposure, Some(why), None)
+                let r = self.loaded.not_judged(Verdict::NotJudgedSetup);
+                (r, exposure, Some(why), None)
             }
         };
-        let short = self.loaded.named(&judged, |g| g.judged < MIN_JUDGED);
-        let reading = HoldReading {
-            verdict: judged.judgment.verdict,
-            alarms: judged.judgment.alarms(),
-            one_gauge: self.loaded.named(&judged, |g| g.is_change),
-            gauges_short: (!short.is_empty()).then_some(short),
-            over_prediction: over,
-            not_judged: failed,
-        };
-        self.last = Some((judged, exposure));
-        self.hold.judged(reading, take)
+        let reading = self.loaded.reading(&read, over, failed);
+        self.last = Some((read, exposure));
+        if !after {
+            self.before = measured;
+            return self.hold.judged(reading, take);
+        }
+        let since = self.before.as_ref().zip(measured.as_ref());
+        let since = since.and_then(|(b, m)| self.loaded.judge_since(m, b).ok());
+        if let Some(r) = &since {
+            let j = &r.judged.judgment;
+            let shown = json!({"verdict": j.verdict, "reading": j.reading,
+                               "alarms": alarms_json(j)});
+            self.beside.insert("against_before".into(), shown);
+        }
+        let since = since.map(|r| self.loaded.reading(&r, None, None));
+        self.hold.judged_after(reading, since)
+    }
+
+    /// Take a check made a moment ago for this run's own, when it goes on by it. `Err` is
+    /// why it cannot, and nothing has then changed.
+    pub fn rely_on(&mut self, check: &Kept, take: B) -> Result<Decision<B>, String> {
+        let mut m = Measured::of_burst(&check.burst);
+        // That run's entry holds what the burst asked of the test article.
+        m.exposure.seconds = 0.0;
+        let read = self.loaded.judge(&m)?;
+        let reading = self.loaded.reading(&read, None, None);
+        if reading.verdict != check.verdict || self.hold.goes_on(&reading).is_none() {
+            return Err("read again on this run, it is not one to go on by".into());
+        }
+        self.hold.reused();
+        self.beside.insert(
+            "relied_on".into(),
+            json!({"seq": check.seq, "run_uid": check.run_uid, "at_unix": check.at_unix}),
+        );
+        Ok(self.over(Burst::Measured(m), Some(take)))
     }
 
     /// Whether the run took the model it was told to take; what is written of it.
     pub fn taken(&mut self, took: bool, run: &ArmedRun) -> Option<Written> {
-        let out = self.hold.taken(took)?;
+        let mut out = self.hold.taken(took)?;
+        if let Some(seq) = self.beside.get("relied_on").map(|r| r["seq"].clone()) {
+            let words =
+                format!("no burst was played: the check of entry {seq} stands for this one");
+            out.message = format!("{} Here, {words}.", out.message);
+            out.action.note = Some(words);
+        }
         if out.action.person.is_some() {
             // Nothing was driven for this entry: the burst's own holds its exposure.
             if let Some((_, exposure)) = self.last.as_mut() {
@@ -854,16 +1072,17 @@ impl<B> ModelRun<B> {
         self.write(&out, run)
     }
 
-    /// Compare the test's own identification with the model, in compare mode and once.
-    /// Nothing of the model is used.
+    /// Compare the test's own identification with the model, once, in a run that uses
+    /// nothing of it.
     pub fn compare(
         &mut self,
         measured: Result<Measured, String>,
         run: &ArmedRun,
     ) -> Option<Written> {
-        if self.loaded.mode() != Mode::Compare || !self.checks.is_empty() {
+        if self.hold.mode().0 != Mode::Compare || std::mem::replace(&mut self.compared, true) {
             return None;
         }
+        self.before = measured.as_ref().ok().cloned();
         let read = measured.and_then(|m| Ok((self.loaded.judge(&m)?, m.exposure)));
         let (judged, exposure, message) = match read {
             Ok((j, exposure)) => (
@@ -887,9 +1106,9 @@ impl<B> ModelRun<B> {
     /// is written here, so nothing may be driving; when it cannot be, that is said and
     /// the run goes on.
     pub fn write(&mut self, out: &Outcome, run: &ArmedRun) -> Option<Written> {
-        let (judged, exposure) = self.last.as_ref()?;
-        let judged = again(judged);
-        let entry = self.loaded.entry(run, exposure, judged.judgment, out);
+        let (Read { judged, would_read }, exposure) = self.last.clone()?;
+        let alarms = alarms_json(&judged.judgment);
+        let entry = self.loaded.entry(run, &exposure, judged.judgment, out);
         let result = CheckResult {
             entry,
             lines: judged.lines,
@@ -901,6 +1120,11 @@ impl<B> ModelRun<B> {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
+        shown["would_read"] = json!(would_read);
+        shown["alarms"] = alarms;
+        for (k, v) in std::mem::take(&mut self.beside) {
+            shown[k] = v;
+        }
         let path = ledger_path(&self.loaded.request.path);
         let problem = match append(&path, &self.loaded.content_hash, &result.entry) {
             Ok(seq) => {
@@ -918,6 +1142,18 @@ impl<B> ModelRun<B> {
             shown,
             problem,
         })
+    }
+
+    /// Show `value` beside the check that is written next.
+    fn show_beside(&mut self, name: &str, value: Value) {
+        self.beside.insert(name.to_owned(), value);
+    }
+
+    /// The verdict of the check just written as entry `seq`, and when.
+    fn last_verdict(&self, seq: u64) -> Option<(Verdict, f64)> {
+        let shown = self.checks.last().filter(|c| c["ledger_seq"] == seq)?;
+        let read = &self.last.as_ref()?.0;
+        Some((read.judged.judgment.verdict, shown["at_unix"].as_f64()?))
     }
 
     /// The comparisons a start at level has made, `(level dB, share of lines out,
@@ -942,6 +1178,7 @@ impl<B> ModelRun<B> {
         let (mode, why) = self.hold.mode();
         let (played, left) = self.hold.bursts();
         v["mode_in_force"] = Value::from(mode.name());
+        v["held"] = json!(mode != Mode::Compare);
         v["mode_reason"] = json!(why);
         v["waiting"] = json!(self.hold.waiting());
         v["hold"] = json!(self.hold.because().map(|(reasons, message)| {
@@ -1024,11 +1261,10 @@ impl Previewed {
             .level_wanted(level_of(self.level_db))
             .map_err(adapt_refused)?;
         let load = |mode: WireMode| -> Result<Loaded, MethodError> {
-            let request = LoadRequest {
-                mode,
-                ..self.asked.clone()?
-            };
-            Loaded::read(m, request, front.clone()?)
+            let (mut request, test) = (self.asked.clone()?, front.clone()?);
+            request.mode = mode;
+            request.check_after |= test.default_check_after(mode);
+            Loaded::read(m, request, test)
         };
         let answers = [WireMode::Compare, WireMode::Step, WireMode::StartAtLevel]
             .map(|mode| (mode, load(mode)));
@@ -1094,15 +1330,23 @@ impl Previewed {
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.level_db},
             "ledger": ledger_json(&self.path, m.content_hash()),
+            "time": front.as_ref().ok().map(|t| t.times_json()),
             "comparison": comparison,
             "modes": modes,
         }))
     }
 }
 
-/// What a model's ledger says of it: how many checks, the last, and the last made on
-/// the model's own unit and setup. A ledger that cannot be used is said to be so, and
-/// stops no load.
+fn alarms_json(j: &Judgment) -> Value {
+    let a = j.alarms();
+    json!({"over_upper_gate": a.over_upper_gate, "common_gain": a.common_gain,
+           "one_gauge": a.one_gauge, "resonance": a.resonance})
+}
+
+/// What a model's ledger says of it: how many checks, the last, the last made on the
+/// model's own unit and setup, and the hold that no person has answered, on any unit,
+/// which holds the next run too. A ledger that cannot be used is said to be
+/// so, and stops no load.
 fn ledger_json(dir: &Path, model: &str) -> Value {
     let path = ledger_path(dir);
     let shown = |e: &Entry| {
@@ -1134,6 +1378,12 @@ fn ledger_json(dir: &Path, model: &str) -> Value {
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
         "last": ledger.as_ref().and_then(Ledger::last).map(shown),
         "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
+        "open_hold": ledger.as_ref().and_then(Ledger::open_hold).map(|e| {
+            let mut v = shown(e);
+            v["why"] = json!(e.action.note);
+            v["run_uid"] = json!(e.run.run_uid);
+            v
+        }),
         "problem": problem,
     })
 }

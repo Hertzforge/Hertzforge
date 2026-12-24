@@ -2,16 +2,21 @@
 //! holds, what it answers, and what goes in its log. The run's thread owns a [`Seat`]
 //! and keeps to itself the states of its run and the playing of the burst.
 
-use super::{refused, response_of, Burst, Loaded, Measured, ModelRun, Own, TestSetup, Written};
+use super::{
+    refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun, Own,
+    TestSetup, Written,
+};
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
 use hertzforge_article_model::header::{Software, Source, Station};
-use hertzforge_article_model::hold::{Decision, Mode, Refusal};
+use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released};
+use hertzforge_article_model::ledger::ActionKind;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, Identified, StoredResponse};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::oneshot;
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -21,11 +26,19 @@ pub enum ModelCmd {
     /// Give the run a stored model, already read onto its setup.
     Load {
         loaded: Arc<Loaded>,
+        /// Where the session keeps its last check.
+        desk: Arc<CheckDesk>,
         reply: Reply<Value>,
     },
-    /// Play the check burst; answered once it has begun.
-    Check { by: String, reply: Reply<()> },
-    /// Go on with the model though a check held it.
+    /// Play the check burst; answered once it has begun. `recent`: take the check made a
+    /// moment ago in its place, or refuse.
+    Check {
+        by: String,
+        recent: bool,
+        reply: Reply<()>,
+    },
+    /// Go on with the model though a check held it, or let the run identify when none
+    /// could be judged.
     Acknowledge {
         reason: String,
         by: String,
@@ -67,6 +80,16 @@ pub enum Next {
     Repeat,
     /// Wait for a person or for another check.
     Wait,
+    /// It was the check after the run, and the run is over.
+    Done,
+}
+
+/// What a person's acknowledgment lets the run do.
+pub enum GoOn {
+    /// Take the model by this burst.
+    Take(Box<CheckBurst>),
+    /// Identify in the test's own way.
+    Identify,
 }
 
 /// The facts of an armed run a model or its ledger names.
@@ -132,6 +155,17 @@ pub struct Seat {
     response: Option<Arc<StoredResponse>>,
     /// The run as a model or a ledger names it, from arm on.
     armed: Option<ArmedRun>,
+    /// The setup on the grid the station was programmed to.
+    grid: Option<Programmed>,
+    desk: Arc<CheckDesk>,
+}
+
+/// A run's setup, sample rate and frame length once it is armed.
+#[derive(Clone)]
+pub struct Programmed {
+    pub setup: Arc<dyn TestSetup>,
+    pub fs_hz: f64,
+    pub nfft: usize,
 }
 
 impl Seat {
@@ -140,7 +174,8 @@ impl Seat {
     }
 
     /// Give the run a model. A second takes the first one's place.
-    pub fn load(&mut self, loaded: Arc<Loaded>, log: &dyn RunLog) -> Value {
+    pub fn load(&mut self, loaded: Arc<Loaded>, desk: Arc<CheckDesk>, log: &dyn RunLog) -> Value {
+        self.desk = desk;
         let run = ModelRun::new(loaded.clone());
         let shown = run.json();
         self.model = Some(run);
@@ -183,8 +218,9 @@ impl Seat {
     }
 
     /// The run is armed as `run`, with the model [`Self::at_arm`] read.
-    pub fn armed(&mut self, run: ArmedRun, judged: Option<Arc<Loaded>>) {
+    pub fn armed(&mut self, run: ArmedRun, grid: Programmed, judged: Option<Arc<Loaded>>) {
         self.armed = Some(run);
+        self.grid = Some(grid);
         if let Some(loaded) = judged {
             self.response = Some(Arc::new(response_of(&loaded)));
             self.model = Some(ModelRun::new(loaded));
@@ -198,7 +234,7 @@ impl Seat {
     /// Whether the model stands in for this run's identification.
     pub fn stands_in(&self) -> bool {
         let m = self.model.as_ref();
-        m.is_some_and(|m| m.loaded.mode() != Mode::Compare)
+        m.is_some_and(|m| m.hold.mode().0 != Mode::Compare)
     }
 
     pub fn content_hash(&self) -> Option<&str> {
@@ -228,12 +264,75 @@ impl Seat {
 
     /// A burst has begun, asked for or repeated.
     pub fn begun(&mut self) {
+        self.desk.drove();
         if let Some(m) = self.model.as_mut() {
             m.hold.begun();
         }
     }
 
-    /// In compare mode, compare the run's own identification with the model, once.
+    /// The burst of the check made a moment ago, when it stands in for this run's own.
+    pub fn rely_on_recent(
+        &mut self,
+        by: &str,
+        log: &dyn RunLog,
+    ) -> Result<Box<CheckBurst>, MethodError> {
+        let m = self.model.as_mut().ok_or_else(no_model)?;
+        let no = |why: String| {
+            refused(
+                "no_recent_check",
+                format!(
+                    "No earlier check stands in for this run's: {why}. Check the model with a \
+                     burst."
+                ),
+            )
+        };
+        let kept = self
+            .desk
+            .recent(&m.loaded, Instant::now())
+            .and_then(|k| Ok((k.seq, m.rely_on(&k, k.burst.clone())?)));
+        let (seq, decision) = kept.map_err(no)?;
+        let Decision::Take(burst) = decision else {
+            return Err(MethodError::internal(
+                "a check to go on by was not gone on by",
+            ));
+        };
+        log.line(
+            "model",
+            format!("{by} took the check of ledger entry {seq} in place of a burst"),
+            Some(json!({"action": "rely_on_check", "by": by, "ledger_seq": seq})),
+        );
+        Ok(burst)
+    }
+
+    /// Whether the check after the run is due, now that the run has completed. Asked once.
+    pub fn after_due(&mut self) -> bool {
+        let m = self.model.as_mut();
+        m.is_some_and(|m| m.hold.after_due())
+    }
+
+    /// The burst after the run has begun.
+    pub fn begun_after(&mut self) {
+        self.desk.drove();
+        if let Some(m) = self.model.as_mut() {
+            m.hold.begun_after();
+        }
+    }
+
+    /// The burst after the run was cut short; nothing of it is kept.
+    pub fn after_not_played(&mut self) {
+        if let Some(m) = self.model.as_mut() {
+            m.hold.not_played();
+        }
+    }
+
+    /// Whether the burst that is playing is the one after the run.
+    pub fn checking_after(&self) -> bool {
+        let m = self.model.as_ref();
+        m.is_some_and(|m| m.hold.checking_after())
+    }
+
+    /// In a run that uses nothing of the model, compare its own identification with the
+    /// model, once.
     /// `band` is the band's lines.
     pub fn compare(&mut self, found: Option<&Identified>, band: (usize, usize), log: &dyn RunLog) {
         let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) else {
@@ -249,6 +348,12 @@ impl Seat {
     pub fn over(&mut self, end: BurstEnd, log: &dyn RunLog) -> Next {
         let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) else {
             return Next::Wait;
+        };
+        let ended = Instant::now();
+        let after = m.hold.checking_after();
+        let recorded = match &end {
+            BurstEnd::Recorded(b) => Some(b.clone()),
+            BurstEnd::OverPrediction { .. } => None,
         };
         let (burst, take) = match end {
             BurstEnd::Recorded(b) => (Burst::Measured(Measured::of_burst(&b)), Some(b)),
@@ -279,9 +384,47 @@ impl Seat {
                 written(m.write(&out, run), log);
                 Next::Repeat
             }
-            Decision::Write(out) => {
-                written(m.write(&out, run), log);
-                Next::Wait
+            Decision::Write(mut out) => {
+                let held = out.action.kind == ActionKind::StoppedForPerson;
+                if out.action.kind == ActionKind::BurstRefresh {
+                    let own = self.grid.as_ref().zip(recorded.as_deref());
+                    let own = own.map(|(g, b)| Own {
+                        found: Arc::new(Identified {
+                            spectra: b.spectra.clone(),
+                            lag_frames: b.lag_frames,
+                        }),
+                        run: run.clone(),
+                        setup: g.setup.clone(),
+                        fs_hz: g.fs_hz,
+                        nfft: g.nfft,
+                    });
+                    renew(m, own, &mut out);
+                }
+                let shown = m.write(&out, run);
+                let seq = shown.as_ref().and_then(|w| w.shown["ledger_seq"].as_u64());
+                if let (Some(burst), Some(seq)) = (recorded, seq) {
+                    if let Some((verdict, at_unix)) = m.last_verdict(seq) {
+                        let kept = Kept {
+                            burst,
+                            verdict,
+                            seq,
+                            run_uid: run.run_uid.clone(),
+                            at_unix,
+                            held,
+                            model: m.loaded.content_hash.clone(),
+                            level: m.loaded.level(),
+                            checked: m.loaded.standing.checked.clone(),
+                            test: m.loaded.test.clone(),
+                        };
+                        self.desk.keep(kept, ended);
+                    }
+                }
+                written(shown, log);
+                if after {
+                    Next::Done
+                } else {
+                    Next::Wait
+                }
             }
         }
     }
@@ -296,6 +439,8 @@ impl Seat {
     /// levels, so a start at level is not made.
     pub fn taken(&mut self, took: bool, own_schedule: bool, log: &dyn RunLog) {
         let at_level = self.takes_at_level();
+        // The run goes on to drive.
+        self.desk.drove();
         let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) else {
             return;
         };
@@ -305,19 +450,32 @@ impl Seat {
         }
     }
 
-    /// A person goes on with a model a check held: the burst it is taken by. `live`
-    /// is why the run is past that, when it is.
+    /// A person goes on with a model a check held, by the burst that is answered, or lets
+    /// a run whose bursts are spent identify in its own way. `not_live` is why the run is
+    /// past that, when it is.
     pub fn acknowledge(
         &mut self,
         by: &str,
         reason: &str,
         not_live: Option<MethodError>,
-    ) -> Result<Box<CheckBurst>, MethodError> {
+        log: &dyn RunLog,
+    ) -> Result<GoOn, MethodError> {
         let m = self.model.as_mut().ok_or_else(no_model)?;
         if let Some(e) = not_live {
             return Err(e);
         }
-        m.hold.acknowledge(by, reason).map_err(refusal)
+        match m.hold.acknowledge(by, reason).map_err(refusal)? {
+            Released::Take(burst) => Ok(GoOn::Take(burst)),
+            Released::Identify => {
+                self.desk.drove();
+                log.line(
+                    "model",
+                    format!("{by} let the run identify in its own way: {reason}"),
+                    Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
+                );
+                Ok(GoOn::Identify)
+            }
+        }
     }
 
     /// Follow a start at level: the comparisons it has made, `(level dB, share of
@@ -349,6 +507,41 @@ impl Seat {
             m.hold.ended();
         }
     }
+}
+
+/// Store the burst after a run as the model that takes the drifted one's place, beside
+/// it, and name it in what is written. The drifted model is never changed. One that
+/// could not be stored is said, and the check is then only recorded.
+fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome) {
+    let l = m.loaded.clone();
+    let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
+    let stored = stored.and_then(|own| {
+        let mut name = l.request.path.clone().into_os_string();
+        name.push(format!("-after-{}", own.run.run_uid));
+        let path = std::path::PathBuf::from(name);
+        let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
+        model.map(|m| (path, m)).map_err(|e| e.message)
+    });
+    match stored {
+        Ok((path, model)) => {
+            let hash = model.content_hash().to_owned();
+            out.message = format!("{} The new model is in {}.", out.message, path.display());
+            m.show_beside(
+                "renewed",
+                json!({"path": path.display().to_string(), "content_hash": hash}),
+            );
+            out.action.child_model = Some(hash);
+        }
+        Err(why) => {
+            out.action.kind = ActionKind::Recorded;
+            out.message = format!("{} It could not be: {why}", out.message);
+        }
+    }
+}
+
+/// The refusal for a check whose model the run did not take.
+pub fn not_taken() -> MethodError {
+    refused("wrong_state", "The run ended before it took the model.")
 }
 
 /// The refusal for an acknowledgment whose model the run did not take.

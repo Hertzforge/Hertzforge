@@ -21,7 +21,7 @@ use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
-use crate::stored_model::{self, ModelCmd, ModelRun, Next, RunLog, Seat, LOAD_NOT_NOW};
+use crate::stored_model::{self, GoOn, ModelCmd, ModelRun, Next, RunLog, Seat, LOAD_NOT_NOW};
 use crate::table::unit_name;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst};
@@ -382,6 +382,15 @@ struct Actor {
     keep: Option<Keeping>,
     /// The stored model the run was given.
     seat: Seat,
+    /// The end of a completed run, while the check after it plays.
+    after: Option<After>,
+}
+
+/// How a run completed, kept while the check after it plays.
+struct After {
+    message: Option<String>,
+    level: Option<f64>,
+    ramp_s: Option<f64>,
 }
 
 fn arm_refused(words: impl std::fmt::Display) -> MethodError {
@@ -415,6 +424,7 @@ pub fn spawn(
             driving_level: None,
             keep: None,
             seat: Seat::default(),
+            after: None,
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.run(rx)));
         if r.is_err() {
@@ -920,7 +930,12 @@ impl Actor {
             build: &build,
             table: &table,
         };
-        self.seat.armed(armed.run(), judged);
+        let grid = stored_model::Programmed {
+            setup: Arc::new(self.model_setup(fs)),
+            fs_hz: fs,
+            nfft: svc.frame_length(),
+        };
+        self.seat.armed(armed.run(), grid, judged);
         self.view.model = self.seat.json();
         let core = &self.plan.core;
         self.keep = Some(Keeping {
@@ -1108,17 +1123,21 @@ impl Actor {
 
     fn model_cmd(&mut self, cmd: ModelCmd) {
         match cmd {
-            ModelCmd::Load { loaded, reply } => {
+            ModelCmd::Load {
+                loaded,
+                desk,
+                reply,
+            } => {
                 let r = if matches!(self.view.state, State::Configured | State::Blocked) {
-                    Ok(self.seat.load(loaded, &*self.shared))
+                    Ok(self.seat.load(loaded, desk, &*self.shared))
                 } else {
                     Err(wrong_state(&self.view, LOAD_NOT_NOW))
                 };
                 self.show_model();
                 let _ = reply.send(r);
             }
-            ModelCmd::Check { by, reply } => {
-                let r = self.check_model(&by);
+            ModelCmd::Check { by, recent, reply } => {
+                let r = self.check_model(&by, recent);
                 self.show_model();
                 let _ = reply.send(r);
             }
@@ -1157,10 +1176,18 @@ impl Actor {
         self.view.model = self.seat.json();
     }
 
-    fn check_model(&mut self, by: &str) -> Result<(), MethodError> {
+    fn check_model(&mut self, by: &str, recent: bool) -> Result<(), MethodError> {
         self.seat.may_check()?;
         if self.view.phase != "model_check" {
             return Err(wrong_state(&self.view, "Checking the model"));
+        }
+        if recent {
+            let burst = self.seat.rely_on_recent(by, &*self.shared)?;
+            return if self.take_model(&burst) {
+                Ok(())
+            } else {
+                Err(stored_model::not_taken())
+            };
         }
         self.begin_burst()?;
         self.seat.asked(by, &*self.shared);
@@ -1182,6 +1209,36 @@ impl Actor {
         self.view.model = self.seat.json();
         self.forward_log_now();
         Ok(())
+    }
+
+    /// Play the check after a run that completed by itself, when the model was loaded for
+    /// one; `false` when none is played, and the run then ends. Nobody has asked for a
+    /// stop: one that has, wants nothing more driven.
+    fn begin_after(&mut self, after: After) -> bool {
+        let stopping = self.stop.is_some()
+            || self.shared.stop_asked.load(Ordering::SeqCst)
+            || self.shared.signal.load(Ordering::SeqCst) == ABORT;
+        if stopping || !self.seat.after_due() {
+            return false;
+        }
+        let begun = match (self.seat.response(), self.svc.as_mut()) {
+            (Ok(response), Some(svc)) => {
+                svc.begin_check_burst(&response).map_err(|e| e.to_string())
+            }
+            _ => Err("the run has no station to play it on".into()),
+        };
+        if let Err(e) = begun {
+            let words = format!("the check after the run was not played: {e}");
+            self.shared.add_log_data("model", words, None);
+            return false;
+        }
+        self.seat.begun_after();
+        self.after = Some(after);
+        self.set(State::Running, "check_burst");
+        self.view.model = self.seat.json();
+        self.forward_log_now();
+        self.publish();
+        true
     }
 
     /// Whether a stop or an abort asked from the socket's thread ended the run.
@@ -1237,6 +1294,7 @@ impl Actor {
                 self.set(State::Review, "model_check");
                 self.show_model();
             }
+            Next::Done => self.end("completed", "stopped", None, None, None),
         }
     }
 
@@ -1271,7 +1329,13 @@ impl Actor {
     fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
         let live = self.view.state.is_live();
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
-        let burst = self.seat.acknowledge(by, reason, not_live)?;
+        let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
+            GoOn::Take(burst) => burst,
+            GoOn::Identify => {
+                self.set(State::Running, "sysid");
+                return Ok(());
+            }
+        };
         if self.take_model(&burst) {
             return Ok(());
         }
@@ -1948,12 +2012,42 @@ impl Actor {
         if self.view.state == State::Finished {
             return;
         }
+        let after = self.after.take();
+        if outcome == "completed" && after.is_none() {
+            let end = After {
+                message: message.clone(),
+                level: self.driving_level.or(self.view.level_db),
+                ramp_s,
+            };
+            if self.begin_after(end) {
+                return;
+            }
+        }
+        // A stop during the check after the run ends the check: the test was complete.
+        let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
+        if cut_short {
+            self.seat.after_not_played();
+            let words = "the check after the run was stopped, and nothing of it is kept";
+            self.shared.add_log_data("model", words, None);
+        }
+        let outcome = if cut_short { "completed" } else { outcome };
+        let message = match &after {
+            Some(a) if outcome == "completed" => message.or_else(|| a.message.clone()),
+            _ => message,
+        };
+        let ramp_s = match &after {
+            Some(a) if outcome == "completed" => a.ramp_s,
+            _ => ramp_s,
+        };
         let by = self
             .stop
             .as_ref()
             .map(|(_, b)| b.clone())
             .unwrap_or_else(|| self.ender());
-        let level = self.driving_level.or(self.view.level_db);
+        let level = match &after {
+            Some(a) => a.level,
+            None => self.driving_level.or(self.view.level_db),
+        };
         let at = match level {
             Some(l) => format!(
                 "{} dB after {} s",
@@ -1987,6 +2081,11 @@ impl Actor {
             ),
             _ => "The run ended.".to_owned(),
         });
+        let message = if after.is_some() && outcome != "completed" {
+            format!("The test had completed, and the check after it was playing. {message}")
+        } else {
+            message
+        };
         self.forward_log_now();
         let unramped =
             ramp_s.is_none() && matches!(outcome, "aborted" | "operator_abort" | "fault");

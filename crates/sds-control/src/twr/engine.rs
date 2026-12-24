@@ -1018,7 +1018,14 @@ impl TwrEngine for ServiceEngine {
         self.forward_log();
         match r {
             Ok(Some(end)) => Ok(BurstPart::Over(end)),
-            Ok(None) if self.svc()?.state() == TwrState::Configured => Ok(BurstPart::On),
+            Ok(None)
+                if matches!(
+                    self.svc()?.state(),
+                    TwrState::Configured | TwrState::Complete
+                ) =>
+            {
+                Ok(BurstPart::On)
+            }
             Ok(None) => {
                 let ended = Advanced::Terminal(self.svc()?.state());
                 self.came_of(Ok(ended)).map(BurstPart::Stopped)

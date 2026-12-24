@@ -10,7 +10,7 @@ use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::SPECTRA_OVERLAP;
-use hertzforge_twr::identification_lines;
+use hertzforge_twr::{check_times, identification_lines};
 use std::sync::Arc;
 
 /// Whether a run on a hardware station may take a model in place of its own
@@ -84,6 +84,7 @@ impl stored_model::TestSetup for Setup {
             overlap: SPECTRA_OVERLAP,
             short_start: ShortStart::NotOffered(NO_START_AT_LEVEL),
             on_hardware: ON_HARDWARE,
+            times: check_times(&self.wire.sysid(), self.fs_hz),
             identity,
         })
     }

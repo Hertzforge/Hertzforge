@@ -548,7 +548,7 @@ export interface TwrState {
 	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
 	record?: RunRecordRef;
 	/** The stored model, present only when one is loaded: the methods and the event are Random's. */
-	model?: import('./mimo').MimoModelStatus;
+	model?: import('./mimo').RandomModelStatus;
 }
 
 export interface TwrLogResult {

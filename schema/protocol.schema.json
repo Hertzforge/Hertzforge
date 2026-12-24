@@ -1754,7 +1754,8 @@
                "ceiling_missing", "station_changed", "law_over_budget",
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
-               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed"]
+               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_resolution",
+               "start_at_level_not_offered", "no_recent_check"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4330,10 +4331,31 @@
         "kind": {"enum": ["before_test", "after_test"]},
         "at_unix": {"type": "number", "exclusiveMinimum": 0},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "would_read": {
+          "description": "What a compared_only reading would have read on the model's own setup; null for every other verdict.",
+          "enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]
+        },
         "message": {"type": "string", "minLength": 1},
-        "alarms": {
-          "type": "object", "required": ["over_upper_gate", "common_gain", "one_gauge"], "additionalProperties": false,
-          "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"}}
+        "alarms": {"$ref": "#/$defs/mimoModelAlarms"},
+        "against_before": {
+          "description": "A single-shaker check after the run: the same burst compared with the check before it.",
+          "type": "object", "required": ["verdict", "reading", "alarms"], "additionalProperties": false,
+          "properties": {
+            "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+            "reading": {"$ref": "#/$defs/mimoModelReading"},
+            "alarms": {"$ref": "#/$defs/mimoModelAlarms"}
+          }
+        },
+        "renewed": {
+          "description": "The model stored from a check after the run in place of one that had drifted a little.",
+          "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
+          "properties": {"path": {"type": "string", "minLength": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"}}
+        },
+        "relied_on": {
+          "description": "The check made a moment before this run that stood for its own, by its ledger entry.",
+          "type": "object", "required": ["seq", "run_uid", "at_unix"], "additionalProperties": false,
+          "properties": {"seq": {"type": "integer", "minimum": 1}, "run_uid": {"type": "string", "minLength": 1},
+                         "at_unix": {"type": "number", "exclusiveMinimum": 0}}
         },
         "gauges": {"type": "array", "items": {
           "type": "object", "required": ["channel", "label", "judged", "changed", "worst"], "additionalProperties": false,
@@ -4369,11 +4391,25 @@
         "action": {
           "type": "object", "required": ["kind"], "additionalProperties": false,
           "properties": {
-            "kind": {"enum": ["recorded", "model_used", "ladder_run", "burst_repeated", "stopped_for_person", "accepted_by_person"]},
-            "person": {"type": "string"}, "note": {"type": "string"}
+            "kind": {"enum": ["recorded", "model_used", "ladder_run", "burst_refresh", "burst_repeated", "stopped_for_person", "accepted_by_person"]},
+            "person": {"type": "string"}, "note": {"type": "string"},
+            "child_model": {"$ref": "#/$defs/mimoModelHash"}
           }
         },
         "ledger_seq": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "mimoModelAlarms": {
+      "type": "object", "required": ["over_upper_gate", "common_gain", "one_gauge"], "additionalProperties": false,
+      "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"},
+                     "resonance": {"type": "boolean"}}
+    },
+    "modelTimes": {
+      "description": "How long the drive plays in this test's own identification and in a check burst, about, and the mode a load without one takes.",
+      "type": ["object", "null"], "required": ["identification_s", "check_burst_s", "default_mode", "message"], "additionalProperties": false,
+      "properties": {
+        "identification_s": {"type": "number", "exclusiveMinimum": 0}, "check_burst_s": {"type": "number", "exclusiveMinimum": 0},
+        "default_mode": {"$ref": "#/$defs/mimoModelMode"}, "message": {"type": "string", "minLength": 1}
       }
     },
     "mimoModel": {
@@ -4416,6 +4452,7 @@
         "mode": {"$ref": "#/$defs/mimoModelMode"},
         "held": {"type": "boolean"},
         "check_after": {"type": "boolean"},
+        "time": {"$ref": "#/$defs/modelTimes"},
         "declared_by": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
         "identity": {
@@ -4432,13 +4469,13 @@
         },
         "mode_in_force": {"$ref": "#/$defs/mimoModelMode"},
         "mode_reason": {"type": ["string", "null"]},
-        "waiting": {"enum": ["check", "acknowledge", null]},
+        "waiting": {"enum": ["check", "acknowledge", "identify", null]},
         "hold": {
           "description": "Why the last check left the run holding; null before a check and once the run goes on.",
           "type": ["object", "null"], "required": ["because", "message"], "additionalProperties": false,
           "properties": {
             "because": {"type": "array", "minItems": 1, "items": {
-              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged"]}},
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "changed_in_run"]}},
             "message": {"type": "string", "minLength": 1}
           }
         },
@@ -4461,8 +4498,15 @@
       "type": "object", "required": ["run_id", "model"], "additionalProperties": false,
       "properties": {"run_id": {"type": "string", "minLength": 1}, "model": {"$ref": "#/$defs/mimoModel"}}
     },
+    "randomModelCheckParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "recent": {"description": "Take the check made a moment ago in place of a burst, or refuse no_recent_check.", "type": "boolean"},
+        "refresh": {"description": "Refused refresh_not_built when given."}
+      }
+    },
     "randomModelLoadParams": {
-      "type": "object", "required": ["path", "content_hash", "mode"], "additionalProperties": false,
+      "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "content_hash": {"$ref": "#/$defs/mimoModelHash"},
@@ -4472,6 +4516,7 @@
         "identity": {"$ref": "#/$defs/mimoModelIdentity"},
         "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
                       "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "check_after": {"type": "boolean"},
         "refresh": {"description": "Refused refresh_not_built when given."}
       }
     },
@@ -4487,13 +4532,14 @@
       }
     },
     "mimoModelLedger": {
-      "description": "What the ledger beside a model says: how many checks, the last, and the last on the model's own unit and setup.",
+      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit.",
       "type": "object", "required": ["path", "checks", "last", "last_own", "problem"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "checks": {"type": "integer", "minimum": 0},
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
+        "open_hold": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "problem": {"type": ["string", "null"], "minLength": 1}
       }
     },
@@ -4509,6 +4555,8 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
+        "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
+        "run_uid": {"description": "In open_hold only: the run that check held.", "type": "string", "minLength": 1},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }
@@ -4569,6 +4617,7 @@
                            "asked_db": {"type": ["number", "null"]}}
           },
           "ledger": {"$ref": "#/$defs/mimoModelLedger"},
+          "time": {"$ref": "#/$defs/modelTimes"},
           "comparison": {
             "type": ["object", "null"], "required": ["run_id", "identity", "cannot_stand_in_because", "lines", "outside"], "additionalProperties": false,
             "properties": {

@@ -4,7 +4,7 @@
 
 use super::schema::Schema;
 use super::{options, plant_row, serve, Client, Event};
-use hertzforge_hal_sim::plants::{modal_4x4_moved, NamedPlant, StandardPlant};
+use hertzforge_hal_sim::plants::{modal_4x4_moved, NamedPlant, StandardPlant, MOVED_MODE};
 use hertzforge_hal_sim::{Discretization, ModalPlant, ModalSoftening, PlantModel};
 use hertzforge_station::StationBuildError;
 use sds_control::agent_client::{AgentClient, FixedCeiling};
@@ -465,17 +465,227 @@ pub async fn a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person(
     b.assert_states(&a);
     assert_eq!(b.actions(), ["stopped_for_person"]);
 
-    // With nothing to look at the run goes on in step, and nobody has to say so.
+    // Nobody answered it, so the next run holds too, with nothing else to look at.
     let mut c = b.service(&original).await;
-    c.done("model.load", load).await;
+    let r = c.done("model.load", load.clone()).await;
+    assert_eq!(r["model"]["history"]["open_hold"]["seq"], 1, "{r}");
     let m = start_and_check(&mut c).await;
     assert_eq!(m["checks"][0]["verdict"], "compared_only", "{m}");
-    assert_eq!(m["hold"], Value::Null, "{m}");
+    assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
+    assert_holds(&mut c, &m).await;
+    let mended = json!({"reason": "The structure that was moved is off the table"});
+    c.done("model.acknowledge", mended).await;
     let s = wait(&mut c, "the first level", |d| d["phase"] == kind.at_a_level).await;
     assert_eq!(s["model"]["mode_in_force"], "step");
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
-    assert_eq!(b.actions(), ["stopped_for_person", "ladder_run"]);
+    let answered = [
+        "stopped_for_person",
+        "stopped_for_person",
+        "accepted_by_person",
+    ];
+    assert_eq!(b.actions(), answered);
+
+    // Once answered, a run with nothing to look at goes on and nobody has to say so.
+    let mut c = b.service(&original).await;
+    c.done("model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(b.actions().last().unwrap(), "ladder_run");
+}
+
+/// A load that names `mode` and asks for the check after the run, or for none.
+pub fn with_after(mut load: Value, after: bool) -> Value {
+    load["check_after"] = json!(after);
+    load
+}
+
+/// The check after a run is compared with the one before it and written down, and the
+/// next run takes it for its own. After a drive it is not taken.
+pub async fn a_series_pays_for_one_check_between_two_runs(
+    kind: &'static Kind,
+    config: fn() -> Value,
+) {
+    let b = Bench::new(kind, "series");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let load = b.load(&hash, "step");
+    let mut c = b.service(&structure).await;
+    c.configure(config()).await;
+    let r = c.done("model.load", load.clone()).await;
+    assert_eq!(r["model"]["check_after"], true, "the default in step: {r}");
+    start(&mut c).await;
+    let recent = json!({"recent": true});
+    let e = c.not_done("model.check", recent.clone()).await;
+    assert_eq!(e["reason"], "no_recent_check", "{e}");
+    c.done("model.check", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let checks = end["model"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2, "{end}");
+    let after = &checks[1];
+    assert_eq!(after["kind"], "after_test", "{after}");
+    assert_eq!(after["verdict"], "current", "{after}");
+    assert_eq!(after["against_before"]["verdict"], "current", "{after}");
+    assert!(after["exposure"]["seconds"].as_f64().unwrap() >= 40.0);
+    assert_eq!(end["model"]["bursts"], json!({"played": 2, "left": 1}));
+    assert_eq!(b.actions(), ["model_used", "recorded"]);
+    // The test was over before the check: its end says when.
+    let entry = b.ledger()[1]["seq"].clone();
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    // The recorder writes it once the run has said it is over.
+    let kept = (0..100).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::read_to_string(folder.join("end.json")).ok()
+    });
+    let kept: Value = serde_json::from_str(&kept.expect("an end")).unwrap();
+    assert_eq!(kept["model"]["checks"][1], *after);
+
+    // Not for another unit. A run that only waited drove nothing.
+    let mut other = with_after(load.clone(), false);
+    other["identity"] = identity("SN 2");
+    c.configure(config()).await;
+    c.done("model.load", other).await;
+    c.events.clear();
+    start(&mut c).await;
+    let e = c.not_done("model.check", recent.clone()).await;
+    assert_eq!(e["reason"], "no_recent_check", "{e}");
+    assert!(
+        e["message"].as_str().unwrap().contains("another unit"),
+        "{e}"
+    );
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+
+    // The next run in the series.
+    c.configure(config()).await;
+    c.done("model.load", with_after(load.clone(), false)).await;
+    c.events.clear();
+    start(&mut c).await;
+    c.done("model.check", recent.clone()).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let checks = end["model"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{end}");
+    assert_eq!(checks[0]["relied_on"]["seq"], entry, "{end}");
+    assert_eq!(checks[0]["exposure"]["seconds"], 0.0, "{end}");
+    assert_eq!(end["model"]["bursts"]["played"], 0, "{end}");
+    let phases = c.sent("state");
+    assert!(!phases.iter().any(|e| e.data()["phase"] == "check_burst"));
+    let last = b.ledger().last().unwrap().clone();
+    assert_eq!(last["action"]["kind"], "model_used", "{last}");
+    let note = last["action"]["note"].as_str().unwrap().to_owned();
+    assert!(note.contains(&format!("entry {entry}")), "{note}");
+
+    // It has driven since, so the check no longer says how the article is.
+    c.configure(config()).await;
+    c.done("model.load", load).await;
+    start(&mut c).await;
+    let e = c.not_done("model.check", recent).await;
+    assert_eq!(e["reason"], "no_recent_check", "{e}");
+    assert!(e["message"].as_str().unwrap().contains("driven"), "{e}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}
+
+/// A load that names no mode takes the one that costs no time.
+pub async fn a_load_that_names_no_mode_costs_no_time(kind: &'static Kind, mode: &str) {
+    let b = Bench::new(kind, "default");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure).await;
+    let mut load = b.load(&hash, mode);
+    load.as_object_mut().unwrap().remove("mode");
+    let m = c.done("model.load", load).await["model"].take();
+    assert_eq!(m["mode"], mode, "{m}");
+    assert_eq!(m["check_after"], mode != "compare", "{m}");
+    let time = &m["time"];
+    assert_eq!(time["default_mode"], mode, "{m}");
+    let of = |key: &str| time[key].as_f64().unwrap();
+    let longer = of("check_burst_s") > of("identification_s");
+    assert_eq!(longer, mode == "compare", "{m}");
+}
+
+/// A stop during the check after a run ends the check, and the test stays complete.
+pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
+    kind: &'static Kind,
+    config: fn() -> Value,
+) {
+    let b = Bench::new(kind, "after");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    for (verb, outcome) in [("stop", "completed"), ("abort", "operator_abort")] {
+        let mut c = b.service(&structure).await;
+        c.configure(config()).await;
+        let load = with_after(b.load(&hash, "compare"), true);
+        c.done("model.load", load).await;
+        c.done("start", json!({})).await;
+        wait(&mut c, "the check after", |d| d["phase"] == "check_burst").await;
+        c.done(verb, json!({})).await;
+        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(end["end"]["outcome"], outcome, "{end}");
+        let message = end["end"]["message"].as_str().unwrap();
+        assert_eq!(
+            message.starts_with("The test had completed"),
+            verb == "abort",
+            "{message}"
+        );
+        // Only the comparison with the run's own identification.
+        assert_eq!(end["model"]["checks"].as_array().unwrap().len(), 1, "{end}");
+        assert_eq!(b.actions().len(), if verb == "stop" { 1 } else { 2 });
+        b.assert_states(&c);
+    }
+}
+
+/// Bursts that cannot be judged leave a person two ways: the test identifies in its own
+/// way, or it stops.
+pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static Kind) {
+    let b = Bench::new(kind, "spent");
+    let hash = b.store(&b.original()).await;
+    // Every gauge reads five times what the model predicts.
+    let loud = b.structure("loud", StandardPlant::Modal4x4.build(), 5.0);
+    let (mut c, mut a) = b.service_and_agent(&loud).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    let go_on = json!({"reason": "Let it identify"});
+    for left in [2, 1, 0] {
+        c.done("model.check", json!({})).await;
+        let s = wait(&mut c, "the hold", |d| {
+            d["phase"] == "model_check" && d["model"]["bursts"]["left"] == left
+        })
+        .await;
+        assert_eq!(
+            s["model"]["checks"][2 - left]["verdict"],
+            "not_judged_setup",
+            "{s}"
+        );
+        let waits = if left == 0 { "identify" } else { "check" };
+        assert_eq!(s["model"]["waiting"], waits, "{s}");
+        if left > 0 {
+            let e = c.not_done("model.acknowledge", go_on.clone()).await;
+            assert_eq!(e["reason"], "wrong_state", "{e}");
+        }
+    }
+    let e = c.not_done("model.check", json!({})).await;
+    assert_eq!(e["reason"], "no_check_left", "{e}");
+    let e = a.not_done("model.acknowledge", go_on.clone()).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    c.done("model.acknowledge", go_on).await;
+    let s = wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
+    assert_eq!(s["model"]["mode_in_force"], "compare", "{s}");
+    assert_eq!(s["model"]["held"], false, "{s}");
+    let states = c.sent("state");
+    assert!(states.iter().any(|e| e.data()["phase"] == "sysid"));
+    // Its own identification is compared with the model, and can be stored.
+    assert_eq!(s["model"]["checks"].as_array().unwrap().len(), 4, "{s}");
+    let to = json!({"path": b.dir.join("models/own"), "identity": identity("SN 1")});
+    c.done("model.store", to).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
 }
 
 pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static Kind) {
@@ -751,9 +961,64 @@ pub async fn a_hardware_station_takes_no_model_in_place_of_an_identification(kin
             assert_eq!(e["reason"], reason, "{mode}: {e}");
             assert_eq!(r["preview"]["modes"][mode]["allowed"], false, "{r}");
         }
+        // A burst after the run would be played from the model too.
+        let e = c
+            .not_done("model.load", with_after(named("compare"), true))
+            .await;
+        assert_eq!(e["reason"], "model_hardware_off", "{e}");
+        assert_eq!(r["preview"]["time"]["default_mode"], "compare", "{r}");
         // Compared with, it stands in for nothing.
         assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
     }
     let s = c.done("state", json!({})).await;
     assert!(s.get("model").is_none(), "nothing is held: {s}");
+}
+
+/// A structure whose resonance is a little lower: the check after the run stores a model
+/// that takes the old one's place, and leaves the old one as it was.
+pub async fn a_small_drift_renews_the_model_and_leaves_the_old_one(
+    kind: &'static Kind,
+    config: fn() -> Value,
+) {
+    let b = Bench::new(kind, "drift");
+    let hash = b.store(&b.original()).await;
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    p.modes[MOVED_MODE].f_hz *= 0.9925;
+    let drifted = structure_file(&b.dir, "drifted", &p);
+    let mut c = b.service(&drifted).await;
+    c.configure(config()).await;
+    c.done("model.load", with_after(b.load(&hash, "compare"), true))
+        .await;
+    c.done("start", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let checks = end["model"]["checks"].as_array().unwrap();
+    let after = &checks[1];
+    println!("drift before: {}", checks[0]["reading"]);
+    println!("drift after: {after}");
+    assert_eq!(after["verdict"], "drifted", "{after}");
+    assert_eq!(after["against_before"]["verdict"], "current", "{after}");
+    assert_eq!(b.actions(), ["recorded", "burst_refresh"]);
+    let new = &after["renewed"];
+    assert_eq!(after["action"]["child_model"], new["content_hash"]);
+    let last = b.ledger()[1]["action"].clone();
+    assert_eq!(last["child_model"], new["content_hash"], "{last}");
+    b.assert_states(&c);
+
+    // The old model reads as it did; the new one is of the structure as it is, and says
+    // where it came from.
+    let header =
+        std::fs::read_to_string(Path::new(new["path"].as_str().unwrap()).join("model.json"));
+    let header: Value = serde_json::from_str(&header.unwrap()).unwrap();
+    assert_eq!(header["provenance"]["parent_model"], hash.as_str());
+    c.configure(config()).await;
+    c.done("model.load", b.load(&hash, "compare")).await;
+    let mut load = b.load(new["content_hash"].as_str().unwrap(), "step");
+    load["path"] = new["path"].clone();
+    c.done("model.load", load).await;
+    c.events.clear();
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }

@@ -9,6 +9,7 @@ use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{SPECTRA_OVERLAP, START_AT_LEVEL_DB};
+use hertzforge_random::service::held::check_times;
 use hertzforge_random::{LoopConfig, RunMode};
 
 /// Whether a run on a hardware station may take a model in place of its own
@@ -79,6 +80,7 @@ impl stored_model::TestSetup for Setup {
             overlap: SPECTRA_OVERLAP,
             short_start: short_start(cfg.mode, cfg.levels.last().map_or(0.0, |l| l.0)),
             on_hardware: ON_HARDWARE,
+            times: check_times(lc, true, cfg.control.pretest_averages.max(1) as usize),
             identity,
         })
     }

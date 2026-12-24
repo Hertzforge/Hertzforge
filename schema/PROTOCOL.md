@@ -2136,7 +2136,8 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was computed and not measured | `identity` |
 | `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
-| `model_hardware_off` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level` on a hardware station: starting this module from a stored model is offered on the simulator only | |
+| `model_hardware_off` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level`, or with `check_after` in any mode, on a hardware station: nothing made from a stored model is played there | |
+| `no_recent_check` | `refused` | `random.model.check`, `mixed.model.check`, `twr.model.check` with `recent`: no earlier check stands in for this run's. The message says why | |
 | `start_at_level_not_offered` | `refused` | `twr.model.load` in `start_at_level`: the module offers no start at level | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
@@ -3261,9 +3262,9 @@ grid; the run state's `grid` is the one the run uses once it arms.
 | `random.state` | `{}` | any | state |
 | `random.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `random.model.store` | `{"path","identity"}` | after system identification | `{"model"}` |
-| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
-| `random.model.check` | `{}` | `review`, `model_check` | state |
+| `random.model.check` | `{"recent"}` | `review`, `model_check` | state |
 | `random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 A run is live while it is armed, running, holding for review or stopping. "state" in the
@@ -3326,13 +3327,32 @@ model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs
 
 - **`random.model.store`** writes the identification this run measured. It is refused `model_held`
   in a run that holds a stored model, and `wrong_state` before an identification is measured.
-- **`random.model.load`** has no `check_after`: a Random run gives the station back when it ends.
-  It is taken before the arm (`wrong_state` after). The model is compared once more at the arm,
-  with the channels and the station as they stand then. On a hardware station `step` and
-  `start_at_level` are refused `model_hardware_off`; `compare` and a store drive nothing of their
-  own and are taken.
+- **`random.model.load`** is taken before the arm (`wrong_state` after). The model is compared once
+  more at the arm, with the channels, the station and the ledger as they stand then. On a hardware
+  station nothing made from a model is played: `step`, `start_at_level` and `check_after` with any
+  mode are refused `model_hardware_off`; `compare` without `check_after` and a store drive nothing
+  of their own and are taken.
+- `mode` may be left out. The test then takes `compare` where the check burst drives for longer than
+  the test's own identification, and on a hardware station, and `step` otherwise. `check_after` left
+  out is true in `step` and `start_at_level` and false in `compare`.
 - **`random.model.check`** and **`random.model.acknowledge`** answer with the state object. An
   acknowledgment needs a person.
+- **`random.model.check`** with `recent` true plays no burst. It takes the last check burst of the
+  session in its place, read again on this run, and goes on as after a check. It is refused
+  `no_recent_check` unless that check was of the same model and level, on the same unit and setup,
+  on the same lines and channels, with nothing for a person to answer, no more than 300 s ago, and
+  nothing has driven the station since. In practice it is the check after the run before. The new
+  check names it in `relied_on` `{"seq","run_uid","at_unix"}`, its ledger entry, and has no exposure.
+- `check_after` plays the check burst once more when the run has completed by itself, before the
+  station is given back: `state` is `running` and `phase` `check_burst` until the reading is in, and
+  the end the run then has is the one it had before that burst. A stop during it ends the burst and
+  leaves the run `completed`; an abort or a trip is the run's outcome, and its message says that the
+  test had completed. The check has `against_before`, `{"verdict","reading","alarms"}`: the same
+  burst compared with the run's own check before it (in `compare`, with its identification). A
+  reading that drifted a little from the model stores a new model beside it, named
+  `renewed` `{"path","content_hash"}`, with the action `burst_refresh`; the old one is not changed.
+  A change from the model or since the check before the run is written `stopped_for_person`, and
+  the next run that uses the model holds for it.
 - In `step` and `start_at_level` nothing is identified: after the start the run holds in `review`,
   phase `model_check`, until the check is asked for. `random.proceed` does not release that hold.
 - In `start_at_level` the loop engages 6 dB under full level and compares the response with the
@@ -3341,7 +3361,21 @@ model's lines otherwise (`docs/article-model.md`, "Between Lines"). What differs
 
 The state's `model` is that of a MIMO Random status, present only when a model is loaded. It is also
 the `model` of the `random.model` text event (`{"run_id","model"}`), sent to every connection at the
-load and at each change of it. `check_after` is always false in it.
+load and at each change of it. It and the preview also have `time`,
+`{"identification_s","check_burst_s","default_mode","message"}`: about how long the drive plays in
+this test's own identification and in a check burst, the mode a load without one takes, and both in
+plain words. The holds are those of MIMO Random with these besides, on every setup:
+
+- A reading whose `would_read` is `changed` holds. `would_read` is what a `compared_only` reading
+  would have read on the model's own setup, and null for any other verdict.
+- `alarms` also has `resonance`: one came or went.
+- A hold carries over. While the ledger's `open_hold` is not null, the next run that uses the model
+  holds after its check, `earlier_hold`, whatever the check reads and whatever serial number is
+  stated. Only a person's acknowledgment closes it. `open_hold` is a ledger entry with `why` it held
+  and the `run_uid` of the run.
+- Once no burst is left and none could be judged, `waiting` is `identify`: a person's
+  `random.model.acknowledge` lets the run identify in its own way. `mode_in_force` becomes
+  `compare`, `held` false, and the ledger has nobody accept the model.
 
 ### Shutting Down
 
@@ -6709,9 +6743,9 @@ are refused `shutting_down`; `mixed.hold`, `stop` and `abort` are not.
 | `mixed.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `mixed.subscribe` | see "Mixed Mode Display" | any | as there |
 | `mixed.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `mixed.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
-| `mixed.model.check` | `{}` | `review`, `model_check` | state |
+| `mixed.model.check` | `{"recent"}` | `review`, `model_check` | state |
 | `mixed.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `mixed.state` object below. A run is live while it is armed,
@@ -7438,9 +7472,9 @@ shutting down, `twr.arm`, `start`, `proceed`, `iterate`, `play` and `level` are 
 | `twr.plays` | `{"since"}` (optional, default 0) | any | `{"plays":[row...],"next"}` |
 | `twr.record` | `{"index","points"}` (`points` optional) | any | `{"play":row,"views"}` |
 | `twr.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `twr.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
-| `twr.model.check` | `{}` | `review`, `model_check` | state |
+| `twr.model.check` | `{"recent"}` | `review`, `model_check` | state |
 | `twr.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `twr.state` object below. A run is live while it is armed,

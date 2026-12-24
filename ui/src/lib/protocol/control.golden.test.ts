@@ -28,7 +28,7 @@ import type {
 	Request
 } from './types';
 import { CONTROL_TOPICS, dt9837StationOf, niStationOf } from './types';
-import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelLoadParams } from './mimo';
+import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelCheckParams, RandomModelLoadParams } from './mimo';
 
 const golden = (name: string) => fileURLToPath(new URL(`../../../../schema/golden/${name}`, import.meta.url));
 const readBin = (name: string) => new Uint8Array(readFileSync(golden(name)));
@@ -58,6 +58,7 @@ const TEXT = [
 	'event_random_log',
 	'request_random_model_store',
 	'request_random_model_load',
+	'request_random_model_check',
 	'request_random_model_acknowledge',
 	'event_random_model',
 	'request_random_subscribe',
@@ -72,7 +73,7 @@ const TEXT = [
 ];
 
 describe('the stored-model messages of a Random test match their types', () => {
-	it('a load has no check after the run, and the event is the MIMO Random one', () => {
+	it('a check can rely on an earlier one, and the one after the run can renew the model', () => {
 		const load = readJson('request_random_model_load.json') as Request<RandomModelLoadParams>;
 		const store = readJson('request_random_model_store.json') as Request<MimoModelStoreParams>;
 		const ack = readJson('request_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
@@ -80,7 +81,14 @@ describe('the stored-model messages of a Random test match their types', () => {
 		expect([store.method, store.params.path]).toEqual(['random.model.store', load.params.path]);
 		expect([ack.method, ack.params.reason.length > 0]).toEqual(['random.model.acknowledge', true]);
 		const ev = readJson('event_random_model.json') as Event<MimoModelEvent>;
-		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual([CONTROL_TOPICS.model, false, 'acknowledge']);
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual([CONTROL_TOPICS.model, true, null]);
+		const check = readJson('request_random_model_check.json') as Request<RandomModelCheckParams>;
+		expect([check.method, check.params.recent]).toEqual(['random.model.check', true]);
+		const [before, after] = ev.data.model.checks;
+		expect([before.relied_on?.seq, before.exposure.seconds]).toEqual([4, 0]);
+		expect([after.kind, after.against_before?.verdict, after.action.kind]).toEqual(['after_test', 'current', 'burst_refresh']);
+		expect(after.renewed?.content_hash).toBe(after.action.child_model);
+		expect(ev.data.model.time?.default_mode).toBe('step');
 		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
 	});
 });

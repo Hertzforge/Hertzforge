@@ -1227,6 +1227,8 @@ pub struct Service {
     /// shutdown, so a method that passed the check before shutdown began has finished
     /// before the shutdown looks for a live run.
     drive_gate: tokio::sync::RwLock<()>,
+    /// The last check of a stored model, and what has driven since.
+    model_checks: Arc<crate::stored_model::CheckDesk>,
     /// Held across a call that changes the setup, drives, or decides for the seat,
     /// from the seat's check through the call to its effect on the approvals: an
     /// agent's start is checked against the setup the module runs, never one a
@@ -1491,6 +1493,7 @@ impl Service {
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
+            model_checks: Arc::default(),
             seat_serial: tokio::sync::Mutex::new(()),
             peers: std::sync::Mutex::new(HashMap::new()),
             people_gone: std::sync::Mutex::new(Some(Instant::now())),
@@ -2681,6 +2684,7 @@ impl Service {
             if instrument_methods::arms_a_run(method) {
                 self.instrument_gate()?;
             }
+            self.note_drive(method).await;
             Some(gate)
         } else {
             None
@@ -2849,7 +2853,10 @@ impl Service {
             "calibrate.sensor.library" => Ok(self.calibrate_sensor_library().await),
 
             "station.list" => self.station_list(params).await,
-            "station.select" => self.station_select(conn, params).await,
+            "station.select" => {
+                self.model_checks.forget();
+                self.station_select(conn, params).await
+            }
             "channels.get" => {
                 let inner = self.inner.lock().await;
                 Ok(inner.table.get(&inner.ctx()))

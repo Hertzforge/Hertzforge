@@ -19,8 +19,8 @@ use tokio::sync::oneshot;
 /// control loop, or behind the gate an acknowledged model goes through.
 const RUN_WAIT: Duration = Duration::from_secs(60);
 
-/// What `<module>.model.load` takes. A check after the run is not offered here: a
-/// single-shaker run gives its station back when it ends.
+/// What `<module>.model.load` takes. `mode` and `check_after` left out are chosen by the
+/// test ([`stored_model::Test::default_mode`]).
 const LOAD: &[&str] = &[
     "path",
     "content_hash",
@@ -28,6 +28,7 @@ const LOAD: &[&str] = &[
     "level",
     "identity",
     "untouched",
+    "check_after",
     "refresh",
 ];
 
@@ -85,6 +86,31 @@ async fn ask<T>(
 }
 
 impl Service {
+    /// Count a method that could drive the station, so that no check made before it is
+    /// taken for a run after it. Arming a single-shaker run, starting one that waits for
+    /// a check and the check itself drive nothing the run does not count.
+    pub(super) async fn note_drive(&self, method: &str) {
+        let (module, verb) = method.split_once('.').unwrap_or((method, ""));
+        let module = match module {
+            "random" => Some(Module::Random),
+            "mixed" => Some(Module::Mixed),
+            "twr" => Some(Module::Twr),
+            _ => None,
+        };
+        let quiet = match (module, verb) {
+            (Some(_), "arm" | "model.check" | "model.acknowledge") => true,
+            (Some(module), "start") => {
+                let run = self.model_slot(module).await.ok();
+                let model = run.and_then(|r| r.model());
+                model.is_some_and(|m| m["held"] == true)
+            }
+            _ => false,
+        };
+        if !quiet {
+            self.model_checks.drove();
+        }
+    }
+
     /// One of a module's five verbs, by its last word.
     pub(super) async fn model_verb(
         &self,
@@ -108,7 +134,7 @@ impl Service {
                 self.model_preview(conn, module, params).await
             }
             Some("check") => {
-                only(&["refresh"])?;
+                only(&["refresh", "recent"])?;
                 self.model_check(conn, module, params).await
             }
             Some("acknowledge") => {
@@ -216,7 +242,7 @@ impl Service {
         let by = self.sender(conn).await;
         let stated = Stated::parse(params, own.setup.article())?;
         let model = off_thread(move || {
-            let m = stored_model::store(&path, &own, &stated)?;
+            let m = stored_model::store(&path, &own, &stated, None)?;
             run.log().line(
                 "model",
                 format!("model stored by {by} in {}", path.display()),
@@ -244,13 +270,30 @@ impl Service {
         }
         let by = self.sender(conn).await;
         let front = self.in_front(&*run).await;
-        let request = LoadRequest::parse(params, front.setup.article(), &by)?;
+        let given = |key: &str| params.get(key).is_some_and(|v| !v.is_null());
+        let (mode, after) = (given("mode"), given("check_after"));
+        let mut params = params.clone();
+        if !mode {
+            params.insert("mode".into(), "compare".into());
+        }
+        let mut request = LoadRequest::parse(&params, front.setup.article(), &by)?;
         let loaded = off_thread(move || {
             let test = front.test(&request.stated)?;
+            if !mode {
+                request.mode = test.default_mode();
+            }
+            if !after {
+                request.check_after = test.default_check_after(request.mode);
+            }
             Loaded::open(request, test).map(Arc::new)
         })
         .await?;
-        let model = ask(&*run, |reply| ModelCmd::Load { loaded, reply }).await?;
+        let model = ask(&*run, |reply| ModelCmd::Load {
+            loaded,
+            desk: self.model_checks.clone(),
+            reply,
+        })
+        .await?;
         Ok(json!({ "model": model }))
     }
 
@@ -280,9 +323,10 @@ impl Service {
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
         refuse_refresh(params)?;
+        let recent = protocol::param_bool(params, "recent")?.unwrap_or(false);
         let run = self.controlled_slot(conn, module).await?;
         let by = self.sender(conn).await;
-        ask(&*run, |reply| ModelCmd::Check { by, reply }).await?;
+        ask(&*run, |reply| ModelCmd::Check { by, recent, reply }).await?;
         Ok(run.state_json())
     }
 

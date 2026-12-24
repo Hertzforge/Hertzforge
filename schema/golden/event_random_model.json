@@ -79,9 +79,9 @@
     "changed_above": 0.1,
     "basis": "floor"
    },
-   "mode": "start_at_level",
+   "mode": "step",
    "held": true,
-   "check_after": false,
+   "check_after": true,
    "declared_by": {
     "by": "Shell (controller)",
     "reason": "Nothing was moved since the survey"
@@ -100,15 +100,10 @@
     "only_in_test": [],
     "not_same_because": []
    },
-   "mode_in_force": "start_at_level",
+   "mode_in_force": "step",
    "mode_reason": null,
-   "waiting": "acknowledge",
-   "hold": {
-    "because": [
-     "over_upper_gate"
-    ],
-    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate."
-   },
+   "waiting": null,
+   "hold": null,
    "bursts": {
     "played": 1,
     "left": 2
@@ -117,12 +112,130 @@
     {
      "kind": "before_test",
      "at_unix": 1794750000,
-     "verdict": "changed",
-     "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+     "verdict": "current",
+     "message": "The response is the model's. The run goes on in step.",
      "alarms": {
-      "over_upper_gate": true,
+      "over_upper_gate": false,
       "common_gain": false,
-      "one_gauge": false
+      "one_gauge": false,
+      "resonance": false
+     },
+     "gauges": [
+      {
+       "channel": 1,
+       "label": "Control X",
+       "judged": 1,
+       "changed": true,
+       "worst": {
+        "center_hz": 500,
+        "value": 0.214
+       }
+      },
+      {
+       "channel": 2,
+       "label": "Control Y",
+       "judged": 0.42,
+       "changed": false,
+       "worst": {
+        "center_hz": 800,
+        "value": 0.031
+       }
+      }
+     ],
+     "setup": "same",
+     "reading": {
+      "method": "response_change/1",
+      "whole_band_median": 0.028,
+      "worst_third_octave": {
+       "center_hz": 500,
+       "value": 0.199
+      },
+      "resonance_shifts": [],
+      "resonances_appeared": [],
+      "resonances_gone": [],
+      "significant_line_fraction": 0.857,
+      "worst_gauge": {
+       "channel": 1,
+       "center_hz": 500,
+       "value": 0.214
+      },
+      "gauges_not_judged": [
+       2
+      ]
+     },
+     "gates": {
+      "current_below": 0.05,
+      "changed_above": 0.1,
+      "basis": "floor"
+     },
+     "sorting": [
+      {
+       "pattern": "unsorted"
+      },
+      {
+       "pattern": "gauge_not_judged",
+       "gauges": [
+        {
+         "channel": 2
+        }
+       ]
+      }
+     ],
+     "extent": {
+      "kind": "one_band",
+      "first_center_hz": 500,
+      "last_center_hz": 630
+     },
+     "worst_band_noise": 0.0054,
+     "lines": {
+      "compared": 671,
+      "band": 671
+     },
+     "repeat": false,
+     "overall_db": -20.05,
+     "exposure": {
+      "seconds": 0,
+      "response_rms": [
+       {
+        "channel": 1,
+        "label": "Control X",
+        "unit": "g",
+        "rms": 0.282
+       },
+       {
+        "channel": 2,
+        "label": "Control Y",
+        "unit": "g",
+        "rms": 0.187
+       }
+      ],
+      "drive_rms_v": [
+       0.0454,
+       0.0455
+      ]
+     },
+     "action": {
+      "kind": "ladder_run",
+      "note": "no burst was played: the check of entry 4 stands for this one"
+     },
+     "ledger_seq": 5,
+     "would_read": null,
+     "relied_on": {
+      "seq": 4,
+      "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+      "at_unix": 1794750000
+     }
+    },
+    {
+     "kind": "after_test",
+     "at_unix": 1794750900,
+     "verdict": "drifted",
+     "message": "The response has drifted a little from the model.",
+     "alarms": {
+      "over_upper_gate": false,
+      "common_gain": false,
+      "one_gauge": false,
+      "resonance": false
      },
      "gauges": [
       {
@@ -219,15 +332,55 @@
       ]
      },
      "action": {
-      "kind": "stopped_for_person",
-      "note": "the reading is over the upper gate"
+      "kind": "burst_refresh",
+      "child_model": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b"
      },
-     "ledger_seq": 4
+     "ledger_seq": 6,
+     "would_read": null,
+     "against_before": {
+      "verdict": "current",
+      "reading": {
+       "method": "response_change/1",
+       "whole_band_median": 0.028,
+       "worst_third_octave": {
+        "center_hz": 500,
+        "value": 0.199
+       },
+       "resonance_shifts": [],
+       "resonances_appeared": [],
+       "resonances_gone": [],
+       "significant_line_fraction": 0.857,
+       "worst_gauge": {
+        "channel": 1,
+        "center_hz": 500,
+        "value": 0.214
+       },
+       "gauges_not_judged": [
+        2
+       ]
+      },
+      "alarms": {
+       "over_upper_gate": false,
+       "common_gain": false,
+       "one_gauge": false,
+       "resonance": false
+      }
+     },
+     "renewed": {
+      "path": "/home/operator/hertzforge/models/bracket-after-r-0007",
+      "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b"
+     }
     }
    ],
    "check_seconds": 54,
    "acknowledged": null,
-   "start_checks": []
+   "start_checks": [],
+   "time": {
+    "identification_s": 102,
+    "check_burst_s": 54,
+    "default_mode": "step",
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s."
+   }
   }
  }
 }

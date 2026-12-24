@@ -210,8 +210,14 @@ fn incomplete(why: impl std::fmt::Display) -> MethodError {
     )
 }
 
-/// Write the run's identification in `dir` as a model. Nothing is driven.
-pub fn store(dir: &Path, own: &Own, stated: &Stated) -> Result<ArticleModel, MethodError> {
+/// Write the run's identification in `dir` as a model, `parent` the model it takes the
+/// place of. Nothing is driven.
+pub fn store(
+    dir: &Path,
+    own: &Own,
+    stated: &Stated,
+    parent: Option<&str>,
+) -> Result<ArticleModel, MethodError> {
     let (s, run) = (&own.found.spectra, &own.run);
     let station = run.station.clone().map_err(incomplete)?;
     let test = own.setup.test(&run.run_uid, &run.table, station, stated);
@@ -294,7 +300,7 @@ pub fn store(dir: &Path, own: &Own, stated: &Stated) -> Result<ArticleModel, Met
                 folder: run.folder.clone(),
             }),
             software: run.software.clone(),
-            parent_model: None,
+            parent_model: parent.map(str::to_owned),
             seed_model: None,
             converted_from: None,
         },

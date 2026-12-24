@@ -412,8 +412,23 @@ export interface MimoModelLoadResult {
 	model: MimoModelStatus;
 }
 
-/** `random.model.load`: as MIMO Random's, without a check after the run. */
-export type RandomModelLoadParams = Omit<MimoModelLoadParams, 'check_after'>;
+/** `random.model.load`: as MIMO Random's, and the test chooses a `mode` and a `check_after` left out. */
+export type RandomModelLoadParams = Omit<MimoModelLoadParams, 'mode'> & Partial<Pick<MimoModelLoadParams, 'mode'>>;
+
+/** `random.model.check`. */
+export interface RandomModelCheckParams {
+	/** Take the check made a moment ago in place of a burst, or refuse. */
+	recent?: boolean;
+}
+
+/** What a check costs a single-shaker test, about: seconds the drive plays. */
+export interface ModelTimes {
+	identification_s: number;
+	check_burst_s: number;
+	/** The mode a load that names none takes. */
+	default_mode: MimoModelMode;
+	message: string;
+}
 
 export interface MimoModelAcknowledgeParams {
 	reason: string;
@@ -441,6 +456,8 @@ export interface MimoModelLedger {
 	last: MimoModelLedgerEntry | null;
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
+	/** The hold no person has answered, on any unit: it holds the next run too. */
+	open_hold?: (MimoModelLedgerEntry & { why: string | null; run_uid: string }) | null;
 	/** Why a ledger that is there cannot be used. */
 	problem: string | null;
 }
@@ -467,6 +484,8 @@ export interface MimoModelPreview {
 	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
+	/** A single-shaker test's; null when the test cannot be compared. */
+	time?: ModelTimes | null;
 	modes: Record<MimoModelMode, MimoModelModeAnswer>;
 }
 
@@ -572,6 +591,7 @@ export interface MimoModelAlarms {
 	over_upper_gate: boolean;
 	common_gain: boolean;
 	one_gauge: boolean;
+	resonance?: boolean;
 }
 
 /** One gauge of the test by itself. */
@@ -588,7 +608,15 @@ export interface MimoModelCheck {
 	kind: 'before_test' | 'after_test';
 	at_unix: number;
 	verdict: MimoModelVerdict;
+	/** What a reading that was only compared would have read on the model's own setup. */
+	would_read?: Exclude<MimoModelVerdict, 'compared_only'> | null;
 	message: string;
+	/** A single-shaker check after the run: the same burst compared with the check before it. */
+	against_before?: { verdict: MimoModelVerdict; reading: MimoModelReading | null; alarms: MimoModelAlarms };
+	/** The model stored from a check after the run in place of one that had drifted a little. */
+	renewed?: { path: string; content_hash: string };
+	/** The check made a moment before this run that stood for its own, by its ledger entry. */
+	relied_on?: { seq: number; run_uid: string; at_unix: number };
 	alarms: MimoModelAlarms;
 	/** In the test's order; empty when nothing could be read. */
 	gauges: MimoModelGaugeReading[];
@@ -616,6 +644,14 @@ export interface MimoModelCheck {
 
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
 
+/** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
+export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'changed_in_run';
+
+/** The `model` of a Random, Mixed Mode or TWR state. */
+export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
+	hold: { because: RandomModelHoldReason[]; message: string } | null;
+}
+
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
 	path: string;
@@ -641,6 +677,8 @@ export interface MimoModelStatus {
 	mode_reason: string | null;
 	held: boolean;
 	check_after: boolean;
+	/** A single-shaker test's. */
+	time?: ModelTimes;
 	declared_by: { by: string; reason: string } | null;
 	identity: {
 		setup: MimoModelSetupState;
@@ -650,7 +688,8 @@ export interface MimoModelStatus {
 		only_in_test: MimoModelRow[];
 		not_same_because: string[];
 	};
-	waiting: 'check' | 'acknowledge' | null;
+	/** `identify` once the bursts are spent and none could be judged. */
+	waiting: 'check' | 'acknowledge' | 'identify' | null;
 	/** Why the last check left the run holding. */
 	hold: { because: MimoModelHoldReason[]; message: string } | null;
 	/** Check bursts this run has played, and may still play. */

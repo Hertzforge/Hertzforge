@@ -56,6 +56,10 @@ fn config() -> Value {
     at("manual")
 }
 
+fn auto() -> Value {
+    at("auto")
+}
+
 fn wider() -> Value {
     let mut c = config();
     c["identification"]["band_hz"][0] = json!(100);
@@ -317,4 +321,63 @@ async fn a_model_that_is_not_the_one_meant_or_not_this_setups_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hardware_station_takes_no_model_in_place_of_an_identification() {
     stored_model::a_hardware_station_takes_no_model_in_place_of_an_identification(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_pays_for_one_check_between_two_runs() {
+    stored_model::a_series_pays_for_one_check_between_two_runs(&TWR, auto).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete() {
+    stored_model::a_stop_during_the_check_after_a_run_leaves_the_test_complete(&TWR, auto).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_may_let_a_run_with_no_bursts_left_identify() {
+    stored_model::a_person_may_let_a_run_with_no_bursts_left_identify(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_small_drift_renews_the_model_and_leaves_the_old_one() {
+    stored_model::a_small_drift_renews_the_model_and_leaves_the_old_one(&TWR, auto).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_load_that_names_no_mode_costs_no_time() {
+    stored_model::a_load_that_names_no_mode_costs_no_time(&TWR, "compare").await;
+}
+
+/// A run without a model counts too: the session knows the station has driven.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plain_run_between_two_tests_ends_what_a_check_said() {
+    let b = Bench::new(&TWR, "between");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let load = stored_model::with_after(b.load(&hash, "step"), true);
+    let mut c = b.service(&structure).await;
+    for plain in [false, true] {
+        c.configure(auto()).await;
+        if !plain {
+            c.done("model.load", load.clone()).await;
+        }
+        c.events.clear();
+        if plain {
+            c.done("start", json!({})).await;
+        } else {
+            start(&mut c).await;
+            c.done("model.check", json!({})).await;
+        }
+        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    }
+    c.configure(auto()).await;
+    c.done("model.load", load).await;
+    c.events.clear();
+    start(&mut c).await;
+    let e = c.not_done("model.check", json!({"recent": true})).await;
+    assert_eq!(e["reason"], "no_recent_check", "{e}");
+    assert!(e["message"].as_str().unwrap().contains("driven"), "{e}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }

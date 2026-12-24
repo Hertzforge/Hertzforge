@@ -2008,7 +2008,7 @@ export interface RandomState {
 	/** The run's record, from arm on: its folder, whether it holds the streams, and the latest problem writing it. */
 	record?: RunRecordRef;
 	/** The stored model, present only when one is loaded. */
-	model?: import('./mimo').MimoModelStatus;
+	model?: import('./mimo').RandomModelStatus;
 }
 
 export interface RunRecordRef {

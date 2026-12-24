@@ -181,3 +181,29 @@ async fn a_model_that_is_not_the_one_meant_or_not_this_setups_is_refused() {
 async fn a_hardware_station_takes_no_model_in_place_of_an_identification() {
     stored_model::a_hardware_station_takes_no_model_in_place_of_an_identification(&RANDOM).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_pays_for_one_check_between_two_runs() {
+    stored_model::a_series_pays_for_one_check_between_two_runs(&RANDOM, config).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete() {
+    stored_model::a_stop_during_the_check_after_a_run_leaves_the_test_complete(&RANDOM, config)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_may_let_a_run_with_no_bursts_left_identify() {
+    stored_model::a_person_may_let_a_run_with_no_bursts_left_identify(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_small_drift_renews_the_model_and_leaves_the_old_one() {
+    stored_model::a_small_drift_renews_the_model_and_leaves_the_old_one(&RANDOM, config).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_load_that_names_no_mode_costs_no_time() {
+    stored_model::a_load_that_names_no_mode_costs_no_time(&RANDOM, "step").await;
+}

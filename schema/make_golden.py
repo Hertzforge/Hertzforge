@@ -1072,6 +1072,42 @@ MODEL_LOADED = {
     'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
 }
 
+#: What a check costs in a Random test, beside the identification it takes the place of.
+MODEL_TIMES = {
+    'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
+    'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
+               'step takes about 54 s.'}
+
+#: The same model in a Random run that completed: it took an earlier run's check for its
+#: own, and the check after it renewed the model.
+MODEL_AFTER = {
+    **MODEL_LOADED, 'time': MODEL_TIMES, 'mode': 'step', 'mode_in_force': 'step',
+    'waiting': None, 'hold': None, 'bursts': {'played': 1, 'left': 2},
+    'checks': [
+        {**MODEL_LOADED['checks'][0], 'verdict': 'current', 'would_read': None,
+         'message': 'The response is the model\'s. The run goes on in step.',
+         'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
+                    'resonance': False},
+         'relied_on': {'seq': 4, 'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+                       'at_unix': 1794750000},
+         'exposure': {**MODEL_LOADED['checks'][0]['exposure'], 'seconds': 0},
+         'action': {'kind': 'ladder_run', 'note': 'no burst was played: the check of entry 4 '
+                                                  'stands for this one'},
+         'ledger_seq': 5},
+        {**MODEL_LOADED['checks'][0], 'kind': 'after_test', 'at_unix': 1794750900,
+         'verdict': 'drifted', 'would_read': None,
+         'message': 'The response has drifted a little from the model.',
+         'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
+                    'resonance': False},
+         'against_before': {
+             'verdict': 'current', 'reading': MODEL_LOADED['checks'][0]['reading'],
+             'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
+                        'resonance': False}},
+         'renewed': {'path': '/home/operator/hertzforge/models/bracket-after-r-0007',
+                     'content_hash': MODEL_HASH},
+         'action': {'kind': 'burst_refresh', 'child_model': MODEL_HASH}, 'ledger_seq': 6}],
+}
+
 #: What a preview says of the same model on a setup nobody vouches for.
 MODEL_PREVIEW = {
     'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
@@ -1288,13 +1324,17 @@ MIMO_TEXT_GOLDENS = {
         'params': {'path': '/home/operator/hertzforge/models/bracket',
                    'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
     },
+    'request_random_model_check': {
+        'type': 'request', 'id': 56, 'method': 'random.model.check',
+        'params': {'recent': True},
+    },
     'request_random_model_acknowledge': {
         'type': 'request', 'id': 49, 'method': 'random.model.acknowledge',
         'params': {'reason': 'The added mass is intended'},
     },
     'event_random_model': {
         'type': 'event', 'topic': 'random.model', 'seq': 416,
-        'data': {'run_id': 'r-0007', 'model': {**MODEL_LOADED, 'check_after': False}},
+        'data': {'run_id': 'r-0007', 'model': MODEL_AFTER},
     },
     # The same in a Mixed Mode test.
     'request_mixed_model_store': {
