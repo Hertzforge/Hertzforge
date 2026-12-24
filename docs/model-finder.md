@@ -221,7 +221,8 @@ is compared, at every gauge in third-octave bands, with what it does not explain
 the whole burst, and a tenth of the response's power on top. That tenth is of the smaller of what is there and what
 the longer part leads one to expect, so a response that fell counts as much as one that rose. The frames that cut a burst
 are compared too, since they are the ones that show a change. The reason names the gauge, the band and about
-how many frames had passed. A burst that ran fewer than 16 frames is not judged.
+how many frames had passed. No resonance is named beside it: the average holds two sets of them, and one fitted to
+that would be neither. A burst that ran fewer than 16 frames is not judged.
 
 The first burst has bounds twice as wide on the resonances and no direction to agree with. It is compared with a
 survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
@@ -296,8 +297,8 @@ and that nothing is driven after it. The crate's own test does this with a stati
   equivalent seconds at the full-level limit at exponent 4, and 304 at exponent 8. In one that went further, the dose is set by how far
   the article goes: at 35 dB over, 4 seconds count as 20 million at exponent 4. These are development figures. The scored
   run has not been made, and this is not leave to run on hardware.
-- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 355 bursts, the worst 3.0 dB
-  over and two over the limit at all. On built-up structures of the harder kinds the worst was 8.5 dB over, for 6 seconds.
+- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 276 bursts, the worst 3.0 dB
+  over. On built-up structures of the harder kinds the worst was 8.5 dB over, for 6 seconds.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
   the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
   level that read well for a whole burst is then no promise for the next time the same drive is played.
@@ -306,12 +307,14 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **The protections cost model quality** on built-up structures with several shakers, and since the review they cost more.
   Before it, the first full-level loop from the resulting model had a median of 9 percent of its lines outside 3 dB on the
   14 built-up structures scored, against 3 without the protections, and 51 percent on the worst. On development
-  seeds it is now a median of 43 percent, and 3 of 14 climbs reached the ceiling. The hold for resonances that may move out of their dips
-  stops most of them short. Loosened from 3 dB to 12 dB, 13 of 14 reached the ceiling, the median was 19 percent, no burst was more than
-  1.9 dB over. But on built-up structures of the harder kinds the worst burst went from 8.5 to 13.0 dB over, with the time at 6 dB or
-  more over the same 6 seconds. The default stays at 3 dB until both are scored.
+  seeds it is now a median of 20 percent and 61 on the worst, and 13 of 14 climbs reached the ceiling. For a time only 3 of 14 did: the hold for
+  resonances that may move out of their dips took the scatter of a few frames for such a move.
   What remains comes mostly from the dips: with less drive at a resonance the article moves less there, so a
   resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
+- **How one burst ends is not a fixed property of the article.** A burst near its limits may be completed on one run and held or
+  cut on the next, because a random signal and the noise of the gauges are never the same twice. The engine no longer lets
+  the last bit of its arithmetic decide it, so a simulated run repeats, on one processor or another. A real station will not repeat like that.
+  Read the levels and the verdicts of a run, not the end of a single burst, and expect a second run to take other steps to the same model.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.

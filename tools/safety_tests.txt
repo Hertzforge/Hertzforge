@@ -899,3 +899,5 @@ hertzforge-model-finder  tests/run.rs  a_frame_shorter_than_the_stations_delay_f
 hertzforge-model-finder  tests/run.rs  a_delay_too_long_to_find_stops_the_run_before_the_climb  arm-gate  no climb on a survey that does not follow the drives
 hertzforge-model-finder  tests/run.rs  an_abort_inside_a_frame_stops_the_drives_there  abort-to-zero  nothing is driven after an abort inside a frame
 hertzforge-model-finder  src/engine.rs  a_burst_predicted_over_a_response_limit_is_refused  envelope  a predicted excess is refused
+hertzforge-model-finder  src/shape.rs  a_moved_resonance_is_read_less_the_scatter  envelope  a resonance beside its dip still holds a burst
+hertzforge-model-finder  tests/run.rs  a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances  envelope  a burst whose dips were left goes no higher

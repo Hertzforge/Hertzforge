@@ -9935,7 +9935,8 @@ Every gauge and drive is named by its channel table `index`.
 
 with `reasons` (the measurement's own words, one for each thing that made it more than as predicted), `error_rms_db` and
 `away_rms_db` (one value per control: measured over predicted across the band, and away from every
-resonance), `share_of_bound` (the largest change as a share of its bound; over 1 is abrupt) and
+resonance), `share_of_bound` (the largest change of a resonance as a share of its bound; over 1 is abrupt, and 0
+when the article changed during the burst, whose average has no resonances of its own) and
 `half_step`.
 
 **`next`**, and `playing.predicted`, is a burst at the level it asks for, as the model it is shaped

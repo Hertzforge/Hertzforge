@@ -269,12 +269,14 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
     };
     let (shift_bound, peak_bound) = (many * bands.smooth_shift, many * bands.smooth_peak_db);
     let lines = step.band.1 - step.band.0;
-    let moved = |mode: u32| {
-        step.reading
-            .resonance_shifts
-            .iter()
-            .find(|s| s.mode == mode)
+    // An article that changed during the burst has two sets of resonances in one average. A
+    // resonance fitted to that is neither, and the last bit may decide which it falls to.
+    let during = step.within.filter(|w| w.ratio > 1.0);
+    let fitted: &[ResonanceShift] = match during {
+        Some(_) => &[],
+        None => &step.reading.resonance_shifts,
     };
+    let moved = |mode: u32| fitted.iter().find(|s| s.mode == mode);
     // The ground a resonance holds before and after: as far as a step may move it, or
     // three half-power widths.
     let near: Vec<bool> = (0..lines)
@@ -324,7 +326,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             reasons.push(Reason::CoherenceDropped { gauge: g, from, to });
         }
     }
-    if let Some(w) = step.within.filter(|w| w.ratio > 1.0) {
+    if let Some(w) = during {
         reasons.push(Reason::ChangedDuring {
             gauge: w.gauge,
             f_hz: w.center_hz,
@@ -339,9 +341,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         let bound = within(peak_bound, scatter_at(step, s.f_after_hz));
         shift.max(s.peak_change_db.unwrap_or(0.0).abs() / bound)
     };
-    let shifts: Vec<&ResonanceShift> = step
-        .reading
-        .resonance_shifts
+    let shifts: Vec<&ResonanceShift> = fitted
         .iter()
         .filter(|s| seen(step, s, &within, bands.as_predicted_db))
         .collect();
@@ -360,7 +360,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
     // changed by more than a peak may.
     let mut smooth = Vec::new();
     let changed_at = |f: f64| size_change_db(step, f, shift_bound).abs() > peak_bound;
-    if !(inside && reasons.is_empty()) {
+    if during.is_none() && !(inside && reasons.is_empty()) {
         for r in step
             .reading
             .resonances_appeared
@@ -596,6 +596,49 @@ mod tests {
         let v = given_with(5.0, false, 0.0, 0.3, 0.3, 0.3, 0);
         assert_eq!(v.verdict, Verdict::NotJudged);
         assert!(matches!(v.reasons[..], [Reason::TooMuchScatter { .. }, ..]));
+    }
+
+    /// Two sets of resonances in one average have no resonance of their own to name.
+    #[test]
+    fn a_change_during_the_burst_names_no_resonance_of_the_mixture() {
+        let errors: Vec<f64> = (1..=LINES)
+            .map(|f| if f.abs_diff(200) < 10 { 9.0 } else { 0.1 })
+            .collect();
+        let (before, after) = sizes(&errors);
+        let with = |ratio: f64| {
+            let within = Within {
+                ratio,
+                share: 0.5,
+                gauge: 0,
+                center_hz: 200.0,
+                frames: (8, 32),
+            };
+            let step = Step {
+                first: false,
+                band: (1, LINES + 1),
+                df_hz: 1.0,
+                controls: 1,
+                error_db: &errors,
+                scatter_db: &vec![0.0; LINES],
+                size: (&before, &after),
+                reading: &reading(-8.0),
+                resonances: &mode(),
+                last_way: &[],
+                coherence: (&[0.99], &[0.98]),
+                within: Some(&within),
+            };
+            judge(&step, &VerdictBands::default())
+        };
+        let v = with(2.0);
+        assert_eq!(v.verdict, Verdict::Abrupt);
+        assert!(
+            matches!(v.reasons[..], [Reason::ChangedDuring { .. }]),
+            "{v:?}"
+        );
+        assert_eq!(v.share_of_bound, 0.0);
+        let v = with(0.5);
+        let over = |r: &Reason| matches!(r, Reason::ShiftOverBound { .. });
+        assert!(v.reasons.iter().any(over), "{v:?}");
     }
 
     #[test]
