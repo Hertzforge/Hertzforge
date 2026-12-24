@@ -8,8 +8,8 @@
 //! the ones MIMO Random settled on.
 
 use crate::mimo::model::{
-    append, comparison_json, ledger_path, real_folder, standing, ArmedRun, CheckResult, Exposure,
-    Judged, LoadRequest, Mode as WireMode, Standing, Stated,
+    append, comparison_json, ledger_path, read_ledger, real_folder, set_aside, standing, ArmedRun,
+    CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
 };
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::adapt::{AdaptError, ModuleGrid, WantedLevel};
@@ -18,7 +18,9 @@ use hertzforge_article_model::check::{
     GaugeReading, Resonance, Uncertainty, MIN_JUDGED,
 };
 use hertzforge_article_model::header::*;
-use hertzforge_article_model::hold::{Decision, Hold, Mode, Outcome, Reading as HoldReading};
+use hertzforge_article_model::hold::{
+    Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, NO_LEDGER,
+};
 use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
@@ -795,9 +797,17 @@ impl Loaded {
         })
     }
 
-    /// The hold of an earlier run of this model that no person has answered, on whatever
-    /// unit, in words.
-    fn earlier_hold(&self) -> Option<String> {
+    /// What earlier runs of this model left for a person, on whatever unit, as a reason of a
+    /// hold: one that nobody has answered, or a ledger that cannot say whether there is one.
+    fn earlier_hold(&self) -> Option<HoldReason> {
+        if let Some(why) = self.history["problem"].as_str() {
+            let words = format!(
+                "the record of the model's earlier checks cannot be used, so a hold that nobody \
+                 has acknowledged may be missed ({})",
+                why.trim_end_matches('.')
+            );
+            return Some((NO_LEDGER, words));
+        }
         let open = &self.history["open_hold"];
         let seq = open["seq"].as_u64()?;
         let run = open["run_uid"].as_str().unwrap_or("not named");
@@ -805,10 +815,11 @@ impl Loaded {
             || "a unit whose serial number was not stated".into(),
             |s| format!("serial {s}"),
         );
-        Some(format!(
+        let words = format!(
             "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
              ledger), and no person has acknowledged it since"
-        ))
+        );
+        Some(("earlier_hold", words))
     }
 
     /// A reading as [`Hold`] is asked about it.
@@ -1115,6 +1126,10 @@ impl<B> ModelRun<B> {
 
     /// Whether the run took the model it was told to take; what is written of it.
     pub fn taken(&mut self, took: bool, run: &ArmedRun) -> Option<Written> {
+        let no_ledger = self
+            .hold
+            .because()
+            .is_some_and(|(reasons, _)| reasons.iter().any(|r| r.0 == NO_LEDGER));
         let mut out = self.hold.taken(took)?;
         if let Some(seq) = self.beside.get("relied_on").map(|r| r["seq"].clone()) {
             let words =
@@ -1122,13 +1137,36 @@ impl<B> ModelRun<B> {
             out.message = format!("{} Here, {words}.", out.message);
             out.action.note = Some(words);
         }
+        let mut left = None;
         if out.action.person.is_some() {
             // Nothing was driven for this entry: the burst's own holds its exposure.
             if let Some((_, exposure)) = self.last.as_mut() {
                 exposure.seconds = 0.0;
             }
+            // Only a person who was told that the ledger cannot be used starts a new one.
+            if no_ledger {
+                let l = &self.loaded;
+                match set_aside(&l.request.path, &l.content_hash) {
+                    Ok(None) => {}
+                    Ok(Some((why, kept))) => {
+                        let kept = kept.map_or_else(String::new, |p| {
+                            format!(" It is kept as {}.", p.display())
+                        });
+                        let reason = out.action.note.unwrap_or_default();
+                        out.action.note = Some(format!(
+                            "{reason} (The model's earlier history could not be read, and a new \
+                             ledger starts here. {why}{kept})"
+                        ));
+                    }
+                    Err(e) => {
+                        left = Some(format!("The model's ledger could not be set aside: {e}"))
+                    }
+                }
+            }
         }
-        self.write(&out, run)
+        let mut written = self.write(&out, run)?;
+        written.problem = written.problem.or(left);
+        Some(written)
     }
 
     /// Compare the test's own identification with the model, once, in a run that uses
@@ -1189,11 +1227,13 @@ impl<B> ModelRun<B> {
         for (k, v) in std::mem::take(&mut self.beside) {
             shown[k] = v;
         }
-        let path = ledger_path(&self.loaded.request.path);
-        let problem = match append(&path, &self.loaded.content_hash, &result.entry) {
-            Ok(seq) => {
+        let dir = &self.loaded.request.path;
+        let problem = match append(dir, &self.loaded.content_hash, &result.entry) {
+            Ok((seq, unmarked)) => {
                 shown["ledger_seq"] = Value::from(seq);
-                None
+                unmarked.map(|e| {
+                    format!("The model's folder was not marked with its checks, so a ledger that is lost would not be missed: {e}")
+                })
             }
             Err(e) => {
                 shown["ledger_seq"] = Value::Null;
@@ -1409,7 +1449,7 @@ fn alarms_json(j: &Judgment) -> Value {
 /// What a model's ledger says of it: how many checks, the last, the last made on the
 /// model's own unit and setup, and the hold that no person has answered, on any unit,
 /// which holds the next run too. A ledger that cannot be used is said to be
-/// so, and stops no load.
+/// so: it stops no load, and holds the run ([`Loaded::earlier_hold`]).
 fn ledger_json(dir: &Path, model: &str) -> Value {
     let path = ledger_path(dir);
     let shown = |e: &Entry| {
@@ -1424,17 +1464,9 @@ fn ledger_json(dir: &Path, model: &str) -> Value {
             "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
         })
     };
-    let (ledger, problem) = if !path.exists() {
-        (None, None)
-    } else {
-        match Ledger::read(&path) {
-            Ok(l) if l.model == model => (Some(l), None),
-            Ok(_) => (
-                None,
-                Some("The ledger beside the folder is another model's.".into()),
-            ),
-            Err(e) => (None, Some(format!("The ledger could not be read: {e}."))),
-        }
+    let (ledger, problem) = match read_ledger(dir, model) {
+        Ok(l) => (l, None),
+        Err(why) => (None, Some(why)),
     };
     json!({
         "path": path.display().to_string(),

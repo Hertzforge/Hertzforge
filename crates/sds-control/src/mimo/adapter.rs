@@ -3629,8 +3629,8 @@ impl Actor {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
-        match model::append(&loaded.ledger(), &loaded.content_hash, &result.entry) {
-            Ok(seq) => shown["ledger_seq"] = Value::from(seq),
+        match model::append(&loaded.request.path, &loaded.content_hash, &result.entry) {
+            Ok((seq, _)) => shown["ledger_seq"] = Value::from(seq),
             Err(e) => {
                 shown["ledger_seq"] = Value::Null;
                 self.faults.push(Fault {

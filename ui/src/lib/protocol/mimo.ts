@@ -654,7 +654,7 @@ export interface MimoModelCheck {
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
 
 /** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
-export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'changed_in_run' | 'added_up';
+export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
 
 /** The `model` of a Random, Mixed Mode or TWR state. */
 export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {

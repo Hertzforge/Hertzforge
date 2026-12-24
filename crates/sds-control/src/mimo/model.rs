@@ -14,7 +14,8 @@ use hertzforge_article_model::check::{
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::ledger::{
-    Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
+    self, Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, Marked, SetupState,
+    Verdict,
 };
 use hertzforge_article_model::{
     compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
@@ -1983,13 +1984,90 @@ pub fn real_folder(dir: &Path) -> PathBuf {
     }
 }
 
-/// Add an entry to a model's ledger, made when there is none.
-pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<u64, ModelError> {
-    if !path.exists() {
-        Ledger::new(model)?.create(path)?;
+/// The ledger beside a model's folder, `None` for a model that was never checked, or what is
+/// wrong with it, in a sentence. A folder keeps a mark of its checks, so a ledger that was
+/// deleted, cut short or not copied with it is missed.
+pub fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
+    let path = ledger_path(dir);
+    let marked = ledger::marked(dir, model);
+    if let Marked::Unknown(why) = marked {
+        return Err(format!(
+            "The model has been checked before, and how often is not known: the mark in its folder \
+             ({}) {why}.",
+            ledger::CHECKED_FILE
+        ));
     }
-    let ledger = Ledger::append(path, model, entry)?;
-    Ok(ledger.last().map_or(0, |e| e.seq))
+    let there = path
+        .try_exists()
+        .map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if !there {
+        return match marked {
+            Marked::Never => Ok(None),
+            _ => Err(
+                "The model has been checked before, and its ledger is not beside its folder."
+                    .into(),
+            ),
+        };
+    }
+    let l = Ledger::read(&path).map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if l.model != model {
+        return Err("The ledger beside the folder is another model's.".into());
+    }
+    match marked {
+        Marked::Entries(n) if n > l.entries.len() as u64 => Err(format!(
+            "The ledger has {} entries, and the model's folder says that it had {n}.",
+            l.entries.len()
+        )),
+        _ => Ok(Some(l)),
+    }
+}
+
+/// Add an entry to a model's ledger, made when there is none, and count it in the folder's
+/// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
+/// folder could not be marked when it could not.
+pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not there", dir.display()));
+    }
+    let path = ledger_path(dir);
+    if read_ledger(dir, model)?.is_none() {
+        let new = Ledger::new(model).map_err(|e| e.to_string())?;
+        new.create(&path).map_err(|e| e.to_string())?;
+    }
+    let l = Ledger::append(&path, model, entry).map_err(|e| e.to_string())?;
+    let seq = l.entries.len() as u64;
+    let marked = ledger::mark(dir, model, seq);
+    Ok((seq, marked.err().map(|e| e.to_string())))
+}
+
+/// A person went on past a ledger that cannot be used: put it aside under a name of its own, so
+/// that the next entry starts a new one. Answers what was wrong with it, and where it is now
+/// when there was a file. `None` when nothing is wrong with it by now.
+pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
+    let Err(why) = read_ledger(dir, model) else {
+        return Ok(None);
+    };
+    // The mark first: while it cannot be taken out, the ledger stays where it is.
+    match std::fs::remove_file(dir.join(ledger::CHECKED_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let path = ledger_path(dir);
+    let mut kept = None;
+    if path.symlink_metadata().is_ok() {
+        let to = free_name(&path);
+        std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        kept = Some(to);
+    }
+    Ok(Some((why, kept)))
+}
+
+/// Beside `path`, the first name for a file that cannot be used: `<path>.unusable-1.json`.
+fn free_name(path: &Path) -> PathBuf {
+    (1..)
+        .map(|n| path.with_extension(format!("unusable-{n}.json")))
+        .find(|p| p.symlink_metadata().is_err())
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// An action with no person and no words.

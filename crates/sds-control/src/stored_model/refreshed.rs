@@ -2,11 +2,11 @@
 //! and the second thing its checks are judged by
 //! ([`hertzforge_article_model::refresh`]).
 
-use super::{alarms_json, ledger_path, real_folder, Loaded, Measured, Read};
+use super::{alarms_json, read_ledger, real_folder, Loaded, Measured, Read};
 use crate::protocol::MethodError;
-use hertzforge_article_model::hold::Reading;
+use hertzforge_article_model::hold::{HoldReason, Reading};
 use hertzforge_article_model::refresh::{all, Named};
-use hertzforge_article_model::{ArticleModel, Ledger};
+use hertzforge_article_model::ArticleModel;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -32,12 +32,9 @@ impl Refreshes {
     ) -> Refreshes {
         let path = &of.request.path;
         let mut found = Refreshes::default();
-        let Ok(ledger) = Ledger::read(&ledger_path(path)) else {
+        let Ok(Some(ledger)) = read_ledger(path, &of.content_hash) else {
             return found;
         };
-        if ledger.model != of.content_hash {
-            return found;
-        }
         for named in all(&ledger, &real_folder(path)) {
             match named.read() {
                 Ok(m) => {
@@ -75,7 +72,7 @@ impl Refreshes {
         &self,
         reading: Reading,
         measured: Option<&Measured>,
-        earlier_hold: Option<String>,
+        earlier_hold: Option<HoldReason>,
     ) -> (Reading, Option<Value>) {
         let read = self.used.as_ref().zip(measured);
         let read = read.and_then(|(r, m)| Some((r, r.on.judge(m).ok()?)));

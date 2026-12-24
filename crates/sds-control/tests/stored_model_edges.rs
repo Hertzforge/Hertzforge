@@ -110,3 +110,82 @@ async fn a_refresh_is_beside_the_folder_however_its_path_was_written() {
     let used = &r["model"]["refresh"]["used"];
     assert_eq!(used["content_hash"], new["content_hash"], "{r}");
 }
+
+/// Whatever became of a ledger with an open hold in it, the next run waits for a person,
+/// whose word starts a new ledger and keeps the old file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
+    let b = Bench::new(&RANDOM, "ledger");
+    let (hash, mut c) = with_an_open_hold(&b).await;
+    let path = b.dir.join("models/bracket.ledger.json");
+    let good = std::fs::read_to_string(&path).unwrap();
+    let mark = b.model().join("checked.json");
+    let marked = std::fs::read(&mark).expect("a mark in the folder");
+    let of = |change: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(&good).unwrap();
+        change(&mut v);
+        Some(v.to_string())
+    };
+    let damage: [(&str, Option<String>); 8] = [
+        ("gone", None),
+        ("no bytes", Some(String::new())),
+        ("cut short", Some(good[..good.len() / 2].into())),
+        ("no entries", of(&|v| v["entries"] = json!([]))),
+        (
+            "an entry twice",
+            of(&|v| {
+                let e = v["entries"][0].clone();
+                v["entries"].as_array_mut().unwrap().push(e);
+            }),
+        ),
+        (
+            "another model's",
+            of(&|v| v["model"] = json!(format!("sha256:{}", "1".repeat(64)))),
+        ),
+        (
+            "a later version",
+            of(&|v| v["format"] = json!("hertzforge-model-ledger/2")),
+        ),
+        (
+            "a number out of range",
+            of(&|v| v["entries"][0]["gates"]["upper"] = json!(-1)),
+        ),
+    ];
+    for (what, text) in damage {
+        match text {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        std::fs::write(&mark, &marked).unwrap();
+        let r = c.done("model.load", b.load(&hash, "step")).await;
+        assert!(r["model"]["history"]["problem"].is_string(), "{what}: {r}");
+        let m = start_and_check(&mut c).await;
+        assert_eq!(
+            m["hold"]["because"],
+            json!(["ledger_unusable"]),
+            "{what}: {m}"
+        );
+        assert_holds(&mut c, &m).await;
+        b.assert_states(&c);
+        end(&mut c, "stop").await;
+    }
+
+    // It was the last of them, and a person goes on.
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    assert!(r["model"]["history"]["problem"].is_string(), "{r}");
+    start_and_check(&mut c).await;
+    let reason = "The structure is the one that was measured";
+    c.done("model.acknowledge", json!({"reason": reason})).await;
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    end(&mut c, "abort").await;
+    assert_eq!(b.actions(), ["accepted_by_person"]);
+    let note = b.ledger()[0]["action"]["note"].as_str().unwrap().to_owned();
+    assert!(note.starts_with(reason), "{note}");
+    assert!(note.contains("earlier history could not be read"), "{note}");
+    let kept = b.dir.join("models/bracket.ledger.unusable-1.json");
+    assert!(note.contains("unusable-1.json"), "{note}");
+    assert!(kept.is_file());
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+}

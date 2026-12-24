@@ -103,6 +103,9 @@ fn refusal(name: &'static str, message: impl Into<String>) -> Refusal {
 /// One reason a run holds after a check: its name on the wire, and in words.
 pub type HoldReason = (&'static str, String);
 
+/// The reason of a run that holds because the model's ledger cannot be used.
+pub const NO_LEDGER: &str = "ledger_unusable";
+
 /// What a burst came to.
 #[derive(Debug, Clone)]
 pub struct Reading {
@@ -121,8 +124,9 @@ pub struct Reading {
     /// Nothing that was judged is over the lower gate, so only a gauge that could not be
     /// judged keeps the reading from current.
     pub as_the_model: bool,
-    /// The hold of an earlier run that nobody has answered, in words.
-    pub earlier_hold: Option<String>,
+    /// What earlier runs left for a person: `earlier_hold`, one that nobody has answered, or
+    /// `ledger_unusable`, when the model's ledger cannot say whether there is one.
+    pub earlier_hold: Option<HoldReason>,
     /// What the burst reads against the model as it was measured and against its newest
     /// refresh, when it has one: [`Reading::by_both`] says it.
     pub both: Option<Both>,
@@ -470,9 +474,10 @@ impl<B> Hold<B> {
         let not_judged = !r.judged();
         let own = !reasons.is_empty();
         let both = r.both.as_ref().map(|b| b.words.clone());
-        if let Some(words) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
-            reasons.push(("earlier_hold", words.clone()));
+        if let Some(earlier) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
+            reasons.push(earlier.clone());
         }
+        let no_ledger = r.earlier_hold.as_ref().is_some_and(|e| e.0 == NO_LEDGER);
         let only_earlier = !own && !reasons.is_empty() && !r.changed();
         let burst = match (next, burst) {
             (Some(mode), Some(burst)) => {
@@ -510,6 +515,16 @@ impl<B> Hold<B> {
             Verdict::NotJudgedSetup => {
                 "The check points at the setup and not at the test article. Correct it and check \
                  again, or stop the run."
+            }
+            Verdict::ComparedOnly if only_earlier && no_ledger => {
+                "The setup is not the model's own, so the reading is not judged, and the record of \
+                 the model's earlier checks cannot be used. The run holds until a person \
+                 acknowledges it with a reason, or stops it."
+            }
+            Verdict::Current if no_ledger => {
+                "The response reads as the model does, but the record of the model's earlier \
+                 checks cannot be used. The run holds until a person acknowledges it with a \
+                 reason, or stops it."
             }
             Verdict::ComparedOnly if only_earlier => {
                 "The setup is not the model's own, so the reading is not judged, and an earlier \
@@ -1123,7 +1138,7 @@ mod tests {
             ..read(Drifted, NONE)
         };
         let still_held = Reading {
-            earlier_hold: Some("an earlier check held its run".into()),
+            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
             ..read(Drifted, NONE)
         };
         for (accepted, r, before, kind) in [
@@ -1244,7 +1259,7 @@ mod tests {
         ] {
             let mut h = hold(Mode::StartAtLevel, setup);
             let r = Reading {
-                earlier_hold: Some("an earlier check held its run".into()),
+                earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
                 ..read(verdict, NONE)
             };
             let Decision::Write(out) = check(&mut h, r) else {
@@ -1257,7 +1272,7 @@ mod tests {
         // A burst that was not judged is corrected first.
         let mut h = hold(Mode::Step, SetupState::Same);
         let r = Reading {
-            earlier_hold: Some("an earlier check held its run".into()),
+            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
             ..read(Verdict::NotJudgedSetup, NONE)
         };
         check(&mut h, r);

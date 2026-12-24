@@ -3386,6 +3386,9 @@ plain words. The holds are those of MIMO Random with these besides, on every set
   holds after its check, `earlier_hold`, whatever the check reads and whatever serial number is
   stated. Only a person's acknowledgment closes it. `open_hold` is a ledger entry with `why` it held
   and the `run_uid` of the run.
+- A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
+  since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
+  beside it (`docs/article-model.md`, "The Check Ledger").
 - Once no burst is left and none could be judged, `waiting` is `identify`: a person's
   `random.model.acknowledge` lets the run identify in its own way. `mode_in_force` becomes
   `compare`, `held` false, and the ledger has nobody accept the model.

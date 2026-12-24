@@ -774,8 +774,9 @@ absent is left out, by the rule under Conventions.
 ## The Check Ledger
 
 A project lists a model by its `content_hash` and keeps the model's ledger with that listing.
-The ledger is not in the model's folder, so a check never touches the model. It is one JSON
-object:
+The ledger is not in the model's folder, so a check never touches the model's own files. The control
+service keeps it beside the folder, as `<folder>.ledger.json`, the folder being the real one when it
+is reached by a link. It is one JSON object:
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -789,6 +790,20 @@ reordered. `seq` counts from 1 with no gaps. A program that replaces a stored le
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
 that is not the ledger's `model`.
+
+**The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
+an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
+`hertzforge-model-checked/1`, `model` the content hash, and `entries` how many the ledger now has. A
+mark that is another model's or cannot be read says that the model was used and that how often is not
+known; a program that adds an entry leaves it as it is. A folder with no mark and no ledger was never
+checked. The ledger cannot be used when it cannot be read, when it is of another model, when the
+folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
+one of the two that say the history is not known. A copy of the folder takes the mark along, so the
+ledger is copied with it, under the copy's name. From then on each has a ledger of its own.
+
+A run that would use a model whose ledger cannot be used holds for a person. The person's
+acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
+why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
 
 Each entry:
 
