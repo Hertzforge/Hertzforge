@@ -21,6 +21,9 @@ use std::sync::Arc;
 
 /// The most frames the lag search looks back.
 const MAX_LAG_FRAMES: usize = 4096;
+/// The record it is found on: a delay is told from a lead up to half of it, so it is
+/// this long however short the run's frames are.
+const LAG_WINDOW: usize = 2 * MAX_LAG_FRAMES;
 /// The depth of a controlled stop's ramp, dB.
 const STOP_DEPTH_DB: f64 = 40.0;
 
@@ -76,6 +79,8 @@ pub(crate) struct Player {
     drive_tail: Vec<Vec<f64>>,
     lag: usize,
     need_lag: bool,
+    /// The end of what the first controls read since the drives came on, to find it on.
+    heard: Signals,
     /// The end of the last steady chunk, for the frame that straddles two.
     overlap: Option<(Signals, Signals)>,
 }
@@ -152,6 +157,7 @@ impl Player {
             drive_tail: vec![Vec::new(); cfg.drives.len()],
             lag: 0,
             need_lag: false,
+            heard: vec![Vec::new(); cfg.controls.len().min(4)],
             overlap: None,
             plant,
             lc,
@@ -168,9 +174,23 @@ impl Player {
         self.lag as f64 / self.lc.fs_hz
     }
 
-    /// Find the delay from drive to response on the next chunk.
+    /// Find the delay from drive to response on the next chunks, until the record it is
+    /// found on is whole.
     pub fn find_lag(&mut self) {
         self.need_lag = true;
+    }
+
+    /// Whether the delay is still being found.
+    pub fn finding_lag(&self) -> bool {
+        self.need_lag
+    }
+
+    /// Frame lengths until a change of drive has reached the gauges and settled.
+    pub fn settle_chunks(&self) -> usize {
+        // Until it is found: the block the station holds, and as much for the article.
+        let found = if self.need_lag { 0 } else { self.lag };
+        let delay = found.max(2 * self.lc.block_frames);
+        (2 * delay).div_ceil(self.lc.nfft).max(1)
     }
 
     /// Bring the drives to zero and stop the station's outputs. The next chunk starts
@@ -180,6 +200,7 @@ impl Player {
         self.lc.cola_seed = next_seed;
         self.synth = DriveSynth::with_outputs(&self.lc, self.peaks.len());
         self.drive_tail.iter_mut().for_each(Vec::clear);
+        self.heard.iter_mut().for_each(Vec::clear);
         self.overlap = None;
     }
 
@@ -248,13 +269,20 @@ impl Player {
             return Err(trip);
         }
         let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
-        if std::mem::take(&mut self.need_lag) {
-            let most = MAX_LAG_FRAMES
-                .min(streams[0].len() - frames)
-                .min(frames / 2);
-            let few = responses.iter().take(self.controls.min(4));
-            let few: Vec<&[f64]> = few.map(Vec::as_slice).collect();
+        for (k, h) in self.heard.iter_mut().enumerate() {
+            let slot = self.slots[k];
+            if let Some(x) = &before {
+                h.extend(x.iter().skip(slot).step_by(seg.n_ch.max(1)));
+            }
+            h.extend(&responses[k]);
+            h.drain(..h.len().saturating_sub(LAG_WINDOW.max(frames)));
+        }
+        if self.need_lag {
+            let have = self.heard[0].len().min(streams[0].len());
+            let few: Vec<&[f64]> = self.heard.iter().map(|h| &h[h.len() - have..]).collect();
+            let most = MAX_LAG_FRAMES.min(have / 2);
             self.lag = whitened_lag(&few, &streams[0], self.band, self.lc.nfft, most);
+            self.need_lag = have < LAG_WINDOW;
         }
         let drives: Vec<Vec<f64>> = streams
             .iter()
@@ -277,7 +305,7 @@ impl Player {
             }
         }
         for s in &mut streams {
-            let cut = s.len().saturating_sub(MAX_LAG_FRAMES.max(self.lag) + 1);
+            let cut = s.len().saturating_sub(LAG_WINDOW + MAX_LAG_FRAMES);
             s.drain(..cut);
         }
         self.drive_tail = streams;

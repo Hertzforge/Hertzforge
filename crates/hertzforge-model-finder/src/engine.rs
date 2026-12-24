@@ -57,6 +57,8 @@ const LOW_CONTROL_DB: f64 = 30.0;
 /// under its limit, dB, or for this many frame lengths.
 const AT_REST_DB: f64 = -20.0;
 const MOST_REST: usize = 12;
+/// The least median coherence of the first survey, over its gauges, to make a model from.
+const LEAST_COHERENCE: f64 = 0.5;
 /// How far past the cut's own threshold a reading is that no retry is played after, dB.
 const FAR_OVER_DB: f64 = 6.0;
 
@@ -278,6 +280,8 @@ struct Playing {
     /// Seconds each of `parts` took, the settling before the first in it.
     part_s: Vec<f64>,
     settle_s: f64,
+    /// Frame lengths of that settling so far.
+    settled: usize,
     seed: u64,
 }
 
@@ -909,6 +913,7 @@ impl ModelFinder {
             dose: DoseSum::default(),
             part_s: Vec::new(),
             settle_s: 0.0,
+            settled: 0,
             seed: if self.plays == 0 {
                 self.cfg.seed
             } else {
@@ -1028,8 +1033,14 @@ impl ModelFinder {
                 p.dose.add(lines, |k| ratio(&now.auto, k), seconds, frames);
                 return Ok(Heard::Cut(w, CutOn::RunningSpectrum));
             }
+            p.settle_s += seconds;
+            p.settled += 1;
+            let finding = self.survey_set && self.player()?.finding_lag();
+            if finding || p.settled < self.player()?.settle_chunks() {
+                return Ok(Heard::Going);
+            }
             p.settling = false;
-            p.settle_s = seconds;
+            p.settled = 0;
             // The next frame starts at level: this chunk's end is not joined to it.
             self.player()?.level_changes();
             return Ok(Heard::Going);
@@ -1260,6 +1271,16 @@ impl ModelFinder {
         let acc = p.acc.take().expect("a complete play has averages");
         let measured = Measured::new(acc, self.band).map_err(numbers)?;
         if first {
+            let mut coherence = measured.median_coherence();
+            coherence.sort_by(f64::total_cmp);
+            let middle = coherence[coherence.len() / 2];
+            if middle.is_nan() || middle < LEAST_COHERENCE {
+                return Err(FinderError::BadState(format!(
+                    "The gauges do not follow the drives: the survey's median coherence is {middle:.2}. \
+                     The survey may be too near the noise, or the station's delay longer than can be \
+                     found. Check the wiring and the sensitivities, or raise the survey."
+                )));
+            }
             let (hand, directions) = InHand::with(
                 None,
                 &measured,
@@ -1361,9 +1382,12 @@ impl ModelFinder {
         }
         let e = self.player()?.estimate(chunk);
         self.player()?.level_changes();
+        // A frame shorter than the delay still shows the drive before the step.
+        p.settled += 1;
+        let settled = p.settled >= self.player()?.settle_chunks();
         let gauges = e.g_rd.rows();
         let level = self.overall_db(&e.auto, gauges);
-        self.survey_steps += 1;
+        self.survey_steps += usize::from(settled);
         // Every gauge with a limit, line by line, on every step. Few frames scatter, so a
         // reading counts as over only past what scatter makes of a line at its limit.
         let watched = self.cfg.n_watched();
@@ -1373,6 +1397,11 @@ impl ModelFinder {
         if at.over_db > scatter {
             return self.stop_search(self.over_limit_words(&at, &e.auto, gauges));
         }
+        if !settled {
+            self.playing = Some(p);
+            return Ok(());
+        }
+        p.settled = 0;
         if let Some(words) = self.dead_control(&e.auto, gauges, false) {
             return self.stop_search(words);
         }
@@ -2201,7 +2230,6 @@ fn leading(g: &HermitianStack, n: usize) -> HermitianStack {
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 
 #[cfg(test)]

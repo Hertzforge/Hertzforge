@@ -1362,3 +1362,65 @@ fn a_control_that_does_not_answer_stops_the_survey_search_by_name() {
     let (_, _, normal) = with_a_low_control(1.0);
     assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
 }
+
+/// A run on an unchanged structure with frames of `nfft` samples on a station that plays
+/// `block` samples at a time.
+fn framed(nfft: usize, fs_hz: f64, block: usize, drives: usize) -> ModelFinder {
+    let grid = Grid {
+        fs_hz,
+        nfft,
+        band_hz: (40.0, 400.0),
+    };
+    let recipe = Recipe {
+        family: Family::Unchanged,
+        target: Target::Own,
+        controls: drives,
+        drives,
+        limit_gauge: false,
+        modes: 3,
+        seed: 2,
+    };
+    let c = Case::new(recipe, grid);
+    let mut lc = c.grid.loop_config();
+    lc.block_frames = block;
+    let mut cfg = c.config();
+    cfg.burst.stop_ramp_s = cfg.burst.stop_ramp_s.min(0.5 * nfft as f64 / fs_hz);
+    let station = StationClass::HertzforgeSim;
+    ModelFinder::new(cfg, c.table(), lc, c.backend(), station).unwrap()
+}
+
+/// The station's delay is a number of samples, so a short frame may be shorter than it.
+/// Every frame here has lines 4 Hz apart.
+#[test]
+fn a_frame_shorter_than_the_stations_delay_finds_the_same_model() {
+    for (nfft, fs_hz, block, drives) in [
+        (256, 1024.0, 256, 1),
+        (256, 1024.0, 256, 2),
+        (512, 2048.0, 256, 1),
+        (1024, 4096.0, 512, 2),
+    ] {
+        let what = format!("{nfft} samples in blocks of {block}, {drives} drives");
+        let mut f = framed(nfft, fs_hz, block, drives);
+        f.start().unwrap();
+        f.run(|| 1.7e9).unwrap();
+        assert_eq!(f.state(), &FinderState::Done(Ending::Completed), "{what}");
+        for b in f.bursts() {
+            let v = b.verdict.as_ref().expect("judged");
+            assert_eq!(v.verdict, Verdict::AsPredicted, "{what}: {v:?}");
+        }
+        for l in f.levels() {
+            let c = l.measured.median_coherence();
+            assert!(c.iter().all(|c| *c > 0.95), "{what}: {c:?}");
+        }
+    }
+}
+
+#[test]
+fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
+    let mut f = framed(2048, 2048.0, 8192, 1);
+    f.start().unwrap();
+    let e = f.run(|| 1.7e9).map(|_| ()).unwrap_err().to_string();
+    assert!(e.contains("do not follow the drives"), "{e}");
+    assert!(f.bursts().is_empty() && f.levels().is_empty());
+    assert!(f.idle());
+}
