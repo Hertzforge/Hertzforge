@@ -27,7 +27,8 @@ use hertzforge_article_model::hold::{
 };
 use hertzforge_article_model::holds::Held;
 use hertzforge_article_model::ledger::{
-    Action, ActionKind, CheckKind, Entry, Finding, Gauge, Judgment, Pattern, SetupState, Verdict,
+    Action, ActionKind, CheckKind, Entry, Finding, Gauge, GaugePeak, Judgment, Pattern, SetupState,
+    Verdict,
 };
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
@@ -1095,7 +1096,14 @@ impl Loaded {
     }
 
     /// The ledger's entry for a judgment, with what was done about it.
-    fn entry(&self, run: &ArmedRun, measured: &Exposure, j: Judgment, out: &Outcome) -> Entry {
+    fn entry(
+        &self,
+        run: &ArmedRun,
+        measured: &Exposure,
+        peaks: Option<&Peaks>,
+        j: Judgment,
+        out: &Outcome,
+    ) -> Entry {
         let nc = self.control_reference.as_ref().map_or(0, Vec::len);
         let overall = self.control_reference.as_ref().and_then(|own| {
             let db = overall_db(measured.response_rms.get(..nc)?, own);
@@ -1118,6 +1126,8 @@ impl Loaded {
             declared_by: (self.standing.state == SetupState::Same).then(|| self.request.by.clone()),
             setup: self.standing.state,
             drive_rms_v: self.in_model_order(&measured.drive_rms),
+            drive_peak_v: peaks.and_then(|p| self.in_model_order(&p.drive)),
+            gauge_peaks: peaks.map(|p| self.gauge_peaks(&p.response)),
             overall_db: overall,
             time_at_level_s: (measured.seconds > 0.0).then_some(measured.seconds),
             reading: j.reading,
@@ -1130,13 +1140,25 @@ impl Loaded {
         }
     }
 
-    fn in_model_order(&self, drive_rms: &[f64]) -> Option<Vec<f64>> {
+    fn gauge_peaks(&self, response: &[f64]) -> Vec<GaugePeak> {
+        let units = self.test_gauges().into_iter().map(|g| g.2);
+        (self.gauge_rows.iter().zip(&self.left_out))
+            .zip(units.zip(response))
+            .filter(|((_, out), (_, peak))| !**out && peak.is_finite())
+            .map(|((row, _), (unit, peak))| GaugePeak {
+                channel: row.channel,
+                unit,
+                peak: *peak,
+            })
+            .collect()
+    }
+
+    fn in_model_order(&self, drives: &[f64]) -> Option<Vec<f64>> {
         let rows = &self.own.identity.setup.channels;
         let mut out = Vec::new();
         for r in rows.iter().filter(|r| r.role == Role::Drive) {
-            let mut drives = self.drive_rows.iter();
-            let at = drives.position(|d| d.channel == r.channel)?;
-            out.push(*drive_rms.get(at)?);
+            let at = (self.drive_rows.iter()).position(|d| d.channel == r.channel)?;
+            out.push(*drives.get(at)?);
         }
         (!out.is_empty()).then_some(out)
     }
@@ -1656,7 +1678,8 @@ impl<B> ModelRun<B> {
     pub fn write(&mut self, out: &Outcome, run: &ArmedRun) -> Option<Written> {
         let (judged, exposure) = self.last.clone()?;
         let alarms = alarms_json(&judged.judgment);
-        let entry = self.loaded.entry(run, &exposure, judged.judgment, out);
+        let peaks = self.peaks.take();
+        let entry = (self.loaded).entry(run, &exposure, peaks.as_ref(), judged.judgment, out);
         let result = CheckResult {
             entry,
             lines: judged.lines,
@@ -1673,7 +1696,7 @@ impl<B> ModelRun<B> {
         };
         let mut shown = result.json();
         shown["alarms"] = alarms;
-        if let Some(peaks) = self.peaks.take() {
+        if let Some(peaks) = &peaks {
             peaks.beside(&mut shown);
         }
         for (k, v) in std::mem::take(&mut self.beside) {

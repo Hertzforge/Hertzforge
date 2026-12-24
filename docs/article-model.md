@@ -876,6 +876,8 @@ Each entry:
 | `declared_by` | string | no | Who declared the setup untouched |
 | `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since), `other_unit` or `partial` (a gauge moved, added or missing) |
 | `drive_rms_v` | list | no | Each drive's rms as played, in the model's drive order |
+| `drive_peak_v` | list | no | The largest value of each drive as played, in the same order |
+| `gauge_peaks` | list | no | The largest value each gauge read: `channel` in the model, `unit` and `peak`. A gauge the model does not hold is left out |
 | `overall_db` | number | no | The level reached, as `reached.overall_db` |
 | `time_at_level_s` | number | no | Seconds the check drove the article, at the reference level's response spectrum. An `opening_repeat` or `closing` entry repeats a time the model already counts |
 | `reading` | reading | when judged or compared | The Reading, above |

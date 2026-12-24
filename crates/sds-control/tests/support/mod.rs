@@ -9,6 +9,7 @@ pub mod modal;
 pub mod msine;
 pub mod msine_golden;
 pub mod schema;
+pub mod stored_kinds;
 pub mod stored_model;
 pub mod traffic;
 

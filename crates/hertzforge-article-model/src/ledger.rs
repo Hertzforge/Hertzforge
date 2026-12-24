@@ -101,6 +101,12 @@ pub struct Entry {
     pub setup: SetupState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_rms_v: Option<Vec<f64>>,
+    /// The largest value of each drive as played, in the order of `drive_rms_v`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_peak_v: Option<Vec<f64>>,
+    /// The largest value each of the model's gauges read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge_peaks: Option<Vec<GaugePeak>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overall_db: Option<f64>,
     /// Seconds the check drove the article.
@@ -120,6 +126,15 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worst_band_noise: Option<f64>,
     pub action: Action,
+}
+
+/// The largest value of a gauge during a check, in the channel's own unit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GaugePeak {
+    /// In the model.
+    pub channel: u32,
+    pub unit: String,
+    pub peak: f64,
 }
 
 /// The members of an entry that a check decides, from [`crate::check::Check::judgment`].
@@ -551,13 +566,22 @@ impl Entry {
         if let Some(s) = self.time_at_level_s {
             rules::not_negative(&format!("{at}: time_at_level_s"), s)?;
         }
-        if let Some(volts) = &self.drive_rms_v {
+        let drives = [
+            ("drive_rms_v", &self.drive_rms_v),
+            ("drive_peak_v", &self.drive_peak_v),
+        ];
+        for (name, volts) in drives {
+            let Some(volts) = volts else { continue };
             need(!volts.is_empty(), || {
-                format!("{at}: drive_rms_v is empty; it is left out when it is not known")
+                format!("{at}: {name} is empty; it is left out when it is not known")
             })?;
             for &x in volts {
-                rules::not_negative(&format!("{at}: drive_rms_v"), x)?;
+                rules::not_negative(&format!("{at}: {name}"), x)?;
             }
+        }
+        for g in self.gauge_peaks.iter().flatten() {
+            rules::text(&format!("{at}: gauge_peaks.unit"), &g.unit)?;
+            rules::not_negative(&format!("{at}: gauge_peaks.peak"), g.peak)?;
         }
         if let Some(r) = &self.reading {
             rules::reading(&format!("{at}: reading"), r)?;

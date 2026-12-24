@@ -8,84 +8,11 @@ mod support;
 use hertzforge_hal_sim::plants::StandardPlant;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use support::record_log;
+use support::stored_kinds::twr::*;
 use support::stored_model::{
-    self, identity, softening, start, start_and_check, structure_file, wait, Bench, Kind, Seated,
-    BAND, FS, NPTS,
-};
-use support::{plant_row, record_log};
-
-/// One second of two decaying tones inside the band, 1 g at the most.
-fn reference() -> Value {
-    let mut text = String::new();
-    for i in 0..FS as usize {
-        let t = i as f64 / FS;
-        let tone = |f: f64, tau: f64, a: f64| {
-            a * (-t / tau).exp() * (2.0 * std::f64::consts::PI * f * t).sin()
-        };
-        let v = tone(330.0, 0.08, 0.6) + tone(700.0, 0.05, 0.4);
-        text.push_str(&format!("{v}\n"));
-    }
-    json!({"text": text, "fs_hz": FS, "name": "field"})
-}
-
-/// One control, a gauge the run does not control on, and the one shaker.
-fn rows() -> Value {
-    let mut rows = vec![
-        plant_row(1, "control", 1, "X+"),
-        plant_row(2, "monitor", 2, "X+"),
-    ];
-    for r in &mut rows {
-        r["channel_type"] = json!("acceleration");
-    }
-    rows.push(plant_row(3, "drive", 5, "Z+"));
-    Value::from(rows)
-}
-
-fn at(mode: &str) -> Value {
-    json!({
-        "title": "Bracket replication", "article": "Bracket",
-        "pads": {"pre": 512, "post": 1024},
-        "identification": {"drive_vrms": 0.1, "duration_s": 4, "nfft": NPTS,
-                           "band_hz": [BAND.0, BAND.1], "review": false},
-        "schedule": {"mode": mode, "levels_db": [-12, -6, 0], "gate_pct": 10},
-        "run": {"schedule": "loop", "count": 2},
-        "limits": {"drive_vpk_ceiling": 10}
-    })
-}
-
-/// The manual ladder: a run that is ready to play waits there.
-fn config() -> Value {
-    at("manual")
-}
-
-fn auto() -> Value {
-    at("auto")
-}
-
-fn wider() -> Value {
-    let mut c = config();
-    c["identification"]["band_hz"][0] = json!(100);
-    c
-}
-
-static TWR: Kind = Kind {
-    module: "twr",
-    config,
-    wider,
-    rows,
-    reference: Some(reference),
-    at_a_level: "waiting",
-    first_level_db: -12.0,
-    under_way: &[
-        "sysid",
-        "waiting",
-        "iterating",
-        "playing",
-        "holding",
-        "awaiting_review",
-    ],
-    state: "twrState",
-    starts_at_level: false,
+    self, identity, softening, start, start_and_check, structure_file, wait, Bench, Seated, BAND,
+    FS, NPTS,
 };
 
 /// What a run came to: seconds of the station's clock from the start to the first play,

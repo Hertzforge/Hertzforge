@@ -8,49 +8,11 @@ mod support;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use support::stored_kinds::random::*;
 use support::stored_model::{
-    self, flat_limit, identity, rows_with_a_monitor, start_and_check, wait, Bench, Kind, Seated,
-    BAND, FS, NPTS,
+    self, flat_limit, identity, rows_with_a_monitor, start_and_check, wait, Bench, Kind, Seated, FS,
 };
 use support::{logged, record_log};
-
-/// Five levels to full level, 8 s at each under it, and no other time that is not the
-/// controller's own.
-fn config() -> Value {
-    json!({
-        "title": "Bracket Random", "article": "Bracket",
-        "profile": {"breakpoints": [{"freq_hz": BAND.0, "psd_g2_hz": 1e-3},
-                                    {"freq_hz": BAND.1, "psd_g2_hz": 1e-3}],
-                    "alarm_db": [3, 3], "abort_db": [9, 9]},
-        "acquisition": {"fs_hz": FS, "n_pts": NPTS, "n_avg": 16},
-        "schedule": {"mode": "auto", "full_level_s": 24,
-                     "levels": [{"db": -12, "dwell_s": 8}, {"db": -9, "dwell_s": 8},
-                                {"db": -6, "dwell_s": 8}, {"db": -3, "dwell_s": 8}, {"db": 0}]},
-        "control": {"review_after_sysid": false, "level_ramp_s": 1, "shutdown_ramp_s": 1,
-                    "max_lines_out": 60, "pretest": {"averages": 10, "level_db": -20}},
-        "limits": [], "feasibility": null
-    })
-}
-
-/// The same, from below the band that was measured.
-fn wider() -> Value {
-    let mut c = config();
-    c["profile"]["breakpoints"][0]["freq_hz"] = json!(100);
-    c
-}
-
-static RANDOM: Kind = Kind {
-    module: "random",
-    config,
-    wider,
-    rows: stored_model::rows,
-    reference: None,
-    at_a_level: "engaged",
-    first_level_db: -12.0,
-    under_way: &["sysid", "engaged", "full_level", "awaiting_review"],
-    state: "randomState",
-    starts_at_level: true,
-};
 
 /// The same, with the second gauge a monitor that a limit nothing reaches is on.
 fn limited() -> Value {

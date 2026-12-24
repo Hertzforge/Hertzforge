@@ -7,65 +7,9 @@ mod support;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use support::stored_model::{
-    self, identity, rows, start_and_check, wait, Bench, Kind, Seated, BAND, FS, NPTS,
-};
+use support::stored_kinds::mixed::*;
+use support::stored_model::{self, identity, start_and_check, wait, Bench, Kind, Seated, FS};
 use support::{logged, record_log};
-
-const TONE_HZ: f64 = 500.0;
-const TONE_G: f64 = 1.0;
-
-/// Random's own test with one tone on it: five levels to full level, 8 s at each under
-/// it, and no other time that is not the controller's own.
-fn config() -> Value {
-    let window = json!({"on_s": 0, "off_s": null});
-    json!({
-        "title": "Bracket Mixed Mode", "article": "Bracket",
-        "parts": [
-            {"id": "floor", "name": "Floor", "kind": "floor", "enabled": true, "window": window,
-             "breakpoints": [{"freq_hz": BAND.0, "psd_g2_hz": 1e-3},
-                             {"freq_hz": BAND.1, "psd_g2_hz": 1e-3}],
-             "alarm_db": [3, 3], "abort_db": [9, 9]},
-            {"id": "t1", "name": "Tone", "kind": "tone", "enabled": true, "window": window,
-             "schedule": {"kind": "fixed", "freq_hz": TONE_HZ, "end": null},
-             "amplitude_g": TONE_G, "alarm_db": [3, 3], "abort_db": [9, 9]}
-        ],
-        "acquisition": {"fs_hz": FS, "n_pts": NPTS, "n_avg": 16},
-        "schedule": {"mode": "auto", "full_level_s": 24,
-                     "levels": [{"db": -12, "dwell_s": 8}, {"db": -9, "dwell_s": 8},
-                                {"db": -6, "dwell_s": 8}, {"db": -3, "dwell_s": 8}, {"db": 0}]},
-        "control": {"review_after_sysid": false, "level_ramp_s": 1, "shutdown_ramp_s": 1,
-                    "max_lines_out": 60, "pretest": {"averages": 10, "level_db": -20}},
-        "limits": {"drive_vpk_ceiling": 8, "drive_vpk_abort": 10}, "feasibility": null,
-        "exclusion_hz": 16
-    })
-}
-
-/// The same, from below the band that was measured.
-fn wider() -> Value {
-    let mut c = config();
-    c["parts"][0]["breakpoints"][0]["freq_hz"] = json!(100);
-    c
-}
-
-static MIXED: Kind = Kind {
-    module: "mixed",
-    config,
-    wider,
-    rows,
-    reference: None,
-    at_a_level: "engaged",
-    first_level_db: -12.0,
-    under_way: &[
-        "sysid",
-        "floor_only",
-        "engaged",
-        "full_level",
-        "awaiting_review",
-    ],
-    state: "mixedState",
-    starts_at_level: true,
-};
 
 /// What a run came to: seconds of the station's clock from the start to full level, and
 /// how far its last live frame at full level is from the reference, dB: the floor
