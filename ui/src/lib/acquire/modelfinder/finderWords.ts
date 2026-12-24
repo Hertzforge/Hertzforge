@@ -282,6 +282,12 @@ export function playingNow(r: Pick<FinderRun, 'state' | 'part' | 'playing' | 'ne
 	return { title, line: r.next ? `About to play ${at(r.next)}.` : 'Working out the next burst.' };
 }
 
+/** The burst playing or about to play, named as the finished ones are: its number and its level. */
+export function playingStep(r: Pick<FinderRun, 'playing' | 'next' | 'bursts'>): string {
+	const b = r.playing ?? r.next;
+	return b ? `${r.bursts.length + 1}. ${shortLevel(b.asked_db)}` : `Burst ${r.bursts.length + 1}`;
+}
+
 /** How near a limit a reading is. */
 export const overWords = (over_db: number): string => (over_db > 0 ? `${over_db.toFixed(1)} dB over` : `${Math.abs(over_db).toFixed(1)} dB under`);
 

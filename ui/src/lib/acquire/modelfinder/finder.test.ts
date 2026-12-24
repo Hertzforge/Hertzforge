@@ -9,7 +9,7 @@ import { newBreakpoint } from '../setup';
 import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -192,6 +192,7 @@ describe('words, shapes and lines', () => {
 		expect(playingNow({ ...HELD, state: 'held' })).toBeNull();
 		expect(playingNow(DONE)).toBeNull();
 		expect(playingNow(PLAYING)).toEqual({ title: 'Burst 2', line: 'Playing -4.5 dB, half step: stage 3 of 4, frame 5 of 8.' });
+		expect(playingStep(PLAYING)).toBe('2. -4.5 dB');
 		expect(playingNow({ ...PLAYING, playing: { ...PLAYING.playing!, settling: true } })?.line).toContain('settling');
 		expect(playingNow(NEXT)?.line).toBe('About to play -4.5 dB, half step.');
 		expect(playingNow({ ...NEXT, next: null })?.line).toBe('Working out the next burst.');

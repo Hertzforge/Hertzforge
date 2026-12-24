@@ -108,7 +108,7 @@
 		<section class="aq-panel" aria-labelledby="mf-does-t">
 			<div class="aq-head"><h2 id="mf-does-t">What the Run Does</h2></div>
 			{#if drawn && plan}
-				<div class="plot" data-testid="mf-plan-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} yFixed={drawn.y} showTitle={false} minHeight={210} /></div>
+				<div class="plot" data-testid="mf-plan-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} yFixed={drawn.y} showTitle={false} minHeight={210} wheelNeedsKey /></div>
 				<p class="aq-small aq-muted">Against the highest test. The noise floor comes first, with the drives at zero. The climb never enters the shaded region over the ceiling.</p>
 			{:else}<p class="aq-small aq-muted">{finder.checking ? 'Checking the setup.' : finder.acq.tableDirty ? 'The channel table has edits. Apply Setup sends them, and the plan is shown then.' : 'The plan is shown once the setup has no errors.'}</p>{/if}
 		</section>

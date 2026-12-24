@@ -464,6 +464,8 @@ try {
 	check('where the drive is lowered is drawn hatched, and named', (await light.locator('[data-testid="mf-notches"] [data-by] rect').first().evaluate((e) => getComputedStyle(e).fill)).startsWith('url(') && /Widened Dip/.test(await text(light, 'mf-notch-key')) && /Hz/.test(await text(light, 'mf-notch-list')), await text(light, 'mf-notch-list'));
 	await both('predicted', (p) => tid(p, 'mf-ahead').scrollIntoViewIfNeeded());
 	check('the bursts to come are listed', (await light.locator('[data-testid="mf-upcoming"]').count()) >= 1, await text(light, 'mf-steps'));
+	const liveStep = await tid(light, 'mf-playing').innerText();
+	check('the step that plays keeps its number and its level', /^\d+\. -?[\d.]+ dB/.test(liveStep), liveStep);
 	await both('climb_live', async (p) => {
 		await nowPlays(p, 1);
 		await drawn(p, 'mf-live-plot');
