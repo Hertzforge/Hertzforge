@@ -524,10 +524,7 @@ impl FinderRun {
             Some(p) => station::sim_spec(fs, Some(&station::given_plant_on(p, fs, table)?), None),
             None => {
                 let (inputs, drives) = crate::mimo::adapter::sim_size(table);
-                let plant =
-                    crate::mimo::adapter::sim_plant_for(inputs, drives).ok_or_else(|| {
-                        arm_refused(crate::mimo::adapter::sim_size_words(inputs, drives))
-                    })?;
+                let plant = super::sim_structure(inputs, drives).map_err(arm_refused)?;
                 SimPlantSpec {
                     sample_rate_hz: fs,
                     noise_level: 1e-4,

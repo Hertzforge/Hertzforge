@@ -100,9 +100,10 @@ impl Service {
         config: &Value,
         overrides: &Overrides,
     ) -> Result<Checked, MethodError> {
-        let (table, kind, class, mut report) = {
+        let (plant, table, kind, class, mut report) = {
             let inner = self.inner.lock().await;
             (
+                inner.stations.given_plant().cloned(),
                 inner.table.table.clone(),
                 inner.stations.selected().kind(),
                 inner.stations.class(),
@@ -127,6 +128,27 @@ impl Service {
             })
             .await?;
         report.extend(found);
+        // The simulator plays the structure its station holds, or one of its own of the
+        // table's size: a table it cannot play is said now, as the arm would refuse it.
+        if class == StationClass::HertzforgeSim {
+            let refusal = match &plant {
+                Some(p) => station::given_plant_on(p, wire.first().estimation.fs_hz, &table)
+                    .err()
+                    .map(|e| e.message),
+                None => {
+                    let (inputs, drives) = crate::mimo::adapter::sim_size(&table);
+                    // A table with no gauge or no drive has an error of its own.
+                    (inputs > 0 && drives > 0)
+                        .then(|| model_finder::sim_structure(inputs, drives).err())
+                        .flatten()
+                }
+            };
+            if let Some(words) = refusal {
+                report
+                    .errors
+                    .push(Item::field("plant_unknown", "config.channels", words));
+            }
+        }
         if let Some(r) = &ready {
             report.warnings.extend(
                 r.plan

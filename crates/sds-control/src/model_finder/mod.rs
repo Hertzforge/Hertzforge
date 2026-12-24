@@ -24,6 +24,7 @@ pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_module_abi::StationClass;
+use hertzforge_station::SimStandardPlant;
 
 /// Whether the Model Finder may drive the selected station: the one check behind every
 /// verb that starts or resumes it (`arm`, `start` and `release`), and the configuration
@@ -41,9 +42,54 @@ pub fn simulator_only(class: StationClass) -> Result<(), MethodError> {
     ))
 }
 
+/// The structure the simulator plays a table of `inputs` gauges by `drives` drives on
+/// when the station holds none of its own, or why it has none of that size.
+pub fn sim_structure(inputs: usize, drives: usize) -> Result<SimStandardPlant, String> {
+    let known = || {
+        SimStandardPlant::SMALL
+            .into_iter()
+            .chain(SimStandardPlant::ALL)
+    };
+    if let Some(p) = known().find(|p| p.dims() == (inputs, drives)) {
+        return Ok(p);
+    }
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let mut sizes: Vec<String> = Vec::new();
+    for (i, d) in known().map(SimStandardPlant::dims) {
+        let words = format!("{i} by {d}");
+        if !sizes.contains(&words) {
+            sizes.push(words);
+        }
+    }
+    let last = sizes.pop().unwrap_or_default();
+    Err(format!(
+        "The simulator has no test structure with {} and {}. It has {} or {last} (gauges by \
+         drives): turn on that many rows in the channel table, or give the simulator a \
+         structure of your own from a project.",
+        count(inputs, "gauge"),
+        count(drives, "drive"),
+        sizes.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one-drive table a first setup starts with has a structure to run on, and a
+    /// size the simulator has none of is said with the sizes it has.
+    #[test]
+    fn a_small_table_has_a_structure_and_an_odd_one_is_told_the_sizes() {
+        assert_eq!(sim_structure(1, 1), Ok(SimStandardPlant::Modal1x1));
+        assert_eq!(sim_structure(2, 1), Ok(SimStandardPlant::Modal2x1));
+        assert_eq!(sim_structure(4, 4), Ok(SimStandardPlant::Modal4x4));
+        let words = sim_structure(3, 2).unwrap_err();
+        assert!(words.contains("3 gauges and 2 drives"), "{words}");
+        assert!(
+            words.contains("1 by 1, 2 by 1, 4 by 4, 12 by 6, 24 by 24 or 72 by 24"),
+            "{words}"
+        );
+    }
 
     #[test]
     fn only_the_simulator_may_run_a_model_finder() {

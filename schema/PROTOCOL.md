@@ -9844,7 +9844,10 @@ model holds.
 
 `runs_here` says whether the selected station may run it: with hardware selected `allowed` is false
 and `reason` is `simulator_only`. It is not an error of the configuration. `plan` is null when the
-configuration has errors.
+configuration has errors. On the simulator the error `plant_unknown` (`field` is `config.channels`)
+says that it has no structure for the table's gauges and drives: it has its own for 1 by 1, 2 by 1,
+4 by 4, 12 by 6, 24 by 24 and 72 by 24 (gauges by drives), and any other table needs one given with
+the station.
 
 ### Model Finder Plan
 

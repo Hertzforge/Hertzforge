@@ -239,6 +239,7 @@ until a person configures or clears.
 | `person_only`, `protected_setting` | An agent asked for what is a person's |
 | `config_invalid` | The configuration has errors, or the channel table changed since it was accepted. `detail` has each |
 | `ceiling_needs_person` | A configuration asks for a ceiling over 75 percent. It is an error of the check |
+| `plant_unknown` | The simulator has no structure for the table's gauges and drives. It is an error of the check, on `config.channels` |
 | `not_configured`, `wrong_state` | The verb does not fit the run's state |
 | `run_active` | Another test is live, or this one is |
 | `arm_refused` | The station or the law could not be opened |
