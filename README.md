@@ -134,7 +134,8 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/mixed.md`](docs/mixed.md) | Mixed Mode: sine or narrow-band random over a random floor |
 | [`docs/twr.md`](docs/twr.md) | TWR: time waveform replication |
 | [`docs/mimo-random.md`](docs/mimo-random.md) | MIMO Random: random control with several shakers |
-| [`docs/model-finder.md`](docs/model-finder.md) | Model Finder: measuring how an article answers its drives at rising levels (engine only, not offered yet) |
+| [`docs/model-finder.md`](docs/model-finder.md) | Model Finder: measuring how an article answers its drives at rising levels (on the simulator only) |
+| [`docs/model-finder-screens.md`](docs/model-finder-screens.md) | Model Finder's screens: its setup, the climb, a hold, and the model it stores |
 | [`docs/mimo-shock.md`](docs/mimo-shock.md) | MIMO Shock: classical pulses and SRS with several shakers |
 | [`docs/explorer.md`](docs/explorer.md) | Explorer: one sine tone steered by hand |
 | [`docs/recorder.md`](docs/recorder.md) | Recorder: the station's inputs recorded, nothing driven |
