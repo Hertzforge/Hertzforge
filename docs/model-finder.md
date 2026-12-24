@@ -315,7 +315,8 @@ and that nothing is driven after it. The crate's own test does this with a stati
   14 built-up structures scored, against 3 without the protections, and 51 percent on the worst. On development
   seeds it is now a median of 43 percent, and 3 of 14 climbs reached the ceiling. The hold for resonances that may move out of their dips
   stops most of them short. Loosened from 3 dB to 12 dB, 13 of 14 reached the ceiling, the median was 19 percent, no burst was more than
-  1.9 dB over, and the harder structures with up to four gauges were no worse. The default stays at 3 dB until that is scored.
+  1.9 dB over. But on built-up structures of the harder kinds the worst burst went from 8.5 to 13.0 dB over, with the time at 6 dB or
+  more over the same 6 seconds. The default stays at 3 dB until both are scored.
   What remains comes mostly from the dips: with less drive at a resonance the article moves less there, so a
   resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
