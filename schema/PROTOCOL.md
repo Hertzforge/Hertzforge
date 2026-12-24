@@ -9731,8 +9731,8 @@ with its prediction. `docs/model-finder-service.md` is the guide to this test ty
 `docs/model-finder.md` the guide to the measurement.
 
 **It runs only on the simulator.** With hardware selected, `model_finder.arm`,
-`model_finder.start` and `model_finder.release` are refused `simulator_only`, and no setting changes
-that. Configuring, validating and reading work on any station.
+`model_finder.start`, `model_finder.release` and `model_finder.survey_again` are refused
+`simulator_only`, and no setting changes that. Configuring, validating and reading work on any station.
 
 The run is one test like any other: it and any other live run refuse each other `run_active`.
 **Any connected screen may stop or abort** (`model_finder.stop`, `model_finder.abort`); every other
@@ -9748,6 +9748,7 @@ verb that acts needs control; everything that only reads is open to every connec
 | `model_finder.arm` | run | `{}` | `configured` | state |
 | `model_finder.start` | run | `{}` | `armed` | state |
 | `model_finder.release` | person only | `{"action","reason"}` | `held` | state |
+| `model_finder.survey_again` | person only | `{}` | `finished` | state |
 | `model_finder.stop` | stop | `{}` | any | state |
 | `model_finder.abort` | stop | `{}` | any | state |
 | `model_finder.reset`, `model_finder.clear` | prepare | `{}` | any but live | state |
@@ -9773,6 +9774,17 @@ event.
 - **`model_finder.stop`** ramps the drives down 40 dB in one frame or one second, the shorter, at any
   time, and ends the run: no closing survey is played. At a hold or before the start the drives are
   already at zero. **`model_finder.abort`** takes the drives to zero at once with the emergency stop.
+- **`model_finder.survey_again`** takes one more survey at the opening survey's level on a finished
+  run while `closing.may_survey_again` is true, and compares it with the opening one. It passes the
+  arm gate, opens the station and drives at once: the state goes to `starting` and `running` with
+  `part` `survey_again`, and back to `finished`. A stop, an abort or the safe stop ends the survey and
+  not the run, which has ended. Each survey is appended to `closing.again`, to `surveys` and to the
+  log in the run's folder, and its drive is added to `exposure`. One that matches moves the closing
+  reading to `came_back`, and `closing.original` keeps the one the run ended with. `end`, the stored
+  model and the rest of the record are unchanged. Refused `nothing_to_survey` when there was no
+  closing survey or the article matches the opening one, `config_invalid` when the channel table has
+  changed since the run, and `not_configured` once the run is cleared: what it measured is then gone,
+  as it is when the service closes.
 - **`model_finder.set_ceiling`** changes the climb's ceiling, above 0 to 100 percent of the highest
   test. **`model_finder.set_protection`** turns one of `measured_limit`, `widened_dips` and
   `neighbor_bound` off or on again. Each is a person's, needs a `reason`, and is kept with who and
@@ -9782,7 +9794,7 @@ Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_se
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
+`nothing_to_survey`, `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -9871,7 +9883,7 @@ again after each burst. A level that has been played keeps the last one.
 |---|---|
 | `run_id`, `title`, `source`, `station_class` | The run, `SIM` or `HARDWARE`, and the station's class |
 | `state` | `configured`, `starting` (the station is being opened), `armed`, `running`, `held`, `stopping`, `finished` |
-| `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`; null before the start and after the end |
+| `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`, `survey_again` (on a run that is over); null before the start and after the end |
 | `plan` | The plan, as above |
 | `identity` | `design` (`name` and, as stated, `part_number` and `revision`) and `unit`, null or its members. There from the configuration on, whether or not a model is stored |
 | `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
@@ -9887,7 +9899,7 @@ again after each burst. A level that has been played keeps the last one.
 | `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey |
 | `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s`, the budget in force, and `left_s`; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
-| `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`, `coming_back`), `label`, `message`, `reading`, `current_below`, `changed_above`, `surveys` and `after_s`. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `drifted` and `changed` that it did not come nearer in all that time. The verdict is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. Null before |
+| `closing` | After the closing survey: `verdict` (`current`, `coming_back`, `different`, `came_back`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `size`, `label`, `message`, `reading`, `current_below`, `changed_above`, `surveys`, `after_s`, `original`, `again` and `may_survey_again`. A closing survey that does not match is taken again until one does, for up to 300 seconds of drive (three surveys at least) and within the exposure budget: `surveys` is how many were taken and `after_s` how many seconds of drive after the climb the last one began. The verdict is of the last. It says what was measured and never why. `coming_back` says that the article was not back within the time allowed: it had moved toward what it was, or the exposure budget ended the wait early; `different` that it did not come nearer in all that time, which does not tell an article that recovers slowly from one changed for good. With either, `size` is `drifted` or `changed`, the difference against the two gates; it is null with any other verdict. The size is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. `may_survey_again` is true when `model_finder.survey_again` has something to look at; `again` and `original` are what it adds (below). Null before |
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
@@ -10008,6 +10020,14 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `failed` | `law_failed` | The control law could not work out a burst's drive |
 | `failed` | `not_worked_out` | A result could not be worked out from what was measured |
 | `failed` | `station_failed` | The station refused or failed a read or a write |
+
+An entry of **`closing.again`** is one survey taken again: `verdict` (`current`, `different`,
+`not_judged_setup`, `not_judged_burst`, `compared_only`, or `not_measured` when it was stopped or could
+not be measured), `size`, `label`, `message` and `reading` as in `closing`, `started_unix`,
+`since_run_s` (from the end of the run to the start of the survey), `time_s` and `ceiling_s` (its
+drive, and as seconds at the ceiling) and `by`. **`closing.original`** is the `verdict`, `size`,
+`label`, `message` and `reading` the run ended with, once a survey taken again has moved them; null
+until then.
 
 **`end.stopped_at`** is where in its frame an aborted or tripped run was when the drives went to zero:
 `{"samples","of"}`, the samples of that frame the station had returned and the samples of a whole one.

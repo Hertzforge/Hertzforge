@@ -487,6 +487,8 @@ pub const TABLE: &[Method] = &[
     m("model_finder.start", Run),
     // Going on after an abrupt step, or any other hold.
     m("model_finder.release", PersonOnly),
+    // Another survey of an article that was different at the end of its run.
+    m("model_finder.survey_again", PersonOnly),
     m("model_finder.stop", Stop),
     m("model_finder.abort", Stop),
     m("model_finder.reset", Prepare),

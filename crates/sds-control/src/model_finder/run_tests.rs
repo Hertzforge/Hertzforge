@@ -3,7 +3,7 @@
 
 use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
-use super::run::{configured_view, ArmContext, Configured, FinderRun, Release};
+use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
 use super::view;
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
@@ -754,4 +754,177 @@ fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
         most_left > 10.0 * one,
         "the wait is on the clock: {most_left}"
     );
+}
+
+/// Gauge 2 reads what it should and a half more, in the parts of a run named in `parts`.
+fn other_in(run: &Arc<FinderRun>, parts: &'static [&'static str]) -> Act {
+    let run = Arc::downgrade(run);
+    Box::new(move |_, x| {
+        let Some(run) = run.upgrade() else { return };
+        if part(&run).is_some_and(|p| parts.contains(&p.as_str())) {
+            x.iter_mut().skip(1).step_by(2).for_each(|v| *v *= 1.5);
+        }
+    })
+}
+
+/// A run whose limit gauge reads another response in its closing surveys, over.
+fn different_at_the_end(name: &str) -> (Bench, Value) {
+    let b = Bench::started(name, configuration(), |run| {
+        other_in(run, &["closing_survey"])
+    });
+    let v = b.until("finished");
+    (b, v)
+}
+
+/// The simulator as the next survey opens it, wrapped to do `act`.
+fn put_around(b: &Bench, act: Act) {
+    let seen = b.seen.clone();
+    *b.run.around.lock().unwrap() = Some(Box::new(move |inner| {
+        Box::new(Watched {
+            inner,
+            seen,
+            channels: 2,
+            act,
+        })
+    }));
+}
+
+fn survey_again(b: &Bench) -> Result<(), crate::protocol::MethodError> {
+    b.run.mark_again();
+    b.run.survey_again(b.arm_context())
+}
+
+fn log_lines(v: &Value) -> Vec<Value> {
+    let folder = Path::new(v["record"]["folder"].as_str().unwrap());
+    let text = std::fs::read_to_string(folder.join("log.jsonl")).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_survey_taken_again_is_added_to_the_record_and_moves_the_reading_when_it_matches() {
+    let (b, v) = different_at_the_end("again");
+    let was = v["closing"].clone();
+    assert_eq!(was["verdict"], "different", "{was}");
+    assert_eq!(was["may_survey_again"], true, "{was}");
+    let model = Path::new(v["model"]["folder"].as_str().unwrap()).join("model.json");
+    let stored = std::fs::read(&model).unwrap();
+    assert!(String::from_utf8_lossy(&stored).contains("\"different\""));
+    let entries = log_lines(&v).len();
+
+    // Still as it was at the end.
+    put_around(&b, other_in(&b.run, &["survey_again"]));
+    survey_again(&b).unwrap();
+    let v1 = b.until("finished");
+    let c = &v1["closing"];
+    let first = &c["again"][0];
+    assert_eq!(first["verdict"], "different", "{first}");
+    assert_eq!(first["by"], "Test");
+    for k in ["verdict", "label", "message", "reading"] {
+        assert_eq!(c[k], was[k], "{k}");
+    }
+    assert_eq!(c["may_survey_again"], true);
+
+    // As it was at the start.
+    survey_again(&b).unwrap();
+    let v2 = b.until("finished");
+    let c = &v2["closing"];
+    assert_eq!(c["verdict"], "came_back", "{c}");
+    assert_eq!(c["label"], "Came Back After 1 min");
+    assert_eq!(c["original"]["verdict"], "different");
+    assert_eq!(c["original"]["message"], was["message"]);
+    assert_eq!(c["may_survey_again"], false);
+    let again = c["again"].as_array().unwrap();
+    assert_eq!(again.len(), 2);
+
+    // What each of them drove is in the exposure, and nothing else of the run moved.
+    let of = |v: &Value, k: &str| v["exposure"][k].as_f64().unwrap();
+    for k in ["driven_s", "ceiling_s"] {
+        let short = if k == "driven_s" { "time_s" } else { k };
+        let added: f64 = again.iter().map(|a| a[short].as_f64().unwrap()).sum();
+        assert!(added > 0.0);
+        let total = of(&v, k) + added;
+        assert!((of(&v2, k) - total).abs() < 1e-3 * total, "{k}");
+    }
+    for k in ["end", "model", "bursts", "record"] {
+        assert_eq!(v2[k], v[k], "{k}");
+    }
+    assert_eq!(std::fs::read(&model).unwrap(), stored);
+    let lines = log_lines(&v2);
+    assert_eq!(lines.len(), entries + 2);
+    for (line, said) in lines[entries..].iter().zip(again) {
+        assert_eq!(line["kind"], "survey_again");
+        assert_eq!(&line["data"], said);
+        assert!(line["data"]["since_run_s"].as_f64().unwrap() >= 0.0);
+    }
+    assert_eq!(lines.last().unwrap()["seq"], lines.len() - 1);
+}
+
+#[test]
+fn a_survey_taken_again_can_be_stopped_and_aborted_and_is_counted() {
+    let (b, v) = different_at_the_end("again-ended");
+    for (n, outcome) in [OPERATOR_STOP, "aborted"].into_iter().enumerate() {
+        let run = Arc::downgrade(&b.run);
+        let mut read = 0;
+        put_around(
+            &b,
+            Box::new(move |seen, x| {
+                let Some(run) = run.upgrade() else { return };
+                read += x.len() / 2;
+                if read > 5 * N_PTS + 300 && seen.marked.lock().unwrap().is_none() {
+                    *seen.marked.lock().unwrap() = Some((0, 0, 0.0));
+                    run.end(outcome, "A");
+                }
+            }),
+        );
+        *b.seen.marked.lock().unwrap() = None;
+        b.seen.after.lock().unwrap().clear();
+        survey_again(&b).unwrap();
+        let v1 = b.until("finished");
+        let again = v1["closing"]["again"].as_array().unwrap();
+        assert_eq!(again.len(), n + 1);
+        let last = &again[n];
+        assert_eq!(last["verdict"], "not_measured", "{last}");
+        let words = if n == 0 {
+            "stopped by A"
+        } else {
+            "aborted by A"
+        };
+        assert!(last["message"].as_str().unwrap().contains(words), "{last}");
+        assert!(last["time_s"].as_f64().unwrap() > 0.0);
+        assert_eq!(v1["closing"]["verdict"], "different");
+        assert_eq!(v1["closing"]["may_survey_again"], true);
+        assert_eq!(v1["end"], v["end"]);
+        let (samples, written, _) = b.seen.marked.lock().unwrap().unwrap();
+        if outcome == "aborted" {
+            assert!(samples <= BLOCK, "{samples} read after the abort");
+            assert_eq!(written, 0, "driven after the abort");
+        } else {
+            let before = *b.seen.before.lock().unwrap();
+            let after = b.seen.after.lock().unwrap();
+            assert!(
+                after.last().unwrap() < &(0.05 * before),
+                "{before} {after:?}"
+            );
+        }
+    }
+    // Neither kept it from being taken to its end.
+    survey_again(&b).unwrap();
+    assert_eq!(b.until("finished")["closing"]["verdict"], "came_back");
+}
+
+#[test]
+fn a_survey_that_can_not_begin_leaves_the_run_finished_as_it_was() {
+    let (b, v) = different_at_the_end("again-refused");
+    b.run.mark_again();
+    let mut ctx = b.arm_context();
+    ctx.table.channels.truncate(1);
+    let e = b.run.survey_again(ctx).unwrap_err();
+    assert!(!e.message.is_empty());
+    let now = b.run.view().json.clone();
+    assert_eq!(now, v);
+    assert!(b.run.may_survey_again());
+    survey_again(&b).unwrap();
+    assert_eq!(b.until("finished")["closing"]["verdict"], "came_back");
 }

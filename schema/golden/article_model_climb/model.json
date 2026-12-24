@@ -1,7 +1,7 @@
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 1,
-  "content_hash": "sha256:07e14bce136a2ce14d0aabb1e47f91ac352427292aef4d0ed35b27ff92fe1402",
+  "content_hash": "sha256:48df2b74746dfa55fbd1e96ccfbb184582e28b2a38f29458d54ddfb2bc115915",
   "binary": {
     "file": "model.bin",
     "bytes": 13336,
@@ -299,6 +299,7 @@
       {"part": "closing_survey", "time_s": 4.125, "ceiling_s": 0.0425}
     ],
     "ended": "refused",
+    "closing_state": "unchanged",
     "notes": ["The next level was over a drive ceiling."]
   }
 }

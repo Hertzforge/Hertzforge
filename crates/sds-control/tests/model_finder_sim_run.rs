@@ -479,3 +479,48 @@ async fn the_climb_is_shown_as_it_happens() {
     assert_events(&b, &schema);
     record_log(end).await;
 }
+
+/// A run whose article is not back within the time allowed is surveyed again by a
+/// person: the reading moves, the one it ended with is kept, and it is asked for once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_surveys_a_finished_run_again() {
+    let schema = Schema::load();
+    let mut b = Bench::slow("again", 0.35).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config()}))
+        .await;
+    let e = b
+        .person
+        .refused("model_finder.survey_again", json!({}))
+        .await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    b.started().await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    let was = &end["closing"];
+    assert_eq!(was["verdict"], "coming_back", "{was}");
+    assert_eq!(was["size"], "drifted");
+    assert_eq!(was["may_survey_again"], true);
+
+    let begun = b.person.ok("model_finder.survey_again", json!({})).await;
+    assert_eq!(begun["state"], "running", "{begun}");
+    assert_eq!(begun["part"], "survey_again");
+    let again = b
+        .until("the survey's end", |s| {
+            s["state"] == "finished" && s["closing"]["again"][0].is_object()
+        })
+        .await;
+    let now = &again["closing"];
+    assert_eq!(now["verdict"], "came_back", "{now}");
+    assert_eq!(now["original"]["verdict"], "coming_back");
+    assert_eq!(now["original"]["message"], was["message"]);
+    assert_eq!(now["again"][0]["by"], SHELL);
+    assert_eq!(again["end"], end["end"]);
+    assert_eq!(again["surveys"][3]["part"], "survey_again");
+    let e = b
+        .person
+        .refused("model_finder.survey_again", json!({}))
+        .await;
+    assert_eq!(e["reason"], "nothing_to_survey", "{e}");
+    assert_events(&b, &schema);
+    record_log(&again).await;
+}

@@ -100,6 +100,7 @@ async fn model_finder_refuses_every_starting_verb_on_a_hardware_station() {
                 "model_finder.release",
                 json!({"action": "continue", "reason": "Go on"}),
             ),
+            ("model_finder.survey_again", json!({})),
         ];
         let refuse_all = |set: &'static str| {
             let starting = starting.clone();
@@ -192,6 +193,7 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
             "model_finder.set_ceiling",
             json!({"ceiling_percent": 50, "reason": "Lower"}),
         ),
+        ("model_finder.survey_again", json!({})),
     ] {
         let e = b.agent.refused(verb, params).await;
         assert_eq!(e["reason"], "person_only", "{verb}: {e}");

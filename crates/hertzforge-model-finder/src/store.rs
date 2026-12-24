@@ -2,7 +2,9 @@
 //! `hertzforge-article-model`.
 
 use crate::config::{at_level, FinderConfig};
-use crate::engine::{BurstKind, BurstOutcome, FinderError, LevelRecord, ModelFinder, SurveyRecord};
+use crate::engine::{
+    BurstKind, BurstOutcome, Closing, FinderError, LevelRecord, ModelFinder, SurveyRecord,
+};
 use crate::level::{band_of, rms};
 use crate::refusal::Ending;
 use crate::shape::{Shaper, Shaping};
@@ -500,6 +502,7 @@ impl Writer<'_> {
                 )
                 | None => ClimbEnd::Stopped,
             },
+            closing_state: self.run.closing().map(Closing::state),
             notes: Some(self.run.notes().to_vec()).filter(|n| !n.is_empty()),
         })
     }

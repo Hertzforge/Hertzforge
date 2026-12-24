@@ -806,9 +806,26 @@ pub struct Climb {
     pub bursts: Vec<ClimbBurst>,
     pub exposure: Vec<ClimbExposure>,
     pub ended: ClimbEnd,
+    /// How the closing survey read when the model was stored. Absent without one, or in a
+    /// model that does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closing_state: Option<ClimbClosing>,
     /// What was noted during the run, a person's reasons for going on among it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
+}
+
+/// The article at the end of a run against its opening survey, as it was measured. None of
+/// these says why it differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbClosing {
+    Unchanged,
+    /// It differed and was coming nearer, or the exposure allowed ran out.
+    NotBack,
+    /// It differed for as long as the closing surveys went on.
+    Different,
+    NotJudged,
 }
 
 /// The protections in force. One that was switched off is absent.

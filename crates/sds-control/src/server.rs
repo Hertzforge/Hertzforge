@@ -83,7 +83,7 @@ mod explorer_methods;
 #[path = "server_instruments.rs"]
 mod instrument_methods;
 #[path = "server_notes.rs"]
-mod note_methods;
+pub(crate) mod note_methods;
 pub use instrument_methods::BankProvider;
 #[path = "server_seat.rs"]
 mod seat_methods;
@@ -167,7 +167,7 @@ pub const PATHLESS_METHODS: [&str; 38] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 92] = [
+pub(crate) const DRIVE_METHODS: [&str; 93] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -230,6 +230,7 @@ pub(crate) const DRIVE_METHODS: [&str; 92] = [
     "model_finder.arm",
     "model_finder.start",
     "model_finder.release",
+    "model_finder.survey_again",
     "recorder.start",
     "recorder.arm",
     "recorder.record",
@@ -336,7 +337,7 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     model_finder.set_ceiling, model_finder.set_protection, model_finder.arm, \
     model_finder.start, model_finder.release, model_finder.stop, model_finder.abort, \
     model_finder.reset, model_finder.clear, model_finder.status, model_finder.log, \
-    model_finder.frf, model_finder.burst, model_finder.live, model_finder.frf_matrix, laws.list, laws.import, laws.check, sim.profiles, \
+    model_finder.survey_again, model_finder.frf, model_finder.burst, model_finder.live, model_finder.frf_matrix, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
@@ -3217,6 +3218,7 @@ impl Service {
             "model_finder.arm" => self.model_finder_arm(conn).await,
             "model_finder.start" => self.model_finder_start(conn).await,
             "model_finder.release" => self.model_finder_release(conn, params).await,
+            "model_finder.survey_again" => self.model_finder_survey_again(conn).await,
             "model_finder.stop" => self.model_finder_end(conn, false).await,
             "model_finder.abort" => self.model_finder_end(conn, true).await,
             "model_finder.reset" => self.model_finder_reset(conn).await,

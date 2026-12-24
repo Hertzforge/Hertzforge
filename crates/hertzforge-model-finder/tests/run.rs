@@ -5,8 +5,8 @@ mod common;
 use common::{changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Recipe, Target};
 use hertzforge_article_model::check::Verdict as CheckVerdict;
 use hertzforge_article_model::header::{
-    ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software, Source, Station,
-    Time,
+    ClimbClosing, ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software,
+    Source, Station, Time,
 };
 use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
@@ -1399,9 +1399,8 @@ fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
     assert!(f.idle());
 }
 
-/// A structure that softens and comes back in `memory_s`, climbed to the end.
-fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
-    let recipe = Recipe {
+fn recipe_that_comes_back() -> Recipe {
+    Recipe {
         family: Family::Unchanged,
         target: Target::Own,
         controls: 1,
@@ -1409,8 +1408,12 @@ fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
         limit_gauge: false,
         modes: 3,
         seed: 21,
-    };
-    let mut c = Case::new(recipe, Grid::quick());
+    }
+}
+
+/// A structure that softens and comes back in `memory_s`, climbed to the end.
+fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
+    let mut c = Case::new(recipe_that_comes_back(), Grid::quick());
     let backend = with_memory(&mut c, 0.08, memory_s, from);
     let mut cfg = c.config();
     cfg.survey.closing_allowance_s = allowance_s;
@@ -1510,7 +1513,105 @@ fn a_structure_changed_for_good_is_called_changed_when_the_time_allowed_is_over(
     let driven = c.after_s() + c.last().0.time_s;
     assert!(driven <= 300.0 && driven + one > 300.0, "{driven}");
     let notes = f.notes().join(" ");
-    assert!(notes.contains("the climb changed the article"), "{notes}");
+    assert!(
+        notes.contains("different at the end of the run")
+            && notes.contains("did not see it coming back")
+            && !notes.contains("the climb changed"),
+        "{notes}"
+    );
+}
+
+/// What a run was, to be the same after a survey was taken again.
+fn as_it_ended(f: &ModelFinder) -> (String, usize, usize, Vec<String>) {
+    let c = f.closing().unwrap();
+    let state = format!("{:?} {:?} {}", f.state(), c.last().1.verdict, c.coming_back);
+    (state, c.taken.len(), f.bursts().len(), f.notes().to_vec())
+}
+
+/// Play the survey that was begun, and say what it came to.
+fn surveyed_again(f: &mut ModelFinder) -> Result<CheckVerdict, String> {
+    assert!(matches!(f.state(), FinderState::SurveyAgain));
+    run(f);
+    let last = f.surveys_again().last().unwrap();
+    last.outcome
+        .as_ref()
+        .map(|c| c.verdict)
+        .map_err(Clone::clone)
+}
+
+#[test]
+fn a_survey_taken_again_shows_an_article_that_came_back_and_leaves_the_run_as_it_was() {
+    let mut f = that_comes_back(40.0, 1.0, 1.0);
+    let (m, _folder) = stored(&f, "not-back");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::NotBack));
+    let (was, spent) = (as_it_ended(&f), f.exposure_s());
+    f.release_station();
+    assert!(f.may_survey_again());
+    // The same structure after a rest.
+    let mut c = Case::new(recipe_that_comes_back(), Grid::quick());
+    let mut rested = || with_memory(&mut c, 0.08, 40.0, 1.0);
+    f.survey_again(rested(), 1.8e9).unwrap();
+    assert_eq!(surveyed_again(&mut f), Ok(CheckVerdict::Current));
+    assert_eq!(as_it_ended(&f), was, "the run itself is as it ended");
+    let survey = f.surveys_again()[0].survey;
+    assert_eq!(survey.started_unix, 1.8e9);
+    let opening = f.opening()[1];
+    assert!(survey.time_s >= opening.time_s && survey.ceiling_s < 2.0 * opening.ceiling_s);
+    assert!((f.exposure_s() - spent - survey.ceiling_s).abs() < 1e-9);
+    // It matched: there is nothing left to look for.
+    assert!(!f.may_survey_again());
+    let again = f.survey_again(rested(), 1.9e9);
+    assert!(matches!(again, Err(FinderError::BadState(_))));
+}
+
+#[test]
+fn a_survey_taken_again_still_reads_a_lasting_change_and_may_be_stopped() {
+    let mut f = changed_for_good(None, 1.0);
+    let (m, _folder) = stored(&f, "different");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::Different));
+    let was = as_it_ended(&f);
+    let c = case(Family::Unchanged);
+    let after = changed(&c.structure, 0.04, 0.0);
+    f.survey_again(Box::new(c.sim(&after)), 1.8e9).unwrap();
+    assert_eq!(surveyed_again(&mut f), Ok(CheckVerdict::Changed));
+    assert!(f.may_survey_again());
+    // Stopped by a person, by the ramp and at once: what was driven is counted.
+    for abort in [false, true] {
+        let spent = f.exposure_s();
+        f.survey_again(Box::new(c.sim(&after)), 1.8e9).unwrap();
+        for _ in 0..4 {
+            f.step(1.8e9).unwrap();
+        }
+        if abort {
+            f.abort("abort asked");
+        } else {
+            f.drive_ramp().unwrap().request_stop();
+            f.step(1.8e9).unwrap();
+        }
+        assert!(
+            f.idle() && f.drive_ramp().is_none(),
+            "the station is let go of"
+        );
+        let last = f.surveys_again().last().unwrap();
+        assert!(last.outcome.is_err() && last.survey.time_s > 0.0);
+        assert!((f.exposure_s() - spent - last.survey.ceiling_s).abs() < 1e-9);
+        assert_eq!(as_it_ended(&f), was);
+        assert!(f.may_survey_again());
+    }
+}
+
+#[test]
+fn an_article_that_matched_is_not_surveyed_again() {
+    let mut f = that_comes_back(5.0, 1.0, 300.0);
+    let (m, _folder) = stored(&f, "matched");
+    let climb = m.header().climb.as_ref().unwrap();
+    assert_eq!(climb.closing_state, Some(ClimbClosing::Unchanged));
+    assert!(!f.may_survey_again());
+    let c = case(Family::Unchanged);
+    let again = f.survey_again(Box::new(c.sim(&c.structure)), 1.8e9);
+    assert!(matches!(again, Err(FinderError::BadState(_))));
 }
 
 #[test]

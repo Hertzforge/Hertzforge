@@ -113,9 +113,30 @@ and `closing.after_s` how many seconds after the climb the last one began.
 | `closing.verdict` | Label | Meaning |
 |---|---|---|
 | `current` | Unchanged by This Run | The last survey matches the opening one. When it took several, the message says how long the article needed |
-| `coming_back` | Not Back Within the Time Allowed | None matched, and the article is not shown to be changed: it moved toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again |
-| `drifted`, `changed` | Drifted, Changed by This Run | None matched in all the time allowed, and the article did not come nearer in it |
+| `coming_back` | Not Back Within the Time Allowed | None matched. The article moved toward what it was, or the exposure budget ended the wait early. Let it rest and survey it again |
+| `different` | Different at the End of the Run | None matched in all the time allowed, and the article did not come nearer in it. A low-level survey later will show whether it recovers |
+| `came_back` | Came Back After N min | A survey taken again after the run matches the opening one |
 | `not_judged_setup`, `not_judged_burst` | Not Judged | An input or a drive changed, or the averages scatter as much as the difference read |
+
+For an article that differs, `closing.size` is `drifted` or `changed`: how large the difference is
+against the two gates. No verdict names a cause. An article that recovers slowly and one that is changed for good can read
+alike for as long as the closing surveys run.
+
+**Surveying again.** `model_finder.survey_again` takes one more low-level survey of a finished run's
+article and compares it with the opening one. It is for a run whose closing survey did not match, while
+`closing.may_survey_again` is true, and a person has to ask for it. Leave the article mounted as it was,
+give it time, and ask as often as needed. The drives come on as soon as it is asked for. It can be
+stopped or aborted like a run.
+
+- One that matches moves the reading to Came Back After N min, counted from the end of the run. The
+  reading the run ended with stays in `closing.original`.
+- One that does not match is kept as Still Different After N min and changes nothing else.
+- Each is in `closing.again`, with its drive in the exposure, and is appended to the log in the run's
+  folder. The model says in `climb.closing_state` how the closing surveys read when it was stored, and
+  that is not changed later.
+- The channel table must be as it was for the run. Configuring, resetting or clearing the run, or closing the
+  service, ends the chance to survey it again.
+- The simulator starts afresh for each survey, so a simulated article is always found rested.
 
 ## Holds
 
@@ -169,7 +190,7 @@ are stored.
 | `configure`, `reset`, `clear` | May, at the level that prepares tests |
 | `arm`, `start` | May, at the level that runs tests and with the run approved |
 | `stop`, `abort` | May at every level, while it holds the seat |
-| `release`, `set_ceiling`, `set_protection` | Refused `person_only`, at every level |
+| `release`, `set_ceiling`, `set_protection`, `survey_again` | Refused `person_only`, at every level |
 
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap
@@ -181,7 +202,7 @@ until a person configures or clears.
 
 | `reason` | When |
 |---|---|
-| `simulator_only` | `arm`, `start` or `release` with hardware selected |
+| `simulator_only` | `arm`, `start`, `release` or `survey_again` with hardware selected |
 | `person_only`, `protected_setting` | An agent asked for what is a person's |
 | `config_invalid` | The configuration has errors, or the channel table changed since it was accepted. `detail` has each |
 | `ceiling_needs_person` | A configuration asks for a ceiling over 75 percent. It is an error of the check |
@@ -190,6 +211,7 @@ until a person configures or clears.
 | `arm_refused` | The station or the law could not be opened |
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
+| `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
 | `nothing_measured`, `no_such_channel`, `no_such_burst` | A spectrum that does not exist was asked for |
 
 A run that has started can also end by name, before its climb. Its `end.outcome` is then `failed`, the
@@ -210,7 +232,7 @@ for `climb_ended`, and `not_reached` for a `completed` run that went on without 
 ## Where It Runs
 
 Model Finder runs only with the simulator selected. With any other station, real or a driver's
-simulated devices, `arm`, `start` and `release` are refused `simulator_only`. No configuration,
+simulated devices, `arm`, `start`, `release` and `survey_again` are refused `simulator_only`. No configuration,
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 

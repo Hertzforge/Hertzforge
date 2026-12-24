@@ -248,6 +248,17 @@ def _problems(written: str, raw: bytes) -> list[str]:
              'the verdict of a burst')
     need(all(row.get('burst', -1) < len(climb['bursts']) for row in climb['exposure']),
          'the exposure of a burst')
+    if 'closing_state' in climb:
+        read, gates = m['surveys'].get('closing_reading'), m['surveys']['gates']
+        need(read is not None, 'a closing state with no closing survey')
+        if read is not None:
+            worst = max(at['value'] for at in (read['worst_third_octave'],
+                                               read.get('worst_gauge', {'value': 0})))
+            same = (worst < gates['current_below'] and worst <= gates['changed_above']
+                    and not (read['resonances_appeared'] or read['resonances_gone']
+                             or read.get('gauges_not_judged')))
+            need({'unchanged': same, 'not_judged': True}.get(climb['closing_state'], not same),
+                 'the closing state')
     need(len(shapes) == len(list(_pointers(m))), 'every array has a shape')
     size = {'f8': 8, 'c16': 16, 'i4': 4, 'u1': 1}
     end = filled = 8

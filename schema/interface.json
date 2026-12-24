@@ -5489,6 +5489,24 @@
         ]
       },
       {
+        "name": "model_finder.survey_again",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modelFinderStatus"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
         "name": "model_finder.stop",
         "class": "stop",
         "min_level": 0,

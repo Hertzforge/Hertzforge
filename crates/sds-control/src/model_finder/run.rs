@@ -19,6 +19,7 @@ use crate::random::backend::{self, Interruptible};
 use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
 use crate::record::{LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::server::note_methods::append_to_folder;
 use crate::station;
 use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
 use hertzforge_channel_table::ChannelTable;
@@ -28,10 +29,10 @@ use hertzforge_model_finder::{
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
-use hertzforge_station::{BackendKind, SimPlantSpec, StationSpec};
+use hertzforge_station::{BackendKind, SimPlantSpec, StationBackend, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -162,6 +163,10 @@ pub struct FinderRun {
     /// The hold the run waits at, as the state names it, and why.
     hold: Mutex<Option<(&'static str, String)>>,
     over: Mutex<Option<Over>>,
+    /// The engine of a run whose survey may be taken again.
+    kept: Mutex<Option<Kept>>,
+    /// A run that is over is being surveyed again.
+    surveying: AtomicBool,
     publishing: Mutex<()>,
     /// Put around the simulator as the run opens it, so that a test can act on what the
     /// run reads and watch what it drives.
@@ -244,6 +249,8 @@ impl FinderRun {
             request: Mutex::new(None),
             hold: Mutex::new(None),
             over: Mutex::new(None),
+            kept: Mutex::new(None),
+            surveying: AtomicBool::new(false),
             publishing: Mutex::new(()),
             #[cfg(test)]
             around: Mutex::new(None),
@@ -264,12 +271,12 @@ impl FinderRun {
         self.shared.view()
     }
 
-    /// Publish `v`. A run that has finished stays finished, and one that was asked to
+    /// Publish `v`. A run that has finished stays finished unless it is surveyed again, and one that was asked to
     /// end shows it from then on, whichever thread is the last to publish.
     fn publish(&self, mut v: FinderView) {
         let _one = lock(&self.publishing);
         let now = self.view();
-        if now.state == "finished" {
+        if now.state == "finished" && !self.surveying.load(Ordering::SeqCst) {
             return;
         }
         if v.is_live() && self.requested().is_some() {
@@ -453,15 +460,15 @@ impl FinderRun {
         self.finish(live, end);
     }
 
-    /// The station, the engine and the record, armed. Nothing is driven.
-    fn open(&self, ctx: ArmContext) -> Result<Live, MethodError> {
+    /// The simulator, built for this run.
+    fn station(&self, ctx: &ArmContext) -> Result<(StationBackend, StationSpec), MethodError> {
         let fs = self.ready.loop_cfg.fs_hz;
-        let table = ctx.table;
+        let table = &ctx.table;
         let arm_refused = |m: String| refuse("arm_refused", m);
         let sim = match &ctx.plant {
-            Some(p) => station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None),
+            Some(p) => station::sim_spec(fs, Some(&station::given_plant_on(p, fs, table)?), None),
             None => {
-                let (inputs, drives) = crate::mimo::adapter::sim_size(&table);
+                let (inputs, drives) = crate::mimo::adapter::sim_size(table);
                 let plant =
                     crate::mimo::adapter::sim_plant_for(inputs, drives).ok_or_else(|| {
                         arm_refused(crate::mimo::adapter::sim_size_words(inputs, drives))
@@ -483,15 +490,24 @@ impl FinderRun {
             ..StationSpec::default()
         };
         // The simulator by name, whatever is selected by now.
-        let built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
             .map_err(station::build_refusal)?;
         super::simulator_only(built.station)?;
-        let station = built.backend;
         #[cfg(test)]
-        let station = match lock(&self.around).take() {
-            Some(around) => around(station),
-            None => station,
-        };
+        if let Some(around) = lock(&self.around).take() {
+            built.backend = around(built.backend);
+        }
+        Ok((built, spec))
+    }
+
+    /// The station, the engine and the record, armed. Nothing is driven.
+    fn open(&self, ctx: ArmContext) -> Result<Live, MethodError> {
+        let fs = self.ready.loop_cfg.fs_hz;
+        let arm_refused = |m: String| refuse("arm_refused", m);
+        let (built, spec) = self.station(&ctx)?;
+        let table = ctx.table;
+        let station = built.backend;
         let caps = station.caps();
         let streams_off = if !self.wire.first().record.streams {
             Some("switched off in the setup".to_owned())
@@ -721,7 +737,7 @@ impl FinderRun {
                 FinderState::Held(_) => {}
                 _ => {
                     self.tell(live, "running", false);
-                    self.pace(live, began, frame);
+                    self.pace(live.speed, began, frame);
                 }
             }
         }
@@ -732,12 +748,12 @@ impl FinderRun {
     }
 
     /// Wait until the frames a step played would have been over, watching for a request.
-    fn pace(&self, live: &Live, began: Instant, from: u64) {
-        if live.speed <= 0.0 {
+    fn pace(&self, speed: f64, began: Instant, from: u64) {
+        if speed <= 0.0 {
             return;
         }
         let played = self.frame().saturating_sub(from) as f64 / self.ready.loop_cfg.fs_hz;
-        let until = began + Duration::from_secs_f64((played / live.speed).min(60.0));
+        let until = began + Duration::from_secs_f64((played / speed).min(60.0));
         while self.requested().is_none() {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -1127,12 +1143,213 @@ impl FinderRun {
         );
         self.shared.detach_record();
         let map = records::end_map(&live.run_uid, &v.json, Some(self.frame()));
-        // The engine goes first: the station is stopped and the taps are closed.
-        let Live { finder, record, .. } = live;
-        drop(finder);
+        // The station goes first: it is stopped and the taps are closed.
+        let Live {
+            mut finder,
+            record,
+            status,
+            folder,
+            ..
+        } = live;
+        finder.release_station();
+        if finder.may_survey_again() {
+            *lock(&self.kept) = Some(Kept {
+                finder,
+                status,
+                folder,
+                again: Vec::new(),
+            });
+        }
         record.finish(map);
         self.publish(v);
         *lock(&self.over) = Some(over);
+    }
+
+    // ---- a survey after the run ------------------------------------------------------------
+
+    /// Whether the survey may be taken again, as the state says it.
+    pub fn may_survey_again(&self) -> bool {
+        self.view().json["closing"]["may_survey_again"] == true
+    }
+
+    /// The run is about to be surveyed again: a stop from here on is for the survey.
+    pub fn mark_again(&self) {
+        *lock(&self.request) = None;
+        self.signal.store(backend::NONE, Ordering::SeqCst);
+        self.surveying.store(true, Ordering::SeqCst);
+        self.mark_starting();
+    }
+
+    /// Take the survey once more, on a thread of its own, and wait until it has begun. A
+    /// refusal leaves the run finished as it was.
+    pub fn survey_again(self: &Arc<Self>, ctx: ArmContext) -> Result<(), MethodError> {
+        let (reply, answer) = mpsc::channel();
+        let run = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("model-finder {} again", self.id))
+            .spawn(move || run.again_thread(ctx, reply));
+        match spawned {
+            Err(e) => {
+                self.finished_again((*self.view()).clone());
+                Err(MethodError::internal(format!(
+                    "the survey's thread could not start: {e}"
+                )))
+            }
+            Ok(_) => answer
+                .recv()
+                .unwrap_or_else(|_| Err(MethodError::internal("the survey failed as it began"))),
+        }
+    }
+
+    /// The run is finished again, with `v`.
+    fn finished_again(&self, mut v: FinderView) {
+        let _one = lock(&self.publishing);
+        *lock(&self.ramp) = None;
+        lock(&self.spectra).live = None;
+        v.set("finished");
+        v.json["part"] = Value::Null;
+        self.shared.publish(&self.id, v);
+        self.surveying.store(false, Ordering::SeqCst);
+    }
+
+    fn again_thread(&self, ctx: ArmContext, reply: Reply) {
+        let mut v = (*self.view()).clone();
+        let refused = |mut v: FinderView, e: MethodError, lost: bool| {
+            if lost {
+                v.json["closing"]["may_survey_again"] = Value::from(false);
+            }
+            self.shared
+                .add_log("survey_again", format!("survey refused: {}", e.message));
+            self.finished_again(v);
+            let _ = reply.send(Err(e));
+        };
+        let Some(mut kept) = lock(&self.kept).take() else {
+            let e = refuse("nothing_to_survey", "What this run measured is gone.");
+            return refused(v, e, true);
+        };
+        match guarded(|| self.begin_again(&mut kept.finder, &ctx)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                *lock(&self.kept) = Some(kept);
+                return refused(v, e, false);
+            }
+            Err(why) => {
+                let e = MethodError::internal(format!("the survey failed as it began: {why}"));
+                return refused(v, e, true);
+            }
+        }
+        self.shared.add_log_data(
+            "operator",
+            format!("survey taken again by {}", ctx.by),
+            Some(json!({"action": "survey_again", "by": ctx.by})),
+        );
+        self.tell_again(&kept.finder, &v);
+        let _ = reply.send(Ok(()));
+        let failed = guarded(|| self.play_again(&mut kept.finder, &v, ctx.sim_speed)).err();
+        let entry = match (&failed, kept.finder.surveys_again().last()) {
+            (None, Some(a)) => {
+                let after =
+                    a.survey.started_unix - v.json["end"]["at_unix"].as_f64().unwrap_or(0.0);
+                let ended = self.requested().filter(|_| a.outcome.is_err()).map(|r| {
+                    let how = if r.outcome == "aborted" {
+                        "aborted"
+                    } else {
+                        "stopped"
+                    };
+                    format!("It was {how} by {}.", r.by)
+                });
+                view::again_json(&self.facts, a, after, &ctx.by, ended)
+            }
+            (why, _) => {
+                // The engine cannot be used after a fault in it.
+                let why = why.as_deref().unwrap_or("no survey was played");
+                self.shared
+                    .add_log("survey_again", format!("the survey failed: {why}"));
+                v.json["closing"]["may_survey_again"] = Value::from(false);
+                return self.finished_again(v);
+            }
+        };
+        self.shared
+            .add_log("survey_again", entry["message"].as_str().unwrap_or(""));
+        kept.again.push(entry.clone());
+        if let Err(why) = append_again(&kept, &entry) {
+            let words = format!("The survey taken again is not in the run's log: {why}.");
+            self.shared.add_log("record", words.clone());
+            v.json["record"]["problem"] = Value::from(words);
+        }
+        self.measured_again(&kept.finder, &mut v);
+        view::add_again(&mut v.json["closing"], &kept.again);
+        *lock(&self.kept) = Some(kept).filter(|k| k.finder.may_survey_again());
+        self.finished_again(v);
+    }
+
+    /// The simulator opened again and the survey begun on it. Nothing is driven yet.
+    fn begin_again(&self, finder: &mut ModelFinder, ctx: &ArmContext) -> Result<(), MethodError> {
+        let (built, _) = self.station(ctx)?;
+        // Its samples are not kept: the record's streams are closed.
+        let tap = |n: usize| tap::pair(n, rrec::TAP_BLOCK_FRAMES, 1).0;
+        self.shared.station_frame.store(0, Ordering::SeqCst);
+        let recorded = Recording::wrap(
+            built.backend,
+            tap(rrec::input_rows(&ctx.table).len()),
+            tap(rrec::drive_rows(&ctx.table).len()),
+            self.shared.station_frame.clone(),
+        );
+        let backend = RunStation::wrap(Interruptible::wrap(recorded, self.signal.clone()), None);
+        finder
+            .survey_again(backend, now_unix())
+            .map_err(|e| refuse("arm_refused", format!("The station refused to arm: {e}.")))?;
+        *lock(&self.ramp) = finder.drive_ramp();
+        // One asked for before there was a ramp to ask it of.
+        if let (Some(_), Some(ramp)) = (self.requested(), finder.drive_ramp()) {
+            ramp.request_stop();
+        }
+        Ok(())
+    }
+
+    fn play_again(&self, finder: &mut ModelFinder, was: &FinderView, speed: f64) {
+        let mut sent = Instant::now();
+        loop {
+            // The engine is only aborted while the survey is on: the run itself has ended.
+            if finder.idle() {
+                return;
+            }
+            if self.requested().is_some_and(|r| r.outcome == "aborted") {
+                return finder.abort("abort asked");
+            }
+            let (began, frame) = (Instant::now(), self.frame());
+            if let (Err(e), false) = (finder.step(now_unix()).map(|_| ()), finder.idle()) {
+                finder.abort(&e.to_string());
+            }
+            if sent.elapsed() >= TICK && !finder.idle() {
+                sent = Instant::now();
+                self.tell_again(finder, was);
+            }
+            self.pace(speed, began, frame);
+        }
+    }
+
+    /// The members of the state a survey taken again adds to.
+    fn measured_again(&self, finder: &ModelFinder, v: &mut FinderView) {
+        let bursts = v.json["bursts"].as_array().cloned().unwrap_or_default();
+        let mut now = view::measured_json(finder, &self.facts, &bursts, true);
+        for k in ["progress", "surveys", "exposure"] {
+            v.json[k] = now.remove(k).unwrap_or_default();
+        }
+        v.json["clock"]["driven_s"] = v.json["exposure"]["driven_s"].clone();
+    }
+
+    fn tell_again(&self, finder: &ModelFinder, was: &FinderView) {
+        lock(&self.spectra).live =
+            view::live_spectra(finder, &self.facts, view::SURVEY_AGAIN, None);
+        let mut v = was.clone();
+        v.set("running");
+        v.json["part"] = Value::from(view::SURVEY_AGAIN);
+        let now = finder.surveying_again().map_or(0.0, |s| s.time_s);
+        let driven = v.json["clock"]["driven_s"].as_f64().unwrap_or(0.0);
+        v.json["clock"]["driven_s"] = num(driven + now);
+        v.json["clock"]["left_s"] = num((self.facts.planned_s.0 - now).max(0.0));
+        self.publish(v);
     }
 
     /// The model stored in the run's folder, or why there is none.
@@ -1208,6 +1425,32 @@ impl Live {
         json!({"folder": self.folder.display().to_string(), "streams": self.streams,
                "problem": self.status.problem()})
     }
+}
+
+/// What is kept of a run that is over, for a survey taken again.
+struct Kept {
+    finder: ModelFinder,
+    status: Arc<RecordStatus>,
+    folder: PathBuf,
+    /// The surveys taken again so far, as the state says them.
+    again: Vec<Value>,
+}
+
+/// Add a survey taken again to the log of the run's folder, once its record is closed.
+fn append_again(kept: &Kept, entry: &Value) -> Result<(), String> {
+    let until = Instant::now() + CALL_WAIT;
+    while !kept.status.finished() {
+        if Instant::now() > until {
+            return Err("the record is still being closed".into());
+        }
+        std::thread::sleep(POLL);
+    }
+    let line = json!({"at_unix": num(now_unix()), "frame": null, "kind": "survey_again",
+                      "text": entry["message"], "data": entry});
+    let Value::Object(line) = line else {
+        return Ok(());
+    };
+    append_to_folder(&kept.folder, line).map(|_| ())
 }
 
 /// How a run ended.

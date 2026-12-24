@@ -1290,6 +1290,12 @@ protection (`operator`, with `data.by` and `data.reason`), the arm and the
 start, each part and each burst with its verdict, each hold and its release,
 a stop or an abort and who asked, the stored model and the outcome.
 
+An entry of kind `survey_again` is a survey a person took again after the run
+(`model_finder.survey_again`), appended after `end.json` with the next `seq`:
+its `data` is the entry of `closing.again` in schema/PROTOCOL.md, with the time
+since the run, the reading and the drive it took. Its samples are not kept, and
+the rest of the folder, the closing reading and the model with it, is unchanged.
+
 The analysis side opens the folder as a random vibration run: the inputs and
 drives as time histories with their channel table, and the results as arrays in
 the run record. It has no specification, since a Model Finder run controls to

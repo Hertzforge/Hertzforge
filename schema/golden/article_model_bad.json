@@ -347,6 +347,21 @@
       "set": {"/climb/protections/measured_limit/early_db": -1}
     },
     {
+      "why": "a closing state its reading does not give",
+      "base": "article_model_climb",
+      "set": {"/climb/closing_state": "different"}
+    },
+    {
+      "why": "an unchanged article whose closing reading is over the gates",
+      "base": "article_model_climb",
+      "set": {"/surveys/closing_reading/worst_third_octave/value": 0.5}
+    },
+    {
+      "why": "a closing state with no closing survey",
+      "base": "article_model_climb",
+      "remove": ["/surveys/closing", "/surveys/closing_reading"]
+    },
+    {
       "why": "a measured direction with no power",
       "base": "article_model_partial",
       "bytes": [[28416, "01000000"]]

@@ -11,6 +11,7 @@
 use crate::blocks;
 use crate::header::*;
 use crate::json::sha256;
+use crate::ledger::Verdict;
 use crate::model::{is_newer, BINARY_FILE, CONVENTION, MAGIC};
 use crate::response::Known;
 use crate::{need, ArticleModel, HermitianStack, ModelError, C64};
@@ -262,6 +263,25 @@ pub(crate) fn schema(h: &Header) -> Check {
             "climb: minor version 0 has no such member".into()
         })?;
         climb(c)
+    })
+}
+
+/// The closing state is of a closing survey, and says what its reading does.
+fn closing_state(c: &Climb, s: &Surveys) -> Check {
+    let Some(state) = c.closing_state else {
+        return Ok(());
+    };
+    let reading = s.closing_reading.as_ref().ok_or_else(|| {
+        ModelError::Rule("climb.closing_state: there is no closing survey".into())
+    })?;
+    let current = s.gates.judge(reading) == Verdict::Current;
+    let agrees = match state {
+        ClimbClosing::Unchanged => current,
+        ClimbClosing::NotBack | ClimbClosing::Different => !current,
+        ClimbClosing::NotJudged => true,
+    };
+    need(agrees, || {
+        "climb.closing_state is not what surveys.closing_reading and the gates give".into()
     })
 }
 
@@ -816,6 +836,9 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
             "climb.exposure names a burst that is not there".into()
         })?;
     }
+    h.climb
+        .as_ref()
+        .map_or(Ok(()), |c| closing_state(c, &h.surveys))?;
     gates_in_order("surveys.gates", &h.surveys.gates)?;
     let timing = h.levels[h.storage.timing_level].random.as_ref();
     need(timing.is_some_and(|r| r.delay.applied_s == 0.0), || {

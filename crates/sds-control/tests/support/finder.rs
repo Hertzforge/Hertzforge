@@ -245,6 +245,14 @@ impl Bench {
         Bench::on(name, &structure(&plant), rows(), speed, LONG).await
     }
 
+    /// [`Bench::new`], unpaced, with a structure that is still coming back when the closing
+    /// surveys end.
+    pub async fn slow(name: &str, fraction: f64) -> Bench {
+        let mut plant = softening(StandardPlant::Modal4x4.build(), fraction);
+        plant.softening.as_mut().unwrap().smoothing = 0.004;
+        Bench::on(name, &structure(&plant), rows(), 0.0, LONG).await
+    }
+
     /// On the structure of the plant file `plant`, with the table `rows`; a run nobody
     /// controls goes on for `grace`.
     pub async fn on(name: &str, plant: &Value, rows: Value, speed: f64, grace: Duration) -> Bench {

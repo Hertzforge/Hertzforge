@@ -24,7 +24,7 @@ use hertzforge_article_model::check::{
     gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
 };
 use hertzforge_article_model::delay::{self, DelayFit};
-use hertzforge_article_model::header::{ChannelRow, Gates, Law, Reading};
+use hertzforge_article_model::header::{ChannelRow, ClimbClosing, Gates, Law, Reading};
 use hertzforge_breakpoints::LineSpectrum;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::Backend;
@@ -106,6 +106,8 @@ pub enum FinderState {
     OpeningSurvey(u8),
     Climb,
     ClosingSurvey,
+    /// The run was over, and its survey is taken once more ([`ModelFinder::survey_again`]).
+    SurveyAgain,
     /// The drives are at zero and the run waits for a person.
     Held(Hold),
     /// Over, with what ended the climb.
@@ -258,8 +260,8 @@ pub struct Closing {
     /// Every survey taken, each judged against the first of the run on the opening's
     /// gates. The last one is the result.
     pub taken: Vec<(SurveyRecord, Check)>,
-    /// None matched, and the article is not known to be changed: it moved toward what it
-    /// was, or the exposure budget ended the wait before the time allowed was over.
+    /// None matched, and the article moved toward what it was, or the exposure budget ended
+    /// the wait before the time allowed was over.
     pub coming_back: bool,
 }
 
@@ -273,6 +275,40 @@ impl Closing {
         let before = &self.taken[..self.taken.len() - 1];
         before.iter().fold(0.0, |sum, (s, _)| sum + s.time_s)
     }
+
+    /// Seconds of drive of all the surveys.
+    pub fn driven_s(&self) -> f64 {
+        self.taken.iter().fold(0.0, |sum, (s, _)| sum + s.time_s)
+    }
+
+    /// What was measured. An article that is slow to come back and one that is changed for
+    /// good can read alike here, so it names no cause.
+    pub fn state(&self) -> ClimbClosing {
+        match self.last().1.verdict {
+            CheckVerdict::Current => ClimbClosing::Unchanged,
+            CheckVerdict::Drifted | CheckVerdict::Changed if self.coming_back => {
+                ClimbClosing::NotBack
+            }
+            CheckVerdict::Drifted | CheckVerdict::Changed => ClimbClosing::Different,
+            _ => ClimbClosing::NotJudged,
+        }
+    }
+}
+
+/// A survey taken again on a run that was over.
+#[derive(Debug, Clone)]
+pub struct SurveyAgain {
+    pub survey: SurveyRecord,
+    /// Judged against the first survey of the run on the opening's gates, or why it could
+    /// not be taken to its end.
+    pub outcome: Result<Check, String>,
+}
+
+/// The survey now being taken again, and what the run goes back to.
+#[derive(Debug, Clone)]
+struct TakenAgain {
+    ending: Ending,
+    survey: SurveyRecord,
 }
 
 /// What follows a closing survey.
@@ -418,6 +454,8 @@ pub struct ModelFinder {
     /// What the first closing survey measured.
     first_closing: Option<InHand>,
     closing: Option<Closing>,
+    again: Option<TakenAgain>,
+    surveys_again: Vec<SurveyAgain>,
     // The climb.
     rungs: Vec<Rung>,
     tries: usize,
@@ -497,6 +535,8 @@ impl ModelFinder {
             closings: Vec::new(),
             first_closing: None,
             closing: None,
+            again: None,
+            surveys_again: Vec::new(),
             tries: 0,
             last: None,
             last_way: Vec::new(),
@@ -770,6 +810,9 @@ impl ModelFinder {
 
     /// Bring the drives to zero now and end the run.
     pub fn abort(&mut self, why: &str) {
+        if self.again.is_some() {
+            return self.end_again(Err(format!("It was ended: {why}.")));
+        }
         let playing = self.playing.is_some();
         if let Some(p) = self.player.as_mut() {
             if playing {
@@ -822,6 +865,117 @@ impl ModelFinder {
             Hold::NotJudged(_) | Hold::NotRepeatable => self.next_part(),
         }
         Ok(())
+    }
+
+    /// Let go of the station of a run that is over: its drives are at zero, and what was
+    /// measured is kept.
+    pub fn release_station(&mut self) {
+        if self.over() {
+            self.player = None;
+        }
+    }
+
+    /// Whether [`Self::survey_again`] has something to look at: a run that ended with a
+    /// closing survey that did not match, and has not matched since.
+    pub fn may_survey_again(&self) -> bool {
+        let matches = |c: &Check| c.verdict == CheckVerdict::Current;
+        let closing = self.closing.as_ref();
+        let last = self.surveys_again.last().map(|a| a.outcome.as_ref());
+        matches!(self.state, FinderState::Done(_))
+            && closing.is_some_and(|c| !matches(&c.last().1))
+            && !last.is_some_and(|c| c.is_ok_and(matches))
+    }
+
+    /// Take the opening survey once more, at its own level, on a run that is over. Its
+    /// steps are [`Self::step`]'s, and at its end the station is let go of again. It adds to
+    /// the exposure and changes neither the closing result nor the model.
+    pub fn survey_again(
+        &mut self,
+        backend: Box<dyn Backend>,
+        unix: f64,
+    ) -> Result<(), FinderError> {
+        let ending = match &self.state {
+            FinderState::Done(ending) if self.may_survey_again() => ending.clone(),
+            _ => {
+                return Err(FinderError::BadState(
+                    "there is nothing to survey again: the run is not over, or its article \
+                     matches its opening survey"
+                        .into(),
+                ))
+            }
+        };
+        // Another stretch of noise than any before it.
+        self.plays += 1;
+        let mut lc = self.lc.clone();
+        lc.cola_seed = self.next_seed();
+        let player = Player::open(&self.cfg, &self.table, &lc, backend, self.station);
+        let mut player = player.map_err(FinderError::Station)?;
+        player.find_lag();
+        self.player = Some(player);
+        self.playing = None;
+        self.rest = 0;
+        let survey = SurveyRecord {
+            started_unix: unix,
+            time_s: 0.0,
+            ceiling_s: 0.0,
+        };
+        self.again = Some(TakenAgain { ending, survey });
+        self.state = FinderState::SurveyAgain;
+        Ok(())
+    }
+
+    /// The surveys taken again so far.
+    pub fn surveys_again(&self) -> &[SurveyAgain] {
+        &self.surveys_again
+    }
+
+    /// The survey now being taken again, as far as it has got.
+    pub fn surveying_again(&self) -> Option<SurveyRecord> {
+        self.again.as_ref().map(|a| a.survey)
+    }
+
+    fn again_step(&mut self, unix: f64) -> Result<(), FinderError> {
+        let ramp = self.drive_ramp();
+        if let Some(ramp) = ramp.filter(|r| r.stop_requested().is_some()) {
+            // The drives come down before the station is let go of.
+            let down = match self.playing.is_some() && ramp.moving() {
+                true => self.play_out(),
+                false => Ok(()),
+            };
+            self.end_again(Err("It was stopped.".into()));
+            return down;
+        }
+        let did = self.survey_step(None, unix);
+        let why = match (&did, &self.state) {
+            (Err(e), _) => e.to_string(),
+            (_, FinderState::Held(Hold::SurveyOverLimit(at))) => format!(
+                "Gauge {} read {:.1} dB over its limit at {:.1} Hz.",
+                self.cfg.gauges()[at.gauge],
+                at.over_db,
+                at.line as f64 * self.df_hz
+            ),
+            (_, FinderState::Held(_)) => "An input was overloaded.".into(),
+            (_, FinderState::Aborted(_)) => "The station or a protection stopped it.".into(),
+            _ => return Ok(()),
+        };
+        self.end_again(Err(why));
+        Ok(())
+    }
+
+    /// The survey taken again is over: the station is let go of and the run is as it was.
+    fn end_again(&mut self, outcome: Result<Check, String>) {
+        let Some(again) = self.again.take() else {
+            return;
+        };
+        if let Some(mut p) = self.player.take() {
+            p.stop(0);
+        }
+        self.playing = None;
+        self.surveys_again.push(SurveyAgain {
+            survey: again.survey,
+            outcome,
+        });
+        self.state = FinderState::Done(again.ending);
     }
 
     /// End the climb at a hold. The closing survey still runs, unless it is what was held.
@@ -879,6 +1033,9 @@ impl ModelFinder {
     /// One frame length of drive, or the work between two bursts. `unix` is the host's
     /// clock, kept as the time of what starts now.
     pub fn step(&mut self, unix: f64) -> Result<&FinderState, FinderError> {
+        if self.again.is_some() {
+            return self.again_step(unix).map(|()| &self.state);
+        }
         let ramp = self.drive_ramp();
         if let Some(ramp) = ramp.filter(|r| r.stop_requested().is_some() && !self.idle()) {
             if self.playing.is_some() && ramp.moving() {
@@ -943,6 +1100,9 @@ impl ModelFinder {
 
     /// Keep what a stopped burst was, so that its exposure is not lost.
     fn finish_stopped(&mut self) {
+        if self.again.is_some() {
+            return;
+        }
         self.ending = Some(Ending::Stopped);
         if let (Some(p), Some((rung, shaping, _))) = (self.playing.take(), self.pending.take()) {
             self.bursts.push(Burst {
@@ -1106,6 +1266,10 @@ impl ModelFinder {
         p.time_s += chunk.seconds;
         p.ceiling_s += ceiling_s;
         self.exposure_s += ceiling_s;
+        if let Some(again) = &mut self.again {
+            again.survey.time_s += chunk.seconds;
+            again.survey.ceiling_s += ceiling_s;
+        }
     }
 
     /// How many times a burst's running spectrum is looked at.
@@ -1499,6 +1663,10 @@ impl ModelFinder {
             }
         } else {
             let c = self.against(&stored, &again, self.gates)?;
+            if self.again.is_some() {
+                self.end_again(Ok(c));
+                return Ok(());
+            }
             self.closings.push((record, c));
             let wait = self.wait_for_article();
             if wait == Wait::Again {
@@ -1522,8 +1690,8 @@ impl ModelFinder {
             match c.last().1.verdict {
                 _ if c.coming_back => self.note(format!(
                     "The article was not back within the time allowed: no closing survey up to \
-                     {:.0} s after the climb matched the opening one. That does not show that the \
-                     climb changed it.",
+                     {:.0} s after the climb matched the opening one. That does not say whether \
+                     it will come back.",
                     c.after_s()
                 )),
                 CheckVerdict::Current if c.taken.len() > 1 => self.note(format!(
@@ -1539,9 +1707,10 @@ impl ModelFinder {
                      reading.",
                 ),
                 _ => self.note(format!(
-                    "The closing survey does not match the opening one and did not come nearer to \
-                     it in {:.0} s: the climb changed the article or its setup.",
-                    c.after_s()
+                    "The article is different at the end of the run. The closing surveys ran for \
+                     {:.0} s and did not see it coming back; a low-level survey later will show \
+                     whether it recovers.",
+                    c.driven_s()
                 )),
             }
             self.closing = Some(c);

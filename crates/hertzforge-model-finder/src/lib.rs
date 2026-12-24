@@ -46,7 +46,7 @@ pub use config::{
 };
 pub use engine::{
     Burst, BurstKind, BurstOutcome, Closing, CutOn, FinderError, FinderState, Hold, LevelRecord,
-    ModelFinder, WorstMeasured,
+    ModelFinder, SurveyAgain, WorstMeasured,
 };
 pub use live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 pub use plan::{Plan, PlanPart, PlanRow};
