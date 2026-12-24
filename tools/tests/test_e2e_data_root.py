@@ -1,5 +1,8 @@
-"""Every browser script gives the control service a data folder of its own: without one the
-service writes its kept channel table and its runs into the user's own data folder."""
+"""What keeps the browser scripts sound though CI runs none of them.
+
+Every browser script gives the control service a data folder of its own: without one the
+service writes its kept channel table and its runs into the user's own data folder. Every
+script is one `run_all.mjs` runs, and names only elements the shell has."""
 
 import re
 from pathlib import Path
@@ -26,3 +29,59 @@ def test_a_script_without_one_is_found():
     bare = "const s = start('sds-control', exe, ['--port', String(port)]);"
     assert without_a_data_root(bare) == [bare]
     assert without_a_data_root("start('sds-control', exe, a, { env });") != []
+
+
+def test_every_script_is_one_that_run_all_runs():
+    """A script nothing runs goes stale unseen."""
+    text = (SCRIPTS / 'run_all.mjs').read_text('utf-8')
+    listed = set(re.findall(r"'([a-z_]+\.mjs)'", text))
+    assert listed == {p.name for p in SCRIPTS.glob('*.mjs')} - {'run_all.mjs'}
+
+
+def test_no_test_starts_a_service_on_the_users_data_folder():
+    """`Service::new()` is the service with its default data folder, the user's own."""
+    tests = (SCRIPTS.parents[1] / 'crates/sds-control/tests').rglob('*.rs')
+    bad = [p.name for p in tests if 'Service::new()' in p.read_text('utf-8')]
+    assert bad == []
+
+
+UI = SCRIPTS.parents[1] / 'ui/src'
+NAMED = re.compile(r"""(?:tid|attr|text)\((?:\w+, )?['"]([\w-]+)['"]|data-testid="([\w-]+)"\]""")
+
+
+def shell_names():
+    """What the shell's screens call their elements, whole or in parts: every quoted word of a
+    component something uses, and the fixed parts of a name put together."""
+    files = {p: p.read_text('utf-8') for p in UI.rglob('*')
+             if p.suffix in ('.svelte', '.ts') and '.test.' not in p.name}
+    every = '\n'.join(files.values())
+    names, starts, ends = set(), set(), set()
+    for p, text in files.items():
+        if p.suffix == '.svelte' and 'routes' not in p.parts and f"/{p.name}'" not in every:
+            continue                                    # nothing shows it any more
+        names.update(re.findall(r"""['"`]([\w-]+)['"`]""", text))
+        starts.update(re.findall(r"""testid[=:,] ?\{?.{0,60}?["'`]([\w-]+-)\$?\{""", text))
+        given = re.findall(r"""\b(?:id|idPrefix|prefix)="([\w-]+)\"""", text)
+        starts.update(f'{s}-' for s in given)
+        ends.update(re.findall(r"""testid=\{?["`]\$?\{\w+\}(-[\w-]+)["`]""", text))
+    return names, tuple(starts), tuple(ends)
+
+
+def unknown(script, names, starts, ends):
+    used = {a or b for a, b in NAMED.findall(script)}
+    return sorted(n for n in used - names if not n.startswith(starts) and not n.endswith(ends))
+
+
+def test_every_element_a_script_names_is_one_the_shell_has():
+    """A check that an element is absent passes for ever once the element is renamed."""
+    names = shell_names()
+    gone = {p.name: bad for p in SCRIPTS.glob('*.mjs')
+            if (bad := unknown(p.read_text('utf-8'), *names))}
+    assert gone == {}
+
+
+def test_an_element_no_screen_shows_is_found():
+    names = shell_names()
+    old = """await page.locator('[data-testid="live-badge"]').count(); tid(page, 'sim-badge')"""
+    assert unknown(old, *names) == ['live-badge', 'sim-badge']
+    assert unknown("tid(page, 'screen-station')", *names) == []

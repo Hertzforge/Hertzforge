@@ -357,8 +357,13 @@ try {
 	}
 	const front = async (p) => (await p.locator('[data-testid="page-tabs"] [role="tab"][aria-selected="true"]').first().innerText()).trim();
 	check('the Controls page is in front', (await front(a)) === 'Controls', await front(a));
+	// A pane with many traces folds its legend: open it to read the names.
+	const fold = a.locator('[data-testid="mmix-page-view"] [data-testid="spectrum-legend-fold"]').first();
+	await until(a, 'the folded legend', async () => fold.isVisible(), 30_000);
+	await fold.click();
 	await until(a, 'the control traces', async (p) => /alarm high/i.test(await p.locator('[data-testid="mmix-page-view"]').innerText()), 30_000);
 	check('each control is drawn with its reference and its alarm and abort lines', /abort low/i.test(await a.locator('[data-testid="mmix-page-view"]').innerText()));
+	await fold.click();
 	await shot(a, 'running');
 
 	// The parts card is on the Tones & Bands page: both tones and the narrowband play.

@@ -17,7 +17,7 @@
 //    triple of pairs that cannot hold is refused line by line, and accepted only with the repair.
 // 4. Control: the law catalog from the service, the chosen law's details and parameter form; the
 //    frame and identification set short for the simulator.
-// 5. Schedule (the single-output editor) and Backend (the station and feasibility).
+// 5. Schedule (the single-output editor), then what each drive is asked for, on Channels.
 // 6. The summary lists nothing missing; Proceed to Run applies; Start runs the noise floor and
 //    identification; the Predict page comes forward with the gates, each drive against its
 //    ceiling and each control's error; Predict Again; Engage; the run reaches the ladder.
@@ -286,7 +286,7 @@ try {
 	await fill(tid(a, 'mimo-noise_frames'), 16);
 	await shot(a, 'control');
 
-	// ---- Schedule and Backend -----------------------------------------------------------------
+	// ---- Schedule, and what each drive is asked for (on Channels) -----------------------------
 	await section(a, 'schedule');
 	const levels = a.locator('[data-testid="level-table"] tbody tr');
 	while ((await levels.count()) > 2) await a.locator('[data-testid="level-table"] button[aria-label="Remove level 1"]').click();
@@ -294,9 +294,10 @@ try {
 	await fill(a.locator('#lv-0-dw'), 3);
 	await fill(tid(a, 'full-level-s'), 90);
 	await shot(a, 'schedule');
-	await section(a, 'backend');
+	await section(a, 'channels');
 	await until(a, 'feasibility per drive', async (p) => (await p.locator('[data-testid^="feas-"]').count()) === 4, 20_000);
-	await shot(a, 'backend');
+	await tid(a, `feas-${rows.find((r) => r.role === 'drive').id}`).scrollIntoViewIfNeeded();
+	await shot(a, 'feasibility');
 
 	// ---- Proceed, identify, predict, engage ---------------------------------------------------------
 	await section(a, 'reference');
@@ -370,7 +371,7 @@ try {
 	await tid(a, 'flow-predict').click();
 	await until(a, 'the Predict page', async (p) => tid(p, 'mimo-predict').isVisible());
 	await shot(a, 'dark_predict');
-	for (const id of ['channels', 'reference', 'control', 'schedule', 'backend']) {
+	for (const id of ['channels', 'reference', 'control', 'schedule', 'record']) {
 		await section(a, id);
 		if (id === 'reference') await referenceSettled(a);
 		await shot(a, `dark_${id}`);

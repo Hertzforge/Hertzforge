@@ -130,7 +130,8 @@ async function fill(locator, value) {
 
 /** A simulated run never shows LIVE: checked at every step of the flow. */
 async function neverLive(page, where) {
-	check(`no LIVE badge (${where})`, (await page.locator('[data-testid="live-badge"]').count()) === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A setup section, from the Setup step. */
@@ -308,7 +309,9 @@ try {
 	const srsOutcome = await toEnd(a);
 	await showPage(a, 'SRS');
 	const srsPage = await text(a, 'ms-page-view');
-	check('the SRS page draws each control against its tolerance', /Tolerance/.test(srsPage) && /Measured/.test(srsPage), srsPage.slice(0, 120));
+	// The tolerance is the clear band between the shaded zones, which the legend does not list.
+	const srsPanes = await a.locator('[data-testid="ms-page-view"] canvas').count();
+	check('the SRS page draws each control against its target', srsPanes >= 4 && /Target/.test(srsPage) && /Measured/.test(srsPage), `${srsPanes} drawn; ${srsPage.slice(0, 120)}`);
 	check('the SRS run completes at full level', srsOutcome === 'completed', `${srsOutcome}: ${(await text(a, 'ms-level-card')).slice(0, 200)}`);
 	await shot(a, 'end_srs');
 

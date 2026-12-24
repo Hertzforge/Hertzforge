@@ -124,6 +124,10 @@ npm --prefix tools/e2e-sim ci
 node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 ```
 
+`node tools/e2e-sim/run_all.mjs --python <python with hertzforge>` runs every script of that folder in
+turn, each on a temporary data folder, and names the ones that failed. CI does not run them: run it
+after a change to a screen or to what the control service answers.
+
 ### Guides
 
 | Guide | What it covers |
