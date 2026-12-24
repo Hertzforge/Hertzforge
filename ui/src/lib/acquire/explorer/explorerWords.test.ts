@@ -38,7 +38,7 @@ describe('the Explorer words', () => {
 
 	it('give an Explorer trip its facts in their units', () => {
 		expect(EXPLORER_TRIP_WORDS.input_overload).toBe('Input Overload');
-		expect(explorerTripFacts({ kind: 'input_overload', at_hz: 250, channel: 2, value: 9.91, limit: 9.8 }).map((f) => f.value)).toEqual(['250 Hz', '2', '9.91', '9.8']);
+		expect(explorerTripFacts({ kind: 'input_overload', at_hz: 250, channel: 2, value: 9.91, limit: 9.8 }).map((f) => f.value)).toEqual(['250.0 Hz', '2', '9.91', '9.8']);
 		expect(explorerTripFacts({ kind: 'watchdog', at_hz: 250, channel: 1, axis: 'accel', value: 0.1532, limit: 0.15 })).toEqual([
 			{ label: 'At', value: '250.0 Hz' },
 			{ label: 'Channel', value: '1' },
