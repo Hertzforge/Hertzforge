@@ -101,10 +101,10 @@
 						<div><dt>Content hash</dt><dd class="mono" data-testid="model-hash">{p.content_hash}</dd></div>
 					</dl>
 					{#if p.ledger.problem}
-						<p class="aq-notice warn aq-small" data-testid="model-preview-ledger-problem"><MimoModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(p.ledger.problem)}</span></p>
+						<p class="aq-notice warn aq-small" data-testid="model-preview-ledger-problem"><MimoModelMark mark="fail" word="Record Not Usable" /> <span>{ledgerProblemWords(p.ledger.problem)}</span></p>
 					{/if}
 					{#if p.ledger.not_recorded}
-						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><MimoModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(p.ledger.not_recorded)}</span></p>
+						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><MimoModelMark mark="fail" word="Holds Cannot Be Recorded" /> <span>{notRecordedWords(p.ledger.not_recorded)}</span></p>
 					{/if}
 					{#if p.ledger.open_hold}
 						<p class="aq-notice warn aq-small" data-testid="model-preview-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(p.ledger.open_hold)}</span></p>
@@ -224,10 +224,10 @@
 						<div><dt>Ledger</dt><dd class="mono">{loaded.ledger}</dd></div>
 					</dl>
 					{#if loaded.history.problem && loaded.mode !== 'compare'}
-						<p class="aq-notice warn aq-small" data-testid="model-loaded-ledger-problem"><MimoModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(loaded.history.problem)}</span></p>
+						<p class="aq-notice warn aq-small" data-testid="model-loaded-ledger-problem"><MimoModelMark mark="fail" word="Record Not Usable" /> <span>{ledgerProblemWords(loaded.history.problem)}</span></p>
 					{/if}
 					{#if loaded.history.not_recorded && loaded.mode !== 'compare'}
-						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><MimoModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
+						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><MimoModelMark mark="fail" word="Holds Cannot Be Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
 					{/if}
 					{#if loaded.history.open_hold && loaded.mode !== 'compare'}
 						<p class="aq-notice warn aq-small" data-testid="model-loaded-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(loaded.history.open_hold)}</span></p>

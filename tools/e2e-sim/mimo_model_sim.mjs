@@ -25,10 +25,13 @@
 //    open, and the run is blocked after a quiet reading too, until a reason is given.
 // 6. With one small resonance more and no untouched statement, the reading is under the upper gate
 //    and Compared Only. The screen says it would have read Changed, and the run is blocked.
-// 7. With the ledger damaged, the preview and the load say it cannot be used, and the run is blocked
-//    after a quiet reading until a reason is given, which starts a new ledger and keeps the old.
-// 8. With a ledger that cannot be written, a hold is shown as not recorded, going on is refused, and
-//    so is the next load, until it can be written.
+//    Nobody answers that hold.
+// 7. With the ledger damaged, the preview and the load say it cannot be used, and that the hold of
+//    step 6 is open all the same. The run is blocked after a quiet reading for both, until a reason
+//    is given, which starts a new ledger and keeps the old; the screen says where it was recorded.
+// 8. With neither the ledger nor the service's register of holds to be written, a hold is shown as
+//    not recorded, going on is refused, and so is the next load. Once the register can be written it
+//    keeps the hold by itself, and a reason too, and the screen says that the ledger has neither.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>.png` (prefix `model`).
 
@@ -493,17 +496,18 @@ try {
 	const ledger = `${MODEL}.ledger.json`;
 	const damaged = fs.readFileSync(ledger, 'utf8').slice(0, 200);
 	fs.writeFileSync(ledger, damaged);
-	const notUsable = async (id) => /Ledger Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
+	const notUsable = async (id) => /Record Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
 	await station(servicePort, structure('bracket-ledger', 420));
 	a = await openScreen(ctx, URL_);
 	await control(a);
 	await load(a, 'Step');
 	check('the preview and the load say the ledger cannot be used, by word and shape', (await notUsable('model-preview-ledger-problem')) && (await notUsable('model-loaded-ledger-problem')), await text(a, 'model-loaded-ledger-problem'));
+	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*A check of the model in .* held its run .*from any folder/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
 	await tid(a, 'model-loaded-ledger-problem').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_ledger_problem');
 	await startToCheck(a);
 	await runCheck(a);
-	check('a quiet reading does not go on past a ledger that cannot be used', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /The model's ledger cannot be used\.$/.test(await text(a, 'model-hold')) && (await notUsable('model-ledger-problem')), await text(a, 'model-hold'));
+	check('a quiet reading does not go on past a ledger that cannot be used', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /The record of earlier checks cannot be used.*An earlier hold was not acknowledged\.$/.test(await text(a, 'model-hold')) && (await notUsable('model-ledger-problem')), await text(a, 'model-hold'));
 	await tid(a, 'model-ledger-problem').scrollIntoViewIfNeeded();
 	await shot(a, 'check_ledger_problem');
 	await tid(a, 'model-acknowledge').click();
@@ -512,6 +516,7 @@ try {
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	const last = JSON.parse(fs.readFileSync(ledger, 'utf8')).entries.at(-1).action;
 	check('the reason starts a new ledger that says so, and the old file is kept', last.kind === 'accepted_by_person' && /could not be read/.test(last.note) && fs.readFileSync(`${MODEL}.ledger.unusable-1.json`, 'utf8') === damaged, last.note);
+	check('the screen says where the reason was recorded', /Recorded in .*\.ledger\.json and .*model_holds/.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
 	await stop(a);
 	await tid(a, 'release').click();
 	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
@@ -520,15 +525,27 @@ try {
 	// ---- 8: a hold that cannot be written -------------------------------------------------------------
 	// The service writes through this name, so a folder there keeps the ledger as it is.
 	const inTheWay = path.join(DATA_ROOT, `.${path.basename(ledger)}.tmp`);
+	// And a file where the register's folder belongs, while that is put away.
+	const register = path.join(DATA_ROOT, 'model_holds');
+	const registerWritable = (yes) => {
+		if (yes) {
+			fs.rmSync(register);
+			fs.renameSync(`${register}-away`, register);
+		} else {
+			fs.renameSync(register, `${register}-away`);
+			fs.writeFileSync(register, 'in the way');
+		}
+	};
 	await station(servicePort, structure('bracket-unwritten', 445));
 	a = await openScreen(ctx, URL_);
 	await control(a);
 	await load(a, 'Step');
 	check('a new ledger is like any other', !(await tid(a, 'model-loaded-ledger-problem').isVisible()));
 	fs.mkdirSync(inTheWay);
+	registerWritable(false);
 	await startToCheck(a);
 	await runCheck(a);
-	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*could not be written/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
+	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*could be written neither/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
 	await tid(a, 'model-not-recorded').scrollIntoViewIfNeeded();
 	await shot(a, 'check_not_recorded');
 	await tid(a, 'model-acknowledge').click();
@@ -546,11 +563,23 @@ try {
 	await until(a, 'the preview says so', (p) => tid(p, 'model-preview-not-recorded').isVisible(), 30_000);
 	await tid(a, 'model-load').click();
 	await until(a, 'the load refused', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
-	check('nothing starts from the model meanwhile, and the preview says why', /Hold Not Recorded.*Nothing starts from this model/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
+	check('nothing starts from the model meanwhile, and the preview says why', /Holds Cannot Be Recorded.*Nothing starts from a stored model/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
 	await shot(a, 'load_not_recorded');
-	fs.rmdirSync(inTheWay);
+	registerWritable(true);
 	await load(a, 'Step');
-	check('once it can be written it is, and the hold is open like any other', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')) && !(await tid(a, 'model-loaded-not-recorded').isVisible()), await text(a, 'model-loaded-open-hold'));
+	check('once the register can be written it is, and the hold is open like any other', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')) && !(await tid(a, 'model-loaded-not-recorded').isVisible()), await text(a, 'model-loaded-open-hold'));
+	await startToCheck(a);
+	await runCheck(a);
+	check('the register keeps a hold that the ledger cannot take, and the message says so', /register of holds keeps it/.test(await text(a, 'model-message')) && !(await tid(a, 'model-not-recorded').isVisible()), await text(a, 'model-message'));
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The article was looked at');
+	await tid(a, 'override-arm').click();
+	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
+	check('a reason that only the register has says so', /ledger could not take it.*register of holds only/.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
+	await tid(a, 'model-acknowledged').scrollIntoViewIfNeeded();
+	await shot(a, 'acknowledged_register');
+	await stop(a);
+	fs.rmdirSync(inTheWay);
 } catch (e) {
 	failed = e;
 	console.error(e);

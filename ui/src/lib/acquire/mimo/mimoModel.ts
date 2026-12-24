@@ -312,22 +312,34 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	setup_fault: 'A gauge could not be used',
 	burst_not_judged: 'The burst could not be judged',
 	earlier_hold: 'An earlier hold was not acknowledged',
-	ledger_unusable: "The model's ledger cannot be used"
+	ledger_unusable: 'The record of earlier checks cannot be used'
 };
 
 /** The hold an earlier run left open, and what it does to the next one. */
 export function openHoldWords(h: NonNullable<MimoModelLedger['open_hold']>): string {
-	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.`;
+	return `A check of the model in ${h.folder} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this measurement, from any folder, holds for a person after its check, whatever that reads and whichever unit is on the station.`;
 }
 
-/** A ledger that cannot be used, and what it does to the next run. */
+/** A record of earlier checks that cannot be used, and what it does to the next run. */
 export function ledgerProblemWords(problem: string): string {
-	return `${problem} So a hold that nobody has acknowledged may be missed, and a run that uses this model holds for a person after its check. Put the right ledger back, or go on with a reason: that starts a new ledger, and the old file is kept.`;
+	return `${problem} So a hold that nobody has acknowledged may be missed, and a run that uses this model holds for a person after its check. Put the right file back, or go on with a reason: that starts a new one, and the old file is kept.`;
 }
 
-/** A hold that could not be written, and what it does until it is. */
+/** A hold that cannot be kept now, which the service says, and what can be done meanwhile. */
 export function notRecordedWords(why: string): string {
-	return `${why} Nothing starts from this model in Step or Start at Level until it can be written. Each try writes it first.`;
+	return `${why} Each load in Step or Start at Level tries again. Compare uses nothing of the model and can be loaded.`;
+}
+
+/** Where a person's acknowledgment was kept: the model's ledger and the service's register, or
+ * the register alone. */
+export function recordedWords(files: string[]): string {
+	if (!files.length) return '';
+	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
+}
+
+/** The folders that have this identification already. */
+export function alreadyStoredWords(folders: string[]): string {
+	return `The same measurement is already stored in ${folders.join(', ')}. A hold on one of these folders is a hold on all of them.`;
 }
 
 /** Whether the run waits on a person's reason only for what came before it. */

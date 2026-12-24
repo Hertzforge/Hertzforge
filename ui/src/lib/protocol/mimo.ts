@@ -382,6 +382,8 @@ export interface MimoModelStored {
 	path: string;
 	content_hash: string;
 	ledger: string;
+	/** The folders this identification was stored in before: they have their holds in common. */
+	already_stored_at: string[];
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
 	source: DataSource;
@@ -438,11 +440,13 @@ export interface MimoModelLedger {
 	last: MimoModelLedgerEntry | null;
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
-	/** The hold no person has answered, on any unit: it holds the next run too. */
-	open_hold: (MimoModelLedgerEntry & { why: string | null; run_uid: string }) | null;
-	/** Why the ledger cannot be used: the next run holds for a person. */
+	/** The hold no person has answered, on any unit and from any folder of the same measurement:
+	 * it holds the next run too. `seq` is null when that folder's ledger does not have it. */
+	open_hold: (Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string }) | null;
+	/** Why the ledger, the folder's mark or the service's register of holds cannot be used: the
+	 * next run holds for a person. */
 	problem: string | null;
-	/** The hold that could not be written: nothing starts from the model until it is. */
+	/** Why the service cannot keep a hold now: nothing starts from any stored model until it can. */
 	not_recorded: string | null;
 }
 
@@ -658,13 +662,15 @@ export interface MimoModelStatus {
 	};
 	/** `identify` once the bursts are spent and none could be judged. */
 	waiting: 'check' | 'acknowledge' | 'identify' | null;
-	/** Why the last check left the run holding, and whether the model's ledger has it. */
+	/** Why the last check left the run holding, and whether the model's ledger or the service's
+	 * register has it. */
 	hold: { because: MimoModelHoldReason[]; message: string; recorded: boolean } | null;
 	/** Check bursts this run has played, and may still play. */
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
-	acknowledged: { by: string; reason: string } | null;
+	/** `recorded_in`: the files that have it. */
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
 	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
 }
 

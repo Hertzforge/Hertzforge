@@ -32,7 +32,7 @@ import {
 	loadWhy,
 	madeWords,
 	modelName,
-	ledgerProblemWords, notRecordedWords, openHoldWords,
+	alreadyStoredWords, ledgerProblemWords, notRecordedWords, openHoldWords, recordedWords,
 	previewParams,
 	readModelDraft,
 	remember,
@@ -413,7 +413,7 @@ describe('the store with a stored model', () => {
 	});
 
 	it('stores only an identification the run measured itself, and lists the model for the next load', async () => {
-		const stored = { path: PATH, content_hash: HASH, ledger: '', design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
+		const stored = { path: PATH, content_hash: HASH, ledger: '', already_stored_at: [], design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
 		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }), 'mimo_random.model.preview': () => ({ preview: PREVIEW }) });
 		const gates = { coherence_min: 1, coherence_floor: 0.5, condition_max: 5, condition_limit: 1000, passed: true };
 		expect(mimo.modelStoreWhy).toMatch(/has none yet/);
@@ -515,19 +515,26 @@ describe('the words of a stored model', () => {
 		const words = (because: MimoModelHoldReason[]) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: hold(because) } as MimoStatus).text;
 		expect(words(['earlier_hold'])).toBe('Held: an earlier check of the stored model was not acknowledged');
 		expect(words(['resonance', 'earlier_hold'])).toMatch(/has changed/);
-		expect(words(['ledger_unusable'])).toBe("Held: the stored model's ledger cannot be used");
+		expect(words(['ledger_unusable'])).toBe("Held: the record of the stored model's earlier checks cannot be used");
 		expect(words(['resonance', 'ledger_unusable'])).toMatch(/has changed/);
 	});
 
 	it('says what a ledger that cannot be used and a hold that was not written do to the next run', () => {
-		expect(ledgerProblemWords('The ledger beside the folder is another model\'s.')).toMatch(/^The ledger beside the folder is another model's\. So a hold .* holds for a person after its check\..* starts a new ledger, and the old file is kept\.$/);
-		expect(notRecordedWords('It held because of X.')).toMatch(/^It held because of X\. Nothing starts from this model in Step or Start at Level until it can be written\./);
+		expect(ledgerProblemWords('The ledger beside the folder is another model\'s.')).toMatch(/^The ledger beside the folder is another model's\. So a hold .* holds for a person after its check\..* starts a new one, and the old file is kept\.$/);
+		expect(notRecordedWords('It held because of X.')).toMatch(/^It held because of X\. Each load in Step or Start at Level tries again\. Compare .* can be loaded\.$/);
+	});
+
+	it('says where an acknowledgment was kept, and which folders have the same measurement', () => {
+		expect(recordedWords(['/m/a.ledger.json', '/d/model_holds/1.json'])).toBe('Recorded in /m/a.ledger.json and /d/model_holds/1.json.');
+		expect(recordedWords(['/d/model_holds/1.json'])).toMatch(/ledger could not take it\. Recorded in the service's register of holds only, \/d\/model_holds\/1\.json\.$/);
+		expect(recordedWords([])).toBe('');
+		expect(alreadyStoredWords(['/m/a', '/m/b'])).toBe('The same measurement is already stored in /m/a, /m/b. A hold on one of these folders is a hold on all of them.');
 	});
 
 	it('says which hold is open before a run, why it held and what it does to the next', () => {
 		const h = PREVIEW.ledger.open_hold!;
-		expect(openHoldWords(h)).toBe('Check 1 read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.');
-		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^Check 1 read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
+		expect(openHoldWords(h)).toBe('A check of the model in /home/operator/hertzforge/models/bracket read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this measurement, from any folder, holds for a person after its check, whatever that reads and whichever unit is on the station.');
+		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^A check of the model in \/home\/operator\/hertzforge\/models\/bracket read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
 	});
 
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {
