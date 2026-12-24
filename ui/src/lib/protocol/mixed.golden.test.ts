@@ -52,7 +52,7 @@ describe('the stored-model messages of a Mixed Mode test match their types', () 
 		expect([store.method, store.params.path]).toEqual(['mixed.model.store', load.params.path]);
 		expect([ack.method, ack.params.reason.length > 0]).toEqual(['mixed.model.acknowledge', true]);
 		const ev = readJson('event_mixed_model.json') as Event<MimoModelEvent>;
-		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['mixed.model', false, 'acknowledge']);
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['mixed.model', false, null]);
 		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
 	});
 });

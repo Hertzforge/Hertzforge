@@ -104,7 +104,7 @@ describe('the stored-model messages of a TWR test match their types', () => {
 		expect([store.method, store.params.path]).toEqual(['twr.model.store', load.params.path]);
 		expect([ack.method, ack.params.reason.length > 0]).toEqual(['twr.model.acknowledge', true]);
 		const ev = readJson('event_twr_model.json') as Event<MimoModelEvent>;
-		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['twr.model', false, 'acknowledge']);
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['twr.model', false, null]);
 		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
 	});
 });

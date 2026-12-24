@@ -452,7 +452,23 @@ export interface ModelBurst {
 	plays: number | null;
 	/** Its rms is above the test's at some gauge. */
 	above_test: boolean;
+	/** By the model, how loud the test's own identification is against the test at full level,
+	 * where its level is not set against the test. */
+	identification?: { drive_v: ModelLoudness; rms_db: number | null; peak_db: number | null; above_test: boolean; message: string } | null;
 	message: string;
+}
+
+/** A check burst while it plays: which part of how many, and the gauges as last read. */
+export interface ModelPlaying {
+	/** It is the check after the run. */
+	after: boolean;
+	part: number;
+	parts: number;
+	/** The part's level against the burst's own. */
+	level_db: number;
+	seconds: number;
+	seconds_left: number;
+	gauges: { channel: number; label: string; unit: string; rms: number }[];
 }
 
 export interface MimoModelAcknowledgeParams {
@@ -474,6 +490,12 @@ export interface MimoModelLedgerEntry {
 	worst_third_octave: { center_hz: number; value: number } | null;
 }
 
+/** An entry that left a hold: why, and the run it held. */
+export type ModelHoldEntry = MimoModelLedgerEntry & { why: string | null; run_uid: string };
+
+/** A hold on this setup that a run is told of before it starts, and the model it was raised on. */
+export type ModelOpenHold = ModelHoldEntry & { path: string };
+
 /** What the ledger beside a model says of it. */
 export interface MimoModelLedger {
 	path: string;
@@ -482,7 +504,9 @@ export interface MimoModelLedger {
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
 	/** The hold no person has answered, on any unit: it holds the next run too. */
-	open_hold?: (MimoModelLedgerEntry & { why: string | null; run_uid: string }) | null;
+	open_hold?: ModelHoldEntry | null;
+	/** Every hold no person has answered, the oldest first; `open_hold` is the newest. */
+	open_holds?: ModelHoldEntry[];
 	/** Why a ledger that is there cannot be used. */
 	problem: string | null;
 }
@@ -647,6 +671,8 @@ export interface MimoModelCheck {
 		would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 		reading: MimoModelReading | null;
 		alarms: MimoModelAlarms;
+		/** The run goes by this reading, not by the one against the model as it was measured. */
+		decides?: boolean;
 	};
 	/** The refresh kept beside the model from a check after the run, when it had drifted a little. */
 	renewed?: { path: string; content_hash: string };
@@ -677,6 +703,8 @@ export interface MimoModelCheck {
 	action: { kind: string; person?: string; note?: string; child_model?: string };
 	/** Null when the ledger could not be written. */
 	ledger_seq: number | null;
+	/** In an acknowledgment, the ledger entries of the holds it closes, the oldest first. */
+	closes?: number[];
 }
 
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
@@ -722,6 +750,10 @@ export interface MimoModelStatus {
 	/** A single-shaker test's. */
 	time?: ModelTimes;
 	burst?: ModelBurst | null;
+	/** The check burst that is playing. */
+	playing?: ModelPlaying | null;
+	/** Why a run that only compares stops for a review whatever its setup says. */
+	review?: string | null;
 	declared_by: { by: string; reason: string } | null;
 	identity: {
 		setup: MimoModelSetupState;

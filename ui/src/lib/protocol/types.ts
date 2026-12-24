@@ -2009,6 +2009,8 @@ export interface RandomState {
 	record?: RunRecordRef;
 	/** The stored model, present only when one is loaded. */
 	model?: import('./mimo').RandomModelStatus;
+	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
+	open_holds?: import('./mimo').ModelOpenHold[];
 }
 
 export interface RunRecordRef {

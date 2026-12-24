@@ -119,7 +119,8 @@ const STATE_KEYS = keysOf<MixedState>({
 	feasibility: true,
 	end: true,
 	record: true,
-	model: true
+	model: true,
+	open_holds: true
 });
 const ROW_KEYS = keysOf<MixedPartRow>({
 	follows: true,
@@ -202,8 +203,8 @@ describe('Mixed Mode on the wire', () => {
 	});
 
 	it('states the run state with every field, and its part rows with every field and the part id', () => {
-		// a run says its stored model only while it has one
-		expect(sorted(state)).toEqual(STATE_KEYS.filter((k) => k !== 'model'));
+		// a run says its stored model, and the holds nobody has answered, only while it has them
+		expect(sorted(state)).toEqual(STATE_KEYS.filter((k) => k !== 'model' && k !== 'open_holds'));
 		expect(state.parts.length).toBeGreaterThan(1);
 		for (const row of state.parts) {
 			expect(sorted(row)).toEqual(ROW_KEYS);

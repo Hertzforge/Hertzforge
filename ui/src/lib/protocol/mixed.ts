@@ -699,6 +699,8 @@ export interface MixedState {
 	record?: RunRecordRef;
 	/** The stored model, present only when one is loaded: the methods and the event are Random's. */
 	model?: import('./mimo').RandomModelStatus;
+	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
+	open_holds?: import('./mimo').ModelOpenHold[];
 }
 
 /** Random's kinds, and `part`: a part switched on or off. */
