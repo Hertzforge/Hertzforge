@@ -7,6 +7,7 @@
 
 use crate::config::FinderConfig;
 use crate::live::StoppedAt;
+use crate::words;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::config::EstimationWindow;
@@ -118,9 +119,9 @@ impl Player {
         }
         if plant.n_outputs() != cfg.drives.len() {
             return Err(format!(
-                "the station drives {} outputs and the run has {} drives",
-                plant.n_outputs(),
-                cfg.drives.len()
+                "the station drives {} and the run has {}",
+                words::count(plant.n_outputs(), "output"),
+                words::count(cfg.drives.len(), "drive")
             ));
         }
         let enabled = table.channels.iter().filter(|c| c.enabled);

@@ -1,7 +1,7 @@
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 1,
-  "content_hash": "sha256:e5b24e2099b7557c85c45ce199a4d20dcea44054ec5961a3eb71f6892824549b",
+  "content_hash": "sha256:07e14bce136a2ce14d0aabb1e47f91ac352427292aef4d0ed35b27ff92fe1402",
   "binary": {
     "file": "model.bin",
     "bytes": 13336,
@@ -278,7 +278,7 @@
       },
       {
         "asked_db": -6,
-        "kind": "narrow_dips",
+        "kind": "retry",
         "outcome": "held",
         "stage_db": -3,
         "over_limit": {"time_s": 0.5, "exponents": [4, 8], "equivalent_s": [1.25, 4.5]},

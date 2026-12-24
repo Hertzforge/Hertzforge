@@ -6,10 +6,10 @@ is an **article model** (`docs/article-model.md`): the frequency response at eac
 the resonances and where they went, the limits in force, and a record of what the article was
 exposed to.
 
-**Model Finder is not offered in the control service yet.** This page describes the measurement
-engine, the crate `crates/hertzforge-model-finder`. It has been run on the simulator only. It has
-no screen, and nothing in this version of Hertzforge starts it on a station. See What Is Not
-Proven.
+**Model Finder runs on the simulator only.** This page describes the measurement engine, the crate
+`crates/hertzforge-model-finder`. The control service starts it on the simulator and refuses it on
+any other station (`docs/model-finder-service.md`). Its screens are described in
+`docs/model-finder-screens.md`. See What Is Not Proven.
 
 ## What the Measurement Does
 
@@ -34,7 +34,11 @@ goes through these parts in order:
    checks the prediction. After each one it writes the level into the model and compares what was
    measured with what was predicted.
 4. **Closing survey.** The survey again, judged against the opening one on the gates set before
-   the climb. It shows whether the climb changed the article.
+   the climb. It shows whether the climb changed the article. An article that softens with level can
+   take a while to come back, so a survey that does not match is taken again while each one reads
+   nearer to the opening one than one of the two before it did, up to six in all and within the
+   exposure budget. An article still getting nearer at the last one is said to be on its way back, and
+   not changed.
 
 The drives are at zero whenever the engine works out a burst or waits for a person.
 
@@ -222,23 +226,6 @@ The first burst has bounds twice as wide on the resonances and no direction to a
 survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
 one before it is not judged on direction either.
 
-### The Last Burst With Narrow Dips
-
-This is an option, off by default. The wide dips take drive away exactly where a resonance is, so it is measured at a lower
-amplitude than the tests will ask of it. With the option on, a climb that reached its top level, with no abrupt or unjudged
-step and no cut, plays that level once more with narrower dips:
-
-- Each level gave every resonance a frequency at an amplitude. A straight line through the last three of them, read at the
-  amplitude the reference asks for, says where the resonance will stand. The dip is placed there, and not where
-  the last burst found it.
-- A dip is 1 percent wide either way, or as wide as its track had to be carried on past the last point measured
-  when that is more, and never wider than the ordinary 4 percent. A resonance without a track that can be carried on keeps
-  its wide dip.
-- On any line the drive may rise by 12 dB over the burst before it, since that is what filling in a dip takes.
-
-The limit on the measured response, the bound against neighboring lines, the entry levels and the checks on the prediction
-all stay. The option is refused when a protection is off. A last burst that is held or cut ends the climb with the levels it has.
-
 ### Going On
 
 At an abrupt step a person may accept the new model and go on, giving a reason that is kept with the
@@ -273,9 +260,11 @@ A host reads the engine between two steps, and reading changes nothing in the ru
 | Call | What it gives |
 |---|---|
 | `playing()` | The burst in progress: its level and kind, the entry level it is at, frames done and planned, what held it, and what was predicted for it |
-| `upcoming()` | The bursts still to come, with half steps and retries. The last burst with narrow dips is listed when it is switched on, though it may not be played |
+| `upcoming()` | The bursts still to come, with half steps and retries. |
 | `running_spectrum()` | The averages so far at the present level, and the line nearest to its limit |
-| `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, and the share of each shaker rating |
+| `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, the share of each shaker rating, and its notches with what made each |
+| `outlook()` | Between two bursts: the same for every burst still to come, each worked out as if those before it go as predicted |
+| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, and whether the article was still coming back |
 | `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
 | `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
 | `stopped_at()` | After an abort: how many samples of its frame the station had returned |
@@ -341,8 +330,6 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Which law should shape the bursts** was compared on 42 simulated structures, and the series' own law stays. A pseudo-inverse
   that drops nearly nothing leaves the same model. One that drops the weak directions uses 4.5 dB less drive on built-up
   structures and leaves 42 percent of the lines outside 3 dB in place of 14. A minimum-drive law was not compared.
-- **The last burst with narrow dips** has not been scored and is off by default. In development it did not do what it is for: on built-up
-  structures it was held or cut each time it was played, and the model stayed as it was.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.

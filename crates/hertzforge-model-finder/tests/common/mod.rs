@@ -7,8 +7,9 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_hal_sim::jointed::{JointedMode, JointedPlant, LevelRule};
-use hertzforge_hal_sim::plant::PlantModel;
-use hertzforge_hal_sim::SimConfig;
+use hertzforge_hal_sim::{
+    Discretization, ModalPlant, ModalSoftening, Mode, ModeResponse, PlantModel, SimConfig,
+};
 use hertzforge_mimo_random::estimate::{Estimate, SdmEstimator};
 use hertzforge_mimo_random::{pool, DriveSpec, LimitSpec, ReferenceSpec};
 use hertzforge_model_finder::level::{InHand, Measured};
@@ -749,6 +750,79 @@ pub fn run(f: &mut ModelFinder) {
         t
     })
     .unwrap();
+}
+
+/// A station with the modes of `case` that soften with level by up to `drop`, and that take
+/// a time to come back: the memory of their amplitude falls to a third in `memory_s`. The
+/// reference, the limits and the noise of `case` are made to fit it.
+pub fn with_memory(case: &mut Case, drop: f64, memory_s: f64) -> Box<dyn Backend> {
+    let grid = case.grid;
+    let (lo, hi) = grid.band_hz;
+    let outputs = case.controls + case.limits.len();
+    let modes = case.structure.modes.iter();
+    let modes: Vec<Mode> = modes
+        .map(|m| Mode {
+            f_hz: m.f_hz,
+            q: 0.5 / m.zeta,
+            input_shape: m.input_shape.clone(),
+            output_shape: m.output_shape.clone(),
+            response: ModeResponse::Acceleration,
+        })
+        .collect();
+    let read_samples = (0.1 * grid.fs_hz) as usize;
+    // An even drive of 1 V rms on every output is full level.
+    let psd = 1.0 / (hi - lo);
+    let reference_rms = modes.iter().map(|m| {
+        let shape: f64 = m.input_shape.iter().map(|s| s * s).sum();
+        let w = std::f64::consts::TAU * m.f_hz;
+        (psd * shape * m.q * std::f64::consts::PI * m.f_hz / (2.0 * w.powi(4))).sqrt()
+    });
+    let reference_rms = reference_rms.collect();
+    let mut p = ModalPlant::new(outputs, case.drives, modes);
+    p.feedthrough = 0.0;
+    p.discretization = Discretization::fitted(1.2 * hi);
+    let h = PlantModel::Modal(p.clone()).analytic_frf(grid.lines(), grid.df(), grid.fs_hz);
+    let band = grid.band();
+    let power = |line: usize, i: usize, j: usize| -> C64 {
+        let of = |k| h.get(line, i, k) * h.get(line, j, k).conj() * psd;
+        (0..case.drives).map(of).sum()
+    };
+    let mut reference = HermitianStack::zeros(grid.lines(), case.controls);
+    for line in band.0..band.1 {
+        for i in 0..case.controls {
+            for j in i..case.controls {
+                reference.set(line, i, j, power(line, i, j));
+            }
+        }
+    }
+    for l in &mut case.limits {
+        let i = l.channel_index as usize - 1;
+        let peak = (band.0..band.1).map(|line| power(line, i, i).re);
+        l.ceiling_psd[0] = 0.5 * peak.fold(0.0, f64::max);
+    }
+    let mut on: Vec<f64> = (band.0..band.1)
+        .map(|l| reference.get(l, 0, 0).re)
+        .collect();
+    on.sort_by(f64::total_cmp);
+    case.noise_rms = (1e-6 * on[on.len() / 2] * grid.fs_hz / 2.0).sqrt();
+    case.reference = reference;
+    p.softening = Some(ModalSoftening {
+        modes: (0..p.modes.len()).collect(),
+        reference_rms,
+        fraction: drop,
+        smoothing: 1.0 - (-(read_samples as f64) / grid.fs_hz / memory_s).exp(),
+        read_samples,
+        log: None,
+    });
+    Box::new(
+        SimConfig::new()
+            .sample_rate_hz(grid.fs_hz)
+            .plant(PlantModel::Modal(p))
+            .noise_level(case.noise_rms)
+            .shared_clock(true)
+            .seed(case.seed)
+            .build(),
+    )
 }
 
 /// Two simulators on the same drive. Its inputs are the first's until the first drive

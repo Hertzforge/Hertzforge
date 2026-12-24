@@ -2,18 +2,20 @@
 
 mod common;
 
-use common::{changed, run, Aborting, Case, Changing, Family, Grid, Recipe, Target};
+use common::{changed, run, with_memory, Aborting, Case, Changing, Family, Grid, Recipe, Target};
+use hertzforge_article_model::check::Verdict as CheckVerdict;
 use hertzforge_article_model::header::{
-    ClimbEnd, ClimbOutcome, ClimbStep, Design, MadeBy, Run, Software, Source, Station, Time,
+    ClimbEnd, ClimbOutcome, ClimbPart, ClimbStep, Design, MadeBy, Run, Software, Source, Station,
+    Time,
 };
 use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
 use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
-    Burst, BurstKind, BurstLaw, BurstOutcome, CutOn, Ending, FinderConfig, FinderError,
-    FinderState, Hold, ModelFinder, NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Trip,
-    Verdict,
+    Burst, BurstKind, BurstLaw, BurstOutcome, BurstRefusal, CutOn, Ending, FinderConfig,
+    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, Reason, Refusal, Stated,
+    Trip, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -289,7 +291,7 @@ fn an_abrupt_change_stops_the_climb_until_a_person_decides() {
     assert!(f.continue_with(" ").is_err(), "a reason is needed");
     f.end_climb().unwrap();
     run(&mut f);
-    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    assert_eq!(*f.state(), FinderState::Done(Ending::EndedAtHold));
     assert_eq!(f.bursts().len(), played);
     assert!(
         f.notes().iter().any(|n| n.contains("does not match")),
@@ -379,7 +381,7 @@ fn a_limit_is_held_by_the_prediction_alone_when_the_protections_are_off() {
 }
 
 /// The run on a setup that must be refused before its first burst.
-fn refused(cfg: FinderConfig, c: &Case) -> String {
+fn refused(cfg: FinderConfig, c: &Case, tag: &str) -> BurstRefusal {
     let mut f = c.finder(cfg);
     run(&mut f);
     let FinderState::Done(Ending::Refused(why)) = f.state().clone() else {
@@ -389,11 +391,15 @@ fn refused(cfg: FinderConfig, c: &Case) -> String {
     assert_eq!(b.outcome, BurstOutcome::Refused(why.clone()));
     assert_eq!((b.time_s, b.level), (0.0, None));
     assert!(f.closing().is_some(), "the closing survey still runs");
-    let (m, _folder) = stored(&f, &format!("refused-{}", why[0].len()));
+    let (m, _folder) = stored(&f, &format!("refused-{tag}"));
     let climb = m.header().climb.as_ref().unwrap();
     assert_eq!(climb.ended, ClimbEnd::Refused);
-    assert_eq!(climb.bursts.last().unwrap().outcome, ClimbOutcome::Refused);
-    why.join(" ")
+    let last = climb.bursts.last().unwrap();
+    assert_eq!(last.outcome, ClimbOutcome::Refused);
+    // The model keeps the reasons in words.
+    let kept: Vec<String> = why.iter().map(ToString::to_string).collect();
+    assert_eq!(last.reasons, Some(kept));
+    why[0].clone()
 }
 
 #[test]
@@ -404,7 +410,11 @@ fn a_burst_predicted_past_a_shakers_rating_is_not_played() {
     shaker.force_random = Some(RatingValue::rms(1e-4));
     cfg.drives[0].shaker = Some(shaker);
     cfg.drives[0].moving_mass.armature_lb = 1.0;
-    assert!(refused(cfg, &c).contains("past its rating"));
+    let why = refused(cfg, &c, "rating");
+    assert!(
+        matches!(why, BurstRefusal::ShakerRating { channel: 101, .. }),
+        "{why}"
+    );
 }
 
 #[test]
@@ -417,7 +427,12 @@ fn a_burst_predicted_over_a_drives_ceiling_is_not_played() {
     cfg.drives[0].pretest_max_vrms = 0.1;
     // The survey itself stands under the abort level.
     cfg.survey.below_ceiling_db = 34.0;
-    assert!(refused(cfg, &c).contains("its ceiling is"));
+    let why = refused(cfg, &c, "ceiling");
+    assert!(
+        matches!(why, BurstRefusal::DriveCeiling { channel: 101, vrms, ceiling_vrms }
+            if vrms > ceiling_vrms),
+        "{why}"
+    );
 }
 
 #[test]
@@ -433,8 +448,11 @@ fn the_budget_ends_the_climb_before_a_burst_would_pass_it() {
         .iter()
         .any(|w| w.contains("the budget is")));
     run(&mut f);
-    assert_eq!(*f.state(), FinderState::Done(Ending::Budget));
-    assert!(f.bursts().last().unwrap().asked_db < 0.0);
+    let FinderState::Done(Ending::Budget { asked_db, would_s }) = *f.state() else {
+        panic!("{:?}", f.state());
+    };
+    assert!(would_s > f.budget_s());
+    assert!(f.bursts().last().unwrap().asked_db < asked_db);
     assert!(
         f.exposure_s() <= 0.6 * whole.ceiling_s,
         "{}",
@@ -520,7 +538,7 @@ fn a_cut_far_over_a_limit_ends_the_climb() {
     run(&mut f);
     // Whatever the closing survey finds, no burst follows.
     assert_eq!(f.bursts().len(), played);
-    assert_eq!(f.ending(), Some(&Ending::Stopped));
+    assert_eq!(f.ending(), Some(&Ending::FarOver(at)));
 }
 
 /// A structure whose response jumps by `gain` when the drive first passes a voltage.
@@ -824,139 +842,6 @@ fn a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst() {
     assert_eq!(f.bursts().len(), 4, "no burst was played after it");
 }
 
-fn narrow() -> NarrowDips {
-    NarrowDips {
-        least_shift: 0.01,
-        carried_share: 1.0,
-        growth_cap_db: 12.0,
-    }
-}
-
-/// The drive's power within 4 percent of the last level's resonances, all drives together.
-fn at_resonances(f: &ModelFinder, b: &Burst, df: f64) -> f64 {
-    let list = &f.levels().last().unwrap().response.resonances;
-    list.iter()
-        .flat_map(|r| {
-            let line = |by: f64| (by * r.f_hz / df).round() as usize;
-            line(0.96)..=line(1.04)
-        })
-        .map(|l| b.drive.trace(l))
-        .sum()
-}
-
-#[test]
-fn the_last_burst_puts_drive_back_at_the_resonances_under_the_limits() {
-    let c = case(Family::PowerLaw);
-    let mut cfg = c.config();
-    let plain = {
-        let mut f = c.finder(cfg.clone());
-        run(&mut f);
-        f
-    };
-    let is_last = |b: &&Burst| b.kind == BurstKind::NarrowDips;
-    assert_eq!(plain.bursts().iter().filter(is_last).count(), 0);
-    cfg.narrow_dips = Some(narrow());
-    let mut f = c.finder(cfg);
-    let rows = &f.plan().rows;
-    assert_eq!(rows[rows.len() - 2].what, PlanPart::NarrowDips(0.0));
-    run(&mut f);
-    done(&f);
-    let (last, before) = match f.bursts() {
-        [.., before, last] => (last, before),
-        _ => panic!("no bursts"),
-    };
-    assert_eq!(last.kind, BurstKind::NarrowDips);
-    assert_eq!(last.outcome, BurstOutcome::Completed);
-    assert_eq!(last.asked_db, before.asked_db);
-    assert_eq!(f.levels().len(), plain.levels().len() + 1);
-    // The structure softens, so no resonance is put above where it was found.
-    assert!(!f.placed().is_empty());
-    for p in f.placed() {
-        assert!(p.to_hz < 1.002 * p.from_hz, "{p:?}");
-        assert!((0.01..=0.04).contains(&p.shift), "{p:?}");
-    }
-    let df = c.grid.df();
-    let (now, then) = (at_resonances(&f, last, df), at_resonances(&f, before, df));
-    assert!(now > 1.15 * then, "{now} against {then}");
-    assert!(!last.shaping.lines(Shaper::WidenedDips).is_empty());
-    assert!(last.worst_expected.unwrap().over_db <= 0.0);
-    let (m, _folder) = stored(&f, "narrow");
-    let climb = m.header().climb.as_ref().unwrap();
-    let kind = climb.bursts.last().unwrap().kind;
-    assert_eq!(
-        kind,
-        hertzforge_article_model::header::ClimbBurstKind::NarrowDips
-    );
-}
-
-#[test]
-fn a_last_burst_that_is_cut_leaves_nothing_and_is_not_tried_again() {
-    let mut c = jumps(3.0, f64::INFINITY);
-    c.name = "last cut".into();
-    let mut cfg = c.config();
-    cfg.narrow_dips = Some(narrow());
-    let f = changed_when(&c, cfg, |f| {
-        f.bursts().len() == 6
-            && f.playing_at()
-                .is_some_and(|(db, frames)| db == 0.0 && frames >= 18)
-    });
-    done(&f);
-    let last = f.bursts().last().unwrap();
-    assert_eq!(f.bursts().len(), 7);
-    assert_eq!(last.kind, BurstKind::NarrowDips);
-    assert!(matches!(last.outcome, BurstOutcome::Cut { .. }));
-    assert!(last.level.is_none(), "it is not in the model");
-    assert_eq!(f.levels().len(), 7, "the survey and the six levels");
-    assert!(f.closing().is_some());
-}
-
-#[test]
-fn there_is_no_last_burst_after_an_abrupt_step() {
-    let c = case(Family::BreakIn);
-    let mut cfg = c.config();
-    cfg.narrow_dips = Some(narrow());
-    let mut f = c.finder(cfg);
-    run(&mut f);
-    while matches!(f.state(), FinderState::Held(_)) {
-        f.continue_with("the joint has settled").unwrap();
-        run(&mut f);
-    }
-    done(&f);
-    let last = f.bursts().last().unwrap();
-    assert_eq!((last.kind, last.asked_db), (BurstKind::Ladder, 0.0));
-}
-
-#[test]
-fn the_budget_leaves_the_last_burst_out_and_the_climb_stays_complete() {
-    let c = case(Family::Unchanged);
-    let mut cfg = c.config();
-    let mut f = c.finder(cfg.clone());
-    run(&mut f);
-    let spent = f.exposure_s();
-    cfg.narrow_dips = Some(narrow());
-    cfg.exposure_budget_s = Some(1.15 * spent);
-    let mut f = c.finder(cfg);
-    run(&mut f);
-    done(&f);
-    assert_eq!(f.bursts().len(), 6);
-    assert!(f.notes().iter().any(|n| n.contains("exposure budget")));
-}
-
-#[test]
-fn the_last_burst_needs_every_protection() {
-    let c = case(Family::Unchanged);
-    for off in 0..3 {
-        let mut cfg = c.config();
-        cfg.narrow_dips = Some(narrow());
-        match off {
-            0 => cfg.protections.measured_limit = None,
-            1 => cfg.protections.widened_dips = None,
-            _ => cfg.protections.neighbor_bound = None,
-        }
-        assert!(cfg.validate(&c.grid.loop_config(), &c.table()).is_err());
-    }
-}
-
 #[test]
 fn no_line_grows_past_the_step_and_the_cap() {
     // A hardening structure leaves its dips behind, and their lines want more drive.
@@ -1158,10 +1043,14 @@ fn going_on_from_a_level_not_reached_ends_the_climb() {
             .unwrap();
         run(&mut f);
     }
+    let FinderState::Held(Hold::NotReached { asked_db }) = *f.state() else {
+        unreachable!()
+    };
     let bursts = f.bursts().len();
     f.continue_with("the levels so far will do").unwrap();
     run(&mut f);
     assert_eq!(f.bursts().len(), bursts, "no burst was played after it");
+    assert_eq!(f.ending(), Some(&Ending::NotReached { asked_db }));
     assert!(f.closing().is_some());
 }
 
@@ -1192,7 +1081,11 @@ fn a_climb_ends_at_its_most_bursts() {
     let mut f = c.finder(cfg);
     run(&mut f);
     assert_eq!(f.bursts().len(), 3);
-    assert_eq!(*f.state(), FinderState::Done(Ending::Budget));
+    let ended = Ending::MostBursts {
+        asked_db: -6.0,
+        bursts: 3,
+    };
+    assert_eq!(*f.state(), FinderState::Done(ended));
 }
 
 #[test]
@@ -1262,14 +1155,15 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
 /// A run on a structure whose first control reads `gain` of what it should, beside a
 /// healthy limit gauge. Returns the run, what its steps ended with, and the largest
 /// reading of each input and of the drive.
-fn with_a_low_control(gain: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f32>) {
-    let c = Case::new(
+fn with_a_low_control(gain: f64, limit: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f32>) {
+    let mut c = Case::new(
         Recipe {
             limit_gauge: true,
             ..recipe(Family::Unchanged)
         },
         Grid::quick(),
     );
+    c.limits[0].ceiling_psd[0] *= limit;
     let mut low = c.structure.clone();
     low.modes.iter_mut().for_each(|m| m.output_shape[0] *= gain);
     let backend = Changing::new(c.sim(&low), c.sim(&low), f64::INFINITY);
@@ -1283,15 +1177,18 @@ fn with_a_low_control(gain: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f
 
 #[test]
 fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
-    let (_, sound, normal) = with_a_low_control(1.0);
+    let (_, sound, normal) = with_a_low_control(1.0, 1.0);
     assert!(sound.is_ok());
-    let (mut f, ended, peaks) = with_a_low_control(0.001);
-    let words = ended.expect_err("the search stops").to_string();
-    assert!(words.contains("Control gauge 1"), "{words}");
-    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    let (mut f, ended, peaks) = with_a_low_control(0.02, 0.1);
+    let why = ended.expect_err("the search stops");
+    let FinderError::Refused(Refusal::ControlUnderLimit { control: 1, .. }) = why else {
+        panic!("{why}");
+    };
+    let over = FinderState::Done(Ending::Failed(why));
+    assert_eq!(*f.state(), over);
     assert!(f.opening().is_empty(), "no survey is taken");
     assert!(matches!(f.step(1.7e9), Err(FinderError::BadState(_))));
-    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    assert_eq!(*f.state(), over);
     // The whole of a sound run, its climb included, is the most it may read.
     assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
     assert!(peaks[2] < normal[2], "{peaks:?} against {normal:?}");
@@ -1307,12 +1204,14 @@ fn a_limit_under_a_gauges_noise_stops_the_run_before_any_drive() {
     let df = c.grid.df();
     c.limits[0].ceiling_psd = vec![c.noise_rms.powi(2) / (df * c.reference.lines() as f64)];
     let mut f = c.finder(c.config());
-    let words = f.run(|| 1.7e9).expect_err("under the noise").to_string();
+    let why = f.run(|| 1.7e9).expect_err("under the noise");
     assert!(
-        words.contains("Gauge 2") || words.contains("Gauge 3"),
-        "{words}"
+        matches!(
+            why,
+            FinderError::Refused(Refusal::LimitInNoise { channel: 2, .. })
+        ),
+        "{why}"
     );
-    assert!(words.contains("with the drives at zero"), "{words}");
     assert_eq!((f.survey_steps(), f.exposure_s() < 1e-3), (0, true));
 }
 
@@ -1381,17 +1280,27 @@ fn a_step_that_can_not_be_judged_holds_the_climb() {
 
 #[test]
 fn a_control_that_does_not_answer_stops_the_survey_search_by_name() {
-    let (f, ended, peaks) = with_a_low_control(0.0);
-    let words = ended.expect_err("the search stops").to_string();
-    assert!(words.contains("Control gauge 1 does not"), "{words}");
+    let (f, ended, peaks) = with_a_low_control(0.0, 1.0);
+    let why = ended.expect_err("the search stops");
+    assert!(
+        matches!(
+            why,
+            FinderError::Refused(Refusal::ControlSilent { control: 1, .. })
+        ),
+        "{why}"
+    );
     assert!(f.opening().is_empty());
-    let (_, _, normal) = with_a_low_control(1.0);
+    let (_, _, normal) = with_a_low_control(1.0, 1.0);
     assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
 }
 
 /// A run on an unchanged structure with frames of `nfft` samples on a station that plays
 /// `block` samples at a time.
 fn framed(nfft: usize, fs_hz: f64, block: usize, drives: usize) -> ModelFinder {
+    framed_with(nfft, fs_hz, block, drives, 2)
+}
+
+fn framed_with(nfft: usize, fs_hz: f64, block: usize, drives: usize, seed: u64) -> ModelFinder {
     let grid = Grid {
         fs_hz,
         nfft,
@@ -1404,7 +1313,7 @@ fn framed(nfft: usize, fs_hz: f64, block: usize, drives: usize) -> ModelFinder {
         drives,
         limit_gauge: false,
         modes: 3,
-        seed: 2,
+        seed,
     };
     let c = Case::new(recipe, grid);
     let mut lc = c.grid.loop_config();
@@ -1422,6 +1331,7 @@ fn a_frame_shorter_than_the_stations_delay_finds_the_same_model() {
     for (nfft, fs_hz, block, drives) in [
         (256, 1024.0, 256, 1),
         (256, 1024.0, 256, 2),
+        (256, 1024.0, 128, 2),
         (512, 2048.0, 256, 1),
         (1024, 4096.0, 512, 2),
     ] {
@@ -1441,14 +1351,95 @@ fn a_frame_shorter_than_the_stations_delay_finds_the_same_model() {
     }
 }
 
+/// Lines 4 Hz apart cannot follow a resonance 1.2 Hz wide, whatever the station's block is: the
+/// model reads its peak low and the top level is not reached. Lines 1 Hz apart can.
+#[test]
+fn a_resonance_too_sharp_for_the_lines_is_named_and_a_longer_frame_measures_it() {
+    let climbed = |nfft: usize, block: usize| {
+        let mut f = framed_with(nfft, 1024.0, block, 1, 310);
+        f.start().unwrap();
+        f.run(|| 1.7e9).unwrap();
+        let mut top = f.bursts().iter().filter(|b| b.asked_db == 0.0);
+        let reached = top.any(|b| b.outcome == BurstOutcome::Completed);
+        let named = f
+            .notes()
+            .iter()
+            .any(|n| n.contains("lines wide at half power"));
+        (reached, named)
+    };
+    assert_eq!(climbed(256, 128), (false, true));
+    assert_eq!(climbed(256, 256), (false, true));
+    assert_eq!(climbed(1024, 128), (true, false));
+}
+
 #[test]
 fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
     let mut f = framed(2048, 2048.0, 8192, 1);
     f.start().unwrap();
-    let e = f.run(|| 1.7e9).map(|_| ()).unwrap_err().to_string();
-    assert!(e.contains("do not follow the drives"), "{e}");
+    let why = f.run(|| 1.7e9).map(|_| ()).unwrap_err();
+    assert!(
+        matches!(why, FinderError::Refused(Refusal::PoorCoherence { median }) if median < 0.5),
+        "{why}"
+    );
     assert!(f.bursts().is_empty() && f.levels().is_empty());
     assert!(f.idle());
+}
+
+/// A structure that softens and comes back in `memory_s`, climbed to the end.
+fn that_comes_back(memory_s: f64, most_closing: usize) -> ModelFinder {
+    let recipe = Recipe {
+        family: Family::Unchanged,
+        target: Target::Own,
+        controls: 1,
+        drives: 1,
+        limit_gauge: false,
+        modes: 3,
+        seed: 21,
+    };
+    let mut c = Case::new(recipe, Grid::quick());
+    let backend = with_memory(&mut c, 0.08, memory_s);
+    let mut cfg = c.config();
+    cfg.survey.most_closing = most_closing;
+    let mut f = c.finder_on(cfg, backend);
+    run(&mut f);
+    f
+}
+
+#[test]
+fn a_structure_that_takes_time_to_come_back_is_not_called_changed() {
+    let f = that_comes_back(5.0, 6);
+    done(&f);
+    let c = f.closing().expect("surveyed");
+    let verdicts: Vec<_> = c.taken.iter().map(|(_, c)| c.verdict).collect();
+    assert_ne!(
+        verdicts[0],
+        CheckVerdict::Current,
+        "too soon after the climb"
+    );
+    assert_eq!(c.last().1.verdict, CheckVerdict::Current, "{verdicts:?}");
+    assert!(!c.coming_back && c.after_s() > 0.0);
+    assert!(f.notes().iter().any(|n| n.contains("came back")));
+    let (m, _folder) = stored(&f, "comes-back");
+    let h = m.header();
+    let closings =
+        |p: &&hertzforge_article_model::header::ClimbExposure| p.part == ClimbPart::ClosingSurvey;
+    let exposure = &h.climb.as_ref().unwrap().exposure;
+    assert_eq!(exposure.iter().filter(closings).count(), c.taken.len());
+    assert_eq!(
+        h.surveys.closing.as_ref().unwrap().started.unix,
+        c.last().0.started_unix
+    );
+}
+
+#[test]
+fn a_structure_still_on_its_way_back_is_said_to_be() {
+    let f = that_comes_back(40.0, 3);
+    done(&f);
+    let c = f.closing().expect("surveyed");
+    assert_ne!(c.last().1.verdict, CheckVerdict::Current);
+    assert_eq!(c.taken.len(), 3);
+    assert!(c.coming_back);
+    assert!(f.notes().iter().any(|n| n.contains("had not come back")));
 }
 
 /// A softening structure's climb, read at every step as a screen reads it.
@@ -1509,6 +1500,47 @@ fn a_climb_is_shown_as_it_happens_and_showing_it_changes_nothing() {
     // What the reached frames of the last burst came to.
     let kinds = f.bursts().iter().map(|b| b.kind);
     assert!(kinds.into_iter().any(|k| k == BurstKind::HalfStep));
+}
+
+/// On a structure that does not change with level the whole climb is known once the survey
+/// is measured.
+#[test]
+fn every_level_is_predicted_before_the_first_burst() {
+    let c = case(Family::Unchanged);
+    let mut f = c.finder(c.config());
+    let mut first = Vec::new();
+    while !matches!(f.state(), FinderState::Done(_)) {
+        let between = *f.state() == FinderState::Climb && f.playing().is_none();
+        let next = f.next_burst().unwrap();
+        let all = f.outlook().unwrap();
+        assert_eq!(all.len(), if between { f.upcoming().len() } else { 0 });
+        assert_eq!(all.first(), next.as_ref(), "the next one is one of them");
+        if first.is_empty() {
+            first = all;
+        }
+        f.step(0.0).unwrap();
+    }
+    done(&f);
+    assert_eq!(first.len(), f.bursts().len());
+    for (said, b) in first.iter().zip(f.bursts()) {
+        assert_eq!(said.asked_db, b.asked_db);
+        assert!(said.refused.is_empty());
+        let level = &f.levels()[b.level.unwrap()];
+        let (lines, df) = (c.grid.band(), c.grid.df());
+        let played: f64 = (lines.0..lines.1)
+            .map(|l| level.measured.est.g_dd.get(l, 0, 0).re * df)
+            .sum();
+        let off = 20.0 * (said.drive_vrms[0] / played.sqrt()).log10();
+        assert!(off.abs() < 1.0, "{} dB: {off}", b.asked_db);
+    }
+    // The dips are wide, so the drive is lowered around every resonance.
+    let notches = &first[0].notches;
+    assert!(!notches.is_empty());
+    assert!(notches.iter().any(|n| n.by == Shaper::WidenedDips));
+    assert!(first[0].lowered[Shaper::WidenedDips as usize] > 0);
+    // A higher level takes more of a drive's ceiling.
+    let shares: Vec<f64> = first.iter().map(|p| p.ceiling_share[0]).collect();
+    assert!(shares.windows(2).all(|w| w[1] > w[0]), "{shares:?}");
 }
 
 #[test]
@@ -1618,4 +1650,19 @@ fn an_abort_between_two_frames_says_so() {
     f.abort("asked");
     let at = f.stopped_at().expect("a burst was playing");
     assert!(!at.inside_a_frame(), "{at:?}");
+}
+#[test]
+fn a_survey_that_stays_under_its_level_ends_the_run_by_name() {
+    let (f, ended, _) = with_a_low_control(0.02, 1.0);
+    let why = ended.expect_err("the search stops");
+    let FinderError::Refused(Refusal::SurveyTooLow {
+        level_db,
+        target_db,
+        ..
+    }) = why
+    else {
+        panic!("{why}");
+    };
+    assert!(level_db < target_db - 1.0);
+    assert!(f.opening().is_empty());
 }

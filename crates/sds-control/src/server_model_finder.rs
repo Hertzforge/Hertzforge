@@ -1,6 +1,5 @@
 //! The `model_finder.*` methods (schema/PROTOCOL.md, "Model Finder"): configure and its
-//! check, what a person alone changes (the ceiling, the protections and the last burst with
-//! narrow dips), arm, start, the
+//! check, what a person alone changes (the ceiling and the protections), arm, start, the
 //! release of a hold, stop and abort, the state, the log and the spectra, and the run's
 //! `model_finder.status` and `model_finder.log` events.
 //!
@@ -11,7 +10,7 @@ use crate::laws;
 use crate::model_finder::config::{self, Change, Overrides, Protection, Ready, WireFinder};
 use crate::model_finder::run::{
     configured_view, refuse, state_json, wrong_state, ArmContext, Configured, FinderRun,
-    FinderView, Release,
+    FinderView, Release, OPERATOR_STOP,
 };
 use crate::model_finder::{self, view};
 use crate::protocol::{self, ErrorCode, MethodError};
@@ -34,6 +33,9 @@ fn not_configured() -> MethodError {
 /// How long the shutdown waits for the controlled stop before it aborts: a step in
 /// flight is one frame's drive or the work between two bursts.
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The most levels one `model_finder.frf_matrix` may ask for.
+const MOST_LEVELS: usize = 256;
 
 /// A configuration on the table and the station as they are now.
 struct Checked {
@@ -354,36 +356,21 @@ impl Service {
         .await
     }
 
-    /// `model_finder.set_narrow_dips`: whether the climb ends with the burst with narrow
-    /// dips.
-    pub(super) async fn model_finder_set_narrow_dips(
-        &self,
-        conn: &Conn,
-        params: &Map<String, Value>,
-    ) -> Result<Value, MethodError> {
-        MethodError::only_params(params, &["on", "reason"])?;
-        let on = protocol::param_bool(params, "on")?
-            .ok_or_else(|| MethodError::bad_params("on", "\"on\" is true or false."))?;
-        let reason = reason_param(params)?;
-        self.finder_change(
-            conn,
-            "set_narrow_dips",
-            move |o, c| {
-                o.narrow_dips = Some((on, c));
-                (
-                    format!(
-                        "last burst with narrow dips turned {}",
-                        if on { "on" } else { "off" }
-                    ),
-                    json!({"action": "set_narrow_dips", "on": on}),
-                )
-            },
-            reason,
-        )
-        .await
+    pub(super) async fn model_finder_arm(&self, conn: &Conn) -> Result<Value, MethodError> {
+        let (run, ctx) = self.finder_arm_context(conn).await?;
+        let r = run.clone();
+        tokio::task::spawn_blocking(move || r.arm(ctx))
+            .await
+            .map_err(|e| MethodError::internal(format!("the arm failed: {e}")))??;
+        Ok(state_json(Some(&run.view())))
     }
 
-    pub(super) async fn model_finder_arm(&self, conn: &Conn) -> Result<Value, MethodError> {
+    /// The configured run, taken to be armed, and what it needs for that. A caller that
+    /// runs Model Finder as a step gives both to [`model_finder::caller::find_model`].
+    pub(super) async fn finder_arm_context(
+        &self,
+        conn: &Conn,
+    ) -> Result<(Arc<FinderRun>, ArmContext), MethodError> {
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -438,11 +425,7 @@ impl Service {
                 by,
             }
         };
-        let r = run.clone();
-        tokio::task::spawn_blocking(move || r.arm(ctx))
-            .await
-            .map_err(|e| MethodError::internal(format!("the arm failed: {e}")))??;
-        Ok(state_json(Some(&run.view())))
+        Ok((run, ctx))
     }
 
     /// The run's law as it is played: a factory for one that is not built in, and the
@@ -554,7 +537,7 @@ impl Service {
             (run, inner.session.client_name(conn.id, &conn.peer))
         };
         if run.view().is_live() {
-            run.end(if abort { "aborted" } else { "operator_stop" }, &by);
+            run.end(if abort { "aborted" } else { OPERATOR_STOP }, &by);
         }
         Ok(state_json(Some(&run.view())))
     }
@@ -658,6 +641,43 @@ impl Service {
             run.frf(gauge, drive)
                 .ok_or_else(|| refuse("nothing_measured", "No survey is done yet."))?
         };
+        out["run_id"] = Value::from(run.id.as_str());
+        Ok(out)
+    }
+
+    /// `model_finder.frf_matrix`.
+    pub(super) async fn model_finder_frf_matrix(
+        &self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["levels"])?;
+        let only = match params.get("levels").filter(|l| !l.is_null()) {
+            None => None,
+            Some(l) => {
+                let list = l
+                    .as_array()
+                    .filter(|l| (1..=MOST_LEVELS).contains(&l.len()));
+                let list = list.and_then(|l| l.iter().map(Value::as_u64).collect());
+                Some(list.ok_or_else(|| {
+                    MethodError::bad_params(
+                        "levels",
+                        format!("\"levels\" lists 1 to {MOST_LEVELS} levels by number, from 0."),
+                    )
+                })?)
+            }
+        };
+        let run = self.inner.lock().await.model_finder.clone();
+        let run = run.ok_or_else(not_configured)?;
+        let only: Option<Vec<u64>> = only;
+        let mut out = run
+            .frf_matrix(only.as_deref())
+            .ok_or_else(|| refuse("nothing_measured", "No survey is done yet."))?
+            .map_err(|k| {
+                refuse(
+                    "no_such_level",
+                    format!("No level {k} is measured in this run."),
+                )
+            })?;
         out["run_id"] = Value::from(run.id.as_str());
         Ok(out)
     }

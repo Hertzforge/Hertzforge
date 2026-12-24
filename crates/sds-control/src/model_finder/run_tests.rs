@@ -1,11 +1,13 @@
 //! A run on the simulator with a wrapper of the test's own around it, inside everything
 //! the service puts there: what the wrapper sees read and driven is what the station sees.
 
+use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release};
 use super::view;
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
+use hertzforge_article_model::ledger::Verdict;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
@@ -81,6 +83,9 @@ struct Seen {
     marked: Mutex<Option<(usize, usize, f32)>>,
     /// The rms of the newest drive written.
     drive: Mutex<f32>,
+    /// The rms of the block the mark was set in, and of each one written after it.
+    before: Mutex<f32>,
+    after: Mutex<Vec<f32>>,
 }
 
 /// Looks at each read as it comes back, before the run does.
@@ -136,7 +141,16 @@ impl Backend for Watched {
             m.2 = drive.iter().fold(m.2, |a, v| a.max(v.abs()));
         }
         let ms = drive.iter().map(|v| v * v).sum::<f32>() / drive.len().max(1) as f32;
-        *self.seen.drive.lock().unwrap() = ms.sqrt();
+        let rms = ms.sqrt();
+        let mut last = self.seen.drive.lock().unwrap();
+        if self.seen.marked.lock().unwrap().is_some() {
+            let mut after = self.seen.after.lock().unwrap();
+            if after.is_empty() {
+                *self.seen.before.lock().unwrap() = *last;
+            }
+            after.push(rms);
+        }
+        *last = rms;
         self.inner.write_drive(drive)
     }
     fn output_space(&mut self) -> Option<usize> {
@@ -208,15 +222,23 @@ impl Bench {
                 act,
             })
         }));
-        let b = Bench { dir, run, seen };
+        Bench { dir, run, seen }
+    }
+
+    fn started(name: &str, config: Value, act: impl FnOnce(&Arc<FinderRun>) -> Act) -> Bench {
+        let b = Bench::new(name, config, act);
         b.run.arm(b.arm_context()).unwrap();
         b.run.start("Test".into()).unwrap();
         b
     }
 
     fn arm_context(&self) -> ArmContext {
+        self.arm_context_on(&plant())
+    }
+
+    fn arm_context_on(&self, plant: &Value) -> ArmContext {
         let path = self.dir.0.join("plant.json");
-        let bytes = plant().to_string();
+        let bytes = plant.to_string();
         std::fs::write(&path, &bytes).unwrap();
         let sha: String = Sha256::digest(bytes.as_bytes())
             .iter()
@@ -322,7 +344,7 @@ fn noise() -> impl FnMut() -> f32 {
 fn an_abort_inside_a_frame_stops_within_a_block_and_nothing_is_driven_after_it() {
     // At several places in the frame, each of them inside a block of its own.
     for after in [N_PTS + 1, N_PTS + 300, N_PTS + 900] {
-        let b = Bench::new(&format!("abort-{after}"), configuration(), |run| {
+        let b = Bench::started(&format!("abort-{after}"), configuration(), |run| {
             let run = Arc::downgrade(run);
             let mut climbing = None;
             Box::new(move |seen, _| {
@@ -376,7 +398,7 @@ fn once_climbed(
 #[test]
 fn a_burst_far_over_its_limit_holds_and_no_higher_level_is_played() {
     let louder = |_: &Seen, x: &mut [f32]| x.iter_mut().for_each(|v| *v *= 60.0);
-    let b = Bench::new("far-over", configuration(), once_climbed(1, louder));
+    let b = Bench::started("far-over", configuration(), once_climbed(1, louder));
     let held = b.until("held");
     assert_eq!(held["hold"]["what"], "far_over", "{}", held["hold"]);
     let reason = held["hold"]["reasons"][0].as_str().unwrap();
@@ -392,6 +414,8 @@ fn a_burst_far_over_its_limit_holds_and_no_higher_level_is_played() {
     let v = b.until("finished");
     assert_eq!(v["bursts"].as_array().unwrap().len(), played);
     assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
+    assert_eq!(v["end"]["reason"], "far_over");
+    assert_eq!(v["end"]["by"], "A");
     let words = v["end"]["message"].as_str().unwrap();
     assert!(words.contains("far over a response limit"), "{words}");
     assert!(b.log().contains("A burst read far over"), "{}", b.log());
@@ -408,7 +432,7 @@ fn a_step_that_can_not_be_judged_holds_the_climb_for_a_person() {
     };
     let mut few = configuration();
     few["levels"]["burst_frames"] = json!(8);
-    let b = Bench::new("not-judged", few, move |_| Box::new(scatter));
+    let b = Bench::started("not-judged", few, move |_| Box::new(scatter));
     let held = b.until("held");
     let hold = &held["hold"];
     assert_eq!(hold["what"], "not_judged", "{hold}");
@@ -429,6 +453,8 @@ fn a_step_that_can_not_be_judged_holds_the_climb_for_a_person() {
         .unwrap();
     let v = b.until("finished");
     assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
+    assert_eq!(v["end"]["reason"], "ended_at_hold");
+    assert_eq!(v["end"]["by"], "A");
     assert_eq!(v["end"]["message"], "The climb was ended at a hold.");
     assert!(b.log().contains("could not be judged"), "{}", b.log());
     let kept = b.record(&v);
@@ -444,7 +470,7 @@ fn a_step_that_can_not_be_judged_holds_the_climb_for_a_person() {
 
 /// The end of a run whose gauges read what `change` makes of them from the start.
 fn ended_by(name: &str, mut change: impl FnMut(&Seen, &mut [f32]) + Send + 'static) -> Bench {
-    Bench::new(name, configuration(), move |_| {
+    Bench::started(name, configuration(), move |_| {
         Box::new(move |seen, x| change(seen, x))
     })
 }
@@ -491,5 +517,187 @@ fn a_first_survey_that_can_not_be_used_ends_the_run_by_name() {
             b.record(&v).contains(&format!("\"reason\":\"{name}\"")),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_climb_that_ends_before_its_top_level_is_named() {
+    let idle = || |_: &Arc<FinderRun>| -> Act { Box::new(|_, _| {}) };
+    let (mut ceiling, mut budget) = (configuration(), configuration());
+    ceiling["channels"]["drives"][0]["ceiling_vrms"] = json!(0.1);
+    budget["levels"]["exposure_budget_s"] = json!(4);
+    let cases = [
+        ("refused_level", "drive_ceiling", ceiling),
+        ("budget", "exposure_budget", budget),
+    ];
+    for (outcome, name, config) in cases {
+        let b = Bench::started(name, config, idle());
+        let v = b.until("finished");
+        let end = &v["end"];
+        assert_eq!(end["outcome"], outcome, "{name}: {end}");
+        assert_eq!(end["reason"], name, "{end}");
+        assert!(
+            end["by"].is_null() && end["emergency_stop"] == false,
+            "{end}"
+        );
+        assert!(!v["model"].is_null(), "what was measured is kept");
+    }
+}
+
+/// A run stopped by its caller once the climb has read `after` samples.
+fn stopped_at(after: usize, name: &str) -> (Bench, Found) {
+    let stop = CallerStop::default();
+    let asked = stop.clone();
+    let b = Bench::new(name, configuration(), move |run| {
+        let run = Arc::downgrade(run);
+        let mut climbing = None;
+        Box::new(move |seen, _| {
+            let Some(run) = run.upgrade() else { return };
+            let read = seen.read.load(Ordering::SeqCst);
+            if climbing.is_none() && part(&run).as_deref() == Some("climb") {
+                climbing = Some(read);
+            }
+            let due = climbing.is_some_and(|from| read >= from + after);
+            if due && !asked.asked() {
+                assert!(*seen.drive.lock().unwrap() > 0.0, "it is driving");
+                *seen.marked.lock().unwrap() = Some((0, 0, 0.0));
+                asked.stop("The Series");
+            }
+        })
+    });
+    let found = find_model(&b.run, b.arm_context(), "The Series", &stop);
+    (b, found)
+}
+
+#[test]
+fn a_callers_stop_ramps_the_drives_down_from_the_next_block() {
+    for after in [N_PTS + 1, N_PTS + 300, N_PTS + 900] {
+        let (b, found) = stopped_at(after, &format!("caller-{after}"));
+        let Found::Stopped {
+            by,
+            aborted: false,
+            stored: Some(stored),
+            ..
+        } = found
+        else {
+            panic!("{found:?}")
+        };
+        assert_eq!(by.as_deref(), Some("The Series"));
+        assert!(stored.folder.join("model.json").is_file());
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], "operator_stop", "{}", v["end"]);
+        assert_eq!(v["end"]["emergency_stop"], false);
+        assert_eq!(v["model"]["content_hash"], stored.content_hash.as_str());
+        // One block at most as it was, then the ramp, then what is left of the frame at
+        // its foot, 40 dB down, and nothing more.
+        let ramp_s = b.run.ready.finder.burst.stop_ramp_s;
+        let ramp = (ramp_s * b.run.ready.loop_cfg.fs_hz).ceil() as usize;
+        let before = *b.seen.before.lock().unwrap();
+        let blocks = b.seen.after.lock().unwrap();
+        assert!(blocks[1] < 0.7 * before, "{before}: {blocks:?}");
+        let foot = ramp.div_ceil(BLOCK) + 1;
+        let low = blocks.iter().skip(foot).all(|rms| *rms < 0.05 * before);
+        assert!(low, "{before}: {blocks:?}");
+        assert!(blocks.len() * BLOCK <= foot * BLOCK + N_PTS, "{blocks:?}");
+        assert_eq!(
+            b.seen.marked.lock().unwrap().unwrap().1,
+            blocks.len() * BLOCK
+        );
+    }
+}
+
+#[test]
+fn a_stop_before_the_arm_drives_nothing() {
+    let b = Bench::new("caller-early", configuration(), |_| Box::new(|_, _| {}));
+    let stop = CallerStop::default();
+    stop.stop("The Series");
+    let found = find_model(&b.run, b.arm_context(), "The Series", &stop);
+    assert!(
+        matches!(&found, Found::Stopped { by: Some(by), stored: None, .. } if by == "The Series"),
+        "{found:?}"
+    );
+    assert_eq!(b.run.view().state, "configured");
+    assert_eq!(b.seen.read.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_step_that_is_not_stopped_gives_its_model() {
+    let b = Bench::new("caller-model", configuration(), |_| Box::new(|_, _| {}));
+    let found = find_model(
+        &b.run,
+        b.arm_context(),
+        "The Series",
+        &CallerStop::default(),
+    );
+    let Found::Model {
+        stored,
+        closing: Some(Verdict::Current),
+        coming_back: false,
+        short: None,
+    } = found
+    else {
+        panic!("{found:?}")
+    };
+    let v = b.until("finished");
+    assert_eq!(v["model"]["content_hash"], stored.content_hash.as_str());
+}
+
+#[test]
+fn a_step_that_comes_to_a_hold_is_ended_there() {
+    let louder = |_: &Seen, x: &mut [f32]| x.iter_mut().for_each(|v| *v *= 60.0);
+    let b = Bench::new("caller-hold", configuration(), once_climbed(1, louder));
+    let found = find_model(
+        &b.run,
+        b.arm_context(),
+        "The Series",
+        &CallerStop::default(),
+    );
+    let Found::Held {
+        what: "far_over",
+        why,
+        stored: Some(_),
+    } = found
+    else {
+        panic!("{found:?}")
+    };
+    assert!(!why.is_empty());
+    assert_eq!(b.until("finished")["end"]["by"], "The Series");
+}
+
+/// The structure of [`plant`] with its first mode falling by up to `fraction` as it
+/// responds, and coming back over some seconds.
+fn softening(fraction: f64) -> Value {
+    let mut p = plant();
+    p["softening"] = json!({"modes": [0], "reference_rms": [1e-6], "fraction": fraction});
+    p
+}
+
+/// A mode that falls by 5 percent read "drifted" and by 10 percent "changed" right after the
+/// top level, although every step was as predicted: the article needs some seconds.
+#[test]
+fn a_structure_that_softens_and_comes_back_is_not_called_changed() {
+    for (fraction, again) in [(0.0, false), (0.05, true), (0.1, true)] {
+        let b = Bench::new(&format!("softens-{fraction}"), configuration(), |_| {
+            Box::new(|_, _| {})
+        });
+        let ctx = b.arm_context_on(&softening(fraction));
+        let found = find_model(&b.run, ctx, "Test", &CallerStop::default());
+        assert!(
+            matches!(
+                found,
+                Found::Model {
+                    closing: Some(Verdict::Current),
+                    ..
+                }
+            ),
+            "{found:?}"
+        );
+        let v = b.until("finished");
+        for burst in v["bursts"].as_array().unwrap() {
+            assert_eq!(burst["verdict"]["what"], "as_predicted", "{burst}");
+        }
+        let closing = &v["closing"];
+        assert_eq!(closing["verdict"], "current", "{fraction}: {closing}");
+        assert_eq!(closing["surveys"].as_u64().unwrap() > 1, again, "{closing}");
     }
 }

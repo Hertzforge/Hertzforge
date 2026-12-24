@@ -119,7 +119,8 @@
      "start_s": 0.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     },
     {
      "part": "opening_survey_2",
@@ -139,7 +140,8 @@
      "start_s": 22.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     },
     {
      "part": "level",
@@ -159,7 +161,64 @@
      "start_s": 44.0,
      "time_s": 37.0,
      "full_level_s": 3.25,
-     "ceiling_s": 5.75
+     "ceiling_s": 5.75,
+     "predicted": {
+      "asked_db": -6.0,
+      "response_db": -8.5,
+      "kind": "ladder",
+      "gauges": [
+       {
+        "channel": 1,
+        "rms": 0.3984375
+       },
+       {
+        "channel": 2,
+        "rms": 0.3984375
+       },
+       {
+        "channel": 3,
+        "rms": 0.46875
+       }
+      ],
+      "drives": [
+       {
+        "channel": 4,
+        "rms_v": 0.375,
+        "ceiling_percent": 18.75
+       },
+       {
+        "channel": 5,
+        "rms_v": 0.375,
+        "ceiling_percent": 18.75
+       }
+      ],
+      "ratings": [],
+      "lowered_lines": {
+       "neighbor_bound": 4,
+       "widened_dips": 12,
+       "growth_cap": 0,
+       "response_limits": 6
+      },
+      "notches": [
+       {
+        "from_hz": 137.0,
+        "to_hz": 149.0,
+        "hz": 141.0,
+        "depth_db": 9.5,
+        "by": "widened_dips",
+        "channel": null
+       },
+       {
+        "from_hz": 210.0,
+        "to_hz": 215.0,
+        "hz": 212.0,
+        "depth_db": 3.25,
+        "by": "response_limits",
+        "channel": 3
+       }
+      ],
+      "refused": []
+     }
     },
     {
      "part": "level",
@@ -179,7 +238,64 @@
      "start_s": 81.0,
      "time_s": 37.0,
      "full_level_s": 6.5,
-     "ceiling_s": 11.5
+     "ceiling_s": 11.5,
+     "predicted": {
+      "asked_db": -3.0,
+      "response_db": -5.5,
+      "kind": "ladder",
+      "gauges": [
+       {
+        "channel": 1,
+        "rms": 0.564453125
+       },
+       {
+        "channel": 2,
+        "rms": 0.564453125
+       },
+       {
+        "channel": 3,
+        "rms": 0.6640625
+       }
+      ],
+      "drives": [
+       {
+        "channel": 4,
+        "rms_v": 0.53125,
+        "ceiling_percent": 26.5625
+       },
+       {
+        "channel": 5,
+        "rms_v": 0.53125,
+        "ceiling_percent": 26.5625
+       }
+      ],
+      "ratings": [],
+      "lowered_lines": {
+       "neighbor_bound": 4,
+       "widened_dips": 12,
+       "growth_cap": 0,
+       "response_limits": 6
+      },
+      "notches": [
+       {
+        "from_hz": 137.0,
+        "to_hz": 149.0,
+        "hz": 141.0,
+        "depth_db": 9.5,
+        "by": "widened_dips",
+        "channel": null
+       },
+       {
+        "from_hz": 210.0,
+        "to_hz": 215.0,
+        "hz": 212.0,
+        "depth_db": 3.25,
+        "by": "response_limits",
+        "channel": 3
+       }
+      ],
+      "refused": []
+     }
     },
     {
      "part": "level",
@@ -199,7 +315,64 @@
      "start_s": 118.0,
      "time_s": 37.0,
      "full_level_s": 12.875,
-     "ceiling_s": 23.0
+     "ceiling_s": 23.0,
+     "predicted": {
+      "asked_db": 0.0,
+      "response_db": -2.5,
+      "kind": "ladder",
+      "gauges": [
+       {
+        "channel": 1,
+        "rms": 0.796875
+       },
+       {
+        "channel": 2,
+        "rms": 0.796875
+       },
+       {
+        "channel": 3,
+        "rms": 0.9375
+       }
+      ],
+      "drives": [
+       {
+        "channel": 4,
+        "rms_v": 0.75,
+        "ceiling_percent": 37.5
+       },
+       {
+        "channel": 5,
+        "rms_v": 0.75,
+        "ceiling_percent": 37.5
+       }
+      ],
+      "ratings": [],
+      "lowered_lines": {
+       "neighbor_bound": 4,
+       "widened_dips": 12,
+       "growth_cap": 0,
+       "response_limits": 6
+      },
+      "notches": [
+       {
+        "from_hz": 137.0,
+        "to_hz": 149.0,
+        "hz": 141.0,
+        "depth_db": 9.5,
+        "by": "widened_dips",
+        "channel": null
+       },
+       {
+        "from_hz": 210.0,
+        "to_hz": 215.0,
+        "hz": 212.0,
+        "depth_db": 3.25,
+        "by": "response_limits",
+        "channel": 3
+       }
+      ],
+      "refused": []
+     }
     },
     {
      "part": "closing_survey",
@@ -219,7 +392,8 @@
      "start_s": 155.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     }
    ],
    "time_s": 177.0,
@@ -274,16 +448,6 @@
     "changed": null
    }
   },
-  "narrow_dips": {
-   "on": false,
-   "label": "Last Burst with Narrow Dips",
-   "settings": {
-    "least_shift_percent": 1.0,
-    "carried_share": 1.0,
-    "growth_cap_db": 12.0
-   },
-   "changed": null
-  },
   "clock": {
    "started_unix": 1699999995.0,
    "elapsed_s": 85.0,
@@ -322,6 +486,30 @@
     }
    ],
    "ratings": [],
+   "lowered_lines": {
+    "neighbor_bound": 4,
+    "widened_dips": 12,
+    "growth_cap": 0,
+    "response_limits": 6
+   },
+   "notches": [
+    {
+     "from_hz": 137.0,
+     "to_hz": 149.0,
+     "hz": 141.0,
+     "depth_db": 9.5,
+     "by": "widened_dips",
+     "channel": null
+    },
+    {
+     "from_hz": 210.0,
+     "to_hz": 215.0,
+     "hz": 212.0,
+     "depth_db": 3.25,
+     "by": "response_limits",
+     "channel": 3
+    }
+   ],
    "refused": []
   },
   "upcoming": [

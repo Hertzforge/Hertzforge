@@ -14,6 +14,9 @@ use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 /// A line is counted as acted on when it was lowered by more than this ratio of power
 /// (0.01 dB), which is over rounding.
 const ACTED: f64 = 0.9977;
+/// A notch shallower than this is not listed, dB, nor more of them than this.
+const LEAST_NOTCH_DB: f64 = 1.0;
+pub const MOST_NOTCHES: usize = 12;
 
 /// What lowered a line of a burst's drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +54,69 @@ impl Shaping {
         }
     }
 
+    /// Every shaper's lines run together: the deepest [`MOST_NOTCHES`] that are lowered by
+    /// [`LEAST_NOTCH_DB`] or more somewhere, in order of frequency.
+    pub fn notches(&self, band: (usize, usize)) -> Vec<Notch> {
+        let whole = |l: usize| self.factors.iter().map(|f| f[l]).product::<f64>();
+        let mut all: Vec<Notch> = Vec::new();
+        let mut open = false;
+        for line in band.0..band.1 {
+            let factor = whole(line);
+            if factor >= ACTED {
+                open = false;
+                continue;
+            }
+            let on = |s: &Shaper| self.factors[*s as usize][line];
+            let by = Shaper::ALL
+                .into_iter()
+                .min_by(|a, b| on(a).total_cmp(&on(b)));
+            let here = Notch {
+                from: line,
+                to: line,
+                line,
+                depth_db: -10.0 * factor.log10(),
+                by: by.expect("there are four"),
+                gauge: self.limited_by[line],
+            };
+            match all.last_mut().filter(|_| open) {
+                Some(n) => {
+                    let from = n.from;
+                    if here.depth_db > n.depth_db {
+                        *n = here;
+                    }
+                    (n.from, n.to) = (from, line);
+                }
+                None => all.push(here),
+            }
+            open = true;
+        }
+        all.retain(|n| n.depth_db >= LEAST_NOTCH_DB);
+        all.sort_by(|a, b| b.depth_db.total_cmp(&a.depth_db));
+        all.truncate(MOST_NOTCHES);
+        all.sort_by_key(|n| n.from);
+        all
+    }
+
     /// The lines a shaper acted on.
     pub fn lines(&self, s: Shaper) -> Vec<usize> {
         let f = &self.factors[s as usize];
         (0..f.len()).filter(|&l| f[l] < ACTED).collect()
     }
+}
+
+/// A run of lines side by side on which a burst's drive is lowered.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Notch {
+    /// The first line and the last.
+    pub from: usize,
+    pub to: usize,
+    /// The line that is lowered the most, and by how much, dB.
+    pub line: usize,
+    pub depth_db: f64,
+    /// What lowers that line the most.
+    pub by: Shaper,
+    /// The watched gauge it is lowered for, when it is for a gauge's limit.
+    pub gauge: Option<usize>,
 }
 
 /// Everything the shapers go by.
@@ -71,8 +132,6 @@ pub struct ShapeInput<'a> {
     pub band: (usize, usize),
     pub neighbor_bound: Option<NeighborBound>,
     pub widened_dips: Option<WidenedDips>,
-    /// Each line's own share of the shift, in place of the one of the dips.
-    pub dip_widths: Option<&'a [f64]>,
     /// The last burst's drive at the level it reached, and how far one line may grow
     /// from it, dB. `None` for the first burst, which has no burst before it.
     pub last: Option<(&'a HermitianStack, f64)>,
@@ -165,8 +224,7 @@ fn dip_factors(
     let parts = pool::par_map(input.band, |range| {
         let mut part = Vec::with_capacity(range.len());
         for line in range {
-            let reach =
-                (line as f64 * input.dip_widths.map_or(w.shift, |s| s[line])).ceil() as usize;
+            let reach = (line as f64 * w.shift).ceil() as usize;
             let (mut factor, mut by) = (1.0f64, None);
             for beside in line.saturating_sub(reach).max(lo)..(line + reach + 1).min(hi) {
                 let h = input.response.line(beside);
@@ -292,7 +350,6 @@ mod tests {
             band: (1, target.len()),
             neighbor_bound: None,
             widened_dips: None,
-            dip_widths: None,
             last: None,
             most: None,
         }
@@ -366,5 +423,45 @@ mod tests {
         assert!((9.0 * g.get(60, 0, 0).re - 2.0).abs() < 1e-9);
         assert_eq!(acted.lines(Shaper::ResponseLimit), vec![60]);
         assert_eq!(acted.limited_by[60], Some(0));
+        let notch = Notch {
+            from: 60,
+            to: 60,
+            line: 60,
+            depth_db: 10.0 * 4.5f64.log10(),
+            by: Shaper::ResponseLimit,
+            gauge: Some(0),
+        };
+        let found = acted.notches((1, 200));
+        assert_eq!(found.len(), 1);
+        assert!((found[0].depth_db - notch.depth_db).abs() < 1e-9);
+        assert_eq!(
+            Notch {
+                depth_db: notch.depth_db,
+                ..found[0]
+            },
+            notch
+        );
+    }
+
+    #[test]
+    fn notches_are_whole_deepest_first_kept_and_in_order_of_frequency() {
+        let mut s = Shaping::none(400);
+        // Two shapers on neighboring lines are one notch, its depth where both act.
+        for line in 20..24 {
+            s.factors[Shaper::WidenedDips as usize][line] = 0.5;
+        }
+        s.factors[Shaper::GrowthCap as usize][23] = 0.1;
+        // One too shallow to list, and more than the list takes.
+        s.factors[Shaper::NeighborBound as usize][40] = 0.9;
+        for k in 0..MOST_NOTCHES {
+            s.factors[Shaper::NeighborBound as usize][100 + 5 * k] = 0.2 / (k + 1) as f64;
+        }
+        let found = s.notches((1, 400));
+        assert_eq!(found.len(), MOST_NOTCHES);
+        assert_eq!((found[0].from, found[0].to, found[0].line), (20, 23, 23));
+        assert!((found[0].depth_db - 10.0 * 20f64.log10()).abs() < 1e-9);
+        assert_eq!(found[0].by, Shaper::GrowthCap);
+        assert!(found.iter().all(|n| n.line != 40 && n.line != 100));
+        assert!(found.windows(2).all(|w| w[0].to < w[1].from));
     }
 }

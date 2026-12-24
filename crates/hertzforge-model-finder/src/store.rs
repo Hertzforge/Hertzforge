@@ -2,13 +2,13 @@
 //! `hertzforge-article-model`.
 
 use crate::config::{at_level, FinderConfig};
-use crate::engine::{
-    BurstKind, BurstOutcome, Ending, FinderError, LevelRecord, ModelFinder, SurveyRecord,
-};
+use crate::engine::{BurstKind, BurstOutcome, FinderError, LevelRecord, ModelFinder, SurveyRecord};
 use crate::level::{band_of, rms};
+use crate::refusal::Ending;
 use crate::shape::{Shaper, Shaping};
 use crate::verdict::{Reason, Verdict};
 use crate::watch::DOSE_EXPONENTS;
+use crate::words;
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::{ArticleModel, Blocks, ModelError};
 use hertzforge_channel_table::{Channel, ChannelTable};
@@ -112,8 +112,8 @@ impl Reason {
         let name = |g: &usize| gauges.get(*g).map_or(0, |c| *c);
         match self {
             Reason::BroadChange { gauges } => format!(
-                "The response departs from its prediction away from the resonances at gauges {}.",
-                gauges.iter().map(|g| name(g).to_string()).collect::<Vec<_>>().join(", ")
+                "The response departs from its prediction away from the resonances at {}.",
+                words::channels("gauge", &gauges.iter().map(name).collect::<Vec<_>>())
             ),
             Reason::OneGauge { gauge } => {
                 format!("Gauge {} departs from its prediction alone.", name(gauge))
@@ -159,10 +159,10 @@ impl Reason {
                  {bound_db:.1} dB."
             ),
             Reason::ChangedDuring { gauge, f_hz, frames } => format!(
-                "The article changed during the burst, after about {} of its {} frames: seen most at \
+                "The article changed during the burst, after about {} of its {}: seen most at \
                  gauge {} near {f_hz:.0} Hz.",
                 frames.0,
-                frames.1,
+                words::count(frames.1, "frame"),
                 name(gauge)
             ),
         }
@@ -398,7 +398,7 @@ impl Writer<'_> {
                 BurstOutcome::Stopped => (ClimbOutcome::Stopped, None),
             };
             let reasons: Vec<String> = match (&b.outcome, &b.verdict) {
-                (BurstOutcome::Refused(words), _) => words.clone(),
+                (BurstOutcome::Refused(why), _) => why.iter().map(ToString::to_string).collect(),
                 (_, Some(v)) => v.reasons.iter().map(|r| r.words(&gauges)).collect(),
                 _ => Vec::new(),
             };
@@ -408,7 +408,6 @@ impl Writer<'_> {
                     BurstKind::Ladder => ClimbBurstKind::Ladder,
                     BurstKind::HalfStep => ClimbBurstKind::HalfStep,
                     BurstKind::Retry => ClimbBurstKind::Retry,
-                    BurstKind::NarrowDips => ClimbBurstKind::NarrowDips,
                 },
                 outcome,
                 stage_db,
@@ -463,7 +462,7 @@ impl Writer<'_> {
                 ceiling_s: b.ceiling_s,
             });
         }
-        if let Some((s, _)) = self.run.closing() {
+        for (s, _) in self.run.closing().iter().flat_map(|c| &c.taken) {
             exposure.push(survey(ClimbPart::ClosingSurvey, s));
         }
         let p = &cfg.protections;
@@ -493,10 +492,13 @@ impl Writer<'_> {
             bursts,
             exposure,
             ended: match self.run.ending() {
-                Some(Ending::Completed) => ClimbEnd::Completed,
-                Some(Ending::Budget) => ClimbEnd::Budget,
+                Some(Ending::Completed | Ending::NotReached { .. }) => ClimbEnd::Completed,
+                Some(Ending::Budget { .. } | Ending::MostBursts { .. }) => ClimbEnd::Budget,
                 Some(Ending::Refused(_)) => ClimbEnd::Refused,
-                Some(Ending::Stopped) | None => ClimbEnd::Stopped,
+                Some(
+                    Ending::FarOver(_) | Ending::EndedAtHold | Ending::Stopped | Ending::Failed(_),
+                )
+                | None => ClimbEnd::Stopped,
             },
             notes: Some(self.run.notes().to_vec()).filter(|n| !n.is_empty()),
         })
@@ -664,8 +666,8 @@ impl ModelFinder {
                 opening: Some([survey(first, Some(0)), survey(second, None)]),
                 repeat_reading: Some(repeat.clone()),
                 gates: self.gates(),
-                closing: self.closing().map(|(s, _)| survey(s, None)),
-                closing_reading: self.closing().and_then(|(_, c)| c.reading.clone()),
+                closing: self.closing().map(|c| survey(&c.last().0, None)),
+                closing_reading: self.closing().and_then(|c| c.last().1.reading.clone()),
             },
             validity: Validity {
                 band: [band.0, band.1],

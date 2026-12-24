@@ -119,7 +119,8 @@
      "start_s": 0.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     },
     {
      "part": "opening_survey_2",
@@ -139,7 +140,8 @@
      "start_s": 22.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     },
     {
      "part": "level",
@@ -159,7 +161,8 @@
      "start_s": 44.0,
      "time_s": 37.0,
      "full_level_s": 3.25,
-     "ceiling_s": 5.75
+     "ceiling_s": 5.75,
+     "predicted": null
     },
     {
      "part": "level",
@@ -179,7 +182,8 @@
      "start_s": 81.0,
      "time_s": 37.0,
      "full_level_s": 6.5,
-     "ceiling_s": 11.5
+     "ceiling_s": 11.5,
+     "predicted": null
     },
     {
      "part": "level",
@@ -199,7 +203,8 @@
      "start_s": 118.0,
      "time_s": 37.0,
      "full_level_s": 12.875,
-     "ceiling_s": 23.0
+     "ceiling_s": 23.0,
+     "predicted": null
     },
     {
      "part": "closing_survey",
@@ -219,7 +224,8 @@
      "start_s": 155.0,
      "time_s": 22.0,
      "full_level_s": 0.125,
-     "ceiling_s": 0.25
+     "ceiling_s": 0.25,
+     "predicted": null
     }
    ],
    "time_s": 177.0,
@@ -273,16 +279,6 @@
     },
     "changed": null
    }
-  },
-  "narrow_dips": {
-   "on": false,
-   "label": "Last Burst with Narrow Dips",
-   "settings": {
-    "least_shift_percent": 1.0,
-    "carried_share": 1.0,
-    "growth_cap_db": 12.0
-   },
-   "changed": null
   },
   "clock": {
    "started_unix": 1699999995.0,

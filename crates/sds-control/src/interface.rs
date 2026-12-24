@@ -433,11 +433,6 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
         "result",
         &["modelFinderConfigureResult"],
     ),
-    (
-        "model_finder.set_narrow_dips",
-        "result",
-        &["modelFinderConfigureResult"],
-    ),
     // A check may name the law's world, or its role in a Mixed or MIMO Mixed test.
     (
         "laws.check",

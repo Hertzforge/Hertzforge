@@ -10,7 +10,7 @@
 //! full-level loop come from.
 //!
 //! `<set>` is `hard` for the structures that change more sharply than the protections
-//! were set for, with `hard_development` to try settings on, `last_burst` for the last burst with narrower dips, `burst_law` for the
+//! were set for, with `hard_development` to try settings on, `burst_law` for the
 //! comparison of the laws that shape a burst, or one that settings may be tried on:
 //! `development`, `development_2`, `first` or `scored`, the last two of which earlier
 //! experiments scored. `[arms]` is a list with
@@ -42,8 +42,8 @@ use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::watch::{worst_line, Dose, DoseSum};
 use hertzforge_model_finder::{
-    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, NarrowDips,
-    ProtectionSet, Stated, Verdict,
+    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
+    Verdict,
 };
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
@@ -70,7 +70,6 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "first" => 5000,
         "scored" => 6000,
         "burst_law" => 8000,
-        "last_burst" => 10000,
         "hard_development" => 1100,
         "hard" => 11000,
         _ => panic!("the set is one `list` names"),
@@ -132,20 +131,6 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
         if key == "rcond" {
             let rcond = value.parse().expect("a number");
             cfg.burst.law = BurstLaw::PerLinePseudoInverse { rcond };
-            continue;
-        }
-        // `last=1/1/12`: the narrowest dip, percent, its share of what a track was carried,
-        // and the growth cap, dB.
-        if key == "last" {
-            let v: Vec<f64> = value
-                .split('/')
-                .map(|v| v.parse().expect("a number"))
-                .collect();
-            cfg.narrow_dips = Some(NarrowDips {
-                least_shift: v[0] / 100.0,
-                carried_share: v[1],
-                growth_cap_db: v[2],
-            });
             continue;
         }
         let numbers = || {
@@ -566,7 +551,8 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         model.content_hash(),
         f.bursts().iter().map(|b| b.time_s).sum::<f64>()
             + f.opening().iter().map(|s| s.time_s).sum::<f64>()
-            + f.closing().map_or(0.0, |(s, _)| s.time_s),
+            + f.closing()
+                .map_or(0.0, |c| c.taken.iter().map(|(s, _)| s.time_s).sum()),
         surveys_replayed(case, &f, &limit),
     )
     .unwrap();
@@ -594,7 +580,6 @@ fn main() {
                 "first",
                 "scored",
                 "burst_law",
-                "last_burst",
                 "hard_development",
                 "hard",
             ] {

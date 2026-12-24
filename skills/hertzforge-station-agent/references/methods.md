@@ -24,7 +24,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.config`, `recorder.recordings`, `recorder.marks`, `recorder.state`, `recorder.log`, `recorder.subscribe`
 - playback: `playback.config`, `playback.state`, `playback.log`
 - modal_test: `modal_test.config`, `modal_test.state`, `modal_test.log`
-- model_finder: `model_finder.config`, `model_finder.status`, `model_finder.log`, `model_finder.frf`, `model_finder.burst`, `model_finder.live`
+- model_finder: `model_finder.config`, `model_finder.status`, `model_finder.log`, `model_finder.frf`, `model_finder.burst`, `model_finder.live`, `model_finder.frf_matrix`
 - laws: `laws.list`
 - sim: `sim.profiles`, `sim.state`
 - seat: `seat.answer`
@@ -124,7 +124,7 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
-- model_finder: `model_finder.set_ceiling`, `model_finder.set_protection`, `model_finder.set_narrow_dips`, `model_finder.release`
+- model_finder: `model_finder.set_ceiling`, `model_finder.set_protection`, `model_finder.release`
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`

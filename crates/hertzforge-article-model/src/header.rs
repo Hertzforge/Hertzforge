@@ -885,8 +885,6 @@ pub enum ClimbBurstKind {
     Ladder,
     HalfStep,
     Retry,
-    /// The top level once more, with narrower dips.
-    NarrowDips,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

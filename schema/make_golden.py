@@ -7153,7 +7153,8 @@ def _mf_row(part: str, level_db: float | None, response_db: float, percent: floa
             start_s: float, time_s: float, full_s: float, ceiling_s: float) -> dict:
     return {'part': part, 'level_db': level_db, 'response_db': response_db,
             'response_percent': percent, 'control_rms': _mf_rms(_MF_FULL_RMS * percent / 100),
-            'start_s': start_s, 'time_s': time_s, 'full_level_s': full_s, 'ceiling_s': ceiling_s}
+            'start_s': start_s, 'time_s': time_s, 'full_level_s': full_s, 'ceiling_s': ceiling_s,
+            'predicted': None}
 
 
 _MF_ROWS = [
@@ -7251,7 +7252,23 @@ def _mf_prediction(asked_db: float, share: float, kind: str) -> dict:
     return {'asked_db': asked_db, 'response_db': _MF_CEILING_DB + asked_db, 'kind': kind,
             'gauges': [*_mf_rms(_MF_FULL_RMS * share), {'channel': 3, 'rms': 1.25 * share}],
             'drives': [{'channel': c, 'rms_v': share, 'ceiling_percent': share * 50} for c in (4, 5)],
-            'ratings': [], 'refused': []}
+            'ratings': [],
+            'lowered_lines': {'neighbor_bound': 4, 'widened_dips': 12, 'growth_cap': 0,
+                              'response_limits': 6},
+            'notches': [{'from_hz': 137.0, 'to_hz': 149.0, 'hz': 141.0, 'depth_db': 9.5,
+                         'by': 'widened_dips', 'channel': None},
+                        {'from_hz': 210.0, 'to_hz': 215.0, 'hz': 212.0, 'depth_db': 3.25,
+                         'by': 'response_limits', 'channel': 3}],
+            'refused': []}
+
+
+def _mf_plan(*left: tuple[float, float]) -> dict:
+    """The plan with the levels still to come predicted from the model in hand."""
+    share = dict(left)
+    return {**MODEL_FINDER_PLAN, 'rows': [
+        {**r, 'predicted': _mf_prediction(r['level_db'], share[r['level_db']], 'ladder')}
+        if r['level_db'] in share else r for r in _MF_ROWS]}
+
 
 #: `model_finder.status` while an abrupt step holds the run.
 MODEL_FINDER_HELD = {
@@ -7260,9 +7277,6 @@ MODEL_FINDER_HELD = {
     'identity': {'design': {'name': 'Bracket', 'part_number': 'B-1', 'revision': 'B'},
                  'unit': {'serial': '0007'}},
     'ceiling': {'percent': 75.0, 'changed': None}, 'protections': _mf_protections(),
-    'narrow_dips': {'on': False, 'label': 'Last Burst with Narrow Dips',
-                    'settings': {'least_shift_percent': 1.0, 'carried_share': 1.0,
-                                 'growth_cap_db': 12.0}, 'changed': None},
     'clock': {'started_unix': _MF_START - 5, 'elapsed_s': 135.0, 'driven_s': 118.0, 'left_s': 59.0},
     'playing': None, 'next': None, 'upcoming': _mf_coming((0.0, 'ladder')),
     'progress': {'next_db': 0.0, 'levels_done': 2, 'levels_planned': 3, 'driven_s': 118.0,
@@ -7294,6 +7308,7 @@ MODEL_FINDER_HELD = {
 #: The same run before that, while the step from -6 dB plays its half step.
 MODEL_FINDER_PLAYING = {
     **MODEL_FINDER_HELD, 'state': 'running', 'hold': None,
+    'plan': _mf_plan((-6.0, 0.375), (-3.0, 0.53125), (0.0, 0.75)),
     'progress': {**MODEL_FINDER_HELD['progress'], 'next_db': -3.0, 'levels_done': 1,
                  'driven_s': 81.0, 'left_s': 96.0},
     'clock': {'started_unix': _MF_START - 5, 'elapsed_s': 100.0, 'driven_s': 101.0, 'left_s': 113.0},
@@ -7348,14 +7363,16 @@ MODEL_FINDER_FINISHED = {
     'closing': {'verdict': 'changed', 'label': 'Changed by This Run',
                 'message': 'The closing survey does not match the opening one: the climb changed '
                            'the article or its setup.',
-                'reading': 24.0, 'current_below': 5.0, 'changed_above': 10.0},
+                'reading': 24.0, 'current_below': 5.0, 'changed_above': 10.0, 'surveys': 2,
+                'after_s': 22.0},
     'model': {'folder': '/home/operator/Hertzforge_Data/'
                         '20231114-221320_model_finder_model-finder-0001/model',
               'content_hash': 'sha256:' + '0f' * 32, 'made_by': 'model_finder',
               'design': MODEL_FINDER_HELD['identity']['design'], 'unit': {'serial': '0007'},
               'levels': 3, 'highest_db': -5.5, 'band_hz': [30.0, 600.0], 'df_hz': 1.0,
               'stored_unix': _MF_START + 225},
-    'end': {'outcome': 'climb_ended', 'reason': None, 'message': 'The climb was ended at a hold.',
+    'end': {'outcome': 'climb_ended', 'reason': 'ended_at_hold',
+            'message': 'The climb was ended at a hold.',
             'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
             'stopped_at': None},
 }
@@ -7416,10 +7433,19 @@ MODEL_FINDER_TEXT_GOLDENS = {
                    'predicted': [0.0005, 0.00025, 0.0005], 'measured': [0.0005, 0.000125, 0.0005],
                    'limit': [0.002] * 3,
                    'drives': [{'channel': c, 'psd': [0.001, 0.0001, 0.001]} for c in (4, 5)]}},
-    'request_model_finder_set_narrow_dips': {
-        'type': 'request', 'id': 231, 'method': 'model_finder.set_narrow_dips',
-        'params': {'on': True, 'reason': 'The resonances are to be measured at their own level.'},
+    'request_model_finder_frf_matrix': {
+        'type': 'request', 'id': 233, 'method': 'model_finder.frf_matrix',
+        'params': {'levels': [0, 2]},
     },
+    'response_model_finder_frf_matrix': {
+        'type': 'response', 'id': 233,
+        'result': {'run_id': 'model-finder-0001',
+                   'gauges': [{'channel': c, 'unit': 'g/V'} for c in (1, 2)], 'drives': [4, 5],
+                   'frequency_hz': _MF_LINES, 'lines_per_point': 4,
+                   'levels': [{'level': k, 'level_db': db,
+                               'magnitude': [[[0.5, peak, 0.25], [0.125, 0.25, 0.125]],
+                                             [[0.25, 0.5, 0.125], [0.5, peak, 0.25]]]}
+                              for k, db, peak in [(0, None, 4.0), (2, -3.0, 2.0)]]}},
     'request_model_finder_live': {
         'type': 'request', 'id': 232, 'method': 'model_finder.live', 'params': {'gauge': 1},
     },

@@ -1,0 +1,11 @@
+{
+ "type": "request",
+ "id": 233,
+ "method": "model_finder.frf_matrix",
+ "params": {
+  "levels": [
+   0,
+   2
+  ]
+ }
+}

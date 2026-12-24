@@ -16,9 +16,8 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 2. **Configure** (`model_finder.configure`). The configuration names the controls and drives, the
    frame, and the series of tests the model is for. With `dry_run` it is judged and not kept. The
    answer has the check and the plan.
-3. **Change what is a person's**, if wanted: the ceiling (`model_finder.set_ceiling`), the
-   protections (`model_finder.set_protection`) and the last burst with narrow dips
-   (`model_finder.set_narrow_dips`). Each needs a reason.
+3. **Change what is a person's**, if wanted: the ceiling (`model_finder.set_ceiling`) and the
+   protections (`model_finder.set_protection`). Each needs a reason.
 4. **Arm** (`model_finder.arm`). The station and the run's record are opened. Nothing is driven.
 5. **Start** (`model_finder.start`). The noise floor, the opening survey twice, the climb and the
    closing survey run with no further word, unless the run holds.
@@ -47,8 +46,13 @@ are on one frame and cover one band.
 **The plan.** `plan.rows` is the table of levels in the order they are played, each with its
 response against the highest test, its time and its exposure. `plan.time_s`, `plan.full_level_s` and
 `plan.ceiling_s` are the totals. The noise floor, the added half steps and a level tried again are
-not planned. The drive each level will take is not in the plan: it is known only once the survey is
-measured, one burst at a time, from `next`.
+not planned.
+
+From the second opening survey on, each level still to come has its prediction in `predicted`: the
+response of every gauge, each drive's rms and share of its ceiling, the shaker ratings, the notches
+with what made each, and why the level would be refused. Before that there is no model to predict
+from. Each level is worked out as if those before it go as predicted, and again after every burst. A
+level that was played keeps the prediction it had.
 
 **The article.** `identity` has the design, with its part number when one was given, and the unit. It
 is in every state, so it is there at the end when no model was stored.
@@ -69,9 +73,9 @@ the model. The same figures are in `playing.predicted` once it plays.
 **Live spectra.** `model_finder.live` has the running average of one gauge, with what was asked, what
 was predicted and the limit, during the surveys and the bursts. It answers `nothing` when nothing
 plays. `model_finder.frf` has the second opening survey and the closing one under `surveys`.
-
-**The last burst with narrow dips.** `narrow_dips` says whether it is on, with its settings and who
-turned it on. It is off unless a person turns it on.
+`model_finder.frf_matrix` has the magnitude of every gauge and drive pair at once, for small plots side
+by side. Each of its points is the largest of the lines it stands for, so a peak is never lost. Ask for
+fewer levels to get more points.
 
 **The protections.** `protections` always has all three, on or off, with the settings in force and
 who last changed each.
@@ -92,8 +96,20 @@ configured it is three times the plan.
 
 **The model.** `model` has the folder and the content hash once the run has stored it.
 
-**The end.** `end.message` says how the run ended. `end.reason` names a survey the measurement could
-not use. After an abort `end.stopped_at` says how far into its frame the station was.
+**The end.** `end.message` says how the run ended. `end.reason` names what
+ended it. After an abort `end.stopped_at` says how far into its frame the station was.
+
+**The closing survey.** An article that softens with level can take a while to come back after the
+top level. A closing survey that does not match the opening one is therefore taken again while each
+reads nearer to it, up to six in all and within the exposure budget. `closing.surveys` says how many
+were taken and `closing.after_s` how many seconds after the climb the last one began.
+
+| `closing.verdict` | Label | Meaning |
+|---|---|---|
+| `current` | Unchanged by This Run | The last survey matches the opening one. When it took several, the message says how long the article needed |
+| `coming_back` | Still Coming Back | It does not match yet, and was still getting nearer. Let the article rest and check the model again |
+| `drifted`, `changed` | Drifted, Changed by This Run | It does not match, and has stopped getting nearer |
+| `not_judged_setup`, `not_judged_burst` | Not Judged | An input or a drive changed, or the averages scatter as much as the difference read |
 
 ## Holds
 
@@ -120,12 +136,23 @@ a person gives is kept with their name, in the log and the record, and in the st
   then ends. No closing survey is played. A model is stored when both opening surveys are measured.
 - **Abort** takes the drives to zero at once with the station's emergency stop. No model is stored.
 
-Any connected screen may do either, at any time, whoever holds control. A stop takes effect at the
-end of the drive already handed to the station, one frame at most, and between bursts once the engine
-has finished working out the next one. An abort does not wait for that work.
+Any connected screen may do either, at any time, whoever holds control. The ramp of a stop begins at
+the next block of drive the engine makes, 256 samples at most, inside a frame as well as between two.
+Between bursts nothing is driven, and the run ends once the engine has worked out the next one. An
+abort does not wait for that work. A station that holds drive of its own plays that out first; on
+hardware that time has not been measured.
 
 The service's own safe stop, when the controlling client is lost, is a stop. So is closing the
 service; if the run has not ended ten seconds later it is aborted.
+
+### As a Step of a Series
+
+`model_finder::caller` runs a configured Model Finder as one step of something larger, inside the
+service. `find_model` arms it, starts it, waits for its end and gives the model, or says that it was
+held, stopped or failed. `CallerStop` is made before the step and may be used from any thread, before
+the run is armed, during it and after it. It acts as a person's stop does, from the next block. A run
+that comes to a hold is ended there, since the caller cannot look at the article; the levels measured
+are stored.
 
 ## Who May Do What
 
@@ -136,7 +163,7 @@ service; if the run has not ended ten seconds later it is aborted.
 | `configure`, `reset`, `clear` | May, at the level that prepares tests |
 | `arm`, `start` | May, at the level that runs tests and with the run approved |
 | `stop`, `abort` | May at every level, while it holds the seat |
-| `release`, `set_ceiling`, `set_protection`, `set_narrow_dips` | Refused `person_only`, at every level |
+| `release`, `set_ceiling`, `set_protection` | Refused `person_only`, at every level |
 
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap
@@ -168,6 +195,11 @@ drives are at zero, no model is stored, and `end.message` says what to check:
 | `limit_in_noise` | A gauge's noise is too near its limit for the limit to be watched |
 | `control_gauge` | A control gauge does not answer the drives, or reads far too low |
 | `survey_too_low` | The survey did not reach its level |
+| `law_failed`, `not_worked_out`, `station_failed` | The control law, the arithmetic or the station failed |
+
+A climb that ends early has a name as well: `exposure_budget` or `most_bursts` for `budget`,
+`drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold` or `far_over`
+for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
 
 ## Where It Runs
 
@@ -187,8 +219,7 @@ A run writes a run folder like every other test, and `docs/run-folder.md`, "What
 Saves", lists its files. In short:
 
 - the channel table, the station and its devices, the configuration as accepted, and the plan;
-- the ceiling, the protections and the last burst with narrow dips in force, with who changed them,
-  when and why;
+- the ceiling and the protections in force, with who changed them, when and why;
 - every input as measured and every drive as played, for the whole run;
 - a record of every burst: its level, prediction, measurement, verdict and limits;
 - the timeline: each part, burst, hold, release and stop, with who asked;
@@ -213,5 +244,5 @@ long to be found the first survey does not follow the drives, and the run ends `
 - Bursts of short pulses.
 - Filling in another test's setup from a finished run. A stored model is loaded by its own test type,
   as `docs/article-model.md` describes.
-- The drive each level will take, in the plan. It is predicted one burst at a time, after the survey.
+- The drive each level will take, before the opening surveys: there is no model to predict it from.
 - Running it from the Python client's `run_module`; its verbs can be called one by one.

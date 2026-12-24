@@ -45,7 +45,9 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
         .await;
     assert_eq!(dry["check"], r["check"]);
     let plan = &r["check"]["plan"];
-    assert_eq!(plan["rows"].as_array().unwrap().len(), 9, "{plan}");
+    let rows = plan["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9, "{plan}");
+    assert!(rows.iter().all(|r| r["predicted"].is_null()), "{plan}");
     assert_eq!(plan["series"][1]["shaped_to"], true, "{plan}");
     assert!(
         (plan["series"][0]["below_highest_db"].as_f64().unwrap() - 6.02).abs() < 0.01,
@@ -66,8 +68,26 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
     assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
     assert_eq!(end["progress"]["next_db"], Value::Null);
     assert_eq!(end["surveys"].as_array().unwrap().len(), 3);
-    // The simulated structure does not come back at once to what it was at low level.
-    assert_eq!(end["closing"]["verdict"], "changed", "{}", end["closing"]);
+    // The simulated structure takes some seconds to come back to what it was, so the first
+    // closing survey does not match and a later one does.
+    let closing = &end["closing"];
+    assert_eq!(closing["verdict"], "current", "{closing}");
+    assert!(closing["surveys"].as_u64().unwrap() > 1, "{closing}");
+    assert!(closing["after_s"].as_f64().unwrap() > 0.0, "{closing}");
+    let words = closing["message"].as_str().unwrap();
+    assert!(words.contains("needed that time to come back"), "{words}");
+    // Every level keeps the prediction it had before it was played.
+    for (was, row) in rows.iter().zip(end["plan"]["rows"].as_array().unwrap()) {
+        let mut row = row.clone();
+        let said = std::mem::take(&mut row["predicted"]);
+        assert_eq!(*was, row, "the rest of the plan stays as it was");
+        assert_eq!(said.is_null(), row["level_db"].is_null(), "{row}");
+        if !said.is_null() {
+            assert_eq!(said["asked_db"], row["level_db"]);
+            assert_eq!(said["drives"].as_array().unwrap().len(), 4);
+            assert!(!said["notches"].as_array().unwrap().is_empty(), "{said}");
+        }
+    }
     let bursts = end["bursts"].as_array().unwrap();
     let steps = |k: &str, v: &str| bursts.iter().filter(|x| x[k]["what"] == v).count();
     assert!(steps("verdict", "as_predicted") >= 3, "{bursts:?}");
@@ -138,6 +158,47 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
         r["levels"][1]["singular_values"].as_array().unwrap().len(),
         4
     );
+    let peak = |x: &Value| -> f64 {
+        let all = x.as_array().unwrap().iter();
+        all.map(|v| v.as_f64().unwrap()).fold(0.0, f64::max)
+    };
+    let all = b.person.ok("model_finder.frf_matrix", json!({})).await;
+    schema.assert_valid(&all, Some("modelFinderFrfMatrixResult"));
+    assert_eq!(all["levels"].as_array().unwrap().len(), levels);
+    assert_eq!(all["drives"].as_array().unwrap().len(), 4);
+    let points = all["frequency_hz"].as_array().unwrap().len();
+    assert!((2..=256).contains(&points));
+    let (gauge, drive) = (
+        &all["gauges"][0]["channel"],
+        all["drives"][0].as_u64().unwrap(),
+    );
+    assert_eq!((gauge, drive), (&json!(1), 5));
+    for (one, l) in r["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(all["levels"].as_array().unwrap())
+    {
+        let curve = &l["magnitude"][0][0];
+        assert_eq!(curve.as_array().unwrap().len(), points);
+        assert_eq!(l["level_db"], one["level_db"]);
+        let ratio = peak(curve) / peak(&one["magnitude"]);
+        assert!((0.999..1.5).contains(&ratio), "no peak is lost: {ratio}");
+    }
+    let some = b
+        .person
+        .ok("model_finder.frf_matrix", json!({"levels": [1]}))
+        .await;
+    assert_eq!(some["levels"][0]["level"], 1);
+    assert_eq!(
+        some["levels"][0]["magnitude"][3][3],
+        all["levels"][1]["magnitude"][3][3]
+    );
+    let e = b
+        .person
+        .refused("model_finder.frf_matrix", json!({"levels": [99]}))
+        .await;
+    assert_eq!(e["reason"], "no_such_level", "{e}");
     let r = b
         .person
         .ok("model_finder.burst", json!({"burst": 1, "gauge": 1}))
@@ -417,45 +478,4 @@ async fn the_climb_is_shown_as_it_happens() {
     assert_eq!(end["clock"]["driven_s"], end["progress"]["driven_s"]);
     assert_events(&b, &schema);
     record_log(end).await;
-}
-
-/// The last burst with narrow dips is off until a person turns it on, and is on record.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_last_burst_with_narrow_dips_is_a_persons_and_recorded() {
-    let schema = Schema::load();
-    let mut b = Bench::configured("narrow", 0.24, 0.0).await;
-    let s = b.person.ok("model_finder.status", json!({})).await;
-    assert_eq!(s["narrow_dips"]["on"], false);
-    let part = |plan: &Value| {
-        let rows = plan["rows"].as_array().unwrap();
-        rows.iter().any(|r| r["part"] == "narrow_dips")
-    };
-    assert!(!part(&s["plan"]), "{}", s["plan"]);
-    let on = json!({"on": true, "reason": "To see the resonances at full level"});
-    let r = b.person.ok("model_finder.set_narrow_dips", on).await;
-    assert!(part(&r["check"]["plan"]), "{r}");
-    // It leans on the protections, so none of them may be off with it.
-    let e = b
-        .person
-        .refused(
-            "model_finder.set_protection",
-            json!({"protection": "widened_dips", "on": false, "reason": "Both"}),
-        )
-        .await;
-    assert_eq!(e["reason"], "config_invalid", "{e}");
-
-    b.started().await;
-    let end = b.until("the end", |s| s["state"] == "finished").await;
-    let bursts = end["bursts"].as_array().unwrap();
-    assert_eq!(bursts.last().unwrap()["kind"], "narrow_dips", "{bursts:?}");
-    let log = record_log(&end).await;
-    let set = &logged(&log, "action", "set_narrow_dips")["data"];
-    assert_eq!((&set["on"], &set["by"]), (&json!(true), &json!(SHELL)));
-    let file = std::fs::read(folder(&end).join("setup.json")).unwrap();
-    let setup: Value = serde_json::from_slice(&file).unwrap();
-    for kept in [&end["narrow_dips"], &setup["resolved"]["narrow_dips"]] {
-        assert_eq!(kept["on"], true, "{kept}");
-        assert_eq!(kept["changed"]["by"], SHELL, "{kept}");
-    }
-    assert_events(&b, &schema);
 }
