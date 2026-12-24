@@ -94,7 +94,7 @@ impl Facts {
             ladder_db: c.ladder_db.clone(),
             budget_s: c.exposure_budget_s,
             planned_s: (
-                time(|p| !matches!(p, PlanPart::Level(_))),
+                time(|p| !matches!(p, PlanPart::Level(_) | PlanPart::NarrowDips(_))),
                 time(|p| matches!(p, PlanPart::Level(_))),
             ),
         }
@@ -183,6 +183,7 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
             let (part, level) = match row.what {
                 PlanPart::OpeningSurvey(n) => (survey_part(n), None),
                 PlanPart::Level(db) => ("level", Some(db)),
+                PlanPart::NarrowDips(db) => ("narrow_dips", Some(db)),
                 PlanPart::ClosingSurvey => ("closing_survey", None),
             };
             let at = start;
@@ -328,23 +329,13 @@ pub fn verdict_json(f: &Facts, v: &StepVerdict) -> Value {
             "Abrupt",
             "The response changed by more than a smooth change with level explains.",
         ),
+        Verdict::NotJudged => (
+            "not_judged",
+            "Not Judged",
+            "The averages scattered too much to tell a smooth change with level from an abrupt one.",
+        ),
     };
-    let mut why = reasons(f, &v.reasons);
-    // The engine gives reasons for an abrupt step alone.
-    if why.is_empty() && v.verdict == Verdict::Smooth {
-        why.push(if v.share_of_bound > 0.0 {
-            format!(
-                "The largest change was {:.0} percent of the bound for one step.",
-                100.0 * v.share_of_bound
-            )
-        } else {
-            format!(
-                "The largest rms error of a control was {:.1} dB.",
-                v.error_rms_db.iter().copied().fold(0.0, f64::max)
-            )
-        });
-    }
-    json!({"what": what, "label": label, "message": message, "reasons": why,
+    json!({"what": what, "label": label, "message": message, "reasons": reasons(f, &v.reasons),
            "error_rms_db": nums(&v.error_rms_db), "away_rms_db": nums(&v.away_rms_db),
            "share_of_bound": fin(v.share_of_bound), "half_step": v.half_step})
 }
@@ -395,6 +386,7 @@ pub fn burst_json(m: &ModelFinder, f: &Facts, k: usize, from: usize) -> Value {
             BurstKind::Ladder => "ladder",
             BurstKind::HalfStep => "half_step",
             BurstKind::Retry => "retry",
+            BurstKind::NarrowDips => "narrow_dips",
         },
         "outcome": outcome_json(f, b),
         "reached_db": reached.map(rounded), "stages_db": nums(&b.stages_db),
@@ -672,6 +664,24 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
             "abrupt",
             format!("The last step was abrupt. {WAITS}"),
             reasons(f, r),
+        ),
+        Hold::NotJudged(r) => (
+            "not_judged",
+            format!("The last step could not be judged. {WAITS}"),
+            reasons(f, r),
+        ),
+        Hold::FarOver(w) => (
+            "far_over",
+            format!("A burst read far over a response limit. {WAITS}"),
+            vec![format!(
+                "Gauge {} read {:.1} dB over its limit at {:.2} Hz, over {} frames {:.1} dB under \
+                 the level asked for.",
+                f.channel(w.at.gauge),
+                w.at.over_db,
+                f.hz(w.at.line),
+                w.frames,
+                -w.stage_db
+            )],
         ),
         Hold::NotRepeatable => (
             "not_repeatable",

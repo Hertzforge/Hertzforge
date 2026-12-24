@@ -430,7 +430,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `ceiling_share` | number | yes | The highest level planned, as a share of the reference's rms response |
 | `ladder_db` | list | yes | The planned levels, dB against the ceiling |
 | `exposure_budget_s` | number | no | The most equivalent seconds at the ceiling the run could spend |
-| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
+| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`, and optionally `early_db`, `move_shift`, `move_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
 | `bursts` | list | yes | Every burst in the order played, the refused ones included |
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
@@ -441,13 +441,14 @@ A burst has:
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `asked_db` | number | yes | The level asked for, dB against the ceiling, so 0 is the ceiling |
-| `kind` | string | yes | `ladder`, `half_step` or `retry` |
+| `kind` | string | yes | `ladder`, `half_step`, `retry` or `narrow_dips` (the top level once more, with narrower dips) |
 | `outcome` | string | yes | `completed`, `held` (kept at an entry level because the next was projected over a limit), `cut`, `refused` (never played), `overloaded` or `stopped` |
 | `stage_db` | number | no | The entry level it ended at, dB under `asked_db`; 0 is the level asked for |
 | `level` | integer | no | The random level it left. Absent when it left none |
 | `worst` | object | no | The line nearest to its limit as measured: `channel`, `f_hz`, `over_db` and the `frames` it was averaged over |
+| `over_limit` | object | no | What the burst put on its worst line over the full-level limit, as far as it stands clear of the scatter: `time_s`, and for each of the amplitude `exponents` the `equivalent_s`, that time as seconds at the limit, one for each exponent in their order. Absent when it was not worked out |
 | `shaped` | array | no | `u1`, `[B, 4]`: 1 where the drive was lowered, a column each for the bound against neighboring lines, the widened dips, the growth cap and the response limits. Absent when nothing was |
-| `verdict` | object | no | `step` (`as_predicted`, `smooth`, `abrupt`) and `error_db`, one value per control: the rms difference from the prediction, `null` when it is not finite |
+| `verdict` | object | no | `step` (`as_predicted`, `smooth`, `abrupt`, or `not_judged` when the averages scattered too much to tell) and `error_db`, one value per control: the rms difference from the prediction, `null` when it is not finite |
 | `reasons` | list of strings | no | Why it was refused or judged as it was |
 
 ## `model.bin`

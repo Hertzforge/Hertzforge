@@ -8,6 +8,7 @@ use crate::engine::{
 use crate::level::{band_of, rms};
 use crate::shape::{Shaper, Shaping};
 use crate::verdict::{Reason, Verdict};
+use crate::watch::DOSE_EXPONENTS;
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::{ArticleModel, Blocks, ModelError};
 use hertzforge_channel_table::{Channel, ChannelTable};
@@ -132,8 +133,36 @@ impl Reason {
             Reason::TurnedBack { mode, percent } => format!(
                 "Resonance {mode} turned back: it moved {percent:.2} percent, against its last step."
             ),
+            Reason::TooMuchScatter { gauge, db } => format!(
+                "The step is not judged: the averages at gauge {} scatter by {db:.1} dB.",
+                name(gauge)
+            ),
             Reason::CoherenceDropped { gauge, from, to } => format!(
                 "The coherence of gauge {} fell from {from:.2} to {to:.2}.",
+                name(gauge)
+            ),
+            Reason::ErrorOverBand { gauge, db, band_db } => format!(
+                "Gauge {} read {db:.1} dB rms from its prediction, over the {band_db:.1} dB of a \
+                 step that is as predicted.",
+                name(gauge)
+            ),
+            Reason::Moved {
+                mode,
+                percent,
+                bound_percent,
+            } => format!(
+                "Resonance {mode} moved {percent:.2} percent; one step may move it \
+                 {bound_percent:.0} percent."
+            ),
+            Reason::PeakChanged { mode, db, bound_db } => format!(
+                "The peak of resonance {mode} changed by {db:.1} dB; one step may change it by \
+                 {bound_db:.1} dB."
+            ),
+            Reason::ChangedDuring { gauge, f_hz, frames } => format!(
+                "The article changed during the burst, after about {} of its {} frames: seen most at \
+                 gauge {} near {f_hz:.0} Hz.",
+                frames.0,
+                frames.1,
                 name(gauge)
             ),
         }
@@ -379,6 +408,7 @@ impl Writer<'_> {
                     BurstKind::Ladder => ClimbBurstKind::Ladder,
                     BurstKind::HalfStep => ClimbBurstKind::HalfStep,
                     BurstKind::Retry => ClimbBurstKind::Retry,
+                    BurstKind::NarrowDips => ClimbBurstKind::NarrowDips,
                 },
                 outcome,
                 stage_db,
@@ -393,12 +423,18 @@ impl Writer<'_> {
                         over_db: w.at.over_db,
                         frames: w.frames as u64,
                     }),
+                over_limit: b.dose.map(|d| ClimbOverLimit {
+                    time_s: d.over_s,
+                    exponents: DOSE_EXPONENTS.to_vec(),
+                    equivalent_s: d.equivalent_s.to_vec(),
+                }),
                 shaped,
                 verdict: b.verdict.as_ref().map(|v| ClimbVerdict {
                     step: match v.verdict {
                         Verdict::AsPredicted => ClimbStep::AsPredicted,
                         Verdict::Smooth => ClimbStep::Smooth,
                         Verdict::Abrupt => ClimbStep::Abrupt,
+                        Verdict::NotJudged => ClimbStep::NotJudged,
                     },
                     error_db: v
                         .error_rms_db
@@ -434,10 +470,13 @@ impl Writer<'_> {
         Ok(Climb {
             ceiling_share: cfg.ceiling_share,
             ladder_db: cfg.ladder_db.clone(),
-            exposure_budget_s: cfg.exposure_budget_s,
+            exposure_budget_s: Some(self.run.budget_s()),
             protections: ClimbProtections {
                 measured_limit: p.measured_limit.map(|m| ClimbMeasuredLimit {
                     false_cut: m.false_cut,
+                    early_db: Some(m.early_db),
+                    move_shift: Some(m.move_shift),
+                    move_db: Some(m.move_db),
                     cut_db: m.cut_db,
                     hold_db: m.hold_db,
                 }),

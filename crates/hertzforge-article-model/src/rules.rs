@@ -289,6 +289,13 @@ fn climb(c: &Climb) -> Check {
         share(&format!("{at}.false_cut"), m.false_cut)?;
         not_negative(&format!("{at}.cut_db"), m.cut_db)?;
         not_negative(&format!("{at}.hold_db"), m.hold_db)?;
+        for (name, x) in [("early_db", m.early_db), ("move_db", m.move_db)] {
+            x.map_or(Ok(()), |x| not_negative(&format!("{at}.{name}"), x))?;
+        }
+        need(
+            m.move_shift.is_none_or(|x| (0.0..=1.0).contains(&x)),
+            || format!("{at}.move_shift is not from 0 to 1"),
+        )?;
     }
     if let Some(w) = &p.widened_dips {
         share("climb.protections.widened_dips.shift", w.shift)?;
@@ -307,6 +314,20 @@ fn climb(c: &Climb) -> Check {
             counted(&format!("{at}.worst.channel"), w.channel.into())?;
             counted(&format!("{at}.worst.frames"), w.frames)?;
             not_negative(&format!("{at}.worst.f_hz"), w.f_hz)?;
+        }
+        if let Some(o) = &b.over_limit {
+            let at = format!("{at}.over_limit");
+            not_negative(&format!("{at}.time_s"), o.time_s)?;
+            need(
+                !o.exponents.is_empty() && !o.equivalent_s.is_empty(),
+                || format!("{at} has no exponents or no times at the limit"),
+            )?;
+            for x in &o.exponents {
+                positive(&format!("{at}.exponents"), *x)?;
+            }
+            for x in &o.equivalent_s {
+                not_negative(&format!("{at}.equivalent_s"), *x)?;
+            }
         }
         if let Some(v) = &b.verdict {
             per_gauge(&format!("{at}.verdict.error_db"), &v.error_db)?;
@@ -767,6 +788,10 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
             need(row, || {
                 format!("{at}.worst: channel {} is not a gauge", w.channel)
             })?;
+        }
+        if let Some(o) = &one.over_limit {
+            let name = format!("{at}.over_limit.equivalent_s");
+            c.count(&name, o.equivalent_s.len(), o.exponents.len())?;
         }
         if let Some(v) = &one.verdict {
             let controls = h.controls().len();

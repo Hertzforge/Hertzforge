@@ -19,6 +19,14 @@
 //! four more here), and then reads within a decibel or so on lines that are coherent.
 //! It cuts at a small fixed margin, and it can be moved up to the next level before
 //! the drive goes there.
+//!
+//! Both are taken over the whole of a level and over its latest frames alone, one frame
+//! length, two, four and so on, each with the margin its own frames need, so that an
+//! excess that starts late is not hidden by the frames before it.
+//!
+//! No reading of a random signal acts before there is something to read, so an article
+//! that changes at once can pass its limit by any amount for the length of a frame. What a
+//! burst put on the article over the limit is therefore told as a [`Dose`] as well.
 
 use crate::level::Measured;
 use hertzforge_sdm::{HermitianStack, C64};
@@ -44,11 +52,76 @@ fn normal_upper(p: f64) -> f64 {
 /// How far over its mean, as a ratio, the average of `frames` frames reads with the
 /// chance `p` (the Wilson-Hilferty form of the chi-square quantile).
 pub fn scatter_ratio(frames: usize, p: f64) -> f64 {
-    if frames == 0 {
+    scatter_of(averages(frames), p)
+}
+
+/// The same for a number of independent averages.
+pub fn scatter_of(averages: f64, p: f64) -> f64 {
+    if averages <= 0.0 {
         return f64::INFINITY;
     }
-    let a = 1.0 / (9.0 * averages(frames));
+    let a = 1.0 / (9.0 * averages);
     (1.0 - a + normal_upper(p) * a.sqrt()).powi(3)
+}
+
+/// The exponents on the response's amplitude a dose is told for.
+pub const DOSE_EXPONENTS: [f64; 2] = [4.0, 8.0];
+
+/// What a burst put on its worst line over the full-level limit.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Dose {
+    /// The longest any line was over its limit, seconds.
+    pub over_s: f64,
+    /// The most of any line, as seconds at the limit: the time over it, each part
+    /// weighted by the amplitude over the limit to the power of [`DOSE_EXPONENTS`].
+    pub equivalent_s: [f64; 2],
+}
+
+/// A dose summed over the parts of a burst, line by line.
+#[derive(Debug, Clone, Default)]
+pub struct DoseSum(Vec<[f64; 3]>);
+
+impl DoseSum {
+    /// Add `seconds` at the mean power `ratio(k)` of each of `lines` lines and gauges to
+    /// its limit. `frames` averages scatter, and the mean of a power of a scattered
+    /// reading is over that power of the mean: it is taken out, and a reading counts as
+    /// over the limit only past what scatter passes with the chance `p` on a line. `None`
+    /// takes the ratios as they are.
+    pub fn add(
+        &mut self,
+        lines: usize,
+        ratio: impl Fn(usize) -> f64,
+        seconds: f64,
+        frames: Option<(usize, f64)>,
+    ) {
+        self.0.resize(lines, [0.0; 3]);
+        let least = frames.map_or(1.0, |(n, p)| scatter_ratio(n, p));
+        let moment = |half: f64| {
+            frames.map_or(1.0, |(n, _)| {
+                let n = averages(n);
+                (0..half as usize).map(|j| 1.0 + j as f64 / n).product()
+            })
+        };
+        let moments = DOSE_EXPONENTS.map(|m| moment(0.5 * m));
+        for (k, sum) in self.0.iter_mut().enumerate() {
+            let r = ratio(k);
+            if r > least {
+                sum[0] += seconds;
+                for ((s, m), by) in sum[1..].iter_mut().zip(DOSE_EXPONENTS).zip(moments) {
+                    *s += seconds * r.powf(0.5 * m) / by;
+                }
+            }
+        }
+    }
+
+    /// The most of any line, each figure by itself.
+    pub fn worst(&self) -> Dose {
+        let most = |k: usize| self.0.iter().map(|s| s[k]).fold(0.0, f64::max);
+        Dose {
+            over_s: most(0),
+            equivalent_s: [most(1), most(2)],
+        }
+    }
 }
 
 /// The worst line of a reading against the limits.
@@ -144,6 +217,23 @@ mod tests {
             at(32)
         );
         assert!((1..64).all(|n| at(n) > at(n + 1)));
+    }
+
+    #[test]
+    fn a_dose_is_the_time_over_the_limit_weighted_by_how_far() {
+        let mut d = DoseSum::default();
+        d.add(2, |k| [0.9, 4.0][k], 3.0, None);
+        d.add(2, |k| [1.0, 2.0][k], 1.0, None);
+        let w = d.worst();
+        assert!((w.over_s - 4.0).abs() < 1e-12);
+        assert!((w.equivalent_s[0] - (3.0 * 16.0 + 4.0)).abs() < 1e-9);
+        assert!((w.equivalent_s[1] - (3.0 * 256.0 + 16.0)).abs() < 1e-9);
+        // One frame twice over its limit is within its scatter.
+        let mut d = DoseSum::default();
+        d.add(1, |_| 2.0, 1.0, Some((1, 1e-3)));
+        assert_eq!(d.worst(), Dose::default());
+        d.add(1, |_| 10.0, 1.0, Some((1, 1e-3)));
+        assert!((d.worst().equivalent_s[0] - 50.0).abs() < 1e-9);
     }
 
     #[test]

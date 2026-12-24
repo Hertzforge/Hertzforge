@@ -1,6 +1,7 @@
 //! The verdict each step of the climb ends with.
 
 use crate::config::VerdictBands;
+use crate::within::Within;
 use hertzforge_article_model::check::Resonance;
 use hertzforge_article_model::header::{Reading, ResonanceShift};
 
@@ -14,9 +15,11 @@ pub enum Verdict {
     Smooth,
     /// Anything else. The run waits for a person.
     Abrupt,
+    /// The averages scatter too much to tell. The run waits for a person.
+    NotJudged,
 }
 
-/// Why a step is abrupt.
+/// Why a step is abrupt, not judged or smooth.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     /// The response departs away from the resonances at these control gauges.
@@ -49,10 +52,41 @@ pub enum Reason {
         mode: u32,
         percent: f64,
     },
+    /// The averages at this gauge scatter by this much, dB, more than the bands may be
+    /// widened for.
+    TooMuchScatter {
+        gauge: usize,
+        db: f64,
+    },
     CoherenceDropped {
         gauge: usize,
         from: f64,
         to: f64,
+    },
+    /// The article changed while the burst was at its level: its parts differ.
+    ChangedDuring {
+        gauge: usize,
+        f_hz: f64,
+        /// The frames before the parts differ most, and all of them.
+        frames: (usize, usize),
+    },
+    /// Smooth: the rms of measured over predicted at this gauge, over its band, both dB.
+    ErrorOverBand {
+        gauge: usize,
+        db: f64,
+        band_db: f64,
+    },
+    /// Smooth: a resonance moved, inside the bound for one step.
+    Moved {
+        mode: u32,
+        percent: f64,
+        bound_percent: f64,
+    },
+    /// Smooth: a resonance's peak changed, inside the bound for one step.
+    PeakChanged {
+        mode: u32,
+        db: f64,
+        bound_db: f64,
     },
 }
 
@@ -79,6 +113,8 @@ pub struct Step<'a> {
     pub last_way: &'a [(u32, i8)],
     /// Each gauge's median coherence before and after.
     pub coherence: (&'a [f64], &'a [f64]),
+    /// The parts of the burst against each other.
+    pub within: Option<&'a Within>,
 }
 
 /// The verdict, what it rests on, and whether a half step should come next.
@@ -288,7 +324,16 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             reasons.push(Reason::CoherenceDropped { gauge: g, from, to });
         }
     }
-    let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter);
+    if let Some(w) = step.within.filter(|w| w.ratio > 1.0) {
+        reasons.push(Reason::ChangedDuring {
+            gauge: w.gauge,
+            f_hz: w.center_hz,
+            frames: w.frames,
+        });
+    }
+    // Widened for the scatter, but never so far that a change could hide in it.
+    let most = bands.most_widening;
+    let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter).min(most * band);
     let share = |s: &&ResonanceShift| {
         let shift = s.shift_percent.abs() / 100.0 / shift_bound;
         let bound = within(peak_bound, scatter_at(step, s.f_after_hz));
@@ -313,6 +358,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             .all(|(e, s)| *e <= within(bands.as_predicted_db, *s));
     // A peak found or lost is a resonance come or gone only when the response there
     // changed by more than a peak may.
+    let mut smooth = Vec::new();
     let changed_at = |f: f64| size_change_db(step, f, shift_bound).abs() > peak_bound;
     if !(inside && reasons.is_empty()) {
         for r in step
@@ -352,17 +398,46 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             }
         }
         for s in shifts {
-            let bound = within(peak_bound, scatter_at(step, s.f_after_hz));
-            if let Some(db) = s.peak_change_db.filter(|db| db.abs() > bound) {
+            let bound_db = within(peak_bound, scatter_at(step, s.f_after_hz));
+            if let Some(db) = s.peak_change_db.filter(|db| db.abs() > bound_db) {
                 reasons.push(Reason::PeakOverBound { mode: s.mode, db });
+            }
+            let mode = s.mode;
+            if s.moved == Some(true) {
+                smooth.push(Reason::Moved {
+                    mode,
+                    percent: s.shift_percent,
+                    bound_percent: 100.0 * shift_bound,
+                });
+            }
+            if let Some(db) = s.peak_change_db.filter(|db| 2.0 * db.abs() > bound_db) {
+                smooth.push(Reason::PeakChanged { mode, db, bound_db });
             }
         }
     }
-    let verdict = match (reasons.is_empty(), inside) {
-        (false, _) => Verdict::Abrupt,
-        (true, true) => Verdict::AsPredicted,
-        (true, false) => Verdict::Smooth,
+    // Nothing was found; that says something only where the scatter is under the widest band.
+    let abrupt = !reasons.is_empty();
+    let widest = bands.as_predicted_db * most;
+    for (gauge, s) in scatter_rms_db.iter().enumerate() {
+        if !abrupt && bands.as_predicted_db.hypot(NOISE_MARGIN * s) > widest {
+            reasons.push(Reason::TooMuchScatter { gauge, db: *s });
+        }
+    }
+    let verdict = match (abrupt, reasons.is_empty(), inside) {
+        (true, ..) => Verdict::Abrupt,
+        (_, false, _) => Verdict::NotJudged,
+        (_, true, true) => Verdict::AsPredicted,
+        (_, true, false) => Verdict::Smooth,
     };
+    if verdict == Verdict::Smooth {
+        for (gauge, (db, s)) in error_rms_db.iter().zip(&scatter_rms_db).enumerate() {
+            let (db, band_db) = (*db, within(bands.as_predicted_db, *s));
+            if db > band_db {
+                reasons.push(Reason::ErrorOverBand { gauge, db, band_db });
+            }
+        }
+        reasons.append(&mut smooth);
+    }
     StepVerdict {
         verdict,
         reasons,
@@ -461,6 +536,7 @@ mod tests {
                 resonances: &mode(),
                 last_way: &[(1, way)],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
+                within: None,
             },
             &VerdictBands::default(),
         )
@@ -482,6 +558,47 @@ mod tests {
         assert!(v.half_step);
     }
     #[test]
+    fn scatter_can_not_hide_a_change_that_a_step_may_not_bring() {
+        // 9 dB of error at a resonance that went 8 percent.
+        for scatter in [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 20.0] {
+            let v = given_with(scatter, false, -8.0, 9.0, 0.3, 0.3, -1).verdict;
+            let told = matches!(v, Verdict::Abrupt | Verdict::NotJudged);
+            assert!(told, "{v:?} with {scatter} dB of scatter");
+        }
+        // The scatter at the resonance alone, where the whole band's says little of it.
+        let errors: Vec<f64> = (1..=LINES)
+            .map(|f| if f.abs_diff(200) < 10 { 9.0 } else { 0.3 })
+            .collect();
+        let scatter: Vec<f64> = errors
+            .iter()
+            .map(|e| if *e > 1.0 { 7.0 } else { 0.1 })
+            .collect();
+        let (before, after) = sizes(&errors);
+        let step = Step {
+            first: false,
+            band: (1, LINES + 1),
+            df_hz: 1.0,
+            controls: 1,
+            error_db: &errors,
+            scatter_db: &scatter,
+            size: (&before, &after),
+            reading: &reading(-8.0),
+            resonances: &mode(),
+            last_way: &[],
+            coherence: (&[0.99], &[0.98]),
+            within: None,
+        };
+        assert_eq!(
+            judge(&step, &VerdictBands::default()).verdict,
+            Verdict::Abrupt
+        );
+        // Nothing to see, and no saying so.
+        let v = given_with(5.0, false, 0.0, 0.3, 0.3, 0.3, 0);
+        assert_eq!(v.verdict, Verdict::NotJudged);
+        assert!(matches!(v.reasons[..], [Reason::TooMuchScatter { .. }, ..]));
+    }
+
+    #[test]
     fn scatter_of_the_frames_in_hand_is_not_a_change() {
         // 2.5 dB of error everywhere is over the band. It is what 2 dB of scatter makes.
         let errors: Vec<f64> = (0..2 * LINES)
@@ -501,6 +618,7 @@ mod tests {
                 resonances: &mode(),
                 last_way: &[],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
+                within: None,
             };
             judge(&step, &VerdictBands::default()).verdict
         };
@@ -580,6 +698,7 @@ mod tests {
                     resonances: &mode(),
                     last_way: &[],
                     coherence: (&[0.99], after),
+                    within: None,
                 },
                 &VerdictBands::default(),
             )

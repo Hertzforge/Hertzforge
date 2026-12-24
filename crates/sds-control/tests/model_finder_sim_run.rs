@@ -27,7 +27,7 @@ fn assert_events(b: &Bench, schema: &Schema) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
     let schema = Schema::load();
-    let mut b = Bench::new("smooth", 0.18, 0.0).await;
+    let mut b = Bench::new("smooth", 0.24, 0.0).await;
     let dry = b
         .person
         .ok(
@@ -77,15 +77,11 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
     let step = &bursts[k]["verdict"];
     assert_eq!(step["label"], "Level Dependent and Smooth");
     assert_eq!(step["half_step"], true, "{step}");
-    assert_eq!(step["reasons"].as_array().unwrap().len(), 1, "{step}");
+    // The engine's own words, one for each reason.
+    let why = step["reasons"].as_array().unwrap();
+    let moved = |x: &Value| x.as_str().unwrap().contains("moved");
+    assert!(why.iter().any(moved), "{step}");
     assert_eq!(bursts[k + 1]["kind"], "half_step", "{}", bursts[k + 1]);
-    // At the top the measured limit cut a burst, and a lower one was tried.
-    let k = bursts
-        .iter()
-        .position(|x| x["outcome"]["what"] == "cut")
-        .unwrap_or_else(|| panic!("no cut: {bursts:?}"));
-    assert!(bursts[k]["outcome"]["worst"]["over_db"].as_f64().unwrap() > 0.0);
-    assert_eq!(bursts[k + 1]["kind"], "retry", "{}", bursts[k + 1]);
     let measured = bursts
         .iter()
         .filter(|x| !x["reached_db"].is_null() && !x["verdict"].is_null());
@@ -102,7 +98,7 @@ async fn a_level_dependent_structure_goes_from_configure_to_a_stored_model() {
     // The first mode went down as the level rose, by no more than the structure can.
     let mode = &end["resonances"][0];
     let change = mode["change_percent"].as_f64().unwrap();
-    assert!((-18.0..-0.5).contains(&change), "{mode}");
+    assert!((-24.0..-0.5).contains(&change), "{mode}");
     let spent = end["exposure"]["ceiling_s"].as_f64().unwrap();
     let planned = plan["ceiling_s"].as_f64().unwrap();
     assert!((0.5..2.0).contains(&(spent / planned)), "{spent} {planned}");
@@ -246,6 +242,35 @@ async fn an_abrupt_change_holds_the_run_until_a_person_releases_it() {
     assert_eq!(r["data"]["by"], SHELL);
     assert_eq!(r["data"]["reason"], "The step is understood");
     assert_events(&b, &schema);
+}
+
+/// Without the widened dips the measured limit has more to do: it cuts a burst, and a
+/// lower one is tried after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_over_its_limit_is_cut_and_a_lower_one_is_tried() {
+    let mut b = Bench::configured("cut", 0.28, 0.0).await;
+    b.person
+        .ok(
+            "model_finder.set_protection",
+            json!({"protection": "widened_dips", "on": false, "reason": "To see a cut"}),
+        )
+        .await;
+    b.started().await;
+    let held = b.until("the hold", |s| s["state"] == "held").await;
+    assert_eq!(held["hold"]["what"], "abrupt", "{}", held["hold"]);
+    b.person.events.clear();
+    let go = json!({"action": "continue", "reason": "To see a cut"});
+    b.person.ok("model_finder.release", go).await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    let bursts = end["bursts"].as_array().unwrap();
+    let k = bursts
+        .iter()
+        .position(|x| x["outcome"]["what"] == "cut")
+        .unwrap_or_else(|| panic!("no cut: {bursts:?}"));
+    let cut = &bursts[k]["outcome"];
+    assert!(cut["worst"]["over_db"].as_f64().unwrap() > 0.0, "{cut}");
+    assert_eq!(bursts[k + 1]["kind"], "retry", "{}", bursts[k + 1]);
+    record_log(&end).await;
 }
 
 /// A person may also end the climb at a hold: the closing survey runs and the model has

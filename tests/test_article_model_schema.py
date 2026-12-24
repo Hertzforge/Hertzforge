@@ -242,6 +242,8 @@ def _problems(written: str, raw: bytes) -> list[str]:
             shapes.append((burst['shaped'], (b, 4)))
         need(burst.get('level', random[0]) in random, 'the level of a burst')
         need(burst.get('worst', {}).get('channel', order[0]) in order, 'the gauge of a burst')
+        over = burst.get('over_limit', {'exponents': [], 'equivalent_s': []})
+        need(len(over['exponents']) == len(over['equivalent_s']), 'over_limit: unequal lists')
         need(len(burst.get('verdict', {}).get('error_db', of['control'])) == len(of['control']),
              'the verdict of a burst')
     need(all(row.get('burst', -1) < len(climb['bursts']) for row in climb['exposure']),

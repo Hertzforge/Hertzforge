@@ -19,7 +19,7 @@ use hertzforge_random::LoopConfig;
 use hertzforge_sdm::law::Tolerances;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A small deterministic generator (SplitMix64).
 pub struct Rng(u64);
@@ -111,6 +111,23 @@ pub enum Family {
     Hardening,
     /// Unchanged until a level is first passed, then 5 percent down for good.
     BreakIn,
+    /// 10 percent up at full level, nearly all of it near full level, the damping as it was.
+    SteepRise,
+    /// The same with a quarter of the damping.
+    SteepRiseLight,
+    /// The same the other way: 10 percent down, with a quarter of the damping.
+    SteepDropLight,
+    /// Near the top of the climb a lightly damped mode is there that was not.
+    NewMode,
+    /// Near the top every resonance is 8 percent lower at once.
+    JumpDown,
+    /// Near the top every resonance is 5 percent higher at once, with a quarter of the
+    /// damping throughout.
+    JumpUpLight,
+    /// Near the top the response is twice as large at once.
+    Doubles,
+    /// The same, three times.
+    Triples,
 }
 
 impl Family {
@@ -123,6 +140,17 @@ impl Family {
         Family::Hardening,
         Family::BreakIn,
     ];
+    /// Structures that change more sharply than the protections were set for.
+    pub const HARD: [Family; 8] = [
+        Family::SteepRise,
+        Family::SteepRiseLight,
+        Family::SteepDropLight,
+        Family::NewMode,
+        Family::JumpDown,
+        Family::JumpUpLight,
+        Family::Doubles,
+        Family::Triples,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -133,7 +161,48 @@ impl Family {
             Family::Reversal => "reversal",
             Family::Hardening => "hardening",
             Family::BreakIn => "break_in",
+            Family::SteepRise => "steep_rise",
+            Family::SteepRiseLight => "steep_rise_light",
+            Family::SteepDropLight => "steep_drop_light",
+            Family::NewMode => "new_mode",
+            Family::JumpDown => "jump_down",
+            Family::JumpUpLight => "jump_up_light",
+            Family::Doubles => "doubles",
+            Family::Triples => "triples",
         }
+    }
+
+    fn light(self) -> bool {
+        use Family::{JumpUpLight, SteepDropLight, SteepRiseLight};
+        matches!(self, SteepRiseLight | SteepDropLight | JumpUpLight)
+    }
+
+    /// What a hard structure is once it has changed at once near the top.
+    fn jumped(self, s: &JointedPlant) -> Option<JointedPlant> {
+        let mut out = s.clone();
+        match self {
+            Family::JumpDown => out.modes.iter_mut().for_each(|m| m.f_hz *= 0.92),
+            Family::JumpUpLight => out.modes.iter_mut().for_each(|m| m.f_hz *= 1.05),
+            Family::Doubles | Family::Triples => {
+                let gain = if self == Family::Doubles { 2.0 } else { 3.0 };
+                let shapes = out.modes.iter_mut().flat_map(|m| &mut m.output_shape);
+                shapes.for_each(|v| *v *= gain);
+            }
+            Family::NewMode => {
+                // Half way between the first resonance and the next above it.
+                let first = &s.modes[0];
+                let above = |m: &&JointedMode| m.f_hz > 1.01 * first.f_hz;
+                let next = s.modes.iter().filter(above).map(|m| m.f_hz);
+                let next = next.fold(f64::INFINITY, f64::min).min(1.5 * first.f_hz);
+                out.modes.push(JointedMode {
+                    f_hz: (first.f_hz * next).sqrt(),
+                    zeta: 0.002,
+                    ..first.clone()
+                });
+            }
+            _ => return None,
+        }
+        Some(out)
     }
 
     /// The rule of the first mode or of another, and the amplitude at which the rule's
@@ -142,7 +211,29 @@ impl Family {
         let linear = LevelRule::linear();
         let of = |a: f64, b: f64| if first { a } else { b };
         match self {
-            Family::Unchanged | Family::BreakIn => (None, 1.0),
+            Family::Unchanged
+            | Family::BreakIn
+            | Family::NewMode
+            | Family::JumpDown
+            | Family::JumpUpLight
+            | Family::Doubles
+            | Family::Triples => (None, 1.0),
+            Family::SteepRise | Family::SteepRiseLight => (
+                Some(LevelRule {
+                    rise: of(0.10, 0.05),
+                    rise_exponent: 4.0,
+                    ..linear
+                }),
+                1.0,
+            ),
+            Family::SteepDropLight => (
+                Some(LevelRule {
+                    drop: of(0.10, 0.05),
+                    drop_exponent: 4.0,
+                    ..linear
+                }),
+                1.0,
+            ),
             Family::PowerLaw => (
                 Some(LevelRule {
                     drop: of(0.07, 0.035),
@@ -293,6 +384,51 @@ pub fn play(
     (e, run.peak_envelope)
 }
 
+/// The averages of the structure on `g` at each level in turn, dB and frames, in one
+/// signal, as a burst goes through its levels: a structure that can stand in more than one
+/// state on a drive stands in the one its own way up leads to.
+pub fn play_levels(
+    structure: &JointedPlant,
+    g: &HermitianStack,
+    grid: &Grid,
+    levels: &[(f64, usize)],
+    seed: u64,
+) -> Vec<Estimate> {
+    let mut lc = grid.loop_config();
+    lc.cola_seed = seed;
+    let n = g.n();
+    let l = pool::sqrt_factor(g, grid.band()).unwrap();
+    let mut synth = DriveSynth::with_outputs(&lc, n);
+    let mut drives: Vec<Vec<f64>> = vec![Vec::new(); n];
+    let settle = 2 * grid.nfft;
+    let mut from = Vec::new();
+    for (db, frames) in levels {
+        let gain = 10f64.powf(db / 20.0);
+        let mut f = DriveFactor::zeros(g.lines(), n, n);
+        for line in grid.band().0..grid.band().1 {
+            for (to, v) in f.data[line * n * n..].iter_mut().zip(l.line(line)) {
+                *to = (gain * v.re, gain * v.im);
+            }
+        }
+        from.push(drives[0].len() + settle);
+        let length = settle + (frames + 1) * grid.nfft / 2;
+        let made = synth.frames_factored(length, &f).unwrap();
+        for (k, d) in drives.iter_mut().enumerate() {
+            d.extend(made.iter().skip(k).step_by(n));
+        }
+    }
+    let run = structure.simulate(grid.fs_hz, &drives).unwrap();
+    let ends = from.iter().skip(1).map(|f| f - settle);
+    let ends: Vec<usize> = ends.chain([drives[0].len()]).collect();
+    let estimator = SdmEstimator::new(grid.nfft, grid.fs_hz, 0.5, grid.band());
+    let part = |(a, b): (&usize, &usize)| {
+        let r: Vec<&[f64]> = run.outputs.iter().map(|x| &x[*a..*b]).collect();
+        let d: Vec<&[f64]> = drives.iter().map(|x| &x[*a..*b]).collect();
+        estimator.estimate(&r, r.len(), &d)
+    };
+    from.iter().zip(&ends).map(part).collect()
+}
+
 /// Where a mode stood: its frequency and damping.
 pub type State = Vec<(f64, f64)>;
 
@@ -410,6 +546,9 @@ impl Case {
         let mut rng = Rng::new(r.seed);
         let outputs = r.controls + usize::from(r.limit_gauge);
         let mut s = JointedPlant::new(outputs, r.drives, shuffled_modes(&r, &grid, &mut rng));
+        if r.family.light() {
+            s.modes.iter_mut().for_each(|m| m.zeta *= 0.25);
+        }
         let full = even_drive(&grid, r.drives);
         // Full level is an even drive of 1 V rms on every output. Each mode's typical
         // amplitude there, half its largest, is where its rule's full level is put.
@@ -477,6 +616,11 @@ impl Case {
             Target::Service => "service",
         };
         let gauge = if r.limit_gauge { "_limit" } else { "" };
+        // A break-in comes at about 40 percent of full level by the first drive's peak, a
+        // hard structure's change near the top of the climb. The reference knows nothing of
+        // the second.
+        let jumped = r.family.jumped(&s).map(|a| (a, 2.2));
+        let after = after.map(|a| (a, 1.6)).or(jumped);
         Case {
             name: format!(
                 "{}_{}x{}_{ends}{gauge}_{}",
@@ -492,8 +636,7 @@ impl Case {
             limits,
             drives: r.drives,
             structure: s,
-            // About 40 percent of full level by the first drive's peak.
-            after: after.map(|a| (a, 1.6)),
+            after,
             reference,
             noise_rms,
             seed: r.seed,
@@ -616,6 +759,11 @@ pub struct Changing {
     after: Box<dyn Backend>,
     peak_v: f32,
     outputs: usize,
+    inputs: usize,
+    /// The largest reading of each input so far, then the largest drive.
+    pub peaks: Arc<Mutex<Vec<f32>>>,
+    /// Whether the station is playing.
+    pub running: Arc<AtomicBool>,
     /// Set when the change is made. A runner may set it to make the change whatever the
     /// drive.
     pub switch: Arc<AtomicBool>,
@@ -628,6 +776,9 @@ impl Changing {
             after,
             peak_v: peak_v as f32,
             outputs: 1,
+            inputs: 1,
+            peaks: Arc::default(),
+            running: Arc::default(),
             switch: Arc::default(),
         }
     }
@@ -652,6 +803,9 @@ impl Backend for Changing {
     ) -> Result<ConfiguredActual, HalError> {
         let drives = |c: &&Channel| c.enabled && c.role == ChannelRole::Drive;
         self.outputs = table.channels.iter().filter(drives).count().max(1);
+        let enabled = table.channels.iter().filter(|c| c.enabled).count();
+        self.inputs = (enabled - self.outputs).max(1);
+        *self.peaks.lock().unwrap() = vec![0.0; self.inputs + 1];
         self.after.configure(table, acq)?;
         self.before.configure(table, acq)
     }
@@ -660,10 +814,12 @@ impl Backend for Changing {
         self.before.arm()
     }
     fn start(&mut self) -> Result<(), HalError> {
+        self.running.store(true, Ordering::Relaxed);
         self.after.start()?;
         self.before.start()
     }
     fn stop(&mut self) -> Result<(), HalError> {
+        self.running.store(false, Ordering::Relaxed);
         self.after.stop()?;
         self.before.stop()
     }
@@ -679,12 +835,25 @@ impl Backend for Changing {
         if self.switch.load(Ordering::Relaxed) {
             out.copy_from_slice(&other);
         }
+        let mut peaks = self.peaks.lock().unwrap();
+        let heard = match read {
+            InputRead::Frames(n) => n * self.inputs,
+            _ => 0,
+        };
+        for (i, v) in out.iter().take(heard).enumerate() {
+            let most = &mut peaks[i % self.inputs];
+            *most = most.max(v.abs());
+        }
+        drop(peaks);
         Ok(read)
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
         let first = drive.iter().step_by(self.outputs);
         if first.into_iter().any(|v| v.abs() > self.peak_v) {
             self.switch.store(true, Ordering::Relaxed);
+        }
+        if let Some(most) = self.peaks.lock().unwrap().last_mut() {
+            *most = drive.iter().fold(*most, |m, v| m.max(v.abs()));
         }
         self.after.write_drive(drive)?;
         self.before.write_drive(drive)
@@ -704,5 +873,89 @@ impl Backend for Changing {
     }
     fn take_stop_drive(&mut self) -> Vec<f32> {
         self.before.take_stop_drive()
+    }
+}
+
+/// A station a host aborts in the middle of a frame: once `ask` is set it plays `after`
+/// more samples, stops the drives by its own emergency stop, and refuses everything.
+pub struct Aborting {
+    pub inner: Box<dyn Backend>,
+    pub ask: Arc<AtomicBool>,
+    pub after: usize,
+    /// The largest drive written after the stop.
+    pub driven_after: Arc<Mutex<f32>>,
+    pub stopped: Arc<AtomicBool>,
+}
+
+impl Aborting {
+    fn refused<T>(&self) -> Option<Result<T, HalError>> {
+        let stopped = self.stopped.load(Ordering::SeqCst);
+        stopped.then(|| Err(HalError::Io("the host aborted the run".into())))
+    }
+}
+
+impl Backend for Aborting {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.refused().unwrap_or_else(|| self.inner.arm())
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.refused().unwrap_or_else(|| self.inner.start())
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if let Some(refused) = self.refused() {
+            return refused;
+        }
+        if self.ask.load(Ordering::SeqCst) && self.after == 0 {
+            self.stopped.store(true, Ordering::SeqCst);
+            self.inner.emergency_stop()?;
+            return self.refused().expect("just stopped");
+        }
+        let read = self.inner.read_input(out)?;
+        if let (true, InputRead::Frames(n)) = (self.ask.load(Ordering::SeqCst), &read) {
+            self.after = self.after.saturating_sub(*n);
+        }
+        Ok(read)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        if let Some(refused) = self.refused() {
+            let mut most = self.driven_after.lock().unwrap();
+            *most = drive.iter().fold(*most, |m, v| m.max(v.abs()));
+            return refused;
+        }
+        self.inner.write_drive(drive)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
     }
 }

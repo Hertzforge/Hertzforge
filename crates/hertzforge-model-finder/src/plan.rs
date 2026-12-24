@@ -27,6 +27,8 @@ pub enum PlanPart {
     OpeningSurvey(u8),
     /// A level of the climb, dB under the ceiling.
     Level(f64),
+    /// The top level once more, with narrower dips.
+    NarrowDips(f64),
     ClosingSurvey,
 }
 
@@ -43,10 +45,15 @@ pub struct Plan {
     pub full_level_s: f64,
     /// The same exposure as seconds at the ceiling, which a budget is stated in.
     pub ceiling_s: f64,
+    /// The most the run may come to, in the same seconds.
+    pub budget_s: f64,
     /// Monitor gauges with no response limit.
     pub monitors_without_limit: Vec<u32>,
     pub warnings: Vec<String>,
 }
+
+/// The exposure budget of a run that names none, over what its plan comes to.
+const BUDGET_OF_PLAN: f64 = 3.0;
 
 /// Seconds `frames` half-overlapped frames take.
 pub(crate) fn frames_s(frames: usize, frame_s: f64) -> f64 {
@@ -107,6 +114,9 @@ impl Plan {
         for &db in &cfg.ladder_db {
             rows.push(row(PlanPart::Level(db), ceiling_db + db, time, dose));
         }
+        if let (Some(_), Some(&db)) = (cfg.narrow_dips, cfg.ladder_db.last()) {
+            rows.push(row(PlanPart::NarrowDips(db), ceiling_db + db, time, dose));
+        }
         rows.push(survey(PlanPart::ClosingSurvey));
         let full_level_s: f64 = rows.iter().map(|r| r.full_level_s).sum();
         let ceiling_s = full_level_s * 10f64.powf(-ceiling_db / 10.0);
@@ -146,6 +156,7 @@ impl Plan {
                 warnings.push(words.into());
             }
         }
+        warnings.extend(weakened(cfg));
         if let Some(budget) = cfg.exposure_budget_s {
             if ceiling_s > budget {
                 warnings.push(format!(
@@ -167,8 +178,138 @@ impl Plan {
             rows,
             full_level_s,
             ceiling_s,
+            budget_s: cfg.exposure_budget_s.unwrap_or(BUDGET_OF_PLAN * ceiling_s),
             monitors_without_limit: bare,
             warnings,
         }
     }
+}
+
+/// Every setting that protects less than the default does, in words.
+fn weakened(cfg: &FinderConfig) -> Vec<String> {
+    let usual = FinderConfig::new(Vec::new(), Vec::new(), Vec::new());
+    let mut out = Vec::new();
+    let mut weaker = |is: bool, name: &str, unit: &str, now: f64, was: f64| {
+        if is {
+            out.push(format!(
+                "{name} is {now}{unit} and {was}{unit} by default: it protects less than was \
+                 tested."
+            ));
+        }
+    };
+    let mut over = |name: &str, unit: &str, now: f64, was: f64| {
+        weaker(now > was, name, unit, now, was);
+    };
+    let (now, was) = (&cfg.protections, &usual.protections);
+    if let (Some(n), Some(w)) = (now.measured_limit, was.measured_limit) {
+        over(
+            "The measured limit's margin to cut",
+            " dB",
+            n.cut_db,
+            w.cut_db,
+        );
+        over(
+            "The measured limit's margin to hold",
+            " dB",
+            n.hold_db,
+            w.hold_db,
+        );
+        over(
+            "The margin for a resonance that moves on",
+            " dB",
+            n.move_db,
+            w.move_db,
+        );
+    }
+    if let (Some(n), Some(w)) = (now.widened_dips, was.widened_dips) {
+        over("The slack of the dips", " dB", n.slack_db, w.slack_db);
+    }
+    if let (Some(n), Some(w)) = (now.neighbor_bound, was.neighbor_bound) {
+        over("The bound on a line's drive", " dB", n.over_db, w.over_db);
+    }
+    over(
+        "The growth cap",
+        " dB",
+        cfg.growth_cap_db,
+        usual.growth_cap_db,
+    );
+    over("The ceiling", "", cfg.ceiling_share, usual.ceiling_share);
+    let (n, w) = (&cfg.bands, &usual.bands);
+    over(
+        "The band as predicted",
+        " dB",
+        n.as_predicted_db,
+        w.as_predicted_db,
+    );
+    over("The band of a broad change", " dB", n.broad_db, w.broad_db);
+    over(
+        "The most a resonance may move",
+        "",
+        n.smooth_shift,
+        w.smooth_shift,
+    );
+    over(
+        "The most a peak may change",
+        " dB",
+        n.smooth_peak_db,
+        w.smooth_peak_db,
+    );
+    over(
+        "The first burst's multiple",
+        "",
+        n.first_multiple,
+        w.first_multiple,
+    );
+    over(
+        "The most widening for scatter",
+        "",
+        n.most_widening,
+        w.most_widening,
+    );
+    over(
+        "The most a coherence may fall",
+        "",
+        n.coherence_drop,
+        w.coherence_drop,
+    );
+    over(
+        "The change allowed in a burst",
+        "",
+        n.within.share,
+        w.within.share,
+    );
+    // Weaker when smaller.
+    let mut under = |name: &str, unit: &str, now: f64, was: f64| {
+        weaker(now < was, name, unit, now, was);
+    };
+    if let (Some(n), Some(w)) = (now.measured_limit, was.measured_limit) {
+        under(
+            "The measured limit's room for scatter",
+            " dB",
+            n.early_db,
+            w.early_db,
+        );
+        under(
+            "How far a resonance may move on",
+            "",
+            n.move_shift,
+            w.move_shift,
+        );
+        // A smaller chance of a false cut makes for a larger margin.
+        under("The chance of a false cut", "", n.false_cut, w.false_cut);
+        let last = |c: &FinderConfig| c.burst.entry_db.last().copied().unwrap_or(-60.0);
+        under("The last entry level", " dB", last(cfg), last(&usual));
+    }
+    if let (Some(n), Some(w)) = (now.widened_dips, was.widened_dips) {
+        under("The width of the dips", "", n.shift, w.shift);
+    }
+    under(
+        "The drop after a cut",
+        " dB",
+        cfg.retry_drop_db,
+        usual.retry_drop_db,
+    );
+    let (n, w) = (cfg.survey.line_margin_db, usual.survey.line_margin_db);
+    under("The survey's margin", " dB", n, w);
+    out
 }
