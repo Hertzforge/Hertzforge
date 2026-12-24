@@ -7,6 +7,7 @@
 	 */
 	import NumberField from '../NumberField.svelte';
 	import { formatNumber } from '$lib/viz/format';
+	import { tick } from 'svelte';
 	import type { MimoModelIdentityItem, MimoModelMode } from '$lib/protocol/mimo';
 	import ModelBurst from './ModelBurst.svelte';
 	import ModelHolds from './ModelHolds.svelte';
@@ -47,6 +48,14 @@
 	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 	const loading = $derived(model.host.busy === MODEL_VERBS.load);
 	const lines = (i: Parameters<typeof channelWords>[0]) => channelWords(i, model.host.acq.rows, model.host.oneControl);
+
+	/** The button is off while it loads, so the focus goes on to what was loaded. */
+	let report = $state<HTMLElement | null>(null);
+	async function loadIt() {
+		const done = await model.load();
+		await tick();
+		if (done && (document.activeElement === null || document.activeElement === document.body)) report?.focus();
+	}
 
 	/** Left and right move between the modes, as in any set of radio buttons. */
 	function onModeKey(e: KeyboardEvent) {
@@ -248,7 +257,7 @@
 			{/if}
 
 			<div class="aq-actions">
-				<button class="btn" disabled={loadWhy !== null || loading} title={loadWhy ?? undefined} onclick={() => model.load()} data-testid="model-load">{loading ? 'Loading' : model.applyBeforeLoad ? 'Apply Setup and Load' : loaded ? 'Load Again' : 'Load Model'}</button>
+				<button class="btn" disabled={loadWhy !== null || loading} title={loadWhy ?? undefined} onclick={loadIt} data-testid="model-load">{loading ? 'Loading' : model.applyBeforeLoad ? 'Apply Setup and Load' : loaded ? 'Load Again' : 'Load Model'}</button>
 				{#if loadWhy}<span class="aq-small why" data-testid="model-load-why">{loadWhy}</span>{/if}
 			</div>
 			{#if refusal}
@@ -259,7 +268,7 @@
 				{@const setup = setupWords(loaded.identity.setup, loaded.identity.unit)}
 				<section class="report" aria-label="The model loaded" data-testid="model-report" data-setup={loaded.identity.setup} data-stale={model.stale}>
 					<div class="top">
-						<h4>{modelName(loaded)}</h4>
+						<h4 tabindex="-1" bind:this={report}>{modelName(loaded)}</h4>
 						<ModelMark mark={setup.mark} word={setup.word} />
 					</div>
 					{#if model.stale}<p class="aq-notice warn aq-small" data-testid="model-stale">What is entered has changed since this model was loaded. Load it again.</p>{/if}

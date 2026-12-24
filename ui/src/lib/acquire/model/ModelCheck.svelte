@@ -13,6 +13,9 @@
 	import ModelReason from './ModelReason.svelte';
 	import {
 		HOLD_WORDS,
+		PATTERN_WORDS,
+		oneGaugeWords,
+		plainWords,
 		MODE_WORDS,
 		VERDICT_WORDS,
 		answerOf,
@@ -62,6 +65,8 @@
 	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
 	const because = $derived((m?.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; '));
 	const earlierOnly = $derived(onlyEarlierHold(m));
+	/** One gauge stands apart and nothing else moved with it. */
+	const apart = $derived(!!m?.hold?.because.includes('one_gauge') && !!c && oneGaugeWords(c) === PATTERN_WORDS.one_gauge);
 	const loud = $derived(!!m?.hold?.because.includes('over_prediction'));
 	const setupFault = $derived(c?.verdict === 'not_judged_setup');
 	const holds = $derived(openHolds(m));
@@ -110,6 +115,10 @@
 
 	/** The button pressed goes away with the press, so the focus goes to what took its place. */
 	let head = $state<HTMLElement | null>(null);
+	// So does Start, when the run comes to its hold: a keyboard goes on from this page. Focus that is somewhere stays there.
+	$effect(() => {
+		if (holding && (document.activeElement === null || document.activeElement === document.body)) head?.focus();
+	});
 	async function run(ask: () => Promise<boolean>) {
 		if (await ask()) {
 			await tick();
@@ -151,7 +160,7 @@
 				<p class="aq-small">Nothing is driven until the check has been run.</p>
 			{/if}
 			{#if c && !playing}
-				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : c.message}</p>
+				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : plainWords(c.message)}</p>
 				{#if both}<p class="aq-small" data-testid="model-both">{both}</p>{/if}
 			{/if}
 		</div>
@@ -162,7 +171,7 @@
 		{#if spent}
 			<div class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><p><strong data-testid="model-hold">No check burst is left: {because}.</strong> Stop the run and find out why the check gives no verdict, or let the run identify as it always does: the model is then only compared with what it finds.</p></div>
 		{:else if blocked}
-			<div class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><p><strong data-testid="model-hold">The run is held: {because}.</strong> {loud ? 'Check the sensitivity in the channel table first, then the cable and the mounting of that gauge.' : earlierOnly ? 'Find out what the earlier holds were about before this run goes on.' : 'Look at the article, its fixture and the gauges first.'} Nothing is driven while the run holds.</p></div>
+			<div class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><p><strong data-testid="model-hold">The run is held: {because}.</strong> {loud ? 'Check the sensitivity in the channel table first, then the cable and the mounting of that gauge.' : earlierOnly ? 'Find out what the earlier holds were about before this run goes on.' : apart ? 'Look at that gauge first: its cable, its mounting and which way round it is.' : 'Look at the article, its fixture and the gauges first.'} Nothing is driven while the run holds.</p></div>
 		{:else if holding && setupFault}
 			<p class="aq-notice warn aq-small" data-testid="model-fault"><span>Correct the input or the setup, then check again.</span></p>
 		{/if}

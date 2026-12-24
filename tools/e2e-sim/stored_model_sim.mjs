@@ -295,6 +295,9 @@ async function reference(p) {
 async function toRun(p) {
 	if (await tid(p, 'proceed-to-run').isVisible()) await tid(p, 'proceed-to-run').click();
 	else await tid(p, 'flow-run').click();
+	// the last run stays on the page until a new one is asked for
+	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await run(p)), 30_000);
+	if ((await run(p)) === 'finished') await tid(p, 'act-reset').click();
 	await until(p, 'the setup applied', async () => (await run(p)) === 'configured', 30_000);
 }
 
@@ -459,6 +462,7 @@ try {
 	await tid(a, 'model-time').scrollIntoViewIfNeeded();
 	await shot(a, 'card_time');
 	await load(a, 'Step');
+	check('and from the model once it is loaded', await a.evaluate(() => !!document.activeElement?.closest('[data-testid="model-report"]')));
 	check('a setup nobody declares untouched is re-mounted', (await attr(a, 'model-report', 'data-setup')) === 'remounted');
 	await untouched(a);
 	check('Start waits for a load when what is entered has changed', await tid(a, 'model-stale').isVisible());
@@ -469,6 +473,7 @@ try {
 	await tid(a, 'model-report').scrollIntoViewIfNeeded();
 	await shot(a, 'card_loaded');
 	await startToCheck(a);
+	check('the keyboard goes on from the hold', (await a.evaluate(() => document.activeElement?.id)) === 'mk-title');
 	check('Proceed waits for the check', !(await tid(a, 'act-proceed').isEnabled()));
 	check('no other line of the page calls it a review', !(await tid(a, 'review-proceed').isVisible()));
 	check('the state says what the run holds for', /Holding for the Model Check/.test(await text(a, 'run-state')), await text(a, 'run-state'));

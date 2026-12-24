@@ -193,6 +193,7 @@ describe('the words of a reading', () => {
 
 	it('leaves the computer\'s own words out of a refusal', () => {
 		expect(plainWords('/x: Not a directory (os error 20)')).toBe('/x: that is a file or runs through one, not a folder');
+		expect(plainWords('An earlier check held its run 20261224-180441-f1507810 (entry 1).')).toMatch(/^An earlier check held its run of \S.*2026.* \(entry 1\)\.$/);
 		expect(plainWords('The disk failed (os error 5).')).toBe('The disk failed.');
 		expect(plainWords(`hash sha256:${'a'.repeat(64)}`)).toBe('hash sha256:aaaaaaaaaaaa...');
 	});

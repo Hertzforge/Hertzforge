@@ -468,7 +468,7 @@ export function sortingWords(s: MimoModelSorting, c?: Pick<MimoModelCheck, 'gaug
 		s.modes?.length ? `${s.modes.length === 1 ? 'resonance' : 'resonances'} ${s.modes.join(', ')} in the model` : '',
 		s.gain_change_db !== undefined && Math.abs(s.gain_change_db) >= GAIN_SAID_DB ? `${signed(s.gain_change_db, 1)} dB` : '',
 		s.delay_change_s !== undefined ? `${formatNumber(s.delay_change_s * 1e6, 3)} microseconds` : '',
-		s.note ?? ''
+		s.note ? s.note[0].toLowerCase() + s.note.slice(1).replace(/\.$/, '') : ''
 	].filter(Boolean);
 	const what = s.pattern === 'one_gauge' && c ? oneGaugeWords(c) : (PATTERN_WORDS[s.pattern] ?? s.pattern.replaceAll('_', ' '));
 	return `${what}${more.length ? ` (${more.join('; ')})` : ''}.`;
@@ -765,6 +765,8 @@ export function plainWords(message: string): string {
 		.replace(/No such file or directory(?: \(os error \d+\))?/g, 'there is nothing at that path')
 		.replace(/the text is not JSON this format accepts: line (\d+):[^.]*/g, 'the file is damaged or is not a model (line $1)')
 		.replace(/ \(os error \d+\)/g, '')
+		// a run's own name starts with the time it began, UTC
+		.replace(/\brun (\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-[0-9a-f]{8}\b/g, (_, y, mo, d, h, mi, s) => `run of ${when(Date.UTC(+y, +mo - 1, +d, +h, +mi, +s) / 1000)}`)
 		.replace(/(sha256:[0-9a-f]{12})[0-9a-f]{52}/g, '$1...');
 }
 
