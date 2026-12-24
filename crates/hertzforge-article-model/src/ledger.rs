@@ -137,7 +137,7 @@ impl Entry {
     /// Its check stopped the run for a person with something to look at, which stays open until
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
-        use Verdict::{NotJudgedBurst, NotJudgedSetup};
+        use Verdict::{Changed, NotJudgedBurst, NotJudgedSetup};
         // A check after a run may stop for what changed since the one before it, which the
         // reading against the model need not show.
         let changed_in_run = self.kind == CheckKind::AfterTest
@@ -145,7 +145,10 @@ impl Entry {
         // Or for what changed since the model's refresh, which it then names.
         let since = self.action.child_model.is_some();
         self.action.kind == ActionKind::StoppedForPerson
-            && (self.judgment().alarms().any() || changed_in_run || since)
+            && (self.verdict == Changed
+                || self.judgment().alarms().any()
+                || changed_in_run
+                || since)
     }
 
     /// What its check decided.

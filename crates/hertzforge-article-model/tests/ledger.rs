@@ -323,6 +323,19 @@ fn a_hold_is_open_until_a_person_answers_it_on_any_unit() {
     assert_eq!(open(&[(Some("A"), StoppedForPerson, false)]), None);
 }
 
+/// A check that said changed and stopped its run is a hold, whatever its numbers and gates.
+#[test]
+fn a_changed_verdict_that_held_is_a_hold_by_its_word() {
+    let mut e = next();
+    e.verdict = Verdict::Changed;
+    e.action.kind = ActionKind::StoppedForPerson;
+    e.reading = None;
+    e.sorting.clear();
+    let mut l = Ledger::new(&model()).unwrap();
+    l.entries.push(e);
+    assert!(l.open_hold().is_some());
+}
+
 #[test]
 fn a_change_during_a_run_is_a_hold_though_the_model_shows_none() {
     let mut e = next();
