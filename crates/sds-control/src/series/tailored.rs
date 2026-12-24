@@ -14,6 +14,9 @@ use std::collections::BTreeSet;
 const ROUNDING: f64 = 1e-6;
 /// A level changed by no more than this, in dB, is not changed (the policy's own).
 const UNCHANGED_DB: f64 = 0.01;
+/// A coherence or a phase past what was declared by no more than this is rounding.
+const COHERENCE_ROUNDING: f64 = 1e-4;
+const PHASE_ROUNDING_DEG: f64 = 0.01;
 
 /// A reference at one gauge: spectral density by line, at full level.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,6 +103,16 @@ pub struct Gauge {
     pub name: String,
 }
 
+/// The cross term of two controls at one line. The coherence is the squared one, as the
+/// policy's bounds are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrossTerm {
+    pub frequency_hz: f64,
+    pub coherence: f64,
+    pub phase_deg: f64,
+}
+
 /// The control service's own prediction of a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +127,10 @@ pub struct Prediction {
     /// Whether the coherence or phase between any two controls differs from the untailored
     /// setup's. A notch lowers cross terms with the levels and changes neither.
     pub cross_terms_changed: bool,
+    /// What each changed cross term became. Not in the record, where it would be a row for
+    /// each line of each pair.
+    #[serde(default, skip_serializing)]
+    pub cross_terms: Vec<CrossTerm>,
     /// Whether the alarm and abort lines lie at another distance from the reference than the
     /// untailored setup's do: a reference file brings its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -569,14 +586,54 @@ fn reference(given: &Given, test: &Test, t: &Tailored, p: &Prediction, j: &mut J
                 .to_owned(),
         );
     }
-    if p.cross_terms_changed
-        && !t
-            .changes
-            .iter()
-            .any(|c| matches!(c, Change::Reference { .. }))
-    {
+    cross_terms(t, p, j);
+}
+
+/// Each cross term that changed, against the changes declared: what a revision says of its
+/// cross terms is held to the policy, so what they became is held to what it says.
+fn cross_terms(t: &Tailored, p: &Prediction, j: &mut Judged) {
+    if !p.cross_terms_changed {
+        return;
+    }
+    let declared: Vec<_> = t
+        .changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Reference {
+                low_hz,
+                high_hz,
+                coherence,
+                phase_deg,
+            } => Some((low_hz, high_hz, coherence, phase_deg)),
+            _ => None,
+        })
+        .collect();
+    if declared.is_empty() {
         j.refused
             .push("Its cross terms changed, and it declares no such change.".to_owned());
+        return;
+    }
+    let within = |v: f64, b: &[f64; 2], slack: f64| v >= b[0] - slack && v <= b[1] + slack;
+    let as_declared = |c: &CrossTerm| {
+        declared.iter().any(|(low, high, coherence, phase)| {
+            (**low..=**high).contains(&c.frequency_hz)
+                && within(c.coherence, coherence, COHERENCE_ROUNDING)
+                // Two signals with nothing in common have no phase between them.
+                && (c.coherence <= COHERENCE_ROUNDING
+                    || [-360.0, 0.0, 360.0]
+                        .iter()
+                        .any(|turn| within(c.phase_deg + turn, phase, PHASE_ROUNDING_DEG)))
+        })
+    };
+    if p.cross_terms.is_empty() {
+        j.refused
+            .push("The prediction does not say what its cross terms became.".to_owned());
+    } else if let Some(c) = p.cross_terms.iter().find(|c| !as_declared(c)) {
+        j.refused.push(format!(
+            "Its cross terms at {} Hz became a coherence of {:.3} at {:.1} degrees, which is not \
+             inside any change it declares.",
+            c.frequency_hz, c.coherence, c.phase_deg
+        ));
     }
 }
 

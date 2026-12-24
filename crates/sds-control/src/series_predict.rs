@@ -4,7 +4,7 @@
 
 use crate::mimo::adapter::reference_on_grid;
 use crate::mimo::setup::{ControlSpace, MimoSetup};
-use crate::series::tailored::{Curve, Gauge, Prediction, Share};
+use crate::series::tailored::{CrossTerm, Curve, Gauge, Prediction, Share};
 use hertzforge_article_model::{ArticleModel, HermitianStack, MatrixStack, C64};
 use hertzforge_mimo_random::guards::predict_limits;
 use hertzforge_mimo_random::ReferenceSpec;
@@ -62,11 +62,9 @@ fn shared_controls(now: &MimoSetup, was: &MimoSetup) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Whether the coherence or phase between two of the `shared` controls differs.
-fn cross_terms_changed(a: &ReferenceSpec, b: &ReferenceSpec, shared: &[(usize, usize)]) -> bool {
-    if a.band != b.band || a.df_hz != b.df_hz {
-        return true;
-    }
+/// Every cross term between two of the `shared` controls whose coherence or phase differs, as
+/// it is now. The two references are on the same lines.
+fn cross_terms(a: &ReferenceSpec, b: &ReferenceSpec, shared: &[(usize, usize)]) -> Vec<CrossTerm> {
     let cross = |s: &HermitianStack, line: usize, i: usize, j: usize| {
         let power = s.get(line, i, i).re * s.get(line, j, j).re;
         if power > 0.0 {
@@ -75,18 +73,23 @@ fn cross_terms_changed(a: &ReferenceSpec, b: &ReferenceSpec, shared: &[(usize, u
             C64::new(0.0, 0.0)
         }
     };
+    let mut changed = Vec::new();
     for line in a.band.0..a.band.1 {
         for (k, (i, wi)) in shared.iter().enumerate() {
             for (j, wj) in &shared[k + 1..] {
-                let change = cross(&a.sdm, line, *i, *j) - cross(&b.sdm, line, *wi, *wj);
-                let change = change.norm();
+                let now = cross(&a.sdm, line, *i, *j);
+                let change = (now - cross(&b.sdm, line, *wi, *wj)).norm();
                 if change.is_nan() || change > SAME_CROSS {
-                    return true;
+                    changed.push(CrossTerm {
+                        frequency_hz: line as f64 * a.df_hz,
+                        coherence: now.norm_sqr(),
+                        phase_deg: now.im.atan2(now.re).to_degrees(),
+                    });
                 }
             }
         }
     }
-    false
+    changed
 }
 
 /// Whether an alarm or abort line of one of the `shared` controls lies at another distance
@@ -270,12 +273,19 @@ pub fn predict(
             });
         }
     }
+    let same_lines = reference.band == signed.band && reference.df_hz == signed.df_hz;
+    let cross_terms = if same_lines {
+        cross_terms(&reference, &signed, &shared)
+    } else {
+        Vec::new()
+    };
     Ok(Prediction {
         setup_digest,
         model_hash: model.content_hash().to_owned(),
         gauges,
         reference: reference_curves(setup, name)?,
-        cross_terms_changed: cross_terms_changed(&reference, &signed, &shared),
+        cross_terms_changed: !same_lines || !cross_terms.is_empty(),
+        cross_terms,
         tolerances_changed: tolerances_changed(&reference, &signed, &shared),
         responses,
         drives,
@@ -313,6 +323,26 @@ mod tests {
     }
 
     const BOTH: [(usize, usize); 2] = [(0, 0), (1, 1)];
+
+    #[test]
+    fn a_changed_cross_term_is_given_as_it_is_now_by_its_squared_coherence() {
+        let signed = spec(C64::new(0.0, 0.0));
+        assert_eq!(cross_terms(&signed, &signed, &BOTH), vec![]);
+        let mut now = signed.clone();
+        now.sdm.set(4, 0, 1, C64::new(0.0, 0.5));
+        let changed = cross_terms(&now, &signed, &BOTH);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].frequency_hz, 40.0);
+        assert!((changed[0].coherence - 0.25).abs() < 1e-12);
+        assert!((changed[0].phase_deg - 90.0).abs() < 1e-9);
+        // A notch lowers the cross term with the levels and changes neither.
+        let signed = spec(C64::new(0.6, 0.0));
+        let mut notched = signed.clone();
+        for (r, c) in [(0, 0), (0, 1), (1, 1)] {
+            notched.sdm.set(4, r, c, signed.sdm.get(4, r, c) * 0.5);
+        }
+        assert_eq!(cross_terms(&notched, &signed, &BOTH), vec![]);
+    }
 
     #[test]
     fn an_abort_line_moved_from_the_reference_is_seen_and_a_notch_is_not() {

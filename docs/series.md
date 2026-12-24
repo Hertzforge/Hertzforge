@@ -242,6 +242,8 @@ What no acceptance allows, `tailored_refused`:
 - a class the policy does not allow;
 - a reference above the issued one at any line, by more than class 4 of the policy allows there;
 - a reference lowered at a line where the revision declares no change, or by more than it declares;
+- a cross term changed where the revision declares no change of them, or to a coherence or a phase
+  outside the one it declares;
 - a changed control law, a changed specification, or a setup changed anywhere but in its reference,
   its controls (some of the signed ones, unchanged) and its limits (the signed ones, unchanged, and
   added ones only for a gauge the policy names as a limit channel);

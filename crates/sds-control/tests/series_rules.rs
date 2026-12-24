@@ -1211,6 +1211,44 @@ fn what_no_acceptance_allows_is_refused_and_never_kept() {
     }
 }
 
+/// What a revision says of its cross terms is what the policy is held to, so what they became
+/// must be what it says.
+#[test]
+fn a_cross_term_that_is_not_what_was_declared_is_refused() {
+    let raw = series(&["A"]);
+    let declared = |r: &mut Value| {
+        r["changes"].as_array_mut().unwrap().push(
+            json!({"class": "reference", "low_hz": 100.0, "high_hz": 200.0,
+                   "coherence": [0.0, 0.2], "phase_deg": [170.0, 180.0]}),
+        );
+    };
+    let became = |hz: f64, coherence: f64, phase: f64| {
+        move |p: &mut Value| {
+            p["cross_terms_changed"] = json!(true);
+            p["cross_terms"] =
+                json!([{"frequency_hz": hz, "coherence": coherence, "phase_deg": phase}]);
+        }
+    };
+    for (hz, coherence, phase) in [
+        (400.0, 0.1, 175.0),
+        (200.0, 0.95, 175.0),
+        (200.0, 0.1, 90.0),
+    ] {
+        let (r, _) = tailoring(&raw, &declared, &became(hz, coherence, phase));
+        assert_eq!(stopped_by(&r), Rule::TailoredRefused, "{hz} Hz");
+        let why = &r.stopped().unwrap().why;
+        assert!(why.iter().any(|w| w.contains("declares")), "{why:?}");
+    }
+    // As declared; -180 degrees is 180, and a coherence of 0 has no phase.
+    for (hz, coherence, phase) in [(200.0, 0.2, 175.0), (100.0, 0.1, -180.0), (100.0, 0.0, 3.0)] {
+        let (r, _) = tailoring(&raw, &declared, &became(hz, coherence, phase));
+        assert!(rules(&r).contains(&"tailored_inside"), "{:?}", r.stopped());
+    }
+    // A prediction that does not say what they became settles nothing.
+    let (r, _) = tailoring(&raw, &declared, &|p| p["cross_terms_changed"] = json!(true));
+    assert_eq!(stopped_by(&r), Rule::TailoredRefused);
+}
+
 /// A gauge is known by its name here, so of two with one name only the first was compared.
 #[test]
 fn two_controls_of_one_name_are_refused() {
@@ -1292,7 +1330,11 @@ fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
                 "low_hz": 100.0, "high_hz": 200.0, "coherence": [0.0, 0.5],
                 "phase_deg": [0.0, 0.0]}));
             }),
-            Box::new(|p| p["cross_terms_changed"] = json!(true)),
+            Box::new(|p| {
+                p["cross_terms_changed"] = json!(true);
+                p["cross_terms"] = json!([{"frequency_hz": 200.0, "coherence": 0.45,
+                                           "phase_deg": 0.0}]);
+            }),
         ),
     ];
     for (n, (words, change, see)) in cases.into_iter().enumerate() {
