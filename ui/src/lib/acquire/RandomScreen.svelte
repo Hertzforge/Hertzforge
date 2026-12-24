@@ -375,6 +375,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;

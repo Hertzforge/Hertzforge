@@ -222,6 +222,8 @@
 	}
 
 	.body {
+		/* holds the hidden labels and boxes inside it, or they stretch the page */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-3);
