@@ -2044,6 +2044,9 @@ plain words: it never names a protocol method.
 | `no_ni_devices` | `refused` | The scan found no NI devices | |
 | `dt9837_driver_unavailable` | `refused` | The DT9837A driver library is not installed on this computer | |
 | `no_dt9837_devices` | `refused` | The scan found no DT9837A | |
+| `no_lanxi_addresses` | (an entry's `unavailable`) | No LAN-XI module has been added by its address | |
+| `lanxi_no_answer` | `refused` | Nothing at the address answered as a LAN-XI module | `address` |
+| `lanxi_hardware_off` | `refused` | The module is a physical one, and this build of the service runs on the emulator alone | `device` |
 | `device_not_chosen` | `refused` | The DT9837A scan found more than one device and the selection named none | `found` |
 | `unsupported_product` | `refused` | The selected device is not a DT9837A (another variant) | `device`, `product` |
 | `experimental_not_acknowledged` | `refused` | A physical DT9837A was selected without `acknowledge_experimental` | `device` |
@@ -2683,8 +2686,9 @@ operator's action or the controller's event.
 
 | Method | Params | Result |
 |---|---|---|
-| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837],"selected"}` |
-| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}` or `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` | `{"selected"}` |
+| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837, lanxi],"selected"}` |
+| `station.addresses` | `{"kind":"lanxi","addresses":[address...]}` | the `station.list` result |
+| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` or `{"kind":"lanxi","devices":[address...],"acknowledge_experimental","ptp"}` | `{"selected"}` |
 
 The station is the one hardware and simulation setup every module runs on: no module's
 configuration names a station or a simulator model, and each takes the selection when it
@@ -2706,6 +2710,14 @@ by name instead.
              "parent":null,"slot":null,"timing_family":null,
              "inputs":[{"id":"DT9837A-1/ai0","label":"ai0"}, ...],
              "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":true}]}
+{"kind":"lanxi","title":"LAN-XI","experimental":true,"available":true,"unavailable":null,
+ "scanned_unix":1793577600,"addresses":["192.168.1.20","192.168.1.21"],
+ "devices":[{"id":"192.168.1.20","product":"3050-B-040","serial":"100123","simulated":false,
+             "parent":null,"slot":null,"timing_family":null,
+             "inputs":[{"id":"192.168.1.20/ai1","label":"ai1"}, ...],"outputs":[],
+             "experimental":true,"firmware":"2.10.0.344",
+             "sample_rates_hz":[131072,65536, ...],"in_use":null}],
+ "unanswered":[{"address":"192.168.1.21","message":"no LAN-XI module answers at ..."}]}
 ```
 
 - The simulator is a fixed plant with two resonances (near 200 and 550 Hz) on one shared sample
@@ -2720,6 +2732,34 @@ by name instead.
   emulator is not. The emulator (`simulated: true`) is listed only when the service runs with
   `HERTZFORGE_DT9837_EMULATOR=1`. A device's channels are its four inputs and its output, bound
   in the channel table as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
+- A LAN-XI module is on a network, so it is not found by a scan: the operator gives its address,
+  and the service asks the addresses it was given and no others. An address is an IPv4 address,
+  with a port only where it is not 80 (`192.168.1.20`, `127.0.0.1:8080`). A host name is refused,
+  because none is looked up. `station.addresses` sets the list, 16 at most, in place of the one
+  held, asks each and answers with the station list. It is refused `not_controller`, `run_active`,
+  `simulate_only` (in Simulate mode) and `bad_params`: another `kind`, text that is not one
+  module's address, one address twice, or a list without the selected module's. Only a person may
+  send it. The list is held while the service runs and is not saved.
+- On `lanxi`, `addresses` is the list held, `devices` the modules that answered and `unanswered`
+  the addresses with no module, each with the reason. `available` is false with
+  `no_lanxi_addresses` before one is given and `lanxi_no_answer` when none answers. The rescan
+  asks every address again, except while a run is on: the last answers stand until it ends. Each
+  device also carries its `firmware`, the `sample_rates_hz` it lists, which are the only ones it
+  runs at, and `in_use`, the state it is in when another program has it, null when it is idle.
+- The LAN-XI station reads the inputs of one module or of several, bound as `<address>/ai1` and up. It has no
+  outputs, so `outputs` is empty whatever the module has, a drive row finds no channel to bind,
+  and a run that drives is refused. It is experimental, as the DT9837A station is, and has been
+  run against its emulator only. The emulator (`simulated: true`) is a module played on this
+  computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it, and with a
+  number up to 4 it starts that many, which can be selected together.
+- Several LAN-XI modules sample as one by PTP, the precision time protocol. The first of `devices`
+  gives the others the time, and `ptp` says how: `domain`, 0 to 127 (45 when left out), which nothing
+  else on the network may use, and `switch`, `ptp` (when left out) or `nonptp` for a network switch
+  that is not set up for it. `selected` then carries `ptp`: `{"master","domain","switch"}`. With one
+  module `ptp` is refused, because it would do nothing. When a run arms, the service waits until
+  every module says its clock is locked and its inputs are synchronized, and refuses the arm
+  otherwise. How closely the modules keep time has not been measured, so the run's clock is
+  recorded as `unknown`.
 - `simulated` is the driver's own statement that no physical device is behind the id. It is
   never inferred from a name.
 - A chassis is listed as a device without channels; its modules name it as `parent` with their
@@ -2785,19 +2825,23 @@ and `sha256`).
 
 `class` is `sim` (the simulator's plant), `ni_simulated` (driver-simulated NI devices: the real
 driver and tasks, no physical signal), `ni_real` (physical NI devices), `dt9837_emulated` (the
-DT9837A emulator) or `dt9837_real` (a physical DT9837A). `source` follows from it: `HARDWARE` for
-`ni_real` and `dt9837_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
-simulator. On `dt9837`, `selected` also carries `experimental` (the device is a physical card)
+DT9837A emulator), `dt9837_real` (a physical DT9837A), `lanxi_emulated` (the LAN-XI emulator) or
+`lanxi_real` (a physical LAN-XI module). `source` follows from it: `HARDWARE` for `ni_real`,
+`dt9837_real` and `lanxi_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
+simulator. On `dt9837` and `lanxi`, `selected` also carries `experimental` (the device is a physical one)
 and `acknowledged_experimental` (the operator acknowledged it when selecting).
 
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
-kind, `ni` with no devices, or `dt9837` without exactly one device), `not_controller`,
+kind, `ni` or `lanxi` with no devices, `dt9837` without exactly one, or a `ptp` that does not apply), `not_controller`,
 `run_active`, `ni_driver_unavailable`, `no_ni_devices`, `scan_failed`, `devices_absent`,
 `mixed_simulated_and_real`, `mixed_timing_families`, `hardware_busy`, and `simulate_only` for
-`ni` or `dt9837` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
+`ni`, `dt9837` or `lanxi` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
 `no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
 is selected only with `acknowledge_experimental: true`, which a client sends after the operator
-has confirmed it. Selecting opens nothing: devices are opened when a run
+has confirmed it. On `lanxi` also `lanxi_no_answer`, `lanxi_hardware_off` for a physical module on a
+service not built to run on one, and `experimental_not_acknowledged`, the same way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
+(a type that works alone, or no sample rate in common) are refused `arm_refused`, an emulated one
+with a physical one `mixed_simulated_and_real`, and the addresses are added to the list held. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
 
@@ -2932,7 +2976,8 @@ input wired to a voltage source, such as a loopback from an output or a signal g
 listed under Refusals. On the simulator, `physical` is kept but not used or checked. On an NI
 station, every enabled row must be bound to a channel of the selected devices in the right
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
-all in one timing family. An enabled input row whose Range x Sensitivity asks for more volts than
+all in one timing family. A DT9837A or LAN-XI station is held to the same rules but the last: the
+one is a single device, and the modules of the other keep time by PTP, which the arm checks. An enabled input row whose Range x Sensitivity asks for more volts than
 its device measures is refused `range_over_input`, naming the largest Range that fits; the check
 runs only for a device whose input ranges the scan read, and the arm checks the same limit again
 when it opens the devices. Selecting another station checks the table again: `channels.get`
@@ -3659,7 +3704,7 @@ identification and goes to the gates. `{"identification"}` is
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
 | `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
-| `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}` or `{"kind":"dt9837"}`; must be the station selected (`backend_not_selected` otherwise) |
+| `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}`, `{"kind":"dt9837"}` or `{"kind":"lanxi"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
 | `specification` | none | `{"document","clause"}`: the test document the run answers, for its record |
 | `record` | `{"streams":true}` | `streams` false: the run's record keeps no time histories |
@@ -8655,7 +8700,7 @@ station with four recorded rows at 12 800 Hz and the configuration above:
   true once the run has started and all of them are the station's. The block is the power of two
   nearest 20 ms of the rate. The group delay is in frames as the station states it, to 0.01: on an
   NI input path 38.4 + 3.2e-6 times the rate (38.44 at 12 800 Hz), on the simulator 0. It is null
-  on a DT9837A, whose delay has not been measured.
+  on a DT9837A and on a LAN-XI module, whose delays have not been measured.
 - `outputs` is always `"none"`: a Recorder run opens no output.
 - `rows`: the recorded rows' `index`es, in column order.
 - `analysis`: the analysis rate (the station's rate over `decimation`), the line spacing, the

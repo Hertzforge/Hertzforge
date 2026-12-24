@@ -354,6 +354,11 @@ pub enum StationClass {
     Dt9837Emulated,
     /// The DT9837A backend on a physical card. Runs are marked HARDWARE.
     Dt9837Real,
+    /// The LAN-XI backend on its emulator. A hardware station by every rule; its
+    /// runs are marked SIM.
+    LanxiEmulated,
+    /// The LAN-XI backend on a physical module. Runs are marked HARDWARE.
+    LanxiReal,
 }
 
 impl StationClass {
@@ -368,7 +373,9 @@ impl StationClass {
             StationClass::NiSimulated
             | StationClass::NiReal
             | StationClass::Dt9837Emulated
-            | StationClass::Dt9837Real => true,
+            | StationClass::Dt9837Real
+            | StationClass::LanxiEmulated
+            | StationClass::LanxiReal => true,
             StationClass::HertzforgeSim => false,
         }
     }
@@ -1165,9 +1172,13 @@ mod tests {
         assert_eq!(text, "\"ni_simulated\"");
         assert!(StationClass::Dt9837Emulated.is_hardware());
         assert!(StationClass::Dt9837Real.is_hardware());
+        assert!(StationClass::LanxiEmulated.is_hardware());
+        assert!(StationClass::LanxiReal.is_hardware());
         for (class, wire) in [
             (StationClass::Dt9837Emulated, "\"dt9837_emulated\""),
             (StationClass::Dt9837Real, "\"dt9837_real\""),
+            (StationClass::LanxiEmulated, "\"lanxi_emulated\""),
+            (StationClass::LanxiReal, "\"lanxi_real\""),
         ] {
             assert_eq!(serde_json::to_string(&class).unwrap(), wire);
             assert_eq!(serde_json::from_str::<StationClass>(wire).unwrap(), class);

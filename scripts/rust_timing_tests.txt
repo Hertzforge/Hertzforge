@@ -761,3 +761,8 @@ hertzforge-hal-dt9837  test:emulated_backend  stop_tapers_the_drive_to_zero_over
 hertzforge-hal-dt9837  test:emulated_backend  the_output_to_input_offset_is_measured_at_each_start_and_kept_steady
 hertzforge-hal-dt9837  test:emulated_backend  the_stop_taper_starts_from_the_clipped_drive_and_is_what_played
 hertzforge-hal-dt9837  test:engine_loopback  a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero
+
+# A recording and a hammer test on the emulated LAN-XI module, waited on against wall-clock deadlines
+sds-control  test:lanxi_station  a_recording_on_a_lanxi_module_says_what_it_ran_on
+sds-control  test:lanxi_station  a_recording_on_two_lanxi_modules_says_how_they_kept_time
+sds-control  test:lanxi_station  a_hammer_test_on_a_lanxi_module_measures_the_structure

@@ -62,8 +62,8 @@ given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
 `sim` for a simulated run (the plant's `model`, its `parameters` and its
 `seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
-`serial`, `clock`, and on a hardware station `calibration`: its status, the record it ran under and
-the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A,
+`serial`, and on a LAN-XI station `firmware`, `clock`, for several LAN-XI modules `sync` (the `mode`, the `master`'s address, the `domain` and the `switch` they were told to keep time by), and on a hardware station `calibration`: its status, the record it ran under and
+the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A or LAN-XI module,
 `experimental: true` and `acknowledged_experimental`, the operator's acknowledgment when the station
 was selected), `grid` (the rate asked for and the rate the station
 programmed, the FFT length, averages, line spacing and lines), `build`

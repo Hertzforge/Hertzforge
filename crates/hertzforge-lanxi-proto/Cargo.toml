@@ -1,0 +1,14 @@
+[package]
+name = "hertzforge-lanxi-proto"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The LAN-XI wire protocol: the stream's bytes, the module's JSON and the HTTP it is
+# carried over. No thread and no async runtime. `httparse` reads the answer's head and
+# was already in the lock file through the WebSocket library.
+[dependencies]
+httparse = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true

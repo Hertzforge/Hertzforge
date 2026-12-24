@@ -1080,6 +1080,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-hal-lanxi"
+version = "0.1.54"
+dependencies = [
+ "hertzforge-channel-table",
+ "hertzforge-dsp",
+ "hertzforge-engine",
+ "hertzforge-hal",
+ "hertzforge-lanxi-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "hertzforge-hal-ni"
 version = "0.1.54"
 dependencies = [
@@ -1117,6 +1129,15 @@ dependencies = [
 [[package]]
 name = "hertzforge-ipc"
 version = "0.1.54"
+
+[[package]]
+name = "hertzforge-lanxi-proto"
+version = "0.1.54"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "hertzforge-law-band-average-math"
@@ -1922,6 +1943,7 @@ dependencies = [
  "hertzforge-explorer-host",
  "hertzforge-hal",
  "hertzforge-hal-dt9837",
+ "hertzforge-hal-lanxi",
  "hertzforge-hal-ni",
  "hertzforge-hal-sim",
  "hertzforge-module-abi",
@@ -1932,6 +1954,7 @@ dependencies = [
  "hertzforge-shock-host",
  "hertzforge-sine",
  "hertzforge-srs",
+ "hertzforge-station",
  "hertzforge-twr",
  "serde",
  "serde_json",

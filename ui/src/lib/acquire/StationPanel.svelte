@@ -1,24 +1,29 @@
 <script lang="ts">
 	/**
-	 * The station picker, in Configure: the simulator, NI-DAQmx devices from the service's scan, or
-	 * a DT9837A. Driver-simulated NI devices and the DT9837A emulator are named as such and give SIM
-	 * data; only physical devices give LIVE data. A physical DT9837A is an experimental station, and
-	 * is labeled so. The choice is a draft until Configure's Use This Station; the service checks
+	 * The station picker, in Configure: the simulator, NI-DAQmx devices from the service's scan, a
+	 * DT9837A, or a LAN-XI module. Driver-simulated NI devices and the two emulators are named as such
+	 * and give SIM data; only physical devices give LIVE data. A physical DT9837A or LAN-XI module is
+	 * an experimental station, and is labeled so. A module is on a network, so no scan finds it: it is
+	 * added by its address, and until one is, nothing here names LAN-XI but the form that adds it. Several
+	 * modules are kept in step by PTP, and how is asked only once more than one is chosen. The choice is a draft until Configure's Use This Station; the service checks
 	 * it against a fresh scan and says by name why a selection cannot be used. Nothing is opened
 	 * until a run arms.
 	 */
 	import type { NiDevice } from '$lib/protocol/types';
-	import { dt9837StationOf, niStationOf } from '$lib/protocol/types';
+	import { dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
 	import type { AcquireState } from './store.svelte';
 
 	interface Props {
 		acq: AcquireState;
+		/** This window may take control: the list of modules changes only with it. */
+		canClaim: boolean;
 	}
-	let { acq }: Props = $props();
+	let { acq, canClaim }: Props = $props();
 
 	const sim = $derived(acq.stations?.stations[0] ?? null);
 	const ni = $derived(niStationOf(acq.stations));
 	const dt = $derived(dt9837StationOf(acq.stations));
+	const lx = $derived(lanxiStationOf(acq.stations));
 	const sel = $derived(acq.selected);
 	const draft = $derived(acq.stationDraft);
 	const disabled = $derived(acq.locked);
@@ -43,6 +48,7 @@
 	const clockTime = (unix: number | null | undefined) => (unix ? new Date(unix * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : null);
 	const scanned = $derived(clockTime(ni?.scanned_unix));
 	const dtScanned = $derived(clockTime(dt?.scanned_unix));
+	const lxScanned = $derived(clockTime(lx?.scanned_unix));
 	const usable = (d: NiDevice) => d.inputs.length + d.outputs.length > 0;
 
 	function allOn(g: Group): boolean | 'mixed' {
@@ -50,6 +56,25 @@
 		return on === 0 ? false : on === g.modules.length ? true : 'mixed';
 	}
 
+	const modules = $derived(lx ? new Set([...lx.addresses, ...lx.devices.map((d) => d.id)]).size : 0);
+	const several = $derived(draft.kind === 'lanxi' && draft.devices.length > 1);
+	/** The form that adds a module is open with none added yet. */
+	let adding = $state(false);
+	let address = $state('');
+	const mayAdd = $derived(!disabled && acq.connected && acq.isController && acq.busy === null);
+
+	async function add(e: SubmitEvent) {
+		e.preventDefault();
+		if (!(await acq.addModule(address.trim()))) return;
+		address = '';
+		adding = false;
+	}
+
+	function rates(hz: number[]): string {
+		const n = (r: number) => r.toLocaleString('en-US');
+		if (hz.length < 3) return `${hz.map(n).join('; ')} Hz`;
+		return `${n(Math.min(...hz))} to ${n(Math.max(...hz))} Hz, ${hz.length} rates`;
+	}
 </script>
 
 <section class="aq-panel station" aria-labelledby="station-title" data-testid="station-panel">
@@ -64,6 +89,9 @@
 			<button class="btn sm" data-testid="rescan-unavailable" onclick={() => acq.rescan()} disabled={acq.scanning || !acq.connected}>
 				{acq.scanning ? 'Scanning' : 'Rescan for NI Devices'}
 			</button>
+		{/if}
+		{#if lx && modules === 0 && !adding}
+			<button class="btn sm" data-testid="add-by-address" {disabled} onclick={() => (adding = true)}>Add a Module by Address</button>
 		{/if}
 	</div>
 
@@ -98,6 +126,19 @@
 					<span class="desc unavailable" data-testid="dt9837-unavailable">{dt.unavailable?.message ?? 'Not available.'}</span>
 				{:else}
 					<span class="desc">{dt.devices.length} {dt.devices.length === 1 ? 'device' : 'devices'} in the last scan{dtScanned ? `, at ${dtScanned}` : ''}. Inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.</span>
+				{/if}
+			</span>
+		</button>
+		{/if}
+		{#if lx && modules > 0}
+		<button class="kind" role="radio" aria-checked={draft.kind === 'lanxi'} data-testid="station-lanxi" {disabled} onclick={() => acq.chooseStation('lanxi')}>
+			<span class="radio" aria-hidden="true"></span>
+			<span class="body">
+				<span class="name">LAN-XI <span class="tag experimental" data-testid="lanxi-experimental">Experimental</span> {#if sel?.kind === 'lanxi'}<span class="inuse">In use</span>{/if}</span>
+				{#if !lx.available}
+					<span class="desc unavailable" data-testid="lanxi-unavailable">{lx.unavailable?.message ?? 'Not available.'}</span>
+				{:else}
+					<span class="desc">{lx.devices.length} {lx.devices.length === 1 ? 'module' : 'modules'} answered{lxScanned ? ` at ${lxScanned}` : ''}. Inputs only: a run that drives is refused.</span>
 				{/if}
 			</span>
 		</button>
@@ -205,7 +246,7 @@
 						{#each dt.devices as d (d.id)}
 							<tr class:on={draft.devices.includes(d.id)}>
 								<td>
-									<input type="radio" name="dt9837-device" aria-label="Use {d.id}" data-testid="dt9837-device-{d.id}" checked={draft.devices.includes(d.id)} {disabled} onchange={() => acq.chooseDt9837(d.id)} />
+									<input type="radio" name="dt9837-device" aria-label="Use {d.id}" data-testid="dt9837-device-{d.id}" checked={draft.devices.includes(d.id)} {disabled} onchange={() => acq.chooseOnly('dt9837', d.id)} />
 								</td>
 								<td class="mono">{d.id}{#if sel?.devices.includes(d.id)}<span class="inuse">In use</span>{/if}</td>
 								<td>{d.product}</td>
@@ -227,7 +268,104 @@
 		</div>
 	{/if}
 
+	{#if lx && (draft.kind === 'lanxi' || (adding && modules === 0))}
+		<div class="devices" data-testid="lanxi-modules">
+			<div class="aq-head devhead">
+				<h3>LAN-XI Modules</h3>
+				<span class="aq-sub">A run uses one module's inputs, or those of several kept in step. The control service asks the addresses added here and no others, and forgets them when it stops.</span>
+				<span class="aq-spacer"></span>
+				{#if modules > 0}
+					<button class="btn sm" data-testid="lanxi-rescan" onclick={() => acq.rescan()} disabled={acq.scanning || !acq.connected}>
+						{acq.scanning ? 'Asking' : 'Ask Again'}
+					</button>
+				{/if}
+			</div>
+			{#if modules > 0}
+				<div class="aq-scroll">
+					<table class="aq-table" data-testid="lanxi-device-table">
+						<thead>
+							<tr>
+								<th><span class="visually-hidden">Use</span></th>
+								<th>Address</th>
+								<th>Type</th>
+								<th>Serial</th>
+								<th>Firmware</th>
+								<th class="num">Inputs</th>
+								<th>Sample Rates</th>
+								{#if several}<th>Sets the Clock</th>{/if}
+								<th>Kind</th>
+								<th><span class="visually-hidden">Remove</span></th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each lx.devices as d (d.id)}
+								<tr class:on={draft.devices.includes(d.id)}>
+									<td>
+										<input type="checkbox" aria-label="Use the module at {d.id}" data-testid="lanxi-device-{d.id}" checked={draft.devices.includes(d.id)} disabled={disabled || (!!d.in_use && !draft.devices.includes(d.id))} onchange={(e) => acq.toggleDevice(d.id, e.currentTarget.checked)} />
+									</td>
+									<td class="mono">{d.id}{#if sel?.devices.includes(d.id)}<span class="inuse">In use</span>{/if}</td>
+									<td>{d.product}</td>
+									<td class="mono">{d.serial || '-'}</td>
+									<td class="mono">{d.firmware}</td>
+									<td class="num">{d.inputs.length}</td>
+									<td>{rates(d.sample_rates_hz)}</td>
+									{#if several}
+										<td>{#if draft.devices.includes(d.id)}<input type="radio" name="lanxi-master" aria-label="{d.id} sets the clock" data-testid="lanxi-master-{d.id}" checked={draft.devices[0] === d.id} {disabled} onchange={() => acq.chooseMaster(d.id)} />{/if}</td>
+									{/if}
+									<td>
+										{#if d.simulated}
+											<span class="tag simulated" title="The emulator: no physical module is behind this address.">Emulator</span>
+										{:else}
+											<span class="tag physical">Physical</span> <span class="tag experimental">Experimental</span>
+										{/if}
+										{#if d.in_use}<span class="desc unavailable" data-testid="lanxi-busy-{d.id}">Another program has it ({d.in_use}).</span>{/if}
+									</td>
+									<td>{#if lx.addresses.includes(d.id)}{@render remove(d.id)}{/if}</td>
+								</tr>
+							{/each}
+							{#each lx.unanswered as u (u.address)}
+								<tr>
+									<td></td>
+									<td class="mono">{u.address}</td>
+									<td colspan={several ? 7 : 6}><span class="desc unavailable" data-testid="lanxi-unanswered-{u.address}">{u.message}</span></td>
+									<td>{@render remove(u.address)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+			{#if several}
+				<div class="address" data-testid="lanxi-ptp">
+					<label for="lanxi-domain" class="lbl">PTP domain</label>
+					<input id="lanxi-domain" class="field num" type="number" min="0" max="127" step="1" data-testid="lanxi-domain" value={draft.ptp.domain} {disabled} oninput={(e) => acq.choosePtp({ domain: e.currentTarget.valueAsNumber })} />
+					<label for="lanxi-switch" class="lbl">Network switch</label>
+					<select id="lanxi-switch" class="field switch" data-testid="lanxi-switch" value={draft.ptp.switch} {disabled} onchange={(e) => acq.choosePtp({ switch: e.currentTarget.value as 'ptp' | 'nonptp' })}>
+						<option value="ptp">Set Up for PTP</option>
+						<option value="nonptp">Not a PTP Switch</option>
+					</select>
+					<span class="aq-muted aq-small">The modules keep time by PTP. The domain is a number from 0 to 127 that nothing else on the network uses. How closely they keep time has not been measured.</span>
+				</div>
+			{/if}
+			<form class="address" onsubmit={add}>
+				<label for="lanxi-address" class="lbl">Module's IP address</label>
+				<input id="lanxi-address" class="field mono" data-testid="lanxi-address" bind:value={address} placeholder="192.168.1.20" autocomplete="off" spellcheck="false" {disabled} {@attach (el: HTMLInputElement) => { if (adding) el.focus(); }} />
+				<button class="btn sm" type="submit" data-testid="lanxi-add" disabled={!mayAdd || !address.trim()}>{acq.busy === 'Add Module' ? 'Asking' : 'Add'}</button>
+				{#if modules === 0}<button class="btn ghost sm" type="button" data-testid="lanxi-add-cancel" onclick={() => (adding = false)}>Cancel</button>{/if}
+				{#if canClaim}
+					<span class="aq-muted aq-small">Take control to change the list.</span>
+					<button class="btn sm" type="button" data-testid="lanxi-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>
+				{/if}
+			</form>
+		</div>
+	{/if}
+
 </section>
+
+{#snippet remove(at: string)}
+	{@const used = sel?.kind === 'lanxi' && sel.devices.includes(at)}
+	<button class="btn ghost sm" data-testid="lanxi-remove-{at}" aria-label="Remove {at}" title={used ? 'The module in use stays on the list.' : undefined} disabled={!mayAdd || used} onclick={() => acq.removeModule(at)}>Remove</button>
+{/snippet}
 
 {#snippet kind(d: NiDevice)}
 	{#if d.simulated}
@@ -326,6 +464,22 @@
 
 	.devices {
 		margin-top: var(--sp-4);
+	}
+
+	.address {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+		margin-top: var(--sp-3);
+	}
+
+	.address .field {
+		width: 22ch;
+	}
+
+	.address .field.num {
+		width: 8ch;
 	}
 
 	.devhead {

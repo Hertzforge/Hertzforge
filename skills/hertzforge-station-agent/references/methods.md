@@ -114,7 +114,7 @@ Open at every level while you hold the seat.
 A person's alone, or never an agent's. Ask the person when one is needed.
 
 - session: `session.claim`
-- station: `station.select`
+- station: `station.addresses`, `station.select`
 - channels: `channels.apply`
 - mimo_random: `mimo_random.override`, `mimo_random.exclude`
 - mimo_twr: `mimo_twr.resolve_hold`

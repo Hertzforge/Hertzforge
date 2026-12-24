@@ -325,9 +325,9 @@ impl Service {
                     inner.stations.no_given_plant("Playback")?;
                     sim_plan(fs, &tbl)
                 }
-                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
-                    station::hardware_plan(selected, &tbl, fs)?
-                }
+                selected @ (Selection::Ni { .. }
+                | Selection::Dt9837 { .. }
+                | Selection::Lanxi { .. }) => station::hardware_plan(selected, &tbl, fs)?,
             };
             run.mark_starting();
             let ctx = prun::StartContext {
