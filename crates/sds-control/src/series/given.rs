@@ -8,6 +8,7 @@ use crate::mimo::model::Mode;
 use crate::sequence::{ConfirmStep, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 pub const FORMAT: &str = "hertzforge-series-run/1";
 pub const SERIES_FORMAT: &str = "hertzforge-test-series/1";
@@ -177,6 +178,9 @@ const NOT_READ_YET: [&str; 2] = ["hertzforge-test-series/2", "hertzforge-tailori
 #[derive(Deserialize)]
 struct TestSeries {
     format: String,
+    /// The policy it was written under.
+    #[serde(default)]
+    policy: Option<Named>,
     tests: Vec<SeriesTest>,
 }
 
@@ -186,11 +190,110 @@ struct SeriesTest {
     specification: Specification,
     control_law: String,
     pass_conditions: Vec<String>,
+    levels: Vec<LevelRun>,
 }
 
 #[derive(Deserialize)]
 struct Specification {
     sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    sha256: String,
+}
+
+/// A level of a test, relative to its specification, and the time at it.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+struct LevelRun {
+    db: f64,
+    duration_s: f64,
+}
+
+/// A policy's own hash, as the Specify workspace works it out: the SHA-256 of the policy as
+/// Python writes canonical JSON.
+pub fn policy_sha256(policy: &Value) -> String {
+    let mut text = String::new();
+    canonical(policy, &mut text);
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn canonical(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            for (i, k) in keys.into_iter().enumerate() {
+                out.push(if i == 0 { '{' } else { ',' });
+                out.push_str(&Value::from(k.as_str()).to_string());
+                out.push(':');
+                canonical(&m[k], out);
+            }
+            out.push_str(if m.is_empty() { "{}" } else { "}" });
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                out.push(if i == 0 { '[' } else { ',' });
+                canonical(x, out);
+            }
+            out.push_str(if a.is_empty() { "[]" } else { "]" });
+        }
+        Value::Number(n) if n.is_f64() => out.push_str(&python_number(n.as_f64().unwrap_or(0.0))),
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// A double as Python writes it: the shortest digits that name it, with an exponent below
+/// 1e-4 and from 1e16.
+fn python_number(x: f64) -> String {
+    let e = format!("{x:e}");
+    let (digits, exponent) = e.split_once('e').unwrap_or((&e, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    if x != 0.0 && !(-4..16).contains(&exponent) {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{digits}e{sign}{:02}", exponent.abs());
+    }
+    let plain = x.to_string();
+    if plain.contains('.') {
+        plain
+    } else {
+        plain + ".0"
+    }
+}
+
+/// Whether a MIMO Random setup's schedule plays `levels`: each in its place for its time, and
+/// before them nothing but start-up steps below the first.
+fn plays(setup: &Value, levels: &[LevelRun]) -> bool {
+    let schedule = &setup["schedule"];
+    let steps = schedule["levels"].as_array().map_or(&[][..], Vec::as_slice);
+    let last = steps.len().saturating_sub(1);
+    let found: Vec<(Option<f64>, Option<f64>)> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let time = if i == last {
+                &schedule["full_level_s"]
+            } else {
+                &l["dwell_s"]
+            };
+            (l["db"].as_f64(), time.as_f64())
+        })
+        .collect();
+    let Some(before) = found.len().checked_sub(levels.len()) else {
+        return false;
+    };
+    let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() <= 1e-9 * b.abs().max(1.0));
+    !levels.is_empty()
+        && found[before..]
+            .iter()
+            .zip(levels)
+            .all(|((db, time), l)| near(*db, l.db) && near(*time, l.duration_s))
+        && found[..before]
+            .iter()
+            .all(|(db, _)| db.is_some_and(|db| db < levels[0].db))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -364,6 +467,20 @@ impl Given {
                 "The series says a person runs it (run_by), so the runner does not.",
             ));
         }
+        // The series names its policy by hash, so another one cannot be put beside it.
+        match &series.policy {
+            None => out.push(problem(
+                None,
+                "no_policy_named",
+                "The test series names no tailoring policy.",
+            )),
+            Some(p) if p.sha256 != policy_sha256(&f.policy) => out.push(problem(
+                None,
+                "other_policy",
+                "The policy is not the one the test series names by its hash.",
+            )),
+            Some(_) => {}
+        }
         let identity = f
             .identity
             .unwrap_or_else(|| json!({"design": {"name": f.design}, "unit": {"serial": f.unit}}));
@@ -428,6 +545,17 @@ impl Given {
                     Some(i),
                     "no_issued_reference",
                     format!("{} does not state its issued reference whole.", t.name),
+                ));
+            }
+            let schedule = t.module == "mimo_random" && t.setup.is_object();
+            if schedule && !plays(&t.setup, &said.levels) {
+                out.push(problem(
+                    Some(i),
+                    "other_levels",
+                    format!(
+                        "{}'s setup does not play the levels and times the test series states.",
+                        t.name
+                    ),
                 ));
             }
             if t.module == "mimo_random" && t.setup["identification"]["review"] == false {

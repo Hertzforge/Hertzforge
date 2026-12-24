@@ -39,6 +39,8 @@ pub enum Act {
         module: String,
         setup: Value,
         model_hash: String,
+        /// The model's level the revision was tailored to.
+        level: u32,
     },
     /// Read the test's revision as it is now.
     ReadRevision { test: String },
@@ -49,6 +51,7 @@ pub enum Act {
         module: String,
         setup: Value,
         model_hash: String,
+        level: u32,
         /// The most the test may start in. A reading only lowers it.
         most: Start,
         /// A person's word that nobody touched the setup since the model was measured.
@@ -589,6 +592,7 @@ impl Runner {
                     module: module(i),
                     setup: t.setup.clone(),
                     model_hash: model(),
+                    level: t.level,
                 },
                 _ => Act::Tailor {
                     test: test(i),
@@ -609,6 +613,7 @@ impl Runner {
                 module: module(i),
                 setup: kept(i).setup.clone(),
                 model_hash: model(),
+                level: kept(i).level,
                 most: self.most(
                     i,
                     if self.m.step_next {

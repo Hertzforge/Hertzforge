@@ -5,7 +5,7 @@
 
 use hertzforge_article_model::ledger::{Entry, Verdict};
 use sds_control::approvals::digest;
-use sds_control::series::given::Start;
+use sds_control::series::given::{policy_sha256, Start};
 use sds_control::series::runner::{ModelReport, RunReport};
 use sds_control::series::{
     drive, Act, Actor, Choice, Next, Outcome, Phase, Rule, Runner, State, Station, StopAnswer, When,
@@ -57,15 +57,21 @@ fn policy() -> Value {
     })
 }
 
+/// The series' own name for its policy, after a change to the policy.
+fn name_policy(raw: &mut Value) {
+    raw["series"]["policy"]["sha256"] = json!(policy_sha256(&raw["policy"]));
+}
+
 /// A series of `names`, each a MIMO Random test that may start at level.
 fn series(names: &[&str]) -> Value {
     json!({
         "format": "hertzforge-series-run/1", "name": "Bracket, vertical",
         "series": {
             "format": "hertzforge-test-series/1", "title": "", "notes": "", "environment": "Life",
+            "policy": {"name": "Agreement 4", "sha256": policy_sha256(&policy())},
             "tests": names.iter().map(|n| json!({
                 "name": n, "control_law": "each control by itself",
-                "pass_conditions": ["within 3 dB"],
+                "pass_conditions": ["within 3 dB"], "levels": [{"db": 0.0, "duration_s": 60.0}],
                 "specification": {"name": n, "object": n, "revision": "B",
                                   "sha256": format!("{n} B")},
             })).collect::<Vec<_>>(),
@@ -1274,6 +1280,7 @@ fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
     // The same control set, from gauges the policy does not name.
     let mut raw = series(&["A"]);
     raw["policy"]["classes"]["feasibility"]["gauges"] = json!([]);
+    name_policy(&mut raw);
     let (r, _) = tailoring(
         &raw,
         &|r| {
@@ -1290,6 +1297,7 @@ fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
     // A class the policy does not allow is no person's to accept.
     let mut raw = series(&["A"]);
     raw["policy"]["classes"]["notches"]["state"] = json!("not_allowed");
+    name_policy(&mut raw);
     let (r, _) = tailoring(&raw, &|_| (), &|_| ());
     assert_eq!(stopped_by(&r), Rule::TailoredRefused);
 }
@@ -1350,6 +1358,10 @@ fn the_first_signature_covers_every_member_of_the_series() {
     ] {
         let mut saved = r.save();
         *saved["given"].pointer_mut(path).unwrap() = value;
+        // An edit that keeps the series' own names for its parts in step with it.
+        name_policy(&mut saved["given"]);
+        let time = saved["given"]["tests"][0]["setup"]["schedule"]["full_level_s"].clone();
+        saved["given"]["series"]["tests"][0]["levels"][0]["duration_s"] = time;
         let back = Runner::restore(&saved, 5.0).unwrap();
         assert_eq!(back.state(), State::Unsigned, "{path}");
     }
@@ -1615,6 +1627,16 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
             json!("hertzforge-test-series/2"),
             "format_not_read_yet",
         ),
+        ("/series/policy", json!(null), "no_policy_named"),
+        ("/policy/basis", json!("another"), "other_policy"),
+        ("/series/tests/0/levels/0/duration_s", json!(61), "other_levels"),
+        ("/series/tests/0/levels/0/db", json!(-3), "other_levels"),
+        ("/series/tests/0/levels", json!([]), "other_levels"),
+        (
+            "/tests/0/setup/schedule/levels/0/db",
+            json!(1),
+            "other_levels",
+        ),
         ("/run_by", json!("person"), "run_by_person"),
         ("/identity/unit/serial", json!("SN 8"), "other_identity"),
         (
@@ -1647,6 +1669,17 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
             "{path}: {problems:?}"
         );
     }
+}
+
+/// The hash Python's canonical JSON gives, worked out by Python.
+#[test]
+fn a_policy_is_hashed_as_the_workspace_that_wrote_it_does() {
+    let text = "{\"b\":[1.5,3.0,0.0001,1e-05,1e+16,1.2345678901234568e+17,1000000000000000.0,\
+                -0.0,0.1,2],\"a\":{\"\u{e9} \\\"q\\\"\\n\":null,\"z\":true},\"e\":[],\"f\":{}}";
+    assert_eq!(
+        policy_sha256(&serde_json::from_str(text).unwrap()),
+        "0f1adc38eb89331c1d136340ef89ad4dbf94893ed0764da1aae4d18f3a8d00ac"
+    );
 }
 
 #[test]

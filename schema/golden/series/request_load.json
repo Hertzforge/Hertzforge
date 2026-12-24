@@ -11,12 +11,22 @@
         "title": "",
         "notes": "",
         "environment": "Life",
+        "policy": {
+          "name": "Agreement 4",
+          "sha256": "0cae4d9b2adca786434b5b9e45b371e6befa9751eb6897aea984391becc9ef83"
+        },
         "tests": [
           {
             "name": "A",
             "control_law": "each control by itself",
             "pass_conditions": [
               "within 3 dB"
+            ],
+            "levels": [
+              {
+                "db": 0.0,
+                "duration_s": 60.0
+              }
             ],
             "specification": {
               "name": "A",

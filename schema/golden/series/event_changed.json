@@ -5,7 +5,7 @@
   "data": {
     "state": "stopped",
     "name": "Bracket, vertical",
-    "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
+    "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4",
     "step": 3,
     "steps": [
       {
@@ -30,7 +30,7 @@
         "by": "person",
         "state": "done",
         "test": null,
-        "detail": "Signed 0af5eaf61982f8beffba832bf25db837d6c5f7a5f394454f0b5e1f4bdb8f5b86"
+        "detail": "Signed 7d93eaf6951637da20d41a377b619fed3de42c6d694bff678a6684817add86a8"
       },
       {
         "index": 3,
@@ -134,13 +134,13 @@
         "phase": "series",
         "by": "A. Engineer",
         "at_unix": 10.0,
-        "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64"
+        "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4"
       },
       {
         "phase": "setups",
         "by": "A. Engineer",
         "at_unix": 12.0,
-        "digest": "0af5eaf61982f8beffba832bf25db837d6c5f7a5f394454f0b5e1f4bdb8f5b86"
+        "digest": "7d93eaf6951637da20d41a377b619fed3de42c6d694bff678a6684817add86a8"
       }
     ]
   }

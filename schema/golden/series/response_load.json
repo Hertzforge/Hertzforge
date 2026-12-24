@@ -4,7 +4,7 @@
   "result": {
     "state": "unsigned",
     "name": "Bracket, vertical",
-    "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
+    "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4",
     "step": null,
     "steps": [
       {
@@ -66,7 +66,7 @@
     "stop": null,
     "to_sign": {
       "phase": "series",
-      "digest": "1adff3654ec0feccf9a56787dfdfae38b7b0caa38b6aea9fca6dd3b142504f64",
+      "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4",
       "shown": {
         "format": "hertzforge-series-run/1",
         "name": "Bracket, vertical",
@@ -75,12 +75,22 @@
           "title": "",
           "notes": "",
           "environment": "Life",
+          "policy": {
+            "name": "Agreement 4",
+            "sha256": "0cae4d9b2adca786434b5b9e45b371e6befa9751eb6897aea984391becc9ef83"
+          },
           "tests": [
             {
               "name": "A",
               "control_law": "each control by itself",
               "pass_conditions": [
                 "within 3 dB"
+              ],
+              "levels": [
+                {
+                  "db": 0.0,
+                  "duration_s": 60.0
+                }
               ],
               "specification": {
                 "name": "A",
