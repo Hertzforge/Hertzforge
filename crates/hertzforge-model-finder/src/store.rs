@@ -141,6 +141,23 @@ impl Reason {
                 "The coherence of gauge {} fell from {from:.2} to {to:.2}.",
                 name(gauge)
             ),
+            Reason::ErrorOverBand { gauge, db, band_db } => format!(
+                "Gauge {} read {db:.1} dB rms from its prediction, over the {band_db:.1} dB of a \
+                 step that is as predicted.",
+                name(gauge)
+            ),
+            Reason::Moved {
+                mode,
+                percent,
+                bound_percent,
+            } => format!(
+                "Resonance {mode} moved {percent:.2} percent; one step may move it \
+                 {bound_percent:.0} percent."
+            ),
+            Reason::PeakChanged { mode, db, bound_db } => format!(
+                "The peak of resonance {mode} changed by {db:.1} dB; one step may change it by \
+                 {bound_db:.1} dB."
+            ),
             Reason::ChangedDuring { gauge, f_hz, frames } => format!(
                 "The article changed during the burst, after about {} of its {} frames: seen most at \
                  gauge {} near {f_hz:.0} Hz.",

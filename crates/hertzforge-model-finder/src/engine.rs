@@ -11,6 +11,7 @@
 
 use crate::config::{at_level, BurstLaw, FinderConfig};
 use crate::level::{self, compare, InHand, Measured};
+use crate::live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 use crate::plan::{burst_s, entry_frames, frames_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::shape::{moved_worst, shape, ShapeInput, Shaping};
@@ -282,6 +283,8 @@ struct Playing {
     settle_s: f64,
     /// Frame lengths of that settling so far.
     settled: usize,
+    /// Frames averaged at the levels before this one.
+    earlier: usize,
     seed: u64,
 }
 
@@ -329,6 +332,7 @@ struct Rung {
 
 /// A burst made ready: its drive and what was done to it.
 struct Ready {
+    predicted: Prediction,
     drive: HermitianStack,
     shaping: Shaping,
     law: Option<Law>,
@@ -357,6 +361,10 @@ pub struct ModelFinder {
     noise: Option<Estimate>,
     playing: Option<Playing>,
     pending: Option<(Rung, Shaping, Option<Law>)>,
+    /// What the burst in progress was predicted to do.
+    predicted: Option<Prediction>,
+    /// The next burst, worked out already to be shown.
+    made_ready: Option<(Rung, Ready)>,
     /// Frame lengths left to wait at zero drive for an article that was driven too far.
     rest: usize,
     /// A person took an abrupt step as the model: the next burst grows by the step alone.
@@ -367,6 +375,8 @@ pub struct ModelFinder {
     predicted_from: Option<InHand>,
     /// Where the last burst's tracks put the resonances.
     placed: Vec<Placed>,
+    second_survey: Option<Measured>,
+    closing_survey: Option<Measured>,
     narrowed: bool,
     plays: u64,
     // The survey.
@@ -442,8 +452,12 @@ impl ModelFinder {
             noise: None,
             playing: None,
             pending: None,
+            predicted: None,
+            made_ready: None,
             predicted_from: None,
             placed: Vec::new(),
+            second_survey: None,
+            closing_survey: None,
             narrowed: false,
             plays: 0,
             survey_steps: 0,
@@ -550,6 +564,110 @@ impl ModelFinder {
         let p = self.playing.as_ref()?;
         Some((p.db(), p.acc.as_ref().map_or(0, |e| e.frames)))
     }
+    /// The burst in progress; none between bursts and outside the climb.
+    pub fn playing(&self) -> Option<NowPlaying> {
+        let (rung, ..) = self.pending.as_ref()?;
+        let p = self.playing.as_ref()?;
+        let (entry, whole) = (entry_frames(&self.cfg), self.cfg.burst.frames);
+        let leaves = p.last() || p.held.is_some();
+        let frames = p.acc.as_ref().map_or(0, |e| e.frames);
+        // A burst that is held where it is goes to no later level.
+        let entries = if p.held.is_some() {
+            p.stage
+        } else {
+            p.stages.len() - 1
+        };
+        Some(NowPlaying {
+            asked_db: rung.asked_db,
+            kind: rung.kind,
+            stages_db: p.stages.clone(),
+            stage: p.stage,
+            settling: p.settling,
+            frames,
+            frames_planned: if leaves { whole } else { entry },
+            burst_frames: p.earlier + frames,
+            burst_frames_planned: entries * entry + whole,
+            held: p.held,
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+            highest: p.highest.map(|(w, _)| w),
+            predicted: self.predicted.clone()?,
+        })
+    }
+
+    /// The bursts still to come as the run stands, in order, without the one in
+    /// progress: the ladder's, the half steps put in and the retries. The last burst with
+    /// narrower dips is listed when the setup has it, though it is played only when the
+    /// climb reached its top with no abrupt step. None once the climb is over.
+    pub fn upcoming(&self) -> Vec<Upcoming> {
+        if self.ending.is_some() || self.over() {
+            return Vec::new();
+        }
+        let rungs = self.rungs.iter().skip(usize::from(self.pending.is_some()));
+        let mut out: Vec<Upcoming> = rungs
+            .map(|r| Upcoming {
+                asked_db: r.asked_db,
+                kind: r.kind,
+            })
+            .collect();
+        if self.cfg.narrow_dips.is_some() && !self.narrowed {
+            let top = self.rungs.iter().map(|r| r.asked_db).reduce(f64::max);
+            out.extend(top.map(|asked_db| Upcoming {
+                asked_db,
+                kind: BurstKind::NarrowDips,
+            }));
+        }
+        out
+    }
+
+    /// The averages of the burst or the survey in progress, over the frames at its
+    /// present level; none before the first of them.
+    pub fn running_spectrum(&self) -> Option<RunningSpectrum> {
+        let p = self.playing.as_ref()?;
+        let e = p.acc.as_ref()?;
+        let gauges = e.g_rd.rows();
+        let watched = self.cfg.n_watched();
+        Some(RunningSpectrum {
+            worst: worst_line(&e.auto, gauges, &self.limit, watched, self.band),
+            power: e.auto.clone(),
+            gauges,
+            frames: e.frames,
+            stage_db: p.db(),
+        })
+    }
+
+    /// The next burst as the model in hand predicts it. None unless the climb stands
+    /// between two bursts: one in progress will change the model, and so may a hold. It
+    /// is worked out once and played as it was shown.
+    pub fn next_burst(&mut self) -> Result<Option<Prediction>, FinderError> {
+        let between = self.state == FinderState::Climb && self.playing.is_none();
+        let Some(&rung) = self.rungs.first().filter(|_| between) else {
+            return Ok(None);
+        };
+        let ready = match self.made_ready.take() {
+            Some((r, ready)) if r == rung => ready,
+            _ => self.ready(rung)?,
+        };
+        let predicted = ready.predicted.clone();
+        self.made_ready = Some((rung, ready));
+        Ok(Some(predicted))
+    }
+
+    /// The second opening survey as it was measured, and the closing one: the first is
+    /// the first of [`Self::levels`].
+    pub fn second_survey(&self) -> Option<&Measured> {
+        self.second_survey.as_ref()
+    }
+    pub fn closing_survey(&self) -> Option<&Measured> {
+        self.closing_survey.as_ref()
+    }
+
+    /// Where in its frame a run that ended [`FinderState::Aborted`] was stopped; none when
+    /// nothing was playing.
+    pub fn stopped_at(&self) -> Option<StoppedAt> {
+        self.player.as_ref()?.stopped_at()
+    }
+
     /// What ended the climb, once something has.
     pub fn ending(&self) -> Option<&Ending> {
         self.ending.as_ref()
@@ -611,7 +729,11 @@ impl ModelFinder {
 
     /// Bring the drives to zero now and end the run.
     pub fn abort(&mut self, why: &str) {
+        let playing = self.playing.is_some();
         if let Some(p) = self.player.as_mut() {
+            if playing {
+                p.stopped_between();
+            }
             p.stop(0);
         }
         self.finish_stopped();
@@ -631,6 +753,7 @@ impl ModelFinder {
         }
         self.note(format!("Continued after a hold: {}", reason.trim()));
         self.tries = 0;
+        self.made_ready = None;
         match hold {
             Hold::NotReached { .. } | Hold::FarOver(_) => {
                 // The level stays out of reach: go to the closing survey.
@@ -659,7 +782,7 @@ impl ModelFinder {
 
     /// End the climb at a hold. The closing survey still runs, unless it is what was held.
     pub fn end_climb(&mut self) -> Result<(), FinderError> {
-        if !matches!(self.state, FinderState::Held(_)) || self.levels.is_empty() {
+        if !self.may_end_climb() {
             return Err(FinderError::BadState(
                 "the climb can be ended here only while the run is held".into(),
             ));
@@ -674,9 +797,27 @@ impl ModelFinder {
         Ok(())
     }
 
+    fn may_end_climb(&self) -> bool {
+        matches!(self.state, FinderState::Held(_)) && !self.levels.is_empty()
+    }
+
+    /// [`Self::end_climb`] with the person's reason, which is kept in the record.
+    pub fn end_climb_because(&mut self, reason: &str) -> Result<(), FinderError> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(FinderError::BadState(
+                "say why the climb ends; the reason is kept with it".into(),
+            ));
+        }
+        self.end_climb()?;
+        self.note(format!("The climb was ended at a hold: {reason}"));
+        Ok(())
+    }
+
     /// The climb while levels are left, then the closing survey. Later stages go
     /// between the two.
     fn next_part(&mut self) {
+        self.made_ready = None;
         if let Some(top) = self.narrow_dips_due() {
             self.narrowed = true;
             self.rungs.push(top);
@@ -914,6 +1055,7 @@ impl ModelFinder {
             part_s: Vec::new(),
             settle_s: 0.0,
             settled: 0,
+            earlier: 0,
             seed: if self.plays == 0 {
                 self.cfg.seed
             } else {
@@ -1154,6 +1296,7 @@ impl ModelFinder {
         p.acc = Some(acc);
         if done && !leaves {
             p.stage += 1;
+            p.earlier += n;
             p.acc = None;
             p.parts.clear();
             p.part_s.clear();
@@ -1308,6 +1451,10 @@ impl ModelFinder {
             return Ok(());
         }
         let fit = self.fit_delay(&measured);
+        match opening {
+            Some(_) => self.second_survey = Some(measured.clone()),
+            None => self.closing_survey = Some(measured.clone()),
+        }
         let floor = self.cfg.burst.direction_floor;
         let late = fit.map_or(0.0, |f| f.fitted_s);
         let (again, _) = InHand::with(None, &measured, floor, late, self.df_hz).map_err(numbers)?;
@@ -1607,7 +1754,10 @@ impl ModelFinder {
             self.next_part();
             return Ok(());
         }
-        let ready = self.ready(rung)?;
+        let ready = match self.made_ready.take() {
+            Some((r, ready)) if r == rung => ready,
+            _ => self.ready(rung)?,
+        };
         if !ready.refused.is_empty() {
             self.bursts.push(Burst {
                 asked_db: rung.asked_db,
@@ -1642,6 +1792,7 @@ impl ModelFinder {
         stages.push(0.0);
         self.pending = Some((rung, ready.shaping, ready.law));
         self.predicted_from = ready.from;
+        self.predicted = Some(ready.predicted);
         self.begin(ready.drive, stages, unix)
     }
 
@@ -1702,8 +1853,10 @@ impl ModelFinder {
                 last: last.map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + growth)),
             },
         );
-        let refused = self.refusals(hand, &drive);
+        let predicted = self.prediction(hand, &drive, rung);
+        let refused = predicted.refused.clone();
         Ok(Ready {
+            predicted,
             drive,
             shaping,
             law,
@@ -1854,12 +2007,29 @@ impl ModelFinder {
         Ok((out.drive, Some(law)))
     }
 
+    /// What a drive is predicted to do, and what of it would refuse it.
+    fn prediction(&self, hand: &InHand, drive: &HermitianStack, rung: Rung) -> Prediction {
+        let response = guards::predict_limits(&hand.response, drive, self.band);
+        let drive_vrms = guards::drive_rms(drive, self.band, self.df_hz);
+        let drives = self.cfg.drives.iter().zip(&drive_vrms);
+        let ratings = self.ratings(hand, &response);
+        Prediction {
+            asked_db: rung.asked_db,
+            kind: rung.kind,
+            gauges: hand.response.rows(),
+            ceiling_share: drives.map(|(d, v)| v / d.ceiling_vrms).collect(),
+            refused: self.refusals(&drive_vrms, &response, &ratings),
+            ratings: ratings.into_iter().map(|(r, _)| r).collect(),
+            response,
+            drive_vrms,
+        }
+    }
+
     /// What the predicted drive and response pass: each in words, none when it may
     /// be played.
-    fn refusals(&self, hand: &InHand, drive: &HermitianStack) -> Vec<String> {
+    fn refusals(&self, rms: &[f64], gauges: &[f64], ratings: &[(RatingUse, bool)]) -> Vec<String> {
         let mut out = Vec::new();
-        let rms = guards::drive_rms(drive, self.band, self.df_hz);
-        for (d, v) in self.cfg.drives.iter().zip(&rms) {
+        for (d, v) in self.cfg.drives.iter().zip(rms) {
             // Written so that a value that is not a number is refused.
             if v.is_nan() || *v > d.ceiling_vrms {
                 out.push(format!(
@@ -1868,9 +2038,8 @@ impl ModelFinder {
                 ));
             }
         }
-        let gauges = guards::predict_limits(&hand.response, drive, self.band);
-        let n = hand.response.rows();
-        let w = worst_line(&gauges, n, &self.limit, self.cfg.n_watched(), self.band);
+        let n = self.cfg.gauges().len();
+        let w = worst_line(gauges, n, &self.limit, self.cfg.n_watched(), self.band);
         if w.over_db > 0.01 {
             out.push(format!(
                 "Gauge {} is predicted {:.1} dB over its limit at {:.2} Hz.",
@@ -1879,13 +2048,19 @@ impl ModelFinder {
                 w.line as f64 * self.df_hz
             ));
         }
-        out.extend(self.ratings_passed(hand, &gauges));
+        let passed = ratings.iter().filter(|(_, passed)| *passed);
+        out.extend(passed.map(|(r, _)| {
+            format!(
+                "The shaker on drive {} is predicted past its rating: {}.",
+                r.channel, r.label
+            )
+        }));
         out
     }
 
     /// Each shaker's force, velocity and stroke against the acceleration predicted at
-    /// the control its drive moves most.
-    fn ratings_passed(&self, hand: &InHand, predicted: &[f64]) -> Vec<String> {
+    /// the control its drive moves most, and whether it is past the rating.
+    fn ratings(&self, hand: &InHand, predicted: &[f64]) -> Vec<(RatingUse, bool)> {
         let n = hand.response.rows();
         let mut shakers = Vec::new();
         let (mut pairs, mut profiles) = (Vec::new(), Vec::new());
@@ -1918,11 +2093,19 @@ impl ModelFinder {
         );
         let mut out = Vec::new();
         for (channel, r) in shakers.iter().zip(&report.drives) {
-            for item in r.items.iter().filter(|i| i.verdict == Rating::Exceeded) {
-                out.push(format!(
-                    "The shaker on drive {channel} is predicted past its rating: {}.",
-                    item.label
-                ));
+            for i in &r.items {
+                let passed = i.verdict == Rating::Exceeded;
+                if passed || i.rating_value.is_some() {
+                    let rating = i.rating_value.unwrap_or(f64::NAN);
+                    let one = RatingUse {
+                        channel: *channel,
+                        label: i.label.clone(),
+                        predicted: i.computed_value,
+                        rating,
+                        share: i.computed_value / rating,
+                    };
+                    out.push((one, passed));
+                }
             }
         }
         out
@@ -2253,14 +2436,15 @@ mod tests {
         let c = Case::new(recipe, Grid::quick());
         let mut f = c.finder(c.config());
         run(&mut f);
-        let ready = f.ready(Rung {
+        let rung = Rung {
             asked_db: 0.0,
             kind: BurstKind::Ladder,
-        });
+        };
+        let ready = f.ready(rung);
         let drive = ready.unwrap().drive;
         let hand = f.hand.as_ref().unwrap();
-        assert!(f.refusals(hand, &drive).is_empty());
-        let said = f.refusals(hand, &at_level(&drive, 6.0));
+        assert!(f.prediction(hand, &drive, rung).refused.is_empty());
+        let said = f.prediction(hand, &at_level(&drive, 6.0), rung).refused;
         assert!(
             said.iter().any(|s| s.contains("over its limit")),
             "{said:?}"

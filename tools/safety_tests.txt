@@ -870,4 +870,7 @@ hertzforge-model-finder  tests/run.rs  a_cut_far_over_a_limit_ends_the_climb  en
 hertzforge-model-finder  tests/run.rs  after_a_cut_no_line_is_driven_as_hard_as_it_was  envelope  after a cut every line is driven less
 hertzforge-model-finder  tests/run.rs  a_setting_that_takes_a_protection_away_is_refused_or_named  envelope  a gutted protection is refused or named
 hertzforge-model-finder  tests/run.rs  a_step_that_can_not_be_judged_holds_the_climb  envelope  a step that cannot be judged holds
+hertzforge-model-finder  tests/run.rs  a_frame_shorter_than_the_stations_delay_finds_the_same_model  envelope  drive and response are paired however short the frame
+hertzforge-model-finder  tests/run.rs  a_delay_too_long_to_find_stops_the_run_before_the_climb  arm-gate  no climb on a survey that does not follow the drives
+hertzforge-model-finder  tests/run.rs  an_abort_inside_a_frame_stops_the_drives_there  abort-to-zero  nothing is driven after an abort inside a frame
 hertzforge-model-finder  src/engine.rs  a_burst_predicted_over_a_response_limit_is_refused  envelope  a predicted excess is refused

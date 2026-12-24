@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{changed, run, Case, Changing, Family, Grid, Recipe, Target};
+use common::{changed, run, Aborting, Case, Changing, Family, Grid, Recipe, Target};
 use hertzforge_article_model::header::{
     ClimbEnd, ClimbOutcome, ClimbStep, Design, MadeBy, Run, Software, Source, Station, Time,
 };
@@ -18,7 +18,8 @@ use hertzforge_model_finder::{
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 fn recipe(family: Family) -> Recipe {
     Recipe {
@@ -1423,4 +1424,173 @@ fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
     assert!(e.contains("do not follow the drives"), "{e}");
     assert!(f.bursts().is_empty() && f.levels().is_empty());
     assert!(f.idle());
+}
+
+/// A softening structure's climb, read at every step as a screen reads it.
+#[test]
+fn a_climb_is_shown_as_it_happens_and_showing_it_changes_nothing() {
+    let c = case(Family::PowerLaw);
+    let mut cfg = c.config();
+    cfg.bands.as_predicted_db = 0.5;
+    let mut plain = c.finder(cfg.clone());
+    run(&mut plain);
+    let mut f = c.finder(cfg.clone());
+    assert!(f.playing().is_none() && f.running_spectrum().is_none());
+    assert_eq!(f.upcoming().len(), cfg.ladder_db.len());
+    let (mut shown, mut spectra, mut halves) = (Vec::new(), 0, 0);
+    let mut next = None;
+    while !matches!(f.state(), FinderState::Done(_)) {
+        f.step(0.0).unwrap();
+        let coming = f.upcoming();
+        halves += coming
+            .iter()
+            .filter(|u| u.kind == BurstKind::HalfStep)
+            .count();
+        if let Some(now) = f.playing() {
+            assert_eq!(now.stages_db.len(), cfg.burst.entry_db.len() + 1);
+            assert!(now.frames <= now.burst_frames);
+            assert!(now.burst_frames_planned > cfg.burst.frames);
+            assert!(!now.settling || now.frames == 0);
+            assert!(coming.iter().all(|u| u.asked_db > now.asked_db), "{now:?}");
+            if let Some(said) = next.take() {
+                assert_eq!(said, now.predicted, "it is played as it was shown");
+                shown.push(now.asked_db);
+            }
+            assert!(f.next_burst().unwrap().is_none(), "it depends on this one");
+            if let Some(r) = f.running_spectrum() {
+                assert_eq!(
+                    (r.frames, r.stage_db),
+                    (now.frames, now.stages_db[now.stage])
+                );
+                assert_eq!(r.power.len(), c.grid.lines() * r.gauges);
+                spectra += 1;
+            }
+        } else if let Some(said) = f.next_burst().unwrap() {
+            assert_eq!(said.asked_db, coming[0].asked_db);
+            assert!(said.refused.is_empty());
+            assert!(said.drive_vrms[0] > 0.0 && said.ceiling_share[0] < 1.0);
+            next = Some(said);
+        }
+    }
+    done(&f);
+    assert!(f.upcoming().is_empty() && f.playing().is_none());
+    assert!(halves > 0 && spectra > shown.len());
+    let asked = |f: &ModelFinder| f.bursts().iter().map(|b| b.asked_db).collect::<Vec<_>>();
+    assert_eq!(shown, asked(&f));
+    assert_eq!(asked(&f), asked(&plain));
+    for (a, b) in f.levels().iter().zip(plain.levels()) {
+        assert_eq!(a.measured.est.auto, b.measured.est.auto);
+    }
+    // What the reached frames of the last burst came to.
+    let kinds = f.bursts().iter().map(|b| b.kind);
+    assert!(kinds.into_iter().any(|k| k == BurstKind::HalfStep));
+}
+
+#[test]
+fn a_smooth_verdict_says_what_changed() {
+    let (f, _) = track(Family::PowerLaw, 0.4);
+    let verdicts = f.bursts().iter().filter_map(|b| b.verdict.as_ref());
+    let smooth: Vec<_> = verdicts.filter(|v| v.verdict == Verdict::Smooth).collect();
+    assert!(!smooth.is_empty());
+    for v in &smooth {
+        assert!(!v.reasons.is_empty(), "{v:?}");
+        assert!(v.reasons.iter().all(|r| !r.words(&[7]).is_empty()));
+    }
+    let moved = |r: &Reason| matches!(r, Reason::Moved { mode: 1, percent, .. } if *percent < 0.0);
+    assert!(smooth.iter().any(|v| v.reasons.iter().any(moved)));
+    for v in f.bursts().iter().filter_map(|b| b.verdict.as_ref()) {
+        assert!(v.verdict != Verdict::AsPredicted || v.reasons.is_empty());
+    }
+    let (m, _folder) = stored(&f, "smooth");
+    let climb = m.header().climb.as_ref().unwrap();
+    let smooth = |b: &&hertzforge_article_model::header::ClimbBurst| {
+        b.verdict
+            .as_ref()
+            .is_some_and(|v| v.step == ClimbStep::Smooth)
+    };
+    let mut kept = climb.bursts.iter().filter(smooth);
+    assert!(kept.all(|b| b.reasons.is_some()));
+}
+
+#[test]
+fn every_survey_keeps_what_it_measured() {
+    let c = case(Family::Unchanged);
+    let mut f = c.finder(c.config());
+    run(&mut f);
+    done(&f);
+    let rms = |m: &hertzforge_model_finder::level::Measured| m.rms(c.grid.df());
+    let first = rms(&f.levels()[0].measured);
+    for later in [f.second_survey().unwrap(), f.closing_survey().unwrap()] {
+        for (a, b) in first.iter().zip(rms(later)) {
+            assert!((b / a - 1.0).abs() < 0.1, "{a} {b}");
+        }
+        assert_ne!(rms(later), first);
+    }
+}
+
+#[test]
+fn a_climb_ended_with_a_reason_keeps_it_in_the_model() {
+    let c = case(Family::BreakIn);
+    let mut f = c.finder(c.config());
+    assert!(f.end_climb_because("too early").is_err());
+    run(&mut f);
+    assert!(matches!(f.state(), FinderState::Held(Hold::Abrupt(_))));
+    assert!(f.end_climb_because("  ").is_err(), "a reason is needed");
+    f.end_climb_because("the joint has to be looked at")
+        .unwrap();
+    run(&mut f);
+    let (m, _folder) = stored(&f, "ended");
+    let notes = m.header().climb.as_ref().unwrap().notes.clone().unwrap();
+    assert!(notes
+        .iter()
+        .any(|n| n.contains("the joint has to be looked at")));
+}
+
+/// A run that is aborted `after` samples into a frame of its first burst, and whether
+/// anything was driven after that.
+fn aborted_inside(after: usize) -> (ModelFinder, f32) {
+    let c = case(Family::Unchanged);
+    let (ask, driven) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0.0)));
+    let station = Aborting {
+        inner: c.backend(),
+        ask: ask.clone(),
+        after,
+        driven_after: driven.clone(),
+        stopped: Arc::default(),
+    };
+    let mut f = c.finder_on(c.config(), Box::new(station));
+    while f.playing().is_none_or(|p| p.frames == 0) {
+        f.step(0.0).unwrap();
+    }
+    assert!(f.stopped_at().is_none());
+    ask.store(true, Ordering::SeqCst);
+    f.step(0.0).unwrap();
+    let most = *driven.lock().unwrap();
+    (f, most)
+}
+
+#[test]
+fn an_abort_inside_a_frame_stops_the_drives_there() {
+    for after in [256, 1024] {
+        let (f, driven) = aborted_inside(after);
+        assert!(matches!(f.state(), FinderState::Aborted(Trip::Station(_))));
+        let at = f.stopped_at().expect("a frame was playing");
+        assert!(at.inside_a_frame(), "{at:?}");
+        assert_eq!((at.samples, at.of), (after, 2048));
+        assert_eq!(driven, 0.0, "nothing is driven after the stop");
+        assert!(f.idle());
+        assert_eq!(f.bursts().last().unwrap().outcome, BurstOutcome::Stopped);
+    }
+}
+
+#[test]
+fn an_abort_between_two_frames_says_so() {
+    let c = case(Family::Unchanged);
+    let mut f = c.finder(c.config());
+    while f.playing().is_none() {
+        f.step(0.0).unwrap();
+    }
+    f.abort("asked");
+    let at = f.stopped_at().expect("a burst was playing");
+    assert!(!at.inside_a_frame(), "{at:?}");
 }

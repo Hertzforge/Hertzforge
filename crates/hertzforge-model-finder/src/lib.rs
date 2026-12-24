@@ -13,6 +13,7 @@
 //! - [`shape`]: what is done to a burst's drive before it is played;
 //! - [`watch`]: the limit on the measured response at every line;
 //! - [`level`]: what a level measured, and the model it is worked into;
+//! - [`live`]: what a host shows of a climb while it runs;
 //! - [`verdict`]: the verdict on each step;
 //! - [`store`]: the result, written through `hertzforge-article-model`.
 //!
@@ -28,6 +29,7 @@ extern crate self as hertzforge_model_finder;
 pub mod config;
 pub mod engine;
 pub mod level;
+pub mod live;
 pub mod plan;
 mod player;
 pub mod shape;
@@ -45,6 +47,7 @@ pub use engine::{
     Burst, BurstKind, BurstOutcome, CutOn, Ending, FinderError, FinderState, Hold, LevelRecord,
     ModelFinder, WorstMeasured,
 };
+pub use live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 pub use plan::{Plan, PlanPart, PlanRow};
 pub use player::Trip;
 pub use store::Stated;

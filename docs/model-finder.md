@@ -248,13 +248,26 @@ protections in force; the exposure; and what the operator was told. See the sect
 
 ## What Is Not Proven
 
-- **The worst single line of a burst is bounded on simulated structures only.** The first form of the
-  protections failed its test: one burst read 6.9 dB over the full-level limit against a pass line of 6 dB.
-  The present form was scored on 42 new simulated structures. With all three protections on, the worst burst
-  stood 3.1 dB over the limit and nine in ten were at least 0.9 dB under it. Without them the worst was 19.7 dB
-  over. Each burst's drive was played again for longer to take the averaging scatter out of these figures.
-  The longest time a cut burst spent on the article was worth 33 equivalent full-level seconds. This is not
-  yet leave to run on hardware.
+- **The worst single line of a burst is not bounded in general, and cannot be.** An independent review found this, and it
+  withdraws the earlier statement here. What is shown: on 42 simulated structures of one generator, scored on fresh seeds
+  with the engine as it was on 2026-12-23 before the review, no burst of 284 passed 6 dB over the full-level limit. The
+  worst was 3.1 dB over, against 19.7 without the protections. The resonances of those structures shift by 7 percent at most,
+  their damping is 0.4 percent or more, and a lasting change comes early in the climb or not at all.
+- **Outside that set it fails.** With a resonance that rises more steeply with level, with a quarter of the damping, or with a
+  sharp change near the top of the climb, bursts were found at 12.8, 25.3 and 25.7 dB over. The engine has since been changed
+  to cut sooner, to enter in finer steps, to come down line by line after a cut, and to end the climb after a cut
+  far over a limit. On 31 such structures used for development the worst burst still replays at 35 dB over, at a mode that is not
+  there until the article is driven that hard.
+- **What the protections do hold is time.** On those 31 structures no burst stood 10 dB or more over a limit for longer than
+  4 seconds, two frame lengths, nor 6 dB or more over it for longer than 6. In a burst that stayed under 6 dB over, the worst line's dose was 86
+  equivalent seconds at the full-level limit at exponent 4, and 304 at exponent 8. In one that went further, the dose is set by how far
+  the article goes: at 35 dB over, 4 seconds count as 20 million at exponent 4. These are development figures. The scored
+  run has not been made, and this is not leave to run on hardware.
+- **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
+  the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
+  level that read well for a whole burst is then no promise for the next time the same drive is played.
+- **The survey was not checked against limits while it searched for its level** until the review found it: with a control gauge
+  reading far low, a healthy limit gauge went to hundreds of times its normal value. It is checked now, at every step.
 - **The protections cost model quality** on built-up structures with several shakers. The first full-level
   loop from the resulting model had a median of 9 percent of its lines outside 3 dB, against 3 without the
   protections, and 51 percent on the worst structure.
@@ -275,8 +288,10 @@ protections in force; the exposure; and what the operator was told. See the sect
   step past such a change.
 - **A small permanent change at the first burst is mostly not seen.** The frequency bound there is 4 percent.
   Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt.
-- **Which law should shape the bursts** is not settled. A scored comparison is planned and has not been run. In
-  trials, a pseudo-inverse that drops the weak directions used less drive and left a much worse model.
+- **Which law should shape the bursts** was compared on 42 simulated structures, and the series' own law stays. A pseudo-inverse
+  that drops nearly nothing leaves the same model. One that drops the weak directions uses 4.5 dB less drive on built-up
+  structures and leaves 42 percent of the lines outside 3 dB in place of 14. A minimum-drive law was not compared.
+- **The last burst with narrow dips** has not been scored and is off by default.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.

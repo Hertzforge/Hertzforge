@@ -19,7 +19,7 @@ pub enum Verdict {
     NotJudged,
 }
 
-/// Why a step is abrupt.
+/// Why a step is abrupt, not judged or smooth.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     /// The response departs away from the resonances at these control gauges.
@@ -69,6 +69,24 @@ pub enum Reason {
         f_hz: f64,
         /// The frames before the parts differ most, and all of them.
         frames: (usize, usize),
+    },
+    /// Smooth: the rms of measured over predicted at this gauge, over its band, both dB.
+    ErrorOverBand {
+        gauge: usize,
+        db: f64,
+        band_db: f64,
+    },
+    /// Smooth: a resonance moved, inside the bound for one step.
+    Moved {
+        mode: u32,
+        percent: f64,
+        bound_percent: f64,
+    },
+    /// Smooth: a resonance's peak changed, inside the bound for one step.
+    PeakChanged {
+        mode: u32,
+        db: f64,
+        bound_db: f64,
     },
 }
 
@@ -340,6 +358,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             .all(|(e, s)| *e <= within(bands.as_predicted_db, *s));
     // A peak found or lost is a resonance come or gone only when the response there
     // changed by more than a peak may.
+    let mut smooth = Vec::new();
     let changed_at = |f: f64| size_change_db(step, f, shift_bound).abs() > peak_bound;
     if !(inside && reasons.is_empty()) {
         for r in step
@@ -379,9 +398,20 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             }
         }
         for s in shifts {
-            let bound = within(peak_bound, scatter_at(step, s.f_after_hz));
-            if let Some(db) = s.peak_change_db.filter(|db| db.abs() > bound) {
+            let bound_db = within(peak_bound, scatter_at(step, s.f_after_hz));
+            if let Some(db) = s.peak_change_db.filter(|db| db.abs() > bound_db) {
                 reasons.push(Reason::PeakOverBound { mode: s.mode, db });
+            }
+            let mode = s.mode;
+            if s.moved == Some(true) {
+                smooth.push(Reason::Moved {
+                    mode,
+                    percent: s.shift_percent,
+                    bound_percent: 100.0 * shift_bound,
+                });
+            }
+            if let Some(db) = s.peak_change_db.filter(|db| 2.0 * db.abs() > bound_db) {
+                smooth.push(Reason::PeakChanged { mode, db, bound_db });
             }
         }
     }
@@ -399,6 +429,15 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         (_, true, true) => Verdict::AsPredicted,
         (_, true, false) => Verdict::Smooth,
     };
+    if verdict == Verdict::Smooth {
+        for (gauge, (db, s)) in error_rms_db.iter().zip(&scatter_rms_db).enumerate() {
+            let (db, band_db) = (*db, within(bands.as_predicted_db, *s));
+            if db > band_db {
+                reasons.push(Reason::ErrorOverBand { gauge, db, band_db });
+            }
+        }
+        reasons.append(&mut smooth);
+    }
     StepVerdict {
         verdict,
         reasons,

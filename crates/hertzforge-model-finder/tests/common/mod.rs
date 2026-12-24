@@ -875,3 +875,87 @@ impl Backend for Changing {
         self.before.take_stop_drive()
     }
 }
+
+/// A station a host aborts in the middle of a frame: once `ask` is set it plays `after`
+/// more samples, stops the drives by its own emergency stop, and refuses everything.
+pub struct Aborting {
+    pub inner: Box<dyn Backend>,
+    pub ask: Arc<AtomicBool>,
+    pub after: usize,
+    /// The largest drive written after the stop.
+    pub driven_after: Arc<Mutex<f32>>,
+    pub stopped: Arc<AtomicBool>,
+}
+
+impl Aborting {
+    fn refused<T>(&self) -> Option<Result<T, HalError>> {
+        let stopped = self.stopped.load(Ordering::SeqCst);
+        stopped.then(|| Err(HalError::Io("the host aborted the run".into())))
+    }
+}
+
+impl Backend for Aborting {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.refused().unwrap_or_else(|| self.inner.arm())
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.refused().unwrap_or_else(|| self.inner.start())
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if let Some(refused) = self.refused() {
+            return refused;
+        }
+        if self.ask.load(Ordering::SeqCst) && self.after == 0 {
+            self.stopped.store(true, Ordering::SeqCst);
+            self.inner.emergency_stop()?;
+            return self.refused().expect("just stopped");
+        }
+        let read = self.inner.read_input(out)?;
+        if let (true, InputRead::Frames(n)) = (self.ask.load(Ordering::SeqCst), &read) {
+            self.after = self.after.saturating_sub(*n);
+        }
+        Ok(read)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        if let Some(refused) = self.refused() {
+            let mut most = self.driven_after.lock().unwrap();
+            *most = drive.iter().fold(*most, |m, v| m.max(v.abs()));
+            return refused;
+        }
+        self.inner.write_drive(drive)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
+}

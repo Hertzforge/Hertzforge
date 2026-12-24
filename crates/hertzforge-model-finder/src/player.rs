@@ -6,6 +6,7 @@
 //! abort and the inputs' overloads.
 
 use crate::config::FinderConfig;
+use crate::live::StoppedAt;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::config::EstimationWindow;
@@ -75,12 +76,12 @@ pub(crate) struct Player {
     overload_fraction: f64,
     peaks: Vec<f64>,
     aborts: Vec<(u32, f64)>,
-    controls: usize,
     drive_tail: Vec<Vec<f64>>,
     lag: usize,
     need_lag: bool,
     /// The end of what the first controls read since the drives came on, to find it on.
     heard: Signals,
+    stopped: Option<StoppedAt>,
     /// The end of the last steady chunk, for the frame that straddles two.
     overlap: Option<(Signals, Signals)>,
 }
@@ -153,11 +154,11 @@ impl Player {
                 .iter()
                 .map(|d| (d.channel_index, d.abort_level_vrms()))
                 .collect(),
-            controls: cfg.controls.len(),
             drive_tail: vec![Vec::new(); cfg.drives.len()],
             lag: 0,
             need_lag: false,
             heard: vec![Vec::new(); cfg.controls.len().min(4)],
+            stopped: None,
             overlap: None,
             plant,
             lc,
@@ -191,6 +192,17 @@ impl Player {
         let found = if self.need_lag { 0 } else { self.lag };
         let delay = found.max(2 * self.lc.block_frames);
         (2 * delay).div_ceil(self.lc.nfft).max(1)
+    }
+
+    /// Where in its frame a trip or an abort stopped the run.
+    pub fn stopped_at(&self) -> Option<StoppedAt> {
+        self.stopped
+    }
+
+    /// The drives are taken to zero between two frames.
+    pub fn stopped_between(&mut self) {
+        let of = self.lc.nfft;
+        self.stopped.get_or_insert(StoppedAt { samples: of, of });
     }
 
     /// Bring the drives to zero and stop the station's outputs. The next chunk starts
@@ -266,6 +278,10 @@ impl Player {
         self.plant.keep_fed(filler);
         if let Err(trip) = self.protect(before.as_deref(), &seg) {
             self.plant.suspend();
+            self.stopped = Some(StoppedAt {
+                samples: (seg.interleaved.len() / seg.n_ch.max(1)).min(frames),
+                of: frames,
+            });
             return Err(trip);
         }
         let responses: Vec<Vec<f64>> = self.slots.iter().map(|&s| seg.channel(s)).collect();
@@ -297,6 +313,10 @@ impl Player {
             let rms_v = (d.iter().map(|x| x * x).sum::<f64>() / frames as f64).sqrt();
             if rms_v >= *limit_v {
                 self.plant.suspend();
+                self.stopped = Some(StoppedAt {
+                    samples: frames,
+                    of: frames,
+                });
                 return Err(Trip::DriveRms {
                     channel: *channel,
                     rms_v,
