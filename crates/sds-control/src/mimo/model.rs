@@ -18,7 +18,7 @@ use hertzforge_article_model::ledger::{
     Verdict,
 };
 use hertzforge_article_model::{
-    compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
+    compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64, HEADER_FILE,
 };
 use hertzforge_channel_table::{Channel, ChannelTable};
 use hertzforge_mimo_random::service::CheckBurst;
@@ -2029,6 +2029,10 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
     if !dir.is_dir() {
         return Err(format!("{} is not there", dir.display()));
     }
+    // Two services may check one model: the one that adds an entry waits for the other, or the
+    // later one would write over it. A disk that takes no locks is written all the same.
+    let one_at_a_time = std::fs::File::open(dir.join(HEADER_FILE)).ok();
+    let _held = one_at_a_time.as_ref().map(std::fs::File::lock);
     let path = ledger_path(dir);
     if read_ledger(dir, model)?.is_none() {
         let new = Ledger::new(model).map_err(|e| e.to_string())?;
@@ -2090,6 +2094,28 @@ mod tests {
         assert!((hann - 0.947).abs() < 0.002, "{hann}");
         assert_eq!(frame_worth(Window::Boxcar, 0.0), 1.0);
         assert!(frame_worth(Window::Hann, 0.75) < 0.6);
+    }
+
+    #[test]
+    fn entries_added_at_once_are_all_kept() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-at-once-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..5 {
+                        append(&dir, m.content_hash(), &l.entries[0]).unwrap();
+                    }
+                });
+            }
+        });
+        let kept = read_ledger(&dir, m.content_hash()).unwrap().unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(kept.entries.len(), 40);
     }
 
     #[test]
