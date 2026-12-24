@@ -1449,6 +1449,7 @@ impl Service {
                 .and_then(crate::mimo::model::Mode::from_name)
                 .map(Start::of)
         };
+        let folder = |st: &Value| st["record"]["folder"].as_str().map(str::to_owned);
         let mut proceeded = false;
         let mut asked = false;
         let mut highest = Start::Compare;
@@ -1485,6 +1486,7 @@ impl Service {
                         "The run still waits at its check for a person ({}).",
                         st["model"]["waiting"].as_str().unwrap_or("?")
                     ),
+                    folder: folder(&st),
                 };
             }
             if st["state"] == "review" && st["phase"] != "model_check" && !asked {
@@ -1502,6 +1504,7 @@ impl Service {
                 if !warned.is_empty() {
                     return Outcome::Held {
                         why: format!("At the review hold: {}.", warned.join("; ")),
+                        folder: folder(&st),
                     };
                 }
                 match mode(&st) {
@@ -1523,6 +1526,7 @@ impl Service {
                 {
                     return Outcome::Held {
                         why: words("mimo_random.proceed", &e),
+                        folder: folder(&st),
                     };
                 }
                 proceeded = true;
@@ -1539,6 +1543,7 @@ impl Service {
             return Outcome::Ended {
                 how: outcome,
                 why: st["end"]["message"].as_str().unwrap_or("").to_owned(),
+                folder: folder(&st),
             };
         }
         self.series_judged(test, &st, highest.max(mode(&st).unwrap_or(Start::Compare)))

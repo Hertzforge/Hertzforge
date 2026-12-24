@@ -460,6 +460,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
                 Outcome::Ended {
                     how: "aborted".into(),
                     why: "a drive over its abort".into(),
+                    folder: None,
                 },
             ),
         ),
@@ -512,6 +513,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
                 "run A",
                 Outcome::Held {
                     why: "Shaker 1 cannot make it.".into(),
+                    folder: None,
                 },
             ),
         ),
@@ -793,6 +795,7 @@ fn an_abort_goes_on_only_through_a_check() {
     let aborted = || Outcome::Ended {
         how: "aborted".into(),
         why: "a response over its limit".into(),
+        folder: None,
     };
     let script = || Script::default().with("run A", aborted());
     let (mut r, mut s, _) = run(&series(&["A", "B"]), script());
@@ -821,6 +824,33 @@ fn an_abort_goes_on_only_through_a_check() {
     r.release(&person(), Choice::Again, "again", 30.0).unwrap();
     go(&mut r, &mut s);
     assert_eq!(s.starts("A"), [Start::Step, Start::Step]);
+}
+
+/// Which of the station's runs it was that ended early or is held is in the record, as it is
+/// for one that completed.
+#[test]
+fn a_run_that_did_not_complete_is_named_in_the_record() {
+    let folder = Some("2026-12-24_r9".to_owned());
+    for outcome in [
+        Outcome::Ended {
+            how: "aborted".into(),
+            why: "a response over its limit.".into(),
+            folder: folder.clone(),
+        },
+        Outcome::Held {
+            why: "Shaker 1 cannot make it.".into(),
+            folder: folder.clone(),
+        },
+    ] {
+        let (r, ..) = run(&series(&["A"]), Script::default().with("run A", outcome));
+        let last = r.decisions().last().unwrap();
+        assert!(
+            last.did.contains("Its record is 2026-12-24_r9."),
+            "{}",
+            last.did
+        );
+        assert_eq!(last.saw["folder"], "2026-12-24_r9");
+    }
 }
 
 #[test]
@@ -880,6 +910,7 @@ fn a_stop_is_taken_at_any_time_and_a_test_is_checked_again_after_it() {
     let ended = Outcome::Ended {
         how: "stopped".into(),
         why: "the operator".into(),
+        folder: None,
     };
     r.answer(ended, 22.0).unwrap();
     assert_eq!(stopped_by(&r), Rule::RunEnded);

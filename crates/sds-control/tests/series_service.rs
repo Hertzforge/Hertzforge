@@ -832,6 +832,7 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["end"]["outcome"], "operator_stop", "{run}");
+    assert_eq!(s["stop"]["saw"]["folder"], run["record"]["folder"], "{s}");
     // At the stop an agent proposes, and that is all it does there.
     let e = c.refused("series.propose", propose.clone()).await;
     assert_eq!(e["reason"], "agent_only", "{e}");

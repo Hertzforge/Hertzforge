@@ -242,7 +242,8 @@ out every hash again, or puts back a whole earlier copy of the folder, is not fo
 Rule 15: the analysis side makes the report of a series from this folder (`project.series_report`,
 `hertzforge.report.series`, `docs/series.md`), after the same checks of every line and of the state,
 and converts nothing else of it into a project. It is the index from a series to
-its runs: the `run_completed` and `run_recipe` decisions hold each run's `folder` and `run_uid`, and each
+its runs: the `run_completed` and `run_recipe` decisions hold each run's `folder` and `run_uid`, `run_ended` and
+`run_held` its `folder`, and each
 run's own `log.jsonl` has the decisions made while it was the module's run (kind `sequence`,
 `data.action` `series`), which the analysis side reads with the run record.
 

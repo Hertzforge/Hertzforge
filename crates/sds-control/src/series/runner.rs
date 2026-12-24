@@ -116,11 +116,17 @@ pub enum Outcome {
     /// The checks at a review hold warned, and the run is held there.
     Held {
         why: String,
+        /// The run's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
     },
     /// A run (Model Finder's or a test's) ended before its end: `how` is its outcome.
     Ended {
         how: String,
         why: String,
+        /// The run's folder, when it left one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
     },
     /// The step could not be carried out.
     Failed {
@@ -765,7 +771,7 @@ impl Runner {
             (_, Outcome::Failed { why }) => stops(Rule::StepFailed, why),
             (Step::Model, Outcome::Model(m)) => self.judge_model(m),
             (Step::Model, Outcome::Abrupt { why }) => stops(Rule::ModelAbrupt, why),
-            (Step::Model, Outcome::Ended { how, why }) => stops(
+            (Step::Model, Outcome::Ended { how, why, .. }) => stops(
                 Rule::ModelEnded,
                 format!("Model Finder ended \"{how}\": {why}"),
             ),
@@ -848,13 +854,20 @@ impl Runner {
             }
             (Step::Run(i), Outcome::Completed(r)) => self.judge_run(i, &r),
             (Step::Run(_), Outcome::NotStarted { why }) => stops(Rule::RunNotStarted, why),
-            (Step::Run(_), Outcome::Held { why }) => stops(
+            (Step::Run(_), Outcome::Held { why, folder }) => stops(
                 Rule::RunHeld,
-                format!("{why} The run is held: finish it or stop it before releasing the series."),
+                format!(
+                    "{why} The run is held: finish it or stop it before releasing the series.{}",
+                    record_words(folder.as_deref())
+                ),
             ),
-            (Step::Run(_), Outcome::Ended { how, why }) => {
-                stops(Rule::RunEnded, format!("The run ended \"{how}\": {why}"))
-            }
+            (Step::Run(_), Outcome::Ended { how, why, folder }) => stops(
+                Rule::RunEnded,
+                format!(
+                    "The run ended \"{how}\": {why}{}",
+                    record_words(folder.as_deref())
+                ),
+            ),
             _ => return wrong(),
         })
     }
@@ -1721,6 +1734,11 @@ impl Runner {
                 .collect::<Vec<_>>(),
         })
     }
+}
+
+/// Where a run's record is, as the end of a sentence's paragraph.
+fn record_words(folder: Option<&str>) -> String {
+    folder.map_or(String::new(), |f| format!(" Its record is {f}."))
 }
 
 fn not_offered(choice: Choice, stop: &Stop) -> Refused {
