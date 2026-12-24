@@ -27,6 +27,7 @@ use crate::series::{
 };
 use crate::series_parts::SeriesParts;
 use crate::series_record::{settled, SeriesRecord};
+use crate::session::ConnId;
 use hertzforge_article_model::ledger::{Entry, Ledger};
 use hertzforge_article_model::ArticleModel;
 use serde_json::{json, Map, Value};
@@ -69,6 +70,11 @@ struct Loaded {
     prepared: PathBuf,
     /// The person whose connection its calls are made on.
     owner: Option<Conn>,
+    /// The lease that person's page holds the seat under: the same page come back on a new
+    /// connection claims with it.
+    lease: Option<String>,
+    /// The connections that page had before it came back.
+    pages: Vec<ConnId>,
     /// A task is carrying steps out.
     working: bool,
     held: Option<Held>,
@@ -132,12 +138,35 @@ fn not_recorded(why: String) -> MethodError {
 fn words(method: &str, e: &MethodError) -> String {
     match e.reason {
         // A reloaded page is enough for this one, and the person who reads it can put it right.
-        Some("not_controller") => "The person the series goes on for no longer holds the seat \
-                                   (not_controller). Take control, then release the series."
-            .to_owned(),
+        Some("not_controller") => LOST.to_owned(),
         Some(r) => format!("{method} was refused ({r}): {}", e.message),
         None => format!("{method} failed: {}", e.message),
     }
+}
+
+/// What a call of a step answers when the person it is made for is no longer in control.
+const LOST: &str = "The person the series goes on for is no longer in control.";
+
+/// Whether a step came to nothing because nobody it could be carried out for was in control.
+fn seat_was_lost(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Failed { why } | Outcome::NotStarted { why } | Outcome::Held { why, .. }
+            if why.contains(LOST)
+    )
+}
+
+/// Why a step that is due is not carried out: nobody is in control, or `holder` is.
+fn unattended(holder: Option<&str>) -> String {
+    let who = match holder {
+        Some(h) => format!("{h} is in control now, and did not start this series."),
+        None => "Nobody is in control: the page that started the series was closed, reloaded or \
+                 gave up control."
+            .to_owned(),
+    };
+    format!(
+        "{who} Nothing is being driven. To go on, take control and choose Go On With the Series."
+    )
 }
 
 fn now_unix() -> f64 {
@@ -482,6 +511,8 @@ impl Service {
             record: record.map_err(not_recorded)?,
             prepared,
             owner: None,
+            lease: None,
+            pages: Vec::new(),
             working: false,
             held: None,
             stop: watch::channel(false).0,
@@ -518,6 +549,8 @@ impl Service {
             record,
             prepared: opened.prepared,
             owner: None,
+            lease: None,
+            pages: Vec::new(),
             working: false,
             held: None,
             stop: watch::channel(false).0,
@@ -634,6 +667,7 @@ impl Service {
         act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
     ) -> Result<(), MethodError> {
         self.series_person(conn, what).await?;
+        let lease = self.inner.lock().await.session.lease_of(conn.id);
         let work = {
             let mut slot = self.series_slot();
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
@@ -650,6 +684,8 @@ impl Service {
             l.record.save(&after, now).map_err(not_recorded)?;
             l.runner = after;
             l.owner = Some(conn.clone());
+            l.lease = lease;
+            l.pages.clear();
             let work = l.runner.state() == State::Running && !l.working;
             if work {
                 l.working = true;
@@ -990,13 +1026,67 @@ impl Service {
         method: &'a str,
         params: &'a Map<String, Value>,
     ) -> CallFuture<'a> {
-        Box::pin(SERIES.scope((), self.call(conn, method, params)))
+        Box::pin(SERIES.scope((), async move {
+            let conn = self.series_page(conn);
+            self.call(&conn, method, params).await
+        }))
+    }
+
+    /// `conn`, or the connection its page came back on.
+    fn series_page(&self, conn: &Conn) -> Conn {
+        self.series_slot()
+            .loaded
+            .as_ref()
+            .filter(|l| l.pages.contains(&conn.id))
+            .and_then(|l| l.owner.clone())
+            .unwrap_or_else(|| conn.clone())
+    }
+
+    /// A person claimed control with the lease `presented` and holds it under `lease` now.
+    /// When it is the page the series goes on for, the series goes on for its new connection.
+    pub(super) fn series_page_back(&self, conn: &Conn, presented: Option<&str>, lease: &str) {
+        let mut slot = self.series_slot();
+        let Some(l) = slot.loaded.as_mut() else {
+            return;
+        };
+        let Some(was) = l.owner.as_ref().map(|o| o.id) else {
+            return;
+        };
+        if presented.is_some() && presented == l.lease.as_deref() {
+            if was != conn.id {
+                l.pages.push(was);
+                l.owner = Some(conn.clone());
+            }
+            l.lease = Some(lease.to_owned());
+        }
+    }
+
+    /// The connection a step that is due is carried out on, or why there is none. A page whose
+    /// connection dropped is waited for as long as its seat is kept.
+    async fn series_in_control(&self, stop: &mut watch::Receiver<bool>) -> Result<Conn, String> {
+        loop {
+            let owner = self
+                .series_slot()
+                .loaded
+                .as_ref()
+                .and_then(|l| l.owner.clone());
+            {
+                let inner = self.inner.lock().await;
+                let s = &inner.session;
+                match owner {
+                    Some(o) if s.is_controller(o.id) => return Ok(o),
+                    _ if s.holder().is_some() && s.holder_conn().is_none() && !*stop.borrow() => {}
+                    _ => return Err(unattended(s.holder())),
+                }
+            }
+            look(stop).await;
+        }
     }
 
     /// Carry the series on until it needs a person or is over.
     async fn series_work(self: Arc<Self>) {
         let (conn, unwritten) = loop {
-            let (act, conn, stop) = {
+            let (act, stop) = {
                 let mut slot = self.series_slot();
                 let Some(l) = slot.loaded.as_mut() else {
                     return;
@@ -1012,11 +1102,11 @@ impl Service {
                 };
                 // Under way on disk before it is carried out.
                 let act = l.record.save(&l.runner, now).map(|()| act);
-                (act, conn, l.stop.subscribe())
+                (act, l.stop.subscribe())
             };
             self.series_changed();
             let outcome = match act {
-                Ok(act) => self.series_carry_out(&conn, &act, stop).await,
+                Ok(act) => self.series_attended(&act, stop).await,
                 Err(e) => failed(format!(
                     "The series' record could not be written, so the step was not carried out: {e}"
                 )),
@@ -1024,6 +1114,27 @@ impl Service {
             self.series_answer(outcome).await;
         };
         self.series_rest(&conn, unwritten).await;
+    }
+
+    /// Carry a step out for the person in control. With nobody in control when it is due, or
+    /// when a call of it needed them, it is not carried out and says why.
+    async fn series_attended(
+        self: &Arc<Self>,
+        act: &Act,
+        mut stop: watch::Receiver<bool>,
+    ) -> Outcome {
+        let conn = match self.series_in_control(&mut stop).await {
+            Ok(conn) => conn,
+            Err(why) => return Outcome::Unattended { why },
+        };
+        let outcome = self.series_carry_out(&conn, act, stop).await;
+        if !seat_was_lost(&outcome) {
+            return outcome;
+        }
+        let holder = self.inner.lock().await.session.holder().map(str::to_owned);
+        Outcome::Unattended {
+            why: unattended(holder.as_deref()),
+        }
     }
 
     /// Give the runner a step's outcome, record it, and note it in a run that is live.

@@ -192,7 +192,11 @@ export function releaseWords(choice: SeriesChoice, rule: SeriesRule, step: Serie
 	}
 }
 
-export const STOP_WORDS = 'Stop the series: a test under way gets its controlled stop, ramping down, and no further step begins. A person can resume it.';
+export const STOP_WORDS = 'Stop the Series ramps a test under way down, and no further step begins. That test cannot be continued: it can be run again from its start. The series can go on.';
+
+/** For a page that was reloaded while a series is under way, and for a copy of the page in control. */
+export const TAKE_BACK = 'This page was reloaded and does not control the station. The series holds at its next step until somebody is in control. Taking control back lets it go on for this page.';
+export const TAKE_BACK_FROM_ANOTHER = 'Another page is in control, and this one is a copy of it or was reloaded. Taking control back lets the series go on for this page, and the other page can then only watch.';
 
 // --- what is signed --------------------------------------------------------------------------
 

@@ -1021,6 +1021,17 @@ fn again() -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_release_does_not_go_on_for_a_person_who_lost_the_seat_while_it_waited() {
+    // The seat has a tenth of a second to go while the held run stops. On a computer held up
+    // the release is over first: only that is tried again.
+    for _ in 0..6 {
+        if lost_the_seat_while_it_waited().await {
+            return;
+        }
+    }
+    panic!("the release was over before the seat went, every time");
+}
+
+async fn lost_the_seat_while_it_waited() -> bool {
     let (b, mut c, _a) = held_at_a_change("seat").await;
     let lease = c.ok("session.claim", json!({"name": "R. Person"})).await["lease"].clone();
     let at = b.at.lock().unwrap().unwrap();
@@ -1030,12 +1041,16 @@ async fn a_release_does_not_go_on_for_a_person_who_lost_the_seat_while_it_waited
     let claim = json!({"name": "S. Other", "lease": lease});
     other.ok("session.claim", claim).await;
     let r = c.answer(id, LONG).await.unwrap();
+    if r["result"].is_object() {
+        return false;
+    }
     assert_eq!(r["error"]["reason"], "not_controller", "{r}");
     let s = other.ok("series.status", json!({})).await;
     assert_eq!(s["state"], "stopped", "{s}");
     assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
     let record = entries(&mut other).await;
     assert!(record.iter().all(|e| e["rule"] != "released"), "{record:?}");
+    true
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1181,16 +1196,183 @@ async fn a_series_does_not_go_on_for_a_person_who_left_the_seat() {
     c.ok("session.release", json!({})).await;
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "stopped", "{s}");
-    assert_eq!(s["stop"]["rule"], "step_failed", "{s}");
+    assert_eq!(s["stop"]["rule"], "seat_lost", "{s}");
+    assert_eq!(s["stop"]["choices"], json!(["end", "resume"]));
     let why = s["stop"]["why"][0].as_str().unwrap();
-    assert!(why.contains("not_controller"), "{why}");
     assert!(
-        why.contains("Take control") && !why.contains("mimo_random"),
+        why.starts_with("Nobody is in control") && why.contains("Nothing is being driven"),
         "{why}"
     );
-    assert!(s["runs"]["done"].as_u64().unwrap() < 2);
-    let before = b.ledger().len();
-    assert!(before <= 2, "{before}");
+    assert!(
+        why.contains("take control") && !why.contains("not_controller") && !why.contains("mimo"),
+        "{why}"
+    );
+    // Whoever takes control now decides, and the series goes on for them.
+    c.ok("session.claim", json!({"name": "S. Other"})).await;
+    let go = json!({"choice": "resume", "untouched": {"reason": "Nothing was moved"}});
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    assert_eq!(s["runs"]["done"], 2);
+}
+
+/// A page that is reloaded says goodbye and comes back on a new connection with its lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_goes_on_for_a_page_that_was_reloaded_and_took_control_back() {
+    let b = Bench::new("reloaded", &["step", "step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    let lease = c.ok("session.claim", json!({"name": "R. Person"})).await["lease"].clone();
+    under_way(&b, &mut c).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let at = b.at.lock().unwrap().unwrap();
+    c.ws.close(None).await.unwrap();
+    let mut back = Client::connect(at).await;
+    let claim = json!({"name": "R. Person", "lease": lease});
+    back.ok("session.claim", claim).await;
+    let s = rests(&mut back).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    assert_eq!(s["stops"], 0, "{s}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_does_not_go_on_for_another_person_who_took_control() {
+    let b = Bench::new("other", &["step", "step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let at = b.at.lock().unwrap().unwrap();
+    let mut other = Client::connect(at).await;
+    c.ok("session.release", json!({})).await;
+    other.ok("session.claim", json!({"name": "S. Other"})).await;
+    let s = rests(&mut other).await;
+    assert_eq!(s["stop"]["rule"], "seat_lost", "{s}");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.starts_with("S. Other is in control now"), "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_releases_at_once_are_one_release() {
+    let (b, mut c, _a) = held_at_a_change("twice").await;
+    let first = c.send("series.release", again()).await;
+    let end = json!({"choice": "end", "reason": "Not today", "operator": PERSON});
+    let second = c.send("series.release", end).await;
+    // Whichever is taken first, the other finds no stop.
+    let mut said = Vec::new();
+    while said.len() < 2 {
+        let r = c.read(LONG).await.expect("both are answered");
+        if r["id"] == first || r["id"] == second {
+            said.push(r);
+        }
+    }
+    drop(b);
+    let refused: Vec<_> = said.iter().filter(|r| r["error"].is_object()).collect();
+    assert_eq!(refused.len(), 1, "{said:?}");
+    assert_eq!(refused[0]["error"]["reason"], "not_stopped", "{said:?}");
+    let record = entries(&mut c).await;
+    let releases = record.iter().filter(|e| e["rule"] == "released").count();
+    assert_eq!(releases, 1, "{record:?}");
+}
+
+/// The series' folder as it was after each entry of its record, as a service killed there
+/// leaves it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until_a_person_says() {
+    let b = Bench::new("killed", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    let s = b.load(&mut c).await;
+    let folder = b.folder(&s);
+    let kept = b.dir.join("kept");
+    let (watched, to) = (folder.clone(), kept.clone());
+    copy(&folder, &b.dir.join("series").join("first"));
+    let done = Arc::new(AtomicUsize::new(0));
+    let over = done.clone();
+    let copies = std::thread::spawn(move || {
+        let mut taken: Vec<String> = Vec::new();
+        loop {
+            let last = over.load(Ordering::SeqCst) == 1;
+            let at = to.join(format!("at-{}", taken.len()));
+            std::fs::remove_dir_all(&at).ok();
+            std::fs::create_dir_all(&at).unwrap();
+            for f in std::fs::read_dir(&watched).unwrap().flatten() {
+                // One gone since the folder was listed is no state a kill leaves either.
+                std::fs::copy(f.path(), at.join(f.file_name())).ok();
+            }
+            // A copy made while the service was writing is no state a kill leaves.
+            if let Ok(o) = SeriesRecord::open(&at) {
+                let state = o.state.to_string();
+                if taken.last() != Some(&state) {
+                    taken.push(state);
+                }
+            }
+            if last {
+                return taken.len();
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    let untouched = json!({"untouched": {"reason": "Nothing was moved"}});
+    sign(&mut c, &s, untouched).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let in_test = b.dir.join("series").join("in-test");
+    copy(&folder, &in_test);
+    SeriesRecord::open(&in_test).unwrap_or_else(|e| panic!("{e:?}"));
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    written(&folder).await;
+    done.store(1, Ordering::SeqCst);
+    let taken = copies.join().unwrap();
+    assert!(taken >= 8, "{taken} stages");
+    for n in 0..taken {
+        copy(
+            &kept.join(format!("at-{n}")),
+            &b.dir.join("series").join(format!("at-{n}")),
+        );
+    }
+
+    let (mut c, _a) = b.service(9).await;
+    let mut states = std::collections::BTreeSet::new();
+    let mut in_a_test = None;
+    let mut seen = Vec::new();
+    let known = ["first", "in-test"].map(str::to_owned).into_iter();
+    for name in known.chain((0..taken).map(|n| format!("at-{n}"))) {
+        let s = c.ok("series.load", json!({"resume": name})).await;
+        let state = s["state"].as_str().unwrap().to_owned();
+        assert_ne!(state, "running", "{s}");
+        if state == "stopped" {
+            seen.push((
+                name.clone(),
+                s["stop"]["step"].clone(),
+                s["stop"]["why"].clone(),
+            ));
+            let choices = s["stop"]["choices"].as_array().unwrap();
+            assert_eq!(choices[0], "end", "{s}");
+            assert!(s["stop"]["why"][0].as_str().unwrap().contains("restart"));
+            let at = s["stop"]["step"].as_u64().unwrap() as usize;
+            if s["steps"][at]["step"] == "run" && choices.contains(&json!("again")) {
+                in_a_test = Some(name);
+            }
+        }
+        states.insert(state);
+    }
+    for w in ["completed", "stopped", "unsigned", "waiting_for_signature"] {
+        assert!(states.contains(w), "{w}: {states:?}");
+    }
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["run_id"], Value::Null, "nothing was driven: {run}");
+
+    // Killed in the test itself: released, the check is made again before it.
+    let name = in_a_test.unwrap_or_else(|| panic!("no stage in the test: {seen:?}"));
+    c.ok("series.load", json!({"resume": name})).await;
+    let go = json!({"choice": "again", "reason": "The computer restarted", "operator": PERSON,
+                    "untouched": {"reason": "Nothing was moved"}});
+    let checks = b.ledger().len();
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    assert_eq!(kinds(&b.ledger())[checks].0, "before_test");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

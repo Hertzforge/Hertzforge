@@ -608,6 +608,7 @@ export class AcquireState {
 		// the seat back. The lease waits for the seat to come back.
 		if (this.lease && this.role !== 'controller') {
 			if (this.session?.holder_kind === 'agent') this.handedAway = true;
+			else if (!this.hadControl && (await this.seriesUnderWay())) this.asksBack = true;
 			else await this.resume();
 		}
 		if (!this.drafts) return;
@@ -656,7 +657,26 @@ export class AcquireState {
 		return was === 'controller' || this.handedAway;
 	}
 
+	/** This page itself has held control: a page that was reloaded, or a copy of one, has not. */
+	private hadControl = false;
+
+	/**
+	 * This page has the lease of one that held control, and a series is under way: taking the seat
+	 * takes the series with it, so a person says so first.
+	 */
+	asksBack = $state(false);
+
+	private async seriesUnderWay(): Promise<boolean> {
+		try {
+			const s = await this.control.request<{ state: string }>('series.status');
+			return ['running', 'waiting_for_signature', 'stopped'].includes(s.state);
+		} catch {
+			return false;
+		}
+	}
+
 	private setLease(lease: string | null) {
+		if (lease === null) this.asksBack = false;
 		this.lease = lease;
 		write(this.sessionStore, LEASE_KEY, lease);
 	}
@@ -672,6 +692,8 @@ export class AcquireState {
 
 	/** This screen holds the seat; who holds it and the orphan clock come with `session.changed`. */
 	private holdSeat(res: SessionClaimResult) {
+		this.hadControl = true;
+		this.asksBack = false;
 		this.session = { ...(this.session ?? { controller: null, orphan_s: null }), heartbeat_s: res.heartbeat_s, timeout_s: res.timeout_s, role: 'controller' };
 	}
 

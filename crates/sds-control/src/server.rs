@@ -3276,6 +3276,7 @@ impl Service {
         }
         let who = inner.session.client_name(conn.id, &conn.peer);
         self.control_back(&inner, &who, c.resumed);
+        self.series_page_back(conn, lease, &c.lease);
         self.session_changed(&inner);
         Ok(json!({
             "role": "controller", "lease": c.lease, "resumed": c.resumed,

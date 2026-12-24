@@ -339,8 +339,16 @@ series stops at once. Otherwise no further step begins, and the service gives a 
 controlled stop. A stop asked for while a release is still being carried out wins over the release.
 
 **The seat.** Each step is carried out as a call of the person who last signed, started or released the
-series, through the module's own methods. When that person no longer holds the seat, the next step is
-refused and the series stops.
+series, through the module's own methods. Before each step the service looks who is in control:
+
+- **The same person.** The step is carried out.
+- **Their page was reloaded.** It asks to take control back and says what that does. Once it has, the
+  series goes on for its new connection, without a stop.
+- **Their connection dropped.** The step waits for as long as the seat is kept, 30 s.
+- **Nobody, or somebody else.** The step is not carried out: the series stops with `seat_lost` and says
+  which of the two it is. Whoever takes control releases it.
+
+A test under way while nobody is in control gets the module's own controlled stop after those 30 s.
 
 **A held run.** A test rests at its review hold while the rules decide on its check, and it stays there
 at a stop whose `go_on` takes it further. Any other release stops it first. Going on at a check the

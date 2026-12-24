@@ -3549,7 +3549,8 @@
           "oneOf": [
             {"$ref": "#/$defs/seriesRule"},
             {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
-                      "declared_untouched", "proposed", "put_aside", "series_completed"]}
+                      "declared_untouched", "proposed", "put_aside", "declined", "put_down",
+                      "series_completed", "series_ended"]}
           ]
         },
         "by": {"$ref": "#/$defs/seriesActor"},

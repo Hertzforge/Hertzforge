@@ -28,7 +28,7 @@
 	import SeriesSteps from './SeriesSteps.svelte';
 	import SeriesStopPanel from './SeriesStopPanel.svelte';
 	import SeriesTerms from './SeriesTerms.svelte';
-	import { SIMULATOR_ONLY, STATE_WORDS, stepTitle, STOP_WORDS } from './seriesWords';
+	import { SIMULATOR_ONLY, STATE_WORDS, stepTitle, STOP_WORDS, TAKE_BACK, TAKE_BACK_FROM_ANOTHER } from './seriesWords';
 
 	interface Props {
 		app: AppState;
@@ -42,7 +42,7 @@
 	const status = $derived(series.status);
 	const mark = $derived(series.stopping ? { word: 'Stopping', mark: 'stopping' as const } : STATE_WORDS[series.state]);
 	const seat = $derived(acq.session?.controller ?? null);
-	const canClaim = $derived(acq.connected && !acq.isController && (!seat || !seat.present));
+	const canClaim = $derived(acq.connected && !acq.isController && (acq.asksBack || !seat || !seat.present));
 	const seatFeed = agentSeatFeed();
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	let heading: HTMLElement;
@@ -158,7 +158,7 @@
 					<div class="ends">
 						<button class="btn stop" class:off={!!stopWhy} aria-disabled={!!stopWhy} title={stopWhy ?? undefined} data-testid="series-stop-act" onclick={() => !stopWhy && series.stop()}>
 							<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-							<span class="two"><span>Stop the Series</span><small>Ramped, can be resumed</small></span>
+							<span class="two"><span>Stop the Series</span><small>Ramps down</small></span>
 						</button>
 						{#if mimo.isLive}
 							<button class="btn abort" data-testid="series-abort" aria-keyshortcuts={abortKeys.replace('Cmd', 'Meta').replace('Ctrl', 'Control').replace(' ', '+')} title="Abort the test under way now ({abortKeys}). The series then stops for a person." onclick={() => mimo.abort()}>
@@ -179,6 +179,13 @@
 		{/if}
 		{#if mimo.refusal}
 			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div></div>
+		{/if}
+		{#if acq.asksBack && !acq.isController}
+			<div class="aq-notice warn" role="status" data-testid="series-take-back">
+				<MimoModelMark mark="warn" word="Not in Control" />
+				<div class="grow">{seat?.present ? TAKE_BACK_FROM_ANOTHER : TAKE_BACK}{orphanLeft !== null ? ` With nobody in control the test under way ramps down in ${orphanLeft} s.` : ''}</div>
+				<button class="btn sm primary" data-testid="series-take-back-act" onclick={() => acq.claim()} disabled={!acq.connected || acq.busy === 'Take Control'}>Take Control Back</button>
+			</div>
 		{/if}
 		<Notices acq={notices} />
 	</div>

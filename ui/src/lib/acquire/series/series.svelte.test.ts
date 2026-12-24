@@ -84,6 +84,20 @@ function part(html: string, id: string): string {
 	return html.slice(i);
 }
 
+describe('who is in control', () => {
+	it('asks a reloaded page to take control back, and says what that does', async () => {
+		const watching = { ...PERSON_HOLDS, role: 'observer' as const, controller: null };
+		const { series, html } = await board(stopped(), watching);
+		expect(part(html(), 'series-take-back')).toBe('');
+		series.acq.asksBack = true;
+		const asked = words(part(html(), 'series-take-back'));
+		expect(asked).toContain('This page was reloaded and does not control the station.');
+		expect(asked).toContain('Take Control Back');
+		series.acq.session = { ...watching, controller: { name: 'Bench', present: true } };
+		expect(words(part(html(), 'series-take-back'))).toContain('Another page is in control');
+	});
+});
+
 describe('the store', () => {
 	it('signs the digest that was shown, though another has come to be signed since', async () => {
 		const { control, series } = await board(first());
@@ -301,7 +315,7 @@ describe('the bar', () => {
 	it('keeps Stop in reach of everybody while a step runs, and says what it does', async () => {
 		const html = (await board({ ...second(), state: 'running', to_sign: null }, AGENT_HOLDS)).html();
 		expect(html).toMatch(/aria-disabled="false"[^>]*data-testid="series-stop-act"/);
-		expect(words(part(html, 'series-stop-words'))).toContain('controlled stop, ramping down');
+		expect(words(part(html, 'series-stop-words'))).toMatch(/ramps a test under way down.*cannot be continued: it can be run again from its start/);
 		expect((await board(stopped())).html()).toMatch(/aria-disabled="true"[^>]*data-testid="series-stop-act"/);
 	});
 
