@@ -646,7 +646,8 @@ async fn a_run_takes_a_reference_file_that_stops_at_the_analysis_bandwidth() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_requested_end_is_logged_as_one_and_not_as_a_trip() {
     for (phase, verb) in [("sysid", "stop"), ("sysid", "abort"), ("engaged", "abort")] {
-        let o = real_options(0.0, Duration::from_secs(600), Duration::from_secs(5));
+        // Paced: an unpaced run can be over before this client hears of its identification.
+        let o = real_options(20.0, Duration::from_secs(600), Duration::from_secs(5));
         let addr = serve(Service::with_options(o)).await;
         let mut c = Client::connect(addr).await;
         controller(&mut c).await;
