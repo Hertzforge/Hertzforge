@@ -8,9 +8,9 @@ mod support;
 
 use hertzforge_article_model::ArticleModel;
 use serde_json::{json, Value};
-use support::finder::{config, folder, Bench, AGENT, SHELL};
+use support::finder::{config, folder, two_modes, Bench, AGENT, LONG, SHELL};
 use support::schema::Schema;
-use support::{logged, record_log};
+use support::{logged, plant_row, record_log};
 
 /// Every state and log event heard fits the schema.
 fn assert_events(b: &Bench, schema: &Schema) {
@@ -344,6 +344,49 @@ async fn a_burst_over_its_limit_is_cut_and_a_lower_one_is_tried() {
     assert!(cut["worst"]["over_db"].as_f64().unwrap() > 0.0, "{cut}");
     assert_eq!(bursts[k + 1]["kind"], "retry", "{}", bursts[k + 1]);
     record_log(&end).await;
+}
+
+/// A first setup, one gauge and one drive on a simulator that was given no structure of
+/// its own, runs to a model; a table the simulator has no structure for is refused by the
+/// check, before anyone arms, and not only when it is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_small_table_runs_on_the_simulators_own_structure_and_an_odd_one_is_told_in_the_check() {
+    let (plant, rows, config) = two_modes();
+    let mut b = Bench::on("own", &plant, rows, 0.0, LONG).await;
+    let sim = json!({"kind": "sim", "simulator": null});
+    b.person.ok("station.select", sim).await;
+    let dry = json!({"config": config, "dry_run": true});
+    let check = b.person.ok("model_finder.configure", dry.clone()).await;
+    assert_eq!(check["check"]["ok"], true, "{check}");
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.started().await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    assert!(end["model"].is_object(), "{}", end["end"]);
+
+    // A third gauge: the simulator has nothing of three gauges and one drive.
+    let now = b.person.ok("channels.get", json!({})).await;
+    let mut rows = now["channels"].as_array().unwrap().clone();
+    rows.push(plant_row(4, "monitor", 3, "X+"));
+    b.person
+        .ok(
+            "channels.set",
+            json!({"revision": now["revision"], "channels": rows}),
+        )
+        .await;
+    let check = b.person.ok("model_finder.configure", dry).await["check"].clone();
+    assert_eq!(check["ok"], false, "{check}");
+    let e = &check["errors"][0];
+    assert_eq!(e["reason"], "plant_unknown", "{check}");
+    assert_eq!(e["field"], "config.channels", "{check}");
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("3 gauges and 1 drive"),
+        "{e}"
+    );
 }
 
 /// A person may also end the climb at a hold: the closing survey runs and the model has

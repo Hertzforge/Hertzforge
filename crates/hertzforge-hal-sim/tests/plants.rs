@@ -210,7 +210,7 @@ fn a_bandpass_mode_is_passive_and_an_acceleration_mode_is_not() {
 
 #[test]
 fn every_standard_plant_name_round_trips_and_matches_its_model() {
-    for p in StandardPlant::ALL {
+    for p in StandardPlant::ALL.into_iter().chain(StandardPlant::SMALL) {
         assert_eq!(StandardPlant::from_name(p.name()), Some(p));
         let built = p.build();
         assert_eq!(built.name, p.name());
@@ -259,7 +259,7 @@ fn claim_lines(model: &PlantModel, band: (f64, f64), step_hz: f64) -> Vec<f64> {
 #[test]
 fn the_conditioning_claims_hold_on_the_exact_frf() {
     let fs = 8192.0;
-    for p in StandardPlant::ALL {
+    for p in StandardPlant::ALL.into_iter().chain(StandardPlant::SMALL) {
         let plant = p.build();
         let (n_in, n_d) = p.dims();
         let (band, step) = match plant.conditioning {
