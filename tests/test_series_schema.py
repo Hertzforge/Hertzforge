@@ -98,3 +98,20 @@ def test_a_prepared_series_keeps_to_its_definition():
     assert not _errors(series, 'seriesRun')
     series['source'] = 'HARDWARE'
     assert _errors(series, 'seriesRun')
+
+
+def test_every_refusal_of_a_sequence_and_a_series_is_in_the_schema():
+    """What `sequence.*` and `series.*` refuse with is found where the refusals are made, so a
+    reason added there and not to the schema fails here."""
+    control = ROOT / 'crates' / 'sds-control' / 'src'
+    made = set()
+    for name in ('server_sequence.rs', 'server_series.rs', 'series/runner.rs', 'series/signing.rs'):
+        text = (control / name).read_text(encoding='utf-8').split('#[cfg(test)]')[0]
+        made |= set(re.findall(r'(?:\brefused|Refused::new)\(\s*"(\w+)"', text))
+    assert {'bad_sequence', 'no_sequence', 'series_running', 'not_offered'} <= made
+    agent = json.loads((ROOT / 'schema' / 'interface.json').read_text(encoding='utf-8'))
+    for method in agent['control']['methods']:
+        if method['name'].startswith(('sequence.', 'series.')):
+            made |= set(method['agent_refusals'])
+    # the runner's own fault, a step's outcome of another step's kind: it never reaches a client
+    assert made - {'wrong_outcome'} <= set(SCHEMA['$defs']['reason']['enum'])
