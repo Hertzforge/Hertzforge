@@ -25,6 +25,7 @@
         "problem": "The series has no tests."
       }
     ],
+    "data_folder": "/data",
     "models": [
       {
         "path": "models/bracket",

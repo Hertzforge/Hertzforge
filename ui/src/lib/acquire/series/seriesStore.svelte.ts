@@ -177,6 +177,11 @@ export class SeriesStore {
 		if (!this.underWay && (this.list === null || was?.state !== s.state || was?.folder !== s.folder)) void this.readList();
 	}
 
+	/** The board is on screen: a model or a series may have been stored since it was last read. */
+	opened(): void {
+		if (this.connected && this.status && !this.underWay) void this.readList();
+	}
+
 	async readList(): Promise<void> {
 		try {
 			this.list = await this.control.request<SeriesList>('series.list');

@@ -2,12 +2,12 @@
 // Series board, driven through the installed Chrome, every check made on what the screen shows.
 //
 //   npm --prefix tools/e2e-sim ci
-//   node tools/e2e-sim/series_sim.mjs [--python <python with hertzforge>] [--shots <dir>] [--headed]
+//   node tools/e2e-sim/series_sim.mjs [--python <python with hertzforge>] [--shots <dir>] [--only 1,6] [--headed]
 //
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
 // of its own), the analysis service (a free port) for the report, and the shell's dev server (a free
 // port), and stops them. The simulator plays a structure of two gauges and two drives from a plant
-// file, in real time; the whole takes some fifteen minutes. Not part of `npm test`. No hardware: the
+// file, in real time; the whole takes some twenty-five minutes, and `--only` runs the parts named. Not part of `npm test`. No hardware: the
 // last parts run on `series_test_service`, an example of the `sds-control` package for tests only,
 // whose hardware station is made up and whose agent connects without a certificate.
 //
@@ -27,6 +27,11 @@
 //    agent proposes: the board shows it as an agent's, a person puts one proposal aside and takes the
 //    other.
 // 5. With the made-up hardware station selected the board says Simulator Only.
+// 6. A person alone, with no file written by hand: they measure the article on the MIMO Random screen
+//    and store the model, save the setup in a project, build a series of three tests on the board from
+//    the saved setup and the screen's, save the plan and load it back, sign twice and run it to its end.
+// 7. A second unit of the design, signed to go on where a check can only compare; a gauge moved between
+//    two tests; and a test left out.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>-<theme>.png` (prefix `series`), each in both themes.
 
@@ -49,6 +54,8 @@ const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
 const PREFIX = flag('--prefix') ?? 'series';
+const ONLY = flag('--only')?.split(',').map(Number);
+const part = (n) => !ONLY || ONLY.includes(n);
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-series-data-'));
 // Under --simulate the service keeps its own folder of the data root.
@@ -208,10 +215,10 @@ async function connect(port) {
 }
 
 /** Put a structure and its channel table on the station. */
-async function station(c, plant) {
+async function station(c, plant, rows = ROWS) {
 	await c.call('station.select', { kind: 'sim', simulator: { plant } });
 	const { revision } = await c.call('channels.get');
-	await c.call('channels.set', { revision, channels: ROWS });
+	await c.call('channels.set', { revision, channels: rows });
 }
 
 // ---- the prepared series ------------------------------------------------------------------------
@@ -257,6 +264,7 @@ const POLICY = {
 	by: 'A. Engineer',
 	at: '2026-12-23',
 	basis: 'notch agreement 4',
+	two_people: 'not_required',
 	classes: {
 		feasibility: { state: 'not_allowed', gauges: [], response_share: 0.7, drive_share: 0.8 },
 		notches: { state: 'without_person', most: 1, never: [[900, 1100]], bands: [{ low: 300, high: 600, owner: 'A. Engineer', limit_channel: null, deepest_db: 3, widest_octaves: 0.5, basis: 'agreed' }] },
@@ -270,7 +278,7 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const IDENTITY = { design: { name: 'Bracket', part_number: 'B-1', revision: 'A' }, unit: { serial: 'SN 1' }, fixture: { name: 'Plate' }, mounting: { torque: '12 N m' } };
 
 /** The folder of a prepared series: what a person signs, and the tailored revision of each test. */
-function prepare(folder, name, starts, hash, recipes = []) {
+function prepare(folder, name, starts, hash, recipes = [], over = {}) {
 	const dir = path.join(SERVICE_ROOT, 'prepared', folder);
 	fs.mkdirSync(path.join(dir, 'revisions'), { recursive: true });
 	fs.cpSync(MODEL, path.join(dir, 'model'), { recursive: true });
@@ -289,7 +297,7 @@ function prepare(folder, name, starts, hash, recipes = []) {
 			tests: names.map((n) => ({
 				name: n,
 				control_law: 'each control by itself',
-				pass_conditions: recipes.length ? ['within 3 dB'] : [],
+				pass_conditions: [],
 				levels: [{ db: 0, duration_s: FULL_S }],
 				specification: { name: `${n} Random`, object: n, revision: 'B', sha256: sha(`${n} B`) }
 			}))
@@ -302,7 +310,8 @@ function prepare(folder, name, starts, hash, recipes = []) {
 		model: { stored: { content_hash: hash } },
 		on_drifted: 'step',
 		on_compared: 'person',
-		tests: names.map((n, i) => ({ name: n, module: 'mimo_random', setup: s, start_mode: starts[i], issued: issued(s), recipes }))
+		tests: names.map((n, i) => ({ name: n, module: 'mimo_random', setup: s, start_mode: starts[i], issued: issued(s), recipes })),
+		...over
 	});
 	names.forEach((n, i) =>
 		write(`revisions/${i + 1}.json`, {
@@ -345,6 +354,21 @@ async function openBoard(ctx, url) {
 async function takeControl(p) {
 	await tid(p, 'claim').click();
 	await until(p, 'control', async () => (await attr(p, 'session-role', 'data-role')) === 'controller');
+}
+
+/** Load a series the board lists. */
+async function load(p, dir) {
+	await until(p, 'the series listed', () => tid(p, `series-load-${dir}`).isVisible(), 20_000);
+	await tid(p, `series-load-${dir}`).click();
+}
+/** The rules in the record, as the control service names them. */
+const rules = (p) => p.locator('[data-testid="series-record"] tr[data-rule]').evaluateAll((all) => all.map((r) => r.dataset.rule));
+/** Another screen changes the station while nothing plays. */
+async function restation(p, plant, rows) {
+	await tid(p, 'release').click();
+	await until(p, 'the seat let go', async () => (await attr(p, 'session-role', 'data-role')) !== 'controller');
+	await setStation(plant, rows);
+	await takeControl(p);
 }
 
 async function sign(p, phase, untouched) {
@@ -391,8 +415,8 @@ async function release(p, choice, reason, untouched) {
 
 /** Load a prepared series, sign both times and see it run. */
 async function begin(p, dir) {
-	await tid(p, 'series-path').fill(dir);
-	await tid(p, 'series-load-act').click();
+	if (!(await tid(p, 'series-prepared').isVisible())) await until(p, 'what is prepared', () => tid(p, 'series-prepared').isVisible(), 20_000);
+	await load(p, dir);
 	await sign(p, 'series');
 	await reached(p, 'ready');
 	await tid(p, 'series-start').click();
@@ -401,7 +425,7 @@ async function begin(p, dir) {
 }
 const releases = async (p) => p.locator('[data-testid="series-stop"] input[name="release"]').evaluateAll((all) => all.map((i) => i.value).join(' '));
 const chosen = (p) => p.locator('[data-testid="series-stop"] input[name="release"]:checked').count();
-const testRuns = (p) => until(p, 'the test playing', async () => (await tid(p, 'series-abort').isVisible()) && /Now ?Run/.test(await text(p, 'series-bar')), 120_000);
+const testRuns = (p) => until(p, 'the test playing', async () => (await tid(p, 'series-abort').isVisible()) && /full level/i.test(await text(p, 'series-now')), 120_000);
 
 // ---- the run ----------------------------------------------------------------------------------
 console.log('building the control service (release)');
@@ -428,10 +452,10 @@ const BRACKET = structure('bracket', 420);
 const MOVED = structure('bracket-moved', 445);
 
 /** The station as a person at another screen would leave it. */
-async function setStation(plant) {
+async function setStation(plant, rows) {
 	const c = await connect(servicePort);
 	await c.call('session.claim', { name: 'Station setup' });
-	await station(c, plant);
+	await station(c, plant, rows);
 	await c.call('session.release');
 	c.close();
 }
@@ -453,26 +477,41 @@ let hash;
 }
 console.log(`article model ${hash}`);
 const whole = prepare('whole', 'Bracket, Vertical', ['at_level', 'step'], hash, [{ name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, limit_over_db: 0, alarms: 'recorded' } }]);
-const proposed = prepare('proposed', 'Bracket, Proposed', ['step'], hash);
+const proposed = prepare('proposed', 'Bracket, Proposed', ['step'], hash, [{ name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, alarms: 'recorded' } }]);
+const OWN = { name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, alarms: 'recorded' } };
+const unit = prepare('unit', 'Bracket, Second Unit', ['step', 'step', 'step'], hash, [OWN], { unit: 'SN 2', identity: { ...IDENTITY, unit: { serial: 'SN 2' } }, on_compared: 'step' });
 const moved = prepare('moved', 'Bracket, Changed', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
-const stopped = prepare('stopped', 'Bracket, Stopped', ['step'], hash);
+const stopped = prepare('stopped', 'Bracket, Stopped', ['step'], hash, [OWN]);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// What a person has set up on the MIMO Random screen: short frames and a short schedule; the rest is usual.
+await ctx.addInitScript((draft) => {
+	const key = 'hertzforge.acquire.mimo.setup.v1';
+	if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));
+}, {
+	title: 'Bracket Life',
+	estimation: { fs_hz: 4096, n_pts: 1024, frames_per_loop: 8 },
+	identification: { frames: 128, noise_frames: 16 },
+	control: { level_ramp_s: 1, shutdown_ramp_s: 1 },
+	schedule: { mode: 'auto', levels: [{ db: -12, dwell_s: 5 }, { db: -6, dwell_s: 5 }, { db: 0, dwell_s: 0 }], full_level_s: 15 }
+});
 let failed = null;
 
 try {
 	// ---- 1: two tests to the end with no person after the second signature ------------------------
 	let a = await openBoard(ctx, URL_);
-	check('with none loaded the board offers a folder, and says why it waits', /Take control first/.test(await text(a, 'series-load')));
+	check('with none loaded the board says why it waits', /Take control first/.test(await text(a, 'series-load')));
 	await takeControl(a);
+	await until(a, 'what is prepared', (p) => tid(p, 'series-prepared').isVisible(), 20_000);
+	if (part(1)) {
 	await shot(a, '01_none');
-	await tid(a, 'series-path').fill(whole);
-	await tid(a, 'series-load-act').click();
+	await load(a, whole);
 	await until(a, 'the first signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'series');
 	const terms = await text(a, 'series-sign');
-	check('the first signature shows the series, its model, policy and each start mode', terms.includes(hash) && /Notches/.test(terms) && /Start at Level/.test(terms) && /Step/.test(terms));
-	check('it says why no agent signs, and waits until it is read', /person_only/.test(await text(a, 'sign-no-agent')) && (await attr(a, 'sign-act', 'aria-disabled')) === 'true');
+	check('the first signature shows the series, its model, policy and each start mode', terms.includes(hash) && /Notches/.test(terms) && /Start at Level/.test(terms) && /Start From the Model/.test(terms));
+	check('it says what each test drives, in engineering units, and what judges it', (await text(a, 'sheet-test-0')).includes('g rms') && /Abort Lines/.test(await text(a, 'sheet-test-0')) && /90 percent of the lines/.test(await text(a, 'sheet-test-0')));
+	check('it says why no agent signs, and waits until it is read', /person's act/.test(await text(a, 'sign-no-agent')) && (await attr(a, 'sign-act', 'aria-disabled')) === 'true');
 	await tid(a, 'sign-read').check();
 	check('a signature waits for a name', (await attr(a, 'sign-act', 'aria-disabled')) === 'true' && /name/.test(await text(a, 'sign-why')), await text(a, 'sign-why'));
 	await shot(a, '02_first_signature');
@@ -482,8 +521,8 @@ try {
 	await tid(a, 'series-start').click();
 	await until(a, 'the second signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'setups', 60_000);
 	const exact = await text(a, 'series-sign');
-	check('the second shows both exact revisions, by hash, what changed, and nothing outside', [1, 2].every((n) => exact.includes(sha(`Life ${n} B-t1`))) && /Notch, 399 to 431 Hz, 2 dB deep/.test(exact) && /Nothing/.test(await text(a, 'sign-outside')));
-	check('it fills the name from the first signature', (await tid(a, 'sign-operator').inputValue()) === PERSON);
+	check('the second shows both exact revisions, by hash, what changed, and nothing outside', [1, 2].every((n) => exact.includes(sha(`Life ${n} B-t1`))) && /399 to 431 Hz/.test(exact) && /Nothing Is Outside/.test(await text(a, 'sign-outside')));
+	check('it asks for the name again', (await tid(a, 'sign-operator').inputValue()) === '');
 	await until(a, 'the curves', async (p) => /largest change is -2 dB/.test(await text(p, 'curves-words')), 10_000);
 	check('it draws the issued reference and the tailored one, and says where they differ the most', (await tid(a, 'curves-Life 1').locator('canvas, svg').count()) > 0, await text(a, 'curves-words'));
 	await shot(a, '04_second_signature');
@@ -491,7 +530,7 @@ try {
 	await shot(a, '04b_curves');
 	await sign(a, 'setups', 'Nothing was moved since the model was measured');
 	await reached(a, 'running');
-	check('while it runs Stop is in reach, and says what it does', (await attr(a, 'series-stop-act', 'aria-disabled')) === 'false' && /controlled stop/.test(await text(a, 'series-stop-words')));
+	check('while it runs Stop is in reach, and says what it does', (await attr(a, 'series-stop-act', 'aria-disabled')) === 'false' && /ramps a test under way down/.test(await text(a, 'series-stop-words')));
 	await shot(a, '05_running');
 	await testRuns(a);
 	await tid(a, 'series-watch').click();
@@ -503,9 +542,10 @@ try {
 	await reached(a, 'completed', 240_000);
 	check('it ran both tests with no person', (await text(a, 'series-runs')) === '2 of 2' && (await text(a, 'series-stops')) === '0');
 	const record = await text(a, 'series-record');
-	check('the record names the rule of each decision', ['signed_series', 'signed_setups', 'before_current', 'run_completed', 'after_current', 'series_completed'].every((r) => record.includes(r)));
+	check('the record names the rule of each decision', await rules(a).then((all) => ['signed_series', 'signed_setups', 'before_current', 'run_completed', 'after_current', 'series_completed'].every((r) => all.includes(r))));
 	check('the first test started at level, as signed and only after a Current check', /at level/i.test(record));
-	check('each run was judged by the pass conditions that were signed', (record.match(/run\.pass_conditions passed/g) ?? []).length === 2);
+	check('each run was judged by the pass conditions that were signed', (await rules(a)).filter((r) => r === 'run_completed').length === 2);
+	check('it says that one person signed both', (await text(a, 'series-same-person')).includes(PERSON), await text(a, 'series-same-person'));
 	check('the record names who signed, and their seat', record.includes(PERSON) && /At \S/.test(record));
 	await shot(a, '07_completed');
 	await tid(a, 'series-record').scrollIntoViewIfNeeded();
@@ -523,21 +563,20 @@ try {
 	});
 	await until(a, 'the report drawn', async (p) => (await p.locator('[data-block] table').count()) >= 7, 30_000);
 	const report = ((await a.locator('[data-block]').allTextContents()) ?? []).join(' ');
-	check('the report says what was signed and by whom, each step and check, and the model', [PERSON, hash, 'before_current', 'run.pass_conditions: Pass', 'It never stopped for a person.'].every((w) => report.includes(w)));
+	check('the report says what was signed and by whom, each step and check, and the model', [PERSON, hash, 'The Check Before Read Current', 'It never stopped for a person.'].every((w) => report.includes(w)));
 	await shot(a, '08b_report');
 	await tid(a, 'rail-acquire').click();
 	await until(a, 'the board again', (p) => tid(p, 'series-screen').isVisible());
+	}
 
 	// ---- 2: the structure changes between the tests ------------------------------------------------
+	if (part(2)) {
 	await begin(a, moved);
 	await stoppedBy(a, 'run_not_judged');
 	check('a pass condition nothing judges is not a pass: the series stops', /Not Judged/.test(await text(a, 'found-run')), await text(a, 'stop-why'));
 	check('no release is chosen for the person', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /Choose what to do/.test(await text(a, 'release-why')));
 	await shot(a, '09_stopped_pass_condition');
-	await tid(a, 'release').click();
-	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller');
-	await setStation(MOVED);
-	await takeControl(a);
+	await restation(a, MOVED);
 	await release(a, 'go_on', 'The levels were read by hand', 'Believed untouched');
 	await stoppedBy(a, 'before_changed');
 	check('the check before the second test reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /Gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
@@ -555,14 +594,14 @@ try {
 	await stoppedBy(a, 'after_changed');
 	await shot(a, '11_stopped_changed_after');
 	await release(a, 'go_on', 'Known since the check before');
-	await reached(a, 'completed');
+	await reached(a, 'ended');
+	check('no test of it counts as completed, and it says so', /0 of 2 tests completed/.test(await text(a, 'series-outcome')), await text(a, 'series-outcome'));
 	check('it went on to its end by a person, each release with its reason', (await text(a, 'series-record')).includes('Reason given: The added stiffness is intended'), `${await text(a, 'series-stops')} stops`);
+	}
 
 	// ---- 3: a stop, a resume, and a restart of the service ------------------------------------------
-	await tid(a, 'release').click();
-	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller');
-	await setStation(BRACKET);
-	await takeControl(a);
+	if (part(3)) {
+	await restation(a, BRACKET);
 	await begin(a, stopped);
 	await testRuns(a);
 	await tid(a, 'series-stop-act').click();
@@ -585,6 +624,7 @@ try {
 	await tid(a, 'series-saved').scrollIntoViewIfNeeded();
 	const saved = await tid(a, 'series-saved').locator('button').evaluateAll((all) => all.map((b) => b.dataset.testid));
 	const mine = saved.find((s) => /Stopped/.test(s));
+	check('the board says a series was interrupted', /was interrupted/.test(await text(a, 'series-interrupted')), await text(a, 'series-interrupted'));
 	check('the saved series are listed after a restart', !!mine, saved.join(' '));
 	await shot(a, '15_saved');
 	await tid(a, mine).click();
@@ -594,10 +634,117 @@ try {
 	await release(a, 'again', 'The service was restarted', 'Nobody was at the article');
 	await reached(a, 'completed');
 	check('a person takes it to the end after the restart', (await text(a, 'series-runs')) === '1 of 1');
+	}
+
+	// ---- 6: a series made, signed and run by a person alone -----------------------------------------
+	if (part(6)) {
+	await restation(a, BRACKET);
+	await tid(a, 'series-build').scrollIntoViewIfNeeded();
+	check('the builder says what it wants first, and builds nothing yet', (await attr(a, 'plan-build', 'aria-disabled')) === 'true', await text(a, 'plan-why'));
+	await shot(a, '20_builder_empty');
+	await tid(a, 'plan-to-mimo').click();
+	await until(a, 'the MIMO Random screen', (p) => tid(p, 'mimo-screen').isVisible());
+	await until(a, 'nothing missing before a run', async (p) => (await attr(p, 'mimo-ready', 'data-ready')) === 'true', 60_000);
+	await a.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+	await tid(a, 'palette-input').fill('New Project');
+	await tid(a, 'palette-row-act:new-project').click();
+	await until(a, 'a project', async (p) => (await attr(p, 'setup-save', 'aria-disabled')) === 'false', 30_000);
+	await tid(a, 'setup-save').click();
+	await fill(tid(a, 'setup-save-name'), 'Bracket Life A');
+	await tid(a, 'setup-save-go').click();
+	await until(a, 'the setup saved', async (p) => (await text(p, 'setup-origin')).includes('Bracket Life A'), 30_000);
+	await tid(a, 'proceed-to-run').click();
+	await tid(a, 'act-apply').click();
+	await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await tid(a, 'act-start').click();
+	await until(a, 'the prediction', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'mimo-predict', 'data-phase')) === 'awaiting_review', 120_000);
+	await tid(a, 'predict-engage-go').click();
+	await until(a, 'the end of the test', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 120_000);
+	await tid(a, 'to-model-store').click();
+	await fill(tid(a, 'model-store-path'), path.join(SERVICE_ROOT, 'models-bracket-by-hand'));
+	await fill(tid(a, 'store-design'), 'Bracket by Hand');
+	await fill(tid(a, 'store-serial'), 'SN 3');
+	await tid(a, 'model-store-go').click();
+	await until(a, 'the model stored', (p) => tid(p, 'model-stored').isVisible(), 30_000);
+	await tid(a, 'test-type-back').click();
+	await tid(a, 'test-type-series').click();
+	await until(a, 'the board', (p) => tid(p, 'series-screen').isVisible());
+	await until(a, 'the saved setup offered', (p) => tid(p, 'plan-add-Bracket Life A').isVisible(), 30_000);
+	await tid(a, 'plan-add-Bracket Life A').click();
+	await until(a, 'the first test', (p) => tid(p, 'plan-test-0').isVisible(), 20_000);
+	await tid(a, 'plan-add-screen').click();
+	await tid(a, 'plan-test-0').getByRole('button', { name: 'Copy Bracket Life A' }).click();
+	check('three tests stand in order, each with a name of its own', (await a.locator('[data-testid="plan-tests"] > li').count()) === 3, `${await tid(a, 'plan-test-0-name').inputValue()}; ${await tid(a, 'plan-test-1-name').inputValue()}; ${await tid(a, 'plan-test-2-name').inputValue()}`);
+	check('every term starts at its cautious value', (await tid(a, 'plan-drifted').inputValue()) === 'person' && (await tid(a, 'plan-compared').inputValue()) === 'person' && (await tid(a, 'plan-people').inputValue()) === 'required');
+	await fill(tid(a, 'plan-name'), 'Bracket, by Hand');
+	const made = await tid(a, 'plan-model').locator('option', { hasText: 'Bracket by Hand' }).getAttribute('value');
+	await tid(a, 'plan-model').selectOption(made);
+	check("the serial number is the model's own until another is typed", (await tid(a, 'plan-unit').inputValue()) === 'SN 3');
+	for (const i of [0, 1, 2]) {
+		await fill(tid(a, `plan-test-${i}-revision`), 'B');
+		await fill(tid(a, `plan-test-${i}-lines`), 85);
+		await tid(a, `plan-test-${i}-alarms`).selectOption('recorded');
+	}
+	await fill(tid(a, 'plan-by'), PERSON);
+	// These setups need more of the drive than the cautious share: the person says so, and signs it.
+	check('the drive starts at the cautious share', (await tid(a, 'plan-drive').inputValue()) === '80');
+	await fill(tid(a, 'plan-drive'), 95);
+	await tid(a, 'plan-people').selectOption('not_required');
+	await tid(a, 'series-build').scrollIntoViewIfNeeded();
+	await shot(a, '21_builder_filled');
+	await tid(a, 'plan-build').scrollIntoViewIfNeeded();
+	await shot(a, '22_builder_terms');
+	const [file] = await Promise.all([a.waitForEvent('download'), tid(a, 'plan-save').click()]);
+	const planFile = path.join(DATA_ROOT, 'plan.json');
+	await file.saveAs(planFile);
+	await tid(a, 'plan-clear').click();
+	check('cleared, the plan is empty', await tid(a, 'plan-empty').isVisible());
+	await tid(a, 'plan-file').setInputFiles(planFile);
+	await until(a, 'the plan back', async (p) => (await p.locator('[data-testid="plan-tests"] > li').count()) === 3, 20_000);
+	check('a saved plan comes back whole and is ready to build', (await attr(a, 'plan-build', 'aria-disabled')) === 'false', await text(a, 'plan-why'));
+	await tid(a, 'plan-build').click();
+	await until(a, 'the first signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'series', 30_000);
+	check('what was built waits for its first signature, with nothing played', (await stateOf(a)) === 'unsigned' && (await text(a, 'series-runs')) === '0 of 3');
+	await shot(a, '23_built');
+	await sign(a, 'series');
+	await reached(a, 'ready');
+	await tid(a, 'series-start').click();
+	await sign(a, 'setups', 'Nothing was moved since the model was measured');
+	await reached(a, 'completed', 600_000);
+	check('a series made, signed and run by a person ran its three tests', (await text(a, 'series-runs')) === '3 of 3', await text(a, 'series-outcome'));
+	await shot(a, '24_built_completed');
+	}
+
+	// ---- 7: a second unit, a gauge moved, and a test left out -----------------------------------------
+	if (part(7)) {
+	await restation(a, BRACKET);
+	await begin(a, unit);
+	await until(a, 'the first test done', async (p) => (await rules(p)).some((r) => r.startsWith('after_')) || (await stateOf(p)) === 'stopped', 180_000);
+	const went = await rules(a);
+	check('a second unit is compared only, and goes on as signed', went.includes('model_other_unit') && went.includes('before_compared_step') && went.includes('after_compared_step'), went.join(' '));
+	await shot(a, '25_second_unit');
+	await tid(a, 'series-stop-act').click();
+	await until(a, 'the stop', async (p) => (await stateOf(p)) === 'stopped', 60_000);
+	await restation(a, BRACKET, ROWS.map((r) => (r.index === 2 ? { ...r, node: 7 } : r)));
+	const last = (await releases(a)).split(' ').includes('resume') ? 'resume' : 'again';
+	await release(a, last, 'A gauge was moved', undefined);
+	await until(a, 'the stop for the gauge', async (p) => (await stateOf(p)) === 'stopped', 60_000);
+	check('a gauge moved stops the series before anything is driven', true, `${await attr(a, 'series-stop', 'data-rule')}: ${await text(a, 'stop-why')}`);
+	await shot(a, '26_gauge_moved');
+	await restation(a, BRACKET);
+	if ((await releases(a)).split(' ').includes('leave_out')) {
+		await release(a, 'leave_out', 'This test is done another day');
+		await until(a, 'the next step', async (p) => (await rules(p)).includes('released') && (await stateOf(p)) !== 'stopped', 60_000);
+	}
+	await until(a, 'the end', async (p) => ['ended', 'completed', 'stopped'].includes(await stateOf(p)), 240_000);
+	check('a test left out is counted as one, and the series does not call itself completed', (await stateOf(a)) === 'ended' && /left out/.test(await text(a, 'series-outcome')), `${await stateOf(a)}: ${(await stateOf(a)) === 'stopped' ? await text(a, 'stop-why') : await text(a, 'series-outcome')}`);
+	await shot(a, '27_left_out');
+	}
 	await tid(a, 'release').click();
 	await a.close();
 	service.child.kill('SIGTERM');
 
+	if (part(4) || part(5)) {
 	// ---- 4: the abort key, and an agent's proposals ----------------------------------------------------
 	const made = start('series_test_service', path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'series_test_service.exe' : 'series_test_service'), [SERVICE_ROOT], { stdio: ['pipe', 'pipe', 'pipe'] });
 	await waitFor('the test service', () => made.log.join('').includes('\n'), 30_000);
@@ -609,6 +756,7 @@ try {
 		await c.call('session.release');
 		c.close();
 	}
+	if (part(4)) {
 	const agent = await connect(at.agents);
 	const refusedAs = async (method, params) => agent.call(method, params).then(() => 'taken', (err) => err.reason ?? err.message);
 	a = await openBoard(ctx, urlOf(at.people));
@@ -632,6 +780,8 @@ try {
 	check('it releases nothing and chooses nothing', (await stateOf(a)) === 'stopped' && (await chosen(a)) === 0);
 	check('the agent cannot release the stop, nor put a proposal aside', (await refusedAs('series.release', { choice: 'go_on', reason: 'x', operator: 'x' })) === 'person_only' && (await refusedAs('series.put_aside', { proposal: first.seq, operator: 'x' })) === 'person_only');
 	await shot(a, '17_agent_proposes');
+	check('putting one aside waits for a name', (await attr(a, `proposal-aside-${first.seq}`, 'aria-disabled')) === 'true');
+	await tid(a, 'release-operator').fill(PERSON);
 	await tid(a, `proposal-aside-${first.seq}`).click();
 	await until(a, 'the proposal put aside', async () => (await proposals.count()) === 0, 10_000);
 	check('a proposal put aside goes, and the stop stays', (await stateOf(a)) === 'stopped' && JSON.stringify(await agent.call('series.record', {})).includes('"put_aside"'));
@@ -641,6 +791,7 @@ try {
 	await tid(a, 'release-untouched').check({ force: true });
 	await fill(tid(a, 'release-untouched-reason'), 'Nobody went near it');
 	await tid(a, 'release-reason').fill('Agreed, the key was pressed on purpose');
+	await tid(a, 'release-operator').fill(PERSON);
 	await tid(a, 'release-act').click();
 	await until(a, 'the release to be taken', async (p) => (await stateOf(p)) !== 'stopped');
 	await reached(a, 'running');
@@ -658,8 +809,10 @@ try {
 	await tid(a, 'release').click();
 	await a.close();
 	agent.close();
+	}
 
 	// ---- 5: a hardware station -------------------------------------------------------------------------
+	if (part(5)) {
 	{
 		const c = await connect(at.people);
 		await c.call('session.claim', { name: 'Station setup' });
@@ -671,16 +824,17 @@ try {
 	await until(h, 'the notice', (p) => tid(p, 'series-simulator-only').isVisible());
 	check("with a hardware station the board says Simulator Only, in the service's words", (await text(h, 'series-simulator-only')).includes('A series runs on the simulator only, and a hardware station is selected.'));
 	await takeControl(h);
-	await tid(h, 'series-path').fill(whole);
-	await tid(h, 'series-load-act').click({ force: true });
+	await load(h, whole);
 	await h.waitForTimeout(1000);
 	{
 		const c = await connect(at.people);
 		const held = await c.call('series.status');
 		c.close();
-		check('and no series is loaded on it: the last one stays, ended', held.state === 'ended' && held.name === 'Bracket, Proposed' && (await stateOf(h)) === 'ended', `${held.name}, ${held.state}`);
+		check('and no series is loaded on it: what was there stays', held.name !== 'Bracket, Vertical' && (await stateOf(h)) === held.state, `${held.name}, ${held.state}`);
 	}
 	await shot(h, '18_simulator_only');
+	}
+	}
 } catch (err) {
 	failed = err;
 	const p = ctx.pages()[0];

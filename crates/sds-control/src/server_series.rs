@@ -144,12 +144,25 @@ fn not_recorded(why: String) -> MethodError {
     )
 }
 
+/// What a step was doing when the module refused it, for the person the series stops for.
+fn doing(method: &str) -> &'static str {
+    match method {
+        "mimo_random.setup" => "Applying the test's setup",
+        "mimo_random.model.load" => "Loading the model",
+        "mimo_random.model.check" => "Playing the low-level check",
+        "mimo_random.start" => "Starting the run",
+        "mimo_random.proceed" => "Going on from the review hold",
+        "mimo_random.stop" => "Stopping the run",
+        _ => "Reading the run",
+    }
+}
+
 fn words(method: &str, e: &MethodError) -> String {
     match e.reason {
         // A reloaded page is enough for this one, and the person who reads it can put it right.
         Some("not_controller") => LOST.to_owned(),
-        Some(r) => format!("{method} was refused ({r}): {}", e.message),
-        None => format!("{method} failed: {}", e.message),
+        Some(_) => format!("{} was refused: {}", doing(method), e.message),
+        None => format!("{} failed: {}", doing(method), e.message),
     }
 }
 
@@ -353,7 +366,7 @@ impl Service {
         );
         read(move || {
             json!({"prepared": prepared_in(&data, &saved, parts.as_ref()), "saved": saved_in(&saved),
-                   "models": crate::series_build::models_in(&data)})
+                   "models": crate::series_build::models_in(&data), "data_folder": data})
         })
         .await
         .map_err(|e| refused("record_unreadable", e))
@@ -615,7 +628,7 @@ impl Service {
             ));
         }
         let at = self.opts.data_root.join(&plan.model.path);
-        if !seat_protected::inside_roots(&at, &[self.opts.data_root.clone()]) {
+        if !seat_protected::inside_roots(&at, std::slice::from_ref(&self.opts.data_root)) {
             return Err(MethodError::bad_params(
                 "plan",
                 "The article model is in a folder of the service's data folder.",
@@ -1913,7 +1926,9 @@ impl Service {
             if st["state"] == "review" && matches!(st["phase"].as_str(), Some("gate_failed")) {
                 return Err("The run's identification did not pass its gates.".into());
             }
-            if model["waiting"] == "check" && !asked {
+            // A loaded model says it waits for its check from the start; the run takes one
+            // only once it holds for it, after its noise is measured.
+            if st["phase"] == "model_check" && model["waiting"] == "check" && !asked {
                 asked = true;
                 self.series_call(conn, "mimo_random.model.check", &Map::new())
                     .await
@@ -2387,6 +2402,29 @@ mod tests {
             assert!(what == same && text.starts_with(&plain) && !plain.contains("record"));
         }
         assert_eq!(of(State::Ended, Some("no space")), None);
+    }
+
+    #[test]
+    fn a_refused_step_is_told_in_words_and_names_no_method() {
+        for method in [
+            "setup",
+            "model.load",
+            "model.check",
+            "start",
+            "proceed",
+            "stop",
+        ] {
+            let method = format!("mimo_random.{method}");
+            for e in [
+                refused("wrong_state", "Not now."),
+                MethodError::internal("Not now."),
+            ] {
+                let said = words(&method, &e);
+                assert!(said.ends_with(": Not now."), "{said}");
+                assert!(!said.contains(['_', '(']), "{said}");
+                assert!(!said.starts_with("Reading"), "{method}: {said}");
+            }
+        }
     }
 
     #[tokio::test]

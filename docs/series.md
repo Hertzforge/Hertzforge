@@ -102,7 +102,7 @@ the service's data folder, loaded, and waits for its first signature like any ot
 
 1. **Name it**, and choose the **article model** it starts from. The board lists the models in the
    data folder. To make one, run a MIMO Random test on the article and choose Store as a Model while it
-   holds a level. The serial number on the table is the model's own until another is typed. For another unit
+   holds a level, with a new folder inside the data folder, whose path the board gives. The serial number on the table is the model's own until another is typed. For another unit
    the checks can only compare, and the board says so.
 2. **Add tests.** A test comes from a MIMO Random setup: one saved in the project, the setup of a run
    in the project, or the one on the MIMO Random screen. For an issued specification, fill that screen's
@@ -471,7 +471,7 @@ nothing: it shows what the control service says and sends what a person does.
 ![The Series board during the check before the first test](screenshots/series-running-light.png)
 
 **With no series loaded** it lists those prepared in the service's data folder, each with its article,
-tests and date, and those loaded before with where each stood. One the service was stopped in the middle
+tests and date, and those loaded before with where each stood. Under them is Build a Series ("Building a Series"). One the service was stopped in the middle
 of is named first, with Open It. A folder that is not listed can be typed. The words a series uses are
 explained beside the list.
 
@@ -555,7 +555,9 @@ revision changes is shown with the second signature, not at the stop.
 two tests to its end, one stopped by a structure changed between its tests and released, and one
 stopped, run again and resumed after a restart of the service. Its last parts, an agent's proposals and
 the notice on a hardware station, run on a service for tests only (`series_test_service`), whose hardware
-station is a made-up list of modules. What the board shows with a real station selected has not been seen.
+station is a made-up list of modules. One part is a person alone: they measure the article, store the
+model, save a setup, build a series of three tests, save and load its plan, sign and run it. `--only 6` runs
+that part by itself. What the board shows with a real station selected has not been seen.
 
 ## The Report of a Series
 

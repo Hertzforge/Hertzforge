@@ -2668,6 +2668,7 @@ fn the_golden_frames_are_what_the_runner_says() {
                       "design": "Bracket", "unit": "SN 7", "tests": ["A", "B"], "problem": null},
                      {"path": "prepared/old", "at_unix": 1_798_026_000.0, "name": null, "design": null,
                       "unit": null, "tests": [], "problem": "The series has no tests."}],
+        "data_folder": "/data",
         "models": [{"path": "models/bracket", "content_hash": "0db951a5ebf2", "design": "Bracket",
                     "unit": "SN 7", "source": "SIM", "highest_db": -3.0,
                     "at_unix": 1_798_020_000.0}],

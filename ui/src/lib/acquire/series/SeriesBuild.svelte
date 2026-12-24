@@ -131,7 +131,7 @@
 		{#if d.model && !model}<p class="aq-small" data-testid="plan-model-missing"><MimoModelMark mark="warn" word="Missing" /> The plan's article model is not in this service's data folder. Choose another.</p>{/if}
 		{#if other}<p class="aq-small" data-testid="plan-other-unit"><MimoModelMark mark="warn" word="Another Unit" /> The model is of serial {model?.unit}. A check then compares two units and cannot read Current or Changed: "If a check can only compare", below, says what happens.</p>{/if}
 	{:else}
-		<p class="aq-small" data-testid="plan-no-model"><MimoModelMark mark="warn" word="No Article Model" /> A series starts from a stored measurement of the article, and there is none in the service's data folder. Run a MIMO Random test on the article and choose Store as a Model while it holds a level, then come back.</p>
+		<p class="aq-small" data-testid="plan-no-model"><MimoModelMark mark="warn" word="No Article Model" /> A series starts from a stored measurement of the article, and there is none in the service's data folder. Run a MIMO Random test on the article and choose Store as a Model while it holds a level, then come back. Give it a new folder inside <span class="path" data-testid="plan-data-folder">{series.list?.data_folder ?? "the data folder"}</span>.</p>
 	{/if}
 
 	<h3>Tests, in Order</h3>
@@ -145,7 +145,7 @@
 						<label>Name<input class="field" bind:value={t.name} maxlength="120" autocomplete="off" data-testid="plan-test-{i}-name" /></label>
 						<label>Specification<input class="field" bind:value={t.specification} autocomplete="off" data-testid="plan-test-{i}-spec" /></label>
 						<label class="short">Revision<input class="field" bind:value={t.revision} autocomplete="off" data-testid="plan-test-{i}-revision" /></label>
-						<label>How it starts
+						<label class="wide">How it starts
 							<select class="field" bind:value={t.start} data-testid="plan-test-{i}-start">
 								<option value="step">From the model, climbing its levels</option>
 								<option value="compare">By itself; the model is compared only</option>
@@ -238,6 +238,11 @@
 </section>
 
 <style>
+	.path {
+		font-family: var(--font-mono);
+		overflow-wrap: anywhere;
+	}
+
 	h2:focus {
 		outline: none;
 	}
@@ -277,7 +282,8 @@
 		min-width: 0;
 	}
 
-	.fields .wide {
+	.fields .wide,
+	.top .wide {
 		flex-basis: 340px;
 	}
 
@@ -292,7 +298,7 @@
 	}
 
 	.num {
-		width: 9ch;
+		width: 12ch;
 	}
 
 	.fields .num {

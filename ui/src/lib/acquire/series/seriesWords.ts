@@ -279,6 +279,9 @@ export function shortHash(h: string | null | undefined): string {
 	return h ? h.replace(/^sha256:/, '').slice(0, 12) : '-';
 }
 
+/** Words with each whole hash in them cut to its start, for a list that is read at a glance. */
+export const shortHashes = (words: string): string => words.replace(/(?:sha256:)?[0-9a-f]{64}/g, shortHash);
+
 /** A recipe's verdict on a run, sealed by the service that judged it, or why there is none. */
 export function verdictWords(v: unknown): { name: string; mark: Mark; word: string; why: string } {
 	const o = obj(v);

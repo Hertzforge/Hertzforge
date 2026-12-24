@@ -67,7 +67,7 @@ const settled = () => new Promise((r) => setTimeout(r, 0));
 async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; run?: Partial<MimoStatus>; entries?: SeriesDecision[]; list?: SeriesList } = {}) {
 	const control = fakeControl();
 	control.answers['series.record'] = { entries: more.entries ?? [], last: 0 };
-	control.answers['series.list'] = more.list ?? { prepared: [], saved: [], models: [] };
+	control.answers['series.list'] = more.list ?? { prepared: [], saved: [], models: [], data_folder: '/data' };
 	const client = Object.assign(control, { status: 'open', isOpen: true, url: 'ws://t/', detail: null });
 	const acq = new AcquireState(client as never, { name: 'Bench', session: null, local: null, drafts: false });
 	acq.session = session;
@@ -117,7 +117,32 @@ describe('who is in control', () => {
 	});
 });
 
+describe('the steps', () => {
+	it('names a model by the start of its hash, and says how each test was signed to start', async () => {
+		const s = stopped();
+		const hash = 'ab12cd34ef56'.padEnd(64, '7');
+		s.steps[0] = { ...s.steps[0], detail: `uses model sha256:${hash}` };
+		const steps = part((await board(s)).html(), 'series-steps');
+		expect(words(steps)).toContain('Uses model ab12cd34ef56');
+		expect(words(steps)).not.toContain(hash);
+		expect(steps).toContain(hash);
+		expect(words(steps)).toContain('Signed: Start');
+	});
+});
+
 describe('the store', () => {
+	it('reads what can be loaded and built on again each time the board is opened, and not in a run', async () => {
+		const asked = (c: { sent: { method: string }[] }) => c.sent.filter((s) => s.method === 'series.list').length;
+		const idle = await board({ ...first(), state: 'none', to_sign: null } as SeriesStatus);
+		const before = asked(idle.control);
+		idle.series.opened();
+		expect(asked(idle.control)).toBe(before + 1);
+		const going = await board({ ...second(), state: 'running', to_sign: null } as SeriesStatus);
+		const then = asked(going.control);
+		going.series.opened();
+		expect(asked(going.control)).toBe(then);
+	});
+
 	it('signs the digest that was shown, though another has come to be signed since', async () => {
 		const { control, series } = await board(first());
 		const shown = first().to_sign!;

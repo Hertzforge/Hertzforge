@@ -5,8 +5,8 @@
 	 * service's words, and who acts in it.
 	 */
 	import type { SeriesStatus, SeriesStep } from '$lib/protocol/series';
-		import SeriesMark from './SeriesMark.svelte';
-	import { BY_WORDS, says, stepMark, STEP_STATE_WORDS, stepTitle, termValue } from './seriesWords';
+	import SeriesMark from './SeriesMark.svelte';
+	import { BY_WORDS, says, shortHashes, stepMark, STEP_STATE_WORDS, stepTitle, termValue } from './seriesWords';
 
 	interface Props {
 		status: SeriesStatus;
@@ -29,7 +29,7 @@
 				<SeriesMark {mark} n={s.index + 1} />
 				<div class="what">
 					<p class="line"><span class="name">{stepTitle(s)}</span> <span class="state">{STEP_STATE_WORDS[mark]}</span></p>
-					{#if s.detail && mark !== 'pending'}<p class="detail">{says(s.detail)}</p>{/if}
+					{#if s.detail && mark !== 'pending'}<p class="detail" title={says(s.detail)}>{shortHashes(says(s.detail))}</p>{/if}
 				</div>
 				<span class="by" title={BY_WORDS[s.by].title}>{BY_WORDS[s.by].word}</span>
 			</li>
@@ -45,7 +45,7 @@
 	<h3>Before the Tests</h3>
 	{@render rows(before)}
 	{#each tests as t, i (t.name)}
-		<h3 data-testid="series-test-{i}">Test {i + 1}: {t.name}{#if t.start}<span class="start" title={t.start.words}>signed to start: {termValue(t.start)}</span>{/if}</h3>
+		<h3 data-testid="series-test-{i}">Test {i + 1}: {t.name}{#if t.start}<span class="start" title={t.start.words}>Signed: {termValue(t.start)}</span>{/if}</h3>
 		{@render rows(t.steps)}
 	{/each}
 </section>

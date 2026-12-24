@@ -205,6 +205,8 @@ export interface SeriesList {
 	saved: SeriesSaved[];
 	/** The article models a series can be built on. */
 	models: SeriesModelEntry[];
+	/** The service's data folder, on its own computer. */
+	data_folder: string;
 }
 
 /** An article model in the service's data folder. */

@@ -68,6 +68,7 @@
 	const doing = $derived(status && !lost ? nowWords(status, mimo.isLive ? mimo.status : null) : null);
 
 	onMount(() => {
+		series.opened();
 		if (app.tests.takeFocus()) heading.focus();
 	});
 

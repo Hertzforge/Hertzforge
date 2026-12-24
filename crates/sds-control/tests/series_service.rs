@@ -1861,7 +1861,9 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
         (&model["design"], &model["unit"]),
         (&json!("Bracket"), &json!("SN 1"))
     );
-    let good = plan(&b, &model["content_hash"]);
+    let mut good = plan(&b, &model["content_hash"]);
+    // A long measurement of the noise: the check is asked for once the run holds for it.
+    good["tests"][0]["setup"]["identification"]["noise_frames"] = json!(400);
 
     let e = a.refused("series.build", json!({"plan": good})).await;
     assert_eq!(e["reason"], "person_only", "{e}");

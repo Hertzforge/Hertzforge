@@ -133,7 +133,7 @@ describe('the screen', () => {
 		const acq = new AcquireState(client as never, { name: 'Bench', session: null, local: null, drafts: false });
 		acq.session = PERSON_HOLDS;
 		const series = new SeriesStore(acq, { local: null });
-		series.list = { prepared: [], saved: [], models };
+		series.list = { prepared: [], saved: [], models, data_folder: '/data' };
 		const app = { series, acquire: acq, analysis: { isOpen: false }, project: { summary: null }, mimo: { wire: null }, tests: {} };
 		const html = () => render(SeriesBuild, { props: { app: app as never, series } }).body.replace(/<!--[^]*?-->/g, '');
 		return { control, series, html };
@@ -142,6 +142,7 @@ describe('the screen', () => {
 	it('says what is wanted, and waits for it', () => {
 		const { html, series } = board([]);
 		expect(html()).toContain('there is none in the service');
+		expect(html()).toMatch(/plan-data-folder"[^>]*>\/data</);
 		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="plan-build"/);
 		series.plan.draft = whole().draft;
 		expect(html()).toMatch(/aria-disabled="false"[^>]*data-testid="plan-build"/);

@@ -3514,8 +3514,9 @@
     },
     "seriesListParams": {"type": "object", "additionalProperties": false},
     "seriesListResult": {
-      "type": "object", "required": ["prepared", "saved", "models"], "additionalProperties": false,
+      "type": "object", "required": ["prepared", "saved", "models", "data_folder"], "additionalProperties": false,
       "properties": {
+        "data_folder": {"type": "string", "minLength": 1, "description": "The service's data folder, on its own computer: where a model is stored to be listed here."},
         "prepared": {
           "description": "The series prepared in the service's data folder, the latest first, no more than 50.",
           "type": "array",
