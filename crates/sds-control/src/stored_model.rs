@@ -39,8 +39,8 @@ mod store;
 
 pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
-    as_model, not_acknowledged, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next, Programmed,
-    RunLog, Seat, LOAD_NOT_NOW,
+    as_model, not_acknowledged, not_begun, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next,
+    Programmed, RunLog, Seat, LOAD_NOT_NOW,
 };
 pub use store::{one_drive, preview, response_of, store, InFront, OneDrive, Own, TestSetup};
 

@@ -543,6 +543,14 @@ fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome)
     }
 }
 
+/// Why a burst did not begin, in the controller's words without the kind of its error.
+pub fn not_begun(e: impl std::fmt::Display) -> String {
+    let e = e.to_string();
+    let bare = ["random test config error: ", "not now: ", "state: "];
+    let bare = bare.iter().find_map(|kind| e.strip_prefix(kind));
+    bare.map(str::to_owned).unwrap_or(e)
+}
+
 /// The refusal for a check whose model the run did not take.
 pub fn not_taken() -> MethodError {
     refused("wrong_state", "The run ended before it took the model.")

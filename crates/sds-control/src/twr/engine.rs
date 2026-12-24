@@ -1014,7 +1014,10 @@ impl TwrEngine for ServiceEngine {
         let r = self.svc()?.begin_check_burst(model);
         self.forward_log();
         r.map_err(|e| {
-            let words = format!("The check burst was not played: {e}.");
+            let words = format!(
+                "The check burst was not played: {}.",
+                crate::stored_model::not_begun(e)
+            );
             MethodError::named(ErrorCode::Refused, "wrong_state", words)
         })
     }

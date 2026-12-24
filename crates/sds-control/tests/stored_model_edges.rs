@@ -262,3 +262,33 @@ async fn control_is_not_taken_under_a_blank_name() {
         assert_eq!(r["error"]["reason"], "bad_params", "{r}");
     }
 }
+
+/// A model from which no burst can be made: the refusal says so and names nothing internal,
+/// and the run is as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_no_burst_can_be_made_from_says_why() {
+    let b = Bench::new(&RANDOM, "absurd");
+    b.store(&b.original()).await;
+    let path = b.model().join("model.json");
+    let mut header: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut block = std::fs::read(b.model().join("model.bin")).unwrap();
+    let last = block.len() - 8;
+    block[last..].copy_from_slice(&1e300f64.to_le_bytes());
+    std::fs::write(b.model().join("model.bin"), &block).unwrap();
+    header["binary"]["sha256"] = json!(hertzforge_article_model::sha256(&block));
+    let hash = hertzforge_article_model::content_hash(&header.to_string()).unwrap();
+    header["content_hash"] = json!(hash);
+    std::fs::write(&path, header.to_string()).unwrap();
+    let mut c = b.service(&b.original()).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    let e = c.not_done("model.check", json!({})).await;
+    assert_eq!(
+        e["message"],
+        "The check burst was not played: the model predicts no response to its own drive, so no \
+         check burst can be made from it."
+    );
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s["phase"], "model_check", "{s}");
+    assert_eq!(s["model"]["bursts"]["played"], 0, "{s}");
+}

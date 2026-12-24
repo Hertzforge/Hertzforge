@@ -1201,7 +1201,10 @@ impl Actor {
         svc.begin_check_burst(&response).map_err(|e| {
             refuse(
                 "wrong_state",
-                format!("The check burst was not played: {e}."),
+                format!(
+                    "The check burst was not played: {}.",
+                    stored_model::not_begun(e)
+                ),
             )
         })?;
         self.seat.begun();
@@ -1222,9 +1225,9 @@ impl Actor {
             return false;
         }
         let begun = match (self.seat.response(), self.svc.as_mut()) {
-            (Ok(response), Some(svc)) => {
-                svc.begin_check_burst(&response).map_err(|e| e.to_string())
-            }
+            (Ok(response), Some(svc)) => svc
+                .begin_check_burst(&response)
+                .map_err(stored_model::not_begun),
             _ => Err("the run has no station to play it on".into()),
         };
         if let Err(e) = begun {

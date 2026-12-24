@@ -933,7 +933,10 @@ impl Actor {
             r.unwrap_or_else(|| Err(MethodError::internal("the run failed before its check")))
         });
         if let Err(e) = begun {
-            let words = format!("the check after the run was not played: {}", e.message);
+            let why = e
+                .message
+                .trim_start_matches("The check burst was not played: ");
+            let words = format!("the check after the run was not played: {why}");
             self.shared.add_log_data("model", words, None);
             return false;
         }
