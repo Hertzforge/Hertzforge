@@ -988,6 +988,53 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     written(&folder).await;
 }
 
+/// A series stopped with its first run held at a check that read Changed. A release that stops
+/// that run takes a moment, and the world goes on meanwhile.
+async fn held_at_a_change(name: &str) -> (Bench, Client, Client) {
+    let b = Bench::new(name, &["step"]).await;
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let (mut c, a) = b.service(9).await;
+    select(&mut c, &moved).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
+    (b, c, a)
+}
+
+/// The held run is being stopped by the release just sent.
+async fn stopping_the_run(c: &mut Client) {
+    run_until(c, "the held run's stop", |d| {
+        d["state"] != "review"
+            && d["model"]["checks"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+    })
+    .await;
+}
+
+fn again() -> Value {
+    json!({"choice": "again", "reason": "The bolt was tightened", "operator": PERSON})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_release_does_not_go_on_for_a_person_who_lost_the_seat_while_it_waited() {
+    let (b, mut c, _a) = held_at_a_change("seat").await;
+    let lease = c.ok("session.claim", json!({"name": "R. Person"})).await["lease"].clone();
+    let at = b.at.lock().unwrap().unwrap();
+    let mut other = Client::connect(at).await;
+    let id = c.send("series.release", again()).await;
+    stopping_the_run(&mut other).await;
+    let claim = json!({"name": "S. Other", "lease": lease});
+    other.ok("session.claim", claim).await;
+    let r = c.answer(id, LONG).await.unwrap();
+    assert_eq!(r["error"]["reason"], "not_controller", "{r}");
+    let s = other.ok("series.status", json!({})).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
+    let record = entries(&mut other).await;
+    assert!(record.iter().all(|e| e["rule"] != "released"), "{record:?}");
+}
+
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for f in std::fs::read_dir(from).unwrap() {

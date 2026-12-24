@@ -390,6 +390,7 @@ impl Service {
                 ))
             }
         };
+        self.series_person(conn, "Loading a series").await?;
         self.series_slot().loaded = Some(loaded);
         self.series_changed();
         Ok(self.series_status())
@@ -591,11 +592,16 @@ impl Service {
     // ---- what a person does -------------------------------------------------------------
 
     /// Do `act` to the loaded series, record it, and carry the series on if it now runs.
-    fn series_act(
+    ///
+    /// The call may have waited for another, or for a run to stop, since it was let in: who
+    /// holds the seat is asked again.
+    async fn series_act(
         self: &Arc<Self>,
         conn: &Conn,
+        what: &str,
         act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
     ) -> Result<(), MethodError> {
+        self.series_person(conn, what).await?;
         let work = {
             let mut slot = self.series_slot();
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
@@ -636,12 +642,13 @@ impl Service {
         })?;
         let untouched = untouched_of(params)?;
         self.series_may_run().await?;
-        self.series_act(conn, |r, now| {
+        self.series_act(conn, "Signing a series", |r, now| {
             r.sign(&by, digest, now)?;
             untouched
                 .iter()
                 .try_for_each(|why| r.declare_untouched(&by, why, now))
-        })?;
+        })
+        .await?;
         Ok(self.series_status())
     }
 
@@ -651,7 +658,8 @@ impl Service {
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
         self.series_may_run().await?;
-        self.series_act(conn, |r, now| r.start(&by.who, now))?;
+        self.series_act(conn, "Starting a series", |r, now| r.start(&by.who, now))
+            .await?;
         Ok(self.series_status())
     }
 
@@ -716,6 +724,7 @@ impl Service {
         })?;
         let reason = protocol::named_str(params, "reason")?.unwrap_or("");
         let _one = self.series_acts.lock().await;
+        self.series_person(conn, "Putting a proposal aside").await?;
         self.series_note(|r, now| r.put_aside(&by, proposal, reason, now))
     }
 
@@ -898,7 +907,7 @@ impl Service {
                 Some(_) => {}
             }
         }
-        self.series_act(conn, act)?;
+        self.series_act(conn, "Releasing a stop", act).await?;
         Ok(self.series_status())
     }
 
