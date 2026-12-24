@@ -70,6 +70,11 @@ impl fmt::Display for Refusal {
                  {channel} is near its limit at {hz:.1} Hz. The survey search stopped. Check the \
                  control's sensitivity and wiring, and the limit."
             ),
+            Refusal::ControlSilent { control, rise_db } if *rise_db <= 0.0 => write!(
+                f,
+                "Control gauge {control} reads only its noise floor at the survey's level. Raise \
+                 the ceiling, which the survey stands under, or lower the gauge's noise."
+            ),
             Refusal::ControlSilent { control, rise_db } => write!(
                 f,
                 "Control gauge {control} does not respond to the drives: it reads its noise floor \

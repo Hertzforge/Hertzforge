@@ -876,3 +876,14 @@ fn a_limit_gauge_that_does_not_answer_is_named() {
         ended(&b.run);
     }
 }
+
+#[test]
+fn a_ceiling_under_the_noise_is_named_for_it() {
+    let mut low = configuration();
+    low["levels"]["ceiling_percent"] = json!(0.05);
+    let b = Bench::started("low-ceiling", low, |_| Box::new(|_, _| {}));
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(said.contains("reads only its noise floor"), "{said}");
+    assert!(!said.contains("a rise of -"), "{said}");
+}
