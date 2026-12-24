@@ -1313,7 +1313,7 @@ fn trip_words(t: &Trip) -> String {
             rms_v,
             limit_v,
         } => {
-            format!("drive {channel} passed its abort level: {rms_v:.3} V rms against {limit_v:.3}")
+            format!("drive {channel} passed its abort level: {rms_v:.4} V rms against {limit_v:.4}")
         }
     })
 }
