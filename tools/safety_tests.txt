@@ -858,6 +858,7 @@ hertzforge-model-finder  tests/run.rs  the_last_burst_needs_every_protection  en
 hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
 hertzforge-model-finder  tests/run.rs  a_control_that_does_not_answer_stops_the_survey_search_by_name  envelope  a dead control stops the survey search
 hertzforge-model-finder  tests/run.rs  a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down  envelope  a survey over a limit stops the run
+hertzforge-model-finder  tests/run.rs  a_limit_under_a_gauges_noise_stops_the_run_before_any_drive  envelope  a limit under the noise stops the run
 hertzforge-model-finder  tests/run.rs  the_survey_search_rises_by_no_more_than_its_step  envelope  the survey search rises in bounded steps
 hertzforge-model-finder  tests/run.rs  no_line_grows_past_the_step_and_the_cap  envelope  no line of a burst grows past the cap
 hertzforge-model-finder  tests/run.rs  no_line_of_a_burst_stands_over_its_neighbors_by_more_than_the_bound  envelope  no line stands out of its neighbors

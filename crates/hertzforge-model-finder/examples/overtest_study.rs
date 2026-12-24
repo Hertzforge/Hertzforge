@@ -492,6 +492,28 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         )
         .unwrap();
     }
+    if f.levels().is_empty() {
+        // Stopped before both surveys were in: no model to store or to score.
+        eprintln!(
+            "{} {arm}: no model: {:?} {:?}",
+            case.name,
+            f.state(),
+            f.notes()
+        );
+        writeln!(
+            runs,
+            "{},{},{},{},{},{arm},0,,0,0,0,0,,{:.2},,,{},NoModel,,,",
+            case.name,
+            case.family.name(),
+            case.controls,
+            case.drives,
+            case.seed,
+            f.exposure_s(),
+            holds.join(" "),
+        )
+        .unwrap();
+        return (bursts, runs);
+    }
     let reached = f
         .levels()
         .iter()

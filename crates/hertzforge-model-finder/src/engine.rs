@@ -846,7 +846,26 @@ impl ModelFinder {
         let e = self.player()?.estimate(chunk);
         let acc = merge(self.noise.take(), e);
         let done = acc.frames >= self.cfg.survey.noise_frames;
+        // A limit under the gauge's own noise can not be watched, and no drive meets it.
+        let at = worst_line(
+            &acc.auto,
+            acc.g_rd.rows(),
+            &self.limit,
+            self.cfg.n_watched(),
+            self.band,
+        );
         self.noise = Some(acc);
+        if done && at.over_db > -self.cfg.survey.line_margin_db {
+            return Err(FinderError::BadState(format!(
+                "Gauge {} reads {:.0} dB against its limit at {:.1} Hz with the drives at zero. A \
+                 limit within {:.0} dB of the noise can not be watched. Raise the limit or the \
+                 reference there, or lower the gauge's noise.",
+                self.cfg.gauges()[at.gauge],
+                at.over_db,
+                at.line as f64 * self.df_hz,
+                self.cfg.survey.line_margin_db
+            )));
+        }
         if done {
             self.stop_drives()?;
             self.state = FinderState::OpeningSurvey(1);

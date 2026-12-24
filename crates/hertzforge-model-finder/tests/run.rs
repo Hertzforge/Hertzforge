@@ -1253,6 +1253,25 @@ fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
 }
 
 #[test]
+fn a_limit_under_a_gauges_noise_stops_the_run_before_any_drive() {
+    let recipe = Recipe {
+        limit_gauge: true,
+        ..recipe(Family::Unchanged)
+    };
+    let mut c = Case::new(recipe, Grid::quick());
+    let df = c.grid.df();
+    c.limits[0].ceiling_psd = vec![c.noise_rms.powi(2) / (df * c.reference.lines() as f64)];
+    let mut f = c.finder(c.config());
+    let words = f.run(|| 1.7e9).expect_err("under the noise").to_string();
+    assert!(
+        words.contains("Gauge 2") || words.contains("Gauge 3"),
+        "{words}"
+    );
+    assert!(words.contains("with the drives at zero"), "{words}");
+    assert_eq!((f.survey_steps(), f.exposure_s() < 1e-3), (0, true));
+}
+
+#[test]
 fn a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down() {
     let c = case(Family::Unchanged);
     let mut cfg = c.config();
