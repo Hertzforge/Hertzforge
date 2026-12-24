@@ -19,7 +19,8 @@ series of two tests from a stored model to its end, and one stopped by a structu
 
 Not built: Model Finder and the tailoring themselves, which are read from a prepared folder ("What Is
 Prepared"); a screen; tests of any other module; and a signature that covers a range of setups rather
-than the exact ones. A series marked `HARDWARE` is refused by name.
+than the exact ones. A series marked `HARDWARE` is refused by name, and so is any series while a
+hardware station is selected.
 
 The library sits beside the sequence code (`sequence.rs`) and uses it. The signed tests are put in a
 sequence file and read by the sequence reader. Setups are named by the digest approvals use, recipe

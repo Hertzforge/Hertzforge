@@ -864,3 +864,5 @@ sds-control             tests/series_service.rs                an_agent_may_read
 sds-control             tests/series_service.rs                a_series_does_not_go_on_for_a_person_who_left_the_seat  authority  a series starts no test for a person who no longer holds the seat
 sds-control             tests/series_service.rs                a_series_the_service_cannot_vouch_for_is_refused_by_name  checked-input  a series whose issued reference is not its setup's, or whose tailored one is not what it declares, does not run
 sds-control             tests/series_service.rs                two_signed_tests_run_to_the_end_with_no_person_after_the_second_signature  authority  nothing else arms, starts or changes the station while a series runs
+sds-control             tests/series_service.rs                a_series_is_never_carried_out_on_a_hardware_station  arm-gate  a series is refused while a hardware station is selected
+sds-control             tests/series_service.rs                a_setup_whose_pre_run_checks_warn_starts_nothing  arm-gate  a series starts no test whose pre-run checks warn

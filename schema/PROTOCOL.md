@@ -2633,12 +2633,12 @@ A series here is a signed list of tests on one article, with a policy for tailor
 
 | Method | Class | Params | Refused |
 |---|---|---|---|
-| `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
-| `series.sign` | person_only | `{"digest", "untouched"}` | `person_only`, `not_controller`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `sequence_running`, `record_not_written` |
-| `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `sequence_running`, `record_not_written` |
+| `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "untouched"}` | `person_only`, `not_controller`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
-| `series.release` | person_only | `{"choice", "reason", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `run_held`, `sequence_running`, `record_not_written` |
+| `series.release` | person_only | `{"choice", "reason", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `run_held`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
 
 Every method but `series.record` answers the status, which the event `series.changed` also carries at

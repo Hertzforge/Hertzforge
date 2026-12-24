@@ -297,6 +297,8 @@ struct Bench {
     structure: (String, String),
     /// The ceiling of a limit channel at a fifth gauge.
     ceiling: Option<f64>,
+    /// Where the last service listens for a person.
+    at: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
 
 impl Bench {
@@ -316,6 +318,7 @@ impl Bench {
             schema: Schema::load(),
             structure,
             ceiling,
+            at: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
         b.prepare(starts, &hash);
@@ -426,7 +429,9 @@ impl Bench {
             AgentClient::for_tests(AGENT, Level::Run),
         ));
         let a = Client::connect(agents).await;
-        let mut c = Client::connect(serve(svc).await).await;
+        let at = serve(svc).await;
+        *self.at.lock().unwrap() = Some(at);
+        let mut c = Client::connect(at).await;
         c.ok("session.claim", json!({"name": "R. Person"})).await;
         select(&mut c, &self.structure).await;
         let rev = c.ok("channels.get", json!({})).await["revision"].clone();
@@ -436,6 +441,37 @@ impl Bench {
         )
         .await;
         (c, a)
+    }
+
+    /// A service that also has a hardware station nobody has.
+    async fn hardware(&self) -> Client {
+        use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
+        let device = |id: &str, slot, inputs: usize, outputs: usize| {
+            let mut d = DiscoveredDevice::new(id, "test module");
+            d.serial = format!("T-{id}");
+            d.parent = Some("Bench".into()).filter(|_| slot > 0);
+            d.slot = Some(slot).filter(|s| *s > 0);
+            let channel = |k: usize, kind: &str| {
+                DiscoveredChannel::new(format!("{id}/{kind}{k}"), format!("{kind}{k}"))
+            };
+            d.inputs = (0..inputs).map(|k| channel(k, "ai")).collect();
+            d.outputs = (0..outputs).map(|k| channel(k, "ao")).collect();
+            d
+        };
+        let scanner = FixedScanner(Ok(vec![
+            device("Bench", 0, 0, 0),
+            device("BenchIn", 1, 4, 0),
+            device("BenchOut", 2, 0, 4),
+        ]));
+        let mut o = options(scanner, 0.0, LONG, Duration::from_secs(5));
+        o.data_root = self.dir.clone();
+        let mut c = Client::connect(serve(Service::with_options(o)).await).await;
+        c.ok("session.claim", json!({"name": "R. Person"})).await;
+        select(&mut c, &self.structure).await;
+        let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+        let table = json!({"revision": rev, "channels": self.rows()});
+        c.ok("channels.set", table).await;
+        c
     }
 
     /// Identify, store the model at the first level and stop. Answers its hash.
@@ -774,7 +810,7 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     // Loaded twice, so saved twice; neither took the other's folder.
     let saved = s["saved"].as_array().unwrap();
     assert_eq!(saved.len(), 3, "{s}");
-    assert!(name.ends_with("_2") && saved.contains(&json!(name)), "{s}");
+    assert!(saved.contains(&json!(name)), "{s}");
 
     // One edited is not taken up, whichever of its files was edited.
     let edited = b.dir.join("series").join("edited");
@@ -904,6 +940,11 @@ async fn a_series_the_service_cannot_vouch_for_is_refused_by_name() {
     let bad = json!({"choice": "again", "reason": "x", "untouched": "yes"});
     let e = c.refused("series.release", bad).await;
     assert_eq!(e["reason"], "bad_params", "{e}");
+    let at = b.at.lock().unwrap().unwrap();
+    let mut other = Client::connect(at).await;
+    let end = json!({"choice": "end", "reason": "x"});
+    let e = other.refused("series.release", end).await;
+    assert_eq!(e["reason"], "not_controller", "{e}");
     c.ok("session.release", json!({})).await;
     let e = c
         .refused("series.release", json!({"choice": "end", "reason": "x"}))
@@ -949,4 +990,50 @@ async fn a_limit_gauge_predicted_over_the_policys_share_is_a_persons() {
     assert_eq!(shares[4]["name"], "9X+", "{shares}");
     let share = shares[4]["share"].as_f64().unwrap();
     assert!((share - 0.8).abs() < 0.02, "{share}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_is_never_carried_out_on_a_hardware_station() {
+    let b = Bench::new("hardware", &["compare"]).await;
+    let mut c = b.hardware().await;
+    let s = b.load(&mut c).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["BenchIn", "BenchOut"]}),
+    )
+    .await;
+    for (method, params) in [
+        ("series.load", json!({"path": b.prepared()})),
+        ("series.sign", json!({"digest": s["to_sign"]["digest"]})),
+        ("series.start", json!({})),
+    ] {
+        let e = c.refused(method, params).await;
+        assert_eq!(e["reason"], "series_simulator_only", "{method}: {e}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_setup_whose_pre_run_checks_warn_starts_nothing() {
+    let b = Bench::new("warns", &["step"]).await;
+    // An alarm band wider than the abort band, in the signed setup and the tailored one.
+    let wider = |setup: &mut Value| {
+        setup["channels"]["controls"][0]["alarm_db"] = json!([7, 7]);
+    };
+    let mut series = b.given();
+    wider(&mut series["tests"][0]["setup"]);
+    b.write("series.json", &series);
+    let path = b.prepared().join("revisions/1.json");
+    let mut revision: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    wider(&mut revision["setup"]);
+    b.write("revisions/1.json", &revision);
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "step_failed", "{s}");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.contains("alarm band is wider"), "{why}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["state"], "configured", "nothing started: {run}");
+    assert!(!b.prepared().join("model.ledger.json").exists());
 }

@@ -350,7 +350,7 @@ impl Service {
                 "A series is under way; stop it (series.stop) before loading another.",
             ));
         }
-        self.no_sequence_running()?;
+        self.series_may_run().await?;
         let path = protocol::named_str(params, "path")?.map(str::to_owned);
         let resume = protocol::named_str(params, "resume")?.map(str::to_owned);
         let loaded = match (path, resume) {
@@ -369,7 +369,15 @@ impl Service {
         Ok(self.series_status())
     }
 
-    fn no_sequence_running(&self) -> Result<(), MethodError> {
+    /// A series is carried out on the simulator, and never beside a sequence.
+    async fn series_may_run(&self) -> Result<(), MethodError> {
+        let kind = self.inner.lock().await.stations.selected().kind();
+        if kind != "sim" {
+            return Err(refused(
+                "series_simulator_only",
+                "A series runs on the simulator only, and a hardware station is selected.",
+            ));
+        }
         if self.sequence_runs() {
             return Err(refused(
                 "sequence_running",
@@ -600,7 +608,7 @@ impl Service {
             MethodError::bad_params("digest", "Name what is signed (\"digest\").")
         })?;
         let untouched = untouched_of(params)?;
-        self.no_sequence_running()?;
+        self.series_may_run().await?;
         self.series_act(conn, |r, now| {
             r.sign(&by, digest, now)?;
             untouched
@@ -615,7 +623,7 @@ impl Service {
         let by = self.series_person(conn, "Starting a series").await?;
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
-        self.no_sequence_running()?;
+        self.series_may_run().await?;
         self.series_act(conn, |r, now| r.start(&by, now))?;
         Ok(self.series_status())
     }
@@ -671,7 +679,9 @@ impl Service {
             .unwrap_or("")
             .to_owned();
         let untouched = untouched_of(params)?;
-        self.no_sequence_running()?;
+        if choice != Choice::End {
+            self.series_may_run().await?;
+        }
         let act = |r: &mut Runner, now: f64| {
             r.release(&by, choice, &reason, now)?;
             untouched
