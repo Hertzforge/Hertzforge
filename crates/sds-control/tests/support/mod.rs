@@ -504,6 +504,24 @@ pub fn logged<'a>(log: &'a [Value], key: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no entry with {key} {value} in the log: {log:?}"))
 }
 
+/// The log says that `verb`, a stop or an abort, was asked for, and calls it no fault. The
+/// station's own word on it is there only when the signal met it inside a call.
+#[allow(dead_code)]
+pub fn assert_requested_end(log: &[Value], verb: &str) {
+    let words = format!("The run's {verb} was asked for");
+    let said = |e: &&Value| e["kind"] == verb && e["text"].as_str().unwrap().contains(&words);
+    assert!(log.iter().filter(said).count() <= 1, "{verb}: {log:?}");
+    let asked = format!("{verb} requested by ");
+    assert!(log
+        .iter()
+        .any(|e| e["kind"] == "operator" && e["text"].as_str().unwrap().starts_with(&asked)));
+    for e in log {
+        let text = e["text"].as_str().unwrap();
+        assert_ne!(e["kind"], "trip", "{verb}: {e}");
+        assert!(!text.contains("faulted") && !text.contains("signal"), "{e}");
+    }
+}
+
 /// Each `(key, value)` names the run-folder log entries of one command (`kind`
 /// is the entry's kind; any other key is in its `data`): there is at least one,
 /// and every one names `by` as its sender.

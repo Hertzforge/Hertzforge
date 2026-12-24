@@ -15,7 +15,7 @@ use hertzforge_hal::{
 use hertzforge_hal_sim::plants::StandardPlant;
 use hertzforge_hal_sim::SimConfig;
 use hertzforge_mimo_random::{
-    LimitSpec, MimoEventKind, MimoRandomService, MimoState, MimoTripKind, ReferenceSpec,
+    LimitSpec, MimoEvent, MimoEventKind, MimoRandomService, MimoState, MimoTripKind, ReferenceSpec,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::HermitianStack;
@@ -44,6 +44,8 @@ struct Wire {
     dry: usize,
     /// How much more the structure answers than it did, as a fraction.
     louder: f32,
+    /// What the station refuses its next read with.
+    refusal: Option<&'static str>,
 }
 
 impl Backend for LongQueue {
@@ -79,6 +81,9 @@ impl Backend for LongQueue {
         self.inner.stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if let Some(why) = self.wire.lock().unwrap().refusal {
+            return Err(HalError::Io(why.into()));
+        }
         let n = out.len() / self.n_in * self.n_out;
         let mut due: Vec<f32> = self.queue.drain(..n.min(self.queue.len())).collect();
         {
@@ -201,6 +206,49 @@ fn service(tag: &str, test: Test) -> (MimoRandomService, Arc<Mutex<Wire>>) {
     )
     .expect("the service builds");
     (svc, wire)
+}
+
+/// A stop or an abort that somebody asked for reaches the run as the station's refusal. The
+/// log says what was asked for; only another refusal is a fault, and a trip.
+///
+/// RED-MUTATION: take the refusal of the run's own signal for a fault.
+#[test]
+fn a_requested_end_that_the_station_took_is_no_trip() {
+    let device = "device gone";
+    for (refusal, abort) in [
+        (hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL, Some(false)),
+        (hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL, Some(true)),
+        (device, None),
+    ] {
+        for engaged in [false, true] {
+            let (mut svc, wire) = service(&format!("asked-{abort:?}-{engaged}"), LONG);
+            if engaged {
+                svc.run_auto(0).unwrap();
+                assert!(svc.loop_tick().unwrap());
+            } else {
+                svc.start().unwrap();
+            }
+            wire.lock().unwrap().refusal = Some(refusal);
+            if engaged {
+                assert!(!svc.loop_tick().unwrap());
+            } else {
+                svc.noise_floor_step().ok();
+            }
+            assert_eq!(svc.state(), MimoState::Aborted);
+            let events = svc.log().events();
+            let ends: Vec<bool> = events
+                .iter()
+                .filter_map(|e| match e.kind {
+                    MimoEventKind::RequestedEnd { abort } => Some(abort),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ends, Vec::from_iter(abort), "{refusal}");
+            let tripped = |e: &MimoEvent| matches!(e.kind, MimoEventKind::Trip { .. });
+            assert_eq!(events.iter().any(tripped), abort.is_none(), "{refusal}");
+            assert_eq!(svc.trip().is_some(), abort.is_none(), "{refusal}");
+        }
+    }
 }
 
 /// Every loop judged on the way up and at full level is near its level, as on a station with

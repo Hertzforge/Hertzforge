@@ -1447,6 +1447,11 @@ impl MimoRandomService {
             }
         }
         if let Some(msg) = seg.faulted.clone() {
+            if let Some(abort) = requested_end(&msg) {
+                self.log.push(MimoEventKind::RequestedEnd { abort });
+                self.end_aborted();
+                return false;
+            }
             self.abort(MimoTripKind::Plant { message: msg });
             return false;
         }
@@ -2674,7 +2679,14 @@ impl MimoRandomService {
 
     /// The operator's abort: the drive to zero at once.
     pub fn abort_now(&mut self, why: &str) {
-        self.note(format!("Abort command: {why}"));
+        match requested_end(why) {
+            Some(abort) => self.log.push(MimoEventKind::RequestedEnd { abort }),
+            None => self.note(format!("Abort command: {why}")),
+        }
+        self.end_aborted();
+    }
+
+    fn end_aborted(&mut self) {
         if let Some(p) = self.plant_loop.as_mut() {
             p.suspend();
         }
@@ -2692,11 +2704,7 @@ impl MimoRandomService {
             record: record.clone(),
         });
         self.trip = Some(record);
-        if let Some(p) = self.plant_loop.as_mut() {
-            p.suspend();
-        }
-        self.transition(MimoState::Aborted);
-        self.finish_records();
+        self.end_aborted();
     }
 
     fn stop_for_law(&mut self, reason: MimoFaultReason) {

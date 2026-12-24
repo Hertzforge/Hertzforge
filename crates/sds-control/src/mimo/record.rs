@@ -1089,6 +1089,10 @@ pub fn event_entry(e: &MimoEvent) -> (&'static str, String, Value) {
             format!("the law's call was not used: {} ({detail})", reason.words()),
         ),
         MimoEventKind::Trip { record } => ("trip", record.kind.words()),
+        MimoEventKind::RequestedEnd { abort } => (
+            if *abort { "abort" } else { "stop" },
+            hertzforge_mimo_random::report::requested_end_words(*abort).to_owned(),
+        ),
         MimoEventKind::Record { path } => ("record", format!("recording to {path}")),
         MimoEventKind::Note { text } => return ("note", text.clone(), Value::Null),
         MimoEventKind::ControlExcluded { channel_index, ack } => (

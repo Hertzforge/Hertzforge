@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{logged, options, record_log, serve, Client};
+use support::{assert_requested_end, logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(600);
 const FS: f64 = 4096.0;
@@ -639,6 +639,26 @@ async fn a_run_takes_a_reference_file_that_stops_at_the_analysis_bandwidth() {
     let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A stop or an abort that somebody asks for is no fault of the station, in the identification
+/// and on the way up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_requested_end_is_logged_as_one_and_not_as_a_trip() {
+    for (phase, verb) in [("sysid", "stop"), ("sysid", "abort"), ("engaged", "abort")] {
+        let o = real_options(0.0, Duration::from_secs(600), Duration::from_secs(5));
+        let addr = serve(Service::with_options(o)).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let s = setup(json!([{"db": -6, "dwell_s": 600}, {"db": 0}]), 600.0, false);
+        c.ok("mimo_random.setup", json!({"setup": s})).await;
+        c.ok("mimo_random.start", json!({})).await;
+        wait_mimo(&mut c, phase, |d| d["phase"] == phase).await;
+        c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+        let end = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(end["end"]["outcome"], format!("operator_{verb}"), "{end}");
+        assert_requested_end(&record_log(&end).await, verb);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

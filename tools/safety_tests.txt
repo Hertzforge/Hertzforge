@@ -933,3 +933,4 @@ hertzforge-station      src/lanxi.rs                          lanxi_modules_that
 sds-control             src/station.rs                        a_lanxi_plan_with_an_output_is_refused_at_the_build       arm-gate      a run that binds a LAN-XI output is refused before the module is opened
 sds-control             tests/lanxi_station.rs                a_run_that_drives_is_refused_on_a_lanxi_module            arm-gate      a run that drives is refused on a LAN-XI module and never simulated
 sds-control             tests/lanxi_station.rs                a_lanxi_address_is_one_modules_and_never_a_name           checked-input a LAN-XI address is one IPv4 address, checked before anything connects
+hertzforge-mimo-random  tests/long_delay.rs                    a_requested_end_that_the_station_took_is_no_trip          abort-to-zero  a stop or an abort somebody asked for is logged as that, and any other refusal of the station still trips the run
