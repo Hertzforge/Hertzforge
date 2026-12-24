@@ -18,9 +18,9 @@ import type {
 	TwrState,
 	TwrTrip
 } from '$lib/protocol/twr';
-import type { Status } from '$lib/protocol/types';
+import type { RandomModelPhase, Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
-import { db, type LevelStatus } from '../words';
+import { MODEL_PHASE_WORDS, db, modelRunNow, type LevelStatus } from '../words';
 
 export const TWR_OUTCOME_WORDS: Record<TwrOutcome, string> = {
 	completed: 'Completed',
@@ -52,7 +52,8 @@ export const TWR_STATE_WORDS: Record<TwrRunState, string> = {
 	finished: 'Finished'
 };
 
-export const TWR_PHASE_WORDS: Record<TwrPhase, string> = {
+export const TWR_PHASE_WORDS: Record<TwrPhase | RandomModelPhase, string> = {
+	...MODEL_PHASE_WORDS,
 	idle: 'Idle',
 	feasibility_blocked: 'Over a feasibility ceiling',
 	armed: 'Station open, nothing driven',
@@ -77,6 +78,7 @@ export const TWR_TRIP_WORDS: Record<TwrTrip['kind'], string> = {
 	coverage: 'Reference Coverage',
 	divergence: 'Divergence Abort',
 	not_converged: 'Iteration Limit',
+	input_overload: 'Input Overload',
 	law_fault: 'Control Law Stop'
 };
 
@@ -133,7 +135,7 @@ export function twrLevelStatus(s: TwrRunNow | null, excitation: 'random' | 'log_
 		case 'armed':
 			return { mark: 'armed', text: 'Armed, nothing driven', tone: 'info' };
 		case 'review':
-			return { mark: 'hold', text: 'Holding for review', tone: 'info' };
+			return modelRunNow(s?.phase) ?? { mark: 'hold', text: 'Holding for review', tone: 'info' };
 		case 'held':
 			return { mark: 'hold', text: 'Holding: the identification did not reach its coherence floor', tone: 'warn' };
 		case 'stopping':
@@ -277,6 +279,8 @@ export function twrTripFacts(trip: TwrTrip): { label: string; value: string }[] 
 			return [...at, { label: 'Plays with a growing error', value: String(trip.plays) }, { label: 'Error', value: pct(trip.error_pct) }];
 		case 'not_converged':
 			return [...at, { label: 'Correction plays', value: String(trip.iterations) }, { label: 'Error', value: pct(trip.error_pct) }, { label: 'Gate', value: pct(trip.gate_pct) }];
+		case 'input_overload':
+			return [...at, { label: 'Channel', value: String(trip.channel) }, { label: 'Read', value: num(trip.value, 4) }, { label: 'Overloads at', value: num(trip.limit, 4) }];
 		case 'law_fault':
 			return [...at, { label: 'Why', value: TWR_LAW_FAULT_WORDS[trip.reason] ?? trip.reason }, { label: 'In a row', value: String(trip.consecutive) }];
 	}

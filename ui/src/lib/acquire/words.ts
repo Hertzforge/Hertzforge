@@ -11,6 +11,7 @@ import type {
 	LawFaultReason,
 	LogKind,
 	RandomLiveHead,
+	RandomModelPhase,
 	RandomOutcome,
 	RandomPhase,
 	RandomRunState,
@@ -62,7 +63,20 @@ export const STATE_WORDS: Record<RandomRunState, string> = {
 	finished: 'Finished'
 };
 
-const PHASE_WORDS: Record<RandomPhase, string> = {
+/** The phases every test type has while it starts from a stored model. */
+export const MODEL_PHASE_WORDS: Record<RandomModelPhase, string> = {
+	model_check: 'Holding for the check of the stored model',
+	check_burst: 'Check of the stored model'
+};
+
+/** What a run is doing in one of those phases, for the line above the plots; null in any other. */
+export function modelRunNow(phase: string | null | undefined): { mark: 'hold' | 'identify'; text: string; tone: 'info' } | null {
+	if (phase === 'model_check') return { mark: 'hold', text: 'Holding for the check of the stored model, nothing driving', tone: 'info' };
+	if (phase === 'check_burst') return { mark: 'identify', text: 'Playing the check of the stored model at a low level', tone: 'info' };
+	return null;
+}
+
+const PHASE_WORDS: Record<RandomPhase | RandomModelPhase, string> = {
 	idle: 'Idle',
 	feasibility_blocked: 'Exceeds the shaker ratings',
 	armed: 'Station open, nothing driven',
@@ -74,7 +88,8 @@ const PHASE_WORDS: Record<RandomPhase, string> = {
 	ramping_down: 'Ramping down',
 	stopped: 'Stopped',
 	aborted: 'Aborted',
-	coherence_hold: 'Held at the coherence check'
+	coherence_hold: 'Held at the coherence check',
+	...MODEL_PHASE_WORDS
 };
 
 /** The controller's phase in words; a phase this shell does not know is shown as named. */
@@ -207,7 +222,7 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 		case 'armed':
 			return { mark: 'armed', text: 'Armed, nothing driving', tone: 'info' };
 		case 'review':
-			return { mark: 'hold', text: 'Holding for review', tone: 'info' };
+			return modelRunNow(run?.phase) ?? { mark: 'hold', text: 'Holding for review', tone: 'info' };
 		case 'stopping':
 			return { mark: 'stop', text: f?.level_db !== null && f?.level_db !== undefined ? `Stopping, ramping down from ${db(f.level_db)}` : 'Stopping', tone: 'info' };
 		case 'finished': {
@@ -219,6 +234,8 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 		case 'running':
 			break;
 	}
+	const now = modelRunNow(run?.phase);
+	if (now) return now;
 	if (run?.phase === 'sysid') return { mark: 'identify', text: `Identifying the system at ${db(run.level_db)} against the reference`, tone: 'info' };
 	if (run?.phase === 'coherence_gate') return { mark: 'identify', text: 'Checking the coherence', tone: 'info' };
 	if (ramping(f)) return { mark: 'ramp', text: `Ramping to ${db(f?.commanded_db)}`, tone: 'info' };
@@ -343,7 +360,11 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	no_check_left: 'No Check Is Left in This Run',
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
-	person_only: 'Only a Person Can Do This'
+	person_only: 'Only a Person Can Do This',
+	model_is_refresh: 'This Is a Refresh of Another Model',
+	model_hardware_off: 'Not Offered on Hardware',
+	no_recent_check: 'No Recent Check Can Stand In',
+	start_at_level_not_offered: 'This Test Type Has No Start at Level'
 };
 
 /** Why a live law parameter was not changed (`adjust_refused`'s `why`). */

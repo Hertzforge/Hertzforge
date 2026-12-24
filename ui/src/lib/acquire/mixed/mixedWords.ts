@@ -7,9 +7,9 @@
  */
 
 import type { MixedConfig, MixedDerived, MixedToneJudging, MixedLawFaultReason, MixedLiveHead, MixedOutcome, MixedPart, MixedPartKind, MixedPartRow, MixedPhase, MixedSchedule, MixedState, MixedTrip } from '$lib/protocol/mixed';
-import type { Status } from '$lib/protocol/types';
+import type { RandomModelPhase, Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
-import { db, LAW_FAULT_WORDS, type LevelStatus } from '../words';
+import { MODEL_PHASE_WORDS, db, LAW_FAULT_WORDS, modelRunNow, type LevelStatus } from '../words';
 import { hz, SINE_LAW_FAULT_WORDS } from '../sine/sineWords';
 
 export { hz };
@@ -32,7 +32,8 @@ export function mixedOutcomeTone(outcome: MixedOutcome): Status {
 	return 'fail';
 }
 
-export const MIXED_PHASE_WORDS: Record<MixedPhase, string> = {
+export const MIXED_PHASE_WORDS: Record<MixedPhase | RandomModelPhase, string> = {
+	...MODEL_PHASE_WORDS,
 	idle: 'Idle',
 	feasibility_blocked: 'Exceeds the shaker ratings',
 	armed: 'Station open, nothing driven',
@@ -60,7 +61,9 @@ export const MIXED_TRIP_WORDS: Record<MixedTrip['kind'], string> = {
 	oscillator_range: 'Frequency Out of Range',
 	kinematic: 'Kinematic Abort',
 	drive_vpk: 'Drive Abort',
-	drive_vrms: 'Random Drive Abort',
+	random_vrms: 'Random Drive Abort',
+	overload: 'Input Overload',
+	station: 'Station Failed',
 	watchdog: 'Input Watchdog'
 };
 
@@ -322,7 +325,7 @@ export function mixedTripFacts(trip: MixedTrip, partName: (id: string) => string
 			put('Drive', trip.vpk, 'V pk');
 			put('Drive abort', trip.abort_vpk, 'V pk');
 			return out;
-		case 'drive_vrms':
+		case 'random_vrms':
 			put('Random drive', trip.realized_vrms, 'V rms');
 			put('Drive abort', trip.limit_vrms, 'V rms');
 			return out;
@@ -330,6 +333,12 @@ export function mixedTripFacts(trip: MixedTrip, partName: (id: string) => string
 			put('Channel', trip.channel, '', 4);
 			put('Read', trip.value, trip.axis ?? '');
 			put('Limit', trip.limit, trip.axis ?? '');
+			return out;
+		case 'overload':
+			put('Channel', trip.channel, '', 4);
+			return out;
+		case 'station':
+			out.push({ label: 'Station', value: trip.message });
 			return out;
 	}
 	return out;
@@ -349,7 +358,7 @@ export function mixedLevelStatus(s: MixedState | null, live: MixedLiveHead | nul
 		case 'armed':
 			return { mark: 'armed', text: 'Armed, nothing driven', tone: 'info' };
 		case 'review':
-			return { mark: 'hold', text: 'Holding for review', tone: 'info' };
+			return modelRunNow(s?.phase) ?? { mark: 'hold', text: 'Holding for review', tone: 'info' };
 		case 'stopping': {
 			const from = f?.level_db ?? s?.level_db ?? null;
 			return { mark: 'stop', text: from !== null ? `Stopping, every part ramping down from ${db(from)}` : 'Stopping, every part ramping down', tone: 'info' };
@@ -364,6 +373,8 @@ export function mixedLevelStatus(s: MixedState | null, live: MixedLiveHead | nul
 			break;
 	}
 	const phase = s?.phase ?? f?.phase;
+	const now = modelRunNow(phase);
+	if (now) return now;
 	if (phase === 'sysid') return { mark: 'identify', text: 'Identifying the system with a noise burst', tone: 'info' };
 	if (phase === 'coherence_gate') return { mark: 'identify', text: 'Checking the coherence', tone: 'info' };
 	if (s?.held ?? f?.held) return { mark: 'hold', text: 'Held: every part at its frequency and level', tone: 'info' };
