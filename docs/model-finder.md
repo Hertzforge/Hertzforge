@@ -164,6 +164,18 @@ not a test.
 No line of a drive may stand more than 10 dB over the median of the lines a third of an octave
 around it, so an anti-resonance in the model cannot call for a spike.
 
+### The Station's Delay and Short Frames
+
+The response comes some samples after its drive: what the station holds in its buffers, and the article's own answer. The
+drives are moved by that delay before they are paired with the responses. It is found in the first survey, on the last 8192
+samples however short the frame, and can be up to 4096 samples. Until the record is that long the survey does not start to
+average, which takes 8 seconds at 1024 Hz. After every change of level the engine waits one frame length, or twice the delay
+when that is longer.
+
+A frame may therefore be shorter than the delay. It should still be long enough to put several lines across the narrowest
+resonance, and with a short frame there is less time between looks and more scatter in each. When the gauges do not
+follow the drives at all in the first survey (a median coherence under 0.5), the run stops before the climb and says so.
+
 ## After Each Burst
 
 The level is written into the model at the response it **reached**, not the response it asked for.
@@ -179,6 +191,9 @@ Each step gets a verdict:
 | Level dependent and smooth | Over that, and the difference is at the resonances: each moved by at most 2 percent and 3 dB, the way it moved last time | The next level, or a half step first when a change is over half its bound |
 | Abrupt | Anything else: a larger move, a resonance that turned back, appeared or went, a change of more than 2 dB away from the resonances, a drop in coherence | The run waits for a person |
 | Not judged | The scatter of the averages would need a band over 2.5 times its width | The run waits for a person |
+
+A step that is level dependent and smooth says why it was not as predicted: the gauge whose error passed its band, and each
+resonance that moved or changed its peak, beside the bound for one step.
 
 A burst is a short average, so each of these is read with the scatter of the frames in hand:
 
@@ -245,6 +260,29 @@ The model holds the first survey and every level a burst left, and the record of
 burst with its outcome, its worst line, its verdict and the lines each protection lowered; the
 protections in force; the exposure; and what the operator was told. See the section Climb in
 `docs/article-model.md`. The same setup and seed on the simulator give the same model.
+
+## Following a Climb While It Runs
+
+A host reads the engine between two steps, and reading changes nothing in the run:
+
+| Call | What it gives |
+|---|---|
+| `playing()` | The burst in progress: its level and kind, the entry level it is at, frames done and planned, what held it, and what was predicted for it |
+| `upcoming()` | The bursts still to come, with half steps and retries. The last burst with narrow dips is listed when it is switched on, though it may not be played |
+| `running_spectrum()` | The averages so far at the present level, and the line nearest to its limit |
+| `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, and the share of each shaker rating |
+| `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
+| `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
+| `stopped_at()` | After an abort: how many samples of its frame the station had returned |
+
+**A stop at once, and how to test it.** The engine plays a whole frame length in one call. An abort that has to act inside a
+frame must act on the station, from the host: the station's own stop, and an error to the engine's next read.
+`stopped_at()` then has fewer samples than a frame. An abort asked of the engine itself comes between two frames, and
+`stopped_at()` has as many. A simulator plays a frame faster than an abort from another thread can land in it, so
+a test has to place the abort by samples and not by time: a station that sets the host's abort signal after a given number of
+samples have been read. The test asserts that the stop came inside the frame, within one block of the signal,
+and that nothing is driven after it. The crate's own test does this with a station of its own
+(`an_abort_inside_a_frame_stops_the_drives_there`).
 
 ## What Is Not Proven
 
