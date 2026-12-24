@@ -204,6 +204,20 @@ async fn explorer_a_run_through_the_protocol_from_configure_to_stop() {
     assert!(again["points"].is_null() || again["revision"] != rev);
     let cl = c.ok("explorer.survey.clear", json!({})).await;
     assert!(cl["revision"].as_u64().unwrap() > rev.as_u64().unwrap());
+    // The record keeps a survey only when it has points: wait for one made after the
+    // clear (a later revision), so the stop below does not come before it.
+    let cleared = cl["revision"].as_u64().unwrap();
+    let t0 = std::time::Instant::now();
+    loop {
+        let sv = c.ok("explorer.survey", json!({})).await;
+        if sv["revision"].as_u64().unwrap() > cleared
+            && sv["points"].as_array().is_some_and(|p| !p.is_empty())
+        {
+            break;
+        }
+        assert!(t0.elapsed() < LONG, "no point after the clear: {sv}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // The live frame reaches a connection without a subscription.
     c.wait_for("explorer.live", LONG, |e| e.topic() == "explorer.live")
