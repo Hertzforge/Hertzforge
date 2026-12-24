@@ -1651,6 +1651,10 @@
                "no_control_channel", "weight_unknown_channel", "weights_sum_not_positive",
                "max_lines_out_zero", "abort_above_ceiling",
                "limit_unknown_channel", "limit_rows_not_ascending",
+               "virtual_limit_shape", "virtual_limit_refused",
+               "virtual_limit_under_reference", "virtual_limit_out_of_reach",
+               "limit_trips_by_scatter",
+               "reference_motions_not_held", "reference_motions_unread",
                "out_of_range",
                "control_unknown_channel", "drive_unknown_channel", "duplicate_channel",
                "no_drive_channel", "transform_shape", "transform_rank_deficient",
@@ -3954,6 +3958,13 @@
                 "ceiling": {"type": "number", "exclusiveMinimum": 0},
                 "abort_margin_db": {"type": "number", "exclusiveMinimum": 0}
               }}},
+            "virtual_limits": {"type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/mimoVirtualLimit"}},
+            "reference_limits": {
+              "type": ["object", "null"], "required": ["sha256"], "additionalProperties": false,
+              "properties": {
+                "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+                "abort_margin_db": {"type": "number", "exclusiveMinimum": 0}
+              }},
             "article_mass_lb": {"type": "number", "minimum": 0}
           }
         },
@@ -4066,6 +4077,39 @@
         "condition": {"type": ["number", "null"], "minimum": 1}
       }
     },
+    "mimoVirtualLimit": {
+      "type": "object", "required": ["label", "weights", "ceiling"], "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "weights": {"type": "array", "minItems": 1, "maxItems": 72, "items": {"type": "number"}},
+        "weights_im": {"type": "array", "minItems": 1, "maxItems": 72, "items": {"type": "number"}},
+        "unit": {"type": "string"},
+        "ceiling": {"oneOf": [
+          {"type": "number", "exclusiveMinimum": 0},
+          {"type": "array", "minItems": 2, "maxItems": 65536, "items": {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "exclusiveMinimum": 0}}}
+        ]},
+        "abort_margin_db": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "mimoVirtualLimitInForce": {
+      "type": "object",
+      "required": ["label", "source", "unit", "controls", "weights", "ceiling_low", "ceiling_high", "abort_margin_db", "headroom_low_db", "headroom_high_db"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "source": {"enum": ["setup", "reference"]},
+        "unit": {"type": "string"},
+        "controls": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "weights": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "weights_im": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "ceiling_low": {"type": "number", "exclusiveMinimum": 0},
+        "ceiling_high": {"type": "number", "exclusiveMinimum": 0},
+        "abort_margin_db": {"type": "number", "exclusiveMinimum": 0},
+        "headroom_low_db": {"type": ["number", "null"]},
+        "headroom_high_db": {"type": ["number", "null"]}
+      }
+    },
     "mimoValidation": {
       "type": "object",
       "required": ["ok", "errors", "warnings", "shape", "transforms", "reference", "feasibility", "law"],
@@ -4113,6 +4157,25 @@
             "predicted_vrms": {"type": ["number", "null"], "minimum": 0},
             "message": {"type": "string", "minLength": 1}
           }}},
+        "limits": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["channel", "label", "unit", "ceiling", "abort_margin_db"],
+          "additionalProperties": false,
+          "properties": {
+            "channel": {"type": "integer", "minimum": 0},
+            "label": {"type": "string", "minLength": 1},
+            "unit": {"type": "string"},
+            "ceiling": {"type": "number", "exclusiveMinimum": 0},
+            "abort_margin_db": {"type": "number", "exclusiveMinimum": 0}
+          }}},
+        "virtual_limits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mimoVirtualLimitInForce"}},
+        "reference_motions": {
+          "type": "object", "required": ["sha256", "motions", "held"], "additionalProperties": false,
+          "properties": {
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "motions": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "held": {"type": "boolean"}
+          }
+        },
         "law": {
           "type": ["object", "null"], "required": ["id", "name", "version", "sha256", "admitted"], "additionalProperties": false,
           "properties": {

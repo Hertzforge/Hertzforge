@@ -16,7 +16,8 @@
 //! conjugated), values in the channels' own units as the table names them: the
 //! analysis side converts.
 
-use super::setup::{ControlSpace, MimoSetup, Reference};
+use super::limits::GridLimit;
+use super::setup::{ControlRow, ControlSpace, MimoSetup, Reference};
 use crate::protocol::num;
 use crate::random::record::{self as rrec, Described};
 use crate::record::outcome::{judge_band, Judged, Outcome};
@@ -25,7 +26,9 @@ use crate::station::source_of;
 use crate::table::unit_name;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{Caps, DiscoveredDevice};
-use hertzforge_mimo_random::{IdentificationSet, KeptLawCall, KeptLoop, MimoEvent, MimoEventKind};
+use hertzforge_mimo_random::{
+    IdentificationSet, KeptLawCall, KeptLoop, MimoEvent, MimoEventKind, VirtualLimitTrace,
+};
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
 use serde_json::{json, Map, Value};
@@ -55,6 +58,8 @@ pub struct ArmFacts<'a> {
     pub df_hz: f64,
     /// Where the reference came from, in words.
     pub reference_source: &'a str,
+    /// The virtual limits as the run holds them.
+    pub virtual_limits: &'a [GridLimit],
     /// The controller's own settings as it armed (`MimoRandomService::config_json`).
     pub controller: Value,
     pub setup_hash: String,
@@ -141,7 +146,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
     let c = &s.control;
     let lines = e.n_pts / 2 + 1;
     let loop_s = s.loop_s();
-    json!({
+    let mut out = json!({
         "config": s.raw,
         "resolved": {
             "title": s.title,
@@ -195,7 +200,15 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "drives": s.drives.len(),
             "snapshot_every_s": num(SNAPSHOT_EVERY_S),
         },
-    })
+    });
+    if !f.virtual_limits.is_empty() {
+        out["resolved"]["channels"]["virtual_limits"] = f
+            .virtual_limits
+            .iter()
+            .map(|l| l.describe(s, f.band))
+            .collect();
+    }
+    out
 }
 
 /// The record a MIMO Random run begins with, at arm.
@@ -793,6 +806,101 @@ pub fn loop_results(
         ));
     }
     out
+}
+
+/// The virtual limits over the run (`virtual_limits`), written once at its end: each
+/// one's weights and ceiling, the loops it acted on per line, and what it measured at
+/// full level.
+pub fn virtual_limits_result(
+    limits: &[GridLimit],
+    trace: &VirtualLimitTrace,
+    controls: &[ControlRow],
+    band: (usize, usize),
+    df: f64,
+) -> Described {
+    let (n, lb) = (limits.len(), band.1 - band.0);
+    let mut d = described(
+        "virtual_limits",
+        band,
+        df,
+        json!({"responses": limits.iter().map(|l| l.row.label.clone()).collect::<Vec<_>>()}),
+    );
+    d.insert(
+        "description".into(),
+        Value::from(
+            "each virtual limit, a linear combination of the control channels held under a \
+             ceiling: its weights over the controls and its ceiling at full level; the loops on \
+             which the drive proposed for a line was predicted over the ceiling, and so scaled \
+             down there; and its measured spectral density on the last loop at full level and \
+             the highest of any loop at full level (NaN when no loop was)",
+        ),
+    );
+    d.insert(
+        "limits".into(),
+        limits
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let acted: Vec<u32> = (band.0..band.1)
+                    .map(|k| trace.loops_acted[k * n + i])
+                    .collect();
+                json!({"label": l.row.label, "source": l.source, "unit": l.row.unit,
+                       "abort_margin_db": num(l.row.abort_margin_db),
+                       "lines_acted": acted.iter().filter(|&&x| x > 0).count(),
+                       "most_loops_on_a_line": acted.iter().max()})
+            })
+            .collect(),
+    );
+    d.insert(
+        "controls".into(),
+        controls.iter().map(|c| c.channel).collect(),
+    );
+    let weights = limits
+        .iter()
+        .flat_map(|l| l.row.weights.iter().map(|w| (w.re, w.im)))
+        .collect();
+    // One array holds every limit's level; each has its own unit, in `limits`.
+    let unit = match limits {
+        [first, rest @ ..] if rest.iter().all(|l| l.row.unit == first.row.unit) => {
+            if first.row.unit.is_empty() {
+                String::new()
+            } else {
+                rrec::psd_unit(&first.row.unit)
+            }
+        }
+        _ => String::new(),
+    };
+    let ceiling: Vec<f64> = limits
+        .iter()
+        .flat_map(|l| {
+            (band.0..band.1).map(move |k| match l.ceiling_psd.as_slice() {
+                [one] => *one,
+                each => each[k],
+            })
+        })
+        .collect();
+    let acted: Vec<f64> = trace.loops_acted.iter().map(|&x| f64::from(x)).collect();
+    (
+        "virtual_limits".into(),
+        d,
+        vec![
+            c16s("weights", vec![n, controls.len()], "", weights),
+            f64s("ceiling", vec![n, lb], &unit, ceiling),
+            f64s("loops_acted", vec![n, lb], "", per_line(&acted, n, band)),
+            f64s(
+                "psd_last",
+                vec![n, lb],
+                &unit,
+                per_line(&trace.psd_last, n, band),
+            ),
+            f64s(
+                "psd_highest",
+                vec![n, lb],
+                &unit,
+                per_line(&trace.psd_highest, n, band),
+            ),
+        ],
+    )
 }
 
 /// The full spectral matrices of one loop at full level, each a record of a result

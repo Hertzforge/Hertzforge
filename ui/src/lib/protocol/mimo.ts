@@ -130,9 +130,58 @@ export interface MimoControl {
 	abort_bands_per_octave?: number;
 }
 
+/** A ceiling on a linear combination of the controls. */
+export interface MimoVirtualLimitRow {
+	label: string;
+	/** One per control, in their order. */
+	weights: number[];
+	weights_im?: number[];
+	unit?: string;
+	/** One density, or [frequency, density] points over the controlled band. */
+	ceiling: number | [number, number][];
+	abort_margin_db?: number;
+}
+
+/** A virtual limit as the run would hold it. */
+export interface MimoVirtualLimitInForce {
+	label: string;
+	source: 'setup' | 'reference';
+	unit: string;
+	/** The name of the control each weight is for. */
+	controls: string[];
+	weights: number[];
+	weights_im?: number[];
+	ceiling_low: number;
+	ceiling_high: number;
+	abort_margin_db: number;
+	/**
+	 * The ceiling over the level the reference gives the combination at full level, the least and
+	 * the greatest over the band; null when the reference does not say that level.
+	 */
+	headroom_low_db: number | null;
+	headroom_high_db: number | null;
+}
+
+/** A limit channel as the run would hold it; the ceiling in the channel's unit squared per hertz. */
+export interface MimoLimitInForce {
+	channel: number;
+	label: string;
+	unit: string;
+	ceiling: number;
+	abort_margin_db: number;
+}
+
 export interface MimoSetup {
 	title?: string;
-	channels: { controls: MimoControlRow[]; drives: MimoDriveRow[]; limits?: MimoLimitRow[]; article_mass_lb?: number };
+	channels: {
+		controls: MimoControlRow[];
+		drives: MimoDriveRow[];
+		limits?: MimoLimitRow[];
+		virtual_limits?: MimoVirtualLimitRow[];
+		/** Hold the limited motions a reference folder carries beside its reference, by that file's hash. */
+		reference_limits?: { sha256: string; abort_margin_db?: number } | null;
+		article_mass_lb?: number;
+	};
 	space?: MimoSpace;
 	reference: MimoReference;
 	law?: MimoLawChoice;
@@ -191,6 +240,12 @@ export interface MimoValidation {
 		message: string;
 	}[];
 	law: { id: string; name: string; version: string; sha256: string | null; admitted: boolean } | null;
+	/** The limit channels, present when the setup has any and no error. */
+	limits?: MimoLimitInForce[];
+	/** Present when the setup has any. */
+	virtual_limits?: MimoVirtualLimitInForce[];
+	/** The limited motions in the file beside the reference, when it carries any. */
+	reference_motions?: { sha256: string; motions: string[]; held: boolean };
 }
 
 export interface MimoSetupResult {

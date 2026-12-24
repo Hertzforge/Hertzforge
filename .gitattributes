@@ -11,3 +11,5 @@ crates/hertzforge-twr/tests/data/twr_trace*.txt -text
 # the protocol description is generated and compared byte for byte against the generator's output
 # (crates/sds-control/tests/interface.rs): never converted to CRLF on checkout
 schema/interface.json -text
+# reference folders are read by the SHA-256 of their files: never converted to CRLF on checkout
+crates/sds-control/tests/fixtures/table_references/*/* -text

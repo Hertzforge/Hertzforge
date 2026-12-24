@@ -69,7 +69,8 @@ row gets a role:
 | Limit | A monitored response the controller holds under its own ceiling | The PSD ceiling at full level, and the margin above it that aborts (by default 3 dB) |
 | Monitor | A response that is recorded and shown only | Unit and sensitivity |
 
-A limit channel is a monitor row with a limit entered. Control names must be distinct, since the
+A limit channel is a monitor row with a limit entered. A limit can also be put on a combination of
+the controls: see [Virtual limits](#virtual-limits). Control names must be distinct, since the
 reference and its tables are kept by name. The test article mass, entered at the foot of the
 table, is split equally across the shakers for the feasibility check.
 
@@ -348,8 +349,75 @@ has 120 s, once, with the outputs stopped; a first solve that takes longer is no
 goes no further. This budget is not a setting on this page yet.
 
 A cap on one drive is applied so that the drive matrix stays realizable and every pair's coherence
-is unchanged. Limit channels are protected the same way: where a limit channel's predicted PSD would
-pass its ceiling on a line, the whole drive on that line is scaled down.
+is unchanged. Limit channels act the same way on the drives the law computes: where a limit
+channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
+down. During system identification there is no prediction yet, and only the measured abort acts.
+
+### Virtual limits
+
+A virtual limit holds a linear combination of the control channels under a ceiling: for example a
+table's yaw, which the reference leaves out and which should still stay under a level. It is one
+weight per control, a name and a ceiling, and it acts as a limit channel does:
+
+- **Predicted, on every drive the law computes.** Before such a drive is played, the combination's
+  response to it is predicted from the identified FRF. On a line where the prediction is over the
+  ceiling the whole drive on that line is scaled down until it is not. Every drive comes down
+  together there, so the controlled motions come down with it.
+- **Measured, whenever the drives play.** When the measured level goes past the ceiling by the
+  abort margin (3 dB by default), the run aborts. During system identification the drive is not
+  the law's and nothing is predicted yet, so this abort is the only thing that acts on the limit.
+
+A limit on one control with a weight of 1 is the same as a limit channel on that response.
+
+- The ceiling is one PSD at full level, or a list of frequency and PSD points that covers the
+  controlled band, straight between them on logarithmic axes.
+- The combination is worked out from the controls only. A control that a virtual limit reads cannot
+  be excluded at the gate.
+- A reference written in table coordinates can carry limited motions beside it, in the file
+  `table_coordinates.json` in its folder. The setup asks for them by that file's checksum. The
+  file's sensors must be the control channels, in the same order and by name: each sensor has the
+  name of its channel, or the channel's node and direction (`12X+`). The controller works out each
+  motion's weights from the sensors' positions and directions, and checks them against the setup's
+  own transformation and the weights the file states. A file that does not match is refused before
+  arming, and the message names the channels.
+- Limited motions are held only when the setup asks. When a reference carries them and the setup
+  does not, its check warns and names them ("carried by the reference, not held in this run").
+- **Limits on Combinations of Controls**, under Channels, has the editor: a name, a unit, a weight
+  for each control, one ceiling or a spectrum, and the abort margin. When the reference's folder
+  carries limited motions, the choice to hold them is there too, off unless switched on, with a
+  warning naming them while it is off.
+- **Limits in Force** lists every limit channel and virtual limit as the service resolved it: what
+  it is on, its ceiling, its margin, and whether it came from the setup or from the reference's file
+  (with the start of that file's SHA-256). It is shown before arming and beside the run, and it is
+  read from the service, so a limit another client set is listed too.
+- The setup's check states each virtual limit's **headroom**: how far its ceiling is over the level
+  the reference itself gives the combination at full level, the least and the greatest over the
+  band, in dB. The editor shows it beside the limit. It warns in two cases and changes nothing:
+  - The reference is over the ceiling on some line. The limit will then hold the drive down there
+    from the start, and the controlled levels with it. The warning says by how much and on how many
+    lines.
+  - The ceiling is more than 30 dB over that level on every line. The limit cannot act unless the
+    response rises that much, which more often means a slip in the weights, the ceiling or a unit
+    than a real limit. The 30 dB is this project's own number: room left on purpose is some 10 or
+    20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band,
+    and degrees taken for radians are 35 dB.
+- The reference does not always say that level. Under virtual control it covers the controlled
+  motions only, so for a motion it leaves out, such as a limited yaw, the headroom is not known and
+  neither warning is given.
+- Weights so large or so small that no level can be worked out from them are refused.
+- A limit is held on what the controls measure. Motion the controls do not see is not limited.
+- The measured abort judges one loop's own estimate, which scatters. A level held exactly at its
+  ceiling reads past the margin now and then by that scatter alone, and stops a run that is within
+  its limit: with 8 frames per loop and a 3 dB margin, one line does in about 1 loop in 80, and
+  some line of 20 in 1 loop in 5. The setup's check works this out for limit channels and virtual
+  limits and warns when the chance over 100 loops, with 20 lines at the ceiling, is above 1 %.
+  Those three numbers are this project's own; no standard sets them. The warning states the frames
+  per loop or the margin that would bring the chance to 1 % or under, and changes neither.
+
+A limit, of either kind, that has to hold the drive down on 10 or more lines for many loops can end
+the run. The default law keeps asking for the drive the limit takes away, and the cap divergence
+abort then stops it. Lower the reference, or leave the motion more room, when the prediction shows
+a limit acting over a wide part of the band.
 
 ## Schedule
 
@@ -517,7 +585,7 @@ The controller also ends a run on its own:
 | Protection | What trips it |
 |---|---|
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
-| Limit | A limit channel's measured PSD beyond its ceiling by the abort margin |
+| Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
 | Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
 | Kinematic and input overload | As in single-output Random |
@@ -559,6 +627,8 @@ run id (`20261113-140000_mimo_random_m-0003`); a folder is never written over. T
   spectrum, with the setup hash they were measured on,
 - each loop's drive spectra and summary (errors, drive rms, what the guards did, timing), and each
   judged loop's control spectra and error against the reference,
+- each virtual limit's weights and ceiling, the loops it acted on for each line, and its last and
+  highest measured spectrum at full level; each loop's summary names the limits that acted,
 - the full control and drive spectral matrices at the first and last loop at full level and every
   30 seconds,
 - every call made to the law, with the inputs that change from call to call and the drive it

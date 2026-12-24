@@ -21,6 +21,7 @@ import {
 	livePairs,
 	matrixFromCsv,
 	parseGrid,
+	newVirtualLimit,
 	pasteInto,
 	emptyMatrix,
 	resize,
@@ -28,6 +29,7 @@ import {
 	sectionOf,
 	settingErrors,
 	spaceErrors,
+	strayWeights,
 	testChannels,
 	toWireSetup,
 	ensureDofBands,
@@ -260,6 +262,59 @@ describe('the law form from its manifest', () => {
 		expect(lawParamError(LAW.params[4], [1, 11])).toBe('From 0 to 10.');
 		expect(lawParamError(LAW.params[5], [[100, 0], [50, 0]])).toContain('rise');
 		expect(lawParamError(LAW.params[1], 0.5)).toBeNull();
+	});
+});
+
+describe('virtual limits', () => {
+	const REF = { kind: 'file', path: '/r', sha256: 'b'.repeat(64) } as const;
+	const limited = () => {
+		const { rows, d } = bench();
+		d.virtual_limits.push({ ...newVirtualLimit(d), label: 'Lean', weights: { '1': 1, '2': -1 }, ceiling: 0.25 });
+		return { rows, d, wire: () => toWireSetup(d, { rows, space: PHYSICAL, reference: REF, law: LAW })!.channels };
+	};
+
+	it('a new one assumes no weight and no ceiling, and says so', () => {
+		const { rows, d } = bench();
+		d.virtual_limits.push(newVirtualLimit(d));
+		d.virtual_limits.push(newVirtualLimit(d));
+		expect(d.virtual_limits.map((l) => l.label)).toEqual(['Virtual limit 1', 'Virtual limit 2']);
+		const e = channelErrors(rows, d);
+		expect(e['channels.virtual_limits.0.weights']).toEqual(['Give at least one control a weight other than 0.']);
+		expect(e['channels.virtual_limits.0.ceiling']).toEqual(['Enter a number.']);
+		expect(sectionOf('channels.virtual_limits.0.ceiling')).toBe('channels');
+	});
+
+	it('goes on the wire with one weight per control in their order, and nothing when there is none', () => {
+		const { rows, d, wire } = limited();
+		expect(channelErrors(rows, d)['channels.virtual_limits.0.weights']).toBeUndefined();
+		expect(wire().virtual_limits).toEqual([{ label: 'Lean', weights: [1, -1], unit: 'g', ceiling: 0.25, abort_margin_db: 3 }]);
+		d.virtual_limits[0].ceiling_as = 'spectrum';
+		d.virtual_limits[0].points = [{ freq_hz: 20, value: 0.1 }, { freq_hz: 500, value: 0.4 }];
+		expect(wire().virtual_limits![0].ceiling).toEqual([[20, 0.1], [500, 0.4]]);
+		d.virtual_limits[0].points.reverse();
+		expect(channelErrors(rows, d)['channels.virtual_limits.0.ceiling']).toEqual(['The frequencies rise from point to point.']);
+		d.virtual_limits = [];
+		expect('virtual_limits' in wire()).toBe(false);
+		expect('reference_limits' in wire()).toBe(false);
+	});
+
+	it('does not lose a weight silently when its channel stops being a control', () => {
+		const { rows, d } = limited();
+		assignRole(rows[1], 'monitor', d);
+		expect(strayWeights(d.virtual_limits[0], testChannels(rows, d).controls)).toEqual([2]);
+		expect(channelErrors(rows, d)['channels.virtual_limits.0.weights']?.join(' ')).toContain('Channel 2 has a weight and is not a control');
+	});
+
+	it('is kept when a setup is opened, imaginary parts, spectrum and held motions too', () => {
+		const { rows, d, wire } = limited();
+		d.virtual_limits[0].weights_im = { '2': 0.5 };
+		d.virtual_limits.push({ ...newVirtualLimit(d), weights: { '1': 1 }, ceiling_as: 'spectrum', points: [{ freq_hz: 20, value: 1 }, { freq_hz: 99, value: 2 }] });
+		d.reference_limits = { sha256: 'c'.repeat(64), abort_margin_db: 4 };
+		const s = toWireSetup(d, { rows, space: PHYSICAL, reference: REF, law: LAW })!;
+		expect(s.channels.virtual_limits![0].weights_im).toEqual([0, 0.5]);
+		const again = toWireSetup(fromMimoSetup(s).draft, { rows, space: PHYSICAL, reference: REF, law: LAW })!;
+		expect(again.channels.virtual_limits).toEqual(wire().virtual_limits);
+		expect(again.channels.reference_limits).toEqual({ sha256: 'c'.repeat(64), abort_margin_db: 4 });
 	});
 });
 

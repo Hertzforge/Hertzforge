@@ -113,8 +113,9 @@ impl DriveSpec {
 }
 
 /// A limit channel: a response the core keeps under a ceiling by predicted
-/// limiting (uniform scaling of the line's drive, design 8.2) and by a measured
-/// abort.
+/// limiting of the drives the law computes (uniform scaling of the line's drive,
+/// design 8.2) and by a measured abort. The identification's drive is not the law's
+/// and has no model of the structure to be predicted from: there only the measured abort acts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LimitSpec {
     pub channel_index: u32,
@@ -129,12 +130,109 @@ pub struct LimitSpec {
 impl LimitSpec {
     /// The ceiling on line `k`.
     pub fn ceiling(&self, k: usize) -> f64 {
-        if self.ceiling_psd.len() == 1 {
-            self.ceiling_psd[0]
-        } else {
-            self.ceiling_psd.get(k).copied().unwrap_or(f64::INFINITY)
-        }
+        line_ceiling(&self.ceiling_psd, k)
     }
+}
+
+/// A limit on a virtual response: one linear combination of the control channels,
+/// `v = sum_j w_j c_j`, held under a ceiling exactly as a limit channel is. A row
+/// with a single 1 is a limit on that control. It needs no channel of its own: the
+/// prediction reads the identification's control rows and the measured abort reads
+/// the loop's own control spectral matrix.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualLimit {
+    /// The name the record, the log and a trip give it.
+    pub label: String,
+    /// The row: 1 by the control count, on one line (applied to every line) or one
+    /// per line of the grid.
+    pub weights: MatrixStack,
+    /// As [`LimitSpec::ceiling_psd`], in the combination's units squared per hertz.
+    pub ceiling_psd: Vec<f64>,
+    /// As [`LimitSpec::abort_margin_db`].
+    pub abort_margin_db: f64,
+}
+
+impl VirtualLimit {
+    /// The ceiling on line `k`.
+    pub fn ceiling(&self, k: usize) -> f64 {
+        line_ceiling(&self.ceiling_psd, k)
+    }
+
+    /// The first problem with this limit on `n_c` controls and `lines` lines.
+    pub fn check(&self, n_c: usize, lines: usize) -> Result<(), ConfigError> {
+        let name = &self.label;
+        if name.trim().is_empty() {
+            return err("a virtual limit has no label; name every virtual limit");
+        }
+        let (tl, rows, cols) = self.weights.dims();
+        if rows != 1 || cols != n_c || !(tl == 1 || tl == lines) {
+            return err(format!(
+                "virtual limit \"{name}\": its weights are {rows} x {cols} on {tl} lines; give one \
+                 row of {n_c} weights (one per control) on one line or {lines}"
+            ));
+        }
+        for line in 0..tl {
+            let row = (0..cols).map(|c| self.weights.get(line, 0, c));
+            if row.clone().any(|w| !(w.re.is_finite() && w.im.is_finite())) {
+                return err(format!(
+                    "virtual limit \"{name}\": every weight must be a finite number"
+                ));
+            }
+            if row.clone().all(|w| w.re == 0.0 && w.im == 0.0) {
+                return err(format!(
+                    "virtual limit \"{name}\": every weight is zero, so it would limit nothing; \
+                     give at least one control a weight"
+                ));
+            }
+            // The level is the squared weights times a density: squares that overflow or
+            // vanish make it no number, or a zero that no ceiling is ever under.
+            if !row.map(|w| w.norm_sqr()).sum::<f64>().is_normal() {
+                return err(format!(
+                    "virtual limit \"{name}\": its weights are too large or too small to work a \
+                     level out from; give them in units that bring them nearer to 1"
+                ));
+            }
+        }
+        check_ceiling(
+            &format!("virtual limit \"{name}\""),
+            &self.ceiling_psd,
+            self.abort_margin_db,
+            lines,
+        )
+    }
+}
+
+/// One ceiling for every line, or the line's own.
+fn line_ceiling(ceiling_psd: &[f64], k: usize) -> f64 {
+    if ceiling_psd.len() == 1 {
+        ceiling_psd[0]
+    } else {
+        ceiling_psd.get(k).copied().unwrap_or(f64::INFINITY)
+    }
+}
+
+/// The ceiling and the abort margin of a limit channel or a virtual limit.
+fn check_ceiling(
+    what: &str,
+    ceiling_psd: &[f64],
+    abort_margin_db: f64,
+    lines: usize,
+) -> Result<(), ConfigError> {
+    let n = ceiling_psd.len();
+    if !(n == 1 || n == lines) {
+        return err(format!(
+            "{what}: {n} ceiling values; give one, or one per line ({lines})"
+        ));
+    }
+    if ceiling_psd.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
+        return err(format!(
+            "{what}: every ceiling value must be a positive number"
+        ));
+    }
+    if !(abort_margin_db.is_finite() && abort_margin_db >= 0.0) {
+        return err(format!("{what}: the abort margin must be 0 dB or more"));
+    }
+    Ok(())
 }
 
 /// Which space the reference is written in (design 5.2).
@@ -404,6 +502,8 @@ pub struct MimoConfig {
     /// One per output, in the order of the drive rows the plant loop plays.
     pub drives: Vec<DriveSpec>,
     pub limits: Vec<LimitSpec>,
+    /// Limits on linear combinations of the controls (a table motion, say).
+    pub virtual_limits: Vec<VirtualLimit>,
     pub control_space: ControlSpace,
     /// `T_d`, `n_d` by `n_u`, one line or one per line, full column rank: the law
     /// commands `n_u` virtual drives and the core expands `G_dd = T_d G_uu T_d^H`.
@@ -458,6 +558,7 @@ impl MimoConfig {
             controls,
             drives,
             limits: Vec::new(),
+            virtual_limits: Vec::new(),
             control_space: ControlSpace::Physical,
             drive_transform: None,
             reference,
@@ -572,23 +673,20 @@ impl MimoConfig {
             }
         }
         for l in &self.limits {
-            let n = l.ceiling_psd.len();
-            if !(n == 1 || n == lines) {
+            check_ceiling(
+                &format!("limit channel {}", l.channel_index),
+                &l.ceiling_psd,
+                l.abort_margin_db,
+                lines,
+            )?;
+        }
+        let mut labels = std::collections::BTreeSet::new();
+        for l in &self.virtual_limits {
+            l.check(n_c, lines)?;
+            if !labels.insert(l.label.as_str()) {
                 return err(format!(
-                    "limit channel {}: {n} ceiling values; give one, or one per line ({lines})",
-                    l.channel_index
-                ));
-            }
-            if l.ceiling_psd.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-                return err(format!(
-                    "limit channel {}: every ceiling value must be a positive number",
-                    l.channel_index
-                ));
-            }
-            if !(l.abort_margin_db.is_finite() && l.abort_margin_db >= 0.0) {
-                return err(format!(
-                    "limit channel {}: the abort margin must be 0 dB or more",
-                    l.channel_index
+                    "two virtual limits are named \"{}\"; give each its own label",
+                    l.label
                 ));
             }
         }
