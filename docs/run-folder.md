@@ -403,6 +403,10 @@ gives it as the run's "Against its tolerances" line.
   fault, the log has a `record` entry, and the state's `record.problem` says it
   in words. A log line or a result that cannot be written is reported the same
   way. The run goes on: recording never stops, stalls or aborts a control run.
+  Model Finder is the exception, since its record is what it is run for: when
+  its folder is gone or a result cannot be written, it ramps its drives down and
+  ends `record_incomplete`. Its `end.json` then has `record_problem`, and
+  `run.json` keeps `complete: false`.
 - **The end.** When `end.json` cannot be written, the folder keeps
   `complete: false`, and the reader says the run did not end cleanly.
 - **A Recorder run** refuses its start under its own free-space floor

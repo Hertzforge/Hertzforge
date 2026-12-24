@@ -4,7 +4,8 @@
 mod support;
 
 use serde_json::{json, Value};
-use support::finder::{config, two_modes, Bench, AGENT, LONG};
+use std::time::Duration;
+use support::finder::{config, folder, two_modes, Bench, AGENT, LONG};
 use support::record_log;
 
 /// A longer frame than the service has memory for ended the process, whatever ran on it.
@@ -195,4 +196,114 @@ async fn a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person() {
     let v = b.until("the end", |s| s["state"] == "finished").await;
     assert_eq!(v["end"]["reason"], "limit_gauge", "{}", v["end"]);
     assert_eq!(v["bursts"].as_array().unwrap().len(), played);
+}
+
+/// A run whose folder went away under it ran on to its end and said it was completed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_folder_is_deleted_ends_and_says_so() {
+    let (plant, rows, config) = two_modes();
+    let mut b = Bench::on("edge-deleted", &plant, rows, 20.0, LONG).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.started().await;
+    let v = b
+        .until("the climb", |s| {
+            s["part"] == "climb" && s["bursts"] != json!([])
+        })
+        .await;
+    let before = v["exposure"]["driven_s"].as_f64().unwrap();
+    // Gone at once; deleted in place, the writer puts files back under the deletion.
+    let away = b.dir.join("deleted");
+    std::fs::rename(folder(&v), &away).unwrap();
+    std::fs::remove_dir_all(&away).ok();
+    let v = b.until("the end", |s| s["state"] == "finished").await;
+    // Deleted while a result was being written, it is that write that is told of.
+    let told = v["record"]["problem"].as_str().unwrap_or_default();
+    let written = told.contains("could not be written");
+    lost(
+        &v,
+        if written {
+            "could not be written"
+        } else {
+            "is gone"
+        },
+    );
+    assert!(v["exposure"]["driven_s"].as_f64().unwrap() >= before);
+    assert!(v["exposure"]["ceiling_s"].as_f64().unwrap() > 0.0);
+    assert!(
+        v["bursts"].as_array().unwrap().len() < 3,
+        "the climb went on"
+    );
+}
+
+/// With no result to write there is no failed write: the writer looks for the folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_deleted_while_the_run_is_armed_ends_it_before_it_drives() {
+    let (plant, rows, config) = two_modes();
+    let mut b = Bench::on("edge-deleted-armed", &plant, rows, 0.0, LONG).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.person.ok("model_finder.arm", json!({})).await;
+    let v = b.until("armed", |s| s["state"] == "armed").await;
+    let away = b.dir.join("deleted");
+    std::fs::rename(folder(&v), &away).unwrap();
+    let v = tokio::time::timeout(
+        Duration::from_secs(60),
+        b.until("the end", |s| s["state"] == "finished"),
+    )
+    .await
+    .expect("the run ends by itself");
+    assert_eq!(v["end"]["reason"], "record_incomplete", "{}", v["end"]);
+    assert_eq!(v["exposure"]["driven_s"], 0.0, "{}", v["exposure"]);
+}
+
+/// A result that can not be written is seen at the next step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_folder_can_not_be_written_ends_and_says_so() {
+    let (plant, rows, config) = two_modes();
+    let mut b = Bench::on("edge-unwritable", &plant, rows, 20.0, LONG).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.started().await;
+    let v = b
+        .until("the surveys", |s| s["part"] == "opening_survey_2")
+        .await;
+    // A file where the results go.
+    let results = folder(&v).join("results");
+    std::fs::remove_dir_all(&results).ok();
+    std::fs::write(&results, "x").unwrap();
+    let v = b.until("the end", |s| s["state"] == "finished").await;
+    lost(&v, "could not be written");
+}
+
+/// `v` ended because its record failed, and what is left of the record says so.
+fn lost(v: &Value, why: &str) {
+    assert_eq!(v["end"]["outcome"], "failed", "{}", v["end"]);
+    assert_eq!(v["end"]["reason"], "record_incomplete", "{}", v["end"]);
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("record is incomplete") && said.contains(why),
+        "{said}"
+    );
+    assert!(v["record"]["problem"].is_string(), "{}", v["record"]);
+    assert!(v["model"].is_null() && v["model_problem"].is_string());
+    let end = folder(v).join("end.json");
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !end.is_file() {
+        assert!(std::time::Instant::now() < until, "no end.json");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // `run.json` is written after it.
+    std::thread::sleep(Duration::from_millis(300));
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(folder(v).join(name)).unwrap()).unwrap()
+    };
+    assert!(read("end.json")["record_problem"]
+        .as_str()
+        .unwrap()
+        .contains(why));
+    assert_eq!(read("run.json")["complete"], false);
 }

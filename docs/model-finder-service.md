@@ -226,6 +226,11 @@ A climb that ends early has a name as well: `exposure_budget` or `most_bursts` f
 `drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold`, `far_over`
 or `limit_gauge` for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
 
+A run whose folder is deleted, or can no longer be written, ends `failed` with the reason
+`record_incomplete` at any point. Its drives are ramped down and no model is stored. `end.message` and
+`record.problem` say what failed, and `exposure` still has everything that was driven: note it by hand,
+since the folder may not have it.
+
 ## Where It Runs
 
 Model Finder runs only with the simulator selected. With any other station, real or a driver's

@@ -10015,6 +10015,7 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `failed` | `law_failed` | The control law could not work out a burst's drive |
 | `failed` | `not_worked_out` | A result could not be worked out from what was measured |
 | `failed` | `station_failed` | The station refused or failed a read or a write |
+| `failed` | `record_incomplete` | The run's folder was deleted or could not be written while the run went. The drives were ramped down, no model is stored, and `end.message` and `record.problem` say why. `exposure` still has all that was driven. A stop, an abort or a trip that came first keeps its outcome and has this reason |
 
 **`end.stopped_at`** is where in its frame an aborted or tripped run was when the drives went to zero:
 `{"samples","of"}`, the samples of that frame the station had returned and the samples of a whole one.

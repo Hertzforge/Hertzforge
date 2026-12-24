@@ -708,6 +708,7 @@ sds-control             src/model_finder/run_tests.rs          a_step_that_comes
 sds-control             tests/model_finder_sim_run.rs          an_abrupt_change_holds_the_run_until_a_person_releases_it  arm-gate  an abrupt step holds a Model Finder run at zero drive until a person releases it
 sds-control             tests/model_finder_edges.rs            a_dead_limit_gauge_refuses_the_climb_until_a_person_takes_it_out  envelope  a Model Finder climb is refused while a gauge with a response limit is dead
 sds-control             tests/model_finder_edges.rs            a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person  envelope  a limit gauge that falls far under its prediction holds a Model Finder climb and no higher level is played
+sds-control             tests/model_finder_edges.rs            a_run_whose_folder_is_deleted_ends_and_says_so  stop-ramp  a Model Finder run whose record is lost brings its drives down and ends
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

@@ -440,6 +440,14 @@ impl RecordStatus {
     }
 }
 
+/// What is said of a run's folder that is not there any more.
+pub fn folder_gone(folder: &Path) -> String {
+    format!(
+        "The run's folder {} is gone, with what was recorded in it.",
+        folder.display()
+    )
+}
+
 /// The writer's answer to an open: the status, and which streams were made.
 type Answer = (Arc<RecordStatus>, Vec<bool>);
 
@@ -482,7 +490,10 @@ enum Msg {
         ordinal: usize,
         facts: Map<String, Value>,
     },
-    Finish(Map<String, Value>),
+    Finish {
+        end: Map<String, Value>,
+        whole: bool,
+    },
 }
 
 /// The run's record: the writer thread's handle.
@@ -649,7 +660,17 @@ impl RunRecord {
     /// gaps added), then `run.json` with `complete: true`. The writer finishes on
     /// its own; this returns at once.
     pub fn finish(self, end: Map<String, Value>) {
-        let _ = self.tx.send(Msg::Finish(end));
+        let _ = self.tx.send(Msg::Finish { end, whole: false });
+    }
+
+    /// [`Self::finish`] for a run that ends when its record fails: `run.json` stays
+    /// `complete: false` when the writer has told of a problem, or `lost` says the folder
+    /// did not keep what was written to it.
+    pub fn finish_whole(self, mut end: Map<String, Value>, lost: Option<&str>) {
+        if let Some(why) = lost {
+            end.insert("record_problem".into(), Value::from(why));
+        }
+        let _ = self.tx.send(Msg::Finish { end, whole: true });
     }
 }
 
@@ -790,6 +811,8 @@ struct Writer {
     results: Vec<(String, ResultState)>,
     finished: bool,
     last_flush: Instant,
+    /// The folder was found deleted, and that was told.
+    gone: bool,
     /// The `seq` after the last log entry written: a closing note's.
     next_seq: u64,
     /// The instruments' stream files, in the order their first samples came.
@@ -932,6 +955,7 @@ impl Writer {
             results: Vec::new(),
             finished: false,
             last_flush: Instant::now(),
+            gone: false,
             next_seq,
             instruments: Vec::new(),
         };
@@ -1030,7 +1054,11 @@ impl Writer {
                 description,
                 arrays,
                 record,
-            } => self.put_result(name, description, arrays, record),
+            } => {
+                // Before the result makes the folder again.
+                self.look_for_folder();
+                self.put_result(name, description, arrays, record)
+            }
             Msg::Block {
                 stream,
                 buf,
@@ -1073,7 +1101,7 @@ impl Writer {
                 description,
                 line,
             } => self.instrument(name, &description, &line),
-            Msg::Finish(end) => self.finish(end),
+            Msg::Finish { end, whole } => self.finish(end, whole),
         }
     }
 
@@ -1350,8 +1378,20 @@ impl Writer {
 
     /// Sync the log and the streams, rewrite the streams' descriptions, and check
     /// the free space.
+    /// Tell once of a folder that was deleted: writes into it go on without an error.
+    fn look_for_folder(&mut self) {
+        let there = self.status.folder.join("run.json").try_exists();
+        if self.gone || !matches!(there, Ok(false)) {
+            return;
+        }
+        self.gone = true;
+        let words = folder_gone(&self.status.folder);
+        self.report(words, None, "folder");
+    }
+
     fn flush(&mut self, complete: bool) {
         self.last_flush = Instant::now();
+        self.look_for_folder();
         if let Some(f) = self.log.as_mut() {
             let _ = f.sync_data();
         }
@@ -1439,7 +1479,8 @@ impl Writer {
         }
     }
 
-    fn finish(&mut self, mut end: Map<String, Value>) {
+    /// `whole`: a record with a problem is not called complete.
+    fn finish(&mut self, mut end: Map<String, Value>, whole: bool) {
         self.options.close_gate.pass();
         self.closing_notes(&end);
         self.take_unsent();
@@ -1481,9 +1522,15 @@ impl Writer {
                 &end,
             ));
         }
+        let told = self.status.problem();
+        if let Some(why) = told.filter(|_| whole) {
+            end.entry("record_problem").or_insert(why.into());
+        }
+        let complete = !(whole && end.contains_key("record_problem"));
         match hertzforge_capture::write_atomic(&path, &pretty(&Value::Object(end))) {
             Ok(()) => {
-                self.manifest.insert("complete".into(), Value::from(true));
+                self.manifest
+                    .insert("complete".into(), Value::from(complete));
                 self.write_manifest();
             }
             Err(e) => {

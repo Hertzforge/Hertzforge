@@ -18,7 +18,7 @@ use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::backend::{self, Interruptible};
 use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
-use crate::record::{LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::station;
 use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
 use hertzforge_channel_table::ChannelTable;
@@ -285,7 +285,8 @@ impl FinderRun {
         }
         // One the record's writer has told of since `v` was read.
         let told = &now.json["record"]["problem"];
-        if told.is_string() && v.json["record"].is_object() {
+        let record = &v.json["record"];
+        if told.is_string() && record.is_object() && record["problem"].is_null() {
             v.json["record"]["problem"] = told.clone();
         }
         if *now != v {
@@ -704,6 +705,7 @@ impl FinderRun {
             record,
             folder,
             streams: streams_off.is_none(),
+            lost: None,
             run_uid,
             stated,
             speed: ctx.sim_speed,
@@ -727,6 +729,9 @@ impl FinderRun {
             if let Some(r) = self.requested() {
                 return self.asked_end(live, &r);
             }
+            if self.record_lost(live) {
+                return lost_end();
+            }
             match cmds.recv_timeout(POLL) {
                 Ok(Cmd::Start { by, reply }) => {
                     self.shared.add_log_data(
@@ -749,7 +754,11 @@ impl FinderRun {
             }
         }
         loop {
+            let lost = self.record_lost(live);
             if let FinderState::Held(hold) = live.finder.state().clone() {
+                if lost {
+                    return lost_end();
+                }
                 match self.held(live, &hold, cmds) {
                     Some(end) => return end,
                     None => continue,
@@ -758,6 +767,12 @@ impl FinderRun {
             // An abort outside a step: the signal has the station; end the run.
             if let Some(r) = self.requested().filter(|r| r.outcome == "aborted") {
                 return self.asked_end(live, &r);
+            }
+            if lost {
+                // The drives come down as at a stop, and the step that meets it ends the run.
+                if let Some(ramp) = live.finder.drive_ramp() {
+                    ramp.request_stop();
+                }
             }
             let (began, frame) = (Instant::now(), self.frame());
             let stepped = live.finder.step(now_unix()).map(|_| ());
@@ -898,12 +913,32 @@ impl FinderRun {
                     let _ = reply.send(Ok(()));
                     return None;
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if self.record_lost(live) {
+                        return Some(lost_end());
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Some(End::new("failed", "The service dropped the run.", true))
                 }
             }
         }
+    }
+
+    /// Whether the record is no longer whole; the first look that sees it is logged.
+    fn record_lost(&self, live: &mut Live) -> bool {
+        if live.lost.is_none() {
+            live.lost = live.look();
+            if let Some(why) = &live.lost {
+                let words = format!("the run ends because its record is incomplete: {why}");
+                self.shared.add_log_data(
+                    "record",
+                    words,
+                    Some(json!({"reason": RECORD_INCOMPLETE})),
+                );
+            }
+        }
+        live.lost.is_some()
     }
 
     fn part_held(&self, live: &Live, hold: &Hold) -> &'static str {
@@ -1013,6 +1048,7 @@ impl FinderRun {
             Ending::Stopped => match self.requested() {
                 Some(r) if r.outcome == "aborted" => aborted_end(&r),
                 Some(r) => stopped_end(&r, "the drives were ramped down"),
+                None if live.lost.is_some() => lost_end(),
                 None => End::new(
                     "failed",
                     "The run was stopped and nobody asked for it.",
@@ -1153,6 +1189,24 @@ impl FinderRun {
             }
         }
         end.stopped_at = live.finder.stopped_at();
+        // The drives are at zero: the folder may be looked at from here.
+        if live.lost.is_none() && matches!(live.folder.join("run.json").try_exists(), Ok(false)) {
+            live.lost = Some(folder_gone(&live.folder));
+        }
+        self.record_lost(&mut live);
+        if let Some(why) = &live.lost {
+            let cut = why.trim_end_matches('.');
+            end.message = format!("{} The run's record is incomplete: {cut}.", end.message);
+            end.reason.get_or_insert(RECORD_INCOMPLETE);
+            // The climb may be whole, and what was measured in it is not kept.
+            if matches!(
+                end.outcome,
+                "completed" | "budget" | "refused_level" | "climb_ended"
+            ) {
+                end.outcome = "failed";
+                end.reason = Some(RECORD_INCOMPLETE);
+            }
+        }
         lock(&self.spectra).live = None;
         let mut v = self.read(&live, "finished", None);
         let (model, problem) = match guarded(|| self.store(&live, &end)) {
@@ -1212,13 +1266,18 @@ impl FinderRun {
         self.shared.detach_record();
         let map = records::end_map(&live.run_uid, &v.json, Some(self.frame()));
         // The engine goes first: the station is stopped and the taps are closed.
-        let Live { finder, record, .. } = live;
+        let Live {
+            finder,
+            record,
+            lost,
+            ..
+        } = live;
         if let Err(why) = guarded(|| drop(finder)) {
             let words = format!("{} The station's stop broke down: {why}.", end.message);
             self.shared.add_log("note", words.clone());
             v.json["end"]["message"] = Value::from(words);
         }
-        record.finish(map);
+        record.finish_whole(map, lost.as_deref());
         self.publish(v);
         *lock(&self.over) = Some(over);
     }
@@ -1232,6 +1291,9 @@ impl FinderRun {
                 _ => "A run that failed stores no model.",
             }
             .into());
+        }
+        if live.lost.is_some() {
+            return Err("The run's record is incomplete, so no model is stored.".into());
         }
         if live.finder.opening().len() < 2 {
             return Err(
@@ -1275,6 +1337,8 @@ struct Live {
     status: Arc<RecordStatus>,
     folder: PathBuf,
     streams: bool,
+    /// Why the record is not whole, from the moment it was seen.
+    lost: Option<String>,
     run_uid: String,
     stated: Stated,
     speed: f64,
@@ -1294,7 +1358,14 @@ struct Live {
 impl Live {
     fn record_json(&self) -> Value {
         json!({"folder": self.folder.display().to_string(), "streams": self.streams,
-               "problem": self.status.problem()})
+               "problem": self.lost.clone().or_else(|| self.status.problem())})
+    }
+
+    /// What the writer told of. This thread drives, so it touches no file itself.
+    fn look(&self) -> Option<String> {
+        // Other tests go on without their record; this one does not.
+        let told = self.status.problem()?;
+        Some(told.replace(" The run goes on.", ""))
     }
 }
 
@@ -1366,6 +1437,20 @@ fn failed_end(e: &FinderError) -> End {
     let message = super::config::sentence(&format!("the run could not go on: {e}"));
     let mut end = End::new("failed", message, true);
     end.reason = failure_name(e);
+    end
+}
+
+/// `end.reason` of a run whose folder did not keep what it recorded.
+const RECORD_INCOMPLETE: &str = "record_incomplete";
+
+/// The end of a run that stopped because its record failed. Why is added as it is ended.
+fn lost_end() -> End {
+    let mut end = End::new(
+        "failed",
+        "The run was stopped and its drives brought to zero.",
+        false,
+    );
+    end.reason = Some(RECORD_INCOMPLETE);
     end
 }
 
