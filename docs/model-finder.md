@@ -244,6 +244,9 @@ all stay. The option is refused when a protection is off. A last burst that is h
 At an abrupt step a person may accept the new model and go on, giving a reason that is kept with the
 result, or end the climb. The closing survey runs in both cases.
 
+Before accepting a step where one gauge changed alone, check the gauge. A gauge that reads low and is accepted is low in the model
+too, and the next bursts drive harder to make up for it. The growth cap and the other gauges' limits are then what is left to hold them.
+
 ## Exposure
 
 The exposure is counted as measured, from the controls' rms while the drives were on, the surveys and
