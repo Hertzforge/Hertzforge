@@ -15,6 +15,8 @@ pub enum Verdict {
     Smooth,
     /// Anything else. The run waits for a person.
     Abrupt,
+    /// The averages scatter too much to tell. The run waits for a person.
+    NotJudged,
 }
 
 /// Why a step is abrupt.
@@ -49,6 +51,12 @@ pub enum Reason {
     TurnedBack {
         mode: u32,
         percent: f64,
+    },
+    /// The averages at this gauge scatter by this much, dB, more than the bands may be
+    /// widened for.
+    TooMuchScatter {
+        gauge: usize,
+        db: f64,
     },
     CoherenceDropped {
         gauge: usize,
@@ -305,7 +313,9 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             frames: w.frames,
         });
     }
-    let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter);
+    // Widened for the scatter, but never so far that a change could hide in it.
+    let most = bands.most_widening;
+    let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter).min(most * band);
     let share = |s: &&ResonanceShift| {
         let shift = s.shift_percent.abs() / 100.0 / shift_bound;
         let bound = within(peak_bound, scatter_at(step, s.f_after_hz));
@@ -375,10 +385,19 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             }
         }
     }
-    let verdict = match (reasons.is_empty(), inside) {
-        (false, _) => Verdict::Abrupt,
-        (true, true) => Verdict::AsPredicted,
-        (true, false) => Verdict::Smooth,
+    // Nothing was found; that says something only where the scatter is under the widest band.
+    let abrupt = !reasons.is_empty();
+    let widest = bands.as_predicted_db * most;
+    for (gauge, s) in scatter_rms_db.iter().enumerate() {
+        if !abrupt && bands.as_predicted_db.hypot(NOISE_MARGIN * s) > widest {
+            reasons.push(Reason::TooMuchScatter { gauge, db: *s });
+        }
+    }
+    let verdict = match (abrupt, reasons.is_empty(), inside) {
+        (true, ..) => Verdict::Abrupt,
+        (_, false, _) => Verdict::NotJudged,
+        (_, true, true) => Verdict::AsPredicted,
+        (_, true, false) => Verdict::Smooth,
     };
     StepVerdict {
         verdict,
@@ -497,6 +516,20 @@ mod tests {
         assert_eq!(v.verdict, Verdict::Smooth, "{v:?}");
         assert!(v.half_step);
     }
+    #[test]
+    fn scatter_can_not_hide_a_change_that_a_step_may_not_bring() {
+        // 9 dB of error at a resonance that went 8 percent.
+        for scatter in [0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 20.0] {
+            let v = given_with(scatter, false, -8.0, 9.0, 0.3, 0.3, -1).verdict;
+            let told = matches!(v, Verdict::Abrupt | Verdict::NotJudged);
+            assert!(told, "{v:?} with {scatter} dB of scatter");
+        }
+        // Nothing to see, and no saying so.
+        let v = given_with(5.0, false, 0.0, 0.3, 0.3, 0.3, 0);
+        assert_eq!(v.verdict, Verdict::NotJudged);
+        assert!(matches!(v.reasons[..], [Reason::TooMuchScatter { .. }, ..]));
+    }
+
     #[test]
     fn scatter_of_the_frames_in_hand_is_not_a_change() {
         // 2.5 dB of error everywhere is over the band. It is what 2 dB of scatter makes.

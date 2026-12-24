@@ -95,6 +95,12 @@ pub struct MeasuredLimit {
     /// The same reading, moved up to the next level of the burst, holds the burst
     /// where it is when it is this far over, dB.
     pub hold_db: f64,
+    /// Before a burst goes up to its next level, the response just measured is read with
+    /// every resonance moved by up to this fraction of its frequency. The burst is held
+    /// where it is when that reads this far over the limit, dB: the dips no longer cover the
+    /// resonances where they now are.
+    pub move_shift: f64,
+    pub move_db: f64,
 }
 
 /// The widened dips.
@@ -116,8 +122,9 @@ pub struct NeighborBound {
     pub over_db: f64,
 }
 
-/// The three protections that do not depend on the model being right. Each may be
-/// left out, so that an experiment can score it.
+/// The three protections beside the prediction. The measured limit does not use the model;
+/// the dips are placed by it and the neighbor bound acts on a drive worked out from it, with
+/// room for its being wrong. Each may be left out, so that an experiment can score it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProtectionSet {
     pub measured_limit: Option<MeasuredLimit>,
@@ -133,6 +140,8 @@ impl Default for ProtectionSet {
                 early_db: 2.5,
                 cut_db: 2.0,
                 hold_db: 1.0,
+                move_shift: 0.02,
+                move_db: 3.0,
             }),
             widened_dips: Some(WidenedDips {
                 shift: 0.04,
@@ -181,6 +190,9 @@ pub struct VerdictBands {
     pub coherence_drop: f64,
     /// How far the parts of one burst may differ from each other.
     pub within: WithinBounds,
+    /// The bands are widened for the scatter of the averages, up to this many times. A
+    /// step that would need more is not judged and the climb waits for a person.
+    pub most_widening: f64,
 }
 
 impl Default for VerdictBands {
@@ -196,8 +208,9 @@ impl Default for VerdictBands {
             coherence_drop: 0.2,
             within: WithinBounds {
                 share: 0.1,
-                false_change: 0.01,
+                false_change: 0.001,
             },
+            most_widening: 2.5,
         }
     }
 }
@@ -227,9 +240,13 @@ pub struct FinderConfig {
     /// One more burst at the top level the climb reached, with narrower dips. `None`
     /// leaves it out.
     pub narrow_dips: Option<NarrowDips>,
-    /// The most the run may put on the article, in seconds at the ceiling. `None`
-    /// sets no budget.
+    /// The most the run may put on the article, in seconds at the ceiling. `None` allows
+    /// three times what the plan comes to.
     pub exposure_budget_s: Option<f64>,
+    /// The most bursts of a climb, half steps and retries among them.
+    pub most_bursts: usize,
+    /// A half step is left out where it would be under this, dB.
+    pub least_step_db: f64,
     /// How often one level may be tried again after a burst was held or cut.
     pub retries: usize,
     /// After a burst was cut, no later one asks for more than the level it was cut at
@@ -255,7 +272,7 @@ impl FinderConfig {
             burst: BurstSettings {
                 law: BurstLaw::Series(default_mimo_choice()),
                 frames: 32,
-                entry_db: vec![-12.0, -6.0, -3.0],
+                entry_db: vec![-12.0, -6.0, -3.0, -1.5],
                 entry_frames: 8,
                 stop_ramp_s: 1.0,
                 least_frames: 16,
@@ -278,6 +295,8 @@ impl FinderConfig {
             protections: ProtectionSet::default(),
             narrow_dips: None,
             exposure_budget_s: None,
+            most_bursts: 24,
+            least_step_db: 0.75,
             retries: 3,
             retry_drop_db: 1.5,
             article_mass_lb: 0.0,
@@ -492,9 +511,21 @@ impl FinderConfig {
              most 20 dB under its level",
         )?;
         need(
-            s.below_ceiling_db >= 0.0 && s.line_margin_db >= 0.0 && self.growth_cap_db >= 0.0,
-            "the survey's distance under the ceiling, its line margin and the growth cap must not \
-             be negative",
+            (10.0..=60.0).contains(&s.below_ceiling_db) && (3.0..=40.0).contains(&s.line_margin_db),
+            "a survey stays 10 to 60 dB under the ceiling and 3 to 40 dB under every limit",
+        )?;
+        need(
+            self.growth_cap_db.is_finite() && self.growth_cap_db >= 0.0,
+            "the growth cap is a number of dB, 0 or more",
+        )?;
+        need(
+            (0.5..=12.0).contains(&self.retry_drop_db) && self.retries <= 10,
+            "after a cut the climb comes down by 0.5 to 12 dB, and a level is tried again at most \
+             ten times",
+        )?;
+        need(
+            (1..=60).contains(&self.most_bursts) && (0.25..=6.0).contains(&self.least_step_db),
+            "a climb has 1 to 60 bursts and its least half step is 0.25 to 6 dB",
         )?;
         need(
             self.exposure_budget_s.is_none_or(finite),
@@ -502,30 +533,41 @@ impl FinderConfig {
         )?;
         if let Some(m) = self.protections.measured_limit {
             need(
-                m.false_cut > 0.0 && m.false_cut < 1.0 && m.cut_db >= 0.0 && m.hold_db >= 0.0,
-                "the measured limit's chance of a false cut is between 0 and 1, and its margins \
-                 are not negative",
+                m.false_cut >= 1e-6
+                    && m.false_cut < 1.0
+                    && (0.0..=6.0).contains(&m.early_db)
+                    && (0.0..=6.0).contains(&m.cut_db)
+                    && (0.0..=6.0).contains(&m.hold_db)
+                    && (0.0..=0.1).contains(&m.move_shift)
+                    && (0.0..=12.0).contains(&m.move_db),
+                "the measured limit's chance of a false cut is between 0.000001 and 1, its margins \
+                 are 0 to 6 dB, and it looks 0 to 10 percent beside a resonance for 0 to 12 dB",
+            )?;
+            need(
+                b.entry_db.first().is_some_and(|x| *x <= -6.0),
+                "with the measured limit on, a burst starts at least 6 dB under its level; give it \
+                 entry levels",
             )?;
         }
         if let Some(w) = self.protections.widened_dips {
             need(
-                w.shift > 0.0 && w.shift < 0.5 && w.slack_db >= 0.0,
-                "the dips are widened by a fraction between 0 and 0.5, with a slack of 0 dB or \
-                 more",
+                w.shift >= 0.005 && w.shift < 0.5 && (0.0..=12.0).contains(&w.slack_db),
+                "the dips are widened by a fraction between 0.005 and 0.5, with a slack of 0 to \
+                 12 dB",
             )?;
         }
         if let Some(n) = self.protections.neighbor_bound {
             need(
-                finite(n.octaves) && n.over_db >= 0.0,
-                "the neighbor bound needs a width above zero and 0 dB or more",
+                n.octaves >= 0.1 && n.octaves <= 2.0 && (0.0..=30.0).contains(&n.over_db),
+                "the neighbor bound needs a width of 0.1 to 2 octaves and 0 to 30 dB",
             )?;
         }
         if let Some(n) = self.narrow_dips {
             let widest = self.protections.widened_dips.map(|w| w.shift);
             need(
                 widest.is_some_and(|w| n.least_shift > 0.0 && n.least_shift <= w)
-                    && n.carried_share >= 0.0
-                    && n.growth_cap_db >= 0.0
+                    && (0.0..=10.0).contains(&n.carried_share)
+                    && (0.0..=20.0).contains(&n.growth_cap_db)
                     && self.protections.measured_limit.is_some()
                     && self.protections.neighbor_bound.is_some(),
                 "the last burst with narrower dips needs all three protections on, a width above \
@@ -547,8 +589,20 @@ impl FinderConfig {
             ]
             .into_iter()
             .all(finite)
-                && v.first_multiple >= 1.0,
-            "the verdict bands must be above zero and the first burst's multiple at least 1",
+                && (1.0..=4.0).contains(&v.first_multiple)
+                && (1.0..=4.0).contains(&v.most_widening)
+                && v.as_predicted_db <= 6.0
+                && v.broad_db <= 10.0
+                && v.smooth_shift <= 0.1
+                && v.smooth_peak_db <= 12.0
+                && v.half_step_share <= 1.0
+                && v.turn_share <= 1.0
+                && v.coherence_drop < 1.0
+                && v.within.share <= 1.0
+                && v.within.false_change < 1.0,
+            "a verdict band is outside its range: up to 6 dB as predicted, 10 dB broad, 10 percent \
+             of shift, 12 dB of peak, shares up to 1, and the first burst's multiple and the most \
+             widening 1 to 4",
         )
     }
 }

@@ -508,7 +508,8 @@ def climb_model() -> tuple[dict, bytes]:
     header['climb'] = {
         'ceiling_share': 0.75, 'ladder_db': [-6, -3], 'exposure_budget_s': 120,
         'protections': {
-            'measured_limit': {'false_cut': 0.01, 'cut_db': 2, 'hold_db': 1},
+            'measured_limit': {'false_cut': 0.01, 'cut_db': 2, 'hold_db': 1,
+                               'early_db': 2.5, 'move_shift': 0.02, 'move_db': 3},
             'widened_dips': {'shift': 0.02, 'slack_db': 3}, 'growth_cap_db': 3},
         'bursts': [
             {'asked_db': -6, 'kind': 'ladder', 'outcome': 'completed', 'stage_db': 0, 'level': 1,
@@ -516,6 +517,8 @@ def climb_model() -> tuple[dict, bytes]:
              'shaped': blocks.add(shaped, 'u1'),
              'verdict': {'step': 'smooth', 'error_db': [2.25]}},
             {'asked_db': -6, 'kind': 'narrow_dips', 'outcome': 'held', 'stage_db': -3,
+             'over_limit': {'time_s': 0.5, 'exponents': [4, 8], 'equivalent_s': [1.25, 4.5]},
+             'verdict': {'step': 'not_judged', 'error_db': [2.5]},
              'worst': {'channel': 2, 'f_hz': 95, 'over_db': -1.5, 'frames': 32}},
             {'asked_db': -3, 'kind': 'ladder', 'outcome': 'refused',
              'reasons': ['Drive 4 is predicted at 2.100 V rms and its ceiling is 2.000 V rms.']}],

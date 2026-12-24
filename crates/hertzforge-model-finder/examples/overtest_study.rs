@@ -9,7 +9,8 @@
 //! `split` writes `split.csv` instead: where the lines outside 3 dB in the first
 //! full-level loop come from.
 //!
-//! `<set>` is `last_burst` for the last burst with narrower dips, `burst_law` for the
+//! `<set>` is `hard` for the structures that change more sharply than the protections
+//! were set for, with `hard_development` to try settings on, `last_burst` for the last burst with narrower dips, `burst_law` for the
 //! comparison of the laws that shape a burst, or one that settings may be tried on:
 //! `development`, `development_2`, `first` or `scored`, the last two of which earlier
 //! experiments scored. `[arms]` is a list with
@@ -18,22 +19,28 @@
 //! one of the words.
 //!
 //! Every burst is read twice: as it was taken, and replayed. The replay plays the same
-//! drive spectrum for 64 frames on the same structure in the same state, so that it is
-//! nearly free of the scatter of a short average. `<folder>` receives `bursts.csv`, one row for
+//! drive spectrum through the burst's own levels in turn, 32 frames at each and 64 at the
+//! last, on the same structure in the same state, so that it is nearly free of the scatter
+//! of a short average. The last level is played again from rest with two other signals:
+//! a structure that changes steeply can stand in two states on one drive, and
+//! `replayed_db` is the worst of them all, `replay_spread_db` how far they lie apart. The
+//! dose is worked out from the replay's first signal and the seconds the burst was at each
+//! level in each state of the structure. `<folder>` receives `bursts.csv`, one row for
 //! each burst, and `runs.csv`, one for each run; `<raw>` the article models. The same
 //! set gives the same files.
 
 #[path = "../tests/common/mod.rs"]
 mod common;
 
-use common::{play, response_of, state, Case, Family, Grid, Recipe, Target};
+use common::{play, play_levels, response_of, state, Case, Family, Grid, Recipe, Target};
 use hertzforge_article_model::header::{Design, Run, Software, Source, Station, Time};
 use hertzforge_hal_sim::jointed::JointedPlant;
 use hertzforge_mimo_random::estimate::rows;
 use hertzforge_mimo_random::pool;
+use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
-use hertzforge_model_finder::watch::worst_line;
+use hertzforge_model_finder::watch::{worst_line, Dose, DoseSum};
 use hertzforge_model_finder::{
     Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, NarrowDips,
     ProtectionSet, Stated, Verdict,
@@ -64,10 +71,16 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "scored" => 6000,
         "burst_law" => 8000,
         "last_burst" => 10000,
+        "hard_development" => 1100,
+        "hard" => 11000,
         _ => panic!("the set is one `list` names"),
     };
     let mut out = Vec::new();
-    for family in Family::ALL {
+    let families = match set {
+        "hard" | "hard_development" => &Family::HARD[..],
+        _ => &Family::ALL[..],
+    };
+    for &family in families {
         for (controls, drives, limit_gauge, target, modes) in SETUPS {
             out.push(Recipe {
                 family,
@@ -148,6 +161,8 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
             "early" => p.measured_limit.as_mut().unwrap().early_db = number(),
             "cut" => p.measured_limit.as_mut().unwrap().cut_db = number(),
             "hold" => p.measured_limit.as_mut().unwrap().hold_db = number(),
+            "move" => p.measured_limit.as_mut().unwrap().move_db = number(),
+            "move_shift" => p.measured_limit.as_mut().unwrap().move_shift = number(),
             "drop" => cfg.retry_drop_db = number(),
             "entry" => cfg.burst.entry_db = numbers().map(|v| -v).collect(),
             "entry_frames" => cfg.burst.entry_frames = number() as usize,
@@ -171,30 +186,77 @@ fn drive_vrms(case: &Case, b: &Burst) -> f64 {
     (power * case.grid.df()).sqrt()
 }
 
-/// The replayed reading of a burst: at the highest level it was at, and at the one its
-/// worst reading as taken came from. `changed` is whether the structure had changed for
-/// good before the burst and after it; where it changed in between, both are played.
-fn burst_replayed(case: &Case, b: &Burst, changed: (bool, bool), limit: &[f64]) -> Option<f64> {
-    let mut stages: Vec<f64> = b.stages_db.last().copied().into_iter().collect();
-    stages.extend(b.worst.map(|w| w.stage_db));
-    stages.dedup();
-    let states = match changed {
-        (false, false) => vec![&case.structure],
-        (true, _) => vec![case.at_full()],
-        (false, true) => vec![&case.structure, case.at_full()],
-    };
-    let mut worst: Option<f64> = None;
-    for db in stages {
-        let mut drive = b.drive.clone();
-        drive
-            .scale_lines(&vec![10f64.powf(db / 10.0); drive.lines()])
-            .unwrap();
-        for s in &states {
-            let over = replayed(case, s, &drive, limit);
-            worst = Some(worst.map_or(over, |w| w.max(over)));
+/// What the replay of a burst says.
+#[derive(Clone, Copy)]
+struct Replay {
+    worst_db: f64,
+    /// How far the last level's readings with three signals lie apart.
+    spread_db: f64,
+    dose: Dose,
+}
+
+/// A burst replayed through the levels it was at, in each state of the structure it was
+/// played in.
+fn burst_replayed(case: &Case, b: &Burst, stood: &[(f64, bool)], limit: &[f64]) -> Option<Replay> {
+    let &(last_db, last_state) = stood.last()?;
+    let mut levels: Vec<(f64, usize)> = stood.iter().map(|(db, _)| (*db, 32)).collect();
+    levels.dedup();
+    levels.last_mut().unwrap().1 = 64;
+    let watched = case.controls + case.limits.len();
+    let (band, frame_s) = (case.grid.band(), 1.0 / case.grid.df());
+    let lines = (band.1 - band.0) * watched;
+    let (mut worst, mut dose) = (f64::NEG_INFINITY, DoseSum::default());
+    let mut last = Vec::new();
+    for changed in [false, true] {
+        let time = |db: f64| stood.iter().filter(|s| **s == (db, changed)).count();
+        if levels.iter().all(|(db, _)| time(*db) == 0) {
+            continue;
+        }
+        let s = if changed {
+            case.at_full()
+        } else {
+            &case.structure
+        };
+        let played = play_levels(s, &b.drive, &case.grid, &levels, case.seed ^ 0xB2);
+        for ((db, _), e) in levels.iter().zip(&played) {
+            if time(*db) == 0 {
+                continue;
+            }
+            let gauges = e.g_rd.rows();
+            let over = worst_line(&e.auto, gauges, limit, watched, band).over_db;
+            worst = worst.max(over);
+            let ratio = |k: usize| {
+                let (line, gauge) = (band.0 + k / watched, k % watched);
+                e.auto[line * gauges + gauge] / limit[line * watched + gauge]
+            };
+            dose.add(lines, ratio, time(*db) as f64 * frame_s, None);
+            if (*db, changed) == (last_db, last_state) {
+                last.push(over);
+                let drive = at_level(&b.drive, last_db);
+                for seed in [0xB3, 0xB4] {
+                    let (e, _) = play(s, &drive, &case.grid, 64, case.seed ^ seed);
+                    last.push(worst_line(&e.auto, gauges, limit, watched, band).over_db);
+                }
+            }
         }
     }
-    worst
+    let most = last.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let least = last.iter().copied().fold(f64::INFINITY, f64::min);
+    Some(Replay {
+        worst_db: worst.max(most),
+        spread_db: most - least,
+        dose: dose.worst(),
+    })
+}
+
+/// The worst line of the opening survey's drive on the structure as it was and as it is
+/// at full level.
+fn surveys_replayed(case: &Case, f: &ModelFinder, limit: &[f64]) -> f64 {
+    let drive = &f.levels()[0].measured.est.g_dd;
+    let both = [&case.structure, case.at_full()];
+    both.into_iter()
+        .map(|s| replayed(case, s, drive, limit))
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 fn stated(case: &Case) -> Stated {
@@ -336,13 +398,16 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
     let (backend, changed) = case.watched_backend();
     let mut f = case.finder_on(configured(case, arm), backend);
     let mut holds = Vec::new();
-    // Whether the structure had changed for good, before the first burst and after each.
-    let mut states = vec![false];
+    // Where each burst was, frame length by frame length: its level and whether the
+    // structure had changed for good by the end of it.
+    let mut stood: Vec<Vec<(f64, bool)>> = Vec::new();
     let mut run = |f: &mut ModelFinder| {
         while !f.idle() {
+            let (burst, at) = (f.bursts().len(), f.playing_at());
             f.step(1.7e9).unwrap();
-            while states.len() <= f.bursts().len() {
-                states.push(changed.load(Ordering::Relaxed));
+            if let Some((db, _)) = at {
+                stood.resize(stood.len().max(burst + 1), Vec::new());
+                stood[burst].push((db, changed.load(Ordering::Relaxed)));
             }
         }
     };
@@ -386,10 +451,13 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         if let Some(w) = w {
             worst = worst.max(w.at.over_db);
         }
+        let none = Vec::new();
+        let again = burst_replayed(case, b, stood.get(i).unwrap_or(&none), &limit);
+        let taken = b.dose.unwrap_or_default();
         let lines = Shaper::ALL.map(|s| b.shaping.lines(s).len());
         writeln!(
             bursts,
-            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5}",
+            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3}",
             case.name,
             case.family.name(),
             case.controls,
@@ -410,9 +478,17 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             b.time_s,
             b.ceiling_s,
             b.stages_db.last().map_or(String::new(), |s| format!("{s}")),
-            burst_replayed(case, b, (states[i], states[i + 1]), &limit)
-                .map_or(String::new(), |r| format!("{r:.3}")),
+            again.map_or(String::new(), |r| format!("{:.3}", r.worst_db)),
             drive_vrms(case, b),
+            again.map_or(String::new(), |r| format!("{:.3}", r.spread_db)),
+            b.highest
+                .map_or(",".into(), |w| format!("{:.3},{}", w.at.over_db, w.frames)),
+            taken.over_s,
+            taken.equivalent_s[0],
+            taken.equivalent_s[1],
+            again.map_or(0.0, |r| r.dose.over_s),
+            again.map_or(0.0, |r| r.dose.equivalent_s[0]),
+            again.map_or(0.0, |r| r.dose.equivalent_s[1]),
         )
         .unwrap();
     }
@@ -426,7 +502,7 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
     let model = f.store(&folder, &stated(case)).unwrap();
     writeln!(
         runs,
-        "{},{},{},{},{},{arm},{},{worst:.3},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{},{},{}",
+        "{},{},{},{},{},{arm},{},{worst:.3},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{},{},{},{:.1},{:.2}",
         case.name,
         case.family.name(),
         case.controls,
@@ -450,6 +526,10 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             _ => "NotDone".to_string(),
         },
         model.content_hash(),
+        f.bursts().iter().map(|b| b.time_s).sum::<f64>()
+            + f.opening().iter().map(|s| s.time_s).sum::<f64>()
+            + f.closing().map_or(0.0, |(s, _)| s.time_s),
+        surveys_replayed(case, &f, &limit),
     )
     .unwrap();
     (bursts, runs)
@@ -458,10 +538,11 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
 const BURSTS: &str = "structure,family,controls,drives,seed,arm,burst,kind,asked_db,outcome,\
 stage_db,cut_from,worst_db,worst_gauge,worst_hz,worst_frames,worst_expected_db,lines_bound,\
 lines_dips,lines_growth,lines_limit,verdict,time_s,ceiling_s,\
-highest_db,replayed_db,drive_vrms\n";
+highest_db,replayed_db,drive_vrms,replay_spread_db,running_db,running_frames,\
+taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s\n";
 const RUNS: &str = "structure,family,controls,drives,seed,arm,bursts,worst_db,held,cut,refused,\
 abrupt,reached_db,ceiling_s,first_loop_lines_out_percent,\
-survey_model_lines_out_percent,holds,ended,model\n";
+survey_model_lines_out_percent,holds,ended,model,time_s,survey_replayed_db\n";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -476,6 +557,8 @@ fn main() {
                 "scored",
                 "burst_law",
                 "last_burst",
+                "hard_development",
+                "hard",
             ] {
                 for r in recipes(set) {
                     println!("{set},{}", Case::new(r, Grid::study()).name);

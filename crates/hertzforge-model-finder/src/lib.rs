@@ -21,6 +21,10 @@
 // Index loops mirror the matrix algebra they implement.
 #![allow(clippy::needless_range_loop)]
 
+// The simulated runs the tests share name this crate from outside.
+#[cfg(test)]
+extern crate self as hertzforge_model_finder;
+
 pub mod config;
 pub mod engine;
 pub mod level;
@@ -46,5 +50,5 @@ pub use player::Trip;
 pub use store::Stated;
 pub use tracks::{NarrowDips, Placed};
 pub use verdict::{Reason, StepVerdict, Verdict};
-pub use watch::WorstLine;
+pub use watch::{Dose, WorstLine, DOSE_EXPONENTS};
 pub use within::{Within, WithinBounds};

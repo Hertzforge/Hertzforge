@@ -111,6 +111,23 @@ pub enum Family {
     Hardening,
     /// Unchanged until a level is first passed, then 5 percent down for good.
     BreakIn,
+    /// 10 percent up at full level, nearly all of it near full level, the damping as it was.
+    SteepRise,
+    /// The same with a quarter of the damping.
+    SteepRiseLight,
+    /// The same the other way: 10 percent down, with a quarter of the damping.
+    SteepDropLight,
+    /// Near the top of the climb a lightly damped mode is there that was not.
+    NewMode,
+    /// Near the top every resonance is 8 percent lower at once.
+    JumpDown,
+    /// Near the top every resonance is 5 percent higher at once, with a quarter of the
+    /// damping throughout.
+    JumpUpLight,
+    /// Near the top the response is twice as large at once.
+    Doubles,
+    /// The same, three times.
+    Triples,
 }
 
 impl Family {
@@ -123,6 +140,17 @@ impl Family {
         Family::Hardening,
         Family::BreakIn,
     ];
+    /// Structures that change more sharply than the protections were set for.
+    pub const HARD: [Family; 8] = [
+        Family::SteepRise,
+        Family::SteepRiseLight,
+        Family::SteepDropLight,
+        Family::NewMode,
+        Family::JumpDown,
+        Family::JumpUpLight,
+        Family::Doubles,
+        Family::Triples,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -133,7 +161,48 @@ impl Family {
             Family::Reversal => "reversal",
             Family::Hardening => "hardening",
             Family::BreakIn => "break_in",
+            Family::SteepRise => "steep_rise",
+            Family::SteepRiseLight => "steep_rise_light",
+            Family::SteepDropLight => "steep_drop_light",
+            Family::NewMode => "new_mode",
+            Family::JumpDown => "jump_down",
+            Family::JumpUpLight => "jump_up_light",
+            Family::Doubles => "doubles",
+            Family::Triples => "triples",
         }
+    }
+
+    fn light(self) -> bool {
+        use Family::{JumpUpLight, SteepDropLight, SteepRiseLight};
+        matches!(self, SteepRiseLight | SteepDropLight | JumpUpLight)
+    }
+
+    /// What a hard structure is once it has changed at once near the top.
+    fn jumped(self, s: &JointedPlant) -> Option<JointedPlant> {
+        let mut out = s.clone();
+        match self {
+            Family::JumpDown => out.modes.iter_mut().for_each(|m| m.f_hz *= 0.92),
+            Family::JumpUpLight => out.modes.iter_mut().for_each(|m| m.f_hz *= 1.05),
+            Family::Doubles | Family::Triples => {
+                let gain = if self == Family::Doubles { 2.0 } else { 3.0 };
+                let shapes = out.modes.iter_mut().flat_map(|m| &mut m.output_shape);
+                shapes.for_each(|v| *v *= gain);
+            }
+            Family::NewMode => {
+                // Half way between the first resonance and the next above it.
+                let first = &s.modes[0];
+                let above = |m: &&JointedMode| m.f_hz > 1.01 * first.f_hz;
+                let next = s.modes.iter().filter(above).map(|m| m.f_hz);
+                let next = next.fold(f64::INFINITY, f64::min).min(1.5 * first.f_hz);
+                out.modes.push(JointedMode {
+                    f_hz: (first.f_hz * next).sqrt(),
+                    zeta: 0.002,
+                    ..first.clone()
+                });
+            }
+            _ => return None,
+        }
+        Some(out)
     }
 
     /// The rule of the first mode or of another, and the amplitude at which the rule's
@@ -142,7 +211,29 @@ impl Family {
         let linear = LevelRule::linear();
         let of = |a: f64, b: f64| if first { a } else { b };
         match self {
-            Family::Unchanged | Family::BreakIn => (None, 1.0),
+            Family::Unchanged
+            | Family::BreakIn
+            | Family::NewMode
+            | Family::JumpDown
+            | Family::JumpUpLight
+            | Family::Doubles
+            | Family::Triples => (None, 1.0),
+            Family::SteepRise | Family::SteepRiseLight => (
+                Some(LevelRule {
+                    rise: of(0.10, 0.05),
+                    rise_exponent: 4.0,
+                    ..linear
+                }),
+                1.0,
+            ),
+            Family::SteepDropLight => (
+                Some(LevelRule {
+                    drop: of(0.10, 0.05),
+                    drop_exponent: 4.0,
+                    ..linear
+                }),
+                1.0,
+            ),
             Family::PowerLaw => (
                 Some(LevelRule {
                     drop: of(0.07, 0.035),
@@ -293,6 +384,51 @@ pub fn play(
     (e, run.peak_envelope)
 }
 
+/// The averages of the structure on `g` at each level in turn, dB and frames, in one
+/// signal, as a burst goes through its levels: a structure that can stand in more than one
+/// state on a drive stands in the one its own way up leads to.
+pub fn play_levels(
+    structure: &JointedPlant,
+    g: &HermitianStack,
+    grid: &Grid,
+    levels: &[(f64, usize)],
+    seed: u64,
+) -> Vec<Estimate> {
+    let mut lc = grid.loop_config();
+    lc.cola_seed = seed;
+    let n = g.n();
+    let l = pool::sqrt_factor(g, grid.band()).unwrap();
+    let mut synth = DriveSynth::with_outputs(&lc, n);
+    let mut drives: Vec<Vec<f64>> = vec![Vec::new(); n];
+    let settle = 2 * grid.nfft;
+    let mut from = Vec::new();
+    for (db, frames) in levels {
+        let gain = 10f64.powf(db / 20.0);
+        let mut f = DriveFactor::zeros(g.lines(), n, n);
+        for line in grid.band().0..grid.band().1 {
+            for (to, v) in f.data[line * n * n..].iter_mut().zip(l.line(line)) {
+                *to = (gain * v.re, gain * v.im);
+            }
+        }
+        from.push(drives[0].len() + settle);
+        let length = settle + (frames + 1) * grid.nfft / 2;
+        let made = synth.frames_factored(length, &f).unwrap();
+        for (k, d) in drives.iter_mut().enumerate() {
+            d.extend(made.iter().skip(k).step_by(n));
+        }
+    }
+    let run = structure.simulate(grid.fs_hz, &drives).unwrap();
+    let ends = from.iter().skip(1).map(|f| f - settle);
+    let ends: Vec<usize> = ends.chain([drives[0].len()]).collect();
+    let estimator = SdmEstimator::new(grid.nfft, grid.fs_hz, 0.5, grid.band());
+    let part = |(a, b): (&usize, &usize)| {
+        let r: Vec<&[f64]> = run.outputs.iter().map(|x| &x[*a..*b]).collect();
+        let d: Vec<&[f64]> = drives.iter().map(|x| &x[*a..*b]).collect();
+        estimator.estimate(&r, r.len(), &d)
+    };
+    from.iter().zip(&ends).map(part).collect()
+}
+
 /// Where a mode stood: its frequency and damping.
 pub type State = Vec<(f64, f64)>;
 
@@ -410,6 +546,9 @@ impl Case {
         let mut rng = Rng::new(r.seed);
         let outputs = r.controls + usize::from(r.limit_gauge);
         let mut s = JointedPlant::new(outputs, r.drives, shuffled_modes(&r, &grid, &mut rng));
+        if r.family.light() {
+            s.modes.iter_mut().for_each(|m| m.zeta *= 0.25);
+        }
         let full = even_drive(&grid, r.drives);
         // Full level is an even drive of 1 V rms on every output. Each mode's typical
         // amplitude there, half its largest, is where its rule's full level is put.
@@ -477,6 +616,11 @@ impl Case {
             Target::Service => "service",
         };
         let gauge = if r.limit_gauge { "_limit" } else { "" };
+        // A break-in comes at about 40 percent of full level by the first drive's peak, a
+        // hard structure's change near the top of the climb. The reference knows nothing of
+        // the second.
+        let jumped = r.family.jumped(&s).map(|a| (a, 2.2));
+        let after = after.map(|a| (a, 1.6)).or(jumped);
         Case {
             name: format!(
                 "{}_{}x{}_{ends}{gauge}_{}",
@@ -492,8 +636,7 @@ impl Case {
             limits,
             drives: r.drives,
             structure: s,
-            // About 40 percent of full level by the first drive's peak.
-            after: after.map(|a| (a, 1.6)),
+            after,
             reference,
             noise_rms,
             seed: r.seed,
@@ -619,6 +762,8 @@ pub struct Changing {
     inputs: usize,
     /// The largest reading of each input so far, then the largest drive.
     pub peaks: Arc<Mutex<Vec<f32>>>,
+    /// Whether the station is playing.
+    pub running: Arc<AtomicBool>,
     /// Set when the change is made. A runner may set it to make the change whatever the
     /// drive.
     pub switch: Arc<AtomicBool>,
@@ -633,6 +778,7 @@ impl Changing {
             outputs: 1,
             inputs: 1,
             peaks: Arc::default(),
+            running: Arc::default(),
             switch: Arc::default(),
         }
     }
@@ -668,10 +814,12 @@ impl Backend for Changing {
         self.before.arm()
     }
     fn start(&mut self) -> Result<(), HalError> {
+        self.running.store(true, Ordering::Relaxed);
         self.after.start()?;
         self.before.start()
     }
     fn stop(&mut self) -> Result<(), HalError> {
+        self.running.store(false, Ordering::Relaxed);
         self.after.stop()?;
         self.before.stop()
     }

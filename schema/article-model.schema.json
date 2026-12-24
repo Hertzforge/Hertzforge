@@ -606,7 +606,10 @@
               "properties": {
                 "false_cut": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
                 "cut_db": {"$ref": "#/$defs/nonnegative"},
-                "hold_db": {"$ref": "#/$defs/nonnegative"}
+                "hold_db": {"$ref": "#/$defs/nonnegative"},
+                "early_db": {"$ref": "#/$defs/nonnegative"},
+                "move_shift": {"type": "number", "minimum": 0, "maximum": 1},
+                "move_db": {"$ref": "#/$defs/nonnegative"}
               }
             },
             "widened_dips": {
@@ -647,11 +650,20 @@
                   "frames": {"type": "integer", "minimum": 1}
                 }
               },
+              "over_limit": {
+                "type": "object", "additionalProperties": false,
+                "required": ["time_s", "exponents", "equivalent_s"],
+                "properties": {
+                  "time_s": {"$ref": "#/$defs/nonnegative"},
+                  "exponents": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/positive"}},
+                  "equivalent_s": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/nonnegative"}}
+                }
+              },
               "shaped": {"$ref": "#/$defs/array_u1"},
               "verdict": {
                 "type": "object", "additionalProperties": false, "required": ["step", "error_db"],
                 "properties": {
-                  "step": {"enum": ["as_predicted", "smooth", "abrupt"]},
+                  "step": {"enum": ["as_predicted", "smooth", "abrupt", "not_judged"]},
                   "error_db": {"$ref": "#/$defs/per_channel"}
                 }
               },

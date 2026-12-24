@@ -8,10 +8,12 @@ use hertzforge_article_model::header::{
 };
 use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
+use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
-    Burst, BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderError, FinderState, Hold,
-    ModelFinder, NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Verdict,
+    Burst, BurstKind, BurstLaw, BurstOutcome, CutOn, Ending, FinderConfig, FinderError,
+    FinderState, Hold, ModelFinder, NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Trip,
+    Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -466,7 +468,9 @@ fn first_cut(bursts: &[Burst]) -> usize {
 #[test]
 fn no_burst_asks_for_a_level_one_was_cut_at() {
     let c = jumps(20.0, 2.0);
-    let cfg = c.config();
+    let mut cfg = c.config();
+    // The exposure is counted from the response, which is 20 times what was planned.
+    cfg.exposure_budget_s = Some(1e4);
     let bursts = bursts_past_holds(&c, cfg.clone());
     let at = first_cut(&bursts);
     let BurstOutcome::Cut { stage_db, .. } = bursts[at].outcome else {
@@ -481,14 +485,16 @@ fn no_burst_asks_for_a_level_one_was_cut_at() {
 
 #[test]
 fn the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit() {
-    let c = jumps(3.0, 1.6);
+    // Up to about 5 dB over the reference: under the margins of the other readings.
+    let c = jumps(2.5, 1.6);
     let with = |early_db: f64| {
         let mut cfg = c.config();
         let m = cfg.protections.measured_limit.as_mut().unwrap();
         m.early_db = early_db;
         // Only the running spectrum may cut.
-        m.cut_db = 100.0;
-        m.hold_db = 100.0;
+        m.cut_db = 6.0;
+        m.hold_db = 6.0;
+        m.move_db = 12.0;
         let bursts = bursts_past_holds(&c, cfg);
         bursts[first_cut(&bursts)].time_s
     };
@@ -906,6 +912,253 @@ fn the_last_burst_needs_every_protection() {
     }
 }
 
+#[test]
+fn no_line_grows_past_the_step_and_the_cap() {
+    // A hardening structure leaves its dips behind, and their lines want more drive.
+    let c = case(Family::Hardening);
+    let mut cfg = c.config();
+    cfg.growth_cap_db = 0.5;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let bursts: Vec<&Burst> = f.bursts().iter().filter(|b| b.level.is_some()).collect();
+    assert!(bursts.len() > 4);
+    let (from, to) = c.grid.band();
+    let mut acted = 0;
+    for two in bursts.windows(2) {
+        let [a, b] = two else { unreachable!() };
+        let (stood, now) = (a.stages_db.last().unwrap(), &b.drive);
+        let was = at_level(&a.drive, *stood);
+        let step = (b.asked_db - a.asked_db - stood).max(0.0);
+        let mean = (from..to).map(|l| was.trace(l)).sum::<f64>() / (to - from) as f64;
+        for l in from..to {
+            // A line far under the mean may grow from a floor.
+            if was.trace(l) > 0.1 * mean {
+                let grew = 10.0 * (now.trace(l) / was.trace(l)).log10();
+                assert!(grew < step + 0.5 + 1e-6, "{grew} dB in a step of {step}");
+            }
+        }
+        acted += b.shaping.lines(Shaper::GrowthCap).len();
+    }
+    assert!(acted > 0, "the cap was needed");
+}
+
+#[test]
+fn no_line_of_a_burst_stands_over_its_neighbors_by_more_than_the_bound() {
+    // A flat reference on a structure with deep anti-resonances.
+    let c = Case::new(
+        Recipe {
+            target: Target::Even,
+            ..recipe(Family::Unchanged)
+        },
+        Grid::quick(),
+    );
+    let mut cfg = c.config();
+    let bound = cfg.protections.neighbor_bound.as_mut().unwrap();
+    bound.over_db = 3.0;
+    let octaves = bound.octaves;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let (lo, hi) = c.grid.band();
+    let half = 2f64.powf(0.5 * octaves);
+    let mut acted = 0;
+    for b in f.bursts() {
+        acted += b.shaping.lines(Shaper::NeighborBound).len();
+        // The highest line of the band and those about it.
+        let top = (lo..hi).max_by(|a, z| b.drive.trace(*a).total_cmp(&b.drive.trace(*z)));
+        let top = top.unwrap();
+        let from = (top as f64 / half).floor() as usize;
+        let to = (top as f64 * half).ceil() as usize + 1;
+        let mut near: Vec<f64> = (from.max(lo)..to.min(hi))
+            .map(|l| b.drive.trace(l))
+            .collect();
+        near.sort_by(f64::total_cmp);
+        let over = 10.0 * (b.drive.trace(top) / near[near.len() / 2]).log10();
+        // The other shapers lower lines after the bound, the median's among them.
+        assert!(over < 3.0 + 3.0, "{over} dB");
+    }
+    assert!(acted > 0, "the bound was needed");
+}
+
+#[test]
+fn the_response_to_the_expected_drive_cuts_before_the_running_spectrum_can() {
+    // About 3 dB over at the level: under the scatter of a few frames.
+    let c = jumps(1.9, 1.6);
+    let mut cfg = c.config();
+    let m = cfg.protections.measured_limit.as_mut().unwrap();
+    (m.early_db, m.hold_db, m.move_db) = (0.0, 6.0, 12.0);
+    let bursts = bursts_past_holds(&c, cfg);
+    let cut = &bursts[first_cut(&bursts)];
+    let BurstOutcome::Cut { on, from, .. } = cut.outcome else {
+        unreachable!()
+    };
+    assert_eq!(from, CutOn::ExpectedDrive);
+    assert!(on.over_db > 2.0, "{on:?}");
+}
+
+#[test]
+fn a_gross_excess_cuts_in_the_frame_length_it_comes_in() {
+    // Twenty times the response from the moment the last entry level starts to settle,
+    // then from well into the level.
+    for (level, after) in [(-1.5, 0), (0.0, 20)] {
+        let c = jumps(20.0, f64::INFINITY);
+        let due = |f: &ModelFinder| {
+            f.bursts().len() == 2
+                && f.playing_at()
+                    .is_some_and(|(db, frames)| db == level && frames >= after)
+        };
+        let (backend, switch) = c.watched_backend();
+        let mut f = c.finder_on(c.config(), backend);
+        let mut played = 0;
+        while f.bursts().len() < 3 {
+            if due(&f) {
+                switch.store(true, Ordering::Relaxed);
+                played += 1;
+            }
+            f.step(1.7e9).unwrap();
+        }
+        let b = &f.bursts()[2];
+        assert!(matches!(b.outcome, BurstOutcome::Cut { .. }));
+        assert_eq!(played, 1, "at {level} dB after {after} frames");
+        assert!(b.highest.unwrap().frames <= 2, "{:?}", b.highest);
+        let dose = b.dose.unwrap();
+        let frame_s = c.grid.nfft as f64 / c.grid.fs_hz;
+        assert!(dose.over_s > 0.0 && dose.over_s < 3.0 * frame_s, "{dose:?}");
+        assert!(dose.equivalent_s[1] > dose.equivalent_s[0]);
+        assert!(dose.equivalent_s[0] > dose.over_s);
+    }
+}
+
+#[test]
+fn a_drive_over_its_abort_level_ends_the_run_at_once() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    // The survey starts at 0.01 V rms.
+    cfg.drives[0].abort_vrms = Some(0.004);
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    assert!(
+        matches!(f.state(), FinderState::Aborted(Trip::DriveRms { .. })),
+        "{:?}",
+        f.state()
+    );
+}
+
+#[test]
+fn going_on_from_a_level_not_reached_ends_the_climb() {
+    let c = jumps(2.8, 1.7);
+    let mut cfg = c.config();
+    cfg.retries = 0;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let mut holds = 0;
+    while !matches!(f.state(), FinderState::Held(Hold::NotReached { .. })) {
+        holds += 1;
+        assert!(holds < 5 && !f.idle() || matches!(f.state(), FinderState::Held(_)));
+        f.continue_with("the test wants a level out of reach")
+            .unwrap();
+        run(&mut f);
+    }
+    let bursts = f.bursts().len();
+    f.continue_with("the levels so far will do").unwrap();
+    run(&mut f);
+    assert_eq!(f.bursts().len(), bursts, "no burst was played after it");
+    assert!(f.closing().is_some());
+}
+
+#[test]
+fn after_a_cut_no_line_is_driven_as_hard_as_it_was() {
+    let c = jumps(3.0, 2.0);
+    let cfg = c.config();
+    let drop = cfg.retry_drop_db;
+    let bursts = bursts_past_holds(&c, cfg);
+    let at = first_cut(&bursts);
+    let BurstOutcome::Cut { stage_db, .. } = bursts[at].outcome else {
+        unreachable!()
+    };
+    let most = at_level(&bursts[at].drive, stage_db - drop);
+    assert!(bursts.len() > at + 1);
+    for b in &bursts[at + 1..] {
+        for l in c.grid.band().0..c.grid.band().1 {
+            assert!(b.drive.trace(l) <= most.trace(l) * (1.0 + 1e-9), "line {l}");
+        }
+    }
+}
+
+#[test]
+fn a_climb_ends_at_its_most_bursts() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    cfg.most_bursts = 3;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    assert_eq!(f.bursts().len(), 3);
+    assert_eq!(*f.state(), FinderState::Done(Ending::Budget));
+}
+
+#[test]
+fn a_run_with_no_budget_named_has_three_times_its_plan() {
+    let c = case(Family::Unchanged);
+    let f = c.finder(c.config());
+    assert_eq!(f.budget_s(), 3.0 * f.plan().ceiling_s);
+}
+
+/// What the engine says of a changed setup: the first problem, or the plan's warnings.
+fn said(change: impl Fn(&mut FinderConfig)) -> Result<Vec<String>, String> {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    change(&mut cfg);
+    let (sim, table, lc) = (c.sim(&c.structure), c.table(), c.grid.loop_config());
+    ModelFinder::new(cfg, table, lc, sim, StationClass::HertzforgeSim)
+        .map(|f| f.plan().warnings.clone())
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
+    type Change = fn(&mut FinderConfig);
+    let refused: [Change; 13] = [
+        |c| c.protections.measured_limit.as_mut().unwrap().early_db = f64::NAN,
+        |c| c.protections.measured_limit.as_mut().unwrap().early_db = -100.0,
+        |c| c.protections.measured_limit.as_mut().unwrap().cut_db = f64::INFINITY,
+        |c| c.protections.measured_limit.as_mut().unwrap().hold_db = 50.0,
+        |c| c.protections.measured_limit.as_mut().unwrap().move_db = f64::NAN,
+        |c| c.protections.widened_dips.as_mut().unwrap().slack_db = f64::INFINITY,
+        |c| c.protections.widened_dips.as_mut().unwrap().shift = 1e-6,
+        |c| c.protections.neighbor_bound.as_mut().unwrap().over_db = 500.0,
+        |c| c.growth_cap_db = f64::INFINITY,
+        |c| c.burst.entry_db.clear(),
+        |c| c.retry_drop_db = -20.0,
+        |c| c.bands.most_widening = f64::INFINITY,
+        |c| c.survey.most_rise_db = f64::NAN,
+    ];
+    for (i, change) in refused.into_iter().enumerate() {
+        assert!(said(change).is_err(), "setting {i}");
+    }
+    let usual = said(|_| {}).unwrap();
+    let named: [(Change, &str); 6] = [
+        (|c| c.growth_cap_db = 1000.0, "growth cap"),
+        (
+            |c| c.protections.measured_limit.as_mut().unwrap().cut_db = 5.0,
+            "margin to cut",
+        ),
+        (
+            |c| c.protections.widened_dips.as_mut().unwrap().shift = 0.01,
+            "width of the dips",
+        ),
+        (
+            |c| c.protections.neighbor_bound.as_mut().unwrap().over_db = 20.0,
+            "bound on a line",
+        ),
+        (|c| c.burst.entry_db = vec![-12.0], "last entry level"),
+        (|c| c.bands.smooth_shift = 0.05, "resonance may move"),
+    ];
+    for (change, words) in named {
+        let now = said(change).unwrap();
+        assert_eq!(now.len(), usual.len() + 1, "{now:?}");
+        assert!(now.iter().any(|w| w.contains(words)), "{words}: {now:?}");
+    }
+}
+
 /// A run on a structure whose first control reads `gain` of what it should, beside a
 /// healthy limit gauge. Returns the run, what its steps ended with, and the largest
 /// reading of each input and of the drive.
@@ -920,9 +1173,10 @@ fn with_a_low_control(gain: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f
     let mut low = c.structure.clone();
     low.modes.iter_mut().for_each(|m| m.output_shape[0] *= gain);
     let backend = Changing::new(c.sim(&low), c.sim(&low), f64::INFINITY);
-    let peaks = backend.peaks.clone();
+    let (peaks, running) = (backend.peaks.clone(), backend.running.clone());
     let mut f = c.finder_on(c.config(), Box::new(backend));
     let ended = f.run(|| 1.7e9).map(|_| ());
+    assert!(!running.load(Ordering::Relaxed), "the drives are off");
     let peaks = peaks.lock().unwrap().clone();
     (f, ended, peaks)
 }
@@ -931,11 +1185,13 @@ fn with_a_low_control(gain: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f
 fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
     let (_, sound, normal) = with_a_low_control(1.0);
     assert!(sound.is_ok());
-    let (f, ended, peaks) = with_a_low_control(0.001);
+    let (mut f, ended, peaks) = with_a_low_control(0.001);
     let words = ended.expect_err("the search stops").to_string();
     assert!(words.contains("Control gauge 1"), "{words}");
     assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
     assert!(f.opening().is_empty(), "no survey is taken");
+    assert!(matches!(f.step(1.7e9), Err(FinderError::BadState(_))));
+    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
     // The whole of a sound run, its climb included, is the most it may read.
     assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
     assert!(peaks[2] < normal[2], "{peaks:?} against {normal:?}");

@@ -814,6 +814,12 @@ pub struct ClimbMeasuredLimit {
     pub false_cut: f64,
     pub cut_db: f64,
     pub hold_db: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub early_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub move_shift: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub move_db: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -844,6 +850,9 @@ pub struct ClimbBurst {
     /// The line measured nearest to, or furthest over, the full-level limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worst: Option<ClimbWorst>,
+    /// What it put on its worst line over the full-level limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over_limit: Option<ClimbOverLimit>,
     /// `u1`, `[B, 4]`: 1 where the drive was lowered on a line by the bound on its
     /// neighbors, the widened dips, the growth cap or a response limit.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -886,6 +895,15 @@ pub struct ClimbWorst {
     pub frames: u64,
 }
 
+/// The time a burst's worst line was over its limit, and that time as seconds at the
+/// limit: weighted by the amplitude over the limit to the power of each exponent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbOverLimit {
+    pub time_s: f64,
+    pub exponents: Vec<f64>,
+    pub equivalent_s: Vec<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClimbVerdict {
     pub step: ClimbStep,
@@ -900,6 +918,8 @@ pub enum ClimbStep {
     AsPredicted,
     Smooth,
     Abrupt,
+    /// The averages scattered too much to tell.
+    NotJudged,
 }
 
 /// What one part of the run put on the article.
