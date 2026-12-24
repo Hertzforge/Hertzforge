@@ -110,7 +110,9 @@ PROJECT_TYPES = {'random': 'Random Vibration', 'mimo_random': 'Random Vibration'
                  'mimo_twr': 'Transient',
                  # a MIMO Mixed Mode run opens as a random run until it has an
                  # analysis of its own; its tone results are still converted
-                 'mimo_mixed': 'Random Vibration'}
+                 'mimo_mixed': 'Random Vibration',
+                 # its bursts are random; its result is the model in the run folder
+                 'model_finder': 'Random Vibration'}
 
 #: the result kinds that become an analysis object; any other is kept in
 #: the run record as named arrays
@@ -1416,6 +1418,9 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
         held_objects, handled, unmapped = modal_run.results(run, table, lacked)
         for name, held in held_objects:
             objects[_unique(name, objects)] = held
+    elif run.test == 'model_finder':
+        # it measures an article and controls to no reference; its bursts stay as arrays
+        spec = None
     elif run.test == 'sine':
         spec = _sine_specification(run, table, lacked)
     elif run.test == 'mimo_sine':
