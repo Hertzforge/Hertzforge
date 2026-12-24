@@ -135,16 +135,16 @@ async function fill(locator, value) {
 	await locator.blur();
 }
 
-// ---- the structure, the same with one resonance moved, and with one more ------------------------
-function structure(name, second, more = []) {
-	const mode = (f_hz, drive_shape, output_shape, q = 25) => ({ f_hz, q, drive_shape, output_shape, response: 'acceleration' });
+// ---- the structure, the same with one resonance moved, with one more, and with a louder gauge ------------------------
+function structure(name, second, more = [], gain = 1) {
+	const mode = (f_hz, drive_shape, output_shape, q = 25) => ({ f_hz, q, drive_shape, output_shape: [gain * output_shape[0], output_shape[1]], response: 'acceleration' });
 	const text = JSON.stringify({
 		kind: 'modal',
 		name,
 		outputs: [1, 2].map((n) => ({ dof: `${n}X+`, quantity: 'acceleration', unit: 'g' })),
 		drives: [5, 6].map((n) => ({ dof: `${n}Z+`, unit: 'V' })),
 		modes: [mode(180, [1, 0.4], [0.8, 0.5]), mode(second, [0.5, -1], [0.7, -0.9]), mode(1100, [0.9, 0.8], [-0.5, 1]), ...more.map((m) => mode(...m))],
-		residual: [2, 0.3, 0.3, 2],
+		residual: [2 * gain, 0.3 * gain, 0.3, 2],
 		noise_rms: 0.0005
 	});
 	const file = path.join(DATA_ROOT, `${name}.json`);
@@ -626,6 +626,43 @@ try {
 	await shot(a, 'acknowledged_register');
 	await stop(a);
 	fs.rmdirSync(inTheWay);
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
+	await a.close();
+
+	// ---- 9: one gauge four times too high --------------------------------------------------------------
+	await station(servicePort, structure('bracket-loud', 420, [], 4));
+	a = await openScreen(ctx, URL_);
+	await control(a);
+	await load(a, 'Step');
+	await startToCheck(a);
+	await runCheck(a);
+	check('a burst ended far over the prediction is Not Judged and still holds for a person, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_setup' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /Far over the prediction/.test(await text(a, 'model-hold')) && /A person must look at the setup/.test(await text(a, 'model-message')), `${await text(a, 'model-hold')}; ${await text(a, 'model-message')}`);
+	await noSecondCheck(a);
+	await tid(a, 'model-check').scrollIntoViewIfNeeded();
+	await shot(a, 'check_over_prediction');
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The gauge was looked at');
+	await shot(a, 'acknowledge_over_prediction');
+	await tid(a, 'override-arm').click();
+	await until(a, 'the check offered again', async (p) => (await attr(p, 'model-check', 'data-waiting')) === 'check' && (await tid(p, 'model-check-go').isEnabled()), 30_000);
+	check('after the reason the check can be played again, and the page says where the reason is', /The gauge was looked at.*Recorded in the service's register of holds, /.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
+	await stop(a);
+
+	// Compare identifies through the same gauge, so it holds for that one finding too.
+	await control(a);
+	await tid(a, 'model-mode-compare').click();
+	await load(a, 'Compare');
+	await tid(a, 'act-start').click();
+	await until(a, 'the comparison', async (p) => (await tid(p, 'mimo-predict').isVisible()) && (await attr(p, 'model-check', 'data-waiting')) === 'acknowledge', 120_000);
+	check('in Compare one gauge that disagrees holds the run, and no check is offered', /The change is at one gauge/.test(await text(a, 'model-hold')) && !(await tid(a, 'model-check-go').isVisible()) && (await ask(a, 'mimo_random.proceed')) === 'acknowledgment_awaited', await text(a, 'model-hold'));
+	await tid(a, 'model-check').scrollIntoViewIfNeeded();
+	await shot(a, 'compare_held');
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The gauge was replaced');
+	await tid(a, 'override-arm').click();
+	await engage(a);
+	await stop(a);
 } catch (e) {
 	failed = e;
 	console.error(e);
