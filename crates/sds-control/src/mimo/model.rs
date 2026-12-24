@@ -959,6 +959,25 @@ fn at_level_refused(why: &str) -> MethodError {
     )
 }
 
+/// Whether a hardware station may start a run from a stored model, in Step or Start at
+/// Level. Off until a bench pass has been made; this is the one place it is set.
+const STARTS_FROM_A_MODEL_ON_HARDWARE: bool = false;
+
+/// Refuse a run from a model on a hardware station while that is off, whoever made the
+/// model. Compare is allowed: nothing of the model reaches a drive.
+fn hardware_gate(mode: Mode, test: &IdentityRecord) -> Result<(), MethodError> {
+    let hardware = test.identity.setup.station.kind != "sim";
+    if STARTS_FROM_A_MODEL_ON_HARDWARE || !hardware || mode == Mode::Compare {
+        return Ok(());
+    }
+    Err(refused(
+        "model_hardware_off",
+        "A run does not start from a stored model on a hardware station: that is offered on the \
+         simulator only until it has been tried on the bench. Load the model with mode compare, \
+         and the run identifies first.",
+    ))
+}
+
 /// Whether a model that stands as `st` may be used in `mode`.
 fn may_use(mode: Mode, st: &Standing) -> Result<(), MethodError> {
     let detail = || json!({"identity": comparison_json(st)});
@@ -1027,6 +1046,7 @@ fn load_read(
             return Err(refused(reason, e.message).with_detail(detail));
         }
     }
+    hardware_gate(request.mode, &test).map_err(|e| e.with_detail(detail.clone()))?;
     may_use(request.mode, &st)?;
     if request.mode == Mode::StartAtLevel && setup.schedule.mode != RunMode::Auto {
         return Err(at_level_refused("the setup's schedule is manual").with_detail(detail));
@@ -1496,6 +1516,7 @@ impl LoadedModel {
         }
         let standing = standing(&self.identity, &armed, self.request.untouched.is_some())
             .map_err(unreadable)?;
+        hardware_gate(self.request.mode, &armed)?;
         may_use(self.request.mode, &standing)?;
         Ok(LoadedModel {
             standing,

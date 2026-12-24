@@ -343,6 +343,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	no_check_left: 'No Check Is Left in This Run',
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
+	model_hardware_off: 'Starting From a Model Is Off on Hardware',
 	person_only: 'Only a Person Can Do This'
 };
 

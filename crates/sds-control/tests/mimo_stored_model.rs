@@ -14,7 +14,7 @@ use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::seat::Level;
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1299,51 +1299,8 @@ fn bench_hardware() -> Vec<hertzforge_hal::DiscoveredDevice> {
     ]
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
-    let b = Bench::new("hardware");
-    let structure = structure_file(
-        &b.dir,
-        "bracket",
-        &softening(StandardPlant::Modal4x4.build()),
-    );
-    let simulated = b.store(&structure).await;
-    // The same model, said to be computed from the structure's file.
-    let computed_dir = b.dir.join("models").join("computed");
-    std::fs::create_dir_all(&computed_dir).unwrap();
-    for f in std::fs::read_dir(b.model()).unwrap() {
-        let f = f.unwrap();
-        std::fs::copy(f.path(), computed_dir.join(f.file_name())).unwrap();
-    }
-    let header = computed_dir.join("model.json");
-    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&header).unwrap()).unwrap();
-    let made = h["provenance"].as_object_mut().unwrap();
-    made.insert("made_by".into(), json!("computed"));
-    made.insert(
-        "converted_from".into(),
-        json!({"format": "hertzforge-plant", "sha256": format!("sha256:{}", structure.1)}),
-    );
-    made.remove("run");
-    h["content_hash"] = json!(hertzforge_article_model::content_hash(&h.to_string()).unwrap());
-    std::fs::write(&header, h.to_string()).unwrap();
-    let computed = h["content_hash"].as_str().unwrap().to_owned();
-
-    // Both are taken on the simulator.
-    let mut sim = b.service(&structure, rows()).await;
-    let named = |dir: &Path, hash: &str, mode: &str| {
-        let mut load = b.load(hash, mode);
-        load["path"] = json!(dir);
-        load
-    };
-    let models = [
-        (b.model(), &simulated, "model_simulated", "simulator"),
-        (computed_dir, &computed, "model_computed", "computed"),
-    ];
-    for (dir, hash, ..) in &models {
-        sim.ok("mimo_random.model.load", named(dir, hash, "step"))
-            .await;
-    }
-
+/// A service on that station, with the bench's table and setup.
+async fn on_hardware() -> Client {
     let mut o = options(
         FixedScanner(Ok(bench_hardware())),
         0.0,
@@ -1370,24 +1327,111 @@ async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
     let mut hardware = setup();
     hardware["backend"] = json!({"kind": "ni"});
     c.ok("mimo_random.setup", json!({"setup": hardware})).await;
-    for (dir, hash, reason, word) in &models {
-        let load = named(dir, hash, "step");
-        let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
-        for mode in ["step", "start_at_level"] {
-            let e = c
-                .refused("mimo_random.model.load", named(dir, hash, mode))
-                .await;
-            assert_eq!(e["reason"], *reason, "{mode}: {e}");
-            assert!(e["message"].as_str().unwrap().contains(word), "{e}");
-            let answer = &r["preview"]["modes"][mode];
-            if mode == "step" {
-                assert_eq!(answer["refusal"]["reason"], *reason, "{r}");
-            }
-            assert_eq!(answer["allowed"], false, "{r}");
-        }
-        // Compared with, it stands in for nothing.
-        assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
+    c
+}
+
+/// A copy of the bench's stored model with its provenance edited, and its hash.
+fn remade(b: &Bench, name: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> (PathBuf, String) {
+    let dir = b.dir.join("models").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), dir.join(f.file_name())).unwrap();
     }
+    let header = dir.join("model.json");
+    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&header).unwrap()).unwrap();
+    edit(h["provenance"].as_object_mut().unwrap());
+    h["content_hash"] = json!(hertzforge_article_model::content_hash(&h.to_string()).unwrap());
+    std::fs::write(&header, h.to_string()).unwrap();
+    let hash = h["content_hash"].as_str().unwrap().to_owned();
+    (dir, hash)
+}
+
+fn load_from(b: &Bench, dir: &Path, hash: &str, mode: &str) -> Value {
+    let mut load = b.load(hash, mode);
+    load["path"] = json!(dir);
+    load
+}
+
+/// Step and Start at Level are refused as `reason` by a load and by a preview; Compare is
+/// taken, and nothing else was held.
+async fn assert_only_compared(
+    c: &mut Client,
+    b: &Bench,
+    (dir, hash): (&Path, &str),
+    (reason, word): (&str, &str),
+) {
+    let load = load_from(b, dir, hash, "step");
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    for mode in ["step", "start_at_level"] {
+        let e = c
+            .refused("mimo_random.model.load", load_from(b, dir, hash, mode))
+            .await;
+        assert_eq!(e["reason"], reason, "{mode}: {e}");
+        assert!(e["message"].as_str().unwrap().contains(word), "{e}");
+        let answer = &r["preview"]["modes"][mode];
+        if mode == "step" {
+            assert_eq!(answer["refusal"]["reason"], reason, "{r}");
+        }
+        assert_eq!(answer["allowed"], false, "{r}");
+    }
+    // Compared with, it stands in for nothing.
+    assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
     let s = c.ok("mimo_random.status", json!({})).await;
     assert!(s.get("model").is_none(), "nothing is held: {s}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
+    let b = Bench::new("hardware");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let simulated = b.store(&structure).await;
+    // The same model, said to be computed from the structure's file.
+    let (computed_dir, computed) = remade(&b, "computed", |made| {
+        made.insert("made_by".into(), json!("computed"));
+        made.insert(
+            "converted_from".into(),
+            json!({"format": "hertzforge-plant", "sha256": format!("sha256:{}", structure.1)}),
+        );
+        made.remove("run");
+    });
+    let models = [
+        (b.model(), simulated, "model_simulated", "simulator"),
+        (computed_dir, computed, "model_computed", "computed"),
+    ];
+    let mut sim = b.service(&structure, rows()).await;
+    let mut c = on_hardware().await;
+    for (dir, hash, reason, word) in &models {
+        // Taken on the simulator.
+        sim.ok("mimo_random.model.load", load_from(&b, dir, hash, "step"))
+            .await;
+        assert_only_compared(&mut c, &b, (dir, hash), (reason, word)).await;
+    }
+}
+
+/// Until a bench pass has been made, whoever made the model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_run_starts_from_a_stored_model_on_a_hardware_station() {
+    let b = Bench::new("hardware-off");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    b.store(&structure).await;
+    // As a hardware station would have measured it.
+    let (dir, hash) = remade(&b, "measured", |made| {
+        made.insert("source".into(), json!("HARDWARE"));
+    });
+    let mut c = on_hardware().await;
+    assert_only_compared(&mut c, &b, (&dir, &hash), ("model_hardware_off", "bench")).await;
+    c.ok(
+        "mimo_random.model.load",
+        load_from(&b, &dir, &hash, "compare"),
+    )
+    .await;
 }

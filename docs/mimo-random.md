@@ -613,7 +613,8 @@ more response or a wider band than the model was measured at, the load says wher
 lines are too coarse for the test, or that does not cover the test's band, is refused. On a
 hardware station, a model measured on the simulator and a model computed from a structure's
 definition are refused in Step and Start at Level, each by name: neither is a measurement of the
-article. The load also shows the last verdict the model had on its own unit and setup.
+article. A measured model is refused there too for now, see "What is not built" below. The load also
+shows the last verdict the model had on its own unit and setup.
 
 **On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
@@ -669,6 +670,11 @@ nothing.
 **What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
 compared step by step with the levels stored in the model. The check burst is the only comparison,
 and the run's own gates and aborts apply above it.
+
+Starting from a model is offered on the simulator only, until a bench pass has been made. On a
+hardware station a model can be stored, loaded, previewed and compared, and Step and Start at Level
+are refused for every model. The check there is Compare's: the test's own identification is compared
+with the model, and no check burst is played.
 
 ### Replay
 

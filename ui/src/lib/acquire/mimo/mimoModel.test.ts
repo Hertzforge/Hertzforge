@@ -485,7 +485,7 @@ describe('the words of a stored model', () => {
 	});
 
 	it('titles every refusal the model verbs give', () => {
-		for (const r of ['no_model', 'model_held', 'model_incomplete', 'model_exists', 'model_damaged', 'model_unreadable', 'model_hash_mismatch', 'model_mismatch', 'model_grid', 'model_incomplete_lines', 'start_at_level_refused', 'refresh_not_built', 'acknowledgment_awaited', 'check_playing', 'no_check_left', 'model_simulated', 'model_computed', 'person_only'])
+		for (const r of ['no_model', 'model_held', 'model_incomplete', 'model_exists', 'model_damaged', 'model_unreadable', 'model_hash_mismatch', 'model_mismatch', 'model_grid', 'model_incomplete_lines', 'start_at_level_refused', 'refresh_not_built', 'acknowledgment_awaited', 'check_playing', 'no_check_left', 'model_simulated', 'model_computed', 'model_hardware_off', 'person_only'])
 			expect(refusalTitle(r), r).not.toBe('Not Done');
 	});
 
