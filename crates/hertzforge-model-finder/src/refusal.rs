@@ -42,6 +42,13 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::LimitInNoise {
+                channel, over_db, ..
+            } if !over_db.is_finite() => write!(
+                f,
+                "Gauge {channel} gives readings that are not numbers with the drives at zero. \
+                 Check the gauge, its cable and its input."
+            ),
+            Refusal::LimitInNoise {
                 channel,
                 over_db,
                 hz,

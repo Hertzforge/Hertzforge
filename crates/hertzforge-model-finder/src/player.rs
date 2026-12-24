@@ -393,8 +393,9 @@ impl Player {
         let station = self.plant.input_overloads();
         let over = |slot: usize, range: f64| {
             let one = seg.interleaved.iter().skip(slot).step_by(seg.n_ch.max(1));
+            // A reading that is not a number is no more use than one past the range.
             one.into_iter()
-                .any(|x| x.abs() >= self.overload_fraction * range)
+                .any(|x| x.is_nan() || x.abs() >= self.overload_fraction * range)
         };
         let rows = self.inputs.iter().enumerate();
         rows.filter(|(slot, (_, range))| {

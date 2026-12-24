@@ -810,3 +810,43 @@ fn a_run_whose_ending_breaks_down_still_ends() {
     assert!(s["model"].is_null() && s["model_problem"].is_string());
     assert!(b.run.over().is_some());
 }
+
+/// One reading that is not a number made the run's exposure not a number for good: it
+/// was not shown, the budget held nothing back and no model could be stored.
+#[test]
+fn a_reading_that_is_not_a_number_is_held_and_its_exposure_is_counted() {
+    for (name, value) in [("nan", f32::NAN), ("inf", f32::INFINITY)] {
+        let mut left = 1;
+        let bad = move |_: &Seen, x: &mut [f32]| {
+            if left > 0 {
+                x[0] = value;
+                left -= 1;
+            }
+        };
+        let b = Bench::started(name, configuration(), once_climbed(1, bad));
+        let held = b.until("held");
+        assert_eq!(held["hold"]["what"], "overloaded", "{}", held["hold"]);
+        let before = held["exposure"]["ceiling_s"].as_f64();
+        assert!(before.is_some_and(|s| s > 0.0), "{}", held["exposure"]);
+        b.run
+            .release(Release::Continue, "The cable is back".into(), "Test".into())
+            .unwrap();
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], "completed", "{}", v["end"]);
+        assert!(v["exposure"]["ceiling_s"].as_f64() > before);
+        assert!(v["model"].is_object(), "{}", v["model_problem"]);
+    }
+}
+
+#[test]
+fn a_gauge_that_gives_no_number_in_the_noise_is_named_for_it() {
+    let b = Bench::started("noise-nan", configuration(), |_| {
+        Box::new(|_, x| x[1] = f32::NAN)
+    });
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("Gauge 2 gives readings that are not numbers"),
+        "{said}"
+    );
+}

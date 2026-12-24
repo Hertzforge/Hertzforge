@@ -1152,9 +1152,16 @@ impl ModelFinder {
 
     /// Add `seconds` of drive to the exposure of its play and of the run.
     fn count(&mut self, p: &mut Playing, seconds: f64, mean_square: &[f64]) {
-        let share = mean_square.iter().zip(&self.reference_ms);
-        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
-        let ceiling_s = seconds * share / self.cfg.ceiling_share.powi(2);
+        let at_ceiling = self.cfg.ceiling_share.powi(2);
+        let share = mean_square
+            .iter()
+            .zip(&self.reference_ms)
+            .map(|(m, r)| m / r);
+        // What a control that gives no number took is not known: it is counted at the
+        // ceiling, so that the run's exposure and its budget still hold.
+        let share = share.map(|s| if s.is_finite() { s } else { at_ceiling });
+        let share = share.sum::<f64>() / self.reference_ms.len() as f64;
+        let ceiling_s = seconds * share / at_ceiling;
         p.time_s += seconds;
         p.ceiling_s += ceiling_s;
         self.driven_s += seconds;
