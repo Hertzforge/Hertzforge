@@ -1832,6 +1832,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 #[test]
 fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     use sds_control::series_record::{SeriesRecord, RECORD};
+    use sha2::Digest;
     let root = scratch("record");
     let mut r = Runner::new(&series(&["A"])).unwrap();
     let mut kept = SeriesRecord::create(&root, &r, &root, 1.0).unwrap();
@@ -1860,6 +1861,16 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
         fewer.remove(at);
         std::fs::write(&path, fewer.join("\n") + "\n").unwrap();
         assert_eq!(reason(), "record_altered", "line {at} taken out");
+        // Changed with its own hash made to fit, it no longer fits the line after it.
+        if at + 1 < lines.len() {
+            let body = changed.rsplit_once(",\"sha256\":").unwrap().0;
+            let hash = sha2::Sha256::digest(format!("{body}}}").as_bytes());
+            let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+            let fitted = format!("{body},\"sha256\":\"{hash}\"}}");
+            one[at] = &fitted;
+            std::fs::write(&path, one.join("\n") + "\n").unwrap();
+            assert_eq!(reason(), "record_altered", "line {at} fitted");
+        }
     }
     // The last line taken out with an older state put back is a whole older record: a chain
     // cannot tell, and the guide says so.

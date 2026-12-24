@@ -2624,9 +2624,10 @@ appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `dat
 ### Series Run by Rules
 
 The control service carries out the runner of `docs/series.md`, on the simulator only: a series marked
-`HARDWARE` is refused `hardware_not_built`. The shapes are the `series...` definitions of
-`schema/protocol.schema.json`; the examples in `schema/golden/series/` are written by the runner
-itself, on a scripted station.
+`HARDWARE` is refused (`bad_series`, the problem `simulator_only`), and every call that would move one
+on is refused `series_simulator_only` while a hardware station is selected. The shapes are the
+`series...` definitions of `schema/protocol.schema.json`; the examples in `schema/golden/series/` are
+written by the runner itself, on a scripted station.
 
 A series here is a signed list of tests on one article, with a policy for tailoring them. A sequence
 (above) is a list of steps with nothing to decide. The two never run at once.

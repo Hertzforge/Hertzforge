@@ -13,7 +13,8 @@ use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::seat::Level;
 use sds_control::sequence::{Answer, ConfirmProvider, ConfirmStep, Verdict};
 use sds_control::series::given::policy_sha256;
-use sds_control::series_record::SeriesRecord;
+use sds_control::series::{Actor, Runner};
+use sds_control::series_record::{Opened, SeriesRecord};
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
 use serde_json::{json, Map, Value};
@@ -449,8 +450,8 @@ impl Bench {
         let device = |id: &str, slot, inputs: usize, outputs: usize| {
             let mut d = DiscoveredDevice::new(id, "test module");
             d.serial = format!("T-{id}");
-            d.parent = Some("Bench".into()).filter(|_| slot > 0);
-            d.slot = Some(slot).filter(|s| *s > 0);
+            d.parent = (slot > 0).then(|| "Bench".into());
+            d.slot = (slot > 0).then_some(slot);
             let channel = |k: usize, kind: &str| {
                 DiscoveredChannel::new(format!("{id}/{kind}{k}"), format!("{kind}{k}"))
             };
@@ -574,6 +575,18 @@ async fn under_way(b: &Bench, c: &mut Client) {
     sign(c, &s, untouched).await;
 }
 
+/// A series' folder once the service has written the last of it: the status says a series
+/// rests a moment before that.
+async fn written(folder: &Path) -> Opened {
+    for _ in 0..100 {
+        if let Ok(o) = SeriesRecord::open(folder) {
+            return o;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    SeriesRecord::open(folder).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
 async fn entries(c: &mut Client) -> Vec<Value> {
     c.ok("series.record", json!({})).await["entries"]
         .as_array()
@@ -676,7 +689,7 @@ async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signatu
 
     // The same is in its folder, and the folder reads back whole.
     let folder = b.folder(&s);
-    let opened = SeriesRecord::open(&folder).unwrap();
+    let opened = written(&folder).await;
     assert_eq!(opened.prepared, b.prepared());
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     let lines: Vec<Value> = text
@@ -848,6 +861,20 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
     assert_eq!(s["signatures"].as_array().unwrap().len(), 2);
 
+    // One whose service ended between two steps does not go on by itself.
+    let person = Actor::Person("R. Person".into());
+    let mut r = Runner::new(&b.given()).unwrap();
+    let digest = r.status()["to_sign"]["digest"].as_str().unwrap().to_owned();
+    r.sign(&person, &digest, 1.0).unwrap();
+    r.start(&person, 2.0).unwrap();
+    assert_eq!(r.status()["state"], "running");
+    let between = SeriesRecord::create(&b.dir.join("series"), &r, &b.prepared(), 3.0).unwrap();
+    let between = between.folder().file_name().unwrap().to_str().unwrap();
+    let s = c.ok("series.load", json!({"resume": between})).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.contains("restarted between two steps"), "{why}");
+
     // And the one that was stopped goes on where a person says, to its end.
     let s = c.ok("series.load", json!({"resume": name})).await;
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
@@ -858,7 +885,7 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(s["state"], "completed", "{s}");
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     assert_eq!(text.matches("\"kind\":\"resumed\"").count(), 1);
-    SeriesRecord::open(&folder).unwrap();
+    written(&folder).await;
 }
 
 fn copy(from: &Path, to: &Path) {

@@ -5885,6 +5885,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/ignoredParams"
         },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
         "agent_refusals": []
       },
       {

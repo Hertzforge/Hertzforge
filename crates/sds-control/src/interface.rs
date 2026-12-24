@@ -79,6 +79,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("series.start", "params", &["ignoredParams"]),
     ("series.start", "result", &["seriesStatus"]),
     ("series.status", "params", &["ignoredParams"]),
+    ("series.status", "result", &["seriesStatus"]),
     ("series.stop", "params", &["ignoredParams"]),
     ("series.stop", "result", &["seriesStatus"]),
     ("series.release", "result", &["seriesStatus"]),
@@ -983,6 +984,8 @@ const OWN_REFUSAL_SOURCES: &[(&str, &str)] = &[
     ),
     ("seat.answer", include_str!("approvals.rs")),
     ("session.claim", include_str!("session.rs")),
+    ("series.stop", include_str!("server_series.rs")),
+    ("series.record", include_str!("server_series.rs")),
 ];
 
 /// The reasons the seat refuses `entry` to an agent client, found by asking
