@@ -264,10 +264,10 @@ async function engage(p) {
 	await until(p, 'the ladder', async () => ['engaged', 'full_level'].includes(await attr(p, 'mimo-run-view', 'data-phase')), 60_000);
 }
 
-/** Ask the service for a check on the page's own connection, past the screen; its refusal's reason. */
-const askForCheck = (p) =>
+/** Ask the service on the page's own connection, past the screen; `taken`, or its refusal's reason. */
+const ask = (p, method, params = {}) =>
 	p.evaluate(
-		() =>
+		([method, params]) =>
 			new Promise((resolve) => {
 				const ws = window.controlSocket;
 				const id = 9_000_001;
@@ -279,14 +279,15 @@ const askForCheck = (p) =>
 					resolve(v.error ? (v.error.reason ?? v.error.message) : 'taken');
 				};
 				ws.addEventListener('message', read);
-				ws.send(JSON.stringify({ type: 'request', id, method: 'mimo_random.model.check', params: {} }));
-			})
+				ws.send(JSON.stringify({ type: 'request', id, method, params }));
+			}),
+		[method, params]
 	);
 
 /** While a person is waited for, no other check is offered, and none is taken. */
 async function noSecondCheck(p) {
 	check('while a reason is awaited Check is off, and the page says why', (await tid(p, 'model-check-go').isDisabled()) && /does not take the place/.test(await text(p, 'model-check-why')), await text(p, 'model-check-why'));
-	const refused = await askForCheck(p);
+	const refused = await ask(p, 'mimo_random.model.check');
 	check('the service refuses another check by name', refused === 'acknowledgment_awaited', refused);
 	check('the page says how many check bursts are left', (await attr(p, 'model-bursts', 'data-left')) === '2', await text(p, 'model-bursts'));
 }
@@ -488,6 +489,49 @@ try {
 	await tid(a, 'model-would-read').scrollIntoViewIfNeeded();
 	await shot(a, 'check_would_read');
 	await stop(a);
+
+	// The hold is on the setup: a run that identifies says so and goes on, and one that would skip
+	// that with a saved identification set waits for a person.
+	const SET = path.join(DATA_ROOT, 'saved-set');
+	const configured = async () => {
+		await tid(a, 'act-apply').click();
+		await until(a, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	};
+	await control(a);
+	await tid(a, 'source-identify').click();
+	await configured();
+	await tid(a, 'act-start').click();
+	await until(a, 'the notice of the hold', (p) => tid(p, 'setup-hold').isVisible(), 60_000);
+	check('a run that identifies says that a hold is open on the setup, by word and shape, and is not held', (await attr(a, 'setup-hold', 'data-waiting')) === 'false' && /Open Hold.*so it is not held.*held its run/.test(await text(a, 'setup-hold')) && (await tid(a, 'setup-hold').locator('[data-mark="fail"]').isVisible()) && !(await tid(a, 'setup-hold-acknowledge').isVisible()), await text(a, 'setup-hold'));
+	await shot(a, 'setup_hold_notice');
+	await engage(a);
+	check('the identification set is saved', (await ask(a, 'mimo_random.identification.save', { path: SET })) === 'taken');
+	await stop(a);
+	await configured();
+	check('the saved set is loaded', (await ask(a, 'mimo_random.identification.load', { path: SET })) === 'taken');
+	await tid(a, 'act-start').click();
+	await until(a, 'the hold on the setup', async (p) => (await phase(p)) === 'earlier_hold', 60_000);
+	check('a run with a loaded set waits for a person, and says why', (await attr(a, 'setup-hold', 'data-waiting')) === 'true' && /does not measure the article as it is now/.test(await text(a, 'setup-hold-message')) && (await tid(a, 'act-proceed').isDisabled()), await text(a, 'setup-hold-message'));
+	const past = await ask(a, 'mimo_random.proceed');
+	check('the service lets nothing else past it', past === 'acknowledgment_awaited', past);
+	await shot(a, 'setup_hold_waiting');
+	await tid(a, 'setup-hold-acknowledge').click();
+	await shot(a, 'setup_hold_reason');
+	await tid(a, 'override-text').fill('The resonance is known');
+	await tid(a, 'override-arm').click();
+	await engage(a);
+	await tid(a, 'flow-predict').click();
+	check('after the reason the run goes on, and the page says who gave it and where it is kept', /Acknowledged: "The resonance is known".*Recorded in .*model_holds/.test(await text(a, 'setup-hold-acknowledged')), await text(a, 'setup-hold-acknowledged'));
+	await stop(a);
+	// The same change holds again, for the part that follows.
+	await control(a);
+	await tid(a, 'source-model').click();
+	await load(a, 'Step');
+	check('the reason closed the hold for the setup', !(await tid(a, 'model-loaded-open-hold').isVisible()));
+	await startToCheck(a);
+	await runCheck(a);
+	check('a change that is still there holds the run again', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /A resonance came or went/.test(await text(a, 'model-hold')), await text(a, 'model-hold'));
+	await stop(a);
 	await tid(a, 'release').click();
 	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
 	await a.close();
@@ -502,7 +546,7 @@ try {
 	await control(a);
 	await load(a, 'Step');
 	check('the preview and the load say the ledger cannot be used, by word and shape', (await notUsable('model-preview-ledger-problem')) && (await notUsable('model-loaded-ledger-problem')), await text(a, 'model-loaded-ledger-problem'));
-	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*A check of the model in .* held its run .*from any folder/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
+	check('the hold nobody answered is still known without the ledger, by folder and run', /Open Hold.*A check of the model in .* held its run .*whichever model it uses/.test(await text(a, 'model-loaded-open-hold')) && (await text(a, 'model-loaded-open-hold')).includes(path.basename(MODEL)), await text(a, 'model-loaded-open-hold'));
 	await tid(a, 'model-loaded-ledger-problem').scrollIntoViewIfNeeded();
 	await shot(a, 'loaded_ledger_problem');
 	await startToCheck(a);
