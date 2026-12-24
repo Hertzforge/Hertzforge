@@ -254,7 +254,9 @@ impl Bench {
         let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
             "not installed on this test host".into(),
         )));
-        let mut o = options(scanner, speed, grace, Duration::from_secs(5));
+        // A client that reads nothing is let go after three heartbeats, and the agent reads
+        // nothing while the person waits for a run.
+        let mut o = options(scanner, speed, grace, Duration::from_secs(60));
         o.data_root = dir.clone();
         o.capture_root = Some(dir.join("runs"));
         // Unpaced, the station runs far ahead of the disk.
