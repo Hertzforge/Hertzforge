@@ -613,7 +613,16 @@ export interface MimoModelCheck {
 	message: string;
 	/** A single-shaker check after the run: the same burst compared with the check before it. */
 	against_before?: { verdict: MimoModelVerdict; reading: MimoModelReading | null; alarms: MimoModelAlarms };
-	/** The model stored from a check after the run in place of one that had drifted a little. */
+	/** The same burst compared with the model's refresh, when the model has one. */
+	against_refresh?: {
+		seq: number;
+		content_hash: string;
+		verdict: MimoModelVerdict;
+		would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
+		reading: MimoModelReading | null;
+		alarms: MimoModelAlarms;
+	};
+	/** The refresh kept beside the model from a check after the run, when it had drifted a little. */
 	renewed?: { path: string; content_hash: string };
 	/** The check made a moment before this run that stood for its own, by its ledger entry. */
 	relied_on?: { seq: number; run_uid: string; at_unix: number };
@@ -645,10 +654,15 @@ export interface MimoModelCheck {
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
 
 /** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
-export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'changed_in_run';
+export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'changed_in_run' | 'added_up';
 
 /** The `model` of a Random, Mixed Mode or TWR state. */
 export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
+	/** The newest refresh that covers this test, which the run starts from, and why a newer one is not used. */
+	refresh: {
+		used: { seq: number; run_uid: string; at_unix: number; content_hash: string; path: string } | null;
+		problem: string | null;
+	};
 	hold: { because: RandomModelHoldReason[]; message: string } | null;
 }
 

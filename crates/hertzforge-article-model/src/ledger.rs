@@ -233,7 +233,8 @@ pub struct Gauge {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Action {
     pub kind: ActionKind,
-    /// The model stored as a result.
+    /// The refresh of the model stored as a result; or the refresh a run stopped by, when
+    /// the reading against the model itself shows no change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -344,11 +345,13 @@ impl Ledger {
             use Verdict::{NotJudgedBurst, NotJudgedSetup};
             e.kind == CheckKind::AfterTest && !matches!(e.verdict, NotJudgedBurst | NotJudgedSetup)
         };
+        // Or for what changed since the model's refresh, which it then names.
+        let since = |e: &Entry| e.action.child_model.is_some();
         let mut newest = self.entries.iter().rev();
         let last = newest.find(|e| {
             let held = e.action.kind == ActionKind::StoppedForPerson;
             e.action.kind == ActionKind::AcceptedByPerson
-                || (held && (e.judgment().alarms().any() || changed_in_run(e)))
+                || (held && (e.judgment().alarms().any() || changed_in_run(e) || since(e)))
         });
         last.filter(|e| e.action.kind == ActionKind::StoppedForPerson)
     }

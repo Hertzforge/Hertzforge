@@ -20,7 +20,7 @@ use hertzforge_article_model::check::{
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{Decision, Hold, Mode, Outcome, Reading as HoldReading};
 use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
-use hertzforge_article_model::{ArticleModel, IdentityRecord, ModelError, Request, C64};
+use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
 use hertzforge_dsp::check_burst::CheckTimes;
 use hertzforge_sdm::MatrixStack;
@@ -28,7 +28,10 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use refreshed::Refreshes;
+
 mod desk;
+mod refreshed;
 mod seat;
 mod store;
 
@@ -106,11 +109,6 @@ impl Test {
         } else {
             WireMode::Compare
         }
-    }
-
-    /// Whether the check after the run is played when the load does not say.
-    pub fn default_check_after(&self, mode: WireMode) -> bool {
-        mode != WireMode::Compare && self.may_play()
     }
 
     /// The times a person chooses a mode by, and in plain words.
@@ -286,6 +284,8 @@ pub struct Loaded {
     control_reference: Option<Vec<f64>>,
     /// The model's ledger as it was when the model was loaded.
     history: Value,
+    /// What has been kept beside the model since it was measured.
+    refreshes: Refreshes,
 }
 
 /// Each frame's worth of independent averages, for Welch frames of `window` that
@@ -383,6 +383,37 @@ impl Loaded {
     /// [`Self::open`] with the model's folder read. A preview asks this too, so what it
     /// says of a load is what the load would say.
     fn read(
+        m: &ArticleModel,
+        request: LoadRequest,
+        test: Arc<Test>,
+    ) -> Result<Loaded, MethodError> {
+        if refresh::is_refresh(m.header()) {
+            let of = m.header().provenance.parent_model.as_deref();
+            return Err(refused(
+                "model_is_refresh",
+                format!(
+                    "This is a refresh of the model {}, made by a check after a test. Load that \
+                     model: the test then starts from its newest refresh, and every check is \
+                     judged against the model as it was measured too.",
+                    of.unwrap_or("it was made of")
+                ),
+            ));
+        }
+        let mut on = Self::read_one(m, request, test)?;
+        on.refreshes = Refreshes::find(&on, |m, named| {
+            let request = LoadRequest {
+                path: named.folder.clone(),
+                content_hash: named.content_hash.clone(),
+                level_db: None,
+                ..on.request.clone()
+            };
+            Self::read_one(m, request, on.test.clone())
+        });
+        Ok(on)
+    }
+
+    /// One model, a refresh or not, on the test.
+    fn read_one(
         m: &ArticleModel,
         request: LoadRequest,
         test: Arc<Test>,
@@ -584,11 +615,22 @@ impl Loaded {
             left_out: from.iter().map(Option::is_none).collect(),
             control_reference,
             history: ledger_json(&request.path, m.content_hash()),
+            refreshes: Refreshes::default(),
             own,
             standing: st,
             test,
             request,
         })
+    }
+
+    /// The response a run starts from: the newest refresh, or the model itself.
+    pub fn newest(&self) -> &Loaded {
+        self.refreshes.used.as_ref().map_or(self, |r| &r.on)
+    }
+
+    /// Whether this is known on every line and gauge that `other` is.
+    fn covers(&self, other: &Loaded) -> bool {
+        self.covered == other.covered && self.left_out == other.left_out
     }
 
     pub fn level(&self) -> usize {
@@ -783,6 +825,7 @@ impl Loaded {
             would_read: r.would_read,
             as_the_model: self.reads_as_the_model(j),
             earlier_hold: self.earlier_hold(),
+            both: None,
         }
     }
 
@@ -861,6 +904,7 @@ impl Loaded {
             "content_hash": self.content_hash,
             "ledger": ledger_path(&self.request.path).display().to_string(),
             "history": self.history,
+            "refresh": self.refreshes.json(),
             "source": self.source,
             "design": d.design,
             "unit": d.unit,
@@ -1018,6 +1062,7 @@ impl<B> ModelRun<B> {
             }
         };
         let reading = self.loaded.reading(&read, over, failed);
+        let reading = self.by_both(reading, measured.as_ref());
         self.last = Some((read, exposure));
         if !after {
             self.before = measured;
@@ -1035,6 +1080,18 @@ impl<B> ModelRun<B> {
         self.hold.judged_after(reading, since)
     }
 
+    /// The reading the run goes by, with the one against the model's refresh shown beside
+    /// the check that is written next.
+    fn by_both(&mut self, reading: HoldReading, m: Option<&Measured>) -> HoldReading {
+        let hold = reading.earlier_hold.clone();
+        let (reading, shown) = self.loaded.refreshes.by_both(reading, m, hold);
+        self.beside.remove("against_refresh");
+        if let Some(shown) = shown {
+            self.beside.insert("against_refresh".into(), shown);
+        }
+        reading
+    }
+
     /// Take a check made a moment ago for this run's own, when it goes on by it. `Err` is
     /// why it cannot, and nothing has then changed.
     pub fn rely_on(&mut self, check: &Kept, take: B) -> Result<Decision<B>, String> {
@@ -1043,7 +1100,9 @@ impl<B> ModelRun<B> {
         m.exposure.seconds = 0.0;
         let read = self.loaded.judge(&m)?;
         let reading = self.loaded.reading(&read, None, None);
-        if reading.verdict != check.verdict || self.hold.goes_on(&reading).is_none() {
+        let same = reading.verdict == check.verdict;
+        let reading = self.by_both(reading, Some(&m));
+        if !same || self.hold.goes_on(&reading).is_none() {
             return Err("read again on this run, it is not one to go on by".into());
         }
         self.hold.reused();
@@ -1083,7 +1142,12 @@ impl<B> ModelRun<B> {
             return None;
         }
         self.before = measured.as_ref().ok().cloned();
-        let read = measured.and_then(|m| Ok((self.loaded.judge(&m)?, m.exposure)));
+        let read = measured.and_then(|m| {
+            let read = self.loaded.judge(&m)?;
+            let reading = self.loaded.reading(&read, None, None);
+            self.by_both(reading, Some(&m));
+            Ok((read, m.exposure))
+        });
         let (judged, exposure, message) = match read {
             Ok((j, exposure)) => (
                 j,
@@ -1263,7 +1327,6 @@ impl Previewed {
         let load = |mode: WireMode| -> Result<Loaded, MethodError> {
             let (mut request, test) = (self.asked.clone()?, front.clone()?);
             request.mode = mode;
-            request.check_after |= test.default_check_after(mode);
             Loaded::read(m, request, test)
         };
         let answers = [WireMode::Compare, WireMode::Step, WireMode::StartAtLevel]

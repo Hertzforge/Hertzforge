@@ -14,6 +14,7 @@
 
 use crate::check::Alarms;
 use crate::ledger::{Action, ActionKind, CheckKind, SetupState, Verdict};
+use crate::refresh::Named;
 
 /// The most check bursts one run plays, the repeats and the check after the run among
 /// them: each drives the test article again.
@@ -122,9 +123,54 @@ pub struct Reading {
     pub as_the_model: bool,
     /// The hold of an earlier run that nobody has answered, in words.
     pub earlier_hold: Option<String>,
+    /// What the burst reads against the model as it was measured and against its newest
+    /// refresh, when it has one: [`Reading::by_both`] says it.
+    pub both: Option<Both>,
+}
+
+/// One burst against a model that has been refreshed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Both {
+    pub words: String,
+    /// The article is no longer the one that was measured, and the refresh does not show
+    /// it: small changes have added up.
+    pub added_up: bool,
+    /// The article changed since the refresh, and the reading against the measurement does
+    /// not show it: the refresh's `content_hash`.
+    pub since: Option<String>,
 }
 
 impl Reading {
+    /// The reading a run goes by when the model has a refresh.
+    /// `self` compares the burst with the model as it was measured. While that is not
+    /// changed, the refresh says what is new since; once it is, no refresh excuses it.
+    pub fn by_both(self, refresh: Option<(&Named, Reading)>) -> Reading {
+        let Some((named, refresh)) = refresh else {
+            return self;
+        };
+        let both = Both {
+            words: format!(
+                "against the model as it was measured this reads {}, and against its refresh \
+                 (entry {} of the ledger) {}",
+                self.word(),
+                named.seq,
+                refresh.word()
+            ),
+            added_up: self.changed() && refresh.judged() && !refresh.changed(),
+            since: (!self.changed() && refresh.changed()).then(|| named.content_hash.clone()),
+        };
+        let by_measured = self.changed() || !self.judged();
+        Reading {
+            both: Some(both),
+            ..if by_measured { self } else { refresh }
+        }
+    }
+
+    /// The refresh a stop is because of, when the model's own reading shows no reason.
+    fn stopped_by(&self) -> Option<String> {
+        self.both.as_ref().and_then(|b| b.since.clone())
+    }
+
     fn judged(&self) -> bool {
         !matches!(
             self.verdict,
@@ -423,6 +469,7 @@ impl<B> Hold<B> {
         // anything else to be looked at takes a person's word, on any setup.
         let not_judged = !r.judged();
         let own = !reasons.is_empty();
+        let both = r.both.as_ref().map(|b| b.words.clone());
         if let Some(words) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
             reasons.push(("earlier_hold", words.clone()));
         }
@@ -434,9 +481,12 @@ impl<B> Hold<B> {
                 self.pending = Some(Pending {
                     outcome: Outcome {
                         kind: CheckKind::BeforeTest,
-                        action: action(kind),
+                        message: and_both(with(message, &r.gauges_short, &reasons), &both),
+                        action: Action {
+                            note: both,
+                            ..action(kind)
+                        },
                         repeat: asked.repeat,
-                        message: with(message, &r.gauges_short, &reasons),
                     },
                     mode,
                     why: (mode != self.asked).then_some(why),
@@ -505,6 +555,10 @@ impl<B> Hold<B> {
                 "; on the model's own setup it would have read {v}"
             ));
         }
+        if let Some(b) = &both {
+            message = and_both(message, &both);
+            note.push_str(&format!("; {b}"));
+        }
         self.spent = not_judged && !again && !left;
         if self.spent {
             message.push_str(
@@ -516,6 +570,7 @@ impl<B> Hold<B> {
             kind: CheckKind::BeforeTest,
             action: Action {
                 note: (!again).then_some(note),
+                child_model: r.stopped_by().filter(|_| !again),
                 ..action(kind)
             },
             repeat: asked.repeat,
@@ -555,11 +610,19 @@ impl<B> Hold<B> {
             Some(b) => format!("against the check before the run it reads {}", b.word()),
             None => "it could not be compared with the check before the run".into(),
         };
+        let since = match &r.both {
+            Some(b) => format!("{since}; {}", b.words),
+            None => since,
+        };
         let mut found = reasons(&r);
+        let stopped_by = r.stopped_by();
         let outcome = |kind: ActionKind, message: String, note: String| Outcome {
             kind: CheckKind::AfterTest,
             action: Action {
                 note: Some(note),
+                child_model: stopped_by
+                    .clone()
+                    .filter(|_| kind == ActionKind::StoppedForPerson),
                 ..action(kind)
             },
             repeat,
@@ -629,16 +692,19 @@ impl<B> Hold<B> {
             (
                 ActionKind::BurstRefresh,
                 "Checked after the run. The response has drifted from the model by a little, so \
-                 this burst is stored as a new model.",
+                 this burst is kept beside the model as its refresh.",
             )
         } else {
             (ActionKind::Recorded, "Checked after the run and recorded.")
         };
-        let message = format!(
-            "{} Against the model it reads {}, and {since}.",
-            with(words, &r.gauges_short, &found),
-            r.word()
-        );
+        let words = with(words, &r.gauges_short, &found);
+        let message = match &r.both {
+            Some(_) => format!("{words} Here, {since}."),
+            None => format!(
+                "{words} Against the model it reads {}, and {since}.",
+                r.word()
+            ),
+        };
         Decision::Write(outcome(kind, message, since))
     }
 
@@ -753,6 +819,13 @@ fn with(message: &str, short: &Option<String>, reasons: &[HoldReason]) -> String
     out
 }
 
+fn and_both(message: String, both: &Option<String>) -> String {
+    match both {
+        Some(b) => format!("{message} Here, {b}."),
+        None => message,
+    }
+}
+
 fn in_words(reasons: &[HoldReason]) -> String {
     let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
     words.join(", and ")
@@ -799,6 +872,12 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
     }
     if let Some(why) = &r.over_prediction {
         out.push(("over_prediction", why.clone()));
+    }
+    if r.both.as_ref().is_some_and(|b| b.added_up) {
+        out.push((
+            "added_up",
+            "small changes have added up since the model was measured".into(),
+        ));
     }
     out
 }
@@ -869,6 +948,7 @@ mod tests {
             would_read: None,
             as_the_model: false,
             earlier_hold: None,
+            both: None,
         }
     }
 
@@ -1236,5 +1316,100 @@ mod tests {
         let h = hold(Mode::Compare, SetupState::Same);
         assert_eq!(h.waiting(), None);
         assert_eq!(h.may_check().unwrap_err().name, "wrong_state");
+    }
+
+    #[test]
+    fn a_refresh_says_what_is_new_and_the_measurement_how_far_it_has_gone() {
+        let named = Named {
+            seq: 3,
+            run_uid: "run".into(),
+            at_unix: 0.0,
+            content_hash: "sha256:3".into(),
+            folder: "bracket-after-run".into(),
+        };
+        let by = |measured: Reading, refresh: Reading| measured.by_both(Some((&named, refresh)));
+        let quiet = |v| read(v, NONE);
+
+        // Drifted from the measurement and as the refresh: it goes on as asked.
+        let r = by(quiet(Verdict::Drifted), quiet(Verdict::Current));
+        let mut h = hold(Mode::StartAtLevel, SetupState::Same);
+        assert!(matches!(check(&mut h, r.clone()), Decision::Take(7)));
+        let out = h.taken(true).unwrap();
+        assert_eq!(h.mode().0, Mode::StartAtLevel);
+        let note = out.action.note.unwrap();
+        assert!(note.contains("measured this reads drifted"), "{note}");
+        assert!(note.contains("(entry 3 of the ledger) current"), "{note}");
+        // After a run nothing is new, so nothing is stored again.
+        let mut h: Hold<u8> = Hold::new(Mode::Compare, SetupState::Same, true);
+        h.begun_after();
+        let Decision::Write(out) = h.judged_after(r, None) else {
+            panic!()
+        };
+        assert_eq!(out.action.kind, ActionKind::Recorded);
+
+        // Near the refresh and far from the measurement: a change, however small the last
+        // step was. The same after a run, and no refresh is made of it.
+        for last in [Verdict::Current, Verdict::Drifted] {
+            let r = by(read(Verdict::Changed, OVER), quiet(last));
+            let mut h = hold(Mode::Step, SetupState::Same);
+            let Decision::Write(out) = check(&mut h, r.clone()) else {
+                panic!("it went on")
+            };
+            assert_eq!(out.action.kind, ActionKind::StoppedForPerson);
+            assert_eq!(h.waiting(), Some("acknowledge"));
+            let why: Vec<&str> = h.because().unwrap().0.iter().map(|r| r.0).collect();
+            assert_eq!(why, ["over_upper_gate", "added_up"]);
+            let mut h: Hold<u8> = Hold::new(Mode::Compare, SetupState::Same, true);
+            h.begun_after();
+            let Decision::Write(out) = h.judged_after(r, None) else {
+                panic!()
+            };
+            assert_eq!(out.action.kind, ActionKind::StoppedForPerson);
+        }
+
+        // Near the measurement and far from the refresh: something changed since.
+        let r = by(quiet(Verdict::Drifted), read(Verdict::Changed, OVER));
+        let mut h = hold(Mode::Step, SetupState::Same);
+        let Decision::Write(out) = check(&mut h, r) else {
+            panic!("it went on")
+        };
+        assert_eq!(out.action.child_model.as_deref(), Some("sha256:3"));
+        // On another setup too, by what each would have read.
+        let far = Reading {
+            would_read: Some(Verdict::Changed),
+            ..read(Verdict::ComparedOnly, NONE)
+        };
+        let r = by(far, quiet(Verdict::ComparedOnly));
+        assert_eq!(hold(Mode::Step, SetupState::OtherUnit).goes_on(&r), None);
+    }
+
+    /// Every test ends 0.06 from the refresh before it and 0.013 further from the
+    /// measurement, against gates of 0.05 and 0.1.
+    #[test]
+    fn a_walk_of_refreshes_ends_where_the_measurement_is_a_change_away() {
+        let at = |departure: f64| match departure {
+            d if d > 0.1 => read(Verdict::Changed, OVER),
+            d if d > 0.05 => read(Verdict::Drifted, NONE),
+            _ => read(Verdict::Current, NONE),
+        };
+        let mut kinds = Vec::new();
+        for test in 1..=10 {
+            let refresh = Named {
+                seq: test,
+                run_uid: format!("run-{test}"),
+                at_unix: 0.0,
+                content_hash: format!("sha256:{test}"),
+                folder: format!("bracket-after-run-{test}").into(),
+            };
+            let r = at(0.013 * test as f64).by_both(Some((&refresh, at(0.06))));
+            let mut h: Hold<u8> = Hold::new(Mode::Compare, SetupState::Same, true);
+            h.begun_after();
+            let Decision::Write(out) = h.judged_after(r, None) else {
+                panic!("test {test} wrote nothing")
+            };
+            kinds.push(out.action.kind);
+        }
+        assert_eq!(kinds[..7], [ActionKind::BurstRefresh; 7]);
+        assert_eq!(kinds[7..], [ActionKind::StoppedForPerson; 3]);
     }
 }

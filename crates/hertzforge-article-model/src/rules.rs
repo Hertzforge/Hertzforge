@@ -400,6 +400,13 @@ fn provenance(p: &Provenance) -> Check {
         text("provenance.run.test", &run.test)?;
         opt_text("provenance.run.folder", &run.folder)?;
     }
+    need(
+        p.made_by != MadeBy::Refreshed || p.parent_model.is_some(),
+        || {
+            "provenance.parent_model names the model that was measured when made_by is refreshed"
+                .into()
+        },
+    )?;
     let converted = matches!(p.made_by, MadeBy::Converted | MadeBy::Computed);
     need(converted == p.converted_from.is_some(), || {
         "provenance.converted_from is there when made_by is converted or computed, and only then"

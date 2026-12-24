@@ -150,11 +150,11 @@ A first dimension of 1 holds for every line.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `source` | string | yes | `HARDWARE` or `SIM`, from the station. `SIM` for a computed model |
-| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured) |
+| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured). `refreshed` is a check after a test, kept beside the model it was checked against ("Refreshes"); it needs `parent_model` |
 | `measured` | time | yes | When the measurement began. For a computed model, when it was computed |
 | `run` | object | unless converted or computed | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
 | `software` | object | yes | `version`, and `commit` and `dirty` when known, of the program that wrote the model |
-| `parent_model` | hash | no | The `content_hash` of the model this one replaces |
+| `parent_model` | hash | no | The `content_hash` of the model this one replaces, or that it is a refresh of |
 | `seed_model` | hash | no | The `content_hash` of another unit's model this measurement was started from |
 | `converted_from` | object | when converted or computed | `format` and `sha256` (the source's binary file, or the file that defines the structure) and, optionally, `setup_hash` |
 
@@ -873,7 +873,7 @@ result), `person` and `note`:
 | `recorded` | Nothing beyond this entry |
 | `model_used` | The test used the model |
 | `ladder_run` | The test ran its own level ladder |
-| `burst_refresh` | One louder burst was measured in place of the model |
+| `burst_refresh` | The burst was kept beside the model as its refresh, `child_model` ("Refreshes") |
 | `burst_repeated` | The check was run again; the repeat has its own entry |
 | `stopped_for_person` | The run stopped for a person |
 | `accepted_by_person` | A person let the run go on: `person` and `note`, the reason, are required |
@@ -882,7 +882,8 @@ A `stopped_for_person` entry says in `note` why the run stopped. The entry is wr
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
 answers.
 
-**An open hold** is a `stopped_for_person` entry with one of those four findings, and no later
+**An open hold** is a `stopped_for_person` entry with one of those four findings, or of a check after
+a test that could be compared, or with a `child_model` (the refresh it changed from), and no later
 `accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
 over it and the next under it. It counts on any unit, because a serial number is only what somebody
 stated. The next test that would use the model holds for a person too.
@@ -890,6 +891,32 @@ stated. The next test that would use the model holds for a person too.
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the
 model has not been checked and has no verdict, which a reader does not take for `current`.
+
+### Refreshes
+
+A check after a test may find that the article has drifted a little. The burst is then kept as a
+**refresh**: a model of its own in the folder `<model>-after-<run_uid>`, with `made_by` `refreshed`
+and the hash of the model that was measured in `parent_model`, never that of another refresh. The
+`burst_refresh` entry in the ledger of the measured model names it. The measured model and its levels
+are not written again, and there is one ledger, the measured model's.
+
+A test loads the measured model. It starts from the newest refresh that covers the test and reads
+each check twice, with the same gates:
+
+1. **Against the measurement.** This is the entry's `reading` and `verdict`. When it is Changed, or
+   would be on the model's own setup, or raises an alarm, or could not be judged, it is the reading
+   the run goes by.
+2. **Against the newest refresh.** Otherwise the run goes by this one: it says what is new. A drift
+   from it makes the next refresh, and a change from it stops for a person. The entry's `note` gives
+   both words.
+
+So a walk of small steps, each of them a drift from the refresh before it, reads Changed when the
+departure from the measurement passes `changed_above`, and waits for a person. A refresh loaded by
+itself is refused: the measurement would be out of sight. What a person stores as a model from a
+test's own identification is a new measurement and starts again.
+
+`hertzforge_article_model::refresh` finds a model's refreshes from its ledger, and
+`hold::Reading::by_both` is the rule above.
 
 ## Worked Example
 

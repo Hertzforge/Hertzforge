@@ -11,6 +11,7 @@ use crate::protocol::MethodError;
 use hertzforge_article_model::header::{Software, Source, Station};
 use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released};
 use hertzforge_article_model::ledger::ActionKind;
+use hertzforge_article_model::refresh;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, Identified, StoredResponse};
 use serde_json::{json, Value};
@@ -509,23 +510,21 @@ impl Seat {
     }
 }
 
-/// Store the burst after a run as the model that takes the drifted one's place, beside
-/// it, and name it in what is written. The drifted model is never changed. One that
-/// could not be stored is said, and the check is then only recorded.
+/// Keep the burst after a run beside the model that drifted, as its refresh, and name it
+/// in what is written. The model is never changed. A refresh that could not be stored is
+/// said, and the check is then only recorded.
 fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome) {
     let l = m.loaded.clone();
     let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
     let stored = stored.and_then(|own| {
-        let mut name = l.request.path.clone().into_os_string();
-        name.push(format!("-after-{}", own.run.run_uid));
-        let path = std::path::PathBuf::from(name);
+        let path = refresh::folder(&l.request.path, &own.run.run_uid);
         let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
         model.map(|m| (path, m)).map_err(|e| e.message)
     });
     match stored {
         Ok((path, model)) => {
             let hash = model.content_hash().to_owned();
-            out.message = format!("{} The new model is in {}.", out.message, path.display());
+            out.message = format!("{} The refresh is in {}.", out.message, path.display());
             m.show_beside(
                 "renewed",
                 json!({"path": path.display().to_string(), "content_hash": hash}),

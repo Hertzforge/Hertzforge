@@ -161,8 +161,10 @@ impl Measured {
     }
 }
 
-/// The model's response in the form the controller takes.
+/// The response a run starts from, in the form the controller takes: the model's newest
+/// refresh, or the model's own.
 pub fn response_of(m: &Loaded) -> StoredResponse {
+    let m = m.newest();
     let (lines, n, _) = m.frf.dims();
     let of = |i: usize| (0..lines).map(move |l| (l, i));
     StoredResponse {
@@ -210,13 +212,13 @@ fn incomplete(why: impl std::fmt::Display) -> MethodError {
     )
 }
 
-/// Write the run's identification in `dir` as a model, `parent` the model it takes the
-/// place of. Nothing is driven.
+/// Write what a run measured in `dir`: its identification as a model of its own, or its
+/// check after the test as a refresh of the model `refreshes`. Nothing is driven.
 pub fn store(
     dir: &Path,
     own: &Own,
     stated: &Stated,
-    parent: Option<&str>,
+    refreshes: Option<&str>,
 ) -> Result<ArticleModel, MethodError> {
     let (s, run) = (&own.found.spectra, &own.run);
     let station = run.station.clone().map_err(incomplete)?;
@@ -289,7 +291,10 @@ pub fn store(
         convention: String::new(),
         provenance: Provenance {
             source: run.source,
-            made_by: MadeBy::StoredFromTest,
+            made_by: match refreshes {
+                Some(_) => MadeBy::Refreshed,
+                None => MadeBy::StoredFromTest,
+            },
             measured: Time {
                 unix: run.armed_unix,
                 utc_offset_s: run.utc_offset_s,
@@ -300,7 +305,7 @@ pub fn store(
                 folder: run.folder.clone(),
             }),
             software: run.software.clone(),
-            parent_model: parent.map(str::to_owned),
+            parent_model: refreshes.map(str::to_owned),
             seed_model: None,
             converted_from: None,
         },

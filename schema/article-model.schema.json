@@ -197,7 +197,7 @@
       "required": ["source", "made_by", "measured", "software"],
       "properties": {
         "source": {"enum": ["HARDWARE", "SIM"]},
-        "made_by": {"enum": ["model_finder", "stored_from_test", "converted", "computed"]},
+        "made_by": {"enum": ["model_finder", "stored_from_test", "refreshed", "converted", "computed"]},
         "measured": {"$ref": "#/$defs/time"},
         "run": {
           "type": "object", "additionalProperties": false,

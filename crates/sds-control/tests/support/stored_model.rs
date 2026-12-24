@@ -514,8 +514,7 @@ pub async fn a_series_pays_for_one_check_between_two_runs(
     let load = b.load(&hash, "step");
     let mut c = b.service(&structure).await;
     c.configure(config()).await;
-    let r = c.done("model.load", load.clone()).await;
-    assert_eq!(r["model"]["check_after"], true, "the default in step: {r}");
+    c.done("model.load", with_after(load.clone(), true)).await;
     start(&mut c).await;
     let recent = json!({"recent": true});
     let e = c.not_done("model.check", recent.clone()).await;
@@ -601,7 +600,7 @@ pub async fn a_load_that_names_no_mode_costs_no_time(kind: &'static Kind, mode: 
     load.as_object_mut().unwrap().remove("mode");
     let m = c.done("model.load", load).await["model"].take();
     assert_eq!(m["mode"], mode, "{m}");
-    assert_eq!(m["check_after"], mode != "compare", "{m}");
+    assert_eq!(m["check_after"], false, "only when it is asked for: {m}");
     let time = &m["time"];
     assert_eq!(time["default_mode"], mode, "{m}");
     let of = |key: &str| time[key].as_f64().unwrap();
@@ -974,51 +973,159 @@ pub async fn a_hardware_station_takes_no_model_in_place_of_an_identification(kin
     assert!(s.get("model").is_none(), "nothing is held: {s}");
 }
 
-/// A structure whose resonance is a little lower: the check after the run stores a model
-/// that takes the old one's place, and leaves the old one as it was.
-pub async fn a_small_drift_renews_the_model_and_leaves_the_old_one(
+/// The bench's structure after `steps` small ones: the resonances of its lower half and of
+/// its upper half come down by a little in turn, by less than a change each time.
+fn walked(b: &Bench, steps: i32) -> (String, String) {
+    const STEP: f64 = 0.998;
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    let half = p.modes.len() / 2;
+    for (i, m) in p.modes.iter_mut().enumerate() {
+        let mine = if i < half { (steps + 1) / 2 } else { steps / 2 };
+        m.f_hz *= STEP.powi(mine);
+    }
+    structure_file(&b.dir, &format!("walk-{steps}"), &p)
+}
+
+/// The bench's structure with one resonance at `by` of its frequency.
+fn moved(b: &Bench, name: &str, by: f64) -> (String, String) {
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    p.modes[MOVED_MODE].f_hz *= by;
+    structure_file(&b.dir, name, &p)
+}
+
+/// A whole run in compare with the check after it; answers its end.
+async fn compared_run(b: &Bench, c: &mut Seated, hash: &str, config: Value) -> Value {
+    c.configure(config).await;
+    c.done("model.load", with_after(b.load(hash, "compare"), true))
+        .await;
+    c.done("start", json!({})).await;
+    wait(c, "the end", |d| {
+        d["state"] == "finished" || d["model"]["waiting"] == "acknowledge"
+    })
+    .await
+}
+
+/// A structure whose resonance is a little lower: the check after the run is kept beside
+/// the model as its refresh. The next test of the model starts from the refresh, and is
+/// still judged against the model.
+pub async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it(
     kind: &'static Kind,
     config: fn() -> Value,
 ) {
     let b = Bench::new(kind, "drift");
     let hash = b.store(&b.original()).await;
-    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
-    p.modes[MOVED_MODE].f_hz *= 0.9925;
-    let drifted = structure_file(&b.dir, "drifted", &p);
+    let drifted = moved(&b, "drifted", 0.9925);
     let mut c = b.service(&drifted).await;
-    c.configure(config()).await;
-    c.done("model.load", with_after(b.load(&hash, "compare"), true))
-        .await;
-    c.done("start", json!({})).await;
-    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let end = compared_run(&b, &mut c, &hash, config()).await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_eq!(
+        end["model"]["refresh"],
+        json!({"used": null, "problem": null})
+    );
     let checks = end["model"]["checks"].as_array().unwrap();
     let after = &checks[1];
-    println!("drift before: {}", checks[0]["reading"]);
-    println!("drift after: {after}");
     assert_eq!(after["verdict"], "drifted", "{after}");
     assert_eq!(after["against_before"]["verdict"], "current", "{after}");
+    assert!(after.get("against_refresh").is_none(), "{after}");
     assert_eq!(b.actions(), ["recorded", "burst_refresh"]);
-    let new = &after["renewed"];
-    assert_eq!(after["action"]["child_model"], new["content_hash"]);
+    let new = after["renewed"].clone();
     let last = b.ledger()[1]["action"].clone();
     assert_eq!(last["child_model"], new["content_hash"], "{last}");
     b.assert_states(&c);
-
-    // The old model reads as it did; the new one is of the structure as it is, and says
-    // where it came from.
-    let header =
-        std::fs::read_to_string(Path::new(new["path"].as_str().unwrap()).join("model.json"));
-    let header: Value = serde_json::from_str(&header.unwrap()).unwrap();
+    let path = PathBuf::from(new["path"].as_str().unwrap());
+    let header = std::fs::read_to_string(path.join("model.json")).unwrap();
+    let header: Value = serde_json::from_str(&header).unwrap();
     assert_eq!(header["provenance"]["parent_model"], hash.as_str());
+    assert_eq!(header["provenance"]["made_by"], "refreshed");
+
+    // By itself it is no model to load: the measurement would be out of sight.
     c.configure(config()).await;
-    c.done("model.load", b.load(&hash, "compare")).await;
     let mut load = b.load(new["content_hash"].as_str().unwrap(), "step");
     load["path"] = new["path"].clone();
-    c.done("model.load", load).await;
+    let e = c.not_done("model.load", load.clone()).await;
+    assert_eq!(e["reason"], "model_is_refresh", "{e}");
+    assert!(e["message"].as_str().unwrap().contains(&hash), "{e}");
+    let r = c.done("model.preview", preview_of(&load)).await;
+    let step = &r["preview"]["modes"]["step"];
+    assert_eq!(step["refusal"]["reason"], "model_is_refresh", "{r}");
+
+    // The model, with the refresh it now has.
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    let used = &r["model"]["refresh"]["used"];
+    assert_eq!(used["content_hash"], new["content_hash"], "{r}");
+    assert_eq!(used["seq"], b.ledger()[1]["seq"], "{r}");
     c.events.clear();
     let m = start_and_check(&mut c).await;
-    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "drifted", "{m}");
+    assert_eq!(check["against_refresh"]["verdict"], "current", "{m}");
+    assert_eq!(check["action"]["kind"], "model_used", "{m}");
+    let note = check["action"]["note"].as_str().unwrap();
+    assert!(note.contains("measured this reads drifted"), "{note}");
+    b.assert_states(&c);
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+
+    // A refresh that is gone is said, and the model is used by itself.
+    std::fs::remove_dir_all(&path).unwrap();
+    c.configure(config()).await;
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    let refresh = &r["model"]["refresh"];
+    assert_eq!(refresh["used"], Value::Null, "{r}");
+    assert!(refresh["problem"].is_string(), "{r}");
+}
+
+/// Resonances that walk down a little from test to test. Every step is small against the
+/// refresh before it, and the article still ends as changed from the one that was measured.
+pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: fn() -> Value) {
+    let b = Bench::new(kind, "walk");
+    let hash = b.store(&b.original()).await;
+    let measured = std::fs::read(b.model().join("model.json")).unwrap();
+    let mut tests = 0;
+    let end = loop {
+        tests += 1;
+        assert!(tests <= 12, "it walked away without a word");
+        let mut c = b.service(&walked(&b, tests)).await;
+        let d = compared_run(&b, &mut c, &hash, config()).await;
+        assert_eq!(d["end"]["outcome"], "completed", "{d}");
+        let after = &d["model"]["checks"][1];
+        let action = after["action"]["kind"].as_str().unwrap().to_owned();
+        println!(
+            "test {tests} {action}: {} at {}, against the refresh {} at {}",
+            after["verdict"],
+            after["reading"]["worst_third_octave"]["value"],
+            after["against_refresh"]["verdict"],
+            after["against_refresh"]["reading"]["worst_third_octave"]["value"]
+        );
+        b.assert_states(&c);
+        if action == "stopped_for_person" {
+            break d;
+        }
+    };
+    let refreshes = b.actions().iter().filter(|a| *a == "burst_refresh").count();
+    assert!(refreshes >= 1 && tests >= 3, "{refreshes} in {tests} tests");
+    let check = &end["model"]["checks"][1];
+    assert_eq!(check["verdict"], "changed", "{check}");
+    let since = &check["against_refresh"];
+    assert_ne!(
+        since["verdict"], "changed",
+        "the last step was small: {check}"
+    );
+    let why = check["action"]["note"].as_str().unwrap();
+    assert!(why.contains("small changes have added up"), "{why}");
+    let now = std::fs::read(b.model().join("model.json")).unwrap();
+    assert_eq!(now, measured, "the measurement is never written again");
+
+    // The next run that would use the model waits for a person.
+    let mut c = b.service(&walked(&b, tests)).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["waiting"], "acknowledge", "{m}");
+    let because = m["hold"]["because"].as_array().unwrap();
+    for reason in ["added_up", "earlier_hold"] {
+        assert!(because.contains(&json!(reason)), "{reason}: {m}");
+    }
+    b.assert_states(&c);
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }

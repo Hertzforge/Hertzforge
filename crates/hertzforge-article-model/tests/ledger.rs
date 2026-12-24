@@ -5,7 +5,7 @@ mod common;
 use common::{golden, golden_dir, Scratch};
 use hertzforge_article_model::header::{ResonanceAppeared, WorstGauge};
 use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
-use hertzforge_article_model::{Ledger, ModelError};
+use hertzforge_article_model::{refresh, Ledger, ModelError};
 use serde_json::{json, Value};
 
 fn text() -> String {
@@ -340,6 +340,11 @@ fn a_change_during_a_run_is_a_hold_though_the_model_shows_none() {
     assert!(open(CheckKind::AfterTest, Verdict::ComparedOnly));
     assert!(!open(CheckKind::BeforeTest, Verdict::ComparedOnly));
     assert!(!open(CheckKind::AfterTest, Verdict::NotJudgedBurst));
+    // Nor when it was the model's refresh that it changed from.
+    e.action.child_model = Some(model());
+    let mut l = Ledger::new(&model()).unwrap();
+    l.entries.push(e);
+    assert!(l.open_hold().is_some());
 }
 
 #[test]
@@ -359,4 +364,30 @@ fn the_models_last_verdict_is_of_its_own_setup() {
     assert_eq!(&setup.sha256().unwrap(), named);
     setup.channels[0].sensor = None;
     assert_ne!(&setup.sha256().unwrap(), named);
+}
+
+#[test]
+fn a_models_refreshes_are_found_from_its_ledger_newest_first() {
+    let mut l = Ledger::new(&model()).unwrap();
+    for (run, kind) in [
+        ("a", ActionKind::BurstRefresh),
+        ("b", ActionKind::StoppedForPerson),
+        ("c", ActionKind::BurstRefresh),
+    ] {
+        let mut e = next();
+        e.seq = l.entries.len() as u64 + 1;
+        e.run.run_uid = run.into();
+        (e.action.kind, e.action.child_model) = (kind, Some(model()));
+        l.entries.push(e);
+    }
+    let found = refresh::all(&l, std::path::Path::new("/models/bracket"));
+    let named = |n: &refresh::Named| (n.seq, n.folder.display().to_string());
+    assert_eq!(
+        found.iter().map(named).collect::<Vec<_>>(),
+        [
+            (3, "/models/bracket-after-c".to_owned()),
+            (1, "/models/bracket-after-a".to_owned())
+        ]
+    );
+    assert!(found[0].read().is_err(), "it is not there");
 }

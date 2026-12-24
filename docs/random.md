@@ -101,8 +101,9 @@ on past a hold for a person.
 
 ### The Check After the Run
 
-In Step and Start at Level the check burst is played once more when the test has completed, before
-the station is given back. In Compare it can be asked for. It is read against the model and against
+When it is asked for at the load (`check_after`), the check burst is played once more when the test
+has completed, before the station is given back. It is off until somebody asks, in every mode: a
+series turns it on for its tests. It is read against the model and against
 the run's own check before the test, and both readings go into the run's record and the ledger. A
 test that was stopped, or that tripped, has none. A stop during this burst ends the burst; the test
 stays complete.
@@ -110,12 +111,18 @@ stays complete.
 | What It Finds | What Is Done |
 |---|---|
 | As the model | It is recorded |
-| A small drift from the model | The burst is stored as a new model beside the old one, and both are recorded. The old one is never changed. Load the new one next time |
+| A small drift from the model | The burst is kept beside the model as its refresh, and the ledger names it. The model is never changed. Go on loading the model: the next test starts from its newest refresh |
 | A change from the model, or since the check before the test | It is recorded as a hold, and the next run that uses the model waits for a person |
 
-A new model made this way holds the test's own band at the check's level and nothing else. A drift
-of the new one is measured from the new one, so a long chain of small drifts can add up: compare
-with the first model from time to time.
+A refresh holds the test's own band at the check's level and nothing else. A test that asks for
+other lines or channels starts from an older refresh that has them, or from the model.
+
+Every check is read against the model as it was measured and against the newest refresh. The refresh
+says what is new since the last test. The measurement says how far the article has gone in all: when
+that passes the gate for a change the reading is Changed and waits for a person, however small each
+step was. A refresh cannot be loaded by itself, since the measurement would then be out of sight. To
+start again from the article as it is now, run the test's own identification and store that as a
+model.
 
 ### One Check Between Two Tests
 

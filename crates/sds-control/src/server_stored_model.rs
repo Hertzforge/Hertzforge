@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 /// control loop, or behind the gate an acknowledged model goes through.
 const RUN_WAIT: Duration = Duration::from_secs(60);
 
-/// What `<module>.model.load` takes. `mode` and `check_after` left out are chosen by the
+/// What `<module>.model.load` takes. `mode` left out is chosen by the
 /// test ([`stored_model::Test::default_mode`]).
 const LOAD: &[&str] = &[
     "path",
@@ -271,7 +271,7 @@ impl Service {
         let by = self.sender(conn).await;
         let front = self.in_front(&*run).await;
         let given = |key: &str| params.get(key).is_some_and(|v| !v.is_null());
-        let (mode, after) = (given("mode"), given("check_after"));
+        let mode = given("mode");
         let mut params = params.clone();
         if !mode {
             params.insert("mode".into(), "compare".into());
@@ -281,9 +281,6 @@ impl Service {
             let test = front.test(&request.stated)?;
             if !mode {
                 request.mode = test.default_mode();
-            }
-            if !after {
-                request.check_after = test.default_check_after(request.mode);
             }
             Loaded::open(request, test).map(Arc::new)
         })

@@ -224,8 +224,16 @@ async fn a_person_may_let_a_run_with_no_bursts_left_identify() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_small_drift_renews_the_model_and_leaves_the_old_one() {
-    stored_model::a_small_drift_renews_the_model_and_leaves_the_old_one(&MIXED, config).await;
+async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it() {
+    stored_model::a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it(
+        &MIXED, config,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_small_drifts_add_up_to_a_change() {
+    stored_model::many_small_drifts_add_up_to_a_change(&MIXED, config).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

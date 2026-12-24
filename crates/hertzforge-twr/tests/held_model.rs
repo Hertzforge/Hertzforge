@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{config, player, sim_backend, Twisted, FS};
+use common::{config, player, sim_backend, Tapped, Twisted, FS};
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, StoredResponse};
 use hertzforge_hal::Backend;
 use hertzforge_twr::player::BackendReferencePlayer;
@@ -168,6 +168,41 @@ fn a_protection_ends_the_run_during_a_burst() {
     let trip = s.status().trip.expect("a trip");
     assert!(matches!(trip.kind, TripKind::DriveVpk { .. }), "{trip:?}");
     assert!(s.adopt_model(&m, &some_burst(&m), 0.0).is_err());
+}
+
+/// The burst's first play after a run that completed is the one a fresh run plays: up from
+/// nothing, and none of the drive the run ended on is left in it.
+#[test]
+fn a_burst_after_a_run_starts_from_zero_drive() {
+    let m = model();
+    let (tapped, drive) = Tapped::new(sim_backend());
+    let mut s = service(tapped, config());
+    s.arm_station().unwrap();
+    let first = |s: &mut Svc<Tapped>| {
+        s.begin_check_burst(&m).unwrap();
+        drive.lock().unwrap().clear();
+        assert!(s.check_burst_step().unwrap().is_none());
+        let of = drive.lock().unwrap().clone();
+        loop {
+            match s.check_burst_step().unwrap() {
+                Some(BurstEnd::Recorded(b)) => return (of, b),
+                None => {}
+                Some(other) => panic!("{other:?}"),
+            }
+        }
+    };
+    let (before, b) = first(&mut s);
+    s.adopt_model(&m, &b, 0.0).unwrap();
+    drive.lock().unwrap().clear();
+    s.run_to_completion(200).unwrap();
+    assert_eq!(s.state(), TwrState::Complete);
+    let run = drive.lock().unwrap().clone();
+    let (after, _) = first(&mut s);
+    let peak = |of: &[f32]| of.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+    assert_eq!(run.last(), Some(&0.0), "the run ends at zero");
+    assert_eq!(after[0], 0.0, "the burst starts at zero");
+    assert!(peak(&before) > 0.0 && peak(&run) > peak(&before));
+    assert_eq!(after, before, "the same play, sample for sample");
 }
 
 fn some_burst(m: &StoredResponse) -> CheckBurst {

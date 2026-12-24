@@ -6,7 +6,8 @@ mod common;
 use common::*;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, StoredResponse, CHECK_BURST_S};
-use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimConfig, C64};
+use hertzforge_hal::Backend;
+use hertzforge_hal_sim::{FrfPlant, MatrixStack, PlantModel, SimBackend, SimConfig, C64};
 use hertzforge_mixed::{
     MixedConfig, MixedPhase, MixedService, MixedState, MixedTripKind, PartBody,
 };
@@ -48,7 +49,11 @@ fn armed(plant: PlantModel, seed: u64, cfg: MixedConfig) -> MixedService {
 }
 
 fn armed_with(t: ChannelTable, plant: PlantModel, seed: u64, cfg: MixedConfig) -> MixedService {
-    let backend = SimConfig::new()
+    armed_on(Box::new(simulated(plant, seed)), t, cfg)
+}
+
+fn simulated(plant: PlantModel, seed: u64) -> SimBackend {
+    SimConfig::new()
         .sample_rate_hz(FS)
         .plant(plant)
         .noise_level(1e-4)
@@ -56,11 +61,14 @@ fn armed_with(t: ChannelTable, plant: PlantModel, seed: u64, cfg: MixedConfig) -
         .seed(seed)
         .max_input_channels(1)
         .max_output_channels(1)
-        .build();
+        .build()
+}
+
+fn armed_on(backend: Box<dyn Backend>, t: ChannelTable, cfg: MixedConfig) -> MixedService {
     let mut s = MixedService::new(
         cfg,
         t,
-        Box::new(backend),
+        backend,
         hertzforge_module_abi::StationClass::HertzforgeSim,
         1,
         None,
@@ -241,6 +249,43 @@ fn a_burst_after_a_run_plays_none_of_the_runs_tones() {
         (after / before - 1.0).abs() < 0.1,
         "{after} against {before}"
     );
+}
+
+/// The burst's first step after a run that completed comes up from nothing, as quiet as a
+/// fresh run's: none of the drive the run ended on is left in it.
+#[test]
+fn a_burst_after_a_run_starts_from_zero_drive() {
+    let m = stored();
+    let backend = simulated(structure(300.0, 1.0), 11);
+    let (tapped, taps) = Tapped::new(backend, None);
+    let mut s = armed_on(Box::new(tapped), table(), setup());
+    let played = |s: &mut MixedService| {
+        taps.drive.lock().unwrap().clear();
+        let b = recorded(s, &m);
+        (taps.drive.lock().unwrap().clone(), b)
+    };
+    let (before, b) = played(&mut s);
+    s.adopt_model(&m, &b).unwrap();
+    assert!(s.coherence_gate().unwrap());
+    s.proceed_after_review().unwrap();
+    while s.run_chunk().unwrap() {}
+    assert_eq!(s.state(), MixedState::Stopped);
+    assert!(s.drive_is_zero());
+    let (after, _) = played(&mut s);
+    let peak = |of: &[f32]| of.iter().fold(0.0f32, |p, v| p.max(v.abs()));
+    // The ramp up of the first step, a quarter of a second, in tenths.
+    let tenth = (0.025 * FS) as usize;
+    for (k, (a, b)) in after
+        .chunks(tenth)
+        .zip(before.chunks(tenth))
+        .take(10)
+        .enumerate()
+    {
+        println!("{k}: {} V after, {} V before", peak(a), peak(b));
+    }
+    assert!(peak(&after[..tenth]) < 0.25 * peak(&after[..10 * tenth]));
+    let (a, b) = (peak(&after[..10 * tenth]), peak(&before[..10 * tenth]));
+    assert!(b > 0.0 && a < 1.5 * b, "{a} V against {b} V");
 }
 
 #[test]
