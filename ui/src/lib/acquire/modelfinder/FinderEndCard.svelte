@@ -5,7 +5,7 @@
 	import type { RunOpen } from '../runOpen.svelte';
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { closingHelp, closingMark, closingTaken, dateWords, dependsWords, endWords, levelsWords, limitsPassed, releasedMeans, releasedWords, stoppedWords } from './finderWords';
+	import { closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, releasedMeans, releasedWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -20,12 +20,11 @@
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
-	const said = $derived(s?.end ? endWords(s.end, s.released) : null);
+	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress) : null);
 	const passed = $derived(limitsPassed(s?.bursts ?? []));
-	const depends = $derived(s ? dependsWords(s.resonances, s.closing) : null);
+	const depends = $derived(s ? [dependsWords(s.resonances, s.closing), lostWords(s.resonances, s.bursts)].filter(Boolean).join(' ') : '');
 	const label = (channel: number) => { const g = s?.plan.gauges.find((x) => x.channel === channel)?.label; return g ? `${channel}, ${g}` : `Channel ${channel}`; };
 	const opening = $derived(m ? modelOpener.at(m.folder) : 'idle');
-	const cutDb = $derived(Number((s?.protections.measured_limit.settings.cut_db ?? 2).toPrecision(3)));
 	let copied = $state<string | null>(null);
 	async function copy(text: string) {
 		try {
@@ -60,17 +59,16 @@
 		{#if passed.length}
 			<div class="closing" data-testid="mf-end-passed">
 				<FinderMark mark="warn" word={passed.length === 1 ? 'A Limit Was Passed' : 'Limits Were Passed'} />
-				<ul>{#each passed as p (p.channel)}<li>{label(p.channel)}: {p.over_db.toFixed(1)} dB over its limit at {p.hz.toFixed(0)} Hz, in burst {p.n}.</li>{/each}</ul>
-				<p class="aq-small aq-muted">A burst is cut only when a reading is {cutDb} dB over its limit, since a short average scatters.</p>
+				<ul>{#each passed as p (p.channel)}<li>{label(p.channel)}: {p.over_db.toFixed(1)} dB over its limit at {p.hz.toFixed(0)} Hz, in burst {p.n}{p.cut ? ', which was cut' : ''}.</li>{/each}</ul>
+				{#if passed.some((p) => !p.cut)}<p class="aq-small aq-muted">A burst is cut when a reading passes its limit by more than averaging explains. A smaller passing is named here.</p>{/if}
 			</div>
 		{/if}
 		{#if depends}<p data-testid="mf-end-depends"><strong>How it depends on level.</strong> {depends}</p>{/if}
 		{#if s.closing}
-			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict}>
+			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict} data-surveys={s.closing.surveys}>
 				<FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
 				<p>{s.closing.message}</p>
 				{#if closingHelp(s.closing)}<p data-testid="mf-closing-help">{closingHelp(s.closing)}</p>{/if}
-				<p class="aq-small aq-muted" data-testid="mf-closing-taken" data-surveys={s.closing.surveys}>{closingTaken(s.closing)}</p>
 			</div>
 		{/if}
 		{#if m}

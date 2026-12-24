@@ -73,6 +73,9 @@ export interface FinderOptions {
 	mimoReference?: () => MimoReference | null;
 }
 
+/** Said when a setup is applied, and taken back when a run starts. */
+const APPLIED = 'Setup applied. Nothing has been driven.';
+
 export class ModelFinderStore {
 	readonly control: ServiceClient;
 	private readonly localStore: Storage | null;
@@ -496,6 +499,7 @@ export class ModelFinderStore {
 			if (id) void this.readServed();
 		}
 		if (id !== this.logRun) void this.loadLog(id);
+		if (finderIsLive(s) && this.acq.note?.text === APPLIED) this.acq.note = null;
 		if (finderIsLive(s) && !finderIsLive(was) && this.step === 'setup') this.step = 'run';
 	}
 
@@ -753,7 +757,7 @@ export class ModelFinderStore {
 		this.setHeld({ runId: res.state.run_id, key });
 		this.served = { run_id: res.state.run_id, config, check: res.check };
 		this.onStatus(res.state);
-		this.acq.fleetingNote({ tone: 'pass', text: 'Setup applied. Nothing has been driven.' });
+		this.acq.fleetingNote({ tone: 'pass', text: APPLIED });
 		return true;
 	}
 

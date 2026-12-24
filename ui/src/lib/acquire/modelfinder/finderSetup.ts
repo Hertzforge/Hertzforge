@@ -236,6 +236,7 @@ export function localErrors(d: FinderDraft, rows: ChannelRow[]): FieldErrors {
 		held(`drive.${r.index}.ceiling_vrms`, s.ceiling_vrms, above0, "A drive's ceiling is above 0 V rms.");
 		held(`drive.${r.index}.peak_v`, s.peak_v, above0, "A drive's peak is above 0 V.");
 		held(`drive.${r.index}.abort_vrms`, s.abort_vrms, above0, 'The abort is above 0 V rms. Tick No Abort for none.');
+		if (s.abort_vrms !== null && s.abort_vrms > 0 && s.abort_vrms <= s.ceiling_vrms) add(`drive.${r.index}.abort_vrms`, `The abort must be above the drive's ceiling, ${s.ceiling_vrms} V rms. Raise it, or tick No Abort.`);
 		held(`drive.${r.index}.moving_mass_lb`, s.moving_mass_lb, (v) => v >= 0, 'A mass is not below 0.');
 		if (s.shaker_text.trim() && !shakerRecord(s.shaker_text)) add(`drive.${r.index}.shaker`, 'The shaker record is not JSON.');
 	}

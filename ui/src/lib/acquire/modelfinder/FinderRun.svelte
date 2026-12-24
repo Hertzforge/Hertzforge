@@ -23,7 +23,7 @@
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, shortLevel, verdictMark } from './finderWords';
+	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, repeatWords, shortLevel, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -89,7 +89,7 @@
 
 <div class="climb" data-testid="mf-run" data-state={s?.state ?? 'none'} data-part={s?.part ?? ''}>
 	<!-- The state, the clock and who holds control are in the header line above; only the climb's own numbers are here. -->
-	<section class="bar" aria-label="Run control" data-testid="run-bar">
+	<section class="runbar" aria-label="Run control" data-testid="run-bar">
 		<dl class="nums">{@render nums()}</dl>
 		<RunVerbs acq={finder} onoverride={() => {}} {abortKeys} />
 	</section>
@@ -156,13 +156,13 @@
 						<div class="aq-head"><h2 id="mf-steps-t">Steps</h2></div>
 						<ol data-testid="mf-steps">
 							{#each ['opening_survey_1', 'opening_survey_2'] as const as part (part)}
-								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? `The two differ by ${fixed(s.repeat.reading)}% (${fixed(s.repeat.noise)}% from averaging alone).` : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{#if part === 'opening_survey_2' && s.repeat && apart(s.repeat)}<span class="said" data-testid="mf-repeat-apart">{apart(s.repeat)}</span>{/if}{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? repeatWords(s.repeat, s.hold?.what === 'not_repeatable' || s.released.some((r) => r.hold === 'not_repeatable')) : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{#if part === 'opening_survey_2' && s.repeat && apart(s.repeat)}<span class="said" data-testid="mf-repeat-apart">{apart(s.repeat)}</span>{/if}{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 							{/each}
 							{#each s.bursts as b (b.n)}
 								{@const v = verdictMark(b)}
 								<li data-testid="mf-step-{b.n}" data-verdict={b.verdict?.what ?? 'not_judged'} data-outcome={b.outcome.what}>
 									<button class="lev" title="Show this burst" onclick={() => (finder.shown.burst = b.n)}>{b.n}. {shortLevel(b.asked_db)}</button>
-									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if b.outcome.what !== 'completed'}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
+									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if b.outcome.what !== 'completed' && v.word !== BURST_OUTCOME_WORDS[b.outcome.what]}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
 									{#if b.outcome.what !== 'completed'}<span class="said">{b.outcome.message}</span>{/if}
 									{#if b.verdict && b.verdict.what !== 'as_predicted'}<span class="said">{b.verdict.message}{#each b.verdict.reasons as r, i (i)}{' '}{r}{/each}</span>{/if}
 								</li>
@@ -227,7 +227,8 @@
 </div>
 
 <style>
-	.bar {
+	.runbar {
+		flex: none;
 		--abort-ink: var(--status-fail-text);
 		display: flex;
 		flex-direction: column;
@@ -236,7 +237,7 @@
 		border-radius: var(--radius-lg);
 	}
 
-	.bar .nums {
+	.runbar .nums {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--sp-1) var(--sp-5);
@@ -245,18 +246,18 @@
 		border-bottom: 1px solid var(--line-1);
 	}
 
-	.bar .nums div {
+	.runbar .nums div {
 		display: flex;
 		gap: var(--sp-2);
 		align-items: baseline;
 	}
 
-	.bar .nums dt {
+	.runbar .nums dt {
 		font-size: var(--text-xs);
 		color: var(--text-3);
 	}
 
-	.bar .nums dd {
+	.runbar .nums dd {
 		margin: 0;
 		font-size: var(--text-sm);
 	}

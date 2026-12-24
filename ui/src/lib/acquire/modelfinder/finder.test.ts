@@ -9,7 +9,7 @@ import { newBreakpoint } from '../setup';
 import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingHelp, closingMark, closingTaken, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -179,7 +179,7 @@ describe('what a Model Finder run offers', () => {
 
 describe('words, shapes and lines', () => {
 	it('tells each verdict and each closing by a word and a shape of its own', () => {
-		const of = (what: string | null, label = '') => verdictMark({ verdict: what ? ({ what, label } as never) : null });
+		const of = (what: string | null, label = '') => verdictMark({ verdict: what ? ({ what, label } as never) : null, outcome: { what: 'completed' } as never });
 		const marks = [of('as_predicted', 'As Predicted'), of('level_dependent', 'Level Dependent, Smooth'), of('abrupt', 'Abrupt'), of(null)];
 		expect(new Set(marks.map((m) => m.mark)).size).toBe(4);
 		expect(new Set(marks.map((m) => m.word)).size).toBe(4);
@@ -254,11 +254,10 @@ describe('words, shapes and lines', () => {
 	});
 
 	it('says an article on its way back is not shown to be changed, and that unchanged is not linear', () => {
-		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toMatch(/does not show that the article is changed/);
+		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toBeNull();
 		expect(closingHelp({ verdict: 'changed', surveys: 3 })).toMatch(/in all the time allowed/);
 		expect(closingHelp({ verdict: 'not_judged_setup', surveys: 1 })).toBeNull();
 		expect(closingHelp({ verdict: 'current', surveys: 2 })).toMatch(/not say that it responds alike/);
-		expect(closingTaken({ surveys: 3, after_s: 22 })).toBe('3 closing surveys were taken. The last began 22 s after the climb.');
 	});
 
 	it('gives each level still to come its prediction, and none before there is one', () => {

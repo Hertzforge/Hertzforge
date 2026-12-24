@@ -90,7 +90,7 @@
 				{#if summary.provenance.source === 'SIM'}<span class="tag">SIM</span>{/if}
 				{#if parts?.timeline?.verdict}<span data-testid="model-verdict"><MimoModelMark mark={VERDICT_WORDS[parts.timeline.verdict]?.mark ?? 'unknown'} word={parts.timeline.verdict_words ?? ''} /></span>{/if}
 			{/if}
-			{#if summary && onreport}<button class="btn sm close" data-testid="model-report" title="Make this model's report, to print or save" onclick={onreport}>Report</button>{/if}
+			{#if summary && onreport}<button class="btn sm report" data-testid="model-report" title="Make this model's report, to print or save" onclick={onreport}>Report</button>{/if}
 			{#if onclose}<button class="btn ghost icon sm close" data-testid="selection-clear" onclick={onclose} aria-label="Clear the selection" title="Clear the selection"><Icon name="close" size={14} /></button>{/if}
 		</div>
 		{#if summary}
@@ -264,8 +264,13 @@
 		font-size: var(--text-xl);
 	}
 
+	.report,
 	.close {
 		margin-left: auto;
+	}
+
+	.report + .close {
+		margin-left: 0;
 	}
 
 	.hash {

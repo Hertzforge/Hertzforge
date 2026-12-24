@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderRun, FinderState } from '$lib/protocol/modelFinder';
 import FinderAhead from './FinderAhead.svelte';
 import FinderBefore from './FinderBefore.svelte';
+import { lostWords, repeatWords, verdictMark } from './finderWords';
 import FinderEndCard from './FinderEndCard.svelte';
 import FinderHere from './FinderHere.svelte';
 import FinderHoldCard from './FinderHoldCard.svelte';
@@ -153,8 +154,8 @@ describe('the panels', () => {
 		const card = (verdict: 'coming_back' | 'changed', label: string) => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, label, surveys: 12, after_s: 250 } }), opener, modelOpener: opener } }).body;
 		const back = card('coming_back', 'Not Back Within the Time Allowed');
 		expect(back).toContain('data-mark="returning"');
-		expect(words(back)).toMatch(/Not Back Within the Time Allowed .*This does not show that the article is changed/);
-		expect(words(back)).toContain('12 closing surveys were taken. The last began 4 min 10 s after the climb.');
+		expect(words(back)).toContain('Not Back Within the Time Allowed');
+		expect(back).toContain('data-surveys="12"');
 		expect(card('changed', 'Changed by This Run')).toContain('data-mark="fail"');
 	});
 
@@ -173,7 +174,7 @@ describe('the panels', () => {
 	});
 
 	const card = (now: FinderRun) => { const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never; return words(render(FinderEndCard, { props: { finder: finder(now), opener, modelOpener: opener } }).body); };
-	const clean: FinderRun = { ...DONE, released: [], end: { ...DONE.end!, outcome: 'completed', reason: null, message: 'Every level was measured.' }, closing: { ...DONE.closing!, verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.' } };
+	const clean: FinderRun = { ...DONE, released: [], progress: { ...DONE.progress, levels_done: DONE.progress.levels_planned }, end: { ...DONE.end!, outcome: 'completed', reason: null, message: 'Every level was measured.' }, closing: { ...DONE.closing!, verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.' } };
 
 	it('never end a run let past an abrupt step as a plain Completed: each release, by whom, why and what it means', () => {
 		const release = { hold: 'abrupt' as const, asked_db: -6, action: 'continue' as const, reason: 'Go on', by: 'A. Operator', at_unix: 1 };
@@ -195,7 +196,29 @@ describe('the panels', () => {
 		const b = DONE.bursts[1];
 		const over = card({ ...clean, bursts: [{ ...b, headroom: [{ channel: 3, headroom_db: 0.4, hz: 150 }], highest: { ...b.highest!, channel: 3, over_db: 1, hz: 114 } }] });
 		expect(over).toMatch(/A Limit Was Passed .*1\.0 dB over its limit at 114 Hz, in burst 2\./);
+		expect(over).toContain('A smaller passing is named here');
 		expect(card(clean)).not.toContain('Limit Was Passed');
+		const cut = card({ ...clean, bursts: [{ ...b, outcome: { ...b.outcome, what: 'cut' }, headroom: [{ channel: 3, headroom_db: -0.9, hz: 150 }], highest: null }] });
+		expect(cut).toContain('in burst 2, which was cut.');
+		expect(cut).not.toContain('A smaller passing');
+	});
+
+	it('never end a run that stopped short of its plan as a plain Completed', () => {
+		const short = card({ ...clean, progress: { ...clean.progress, levels_done: 1, levels_planned: 3 } });
+		expect(short).toContain('Completed, 1 of 3 Levels Reached');
+		expect(short).toContain('Read under Steps what kept the climb down');
+		expect(card({ ...clean, progress: { ...clean.progress, levels_done: 3, levels_planned: 3 } })).not.toContain('Levels Reached');
+	});
+
+	it('say why the run held when the opening pair agree over all gauges, and that a refused level was not played', () => {
+		const r = { reading: 3.24, noise: 5.57, current_below: 5, changed_above: 10 };
+		expect(repeatWords(r, true)).toContain('One gauge alone differs');
+		expect(repeatWords(r, false)).not.toContain('One gauge');
+		expect(repeatWords({ ...r, reading: 14.4, noise: 4 }, true)).not.toContain('One gauge');
+		const b = [{ asked_db: -6, headroom: [{}] }, { asked_db: 0, headroom: [{}] }, { asked_db: 3, headroom: [] }] as never;
+		expect(lostWords([{ mode: 1, level_db: 0 }, { mode: 2, level_db: -6 }], b)).toMatch(/^Resonance 2 was not found at 0 dB/);
+		expect(lostWords([{ mode: 1, level_db: 0 }], b)).toBeNull();
+		expect(verdictMark({ verdict: null, outcome: { what: 'refused' } as never }).word).toBe('Not Played');
 	});
 
 	it('say how far the resonances moved with level, and whether they came back', () => {

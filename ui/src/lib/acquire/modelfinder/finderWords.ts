@@ -113,10 +113,13 @@ export const NEXT_WORDS: Record<FinderOutcome, string> = {
 	failed: 'Read the message above, put right what it names, and start a new run.'
 };
 
+const SHORT_OF_PLAN = (done: number, planned: number) => ({ title: `Completed, ${done} of ${planned} Levels Reached`, next: 'The model holds the levels measured. Read under Steps what kept the climb down before you climb again.' });
+
 /** How a run ended and what to do next, in plain words. A run that a person let past a hold is never a plain "Completed". */
-export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = []): { title: string; next: string } {
+export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = [], progress?: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'>): { title: string; next: string } {
+	const short = end.outcome === 'completed' && progress && progress.levels_done < progress.levels_planned ? SHORT_OF_PLAN(progress.levels_done, progress.levels_planned) : undefined;
 	const named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
-	const said = named ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
+	const said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
 	const past = released.filter((r) => r.action === 'continue');
 	if (end.outcome !== 'completed' || !past.length) return said;
 	return {
@@ -143,14 +146,25 @@ export const releasedMeans = (released: Pick<FinderRelease, 'hold'>[]): string |
 	released.some((r) => r.hold === 'abrupt') ? 'The response jumped between levels. Do not rely on the model near or above the level where it jumped until you know what changed.' : null;
 
 /** The worst passing of its limit by each gauge in the bursts played, over a whole burst or its running average; none when every gauge stayed under. */
-export function limitsPassed(bursts: Pick<FinderBurst, 'n' | 'headroom' | 'highest'>[]): { channel: number; over_db: number; hz: number; n: number }[] {
-	const worst = new Map<number, { channel: number; over_db: number; hz: number; n: number }>();
+export function limitsPassed(bursts: Pick<FinderBurst, 'n' | 'headroom' | 'highest' | 'outcome'>[]): { channel: number; over_db: number; hz: number; n: number; cut: boolean }[] {
+	const worst = new Map<number, { channel: number; over_db: number; hz: number; n: number; cut: boolean }>();
 	for (const b of bursts) {
-		const read = b.headroom.map((h) => ({ channel: h.channel, over_db: -h.headroom_db, hz: h.hz, n: b.n }));
-		if (b.highest) read.push({ channel: b.highest.channel, over_db: b.highest.over_db, hz: b.highest.hz, n: b.n });
+		const read = b.headroom.map((h) => ({ channel: h.channel, over_db: -h.headroom_db, hz: h.hz, n: b.n, cut: b.outcome.what === 'cut' }));
+		if (b.highest) read.push({ channel: b.highest.channel, over_db: b.highest.over_db, hz: b.highest.hz, n: b.n, cut: b.outcome.what === 'cut' });
 		for (const r of read) if (r.over_db >= 0.05 && r.over_db > (worst.get(r.channel)?.over_db ?? 0)) worst.set(r.channel, r);
 	}
 	return [...worst.values()].sort((a, b) => b.over_db - a.over_db);
+}
+
+/** The resonances the highest level measured did not show, in a sentence; null when it showed them all. */
+export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>[], bursts: Pick<FinderBurst, 'asked_db' | 'headroom'>[]): string | null {
+	const levels = bursts.filter((b) => b.headroom.length > 0).map((b) => b.asked_db);
+	if (!levels.length) return null;
+	const top = Math.max(...levels);
+	const lost = resonances.filter((r) => r.level_db === null || r.level_db < top - 0.01).map((r) => r.mode);
+	if (!lost.length) return null;
+	const one = lost.length === 1;
+	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band.`;
 }
 
 /** How far the article's resonances depend on level, in a sentence; null when none was followed. */
@@ -175,9 +189,17 @@ export interface MarkWords {
 	word: string;
 }
 
-/** A burst's verdict on its step. A burst that left none is not judged. */
-export function verdictMark(b: Pick<FinderBurst, 'verdict'>): MarkWords {
+/** What the opening pair differ by, and why the run held when the band as a whole does not show it. */
+export function repeatWords(r: NonNullable<FinderRun['repeat']>, held: boolean): string {
+	const said = `The two differ by ${Number(r.reading.toPrecision(3))}% (${Number(r.noise.toPrecision(3))}% from averaging alone).`;
+	const whole = r.reading > r.changed_above && r.reading > 1.5 * r.noise;
+	return held && !whole ? `${said} That is the band over all gauges. One gauge alone differs by more than averaging explains, so the run held.` : said;
+}
+
+/** A burst's verdict on its step. A burst that left none is not judged, and one that was refused was not played. */
+export function verdictMark(b: Pick<FinderBurst, 'verdict' | 'outcome'>): MarkWords {
 	const v = b.verdict;
+	if (!v && b.outcome.what === 'refused') return { mark: 'unknown', word: BURST_OUTCOME_WORDS.refused };
 	if (!v) return { mark: 'unknown', word: 'Not Judged' };
 	return { mark: v.what === 'as_predicted' ? 'pass' : v.what === 'level_dependent' ? 'warn' : v.what === 'abrupt' ? 'fail' : 'unknown', word: v.label };
 }
@@ -202,13 +224,10 @@ type Closing = NonNullable<FinderRun['closing']>;
 /** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
 export function closingHelp(c: Pick<Closing, 'verdict' | 'surveys'>): string | null {
 	if (c.verdict === 'current') return 'The article came back from the climb. This does not say that it responds alike at every level.';
-	if (c.verdict === 'coming_back') return 'This does not show that the article is changed. It was still moving toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again.';
+	if (c.verdict === 'coming_back') return null; // the service's own sentence says it all
 	if (c.verdict !== 'drifted' && c.verdict !== 'changed') return null;
 	return 'The closing surveys did not come nearer to the opening one in all the time allowed. Look at the article and its mounting before it is driven again.';
 }
-
-/** How many closing surveys were taken and when the last one began. */
-export const closingTaken = (c: Pick<Closing, 'surveys' | 'after_s'>): string => (c.surveys === 1 ? 'One closing survey was taken.' : `${c.surveys} closing surveys were taken. The last began ${timeWords(c.after_s)} after the climb.`);
 
 /** A stored model's levels: how many, and the highest response measured, with what was asked beside it when they differ. */
 export function levelsWords(m: Pick<NonNullable<FinderRun['model']>, 'levels' | 'highest_db' | 'reached_db'>): string {
@@ -226,7 +245,7 @@ export const LOWERED_WORDS: Record<keyof FinderLowered, string> = {
 
 /** What each protection does, in one line. */
 export const PROTECTION_HELP: Record<FinderProtectionId, string> = {
-	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when a reading is 2 dB over its full-level limit. A short average scatters, so a smaller passing is not cut; it is named when the run ends.',
+	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when a reading passes its full-level limit by more than averaging explains: several dB over the first frames, less as the average grows. A smaller passing is not cut; it is named when the run ends.',
 	widened_dips: 'Widens each dip the drive has at a resonance, so a resonance that moves with level stays inside the dip and is not driven at full drive.',
 	neighbor_bound: 'Bounds each line of the drive against its neighbors, so a frequency where the article barely responds is not driven with a spike.'
 };
