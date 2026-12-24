@@ -240,7 +240,10 @@ export const LOG_WORDS: Record<LogKind, string> = {
 	note: 'Note',
 	pulse: 'Pulse',
 	law: 'Control Law',
-	record: 'Recording'
+	record: 'Recording',
+	seat: 'Seat',
+	agent_note: 'Agent',
+	sequence: 'Sequence'
 };
 
 // ---------------------------------------------------------------------------------------------

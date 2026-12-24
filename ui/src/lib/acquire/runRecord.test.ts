@@ -5,6 +5,7 @@
  * way to its data on the analysis side. The run parts go through the mock control service and
  * the real client.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, runFolderName, type ControlServerOptions } from '$lib/protocol/mock/control';
@@ -14,6 +15,9 @@ import { configKey, defaultSetup, fromConfig, localErrors, recordBytesPerHour, s
 import { AcquireState } from './store.svelte';
 import { RunOpen, runOpenWords, workspaceForRun, type RunOpenHost } from './runOpen.svelte';
 import { folderName, LOG_WORDS, recordProblem, refusalTitle, toRefusal } from './words';
+
+const SCHEMA = '../../../../schema/protocol.schema.json';
+const schema = JSON.parse(readFileSync(new URL(SCHEMA, import.meta.url), 'utf8'));
 
 const until = async (cond: () => boolean, ms = 8000) => {
 	const t0 = Date.now();
@@ -144,6 +148,9 @@ describe('words for the record', () => {
 		expect(folderName('C:\\Users\\op\\Hertzforge_Data\\20261113-180000_random_r-0001\\')).toBe('20261113-180000_random_r-0001');
 		expect(runFolderName(new Date(Date.UTC(2026, 10, 13, 18, 4, 5)), 'r-0007')).toBe('20261113-180405_random_r-0007');
 		expect(LOG_WORDS.record).toBe('Recording');
+		// every kind the service may write, the Recorder's own two aside, has a word
+		const kinds: string[] = schema.$defs.logEntry.properties.kind.enum;
+		for (const k of kinds.filter((k) => !['recording', 'mark'].includes(k))) expect((LOG_WORDS as Record<string, string>)[k], k).toMatch(/^[A-Z]/);
 	});
 
 	it('says recording has a problem and the run goes on, only while there is one', () => {
