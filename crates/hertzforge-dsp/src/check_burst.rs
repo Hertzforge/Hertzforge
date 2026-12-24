@@ -576,10 +576,7 @@ impl BurstWatch {
         self.sums[i].iter().map(|s| s * k).collect()
     }
 
-    /// Whether `density` is over `ceiling` on more than `allowed` lines of `band`, by more
-    /// than chance takes a line on the frames so far, or over it by its mean. Answers the
-    /// line that is the furthest over, with what was measured and the ceiling. A line whose
-    /// ceiling is not finite has none.
+    /// [`over_ceiling`], on the frames so far.
     pub fn over(
         &self,
         density: &[f64],
@@ -587,28 +584,42 @@ impl BurstWatch {
         band: (usize, usize),
         allowed: usize,
     ) -> Option<(usize, f64, f64)> {
-        if self.frames == 0 {
-            return None;
-        }
-        // The upper end of a mean of that many squared magnitudes, by the cube root rule.
-        let v = 2.0 / (9.0 * 2.0 * self.frames as f64);
-        let chance = (1.0 - v + LIMIT_CHANCE * v.sqrt()).powi(3);
-        let (mut lines, mut over, mut sum, mut worst) = (0usize, 0usize, 0.0, None);
-        for l in band.0..band.1.min(density.len()).min(ceiling.len()) {
-            let (m, c) = (density[l], ceiling[l]);
-            if !c.is_finite() || c < 0.0 || m <= 0.0 {
-                continue;
-            }
-            let ratio = m / c;
-            lines += 1;
-            sum += ratio;
-            over += usize::from(ratio > chance);
-            if worst.is_none_or(|(_, m, c)| ratio > m / c) {
-                worst = Some((l, m, c));
-            }
-        }
-        worst.filter(|_| over > allowed || sum >= lines as f64)
+        over_ceiling(self.frames, density, ceiling, band, allowed)
     }
+}
+
+/// Whether `density` is over `ceiling` on more than `allowed` lines of `band`, by more
+/// than chance takes a line on `frames` frames, or over it by its mean. Answers the line
+/// that is the furthest over, with what was measured and the ceiling. A line whose ceiling
+/// is not finite has none.
+pub fn over_ceiling(
+    frames: usize,
+    density: &[f64],
+    ceiling: &[f64],
+    band: (usize, usize),
+    allowed: usize,
+) -> Option<(usize, f64, f64)> {
+    if frames == 0 {
+        return None;
+    }
+    // The upper end of a mean of that many squared magnitudes, by the cube root rule.
+    let v = 2.0 / (9.0 * 2.0 * frames as f64);
+    let chance = (1.0 - v + LIMIT_CHANCE * v.sqrt()).powi(3);
+    let (mut lines, mut over, mut sum, mut worst) = (0usize, 0usize, 0.0, None);
+    for l in band.0..band.1.min(density.len()).min(ceiling.len()) {
+        let (m, c) = (density[l], ceiling[l]);
+        if !c.is_finite() || c < 0.0 || m <= 0.0 {
+            continue;
+        }
+        let ratio = m / c;
+        lines += 1;
+        sum += ratio;
+        over += usize::from(ratio > chance);
+        if worst.is_none_or(|(_, m, c)| ratio > m / c) {
+            worst = Some((l, m, c));
+        }
+    }
+    worst.filter(|_| over > allowed || sum >= lines as f64)
 }
 
 /// The rms of a record.
