@@ -13,9 +13,9 @@
 //
 // 1. Setup on every tab; the plan and what it costs, from the service. A setup error is said on
 //    its field. The setup is saved by name and opened again. A protection is turned off and on again,
-//    the last burst with narrow dips is switched on and off, and the ceiling raised, each with a
-//    reason. Then a whole climb: the running response of the burst that plays against its limit, the
-//    bursts to come, each burst against its prediction with its verdict, the surveys over each other,
+//    and the ceiling raised, each with a reason. Then a whole climb: the running response of the burst
+//    that plays against its limit, what each level is predicted to take, the bursts to come, every
+//    gauge against the drive, each burst against its prediction with its verdict, the surveys over each other,
 //    the model stored, and opened on its own page in Signals.
 // 2. The same on a structure whose resonance moves a long way with level: a step is abrupt, the
 //    run holds with the drives at zero, asks for a reason, and goes on once a person gives one,
@@ -23,6 +23,7 @@
 // 3. A small structure near the simulator's noise, climbed from a very low level: a step cannot be
 //    judged, the run holds for a person, and the climb is ended there. Then a test so small that its
 //    limit is in the noise: the run ends by name before its climb, says what to do, stores no model.
+//    Then a climb short of drive, one short of budget, and an article still on its way back at the end.
 // 4. A hardware station, emulated by the shell's own mock control service: the screen says
 //    Simulator Only in the service's words, and does not offer to start.
 //
@@ -203,9 +204,10 @@ async function station(port, plant, speed) {
 const KEY = 'hertzforge.acquire.model_finder.setup.v1';
 const flat = (g2) => ({ all: [64, 176].map((freq_hz) => ({ freq_hz, kind: 'psd', psd_g2_hz: g2, slope_db_oct: 0, alarm_db: null, abort_db: null })) });
 /** The setup draft the screen opens with: a short frame and a short ladder; the rest is typed or usual. */
+const SHAKER = JSON.stringify({ name: 'Small shaker', manufacturer: '', model: '', notes: '', force_random: null, force_sine: null, force_shock: null, max_velocity_ips: { value: 1, basis: 'Peak' }, max_displacement_in_pp: { value: 0.01, basis: 'Peak' }, max_accel_bare_g: { value: 2, basis: 'Peak' }, armature_mass_lb: 1, overturning_moment_limit_lbf_in: null, custom: [] });
 const DRAFT = {
 	title: 'Bracket Model',
-	drives: { 3: { ceiling_vrms: 5, peak_v: 10, abort_vrms: null, shaker_text: '', moving_mass_lb: 0 } },
+	drives: { 3: { ceiling_vrms: 5, peak_v: 10, abort_vrms: null, shaker_text: SHAKER, moving_mass_lb: 0 } },
 	limits: { 2: 0.05 },
 	estimation: { fs_hz: 4096, n_pts: 1024 },
 	tests: [
@@ -356,7 +358,6 @@ try {
 	await tid(light, 'mf-confirm-widened_dips').click();
 	await until(light, 'the protection off', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'false', 10_000);
 	check('a protection turned off is said in words, with who and why', /Off/.test(await text(light, 'mf-protection-widened_dips')) && /earlier survey/.test(await text(light, 'mf-protection-widened_dips')) && /Off: Widened Dips/.test(await text(light, 'mf-summary-protections')), await text(light, 'mf-protection-widened_dips'));
-	check('the last burst with narrow dips is off, says what it costs, and waits for the protections', (await attr(light, 'mf-narrow-dips', 'data-on')) === 'false' && /may rise by 12 dB/.test(await text(light, 'mf-narrow-cost')) && /all three protections/.test(await text(light, 'mf-narrow-why')), await text(light, 'mf-narrow-why'));
 	await tid(light, 'mf-raise').click();
 	await tid(light, 'mf-raise-percent').fill('80');
 	await tid(light, 'mf-raise-why').fill('The article is a spare');
@@ -370,19 +371,6 @@ try {
 	await tid(light, 'mf-why-widened_dips').fill('On for this climb');
 	await tid(light, 'mf-confirm-widened_dips').click();
 	await until(light, 'the protection on', async (p) => (await attr(p, 'mf-protection-widened_dips', 'data-on')) === 'true', 10_000);
-
-	await tid(light, 'mf-turn-narrow').click();
-	await tid(light, 'mf-why-narrow').fill('To see what it adds to the plan');
-	await tid(light, 'mf-confirm-narrow').click();
-	await until(light, 'the last burst switched on', async (p) => (await attr(p, 'mf-narrow-dips', 'data-on')) === 'true', 10_000);
-	await until(light, 'the last burst in the plan', async (p) => /Last Burst with Narrow Dips/.test(await text(p, 'mf-plan')), 10_000);
-	check('switched on by a person, the last burst is in the plan and its cost with it', /With narrow dips/.test(await text(light, 'mf-summary-narrow')), await text(light, 'mf-narrow-dips'));
-	await tid(light, 'mf-narrow-dips').scrollIntoViewIfNeeded();
-	await shot(light, 'setup_narrow_dips', 'light');
-	await tid(light, 'mf-turn-narrow').click();
-	await tid(light, 'mf-why-narrow').fill('Not in this climb');
-	await tid(light, 'mf-confirm-narrow').click();
-	await until(light, 'the last burst switched off', async (p) => (await attr(p, 'mf-narrow-dips', 'data-on')) === 'false', 10_000);
 
 	// ---- the climb ----
 	await tid(light, 'proceed-to-run').click();
@@ -402,6 +390,10 @@ try {
 	check('how near a limit it is now is said', /dB (under|over) at \d+ Hz/.test(await text(light, 'mf-now-worst')), await text(light, 'mf-now-worst'));
 	check('the reading nearest to a cut is told apart from it', /Nearest to a cut in this burst: .* over \d+ frames?\./.test(await text(light, 'mf-now-nearest')), await text(light, 'mf-now-nearest'));
 	check('its prediction is beside it, each drive as a share of its ceiling', /Shaker.*%/.test(await text(light, 'mf-predicted')), await text(light, 'mf-predicted'));
+	const ahead = (p, now) => p.locator(`[data-testid="mf-ahead-row"][data-now="${now}"]`).count();
+	check('every level has its prediction once the opening surveys are measured, against the drive ceiling and the shaker', Number(await attr(light, 'mf-ahead', 'data-levels')) === 3 && (await ahead(light, 'to_come')) >= 1 && /velocity/.test(await text(light, 'mf-ahead')) && /%/.test(await text(light, 'mf-ahead')), await text(light, 'mf-ahead'));
+	check('where the drive is lowered is drawn hatched, and named', (await light.locator('[data-testid="mf-notches"] [data-by] rect').first().evaluate((e) => getComputedStyle(e).fill)).startsWith('url(') && /Widened Dip/.test(await text(light, 'mf-notch-key')) && /Hz/.test(await text(light, 'mf-notch-list')), await text(light, 'mf-notch-list'));
+	await both('predicted', (p) => tid(p, 'mf-ahead').scrollIntoViewIfNeeded());
 	check('the bursts to come are listed', (await light.locator('[data-testid="mf-upcoming"]').count()) >= 1, await text(light, 'mf-steps'));
 	await both('climb_live', async (p) => {
 		await nowPlays(p, 1);
@@ -428,6 +420,18 @@ try {
 		await until(p, 'the three surveys', async () => Number(await attr(p, 'mf-frf', 'data-surveys')) === 3, 20_000);
 		await tid(p, 'mf-frf').scrollIntoViewIfNeeded();
 	});
+	await both('pairs', async (p) => {
+		await tid(p, 'mf-frf-pairs').click();
+		await until(p, 'every pair drawn', async () => (await p.locator('[data-testid="mf-pair"]').count()) === 2 && Number(await attr(p, 'mf-pairs', 'data-levels')) === 2, 20_000);
+		await tid(p, 'mf-pairs-all').click();
+		await until(p, 'every level of every pair', async () => Number(await attr(p, 'mf-pairs', 'data-levels')) === verdicts.length + 1, 20_000);
+		await tid(p, 'mf-pairs').scrollIntoViewIfNeeded();
+	});
+	check('every pair names its gauge and its drive, and each level has a line style', /Cover/.test(await text(light, 'mf-pairs')) && /From 3, Shaker/.test(await text(light, 'mf-pairs')) && (await light.locator('[data-testid="mf-pairs-key"] path').evaluateAll((els) => new Set(els.map((e) => e.getAttribute('stroke-dasharray'))).size)) === verdicts.length + 1, await text(light, 'mf-pairs-key'));
+	await light.locator('[data-testid="mf-pair"]').nth(1).click();
+	await until(light, 'the pair full size', async (p) => (await tid(p, 'mf-gauge').inputValue()) === '2' && (await tid(p, 'mf-frf').isVisible()), 20_000);
+	check('choosing a pair opens it full size', true, `gauge ${await tid(light, 'mf-gauge').inputValue()}`);
+	check('every level says it was played', (await ahead(light, 'played')) === 3 && (await ahead(light, 'to_come')) === 0);
 	for (const p of [light, dark]) await tid(p, 'mf-frf-levels').click();
 	await both('end_plots', async (p) => {
 		await drawn(p, 'mf-burst-plot');
@@ -535,6 +539,39 @@ try {
 	const page = (await light.locator('body').innerText()).replace(/\s+/g, ' ');
 	check('a run that is over promises nothing more', !/Not yet|once the first survey ends|once a burst ends|has ended yet/.test(page) && /Not measured/.test(await text(light, 'mf-steps')), await text(light, 'mf-steps'));
 	await both('end_named');
+	await light.close();
+	await dark.close();
+
+	// ---- the ends a climb comes to short of its ceiling, and an article slow to come back ----
+	const finished = (p) => until(p, 'the end', async () => (await state(p)) === 'finished', 180_000);
+	await station(servicePort, structure('Bracket-steady', 0, 0), 8);
+	await reopen(draftOf({ title: 'Bracket Model, Small Amplifier', drives: { 3: { ...DRAFT.drives[3], ceiling_vrms: 0.1, peak_v: 1 } } }));
+	await finished(light);
+	check('a level that needs more drive than its ceiling ends the climb by that name, with what to do', (await attr(light, 'mf-end', 'data-reason')) === 'drive_ceiling' && /Needs More Drive Than Its Ceiling/.test(await text(light, 'mf-end')) && /amplifier/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end'));
+	check('the refused level says so beside its prediction, and that it was not played', /Would not be played/.test(await text(light, 'mf-ahead-refused')) && (await ahead(light, 'not_played')) === 1 && (await ahead(light, 'played')) === 2, await text(light, 'mf-ahead-refused'));
+	await both('end_drive_ceiling');
+	await both('refused_level', (p) => tid(p, 'mf-ahead').scrollIntoViewIfNeeded());
+	await light.close();
+	await dark.close();
+	await station(servicePort, structure('Bracket-steady', 0, 0), 8);
+	await reopen(draftOf({ title: 'Bracket Model, Small Budget', levels: { ...DRAFT.levels, exposure_budget_s: 4 } }));
+	await finished(light);
+	check('a climb that spends its budget ends by that name, with what to do', (await attr(light, 'mf-end', 'data-reason')) === 'exposure_budget' && /raise the budget/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end'));
+	await both('end_budget');
+	await light.close();
+	await dark.close();
+	await station(servicePort, structure('Bracket-slow', 0.1, 1e-7), 8);
+	await reopen(draftOf({ title: 'Bracket Model, Slow to Recover' }));
+	for (;;) {
+		await until(light, 'a hold or the end', async (p) => ['held', 'finished'].includes(await state(p)), 180_000);
+		if ((await state(light)) === 'finished') break;
+		await tid(light, 'mf-hold-why').fill('The article is known to soften');
+		await tid(light, 'mf-release-continue').click();
+		await until(light, 'the run going on', async (p) => (await state(p)) !== 'held', 20_000, 25);
+	}
+	check('an article still on its way back is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /not an alarm/.test(await text(light, 'mf-closing-help')), await text(light, 'mf-closing'));
+	check('how many closing surveys were taken and when is said', Number(await attr(light, 'mf-closing-taken', 'data-surveys')) === 6, await text(light, 'mf-closing-taken'));
+	await both('end_coming_back');
 
 	// ---- 4: a hardware station -------------------------------------------------------------------------
 	const reference = { kind: 'inline', freqs_hz: [60, 100, 140], n: 1, re: [0.001, 0.001, 0.001], im: [0, 0, 0] };

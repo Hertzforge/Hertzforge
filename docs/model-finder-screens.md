@@ -17,15 +17,15 @@ The summary shows the plan it returns, every refusal and note in its words, and 
 **Save Setup**, **Open Setup** and **Open Setup From Run**, over the summary, keep and reopen the
 setup in the open project (`docs/run-data.md`). A saved setup holds each test's reference as the
 service built it, not the breakpoints it was typed as. Opened, its tests show a reference already
-made. What a person set on an applied setup is not part of it: the ceiling over 75 percent, a
-protection turned off, and the last burst with narrow dips.
+made. What a person set on an applied setup is not part of it: the ceiling over 75 percent, and a
+protection turned off.
 
 | Tab | What It Holds |
 |---|---|
 | Channels | The channel table, each drive's ceilings and shaker, and the response limits |
 | Article & Setup | The run's title, the design and unit on the table, the fixture and the mounting |
 | Tests | The frame, and the tests the model is for, each with its reference |
-| Levels | The ceiling, the ladder, the plan, the budget, the protections and the last burst |
+| Levels | The ceiling, the ladder, the plan, the budget and the protections |
 | Run Record | The operator, the article, notes, and whether time histories are kept |
 
 **Channels.** Every enabled control row is a control gauge. An enabled monitor row is measured, and
@@ -52,13 +52,9 @@ and the list says which that is.
 - **Protections** has the three, each On or Off in words and by shape. They are on for every new
   setup. Turning one off, or on again, is a person's act on the applied setup, before it is armed. It
   asks why. The screen then shows who changed it, when and the reason.
-- **One More Burst** has the last burst with narrow dips. It plays the top level once more with
-  narrower dips in the drive, to measure each resonance nearer the amplitude the test asks of it. It
-  is a person's switch and is off for every new setup. Its cost is beside it: one more burst at the
-  ceiling, and a drive that may rise by 12 dB on a line over the burst before. It needs all three
-  protections on. It has not been proven (`docs/model-finder.md`, "The Last Burst With Narrow Dips").
 
-Half steps, and levels tried again, are not in the plan, because nobody knows of them before the run.
+Half steps, and levels tried again, are not in the plan, because nobody knows of them before the run. Neither is the drive each level will take: that is worked
+out from the opening surveys, and the run shows it from then on.
 
 ## The Climb
 
@@ -81,7 +77,11 @@ them, in control or not.
 - **Frequency Response by Level** draws one gauge's response to one drive at every level so far, each
   level in its own line style. Phase, coherence and the singular values are beside it. **Surveys**
   draws the opening survey, its repeat and the closing one over each other instead, and says by how
-  much the opening pair differ.
+  much the opening pair differ. **All Pairs** draws the magnitude of every gauge from every drive at
+  once, small and side by side: a row to a gauge, a column to a drive. It opens with the survey and the
+  highest level, and **Every Level** adds the rest. The plots of one gauge share a scale. Where a point
+  stands for several lines it is the largest of them, so no peak is lost. Choose a plot to open that
+  pair full size.
 - **Burst Against Its Prediction** draws a finished burst: measured solid, predicted dashed, the
   limit dotted, what was asked for dash-dot. Its tables give each control's rms and largest error,
   each drive's voltage, the reading that came nearest to a cut and how long a limit was passed,
@@ -90,6 +90,16 @@ them, in control or not.
   shape: As Predicted; Level Dependent and Smooth; Abrupt; or Not Judged. A burst that did not reach
   its level says what became of it. The bursts to come are under them, with half steps and levels
   tried again as the run adds them. Choose a finished burst to draw it.
+- **Predicted by Level** is there once both opening surveys are measured. For each level it has every
+  drive against its ceiling and every shaker rating that can be checked, and it says when a level
+  would be refused and why. **Where the Drive Is Lowered** draws each notch of 1 dB or more, up to
+  twelve a level, hanging as deep as the drive is lowered there. Each cause has a hatch of its own as
+  well as a color: a response limit, a widened dip, neighboring lines, or the growth cap. The table
+  under it lists the notches of one level; choose another by its name. The run works it out again
+  after every burst, and a level that was played keeps the prediction it had.
+- **Notes from the Run** has what the run noted by itself. One is a resonance narrower than two lines:
+  its peak reads too low, the climb may be held or cut under its ceiling, and a frame at least twice as
+  long measures it.
 - **Response Against the Limits** shows how far each gauge's worst line stayed under its full-level
   limit in the last finished burst.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
@@ -127,32 +137,53 @@ project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open
 the run itself. When no model was stored the card gives the reason and still names the article. An
 aborted run stores none, and the card says how far into its frame the drives stopped.
 
-Under how the run ended the card says what to do next. A first survey that cannot be used ends the
-run before its climb, by name:
+Under how the run ended the card says what to do next. A run that ends short of its plan is named:
 
 | How It Ended | What to Do |
 |---|---|
+| One level was not reached | Read on its burst what kept it down. Climb again only if you need the level |
+| The exposure budget is spent | Raise the budget or shorten the bursts, and start a new run |
+| As many bursts as a run may play | Ask for fewer levels |
+| The next level needs more drive than its ceiling | Check the ceiling and the gain, or lower the climb |
+| The next level would pass a response limit | Check the limit. If it is right, the climb may go no higher |
+| The next level is over the shaker's rating | Check the shaker record, lower the climb, or use a larger shaker |
+| A person ended the climb at a hold | Look at the step the run held at |
+| A burst read far over a limit | Look at the article and the gauge before anything else is played |
 | The gauges did not follow the drives | Check the wiring and the sensitivities, or lower the noise |
 | A limit is too near the noise | Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it |
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
 | The survey did not reach its level | Check the amplifier gains, the wiring and the sensitivities |
+| A drive could not be worked out | Check that every drive moves the control gauges |
+| A result could not be worked out | Check for a dead or overloaded gauge, and start again |
+| The station did not answer | Check its connection and that nothing else uses it |
 
-**The closing survey of an article that changes with level.** An article whose resonances move with
-level and come back can still read Drifted or Changed at the end, though every step read as
-predicted and nothing about it changed for good. Look at the resonances by level before you take
-Changed to mean damage.
+### The Closing Survey
+
+An article that softens with level can take a while to recover. A closing survey that does not match
+the opening one is taken again while each reads nearer to it, up to six in all and within the
+exposure budget. The card says how many were taken and how long after the climb the last one began.
+
+![A run that ended with the article still coming back](screenshots/model-finder-coming-back-dark.png)
+
+| Verdict | What It Means |
+|---|---|
+| Unchanged by This Run | The last survey matches the opening one |
+| Still Coming Back | It does not match yet, and was still getting nearer. This is not an alarm. Let the article rest and check the model again |
+| Drifted, Changed by This Run | It does not match, and had stopped getting nearer. With only one survey taken, the budget had no room for another, and the card says so |
+| Not Judged | An input or a drive changed, or the averages scatter as much as the difference |
+
+Each has a shape of its own. An article that recovers slowly can still read Drifted or Changed. Let it
+rest, check the model again and look at the resonances by level before you take Changed to mean damage.
 
 ## What the Screens Do Not Do
 
 - Run on hardware.
-- Show before the run which lines the drive will be lowered on, or the drive and response each level
-  is expected to need. The plan gives levels, times and exposure. A burst's prediction comes with the
-  burst.
+- Show in Setup the drive each level will need. The plan gives levels, times and exposure. The
+  prediction comes with the opening surveys.
 - Set the level of the opening survey. Some of the service's messages say to raise it.
 - Choose the burst law. A burst uses the pseudo-inverse on each line, unless a setup taken from the
   service names another, which is kept.
-- Draw every gauge and drive at once. Pick one pair at a time. The service answers for one pair a
-  request.
+- Draw the phase or the coherence of every pair at once. All Pairs has the magnitude alone.
 
 These parts of a climb are not yet offered, by the service or by the screens: sine detail at the
 resonances, bursts of short pulses, a run without its closing survey, and shaping of a burst's
