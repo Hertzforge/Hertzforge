@@ -1120,6 +1120,15 @@ mod tests {
         }
     }
 
+    /// A check of a stored model plays a burst, and an acknowledgment lets the run go
+    /// on to its levels.
+    #[test]
+    fn a_stored_models_check_and_acknowledgment_are_drive_methods() {
+        for name in ["mimo_random.model.check", "mimo_random.model.acknowledge"] {
+            assert!(crate::server::DRIVE_METHODS.contains(&name), "{name}");
+        }
+    }
+
     #[test]
     fn the_rows_agree_with_their_class() {
         for m in TABLE {

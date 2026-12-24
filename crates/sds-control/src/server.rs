@@ -163,7 +163,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 89] = [
+pub(crate) const DRIVE_METHODS: [&str; 91] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -180,6 +180,8 @@ pub(crate) const DRIVE_METHODS: [&str; 89] = [
     "mimo_random.proceed",
     "mimo_random.override",
     "mimo_random.exclude",
+    "mimo_random.model.check",
+    "mimo_random.model.acknowledge",
     "shock.arm",
     "shock.start",
     "shock.proceed",

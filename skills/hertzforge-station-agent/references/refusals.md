@@ -15,7 +15,7 @@ A refusal answers `{"code","reason","message","detail","method"}`. Branch on `re
 | `no_run_folder` | There is no closed run folder to take your note. | Keep the note for your report to the person. | `run.note` |
 | `no_sequence` | No sequence is loaded. | Load the sequence you were given (`sequence.load`, Prepare level), or ask the person. | `seat.request`, `sequence.start`, `sequence.validate` |
 | `no_such_request` | That request is gone: used, declined or voided. | Read `session.state` for the requests that stand. Do not answer a gone request. | `seat.answer` |
-| `not_approved` | No approved request covers this start, or the setup configured now is not the one approved, or the run in force is no longer under an approval. | Do not start. Ask with `seat.request` and wait for the approval. Never change the setup to fit an approval. | 90 methods |
+| `not_approved` | No approved request covers this start, or the setup configured now is not the one approved, or the run in force is no longer under an approval. | Do not start. Ask with `seat.request` and wait for the approval. Never change the setup to fit an approval. | 92 methods |
 | `not_configured` | You asked for a run of a module that has no setup configured. | Configure the setup first, then ask. | `seat.request` |
 | `not_controller` | You do not hold the seat. | Wait for a person to hand it to you (`session.changed`). Never claim it. | 221 methods |
 | `not_participant` | You took no part in that run, so you may not note it. | Do not note it. Tell the person what you wanted to record. | `run.note` |
@@ -29,7 +29,7 @@ A refusal answers `{"code","reason","message","detail","method"}`. Branch on `re
 | `protected_setting` | The call would change a limit or a protection (an abort limit, a drive ceiling, clipping, a monitor, a review hold, a protected channel-table column); `detail.fields` names each one. | Never change a limit. Send the setup with those fields as they were, or stop and ask the person. Never split the change or send it another way. | 16 methods |
 | `record_open` | The run folder's record has not ended yet. | Wait for the run to end (`run.outcome` shows `complete` true), then write the note. | `run.note` |
 | `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 154 methods |
-| `sequence_bound` | The approval is bound to a sequence: only the series may use it. | Do not start runs yourself. The series starts them (`sequence.start`). | 89 methods |
+| `sequence_bound` | The approval is bound to a sequence: only the series may use it. | Do not start runs yourself. The series starts them (`sequence.start`). | 91 methods |
 | `sequence_invalid` | The loaded sequence cannot run on this station; `problems` says why. | Do not start it. Report the problems to the person. | `seat.request`, `sequence.start` |
 | `sequence_running` | A series is under way. | Wait for it to end. Stop it (`sequence.stop`) only if it must stop. | `sequence.load`, `sequence.start` |
 | `sequence_unreadable` | The sequence file you named cannot be read, or is not JSON. | Check the path: inside the data folder, ending `.hfseq.json`. Report it to the person. | `sequence.load`, `sequence.validate` |
