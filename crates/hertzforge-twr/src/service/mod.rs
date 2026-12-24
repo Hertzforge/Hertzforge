@@ -969,6 +969,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             &r_l,
             &played.y_half,
             &self.mask,
+            self.prepared.grid.pad_pre,
         );
         if let Some(t) = played.tripped.clone() {
             // Played, measured and tripped: the play's row, then the end. The
@@ -1154,6 +1155,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 &r_l,
                 &played.y_half,
                 &self.mask,
+                self.prepared.grid.pad_pre,
             );
             let index = self.push_row(&played, PlayKind::Playback, None, metrics, false, 0, behind);
             return self.trip_with(t, Some(index));
@@ -1167,6 +1169,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             &r_l,
             &played.y_half,
             &self.mask,
+            self.prepared.grid.pad_pre,
         );
         // Judged against the same gate as the ladder, without moving it.
         let gated = metrics.rms_error_pct <= self.ladder.schedule().gate_rms_error_pct;

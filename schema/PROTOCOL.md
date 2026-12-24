@@ -7892,8 +7892,10 @@ row is still in `twr.plays`.
 - `rms_error_pct`, `peak_error_pct`, `spectral_error_db` (over the trusted bins) and `gated` are
   the service's judgement; `clipped_samples` the samples the clip held, `clamped_bins` the bins
   the law's own growth limit or the service's cap held back. The rms and peak errors compare the
-  response with the level target over the whole record, each about its mean: a constant on the
-  measured input (a DC-coupled channel's offset) is not counted, since no correction acts at 0 Hz.
+  response with the level target from the section's start to the record's end (the lead-in, where
+  the structure still rings from the drive before, is not judged), each about its mean: a
+  constant on the measured input (a DC-coupled channel's offset) is not counted, since no
+  correction acts at 0 Hz.
 - `drive_vpk` and `response_peak` are the peaks as played and measured; `lag_frames` the play's
   fitted lag and `drift_frames` its drift from the identification's (the alignment check), each
   null until the run's alignment check has measured them.

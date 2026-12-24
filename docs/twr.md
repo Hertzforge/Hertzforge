@@ -154,14 +154,14 @@ check after the test before, and it is spent either way.
 
 | Start | To First Play, With the Burst | Without It | First Drive, Peak | First Play, -12 dB | Second Play, -6 dB | First Play at Full Level |
 |---|---|---|---|---|---|---|
-| From scratch | 4.25 s | 4.25 s | 0.111 V | 5.72 % | 1.44 % | 1.42 % |
-| Step | 53.75 s | 1.00 s | 0.111 V | 2.15 % | 1.45 % | 1.42 % |
+| From scratch | 4.25 s | 4.25 s | 0.111 V | 2.07 % | 1.37 % | 1.35 % |
+| Step | 53.75 s | 1.00 s | 0.111 V | 1.57 % | 1.38 % | 1.35 % |
 
 The percentages are each play's rms error. **A model costs a single TWR test time:** the check burst
 takes about 53 s where this test's own identification takes 4 s. What it offers is a first drive from a model
 that was checked against the structure. The drive is as good as an identification's, not better: the
-difference on the first play is the structure still ringing from the excitation that came before,
-which that play's error takes in. These are simulator figures; no hardware has run it.
+difference on the first play is the structure still ringing, as the reference starts, from the
+excitation that came before. These are simulator figures; no hardware has run it.
 
 ## Control
 
@@ -179,8 +179,10 @@ are the correction share, the growth limit, and a backoff for the first drive.
 
 - **The gate:** a play at or under this rms error meets the gate at its level. **Correction plays
   at one level** is how many a level may take without meeting it before the gate-fail policy
-  applies. The rms error compares the response with the target over the whole record, about their
-  means: a constant offset on the control input, as a DC-coupled channel carries, is not counted.
+  applies. The rms error compares the response with the target from the start of the reference to the
+  end of the record, about their means: a constant offset on the control input, as a DC-coupled
+  channel carries, is not counted. The quiet lead-in is not counted either, since the structure is
+  still ringing there from the drive before; what rings on after the reference is.
 - **What it trusts:** the correction band (inside the identification band); the coherence floor,
   under which a bin is not trusted; the inverse floor, a share of the peak gain that keeps the
   inverse from growing where the system barely answers; the reference floor, under which a bin of
