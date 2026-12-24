@@ -2,6 +2,7 @@
 
 Hertzforge can read the inputs of a LAN-XI module over the network, or of several kept in step, for a
 Recorder run or for a Modal Test by hammer. It cannot drive an output on one: every run that drives is refused.
+A separate program tests an output that is wired to an input (see Testing an Output).
 
 **The station is experimental. It has been tried only on Hertzforge's own emulator of a module, and
 never on a module.** What this page says of Hertzforge is tested against that emulator. What it says
@@ -172,6 +173,54 @@ These need a module on a bench. Until they are measured, Hertzforge refuses rath
 - Whether the sensor current, the ranges and the filters are what the module says they are.
 - The delay from an input's connector to the recorded sample. None is applied, and the Recorder says
   "Not stated" for it.
+
+## Testing an Output
+
+No run drives an output yet. Before one can, some things have to be measured on a module, because the
+vendor's guide does not give them: the volts at full scale, how long a sample takes to come out, and
+what the output does when it is stopped or its samples end. `lanxi-loopback` measures them. It is a
+program of its own: it plays one fixed signal, a short pattern and a tone, and reads it back on an input.
+
+It needs a module with an output and an input, such as Type 3160, a cable and a meter that reads AC volts
+at 1 kHz.
+
+1. Take everything off the output. No amplifier, shaker or other equipment may be on it.
+2. Connect output 1 to input 1 with the cable, with the meter across it on a tee.
+3. Close every other program that uses the module, and turn its power off and on.
+4. Run this from a copy of the source, with the module's address:
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --only-the-cable
+```
+
+The input's sensor current is off. The first signals are far below the level of the test, because the
+volts at full scale are not known yet, and they go up only until one is read back. The rest are at
+0.5 V peak, and `--level` takes no more than 1 V. If the input ever reads more than 1.3 V the output is
+stopped. It takes a minute or two and writes a folder with `report.txt`, `report.json` and
+every recording. Send the whole folder back, whether or not the test finished. It holds the module's type
+and firmware, and neither its serial number nor its address.
+
+What the recording cannot show has to be read on the meter, because the recording ends with the link. Each
+of these plays the tone for 60 seconds:
+
+```bash
+cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware --bin lanxi-loopback -- 192.168.1.20 --only-the-cable --hold 60
+```
+
+- While it plays, pull the network cable out of the module. Write down what the meter reads, whether it
+  goes to zero, and after how long.
+- Run it again, and this time end the program itself from another terminal with
+  `pkill -9 lanxi-loopback` (on Windows, `taskkill /F /IM lanxi-loopback.exe`). Write down the same.
+- With nothing running, turn the module's power off and on and watch the meter for a step.
+
+If the output goes on after the link or the program is gone, turn the module's power off. That is the
+answer that matters most: it means a shaker on this output would need an interlock of its own.
+
+With `--emulate` in place of the address and `--only-the-cable`, it runs on an emulated module on this
+computer. That shows how the program works, and nothing about a module.
+
+What it does not measure: how many samples the module holds, how few it can be kept ahead by, several
+modules started together, and an output's level away from the tone's frequency.
 
 ## The Emulator
 

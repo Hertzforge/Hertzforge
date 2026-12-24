@@ -461,6 +461,10 @@ mod tests {
             assert!(text.contains("\nlanxi-hardware = ["), "{manifest}");
             assert!(!text.contains("\ndefault = "), "{manifest}");
         }
+        // The loopback test's own switch is not the station's, and neither turns the other on.
+        let backend = read("crates/hertzforge-hal-lanxi/Cargo.toml");
+        assert!(backend.contains("\nlanxi-hardware = []"));
+        assert!(!backend.contains("\ndefault = "));
         for made_by in [
             "desktop/packaging/build.sh",
             "desktop/packaging/bundle_windows.sh",

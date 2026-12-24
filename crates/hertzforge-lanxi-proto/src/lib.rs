@@ -37,6 +37,7 @@
 //!   the command, and the two commands that follow it in a set are for
 //!   `RecorderConfiguring` (page 55), so that is what a set is taken to be in.
 
+pub mod generator;
 pub mod http;
 pub mod rest;
 pub mod scale;

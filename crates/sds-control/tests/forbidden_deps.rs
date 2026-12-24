@@ -295,7 +295,8 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// address it is given, and only `hertzforge-hal-lanxi` depends on it.
 ///
 /// `hertzforge-hal-lanxi` was written here as well (2026-12-22): the LAN-XI backend for
-/// a module's inputs, and an emulated module on this machine for its tests. Its
+/// a module's inputs, an emulated module on this machine for its tests, and a loopback test
+/// of a module's generator that no run uses. Its
 /// `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table`,
 /// `hertzforge-lanxi-proto` and `serde_json`. deny.toml lets only the station factory name it.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[

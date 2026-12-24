@@ -5,6 +5,10 @@ edition.workspace = true
 license = "MIT"
 publish = false
 
+[features]
+# The loopback test may play its signal on a real module. No release is built with it.
+lanxi-hardware = []
+
 [dependencies]
 hertzforge-channel-table = { path = "../hertzforge-channel-table" }
 hertzforge-hal = { path = "../hertzforge-hal" }

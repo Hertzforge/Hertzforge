@@ -16,8 +16,8 @@
 //! `start`, `read_input`, `stop` and `emergency_stop` touch no socket. A thread does
 //! that ([`crate::link`]), and `read_input` waits, for a time it sets, on memory alone.
 //!
-//! There are no outputs. A drive row is refused, and no command for a generator is in
-//! this crate.
+//! There are no outputs. A drive row is refused, and nothing here sends a command to a
+//! generator. The one thing in this crate that does is a test ([`crate::loopback`]).
 
 use crate::link::{put_back, reach, Link, Stream};
 use crate::plan::{plan_from_table, LanXiInput};
@@ -412,7 +412,7 @@ impl LanXiBackend {
     }
 
     /// Frames ready to read, or why there will be no more.
-    fn ready(&self) -> Result<u64, HalError> {
+    pub(crate) fn ready(&self) -> Result<u64, HalError> {
         let shared = &self.link.as_ref().ok_or(HalError::NotConnected)?.shared;
         match shared.fault.get() {
             Some(f) => Err(f.into()),
