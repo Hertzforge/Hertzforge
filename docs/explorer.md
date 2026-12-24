@@ -86,8 +86,9 @@ other unit is refused.
   slew. At 6 dB/s a rise from 0 V takes 6.7 s; at 30 dB/s, 1.3 s.
 - **Down to 0 V** the drive ramps to 1% of where it was, then steps to 0. The run stays running,
   quiet, until a level is set again.
-- A **step in dB** moves the level from the target in force. It needs a level to step from: at 0 V it
-  is refused, and the screen says to set a level in volts first.
+- A **step in dB** moves the level from the target in force. At 0 V a step up
+  takes the drive to 0.1% of the drive ceiling, and each further step goes on from there; a step
+  down from there takes it back to 0 V.
 
 **A limit on a rising level is passed by the slew times the queue.** When the input first shows a
 limit passed, the drive already written ahead of it (the pipeline, about 83 ms at 12,800 Hz on the

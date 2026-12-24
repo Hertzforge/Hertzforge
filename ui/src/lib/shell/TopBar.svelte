@@ -121,8 +121,8 @@
 
 	.topbar {
 		display: grid;
-		/* The right side keeps its full width; the brand and the search give way to it. */
-		grid-template-columns: minmax(24px, 1fr) minmax(36px, 400px) max-content;
+		/* The right side keeps its full width; the search, then the workspace's name, give way to it. */
+		grid-template-columns: minmax(170px, 1fr) minmax(36px, 400px) max-content;
 		align-items: center;
 		gap: var(--sp-4);
 		height: var(--topbar-height);
@@ -136,6 +136,7 @@
 		align-items: center;
 		gap: var(--sp-2);
 		min-width: 0;
+		overflow: hidden;
 		white-space: nowrap;
 	}
 
@@ -276,6 +277,10 @@
 	}
 
 	@media (max-width: 1020px) {
+		.topbar {
+			grid-template-columns: minmax(24px, 1fr) minmax(36px, 400px) max-content;
+		}
+
 		.ph,
 		.keys,
 		.sep,

@@ -2101,9 +2101,9 @@
 		gap: 2px var(--sp-4);
 		flex: 0 1 auto;
 		min-height: 0;
-		/* about four rows, and never more than a quarter of the pane: the rest scrolls, so a
-		   plot of many records keeps its room */
-		max-height: min(25%, 5.5rem);
+		/* about four rows, and never more than a quarter of the pane, though two rows always show:
+		   the rest scrolls, so a plot of many records keeps its room */
+		max-height: max(min(25%, 5.5rem), 3.75rem);
 		overflow-y: auto;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-1) 0;
@@ -2598,6 +2598,8 @@
 	.note {
 		position: absolute;
 		max-width: 40%;
+		/* a word wider than that keeps its box around it */
+		min-width: min-content;
 		padding: 2px 6px;
 		font-size: var(--text-xs);
 		color: var(--text-1);
