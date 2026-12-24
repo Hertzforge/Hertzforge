@@ -755,7 +755,9 @@ pub struct ResonanceAppeared {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResonanceGone {
-    pub mode: u32,
+    /// Its number in the model's table; none when the table does not name it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
     pub f_hz: f64,
 }
 

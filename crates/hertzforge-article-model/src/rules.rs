@@ -119,7 +119,9 @@ pub(crate) fn reading(at: &str, r: &Reading) -> Check {
         }
     }
     for x in &r.resonances_gone {
-        counted(&format!("{at}.resonances_gone.mode"), x.mode.into())?;
+        if let Some(mode) = x.mode {
+            counted(&format!("{at}.resonances_gone.mode"), mode.into())?;
+        }
         positive(&format!("{at}.resonances_gone.f_hz"), x.f_hz)?;
     }
     not_negative(&format!("{at}.whole_band_median"), r.whole_band_median)?;

@@ -682,6 +682,7 @@ impl SineHost {
         let station_rate = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
             BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Lanxi => return Err(crate::config::no_lanxi()),
             BackendKind::Sim => SimPlantSpec::default().sample_rate_hz,
         };
         let spec = self.devices.complete(StationSpec {

@@ -37,7 +37,6 @@
       "value": 0.0157
      }
     },
-    "problem": null,
     "open_hold": {
      "seq": 5,
      "at_unix": 1794751200,
@@ -53,6 +52,8 @@
      "why": "the reading is over the upper gate",
      "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18"
     },
+    "problem": null,
+    "not_recorded": null,
     "open_holds": [
      {
       "seq": 4,

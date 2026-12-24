@@ -68,6 +68,7 @@ describe('the goldens this suite reads', () => {
 			'response_mimo_random_model_preview',
 			'response_mimo_random_model_store',
 			'event_mimo_random_model',
+			'event_mimo_random_setup_hold',
 			'request_mimo_random_override_prediction',
 			'request_mimo_random_setup_virtual',
 			'request_mimo_random_subscribe_pred_sdm'
@@ -205,6 +206,15 @@ describe('the stored-model messages match their types', () => {
 		expect([p.made.by, p.level.index, p.levels.length, p.ledger.last_own?.verdict, p.ledger.last?.verdict]).toEqual(['stored_from_test', 0, 1, 'current', 'compared_only']);
 		expect([p.modes.compare.allowed, p.modes.step.allowed, p.modes.start_at_level.refusal?.reason]).toEqual([true, true, 'start_at_level_refused']);
 		expect(p.comparison?.identity.setup).toBe('remounted');
+		expect([p.ledger.problem, p.ledger.not_recorded]).toEqual([null, null]);
+		expect([p.ledger.open_hold?.verdict, p.ledger.open_hold?.why]).toEqual(['changed', 'the reading is over the upper gate']);
+	});
+
+	it('a run held by an earlier hold on its setup carries that hold and what it waits for', () => {
+		const s = (readJson('event_mimo_random_setup_hold.json') as Event<MimoStatus>).data;
+		expect([s.state, s.phase, s.model]).toEqual(['review', 'earlier_hold', undefined]);
+		const h = s.setup_hold!;
+		expect([h.waiting, h.because, h.acknowledged, h.open_hold?.why]).toEqual([true, ['earlier_hold'], null, 'the reading is over the upper gate']);
 	});
 
 	it('the event carries the comparison, the reading and what the run waits for', () => {
@@ -214,7 +224,7 @@ describe('the stored-model messages match their types', () => {
 		expect([m.identity.setup, m.waiting, m.held]).toEqual(['same', 'acknowledge', true]);
 		const [c] = m.checks;
 		expect([c.verdict, c.reading?.worst_third_octave.value, c.gates.changed_above, c.extent?.kind]).toEqual(['changed', 0.199, 0.1, 'one_band']);
-		expect([c.alarms, c.reading?.worst_gauge?.channel, c.reading?.gauges_not_judged, c.gauges.map((g) => g.judged < 0.5)]).toEqual([{ over_upper_gate: true, common_gain: false, one_gauge: false }, 1, [2], [false, true]]);
+		expect([c.alarms, c.reading?.worst_gauge?.channel, c.reading?.gauges_not_judged, c.gauges.map((g) => g.judged < 0.5)]).toEqual([{ over_upper_gate: true, common_gain: false, one_gauge: false, resonance: false }, 1, [2], [false, true]]);
 		expect([m.hold?.because, m.bursts.left, m.history.last_own?.verdict]).toEqual([['over_upper_gate'], 2, 'current']);
 		const ack = readJson('request_mimo_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
 		expect(ack.params.reason.length).toBeGreaterThan(0);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
-import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary, View } from '$lib/protocol/types';
+import type { ActionColumn, ActionRow, OperationDescriptor, ParamDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
 // `$effect` in Analyze.svelte would run it again: what it does given the state is proved here,
@@ -1532,6 +1532,53 @@ describe('the display system changed', () => {
 		await rest();
 		expect(said(a)).toBe('PREVIEW in mm-kg-N-s');
 		expect(a.reading?.title).toBe('Add Block, preview');
+	});
+});
+
+describe("Add Node's coordinates, named by its placement system", () => {
+	const length = (name: string, label: string) => ({ name, label, type: 'number', unit: 'm', default: 0, length: true });
+	const addNode = {
+		id: 'project.add_node',
+		title: 'Add Node',
+		workspace: 'modal',
+		modules: ['modal'],
+		outputs: ['table'],
+		params: [
+			{ name: 'geometry', label: 'Geometry', type: 'enum', options_from: 'objects:geometry' },
+			length('x', 'X'),
+			length('y', 'Y'),
+			length('z', 'Z'),
+			{ name: 'placement_cs', label: 'Placement CS', type: 'integer', default: 0 }
+		]
+	} as unknown as OperationDescriptor;
+	const fields = { placement_cs: { '2': { x: { label: 'R' }, y: { label: 'θ', unit: '°', step: 1 }, z: { label: 'Z' } } } };
+	const nodeRow = { id: addNode.id, verb: 'Add Node', kind: 'run', ready: true, part: true, fill: { geometry: 'Model' }, fields } as unknown as ActionRow;
+	const asked = (a: { formParams: ParamDescriptor[] }) => a.formParams.filter((p) => 'xyz'.includes(p.name)).map((p) => `${p.label} ${p.unit}`);
+
+	async function opened() {
+		const made = make();
+		made.app.catalog = { operations: [addNode] } as never;
+		made.app.project.summary = { ...summary, objects: [{ name: 'Model', kind: 'geometry', records: 0, groups: [], verbs: [], units_defined: true }] } as unknown as ProjectSummary;
+		made.app.units.length = { unit: 'in', to_m: 0.0254 } as never;
+		await made.a.perform(nodeRow, column);
+		return made.a;
+	}
+
+	it('follow the placement system as it is typed', async () => {
+		const a = await opened();
+		expect(asked(a)).toEqual(['X in', 'Y in', 'Z in']);
+		a.values = { ...a.values, [addNode.id]: { ...a.currentValues, placement_cs: 2 } };
+		expect(asked(a)).toEqual(['R in', 'θ °', 'Z in']);
+		a.values = { ...a.values, [addNode.id]: { ...a.currentValues, placement_cs: 1 } };
+		expect(asked(a)).toEqual(['X in', 'Y in', 'Z in']);
+	});
+
+	it.each([['open', false], ['closed', true]])('keep an angle when the units change with the form %s', async (_name, closed) => {
+		const a = await opened();
+		a.values = { ...a.values, [addNode.id]: { ...a.currentValues, x: 2, y: 45, z: 1, placement_cs: 2 } };
+		if (closed) a.closeForm();
+		a.unitsChanged(25.4, {});
+		expect(a.values[addNode.id]).toMatchObject({ x: 50.8, y: 45, z: 25.4 });
 	});
 });
 

@@ -138,6 +138,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/mimo-shock.md`](docs/mimo-shock.md) | MIMO Shock: classical pulses and SRS with several shakers |
 | [`docs/explorer.md`](docs/explorer.md) | Explorer: one sine tone steered by hand |
 | [`docs/recorder.md`](docs/recorder.md) | Recorder: the station's inputs recorded, nothing driven |
+| [`docs/lanxi.md`](docs/lanxi.md) | LAN-XI: adding a module by its address, what runs on it and what is refused |
 | [`docs/playback.md`](docs/playback.md), [`docs/drive-file.md`](docs/drive-file.md) | Playback: a drive file you made, played open loop on every drive; and the drive folder's layout |
 | [`docs/modal-test.md`](docs/modal-test.md) | Modal Test: FRFs at every point of a structure, by hammer or by shakers, for the modal fit |
 | [`docs/control-laws.md`](docs/control-laws.md), [`docs/control-law-spec.md`](docs/control-law-spec.md) | Writing a control law as a law file, and the interface it is written against |

@@ -10,6 +10,9 @@
 # The first run builds the control service and the app, a few minutes; later runs
 # rebuild only what changed.
 #
+# HERTZFORGE_DEV_LANXI=1 builds a control service that runs on a physical LAN-XI module,
+# which no release does (docs/lanxi.md).
+#
 # The analysis service runs on HERTZFORGE_DEV_PYTHON, or else on the `python3` this
 # folder gets, which must import hertzforge from this checkout's src/
 # (`pip install -e .`).
@@ -49,11 +52,17 @@ CONTROL="${CARGO_TARGET_DIR:-$ROOT/target}/release/sds-control"
 # it: a minute of a release build with no source changed. The build is skipped when nothing
 # it reads is newer than the binary; a checkout or merge that changes a Rust file still
 # rebuilds it.
-if [[ -x "$CONTROL" && -z "$(find crates modules abi laws schema Cargo.toml Cargo.lock rust-toolchain.toml -newer "$CONTROL" -print -quit 2>/dev/null)" ]]; then
+# What it was built for is kept beside it, so that turning HERTZFORGE_DEV_LANXI on or off
+# builds it again.
+FEATURES=""
+[[ "${HERTZFORGE_DEV_LANXI:-}" == 1 ]] && FEATURES="lanxi-hardware"
+BUILT_FOR="$CONTROL.features"
+if [[ -x "$CONTROL" && "$(cat "$BUILT_FOR" 2>/dev/null)" == "$FEATURES" && -z "$(find crates modules abi laws schema Cargo.toml Cargo.lock rust-toolchain.toml -newer "$CONTROL" -print -quit 2>/dev/null)" ]]; then
   echo "dev_app.sh: the control service, unchanged since it was built"
 else
   echo "dev_app.sh: the control service"
-  cargo build --release --locked -p sds-control
+  cargo build --release --locked -p sds-control --features "$FEATURES"
+  printf '%s' "$FEATURES" >"$BUILT_FOR"
 fi
 
 [[ -d ui/node_modules ]] || npm --prefix ui ci --no-audit --no-fund

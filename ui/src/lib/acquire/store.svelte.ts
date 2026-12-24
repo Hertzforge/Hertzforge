@@ -48,8 +48,8 @@ import type {
 	ValidationReport,
 	StationClass
 } from '$lib/protocol/types';
-import { CONTROL_TOPICS as T, dt9837StationOf, niStationOf } from '$lib/protocol/types';
-import type { Dt9837Device, StationKind } from '$lib/protocol/types';
+import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
+import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
@@ -75,7 +75,12 @@ export interface StationDraft {
 	devices: string[];
 	/** Kept while NI is drafted, so going back to the simulator keeps the models chosen. */
 	simulator: SimulatorChoice;
+	/** How several LAN-XI modules keep time; the first of `devices` gives it to the others. */
+	ptp: PtpChoice;
 }
+
+/** The service's own defaults. */
+const PTP_DEFAULT: PtpChoice = { domain: 45, switch: 'ptp' };
 
 const NO_MODELS: SimulatorChoice = { shock_plant: null, sine_structure: null };
 
@@ -87,7 +92,18 @@ function sameModels(a: SimulatorChoice, b: SimulatorChoice | undefined): boolean
 /** The draft for a selected station; on NI the simulator's models already drafted are kept. */
 function draftOf(sel: StationSelected, before: StationDraft): StationDraft {
 	const simulator = sel.kind === 'sim' ? { ...NO_MODELS, ...(sel.simulator ?? {}) } : { ...before.simulator };
-	return { kind: sel.kind, devices: [...sel.devices], simulator };
+	const ptp = sel.ptp ? { domain: sel.ptp.domain, switch: sel.ptp.switch } : before.ptp;
+	return { kind: sel.kind, devices: [...sel.devices], simulator, ptp };
+}
+
+/** The draft is the station selected. */
+function isSelected(d: StationDraft, sel: StationSelected): boolean {
+	if (d.kind !== sel.kind) return false;
+	if (sel.kind === 'sim') return sameModels(d.simulator, sel.simulator);
+	const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+	if (!same([...d.devices].sort(), [...sel.devices].sort())) return false;
+	// of several LAN-XI modules, the first is the master
+	return !sel.ptp || (d.devices[0] === sel.devices[0] && d.ptp.domain === sel.ptp.domain && d.ptp.switch === sel.ptp.switch);
 }
 
 export interface Note {
@@ -234,11 +250,11 @@ export class AcquireState {
 	// ---- station ----------------------------------------------------------------------------
 	stations = $state.raw<StationList | null>(null);
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
-	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS } });
+	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS }, ptp: PTP_DEFAULT });
 	scanning = $state(false);
-	/** A physical DT9837A waiting for the operator to confirm it is an experimental station, by id. */
+	/** A physical DT9837A or LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
 	experimentalAsk = $state<string | null>(null);
-	/** The DT9837A cards the operator has confirmed as experimental in this window: asked once each. */
+	/** The devices the operator has confirmed as experimental in this window: asked once each. */
 	private experimentalConfirmed = new Set<string>();
 
 	// ---- channel table ----------------------------------------------------------------------
@@ -463,19 +479,35 @@ export class AcquireState {
 		return dt9837StationOf(this.stations)?.devices ?? [];
 	}
 
+	/** The LAN-XI modules that answered at their addresses. */
+	get lanxiDevices(): LanxiDevice[] {
+		return lanxiStationOf(this.stations)?.devices ?? [];
+	}
+
 	/** The scanned devices of a hardware kind; none for the simulator. */
 	devicesOf(kind: StationKind): NiDevice[] {
-		return kind === 'ni' ? this.niDevices : kind === 'dt9837' ? this.dt9837Devices : [];
+		return { sim: [], ni: this.niDevices, dt9837: this.dt9837Devices, lanxi: this.lanxiDevices }[kind];
+	}
+
+	/** The rates the selected station says it runs at and no others, Hz; null on one that takes a request. */
+	get stationRates(): number[] | null {
+		const sel = this.selected;
+		if (sel?.kind !== 'lanxi') return null;
+		const [first, ...others] = this.lanxiDevices.filter((d) => sel.devices.includes(d.id)).map((d) => d.sample_rates_hz);
+		return first?.filter((r) => others.every((o) => o.includes(r))) ?? null;
+	}
+
+	/** The draft has all a station needs: a device, and a PTP domain (0 to 127) for several LAN-XI modules. */
+	get draftComplete(): boolean {
+		const { kind, devices, ptp } = this.stationDraft;
+		if (kind === 'sim') return true;
+		if (kind === 'lanxi' && devices.length > 1 && !(Number.isInteger(ptp.domain) && ptp.domain >= 0 && ptp.domain <= 127)) return false;
+		return devices.length > 0;
 	}
 
 	get stationDirty(): boolean {
 		const sel = this.selected;
-		if (!sel) return false;
-		if (this.stationDraft.kind !== sel.kind) return true;
-		if (sel.kind === 'sim') return !sameModels(this.stationDraft.simulator, sel.simulator);
-		const a = [...this.stationDraft.devices].sort();
-		const b = [...sel.devices].sort();
-		return a.length !== b.length || a.some((x, i) => x !== b[i]);
+		return !!sel && !isSelected(this.stationDraft, sel);
 	}
 
 	readonly tableDirty = $derived(!sameRows($state.snapshot(this.rows) as ChannelRow[], this.baseRows));
@@ -803,9 +835,7 @@ export class AcquireState {
 		const followed =
 			force ||
 			!before ||
-			(this.stationDraft.kind === before.kind &&
-				JSON.stringify([...this.stationDraft.devices].sort()) === JSON.stringify([...before.devices].sort()) &&
-				(before.kind !== 'sim' || sameModels(this.stationDraft.simulator, before.simulator)));
+			isSelected(this.stationDraft, before);
 		if (followed) this.stationDraft = draftOf(list.selected, this.stationDraft);
 		this.refit();
 		this.scheduleSetupCheck();
@@ -835,16 +865,61 @@ export class AcquireState {
 			if (sel?.kind === kind) return [...sel.devices];
 			// the draft's devices are kept only within one kind: an NI id is not a DT9837A's
 			if (this.stationDraft.kind === kind) return [...this.stationDraft.devices];
-			// one DT9837A is a run's station; with one in the scan, it is the choice
-			const dt = this.dt9837Devices;
-			return kind === 'dt9837' && dt.length === 1 ? [dt[0].id] : [];
+			// one DT9837A is a run's station, and one LAN-XI module can be; with one free, it is the choice
+			const free = kind === 'dt9837' ? this.dt9837Devices : kind === 'lanxi' ? this.lanxiDevices.filter((d) => !d.in_use) : [];
+			return free.length === 1 ? [free[0].id] : [];
 		};
-		this.stationDraft = { kind, devices: devices(), simulator: { ...this.stationDraft.simulator } };
+		this.stationDraft = { ...this.stationDraft, kind, devices: devices() };
 	}
 
-	/** Choose the one DT9837A of the draft. */
-	chooseDt9837(id: string) {
-		this.stationDraft = { ...this.stationDraft, kind: 'dt9837', devices: [id] };
+	/** Choose the one device of a draft whose station is one device. */
+	chooseOnly(kind: 'dt9837' | 'lanxi', id: string) {
+		this.stationDraft = { ...this.stationDraft, kind, devices: [id] };
+	}
+
+	/** Of several LAN-XI modules chosen, the one that gives the others the time: the first. */
+	chooseMaster(id: string) {
+		this.stationDraft.devices = [id, ...this.stationDraft.devices.filter((d) => d !== id)];
+	}
+
+	choosePtp(ptp: Partial<PtpChoice>) {
+		this.stationDraft.ptp = { ...this.stationDraft.ptp, ...ptp };
+	}
+
+	/**
+	 * Add a LAN-XI module by its address. The service checks the address, asks what is there and
+	 * writes it in its own form, so the module added is the one the new list has and the old had not.
+	 * It joins the modules chosen, unless one of them is an emulator and the other is not.
+	 */
+	async addModule(address: string): Promise<boolean> {
+		const before = lanxiStationOf(this.stations)?.addresses ?? [];
+		if (!(await this.setModules('Add Module', [...before, address]))) return false;
+		const added = (lanxiStationOf(this.stations)?.addresses ?? []).find((a) => !before.includes(a));
+		this.chooseStation('lanxi');
+		const module = this.lanxiDevices.find((d) => d.id === added && !d.in_use);
+		if (module) {
+			const chosen = this.lanxiDevices.filter((d) => this.stationDraft.devices.includes(d.id));
+			if (chosen.every((d) => d.simulated === module.simulated)) this.toggleDevice(module.id, true);
+			else this.chooseOnly('lanxi', module.id);
+		}
+		return true;
+	}
+
+	/** Take a LAN-XI module's address off the list, and off the draft. */
+	async removeModule(address: string): Promise<boolean> {
+		const left = (lanxiStationOf(this.stations)?.addresses ?? []).filter((a) => a !== address);
+		if (!(await this.setModules('Remove Module', left))) return false;
+		if (this.stationDraft.kind === 'lanxi') {
+			if (left.length === 0 && this.lanxiDevices.length === 0) this.revertStation();
+			else this.toggleDevice(address, false);
+		}
+		return true;
+	}
+
+	private async setModules(verb: string, addresses: string[]): Promise<boolean> {
+		const list = await this.act<StationList>(verb, 'station.addresses', { kind: 'lanxi', addresses });
+		if (list) this.onStations(list);
+		return !!list;
 	}
 
 	/** Choose a simulator model for the draft: a name from `station.list`, or null for the one of the table's size. */
@@ -946,7 +1021,7 @@ export class AcquireState {
 	}
 
 	/**
-	 * Select the drafted station. A physical DT9837A is an experimental station: the first time
+	 * Select the drafted station. A physical DT9837A or LAN-XI module is an experimental station: the first time
 	 * one is used in this window the operator is asked to confirm it (`experimentalAsk`), and the
 	 * selection is sent with the acknowledgment only after `confirmExperimental`.
 	 */
@@ -958,13 +1033,18 @@ export class AcquireState {
 		if (d.kind === 'sim') params = { kind: 'sim', simulator: models };
 		else if (d.kind === 'ni') params = { kind: 'ni', devices: [...d.devices] };
 		else {
-			const id = d.devices[0];
-			const card = this.dt9837Devices.find((x) => x.id === id);
-			if (card?.experimental && !this.experimentalConfirmed.has(id)) {
-				this.experimentalAsk = id;
+			const experimental = [...this.dt9837Devices, ...this.lanxiDevices].filter((x) => x.experimental && d.devices.includes(x.id)).map((x) => x.id);
+			const ask = experimental.find((id) => !this.experimentalConfirmed.has(id));
+			if (ask) {
+				this.experimentalAsk = ask;
 				return false;
 			}
-			params = { kind: 'dt9837', devices: [id], ...(card?.experimental ? { acknowledge_experimental: true } : {}) };
+			params = {
+				kind: d.kind,
+				devices: [...d.devices],
+				...(experimental.length > 0 ? { acknowledge_experimental: true } : {}),
+				...(d.kind === 'lanxi' && d.devices.length > 1 ? { ptp: { ...d.ptp } } : {})
+			};
 		}
 		const res = await this.act<{ selected: StationSelected }>('Use Station', 'station.select', params);
 		if (!res) return false;
@@ -975,16 +1055,17 @@ export class AcquireState {
 		return true;
 	}
 
-	/** The operator confirmed the experimental DT9837A: select it with the acknowledgment. */
+	/** The operator confirmed the experimental station: select it with the acknowledgment. */
 	async confirmExperimental(): Promise<boolean> {
 		const id = this.experimentalAsk;
 		if (!id) return false;
 		this.experimentalAsk = null;
-		this.experimentalConfirmed.add(id);
+		// asked once for all the modules chosen
+		for (const each of [id, ...this.stationDraft.devices]) this.experimentalConfirmed.add(each);
 		return this.useStation();
 	}
 
-	/** The operator did not confirm the experimental DT9837A: nothing is selected. */
+	/** The operator did not confirm the experimental station: nothing is selected. */
 	cancelExperimental() {
 		this.experimentalAsk = null;
 	}

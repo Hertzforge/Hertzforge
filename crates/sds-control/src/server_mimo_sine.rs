@@ -340,7 +340,9 @@ impl Service {
                     )?;
                     (sim_plan(&run.wire, &inner.table.table, fs_hz)?, false)
                 }
-                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => (
+                selected @ (Selection::Ni { .. }
+                | Selection::Dt9837 { .. }
+                | Selection::Lanxi { .. }) => (
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?,
                     station::is_physical(inner.stations.class()),
                 ),

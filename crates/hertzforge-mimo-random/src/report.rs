@@ -154,6 +154,12 @@ pub enum MimoTripKind {
         line: usize,
         over_db: f64,
     },
+    /// A virtual limit's measured PSD went past its ceiling plus the abort margin.
+    VirtualLimit {
+        label: String,
+        line: usize,
+        over_db: f64,
+    },
     /// The law stopped producing a usable drive; the run took its controlled
     /// stop (not an abort: the drive in force was sound).
     LawFault {
@@ -238,6 +244,13 @@ impl MimoTripKind {
             } => format!(
                 "Limit channel {channel_index} was {over_db:.1} dB over its ceiling on line {line}."
             ),
+            MimoTripKind::VirtualLimit {
+                label,
+                line,
+                over_db,
+            } => format!(
+                "Virtual limit \"{label}\" was {over_db:.1} dB over its ceiling on line {line}."
+            ),
             MimoTripKind::LawFault {
                 reason,
                 consecutive,
@@ -300,12 +313,32 @@ pub enum MimoEventKind {
     Note {
         text: String,
     },
+    /// The station ended the run because somebody asked for it. Not a trip: nothing
+    /// faulted.
+    RequestedEnd {
+        /// The run's abort, at once; otherwise its stop, ramped.
+        abort: bool,
+    },
     /// A control taken out of control at the gate (low coherence, say): measured
     /// and recorded as a monitor from then on, the reference reduced to the rest.
     ControlExcluded {
         channel_index: u32,
         ack: String,
     },
+}
+
+/// Whether `fault`, a station's error as a loop passed it on, is only the run's own abort
+/// (`Some(true)`) or stop (`Some(false)`) reaching it.
+pub fn requested_end(fault: &str) -> Option<bool> {
+    hertzforge_hal::HalError::is_run_signal(fault).map(|kind| kind == "abort")
+}
+
+/// A requested end in words.
+pub fn requested_end_words(abort: bool) -> &'static str {
+    match abort {
+        true => "The run's abort was asked for, and the station stopped the drives at once.",
+        false => "The run's stop was asked for, and the station ramped the drives down.",
+    }
 }
 
 /// A timestamped event.
@@ -436,6 +469,24 @@ pub struct GuardSummary {
     pub limited_lines: usize,
     /// Largest change a drive's PSD asked for, dB.
     pub peak_change_db: f64,
+    /// The virtual limits whose prediction was over its ceiling; absent when none
+    /// was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub virtual_limits: Vec<VirtualLimitActed>,
+}
+
+/// Where one virtual limit acted on one loop: the lines its predicted PSD was over
+/// its ceiling, before the drive was scaled down there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VirtualLimitActed {
+    pub label: String,
+    pub lines: usize,
+    pub first_line: usize,
+    pub last_line: usize,
+    pub worst_line: usize,
+    /// The prediction over the ceiling on `worst_line`, dB; `None` when it was not a
+    /// finite number.
+    pub worst_over_db: Option<f64>,
 }
 
 /// Counts the law guards keep over the run.

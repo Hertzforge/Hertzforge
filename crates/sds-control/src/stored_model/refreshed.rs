@@ -2,7 +2,7 @@
 //! and the second thing its checks are judged by
 //! ([`hertzforge_article_model::refresh`]).
 
-use super::{alarms_json, read_ledger, real_folder, Loaded, Measured, Read};
+use super::{alarms_json, read_ledger, real_folder, Loaded, Measured};
 use crate::protocol::MethodError;
 use hertzforge_article_model::hold::{HoldReason, Reading};
 use hertzforge_article_model::refresh::{all, Named};
@@ -81,10 +81,10 @@ impl Refreshes {
         let Some((r, read)) = read else {
             return (reading, None);
         };
-        let Read { judged, would_read } = &read;
+        let judged = &read;
         let j = &judged.judgment;
         let shown = json!({"seq": r.named.seq, "content_hash": r.named.content_hash,
-                           "verdict": j.verdict, "would_read": would_read, "reading": j.reading,
+                           "verdict": j.verdict, "would_read": judged.would_read, "reading": j.reading,
                            "alarms": alarms_json(j)});
         let since = r.on.reading(&read, None, None, earlier_hold);
         let reading = reading.by_both(Some((&r.named, since)));

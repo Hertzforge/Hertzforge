@@ -268,6 +268,11 @@ const MAX_AHEAD_BLOCKS: usize = u32::MAX as usize;
 /// How often a held play looks at the operator's cancel flag.
 const HOLD_POLL: Duration = Duration::from_millis(1);
 
+/// How long a watched play waits for its watch's thread to run before the play
+/// is refused, with nothing armed. Not part of the watch's budget: no output is
+/// running yet, so the wait holds nothing.
+const WATCH_START_LIMIT: Duration = Duration::from_secs(5);
+
 /// What a watch answers for each block of inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchVerdict {
@@ -327,7 +332,9 @@ pub type WatchFn = Box<dyn FnMut(&InputBlock<'_>) -> WatchVerdict + Send + 'stat
 ///
 /// # Where it runs, and how long the output may wait on it
 ///
-/// The callback runs on a thread of its own, started before the shot is armed.
+/// The callback runs on a thread of its own, which is running before the shot is
+/// armed: a play whose watch does not start within 5 s is refused by name with
+/// nothing armed. So the budget below never pays for the thread's start.
 /// The play thread copies each delivered block into a buffer from a pool and
 /// hands it over through a queue whose send never waits, then goes back to
 /// feeding the device. The play may run a stated number of blocks ahead of
@@ -1320,7 +1327,8 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// what it costs). The shot is the same, step for step: the same bring-up,
     /// the same play over the same record with the same commit, the same rows
     /// read. Four things are added. Before the bring-up, the watch's thread
-    /// is started and its pool filled. In the play, each delivered block is
+    /// is started and its pool filled, and nothing is armed until that thread
+    /// is running. In the play, each delivered block is
     /// also copied to the watch and the watch's lateness checked, and the next
     /// write is held while the play is its stated number of blocks ahead of
     /// the watch (see [`Self::fire_rows_watched`]). And the play
@@ -1371,10 +1379,30 @@ impl<B: Backend> BackendPulseFirer<B> {
         });
         let theirs = Arc::clone(&shared);
         let play_thread = std::thread::current();
+        let (up_tx, up_rx) = mpsc::channel::<()>();
+        #[cfg(test)]
+        let before_up = tests::BEFORE_WATCH_UP.take();
         std::thread::Builder::new()
             .name("play-watch".into())
-            .spawn(move || run_watch(watch, rx, free_tx, done_tx, theirs, play_thread, n_inputs))
+            .spawn(move || {
+                #[cfg(test)]
+                if let Some(f) = before_up {
+                    f();
+                }
+                let _ = up_tx.send(());
+                run_watch(watch, rx, free_tx, done_tx, theirs, play_thread, n_inputs)
+            })
             .map_err(|e| ServiceError::Fire(format!("the play's watch could not start: {e}")))?;
+        // `spawn` returns before the thread has run. A busy host can leave it
+        // waiting for a core longer than the whole budget, and a station that
+        // comes up at once (the simulator) then hands over its first block to
+        // a watch that is not there, and the play ends late on that block.
+        if up_rx.recv_timeout(WATCH_START_LIMIT).is_err() {
+            return Err(ServiceError::Fire(format!(
+                "the play's watch did not start within {} s; nothing was armed",
+                WATCH_START_LIMIT.as_secs()
+            )));
+        }
         let lead = i64::try_from(q.saturating_add(lag_frames)).unwrap_or(i64::MAX);
         let mut feed = Feed {
             tx: Some(tx),
@@ -2057,5 +2085,189 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
 
     fn emergency_stop(&mut self) -> Result<(), ServiceError> {
         self.backend.emergency_stop().map_err(hal_err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hertzforge_channel_table::{Channel, Units};
+    use hertzforge_hal::{
+        AcquisitionConfig, BackendStatus, Caps, ClockDomain, ConfiguredActual, InputRead,
+        LoopOwner, OutputBufferContract, UnderrunPolicy,
+    };
+    use hertzforge_module_abi::StationClass;
+    use std::cell::Cell;
+
+    type BeforeUp = Box<dyn FnOnce() + Send>;
+
+    thread_local! {
+        /// Run on the next watched play's watch thread before it says it is
+        /// running: the thread a busy host has not given a core yet.
+        pub(super) static BEFORE_WATCH_UP: Cell<Option<BeforeUp>> = const { Cell::new(None) };
+    }
+
+    const FS: f64 = 8192.0;
+    const BLOCK: usize = 128;
+
+    /// Each call and whether the watch's thread was running at it.
+    type Calls = Arc<Mutex<Vec<(&'static str, bool)>>>;
+
+    /// A station that comes up at once, takes every write and reads silence.
+    /// It keeps each call that arms, starts or stops it, and whether the
+    /// watch's thread was running at that call.
+    struct Silent {
+        watch_up: Arc<AtomicBool>,
+        calls: Calls,
+    }
+
+    impl Silent {
+        fn call(&self, name: &'static str) -> Result<(), HalError> {
+            let up = self.watch_up.load(Ordering::SeqCst);
+            self.calls.lock().unwrap().push((name, up));
+            Ok(())
+        }
+    }
+
+    impl Backend for Silent {
+        fn caps(&self) -> Caps {
+            Caps {
+                loop_owner: LoopOwner::HostClosesLoop,
+                native_modes: vec![],
+                clock: ClockDomain::Shared,
+                max_input_channels: 1,
+                max_output_channels: 1,
+                abort_latency_bound: None,
+                output_buffer: Some(OutputBufferContract {
+                    min_lookahead_frames: 4096,
+                    underrun_policy: UnderrunPolicy::RampDownThenAbort,
+                }),
+                sample_rate_hz: FS,
+                delegated_response_observable: false,
+                clock_groups: vec![],
+            }
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            _table: &ChannelTable,
+            acq: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            Ok(ConfiguredActual {
+                actual_rate_hz: acq.requested_rate_hz,
+                block_frames: acq.block_frames,
+                group_delay_frames: None,
+            })
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            self.call("arm")
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            self.call("start")
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            self.call("stop")
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            self.call("emergency_stop")
+        }
+        fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+            out.fill(0.0);
+            Ok(InputRead::Frames(out.len()))
+        }
+        fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+            Ok(drive.len())
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            BackendStatus::default()
+        }
+    }
+
+    /// A one-drive, one-input firer on [`Silent`], armed, its calls cleared.
+    fn armed(watch_up: &Arc<AtomicBool>) -> (BackendPulseFirer<Silent>, Calls) {
+        let mut table = ChannelTable::new();
+        let mut input = Channel::new(0);
+        input.role = ChannelRole::Control;
+        let mut drive = Channel::new(1);
+        drive.role = ChannelRole::Drive;
+        drive.units = Units::VoltageV;
+        table.channels.extend([input, drive]);
+        let calls = Calls::default();
+        let station = Silent {
+            watch_up: Arc::clone(watch_up),
+            calls: Arc::clone(&calls),
+        };
+        let mut f = BackendPulseFirer::new(station, table, StationClass::HertzforgeSim)
+            .unwrap()
+            .with_quiet_frames(BLOCK);
+        f.arm().unwrap();
+        assert_eq!(f.block_frames(), BLOCK);
+        calls.lock().unwrap().clear();
+        (f, calls)
+    }
+
+    /// The watch's thread gets its first core half as long again after the
+    /// spawn as the whole budget. Nothing is armed until it has, and the play
+    /// is then whole.
+    #[test]
+    fn mimo_twr_a_watched_play_arms_nothing_until_its_watch_is_running() {
+        let budget = Duration::from_millis(400);
+        let up = Arc::new(AtomicBool::new(false));
+        let (mut f, calls) = armed(&up);
+        let theirs = Arc::clone(&up);
+        BEFORE_WATCH_UP.set(Some(Box::new(move || {
+            std::thread::sleep(budget * 3 / 2);
+            theirs.store(true, Ordering::SeqCst);
+        })));
+        let watch = InputWatch::new(0, |_| WatchVerdict::Continue).with_budget(budget);
+        // More blocks than the play may run ahead of its watch.
+        let shot = f
+            .fire_rows_watched(&vec![0.0; 64 * BLOCK], 1, &mut FireControl::none(), watch)
+            .unwrap();
+        assert_eq!(shot.effective_budget, budget);
+        assert!(shot.ahead_blocks < 64, "{}", shot.ahead_blocks);
+        assert_eq!(shot.end, WatchEnd::Played);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [("arm", true), ("start", true), ("stop", true)],
+            "each call, and whether the watch was running at it"
+        );
+    }
+
+    /// A watch whose thread never runs: the play is refused by name, the
+    /// station is not touched, and the callback is never called, not even when
+    /// the thread runs at last.
+    #[test]
+    fn mimo_twr_a_play_whose_watch_never_starts_is_refused_with_nothing_armed() {
+        let up = Arc::new(AtomicBool::new(false));
+        let (mut f, calls) = armed(&up);
+        let (release, held) = mpsc::channel::<()>();
+        BEFORE_WATCH_UP.set(Some(Box::new(move || {
+            let _ = held.recv();
+        })));
+        // The callback owns `gone_tx`, so `gone_rx` ends when the thread does.
+        let (gone_tx, gone_rx) = mpsc::channel::<()>();
+        let watch = InputWatch::new(0, move |_| {
+            let _ = gone_tx.send(());
+            WatchVerdict::Continue
+        });
+        let e = f
+            .fire_rows_watched(&vec![0.0; 64 * BLOCK], 1, &mut FireControl::none(), watch)
+            .map(|shot| shot.end)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("watch did not start within 5 s"), "{e}");
+        assert!(calls.lock().unwrap().is_empty(), "{calls:?}");
+        release.send(()).unwrap();
+        assert_eq!(
+            gone_rx.recv_timeout(Duration::from_secs(20)),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "the watch was called for a play that was refused"
+        );
     }
 }

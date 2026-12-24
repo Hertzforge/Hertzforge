@@ -1,5 +1,5 @@
-//! Stations (schema/PROTOCOL.md, "Stations"): the simulator, NI-DAQmx hardware and
-//! the DT9837A.
+//! Stations (schema/PROTOCOL.md, "Stations"): the simulator, NI-DAQmx hardware, the
+//! DT9837A and a LAN-XI module at an address the operator typed.
 //!
 //! Every station is built through `hertzforge-station`, the controller's one
 //! construction point, and never falls back to the simulator: a missing, busy or
@@ -16,8 +16,8 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::{
-    BackendKind, Dt9837Selection, NiSelection, SimPlant, SimPlantSpec, SimTwrStructure,
-    StationBackend, StationBuildError, StationSpec,
+    BackendKind, Dt9837Selection, LanxiAnswer, LanxiSelection, LanxiSwitch, LanxiSync, NiSelection,
+    SimPlant, SimPlantSpec, SimTwrStructure, StationBackend, StationBuildError, StationSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -31,8 +31,9 @@ pub const SIM_OUTPUTS: u32 = 1;
 /// plant the controller's Random acceptance gates were validated against.
 pub const SIM_RESONANCES: [(f64, f64); 2] = [(200.0, 2.5), (550.0, 2.5)];
 
-/// The hardware scans: NI-DAQmx ([`NiScanner::scan`]) and the DT9837A
-/// ([`NiScanner::scan_dt9837`]).
+/// The hardware scans: NI-DAQmx ([`NiScanner::scan`]), the DT9837A
+/// ([`NiScanner::scan_dt9837`]) and the LAN-XI modules at the addresses given
+/// ([`NiScanner::scan_lanxi`]).
 pub trait NiScanner: Send + Sync {
     fn scan(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError>;
 
@@ -43,6 +44,21 @@ pub trait NiScanner: Send + Sync {
         Err(StationBuildError::Dt9837DriverUnavailable(
             "this scanner does not scan for the DT9837A".into(),
         ))
+    }
+
+    /// Ask each address for its LAN-XI module. A scanner that asks none answers that
+    /// nothing is there.
+    fn scan_lanxi(&self, addresses: &[String]) -> Vec<LanxiAnswer> {
+        addresses
+            .iter()
+            .map(|address| LanxiAnswer {
+                address: address.clone(),
+                module: Err(StationBuildError::LanxiNoAnswer {
+                    address: address.clone(),
+                    why: "this scanner does not ask for LAN-XI modules".into(),
+                }),
+            })
+            .collect()
     }
 }
 
@@ -56,6 +72,10 @@ impl NiScanner for DriverScanner {
 
     fn scan_dt9837(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
         hertzforge_station::scan_dt9837()
+    }
+
+    fn scan_lanxi(&self, addresses: &[String]) -> Vec<LanxiAnswer> {
+        hertzforge_station::scan_lanxi(addresses)
     }
 }
 
@@ -97,15 +117,24 @@ pub enum Selection {
         device: String,
         acknowledged: bool,
     },
+    /// LAN-XI modules by their addresses, how several keep time (the first gives it to
+    /// the others), and whether the operator acknowledged that a physical module is an
+    /// experimental station.
+    Lanxi {
+        addresses: Vec<String>,
+        sync: LanxiSync,
+        acknowledged: bool,
+    },
 }
 
 impl Selection {
-    /// The protocol's `kind`: `sim`, `ni` or `dt9837`.
+    /// The protocol's `kind`: `sim`, `ni`, `dt9837` or `lanxi`.
     pub fn kind(&self) -> &'static str {
         match self {
             Selection::Sim => "sim",
             Selection::Ni { .. } => "ni",
             Selection::Dt9837 { .. } => "dt9837",
+            Selection::Lanxi { .. } => "lanxi",
         }
     }
 
@@ -115,6 +144,7 @@ impl Selection {
             Selection::Sim => Vec::new(),
             Selection::Ni { devices } => devices.clone(),
             Selection::Dt9837 { device, .. } => vec![device.clone()],
+            Selection::Lanxi { addresses, .. } => addresses.clone(),
         }
     }
 }
@@ -347,6 +377,13 @@ pub struct Stations {
     ni_class: StationClass,
     /// The class of the DT9837A selection, from the scan it was checked against.
     dt9837_class: StationClass,
+    /// The addresses the operator gave for LAN-XI modules, and no others are asked.
+    lanxi_addresses: Vec<String>,
+    /// What each came to when last asked, and the devices of those that answered.
+    last_lanxi: Option<LanxiScan>,
+    lanxi_devices: Vec<DiscoveredDevice>,
+    /// The class of the LAN-XI selection, from the answer it was checked against.
+    lanxi_class: StationClass,
     /// The service is in Simulate mode: the simulator is its only station.
     simulate: bool,
     /// See [`crate::server::ServiceOptions::plant_file_in_mixed_and_twr`].
@@ -363,6 +400,10 @@ impl Stations {
             sim_models: SimModels::default(),
             ni_class: StationClass::NiSimulated,
             dt9837_class: StationClass::Dt9837Emulated,
+            lanxi_addresses: Vec::new(),
+            last_lanxi: None,
+            lanxi_devices: Vec::new(),
+            lanxi_class: StationClass::LanxiEmulated,
             simulate: false,
             files_in_mixed_and_twr: false,
         }
@@ -399,9 +440,11 @@ impl Stations {
     }
 
     /// The devices of the latest successful scan of the selected kind: the DT9837A
-    /// scan when a DT9837A is selected, the NI scan otherwise (empty when none).
+    /// scan when a DT9837A is selected, the modules that answered when a LAN-XI module
+    /// is, the NI scan otherwise (empty when none).
     pub fn devices(&self) -> &[DiscoveredDevice] {
         let scan = match self.selected {
+            Selection::Lanxi { .. } => return &self.lanxi_devices,
             Selection::Dt9837 { .. } => &self.last_dt9837,
             Selection::Sim | Selection::Ni { .. } => &self.last,
         };
@@ -445,6 +488,7 @@ impl Stations {
             Selection::Sim => StationClass::HertzforgeSim,
             Selection::Ni { .. } => self.ni_class,
             Selection::Dt9837 { .. } => self.dt9837_class,
+            Selection::Lanxi { .. } => self.lanxi_class,
         }
     }
 
@@ -468,7 +512,7 @@ impl Stations {
     pub fn given_plant(&self) -> Option<&Arc<PlantFile>> {
         match self.selected {
             Selection::Sim => self.sim_models.plant.as_ref(),
-            Selection::Ni { .. } | Selection::Dt9837 { .. } => None,
+            Selection::Ni { .. } | Selection::Dt9837 { .. } | Selection::Lanxi { .. } => None,
         }
     }
 
@@ -588,12 +632,147 @@ impl Stations {
         Ok(())
     }
 
+    /// The addresses to ask for LAN-XI modules.
+    pub fn lanxi_addresses(&self) -> &[String] {
+        &self.lanxi_addresses
+    }
+
+    pub fn last_lanxi_scan(&self) -> Option<&LanxiScan> {
+        self.last_lanxi.as_ref()
+    }
+
+    /// Hold `addresses` for LAN-XI modules in place of the ones held. The selected
+    /// modules' addresses stay until another station is selected.
+    pub fn set_lanxi_addresses(&mut self, addresses: Vec<String>) -> Result<(), MethodError> {
+        if self.simulate {
+            return Err(no_hardware());
+        }
+        if let Selection::Lanxi { addresses: on, .. } = &self.selected {
+            if let Some(address) = on.iter().find(|a| !addresses.contains(a)) {
+                return Err(MethodError::bad_params(
+                    "addresses",
+                    format!(
+                        "The module at {address} is in the selected station; select another \
+                         before taking its address off the list."
+                    ),
+                ));
+            }
+        }
+        self.lanxi_addresses = addresses;
+        // What an address no longer held came to is not kept.
+        if let Some(scan) = &mut self.last_lanxi {
+            let held = &self.lanxi_addresses;
+            scan.answers.retain(|a| held.contains(&a.address));
+        }
+        self.read_lanxi_devices();
+        Ok(())
+    }
+
+    /// Record what the addresses came to, asked off the async runtime. One answer for an
+    /// address takes the place of the last one for it.
+    pub fn record_lanxi_scan(&mut self, scan: LanxiScan) {
+        let mut answers = self.last_lanxi.take().map_or(Vec::new(), |s| s.answers);
+        for a in scan.answers {
+            match answers.iter_mut().find(|had| had.address == a.address) {
+                Some(had) => *had = a,
+                None => answers.push(a),
+            }
+        }
+        self.last_lanxi = Some(LanxiScan {
+            at_unix: scan.at_unix,
+            answers,
+        });
+        self.read_lanxi_devices();
+    }
+
+    /// How many outputs the modules at `addresses` drive, together as they are.
+    fn lanxi_outputs(&self, addresses: &[String]) -> usize {
+        let answers = self.last_lanxi.iter().flat_map(|s| &s.answers);
+        answers
+            .filter_map(|a| a.module.as_ref().ok())
+            .filter(|m| addresses.contains(&m.device.id))
+            .filter(|m| addresses.len() == 1 || m.drives_in_set)
+            .map(|m| m.device.outputs.len())
+            .sum()
+    }
+
+    fn read_lanxi_devices(&mut self) {
+        self.lanxi_devices = self
+            .last_lanxi
+            .iter()
+            .flat_map(|s| &s.answers)
+            .filter_map(|a| a.module.as_ref().ok().map(|m| m.device.clone()))
+            .collect();
+    }
+
+    /// Select the LAN-XI modules at `addresses`, checked against `scan` (those addresses
+    /// asked just now) and the hardware lock. The addresses are held from here on. A
+    /// physical module is experimental and needs `acknowledged`; the emulator does not.
+    pub fn select_lanxi(
+        &mut self,
+        addresses: Vec<String>,
+        sync: LanxiSync,
+        acknowledged: bool,
+        scan: LanxiScan,
+        busy: Option<String>,
+    ) -> Result<(), MethodError> {
+        if self.simulate {
+            return Err(no_hardware());
+        }
+        let new: Vec<String> = addresses
+            .iter()
+            .filter(|a| !self.lanxi_addresses.contains(a))
+            .cloned()
+            .collect();
+        if self.lanxi_addresses.len() + new.len() > LANXI_ADDRESSES_MAX {
+            return Err(MethodError::bad_params(
+                "devices",
+                format!(
+                    "The list holds {LANXI_ADDRESSES_MAX} LAN-XI addresses at most; take one off \
+                     before selecting the module at {}.",
+                    new.join(", ")
+                ),
+            ));
+        }
+        let answers = answers_for(&addresses, &scan.answers)?;
+        self.record_lanxi_scan(scan);
+        self.lanxi_addresses.extend(new);
+        let sel = LanxiSelection {
+            addresses: addresses.clone(),
+            sync,
+            derive_inputs: 1,
+            acknowledge_experimental: acknowledged,
+            ..LanxiSelection::default()
+        };
+        let binding = hertzforge_station::resolve_lanxi(answers, &sel).map_err(build_refusal)?;
+        if let Some(holder) = busy {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "hardware_busy",
+                format!("Another program holds the station's hardware: {holder}"),
+            )
+            .with_detail(json!({ "holder": holder })));
+        }
+        self.selected = Selection::Lanxi {
+            addresses,
+            sync,
+            acknowledged,
+        };
+        self.lanxi_class = binding.station;
+        Ok(())
+    }
+
     /// The `station.list` result.
     pub fn list(&self) -> Value {
         let stations = if self.simulate {
             vec![sim_station()]
         } else {
-            vec![sim_station(), self.ni_station(), self.dt9837_station()]
+            vec![
+                sim_station(),
+                self.ni_station(),
+                self.dt9837_station(),
+                self.lanxi_station(),
+            ]
         };
         json!({"stations": stations, "selected": self.selected_json()})
     }
@@ -639,6 +818,52 @@ impl Stations {
             },
         }
         Value::Object(m)
+    }
+
+    /// The LAN-XI entry: the addresses held, the modules that answered, and why each of
+    /// the others did not.
+    fn lanxi_station(&self) -> Value {
+        let answers: &[LanxiAnswer] = self.last_lanxi.as_ref().map_or(&[], |s| &s.answers);
+        let mut modules = Vec::new();
+        let mut unanswered = Vec::new();
+        for a in answers {
+            match &a.module {
+                Ok(m) => modules.push(m),
+                Err(e) => unanswered.push(json!({"address": a.address, "message": e.to_string()})),
+            }
+        }
+        let devices: Vec<DiscoveredDevice> = modules.iter().map(|m| m.device.clone()).collect();
+        let mut listed = devices_json(&devices);
+        for (entry, m) in listed.iter_mut().zip(&modules) {
+            entry["experimental"] = Value::from(hertzforge_station::is_experimental(
+                hertzforge_station::lanxi_class_of(m),
+            ));
+            entry["firmware"] = Value::from(m.firmware.as_str());
+            entry["sample_rates_hz"] = json!(m.sample_rates);
+            entry["in_use"] = json!(m.in_use);
+        }
+        let unavailable = if !modules.is_empty() {
+            Value::Null
+        } else if answers.is_empty() {
+            json!({"reason": "no_lanxi_addresses",
+                   "message": "No LAN-XI module has been added. A module is added by its \
+                               address on the network."})
+        } else {
+            json!({"reason": "lanxi_no_answer",
+                   "message": "No LAN-XI module answered at the addresses given."})
+        };
+        json!({
+            "kind": "lanxi",
+            "title": "LAN-XI",
+            // The kind's physical class is experimental; each device says whether it is.
+            "experimental": true,
+            "available": unavailable.is_null(),
+            "unavailable": unavailable,
+            "scanned_unix": self.last_lanxi.as_ref().map(|s| s.at_unix),
+            "addresses": self.lanxi_addresses,
+            "devices": listed,
+            "unanswered": unanswered,
+        })
     }
 
     fn ni_station(&self) -> Value {
@@ -724,6 +949,35 @@ impl Stations {
                     "acknowledged_experimental": acknowledged,
                 })
             }
+            Selection::Lanxi {
+                addresses,
+                sync,
+                acknowledged,
+            } => {
+                let devices = self.devices().iter();
+                let chosen: Vec<_> = devices.filter(|d| addresses.contains(&d.id)).collect();
+                let class = self.lanxi_class;
+                let mut selected = json!({
+                    "kind": "lanxi",
+                    "devices": addresses,
+                    "class": class_name(class),
+                    "source": source_of(class),
+                    "inputs": chosen.iter().map(|d| d.inputs.len()).sum::<usize>(),
+                    "outputs": self.lanxi_outputs(addresses),
+                    "timing_family": null,
+                    "experimental": hertzforge_station::is_experimental(class),
+                    "acknowledged_experimental": acknowledged,
+                });
+                // One module keeps its own time.
+                if addresses.len() > 1 {
+                    selected["ptp"] = json!({
+                        "master": addresses[0],
+                        "domain": sync.domain,
+                        "switch": sync.switch.name(),
+                    });
+                }
+                selected
+            }
         }
     }
 }
@@ -784,12 +1038,13 @@ pub fn sim_model_list() -> Value {
     json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
 }
 
-/// The protocol's station `kind` a class belongs to: `sim`, `ni` or `dt9837`.
+/// The protocol's station `kind` a class belongs to: `sim`, `ni`, `dt9837` or `lanxi`.
 pub fn kind_of(class: StationClass) -> &'static str {
     match class {
         StationClass::HertzforgeSim => "sim",
         StationClass::NiSimulated | StationClass::NiReal => "ni",
         StationClass::Dt9837Emulated | StationClass::Dt9837Real => "dt9837",
+        StationClass::LanxiEmulated | StationClass::LanxiReal => "lanxi",
     }
 }
 
@@ -800,6 +1055,8 @@ pub fn class_name(class: StationClass) -> &'static str {
         StationClass::NiSimulated => "ni_simulated",
         StationClass::Dt9837Real => "dt9837_real",
         StationClass::Dt9837Emulated => "dt9837_emulated",
+        StationClass::LanxiReal => "lanxi_real",
+        StationClass::LanxiEmulated => "lanxi_emulated",
         StationClass::HertzforgeSim => "sim",
     }
 }
@@ -813,6 +1070,8 @@ pub fn class_from_name(name: &str) -> Option<StationClass> {
         "ni_simulated" => Some(StationClass::NiSimulated),
         "dt9837_real" => Some(StationClass::Dt9837Real),
         "dt9837_emulated" => Some(StationClass::Dt9837Emulated),
+        "lanxi_real" => Some(StationClass::LanxiReal),
+        "lanxi_emulated" => Some(StationClass::LanxiEmulated),
         "sim" => Some(StationClass::HertzforgeSim),
         _ => None,
     }
@@ -826,19 +1085,20 @@ pub fn source_of_name(name: &str) -> &'static str {
     class_from_name(name).map_or("HARDWARE", source_of)
 }
 
-/// `source` follows the class: only physical devices (NI or DT9837A) give HARDWARE;
-/// driver-simulated NI devices and the DT9837A emulator are SIM, held to the
-/// hardware rules all the same.
+/// `source` follows the class: only physical devices (NI, DT9837A or LAN-XI) give
+/// HARDWARE; driver-simulated NI devices and the DT9837A and LAN-XI emulators are SIM,
+/// held to the hardware rules all the same.
 ///
 /// No wildcard arm, here or in [`class_name`]: a station class added later does not
 /// compile until it is given its own source, so its runs cannot be marked `SIM` by
 /// default.
 pub fn source_of(class: StationClass) -> &'static str {
     match class {
-        StationClass::NiReal | StationClass::Dt9837Real => "HARDWARE",
-        StationClass::NiSimulated | StationClass::Dt9837Emulated | StationClass::HertzforgeSim => {
-            "SIM"
-        }
+        StationClass::NiReal | StationClass::Dt9837Real | StationClass::LanxiReal => "HARDWARE",
+        StationClass::NiSimulated
+        | StationClass::Dt9837Emulated
+        | StationClass::LanxiEmulated
+        | StationClass::HertzforgeSim => "SIM",
     }
 }
 
@@ -902,6 +1162,113 @@ pub fn take_dt9837_scan(scanner: &dyn NiScanner) -> Scan {
         }),
     };
     Scan { at_unix, result }
+}
+
+/// What the LAN-XI addresses came to, when they were last asked.
+#[derive(Debug, Clone)]
+pub struct LanxiScan {
+    pub at_unix: u64,
+    pub answers: Vec<LanxiAnswer>,
+}
+
+/// Ask `addresses` for LAN-XI modules now (blocking: call it off the async runtime).
+pub fn take_lanxi_scan(scanner: &dyn NiScanner, addresses: &[String]) -> LanxiScan {
+    LanxiScan {
+        at_unix: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        answers: scanner.scan_lanxi(addresses),
+    }
+}
+
+/// The most LAN-XI addresses the list holds.
+pub const LANXI_ADDRESSES_MAX: usize = 16;
+
+/// What each of `addresses` came to, in their order.
+fn answers_for(
+    addresses: &[String],
+    asked: &[LanxiAnswer],
+) -> Result<Vec<LanxiAnswer>, MethodError> {
+    let of = |address: &String| asked.iter().find(|a| &a.address == address).cloned();
+    addresses
+        .iter()
+        .map(of)
+        .collect::<Option<_>>()
+        .ok_or_else(|| MethodError::internal("the module's address was not asked"))
+}
+
+/// `ptp` of `station.select`: the domain and the switch, each with a default.
+pub fn lanxi_sync_from(v: Option<&Value>) -> Result<LanxiSync, MethodError> {
+    let mut sync = LanxiSync::default();
+    let ptp = match v {
+        None | Some(Value::Null) => return Ok(sync),
+        Some(Value::Object(ptp)) => ptp,
+        Some(_) => return Err(MethodError::bad_params("ptp", "\"ptp\" is an object.")),
+    };
+    for (key, v) in ptp {
+        match key.as_str() {
+            "domain" => {
+                sync.domain = v
+                    .as_u64()
+                    .and_then(|d| u8::try_from(d).ok())
+                    .filter(|d| *d <= 127)
+                    .ok_or_else(|| {
+                        MethodError::bad_params(
+                            "ptp.domain",
+                            "The PTP domain is a whole number from 0 to 127.",
+                        )
+                    })?;
+            }
+            "switch" => {
+                sync.switch = [LanxiSwitch::Ptp, LanxiSwitch::NonPtp]
+                    .into_iter()
+                    .find(|s| v.as_str() == Some(s.name()))
+                    .ok_or_else(|| {
+                        MethodError::bad_params(
+                            "ptp.switch",
+                            "\"switch\" is \"ptp\" or \"nonptp\".",
+                        )
+                    })?;
+            }
+            other => {
+                return Err(MethodError::bad_params(
+                    "ptp",
+                    format!("\"ptp\" has no \"{other}\"; it takes \"domain\" and \"switch\"."),
+                ))
+            }
+        }
+    }
+    Ok(sync)
+}
+
+/// `addresses` of `station.addresses`: each one IPv4 address in the one form the
+/// service uses, none twice.
+pub fn lanxi_addresses_from(v: Option<&Value>) -> Result<Vec<String>, MethodError> {
+    let bad = |m: String| MethodError::bad_params("addresses", m);
+    let Some(list) = v.and_then(Value::as_array) else {
+        return Err(bad(
+            "\"addresses\" is a list of the modules' addresses.".into()
+        ));
+    };
+    if list.len() > LANXI_ADDRESSES_MAX {
+        return Err(bad(format!(
+            "The list holds {LANXI_ADDRESSES_MAX} LAN-XI addresses at most, not {}.",
+            list.len()
+        )));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for a in list {
+        let text = a
+            .as_str()
+            .ok_or_else(|| bad("An address is text.".into()))?;
+        let address = hertzforge_station::lanxi_address(text).map_err(|e| bad(format!("{e}.")))?;
+        if out.contains(&address) {
+            return Err(bad(format!("{address} is in the list twice.")));
+        }
+        out.push(address);
+    }
+    Ok(out)
 }
 
 /// The trailing segment of a discovered channel id: the backend names a channel
@@ -1057,6 +1424,16 @@ pub enum StationPlan {
         fs_hz: f64,
         acknowledged: bool,
     },
+    /// LAN-XI modules, with the channels the table binds and the operator's
+    /// acknowledgment of an experimental station. A plan that binds an output nobody has
+    /// measured is refused when the station is built.
+    Lanxi {
+        addresses: Vec<String>,
+        sync: LanxiSync,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+        acknowledged: bool,
+    },
 }
 
 /// [`StationPlan::hardware`] for a selection the caller has matched as hardware; the
@@ -1071,12 +1448,13 @@ pub fn hardware_plan(
 }
 
 impl StationPlan {
-    /// The protocol's station `kind` of the plan: `sim`, `ni` or `dt9837`.
+    /// The protocol's station `kind` of the plan: `sim`, `ni`, `dt9837` or `lanxi`.
     pub fn kind(&self) -> &'static str {
         match self {
             StationPlan::Sim { .. } => "sim",
             StationPlan::Ni { .. } => "ni",
             StationPlan::Dt9837 { .. } => "dt9837",
+            StationPlan::Lanxi { .. } => "lanxi",
         }
     }
 
@@ -1084,7 +1462,7 @@ impl StationPlan {
     pub fn is_hardware(&self) -> bool {
         match self {
             StationPlan::Sim { .. } => false,
-            StationPlan::Ni { .. } | StationPlan::Dt9837 { .. } => true,
+            StationPlan::Ni { .. } | StationPlan::Dt9837 { .. } | StationPlan::Lanxi { .. } => true,
         }
     }
 
@@ -1116,6 +1494,19 @@ impl StationPlan {
                 fs_hz,
                 acknowledged,
             },
+            StationPlan::Lanxi {
+                addresses,
+                sync,
+                inputs,
+                acknowledged,
+                ..
+            } => StationPlan::Lanxi {
+                addresses,
+                sync,
+                inputs,
+                outputs: Vec::new(),
+                acknowledged,
+            },
         }
     }
 
@@ -1144,6 +1535,17 @@ impl StationPlan {
                 inputs,
                 outputs,
                 fs_hz,
+                acknowledged: *acknowledged,
+            }),
+            Selection::Lanxi {
+                addresses,
+                sync,
+                acknowledged,
+            } => Some(StationPlan::Lanxi {
+                addresses: addresses.clone(),
+                sync: *sync,
+                inputs,
+                outputs,
                 acknowledged: *acknowledged,
             }),
         }
@@ -1429,6 +1831,24 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             )
             .map_err(build_refusal)
         }
+        StationPlan::Lanxi {
+            addresses,
+            sync,
+            inputs,
+            outputs,
+            acknowledged,
+        } => {
+            let answers = answers_for(addresses, &scanner.scan_lanxi(addresses))?;
+            let sel = LanxiSelection {
+                addresses: addresses.clone(),
+                sync: *sync,
+                inputs: inputs.clone(),
+                outputs: outputs.clone(),
+                derive_inputs: inputs.len().max(1),
+                acknowledge_experimental: *acknowledged,
+            };
+            hertzforge_station::lanxi_station_from_answers(answers, &sel).map_err(build_refusal)
+        }
     }
 }
 
@@ -1492,6 +1912,32 @@ pub fn build_refusal(e: StationBuildError) -> MethodError {
                 .with_detail(json!({"device": device}))
         }
         StationBuildError::Dt9837(_) => MethodError::named(ErrorCode::Refused, "arm_refused", text),
+        StationBuildError::LanxiAddress(_) | StationBuildError::LanxiSet(_) => {
+            MethodError::named(ErrorCode::Refused, "arm_refused", text)
+        }
+        StationBuildError::LanxiNoAnswer { address, .. } => {
+            MethodError::named(ErrorCode::Refused, "lanxi_no_answer", text)
+                .with_detail(json!({"address": address}))
+        }
+        StationBuildError::LanxiInUse { state, .. } => {
+            MethodError::named(ErrorCode::Refused, "hardware_busy", text)
+                .with_detail(json!({"holder": format!("the module is in the state {state}")}))
+        }
+        StationBuildError::LanxiChannels(_) => {
+            MethodError::named(ErrorCode::Refused, "not_enough_channels", text)
+        }
+        StationBuildError::LanxiInputsOnly { asked, .. } => {
+            MethodError::named(ErrorCode::Refused, "arm_refused", text)
+                .with_detail(json!({"outputs": asked}))
+        }
+        StationBuildError::LanxiNotAcknowledged { address } => {
+            MethodError::named(ErrorCode::Refused, "experimental_not_acknowledged", text)
+                .with_detail(json!({"device": address}))
+        }
+        StationBuildError::LanxiHardwareOff { address } => {
+            MethodError::named(ErrorCode::Refused, "lanxi_hardware_off", text)
+                .with_detail(json!({"device": address}))
+        }
     }
 }
 
@@ -1602,6 +2048,45 @@ mod tests {
         assert_eq!(sel["source"], "SIM");
     }
 
+    /// A run that binds an output is refused when the LAN-XI station is built, by name and
+    /// before the module is opened, and the same plan without its outputs builds. A plan's
+    /// acknowledgment is the operator's, never assumed.
+    #[test]
+    fn a_lanxi_plan_with_an_output_is_refused_at_the_build() {
+        use hertzforge_station::lanxi_emulator::{Emulator, EmulatorParams};
+        let e = Emulator::start(EmulatorParams {
+            type_number: "3050".into(),
+            outputs: 2,
+            ..EmulatorParams::default()
+        })
+        .unwrap();
+        let at = e.addr().to_string();
+        let plan = |acknowledged| StationPlan::Lanxi {
+            addresses: vec![at.clone()],
+            sync: LanxiSync::default(),
+            inputs: vec![format!("{at}/ai1")],
+            outputs: vec![format!("{at}/ao1")],
+            acknowledged,
+        };
+        assert!(plan(true).is_hardware());
+        let refused = |p: &StationPlan| build(p, &DriverScanner).expect_err("refused");
+        let e1 = refused(&plan(true));
+        assert_eq!(e1.reason, Some("arm_refused"), "{}", e1.message);
+        let why = "once its module's type has been measured";
+        assert!(e1.message.contains(why), "{}", e1.message);
+        assert_eq!(
+            refused(&plan(false).without_outputs()).reason,
+            Some("experimental_not_acknowledged")
+        );
+        let built = build(&plan(true).without_outputs(), &DriverScanner).expect("inputs only");
+        assert_eq!(built.station, StationClass::LanxiReal);
+        assert!(
+            e.commands().iter().all(|c| c.starts_with("GET ")),
+            "only read from: {:?}",
+            e.commands()
+        );
+    }
+
     /// A view states its source from the class's protocol name: every class's name
     /// reads back to the class, and to the source the class gives. Only physical
     /// devices are HARDWARE.
@@ -1614,6 +2099,8 @@ mod tests {
             C::NiReal,
             C::Dt9837Emulated,
             C::Dt9837Real,
+            C::LanxiEmulated,
+            C::LanxiReal,
         ] {
             let name = class_name(class);
             assert_eq!(class_from_name(name), Some(class), "{name}");
@@ -1622,6 +2109,8 @@ mod tests {
         }
         assert_eq!(source_of(C::Dt9837Real), "HARDWARE");
         assert_eq!(source_of(C::Dt9837Emulated), "SIM");
+        assert_eq!(source_of(C::LanxiReal), "HARDWARE");
+        assert_eq!(source_of(C::LanxiEmulated), "SIM");
         assert_eq!(class_from_name("dt9837"), None, "a kind is not a class");
         assert_eq!(
             source_of_name("dt9837"),

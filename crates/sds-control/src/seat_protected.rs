@@ -71,6 +71,8 @@ pub const PROTECTED: &[Protected] = &[
             "abort_vrms",             // each drive's abort
             "peak_v",                 // each drive's peak, the clip
             "limits",                 // the response limits
+            "virtual_limits",         // the limits on combinations of the controls
+            "reference_limits",       // the limited motions beside the reference
             "dof_bands",              // the degrees of freedom's bands
             "max_vrms",               // the identification's drive ceiling
             "condition_limit",        // the identification's gate on the plant's condition
@@ -401,6 +403,93 @@ pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
     fields
 }
 
+/// A list whose rows other protected members read by position: moving its rows changes
+/// what those members protect while their own text stays the same.
+pub struct ReadByPosition {
+    /// The configure method.
+    pub method: &'static str,
+    /// The list, by its path in the configuration, and the member that says which
+    /// channel a row is.
+    pub list: [&'static str; 2],
+    pub key: &'static str,
+    /// The protected members beside the list that read it.
+    pub readers: &'static [&'static str],
+}
+
+/// While one of the readers is in force, the list's channels are protected with it.
+pub const READ_BY_POSITION: &[ReadByPosition] = &[
+    // A virtual limit has one weight per control, in the controls' order.
+    ReadByPosition {
+        method: "mimo_random.setup",
+        list: ["channels", "controls"],
+        key: "channel",
+        readers: &["virtual_limits", "reference_limits"],
+    },
+];
+
+/// The channels of a list that a protected member of `setup` reads by position, in their
+/// order; none when no such member is in force.
+fn read_channels<'a>(l: &ReadByPosition, setup: &'a Value) -> Vec<&'a Value> {
+    let beside = &setup[l.list[0]];
+    let in_force = l.readers.iter().any(|r| match &beside[*r] {
+        Value::Null => false,
+        Value::Array(a) => !a.is_empty(),
+        _ => true,
+    });
+    match &beside[l.list[1]] {
+        Value::Array(rows) if in_force => rows.iter().map(|r| &r[l.key]).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The rows of a list read by position that `new` moves, re-points or removes, by path.
+fn moved_rows(p: &Protected, old: &Value, new: &Value) -> Vec<String> {
+    let mut fields = Vec::new();
+    for l in READ_BY_POSITION.iter().filter(|l| l.method == p.method) {
+        let [of, list] = l.list;
+        for (k, channel) in read_channels(l, old).into_iter().enumerate() {
+            if !same(channel, &new[of][list][k][l.key]) {
+                fields.push(format!("{of}.{list}[{k}].{}", l.key));
+            }
+        }
+    }
+    fields
+}
+
+/// A row's names: its words, and the node and direction it is also known by.
+const NAME_KEYS: &[&[&str]] = &[
+    &["description"],
+    &["analysis", "node"],
+    &["analysis", "direction"],
+];
+
+/// The names a channel table change gives other than they were to the channels a
+/// protected member of `setup` (of `method`) reads, by path as [`table_changes`] has
+/// them. A reference's limited motions find their channels by these names.
+pub fn renamed(method: &str, setup: &Value, before: &[Value], after: &[Value]) -> Vec<String> {
+    let read: Vec<&Value> = READ_BY_POSITION
+        .iter()
+        .filter(|l| l.method == method)
+        .flat_map(|l| read_channels(l, setup))
+        .collect();
+    let mut fields = Vec::new();
+    for (at, row) in after.iter().enumerate() {
+        if !read.iter().any(|c| same(c, &row["index"])) {
+            continue;
+        }
+        let Some(old) = before.iter().find(|b| b["index"] == row["index"]) else {
+            continue;
+        };
+        for path in NAME_KEYS {
+            let name = |r: &Value| path.iter().fold(r.clone(), |v, k| v[*k].clone());
+            if name(old) != name(row) {
+                fields.push(format!("channels[{at}].{}", path.join(".")));
+            }
+        }
+    }
+    fields
+}
+
 /// The members that name a file or folder, read or written, wherever they appear in
 /// an agent's params (at any depth, a string or a list of strings). Each must resolve
 /// inside the service's data root or records root: absolute, no `..`, and every
@@ -666,9 +755,14 @@ pub fn of_module(module: &str) -> Option<&'static Protected> {
 }
 
 /// The protected members `new` changes from `old` (`None`: no configuration, the
-/// defaults), by path.
+/// defaults), by path, then the rows a protected member reads by position
+/// ([`READ_BY_POSITION`]).
 pub fn changes(p: &Protected, old: Option<&Value>, new: &Value) -> Vec<String> {
-    changed_keys(p.keys, p.defaults, old, new)
+    let mut fields = changed_keys(p.keys, p.defaults, old, new);
+    if let Some(old) = old {
+        fields.extend(moved_rows(p, old, new));
+    }
+    fields
 }
 
 /// [`changes`] on any keys and defaults.
@@ -792,6 +886,50 @@ mod tests {
             changes(p, Some(&old), &dropped),
             vec!["control.drive_ceiling_vrms"]
         );
+    }
+
+    /// A virtual limit's weights go to the controls by position, so the same text over
+    /// other controls is another limit.
+    #[test]
+    fn the_controls_a_virtual_limit_reads_are_protected_with_it() {
+        let p = of("mimo_random.setup").unwrap();
+        let setup = |controls: &[u32], held: Value| {
+            let mut s = json!({"channels": {"controls": controls.iter()
+                .map(|c| json!({"channel": c})).collect::<Vec<_>>()}});
+            for (k, v) in held.as_object().unwrap() {
+                s["channels"][k] = v.clone();
+            }
+            s
+        };
+        let listed = json!({"virtual_limits": [
+            {"label": "Lean", "weights": [1, -1, 0, 0], "ceiling": 1}]});
+        let beside = json!({"reference_limits": {"sha256": "ab"}});
+        let at = |k: usize| format!("channels.controls[{k}].channel");
+        for held in [&listed, &beside] {
+            let old = setup(&[1, 2, 3, 4], held.clone());
+            assert!(changes(p, Some(&old), &old).is_empty());
+            for (now, want) in [
+                (&[3, 4, 1, 2][..], vec![at(0), at(1), at(2), at(3)]),
+                (&[1, 9, 3, 4][..], vec![at(1)]),
+                (&[1, 2, 3][..], vec![at(3)]),
+            ] {
+                assert_eq!(changes(p, Some(&old), &setup(now, held.clone())), want);
+            }
+        }
+        // Taking the limit out with the reordering is both.
+        let old = setup(&[1, 2, 3, 4], listed.clone());
+        assert_eq!(
+            changes(p, Some(&old), &setup(&[2, 1, 3, 4], json!({}))),
+            vec!["channels.virtual_limits".to_owned(), at(0), at(1)]
+        );
+        // With none in force the controls are the agent's to arrange, as before.
+        for none in [
+            json!({}),
+            json!({"virtual_limits": [], "reference_limits": null}),
+        ] {
+            let old = setup(&[1, 2, 3, 4], none.clone());
+            assert!(changes(p, Some(&old), &setup(&[3, 4, 1, 2], none)).is_empty());
+        }
     }
 
     #[test]

@@ -822,7 +822,7 @@ impl Loaded {
     }
 
     /// Compare a measured response with the model.
-    fn judge(&self, m: &Measured) -> Result<Read, String> {
+    fn judge(&self, m: &Measured) -> Result<Judged, String> {
         self.judge_by(
             m,
             &Against {
@@ -837,7 +837,7 @@ impl Loaded {
 
     /// Compare a measured response with one measured earlier in the same run, by the
     /// model's gates.
-    fn judge_since(&self, m: &Measured, before: &Measured) -> Result<Read, String> {
+    fn judge_since(&self, m: &Measured, before: &Measured) -> Result<Judged, String> {
         self.judge_by(
             m,
             &Against {
@@ -854,7 +854,7 @@ impl Loaded {
         frames as f64 * frame_worth(self.test.window, self.test.overlap)
     }
 
-    fn judge_by(&self, m: &Measured, to: &Against) -> Result<Read, String> {
+    fn judge_by(&self, m: &Measured, to: &Against) -> Result<Judged, String> {
         let (_, n, nd) = self.frf.dims();
         let rms = &m.exposure.response_rms;
         let conditions: Vec<GaugeCondition> = (self.test.gauges().iter().enumerate())
@@ -942,10 +942,8 @@ impl Loaded {
         let mut judged = Judged::from(judgment);
         judged.lines = lines.len();
         judged.gauges = found.gauges;
-        Ok(Read {
-            judged,
-            would_read: (found.verdict == Verdict::ComparedOnly).then_some(found.if_same),
-        })
+        judged.would_read = (found.verdict == Verdict::ComparedOnly).then_some(found.if_same);
+        Ok(judged)
     }
 
     /// Whether nothing that was judged is over the lower gate, so what keeps the reading
@@ -1007,19 +1005,19 @@ impl Loaded {
     /// A reading as [`Hold`] is asked about it.
     fn reading(
         &self,
-        r: &Read,
+        r: &Judged,
         over: Option<String>,
         failed: Option<String>,
         earlier_hold: Option<HoldReason>,
     ) -> HoldReading {
-        let short = self.named(&r.judged, |g| g.judged < MIN_JUDGED);
-        let j = &r.judged.judgment;
+        let short = self.named(r, |g| g.judged < MIN_JUDGED);
+        let j = &r.judgment;
         let limited = j.sorting.iter().any(|f| f.pattern == Pattern::LimitReached);
         let (limit_reached, over_prediction) = if limited { (over, None) } else { (None, over) };
         HoldReading {
             verdict: j.verdict,
             alarms: j.alarms(),
-            one_gauge: self.named(&r.judged, |g| g.is_change),
+            one_gauge: self.named(r, |g| g.is_change),
             gauges_short: (!short.is_empty()).then_some(short),
             over_prediction,
             limit_reached,
@@ -1058,7 +1056,7 @@ impl Loaded {
     }
 
     /// Nothing was compared, and why it is `verdict`.
-    fn not_judged(&self, verdict: Verdict) -> Read {
+    fn not_judged(&self, verdict: Verdict) -> Judged {
         let judgment = Judgment {
             reading: None,
             gates: self.gates,
@@ -1067,10 +1065,7 @@ impl Loaded {
             extent: None,
             worst_band_noise: None,
         };
-        Read {
-            judged: judgment.into(),
-            would_read: None,
-        }
+        judgment.into()
     }
 
     /// The ledger's entry for a judgment, with what was done about it.
@@ -1162,26 +1157,6 @@ struct Against<'a> {
     setup: SetupState,
 }
 
-/// A comparison, and what one that was only compared would have read on the model's own
-/// setup.
-struct Read {
-    judged: Judged,
-    would_read: Option<Verdict>,
-}
-
-impl Clone for Read {
-    fn clone(&self) -> Read {
-        Read {
-            judged: Judged {
-                judgment: self.judged.judgment.clone(),
-                lines: self.judged.lines,
-                gauges: self.judged.gauges.clone(),
-            },
-            would_read: self.would_read,
-        }
-    }
-}
-
 /// Where a test goes past what the model was measured at; `null`: nowhere.
 fn outside_json(m: &ArticleModel, asked: &Request) -> Value {
     let coverage = m.coverage(asked);
@@ -1244,7 +1219,7 @@ pub struct ModelRun<B> {
     pub hold: Hold<B>,
     checks: Vec<Value>,
     /// The last check's reading and what it asked of the test article.
-    last: Option<(Read, Exposure)>,
+    last: Option<(Judged, Exposure)>,
     /// The peaks of the burst that is written next.
     peaks: Option<Peaks>,
     /// What the run was judged by before it drove: its check burst, or in compare mode its
@@ -1299,7 +1274,7 @@ impl<B> ModelRun<B> {
         };
         self.hold.ended();
         let mut read = self.loaded.not_judged(Verdict::NotJudgedSetup);
-        read.judged.judgment.sorting = vec![Finding {
+        read.judgment.sorting = vec![Finding {
             pattern: Pattern::LimitReached,
             gauges: None,
             modes: None,
@@ -1345,7 +1320,7 @@ impl<B> ModelRun<B> {
                     Err(e) => (self.loaded.not_judged(Verdict::NotJudgedBurst), Some(e)),
                 };
                 // Its level is not raised, so another like it would read no better.
-                too_quiet = read.judged.judgment.verdict == Verdict::NotJudgedBurst
+                too_quiet = read.judgment.verdict == Verdict::NotJudgedBurst
                     && self.loaded.too_quiet(&m);
                 if too_quiet {
                     failed = Some(burst::TOO_QUIET.into());
@@ -1359,7 +1334,7 @@ impl<B> ModelRun<B> {
                 self.peaks = Some(peaks);
                 let mut r = self.loaded.not_judged(Verdict::NotJudgedSetup);
                 let why = finding.note.clone();
-                r.judged.judgment.sorting = vec![finding];
+                r.judgment.sorting = vec![finding];
                 (r, exposure, why, None)
             }
         };
@@ -1375,7 +1350,7 @@ impl<B> ModelRun<B> {
         let since = self.before.as_ref().zip(measured.as_ref());
         let since = since.and_then(|(b, m)| self.loaded.judge_since(m, b).ok());
         if let Some(r) = &since {
-            let j = &r.judged.judgment;
+            let j = &r.judgment;
             let shown = json!({"verdict": j.verdict, "reading": j.reading,
                                "alarms": alarms_json(j)});
             self.beside.insert("against_before".into(), shown);
@@ -1540,7 +1515,7 @@ impl<B> ModelRun<B> {
     /// is written here, so nothing may be driving; when it cannot be, that is said and
     /// the run goes on.
     pub fn write(&mut self, out: &Outcome, run: &ArmedRun) -> Option<Written> {
-        let (Read { judged, would_read }, exposure) = self.last.clone()?;
+        let (judged, exposure) = self.last.clone()?;
         let alarms = alarms_json(&judged.judgment);
         let entry = self.loaded.entry(run, &exposure, judged.judgment, out);
         let result = CheckResult {
@@ -1549,6 +1524,7 @@ impl<B> ModelRun<B> {
             by_gauge: judged.gauges,
             band_lines: self.loaded.band_lines(),
             repeat: out.repeat,
+            would_read: judged.would_read,
             message: match self.loaded.unread().and_then(|f| f.note) {
                 Some(note) => format!("{} Of this test's gauges, {note}.", out.message),
                 None => out.message.clone(),
@@ -1557,7 +1533,6 @@ impl<B> ModelRun<B> {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
-        shown["would_read"] = json!(would_read);
         shown["alarms"] = alarms;
         if let Some(peaks) = self.peaks.take() {
             peaks.beside(&mut shown);
@@ -1606,7 +1581,7 @@ impl<B> ModelRun<B> {
     fn last_verdict(&self, seq: u64) -> Option<(Verdict, f64)> {
         let shown = self.checks.last().filter(|c| c["ledger_seq"] == seq)?;
         let read = &self.last.as_ref()?.0;
-        Some((read.judged.judgment.verdict, shown["at_unix"].as_f64()?))
+        Some((read.judgment.verdict, shown["at_unix"].as_f64()?))
     }
 
     /// The comparisons a start at level has made, `(level dB, share of lines out,

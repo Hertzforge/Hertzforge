@@ -321,7 +321,7 @@ impl Service {
                 ),
             );
             run.tell();
-            Ok(stored_json(&path, &m))
+            Ok(stored_json(&path, &m, &[]))
         })
         .await?;
         Ok(json!({ "model": model }))

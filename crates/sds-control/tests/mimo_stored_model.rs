@@ -14,13 +14,13 @@ use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::seat::Level;
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use support::schema::Schema;
-use support::{logged, options, plant_row, record_log, serve, Client};
+use support::{assert_requested_end, logged, options, plant_row, record_log, serve, Client};
 use tokio::net::TcpListener;
 
 const LONG: Duration = Duration::from_secs(600);
@@ -304,6 +304,51 @@ impl Bench {
         let v: Value = serde_json::from_str(&text).unwrap();
         v["entries"].as_array().unwrap().clone()
     }
+
+    /// The service's registers of holds, one for each measurement.
+    fn registers(&self) -> Vec<PathBuf> {
+        let Ok(all) = std::fs::read_dir(self.dir.join("model_holds")) else {
+            return Vec::new();
+        };
+        let files = all.map(|f| f.unwrap().path());
+        let mut files: Vec<PathBuf> = files
+            .filter(|p| !p.display().to_string().contains(".unusable-"))
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// The register can be written, or a file is where its folder would be.
+    fn register_writable(&self, yes: bool) {
+        let (folder, away) = (self.dir.join("model_holds"), self.dir.join("holds-away"));
+        if yes {
+            std::fs::remove_file(&folder).unwrap();
+            if away.exists() {
+                std::fs::rename(&away, &folder).unwrap();
+            }
+        } else {
+            if folder.exists() {
+                std::fs::rename(&folder, &away).unwrap();
+            }
+            std::fs::write(&folder, "in the way").unwrap();
+        }
+    }
+
+    /// The model's folder and the one it is in can be written, or not.
+    #[cfg(unix)]
+    fn writable(&self, dirs: &[PathBuf], yes: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        for d in dirs {
+            let mode = if yes { 0o755 } else { 0o555 };
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+
+    /// The bench without its model: the next one stored is measured again.
+    fn forget_model(&self) {
+        std::fs::remove_dir_all(self.model()).unwrap();
+        std::fs::remove_file(self.dir.join("models/bracket.ledger.json")).ok();
+    }
 }
 
 impl Drop for Bench {
@@ -367,10 +412,43 @@ async fn assert_starts_at(end: &Value, level: &str) {
 
 /// Start with a model loaded, and play the check once the run holds for it.
 async fn start_and_check(c: &mut Client) -> Value {
+    start(c).await;
+    check(c).await
+}
+
+async fn start(c: &mut Client) {
     c.ok("mimo_random.start", json!({})).await;
     let held = wait(c, "the hold for the check", |d| d["phase"] == "model_check").await;
     assert_eq!(held["state"], "review");
     assert_eq!(held["model"]["waiting"], "check");
+}
+
+/// Start on a loaded identification set, until the run holds for the setup or drives at level.
+async fn start_on_a_set(c: &mut Client) -> Value {
+    c.ok("mimo_random.start", json!({})).await;
+    let there = ["earlier_hold", "awaiting_review", "engaged"];
+    wait(c, "the hold or a level", |d| {
+        there.contains(&d["phase"].as_str().unwrap())
+    })
+    .await
+}
+
+/// End the run by `verb`, and wait for that.
+async fn end_by(c: &mut Client, verb: &str) {
+    c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+    wait(c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// A person goes on past the reading, and the run reaches its first level. Answers what the
+/// status then has of it.
+async fn acknowledge(c: &mut Client) -> Value {
+    let why = json!({"reason": "The bracket was looked at"});
+    c.ok("mimo_random.model.acknowledge", why).await;
+    let s = wait(c, "the first level", |d| d["phase"] == "engaged").await;
+    s["model"]["acknowledged"].clone()
+}
+
+async fn check(c: &mut Client) -> Value {
     c.ok("mimo_random.model.check", json!({})).await;
     let i = c
         .wait_for("the reading", LONG, |e| {
@@ -551,28 +629,95 @@ async fn a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run() {
     assert_starts_at(&end, "-12.0 dB").await;
     b.assert_statuses(&c);
 
-    // One gain on every gauge is the setup's, and one far over the model ends the
-    // burst early. Either way the run holds, and no acknowledgment goes past it.
-    for (gain, name) in [(1.3, "gain"), (6.0, "loud")] {
-        let structure = structure_file(&b.dir, name, &louder(plain(), gain));
-        let mut c = b.service(&structure, rows()).await;
-        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
-        let m = start_and_check(&mut c).await;
-        let check = &m["checks"][0];
-        assert_eq!(check["verdict"], "not_judged_setup", "{name}: {check}");
-        assert_eq!(m["waiting"], "check");
-        let seconds = check["exposure"]["seconds"].as_f64().unwrap();
-        assert!(seconds > 0.0);
-        assert_eq!(seconds < 40.0, name == "loud", "{name}: {seconds} s");
-        let e = c
-            .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
-            .await;
-        assert_eq!(e["reason"], "wrong_state", "{e}");
-        c.ok("mimo_random.stop", json!({})).await;
-        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
-        assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
-        b.assert_statuses(&c);
+    // One gain on every gauge is the setup's: the run holds for another check, and no
+    // acknowledgment goes past it.
+    let structure = structure_file(&b.dir, "gain", &louder(plain(), 1.3));
+    let mut c = b.service(&structure, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "not_judged_setup", "{check}");
+    assert_eq!(m["waiting"], "check");
+    assert!(check["exposure"]["seconds"].as_f64().unwrap() >= 40.0);
+    let e = c
+        .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
+        .await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    c.ok("mimo_random.stop", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+    b.assert_statuses(&c);
+}
+
+/// A burst ended early because one gauge read far over the model gives no reading, and is
+/// still a hold: only a person goes past it, in this run and in the next one on the setup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_far_over_the_prediction_holds_for_a_person_and_stays_open() {
+    let b = Bench::new("over");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&same).await;
+    let loud = structure_file(&b.dir, "loud", &with_gauge_gain(plain(), 1, 4.0));
+
+    let (mut c, mut a) = b.service_and_agent(&loud, rows()).await;
+    let load = b.load(&hash, "step");
+    agent_loads(&mut c, &mut a, &unsaid(&b, &b.model(), &hash)).await;
+    let m = start_and_check(&mut a).await;
+    let shown = &m["checks"][0];
+    assert_eq!(shown["verdict"], "not_judged_setup", "{shown}");
+    assert!(shown["exposure"]["seconds"].as_f64().unwrap() < 40.0);
+    assert_eq!(because(&m), ["over_prediction"], "{m}");
+    assert_eq!(shown["sorting"][0]["pattern"], "over_prediction", "{shown}");
+    assert_eq!(shown["sorting"][0]["gauges"][0]["channel"], 2, "{shown}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("A person must look at the setup"), "{words}");
+    assert_holds(&mut a, &m).await;
+    for (verb, params, reason) in [
+        ("model.check", json!({}), "acknowledgment_awaited"),
+        (
+            "model.acknowledge",
+            json!({"reason": "Go on"}),
+            "person_only",
+        ),
+    ] {
+        let e = a.refused(&format!("mimo_random.{verb}"), params).await;
+        assert_eq!(e["reason"], reason, "{verb}: {e}");
     }
+    end_by(&mut a, "stop").await;
+    b.assert_statuses(&a);
+
+    // The next run, on the structure as it was, still holds.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.load", load.clone()).await;
+    let open = &r["model"]["history"]["open_hold"];
+    assert_eq!(open["verdict"], "not_judged_setup", "{r}");
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    end_by(&mut c, "stop").await;
+
+    // A person's word on the ended burst lets the check be played again, and closes the hold.
+    let (mut c, _) = b.service_and_agent(&loud, rows()).await;
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["over_prediction", "earlier_hold"], "{m}");
+    let why = json!({"reason": "The amplifier was set back"});
+    let s = c.ok("mimo_random.model.acknowledge", why).await;
+    let m = &s["model"];
+    assert_eq!((&m["waiting"], &m["hold"]), (&json!("check"), &Value::Null));
+    let kept = m["acknowledged"]["recorded_in"].as_array().unwrap();
+    assert!(!kept.is_empty(), "{m}");
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+    let entries = b.ledger();
+    let accepted = |e: &&Value| e["action"]["kind"] == "accepted_by_person";
+    assert_eq!(entries.iter().filter(accepted).count(), 0, "{entries:?}");
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    end_by(&mut c, "abort").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -655,6 +800,69 @@ async fn compare_mode_identifies_and_uses_nothing_of_the_model() {
     c.ok("mimo_random.abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_statuses(&c);
+}
+
+/// A row that states the other polarity turns no sample, so the comparison turns it: a
+/// change at one gauge, which the run's own identification was measured through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_comparison_sees_a_reversed_polarity_and_holds_for_a_person() {
+    let b = Bench::new("polarity");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    let with_reversed = |which: &[usize]| {
+        let mut table = rows();
+        for k in which {
+            table[*k]["polarity"] = json!("negative");
+        }
+        table
+    };
+    // One gauge, two gauges, and a drive.
+    for (which, single) in [(&[1usize][..], true), (&[1, 2], false), (&[5], false)] {
+        let (mut c, mut a) = b.service_and_agent(&structure, with_reversed(which)).await;
+        let mut load = unsaid(&b, &b.model(), &hash);
+        load["mode"] = json!("compare");
+        agent_loads(&mut c, &mut a, &load).await;
+        a.ok("mimo_random.start", json!({})).await;
+        let s = wait(&mut a, "the comparison", |d| {
+            let checks = d["model"]["checks"].as_array();
+            checks.is_some_and(|k| !k.is_empty()) && d["state"] != "running"
+                || d["phase"] == "engaged"
+        })
+        .await;
+        let m = &s["model"];
+        assert_holds(&mut a, m).await;
+        assert_eq!(because(m).contains(&"one_gauge"), single, "{m}");
+        assert!(because(m).contains(&"polarity"), "{m}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        for k in which {
+            let named = format!("channel {} (", k + 1);
+            assert!(words.contains(&named), "{named}: {words}");
+        }
+        assert!(words.contains("is negative here and positive in the model"));
+        let check = &m["checks"][0];
+        for g in check["gauges"].as_array().unwrap() {
+            let turned = which.iter().any(|k| g["channel"] == json!(k + 1));
+            assert!(!single || g["changed"] == turned, "{check}");
+        }
+        let e = a.refused("mimo_random.proceed", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+        let word = json!({"reason": "The row was put right"});
+        let e = a
+            .refused("mimo_random.model.acknowledge", word.clone())
+            .await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        c.ok("seat.take_back", json!({})).await;
+        c.ok("mimo_random.model.acknowledge", word).await;
+        let s = wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        assert_eq!(s["model"]["hold"], Value::Null, "{s}");
+        assert_eq!(s["model"]["held"], false, "{s}");
+        end_by(&mut c, "abort").await;
+        b.assert_statuses(&c);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -960,6 +1168,14 @@ fn with_gauge_gain(mut p: ModalPlant, at: usize, gain: f64) -> ModalPlant {
     p
 }
 
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+    }
+}
+
 /// The run holds for a person, and nothing but the check burst was ever driven.
 async fn assert_holds(c: &mut Client, m: &Value) {
     assert_eq!(m["waiting"], "acknowledge", "{m}");
@@ -1039,7 +1255,19 @@ async fn a_change_holds_the_run_for_a_person_whatever_the_setup_is_said_to_be() 
         assert!(last["action"]["note"].is_string(), "{last}");
     }
 
+    // A person's word answers all of them.
+    let mut c = b.service(&original, rows()).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+
     // With nothing to look at the run goes on in step, and nobody has to say so.
+    b.forget_model();
+    let hash = b.store(&original).await;
+    let mut load = b.load(&hash, "step");
+    load.as_object_mut().unwrap().remove("untouched");
     let mut c = b.service(&original, rows()).await;
     c.ok("mimo_random.model.load", load).await;
     let m = start_and_check(&mut c).await;
@@ -1054,6 +1282,57 @@ async fn a_change_holds_the_run_for_a_person_whatever_the_setup_is_said_to_be() 
     b.assert_statuses(&c);
     let person = |e: &Value| e["action"]["kind"] == "accepted_by_person";
     assert!(!b.ledger().iter().any(person));
+}
+
+/// The structure with one resonance more, at `f_hz`, `size` as strong as the moved one.
+fn with_a_new_resonance(f_hz: f64, size: f64) -> ModalPlant {
+    let mut p = softening(StandardPlant::Modal4x4.build());
+    let mut m = p.modes[MOVED_MODE].clone();
+    (m.f_hz, m.q) = (f_hz, 300.0);
+    m.output_shape.iter_mut().for_each(|v| *v *= size);
+    p.modes.push(m);
+    p
+}
+
+/// An agent holds the seat, loads with `load`, and a person approves its run.
+async fn agent_loads(p: &mut Client, a: &mut Client, load: &Value) {
+    let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": []});
+    p.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+    a.ok("mimo_random.model.load", load.clone()).await;
+    let ask = json!({"kind": "run", "module": "mimo_random"});
+    let r = a.ok("seat.request", ask).await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_resonance_under_the_gate_holds_the_run_on_any_setup() {
+    let b = Bench::new("new-resonance");
+    let plain = softening(StandardPlant::Modal4x4.build());
+    let hash = b.store(&structure_file(&b.dir, "bracket", &plain)).await;
+    let mut unsaid = b.load(&hash, "step");
+    unsaid.as_object_mut().unwrap().remove("untouched");
+    for (f_hz, size) in [(1300.0, 0.03), (700.0, 0.03)] {
+        let name = format!("new-{f_hz}");
+        let structure = structure_file(&b.dir, &name, &with_a_new_resonance(f_hz, size));
+        let (mut p, mut a) = b.service_and_agent(&structure, rows()).await;
+        agent_loads(&mut p, &mut a, &unsaid).await;
+        let m = start_and_check(&mut a).await;
+        let check = &m["checks"][0];
+        assert_eq!(check["verdict"], "compared_only", "{check}");
+        assert_holds(&mut a, &m).await;
+        assert_eq!(check["alarms"]["over_upper_gate"], false, "{check}");
+        assert_eq!(check["alarms"]["resonance"], true, "{check}");
+        assert_eq!(check["would_read"], "changed", "{check}");
+        assert!(because(&m).contains(&"resonance"), "{m}");
+        a.ok("mimo_random.stop", json!({})).await;
+        wait(&mut a, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&a);
+        let last = b.ledger().pop().unwrap();
+        assert_eq!(last["action"]["kind"], "stopped_for_person", "{last}");
+        let note = last["action"]["note"].as_str().unwrap();
+        assert!(note.contains("would have read changed"), "{note}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1125,7 +1404,7 @@ async fn a_run_plays_three_check_bursts_and_no_fourth() {
     let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
     // Far over the model, so each burst ends at its first step.
     let loud = structure_file(&b.dir, "loud", &louder(plain(), 6.0));
-    let mut c = b.service(&loud, rows()).await;
+    let (mut c, mut a) = b.service_and_agent(&loud, rows()).await;
     c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
     c.ok("mimo_random.start", json!({})).await;
     for played in 1..=3usize {
@@ -1141,17 +1420,141 @@ async fn a_run_plays_three_check_bursts_and_no_fourth() {
         })
         .await;
         let m = &s["model"];
-        assert_eq!(m["waiting"], "check", "{m}");
+        assert_eq!(m["waiting"], "acknowledge", "{m}");
         assert_eq!(because(m), ["over_prediction"]);
         assert_eq!(m["bursts"], json!({"played": played, "left": 3 - played}));
         let none_left = m["hold"]["message"].as_str().unwrap().contains("No check");
         assert_eq!(none_left, played == 3, "{m}");
+        // After each a person has looked at the setup before another is played.
+        if played < 3 {
+            let looked = json!({"reason": "The cables were looked at"});
+            let s = c.ok("mimo_random.model.acknowledge", looked).await;
+            assert_eq!(s["model"]["waiting"], "check", "{s}");
+        }
     }
     let e = c.refused("mimo_random.model.check", json!({})).await;
-    assert_eq!(e["reason"], "no_check_left", "{e}");
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+
+    // Besides stopping, a person may let the run identify in its own way.
+    let go_on = json!({"reason": "The amplifier was turned up"});
+    let e = a
+        .refused("mimo_random.model.acknowledge", go_on.clone())
+        .await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    c.ok("mimo_random.model.acknowledge", go_on).await;
+    let s = wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    let m = &s["model"];
+    assert_eq!(
+        (&m["mode"], &m["mode_in_force"]),
+        (&json!("step"), &json!("compare"))
+    );
+    assert_eq!(m["held"], false, "{m}");
+    assert_eq!((&m["waiting"], &m["hold"]), (&Value::Null, &Value::Null));
+    assert_eq!(m["acknowledged"]["reason"], "The amplifier was turned up");
+    assert_eq!(m["bursts"], json!({"played": 3, "left": 0}));
+    // The run's own identification is what the model is then compared with, once.
+    let checks = m["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 4, "{m}");
+    assert_eq!(checks[3]["action"]["kind"], "recorded", "{}", checks[3]);
+    assert!(checks[3]["reading"].is_object(), "{}", checks[3]);
     c.ok("mimo_random.stop", json!({})).await;
+    let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    logged(&record_log(&end).await, "action", "identify_instead");
+    // The model was not used, so nothing says anybody accepted a reading of it.
+    let entries = b.ledger();
+    assert_eq!(entries.len(), 4);
+    assert!(entries
+        .iter()
+        .all(|e| e["action"]["kind"] != "accepted_by_person"));
+    b.assert_statuses(&c);
+}
+
+/// Near a gate one burst reads over it and the next under it, so a hold is not answered by
+/// trying again: the next run holds too, until a person has acknowledged it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads() {
+    let b = Bench::new("carried");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
+    let mut near = plain();
+    near.modes[MOVED_MODE].f_hz *= 0.9898;
+    let near = structure_file(&b.dir, "near", &near);
+    let mut load = b.load(&hash, "step");
+    load.as_object_mut().unwrap().remove("untouched");
+    let mut quieter = setup();
+    quieter["identification"]["level_db"] = json!(-23);
+
+    // The first run holds on what its check read, and the agent stops it.
+    let (mut p, mut a) = b.service_and_agent(&near, rows()).await;
+    agent_loads(&mut p, &mut a, &load).await;
+    let m = start_and_check(&mut a).await;
+    assert_eq!(because(&m), ["over_upper_gate"], "{m}");
+    assert_eq!(m["history"]["open_hold"], Value::Null);
+    a.ok("mimo_random.stop", json!({})).await;
+    wait(&mut a, "the end", |d| d["state"] == "finished").await;
+
+    let raised_on = b.ledger()[0]["run"]["run_uid"].as_str().unwrap().to_owned();
+
+    // The second reads under the gate, and holds for the first; so do a third, which states
+    // another serial number, and a fourth, which states none.
+    let mut other = load.clone();
+    other["identity"] = identity("SN 2");
+    let mut unnamed = load.clone();
+    unnamed["identity"].as_object_mut().unwrap().remove("unit");
+    for (entries, load) in [(1, &load), (2, &other), (3, &unnamed)] {
+        let (mut p, mut a) = b.service_with(&near, rows(), quieter.clone()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        let before = &r["preview"]["ledger"]["open_hold"];
+        assert_eq!(before["seq"], 1, "{r}");
+        assert_eq!(before["unit_serial"], "SN 1", "{r}");
+        assert_eq!(before["run_uid"], raised_on, "{r}");
+        assert!(
+            before["why"].as_str().unwrap().contains("upper gate"),
+            "{r}"
+        );
+        agent_loads(&mut p, &mut a, load).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(&m["history"]["open_hold"], before, "{m}");
+        let check = &m["checks"][0];
+        println!("near the gate at -23 dB: {}", check["reading"]);
+        assert_eq!(check["alarms"]["over_upper_gate"], false, "{check}");
+        assert_eq!(because(&m), ["earlier_hold"], "{m}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        assert!(words.contains("serial SN 1"), "{words}");
+        // It is told as an earlier one that waits for a person, with what it was for.
+        assert!(
+            words.contains("an earlier hold still awaits a person's acknowledgment"),
+            "{words}"
+        );
+        assert!(
+            words.contains("because the reading is over the upper gate"),
+            "{words}"
+        );
+        assert!(words.contains(&raised_on), "{words}");
+        assert_holds(&mut a, &m).await;
+        let e = a.refused("mimo_random.model.check", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+        a.ok("mimo_random.stop", json!({})).await;
+        wait(&mut a, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&a);
+        assert_eq!(b.ledger().len(), entries + 1);
+    }
+
+    // A person's word answers it, for this run and the next, on whichever unit it is given.
+    let answered = |s: &Value| s["preview"]["ledger"]["open_hold"].is_null();
+    let (mut c, _) = b.service_with(&near, rows(), quieter).await;
+    c.ok("mimo_random.model.load", other.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    let go_on = json!({"reason": "The bracket was looked at"});
+    c.ok("mimo_random.model.acknowledge", go_on).await;
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
-    assert_eq!(b.ledger().len(), 3);
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert!(answered(&r), "{r}");
     b.assert_statuses(&c);
 }
 
@@ -1221,18 +1624,892 @@ async fn a_limit_channel_beside_more_gauges_than_drives_is_checked_too() {
     }
 }
 
+/// The structure with a limit channel that hardly moves, and `noise_rms` on every channel.
+fn with_a_quiet_limit(dir: &Path, name: &str, noise_rms: f64) -> (String, String) {
+    with_a_noisy_limit(dir, name, 0.01, noise_rms)
+}
+
+fn with_a_noisy_limit(dir: &Path, name: &str, gain: f64, noise_rms: f64) -> (String, String) {
+    let (path, _) = structure_file(dir, name, &five_gauges(gain));
+    let mut p: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    p["noise_rms"] = json!(noise_rms);
+    let text = p.to_string();
+    std::fs::write(&path, &text).unwrap();
+    let digest = Sha256::digest(text.as_bytes());
+    (path, digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_channel_under_its_noise_ends_no_burst_on_an_unchanged_article() {
+    let b = Bench::new("noisy-limit");
+    let (table, setup) = with_a_limit();
+    // Louder noise takes the channel's coherence, which is the setup's to put right; the
+    // burst is still played to its end and not taken for a response far over the model.
+    for (noise, verdict) in [(0.001, "drifted"), (0.004, "not_judged_setup")] {
+        let structure = with_a_quiet_limit(&b.dir, "bracket", noise);
+        std::fs::remove_dir_all(b.model()).ok();
+        std::fs::remove_file(b.dir.join("models/bracket.ledger.json")).ok();
+        let hash = b.store_with(&structure, table.clone(), setup.clone()).await;
+        let (mut c, _) = b
+            .service_with(&structure, table.clone(), setup.clone())
+            .await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        assert_eq!(check["verdict"], verdict, "{noise}: {check}");
+        assert!(check["exposure"]["seconds"].as_f64().unwrap() >= 40.0);
+        assert_eq!(m["bursts"], json!({"played": 1, "left": 2}));
+        if verdict == "drifted" {
+            assert_eq!(check["reading"]["gauges_not_judged"], json!([9]), "{check}");
+            wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        } else {
+            assert_eq!(because(&m), ["setup_fault"]);
+        }
+        c.ok("mimo_random.abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&c);
+    }
+}
+
+/// A prediction under a channel's own noise turns no protection off: the limit channel is
+/// quiet in the model, and reads far over it now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_channel_predicted_under_its_noise_that_reads_far_over_ends_the_burst() {
+    let b = Bench::new("loud-limit");
+    let (table, setup) = with_a_limit();
+    let quiet = with_a_quiet_limit(&b.dir, "bracket", 0.004);
+    let hash = b.store_with(&quiet, table.clone(), setup.clone()).await;
+    // Each step of the burst takes 4.5 s.
+    for (times, at_most_s) in [(100.0, 4.6), (30.0, 9.1)] {
+        let loud = with_a_noisy_limit(&b.dir, "loud", 0.01 * times, 0.004);
+        let (mut c, _) = b.service_with(&loud, table.clone(), setup.clone()).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        assert_eq!(because(&m), ["over_prediction"], "{times}: {check}");
+        assert!(
+            m["hold"]["message"].as_str().unwrap().contains("channel 9"),
+            "{m}"
+        );
+        let seconds = check["exposure"]["seconds"].as_f64().unwrap();
+        println!("{times} times over: ended after {seconds} s");
+        assert!(seconds <= at_most_s, "{times}: {seconds}");
+        let looked = json!({"reason": "The limit channel was looked at"});
+        c.ok("mimo_random.model.acknowledge", looked).await;
+        end_by(&mut c, "stop").await;
+    }
+}
+
+/// A stop or an abort that a person asks for in a check burst is not a fault of the station.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_requested_end_of_a_check_burst_is_logged_as_one() {
+    let b = Bench::new("ended");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    for verb in ["stop", "abort"] {
+        let mut c = b.service(&structure, rows()).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        start(&mut c).await;
+        c.ok("mimo_random.model.check", json!({})).await;
+        wait(&mut c, "the burst", |d| d["phase"] == "check_burst").await;
+        c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+        let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(end["end"]["outcome"], format!("operator_{verb}"), "{end}");
+        assert_requested_end(&record_log(&end).await, verb);
+        b.assert_statuses(&c);
+    }
+}
+
+/// A ledger that cannot say whether a hold is open holds the run, whatever the check reads,
+/// until a person has answered; the answer starts a new one and loses nothing of the old.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
+    let b = Bench::new("ledger");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&same).await;
+    let ledger = b.dir.join("models/bracket.ledger.json");
+    let mut load = b.load(&hash, "step");
+
+    // A model that was never checked has no ledger, and is not held for that.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let good = std::fs::read_to_string(&ledger).unwrap();
+
+    let other = good.replace(&hash, &format!("sha256:{}", "0".repeat(64)));
+    let mut short: Value = serde_json::from_str(&good).unwrap();
+    short["entries"] = json!([]);
+    let short = short.to_string();
+    // The mark in the model's folder can be damaged or another model's as well, and is never
+    // less than no mark then, whatever the ledger says.
+    let mark = b.model().join("checked.json");
+    let marked = std::fs::read_to_string(&mark).unwrap();
+    let others = marked.replace(&hash, &format!("sha256:{}", "0".repeat(64)));
+    let half = marked[..marked.len() / 2].to_owned();
+    let cases = [
+        (
+            "damaged",
+            Some(good[..good.len() / 2].to_owned()),
+            None,
+            "read",
+        ),
+        ("another model's", Some(other), None, "another model"),
+        ("cut short", Some(short.clone()), None, "0 entries"),
+        ("deleted", None, None, "not beside"),
+        (
+            "a damaged mark",
+            Some(good.clone()),
+            Some(&half),
+            "how often is not known",
+        ),
+        (
+            "another's mark",
+            Some(good.clone()),
+            Some(&others),
+            "another model's",
+        ),
+        (
+            "cut short, a damaged mark",
+            Some(short),
+            Some(&half),
+            "how often is not known",
+        ),
+        (
+            "deleted, another's mark",
+            None,
+            Some(&others),
+            "another model's",
+        ),
+    ];
+    let mut kept = 0;
+    for (name, text, new_mark, word) in cases {
+        match &text {
+            Some(text) => std::fs::write(&ledger, text).unwrap(),
+            None => std::fs::remove_file(&ledger).unwrap(),
+        }
+        if let Some(m) = new_mark {
+            std::fs::write(&mark, m).unwrap();
+        }
+        let (mut p, mut a) = b.service_and_agent(&same, rows()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        let problem = r["preview"]["ledger"]["problem"].as_str().expect(name);
+        assert!(problem.contains(word), "{name}: {problem}");
+        // An agent cannot say that the setup was left alone.
+        let mut unsaid = load.clone();
+        unsaid.as_object_mut().unwrap().remove("untouched");
+        agent_loads(&mut p, &mut a, &unsaid).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(m["checks"][0]["would_read"], "current", "{name}: {m}");
+        assert_eq!(because(&m), ["ledger_unusable"], "{name}");
+        assert_eq!(m["hold"]["recorded"], false, "{name}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        assert!(words.contains(word), "{name}: {words}");
+        assert_holds(&mut a, &m).await;
+        // The agent cannot answer it, and nothing touched the ledger.
+        let why = json!({"reason": "The bracket was looked at"});
+        let e = a
+            .refused("mimo_random.model.acknowledge", why.clone())
+            .await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        assert_eq!(std::fs::read_to_string(&ledger).ok(), text, "{name}");
+        a.ok("mimo_random.stop", json!({})).await;
+        wait(&mut a, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&a);
+
+        // A person goes on: a new ledger says so, and the old one is kept.
+        let (mut c, _) = b.service_and_agent(&same, rows()).await;
+        c.ok("mimo_random.model.load", load.clone()).await;
+        let m = start_and_check(&mut c).await;
+        assert_eq!(because(&m), ["ledger_unusable"], "{name}");
+        c.ok("mimo_random.model.acknowledge", why).await;
+        wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        c.ok("mimo_random.abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&c);
+        let entries = b.ledger();
+        let last = &entries.last().unwrap()["action"];
+        assert_eq!(last["kind"], "accepted_by_person", "{name}");
+        let note = last["note"].as_str().unwrap();
+        assert!(note.starts_with("The bracket was looked at"), "{note}");
+        assert!(note.contains("could not be read"), "{note}");
+        assert!(note.contains(word), "{name}: {note}");
+        if let Some(text) = text {
+            kept += 1;
+            let old = b
+                .dir
+                .join(format!("models/bracket.ledger.unusable-{kept}.json"));
+            assert_eq!(std::fs::read_to_string(old).unwrap(), text, "{name}");
+        }
+        c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+        let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+        let now = &r["preview"]["ledger"];
+        assert_eq!(now["problem"], Value::Null, "{name}: {now}");
+        assert_eq!(now["open_hold"], Value::Null, "{name}: {now}");
+    }
+
+    // So is a register of holds that cannot be read: a person's word starts a new one.
+    let register = b.registers().pop().unwrap();
+    std::fs::write(&register, "{").unwrap();
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    let problem = r["preview"]["ledger"]["problem"].as_str().unwrap();
+    assert!(
+        problem.contains("register of holds could not be read"),
+        "{problem}"
+    );
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["ledger_unusable"], "{m}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+    let note = b.ledger().pop().unwrap()["action"]["note"].to_string();
+    assert!(
+        note.contains("register of holds could not be read"),
+        "{note}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(register.with_extension("unusable-1.json")).unwrap(),
+        "{"
+    );
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert_eq!(r["preview"]["ledger"]["problem"], Value::Null, "{r}");
+
+    // A copy of the folder without its ledger is held; with it, it is not.
+    let copy = b.dir.join("models/copy");
+    std::fs::create_dir(&copy).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), copy.join(f.file_name())).unwrap();
+    }
+    load["path"] = json!(copy);
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    let problem = r["preview"]["ledger"]["problem"].as_str().unwrap();
+    assert!(problem.contains("not beside"), "{problem}");
+    std::fs::copy(&ledger, b.dir.join("models/copy.ledger.json")).unwrap();
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert_eq!(r["preview"]["ledger"]["problem"], Value::Null, "{r}");
+}
+
+/// A hold that nothing can take is still a hold: the status says that it is not recorded, and
+/// nothing starts from any stored model until it is.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() {
+    let b = Bench::new("unwritable");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    // Another measurement, to start from meanwhile.
+    let other_hash = b.store(&same).await;
+    let other = b.dir.join("models/other");
+    std::fs::rename(b.model(), &other).unwrap();
+    let hash = b.store(&same).await;
+    let mut moved = plain();
+    moved.modes[MOVED_MODE].f_hz *= 0.95;
+    let moved = structure_file(&b.dir, "moved", &moved);
+    let models = [b.dir.join("models")];
+
+    // Before any hold: the service would have nowhere to keep one, and says so by name.
+    b.register_writable(false);
+    let (mut c, _) = b.service_and_agent(&moved, rows()).await;
+    let step = b.load(&hash, "step");
+    let r = c.ok("mimo_random.model.preview", preview_of(&step)).await;
+    let waits = r["preview"]["ledger"]["not_recorded"].as_str().unwrap();
+    assert!(waits.contains("register of holds"), "{waits}");
+    let e = c.refused("mimo_random.model.load", step.clone()).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    b.register_writable(true);
+
+    c.ok("mimo_random.model.load", step.clone()).await;
+    start(&mut c).await;
+    b.writable(&models, false);
+    b.register_writable(false);
+    let m = check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    assert_eq!(m["hold"]["recorded"], false, "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("could not be recorded"), "{words}");
+    assert_eq!(m["checks"][0]["ledger_seq"], Value::Null);
+    // A person's word is not taken either, since neither could be kept.
+    let why = json!({"reason": "The bracket was looked at"});
+    let e = c.refused("mimo_random.model.acknowledge", why).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    assert_holds(&mut c, &m).await;
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&step)).await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    let waits = r["preview"]["ledger"]["not_recorded"].as_str().unwrap();
+    assert!(waits.contains("held its run"), "{waits}");
+    // Its own reason only, and not what it carried because the register was out of reach.
+    assert!(because(&m).contains(&"ledger_unusable"), "{m}");
+    assert!(!waits.contains("cannot be used"), "{waits}");
+    for mode in ["step", "start_at_level"] {
+        for (dir, hash) in [(&b.model(), &hash), (&other, &other_hash)] {
+            let load = load_from(&b, dir, hash, mode);
+            let e = c.refused("mimo_random.model.load", load).await;
+            assert_eq!(e["reason"], "model_hold_not_recorded", "{mode}: {e}");
+            assert!(
+                e["message"].as_str().unwrap().contains("held its run"),
+                "{e}"
+            );
+        }
+    }
+    c.ok("mimo_random.model.load", b.load(&hash, "compare"))
+        .await;
+
+    // Once it can be written it is, and it is a hold like any other, though the model's folder
+    // is still read-only. The other model has none.
+    b.register_writable(true);
+    c.ok(
+        "mimo_random.model.load",
+        load_from(&b, &other, &other_hash, "step"),
+    )
+    .await;
+    let r = c.ok("mimo_random.model.load", step).await;
+    let history = &r["model"]["history"];
+    assert_eq!(history["not_recorded"], Value::Null, "{history}");
+    assert_eq!(history["open_hold"]["seq"], Value::Null, "{history}");
+    assert!(history["open_hold"]["run_uid"].is_string(), "{history}");
+    b.writable(&models, true);
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    assert_eq!(m["hold"]["recorded"], true);
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+}
+
+/// With the model's folder read-only the service's register has the hold, and still has it for
+/// a service started later; a person's word is kept there too, and the status says where.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_and_its_answer_are_kept_when_the_models_folder_is_read_only() {
+    let b = Bench::new("read-only");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&same).await;
+    let mut moved = plain();
+    moved.modes[MOVED_MODE].f_hz *= 0.95;
+    let moved = structure_file(&b.dir, "moved", &moved);
+    let link = b.dir.join("link");
+    std::os::unix::fs::symlink(b.model(), &link).unwrap();
+    let dirs = [b.dir.join("models"), b.model()];
+    let real = std::fs::canonicalize(b.model()).unwrap();
+    let beside = format!("{}.ledger.json", real.display());
+
+    b.writable(&dirs, false);
+    let (mut c, _) = b.service_and_agent(&moved, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    assert_eq!(m["hold"]["recorded"], true, "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("register of holds keeps it"), "{words}");
+    assert_eq!(m["checks"][0]["ledger_seq"], Value::Null);
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+    assert!(!Path::new(&beside).exists());
+
+    // Whichever way the folder is reached. The word is taken, and is in the register only.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c
+        .ok(
+            "mimo_random.model.load",
+            load_from(&b, &link, &hash, "step"),
+        )
+        .await;
+    let history = &r["model"]["history"];
+    assert_eq!(history["path"], beside, "{history}");
+    assert_eq!(history["open_hold"]["folder"], json!(real), "{history}");
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    let a = acknowledge(&mut c).await;
+    assert_eq!(a["recorded_in"], json!(b.registers()), "{a}");
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    b.writable(&dirs, true);
+
+    // Answered, so the next run is not held, and its check is in the ledger.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    end_by(&mut c, "abort").await;
+    assert_eq!(b.ledger().len(), 1);
+
+    // The folder itself read-only, and its ledger damaged: the word is refused while the
+    // register cannot take it, and taken once it can. The ledger is left where it is, and the
+    // next run holds for it again.
+    let ledger = b.dir.join("models/bracket.ledger.json");
+    std::fs::write(&ledger, "{").unwrap();
+    b.writable(&dirs[1..], false);
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["ledger_unusable"], "{m}");
+    b.register_writable(false);
+    let why = json!({"reason": "The bracket was looked at"});
+    let e = c.refused("mimo_random.model.acknowledge", why).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    assert_holds(&mut c, &m).await;
+    b.register_writable(true);
+    let a = acknowledge(&mut c).await;
+    assert_eq!(a["recorded_in"], json!(b.registers()), "{a}");
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "{");
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["ledger_unusable"], "{m}");
+    b.writable(&dirs, true);
+}
+
+/// The hold belongs to what was measured. An agent that stored one identification twice, or
+/// with other words about the article, meets it in every folder, and so does a copy that was
+/// made before the first check; a person's word in one answers it for all.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_is_met_in_every_folder_of_the_same_measurement() {
+    let b = Bench::new("folders");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let mut near = plain();
+    near.modes[MOVED_MODE].f_hz *= 0.9898;
+    let near = structure_file(&b.dir, "near", &near);
+    let mut quieter = setup();
+    quieter["identification"]["level_db"] = json!(-23);
+    let models = b.dir.join("models");
+    std::fs::create_dir_all(&models).unwrap();
+    let at = |name: &str| models.join(name);
+
+    // One run of the agent's, stored three times. Each says where it was stored already.
+    let (mut p, mut a) = b.service_and_agent(&same, rows()).await;
+    let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": []});
+    p.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+    let ask = json!({"kind": "run", "module": "mimo_random"});
+    let r = a.ok("seat.request", ask).await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    a.ok("mimo_random.start", json!({})).await;
+    wait(&mut a, "a level", |d| d["phase"] == "engaged").await;
+    let mut folders: Vec<(PathBuf, String)> = Vec::new();
+    for (name, serial) in [("bracket", "SN 1"), ("spare", "SN 1"), ("reworded", "SN 2")] {
+        let params = json!({"path": at(name), "identity": identity(serial)});
+        let r = a.ok("mimo_random.model.store", params).await;
+        b.schema.assert_valid(&r, Some("mimoModelStoreResult"));
+        let before: Vec<&PathBuf> = folders.iter().map(|f| &f.0).collect();
+        assert_eq!(r["model"]["already_stored_at"], json!(before), "{r}");
+        let hash = r["model"]["content_hash"].as_str().unwrap().to_owned();
+        folders.push((at(name), hash));
+    }
+    assert_eq!(folders[0].1, folders[1].1);
+    assert_ne!(folders[0].1, folders[2].1, "other words, another hash");
+    end_by(&mut a, "stop").await;
+    let hash = folders[0].1.clone();
+    copy_folder(&b.model(), &at("copy"));
+    std::fs::create_dir(at("links")).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::os::unix::fs::symlink(f.path(), at("links").join(f.file_name())).unwrap();
+    }
+    folders.extend(["copy", "links"].map(|name| (at(name), hash.clone())));
+
+    // The first folder is held on what its check read, and the agent stops the run.
+    let unsaid = |(dir, hash): &(PathBuf, String)| {
+        let mut load = load_from(&b, dir, hash, "step");
+        load.as_object_mut().unwrap().remove("untouched");
+        load
+    };
+    let (mut p, mut a) = b.service_and_agent(&near, rows()).await;
+    agent_loads(&mut p, &mut a, &unsaid(&folders[0])).await;
+    let m = start_and_check(&mut a).await;
+    assert_eq!(because(&m), ["over_upper_gate"], "{m}");
+    end_by(&mut a, "stop").await;
+    let raised_on = b.ledger()[0]["run"]["run_uid"].clone();
+    let from = json!(std::fs::canonicalize(b.model()).unwrap());
+
+    // Every other folder then holds too, though its own check reads under the gate.
+    for folder in &folders[1..] {
+        let load = unsaid(folder);
+        let (mut p, mut a) = b.service_with(&near, rows(), quieter.clone()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        let before = &r["preview"]["ledger"];
+        assert_eq!(before["checks"], 0, "{before}");
+        assert_eq!(before["open_hold"]["run_uid"], raised_on, "{before}");
+        assert_eq!(before["open_hold"]["folder"], from, "{before}");
+        agent_loads(&mut p, &mut a, &load).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(because(&m), ["earlier_hold"], "{m}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        assert!(words.contains(from.as_str().unwrap()), "{words}");
+        assert!(words.contains(raised_on.as_str().unwrap()), "{words}");
+        assert_holds(&mut a, &m).await;
+        let go_on = json!({"reason": "Go on"});
+        let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        end_by(&mut a, "stop").await;
+        b.assert_statuses(&a);
+    }
+
+    // A copy made now, with the ledger, has the hold in a ledger of its own.
+    copy_folder(&b.model(), &at("later"));
+    std::fs::copy(
+        models.join("bracket.ledger.json"),
+        models.join("later.ledger.json"),
+    )
+    .unwrap();
+    folders.push((at("later"), hash.clone()));
+
+    // A person's word on the spare is in its ledger and in the register, and answers all.
+    let (mut c, _) = b.service_with(&near, rows(), quieter).await;
+    c.ok("mimo_random.model.load", unsaid(&folders[1])).await;
+    start_and_check(&mut c).await;
+    let a = acknowledge(&mut c).await;
+    let spare = std::fs::canonicalize(at("spare")).unwrap();
+    let mut both = vec![PathBuf::from(format!("{}.ledger.json", spare.display()))];
+    both.extend(b.registers());
+    assert_eq!(both.len(), 2);
+    assert_eq!(a["recorded_in"], json!(both), "{a}");
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    for folder in &folders {
+        let load = preview_of(&unsaid(folder));
+        let r = c.ok("mimo_random.model.preview", load).await;
+        assert_eq!(r["preview"]["ledger"]["open_hold"], Value::Null, "{r}");
+    }
+}
+
+/// The bench's structure, with one resonance moved so far that a check reads it over the gate at
+/// -20 dB and under it at -23 dB; and the setup that checks it there.
+fn near_the_gate(b: &Bench) -> ((String, String), Value) {
+    let mut near = softening(StandardPlant::Modal4x4.build());
+    near.modes[MOVED_MODE].f_hz *= 0.9898;
+    let mut quieter = setup();
+    quieter["identification"]["level_db"] = json!(-23);
+    (structure_file(&b.dir, "near", &near), quieter)
+}
+
+/// The model without a word that the setup was left alone.
+fn unsaid(b: &Bench, dir: &Path, hash: &str) -> Value {
+    let mut load = load_from(b, dir, hash, "step");
+    load.as_object_mut().unwrap().remove("untouched");
+    load
+}
+
+/// An agent's run from the model in `dir` holds on what its check read, and the agent stops it.
+/// Answers the run that raised the hold.
+async fn an_agent_is_held(b: &Bench, on: &(String, String), dir: &Path, hash: &str) -> Value {
+    let (mut p, mut a) = b.service_and_agent(on, rows()).await;
+    agent_loads(&mut p, &mut a, &unsaid(b, dir, hash)).await;
+    let m = start_and_check(&mut a).await;
+    assert_eq!(because(&m), ["over_upper_gate"], "{m}");
+    end_by(&mut a, "stop").await;
+    let r = p
+        .ok(
+            "mimo_random.model.preview",
+            preview_of(&unsaid(b, dir, hash)),
+        )
+        .await;
+    r["preview"]["ledger"]["open_hold"]["run_uid"].clone()
+}
+
+/// What changed is the article on its setup. An agent that starts from another measurement of
+/// it, older or newer, or with other words in the channel table, meets the hold too; a run that
+/// identifies says that it is open and goes on, and only a person's word closes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_is_met_by_every_measurement_on_the_same_setup() {
+    let b = Bench::new("setup-held");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, quieter) = near_the_gate(&b);
+    let second = b.dir.join("models/second");
+    let second_hash = b.store(&same).await;
+    std::fs::rename(b.model(), &second).unwrap();
+    let hash = b.store(&same).await;
+    let raised_on = an_agent_is_held(&b, &near, &b.model(), &hash).await;
+    assert!(raised_on.is_string());
+    let open = |r: &Value| r["preview"]["ledger"]["open_hold"]["run_uid"].clone();
+
+    // The second model has never been checked, and its own check reads under the gate.
+    let mut reworded = rows();
+    for r in reworded.as_array_mut().unwrap() {
+        r["description"] = json!(format!("Another name {}", r["index"]));
+    }
+    let load = unsaid(&b, &second, &second_hash);
+    for rows in [rows(), reworded] {
+        let (mut p, mut a) = b.service_with(&near, rows, quieter.clone()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        assert_eq!(open(&r), raised_on, "{r}");
+        agent_loads(&mut p, &mut a, &load).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(m["checks"][0]["alarms"]["over_upper_gate"], false, "{m}");
+        assert_eq!(because(&m), ["earlier_hold"], "{m}");
+        assert_holds(&mut a, &m).await;
+        let go_on = json!({"reason": "Go on"});
+        let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        end_by(&mut a, "stop").await;
+        b.assert_statuses(&a);
+    }
+
+    // A run that identifies measures the article as it is. It says that a hold is open, goes on,
+    // and closes nothing.
+    let (mut c, _) = b.service_with(&near, rows(), setup()).await;
+    let s = c.ok("mimo_random.start", json!({})).await;
+    let notice = &s["setup_hold"];
+    assert_eq!(notice["open_hold"]["run_uid"], raised_on, "{s}");
+    assert_eq!(notice["waiting"], false, "{s}");
+    let words = notice["message"].as_str().unwrap();
+    assert!(words.contains("so it is not held"), "{words}");
+    assert!(words.contains("over the upper gate"), "{words}");
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let e = c
+        .refused("mimo_random.model.acknowledge", json!({"reason": "Seen"}))
+        .await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    // A model measured since is on the same setup.
+    let newer = b.dir.join("models/newer");
+    let params = json!({"path": newer, "identity": identity("SN 3")});
+    let r = c.ok("mimo_random.model.store", params).await;
+    let newer_hash = r["model"]["content_hash"].as_str().unwrap().to_owned();
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    c.ok("mimo_random.setup", json!({"setup": quieter})).await;
+    let newer = unsaid(&b, &newer, &newer_hash);
+    let r = c.ok("mimo_random.model.preview", preview_of(&newer)).await;
+    assert_eq!(open(&r), raised_on, "{r}");
+
+    // A person's word on any of them closes it for the setup.
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    for load in [&load, &newer, &unsaid(&b, &b.model(), &hash)] {
+        let r = c.ok("mimo_random.model.preview", preview_of(load)).await;
+        assert_eq!(open(&r), Value::Null, "{r}");
+    }
+    let s = c.ok("mimo_random.start", json!({})).await;
+    assert_eq!(s.get("setup_hold"), None, "{s}");
+    end_by(&mut c, "abort").await;
+}
+
+/// A saved identification set skips the identification as a stored model does. With a hold open
+/// on the setup a run that loads one waits for a person, and with none it goes on by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
+    let b = Bench::new("set-held");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, _) = near_the_gate(&b);
+    let hash = b.store(&same).await;
+    let set = json!({"path": b.dir.join("saved-set")});
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.identification.save", set.clone()).await;
+    end_by(&mut c, "stop").await;
+    let goes_on = |c: Client, set: Value| async move {
+        let mut c = c;
+        c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+        c.ok("mimo_random.identification.load", set).await;
+        let s = c.ok("mimo_random.start", json!({})).await;
+        assert_eq!(s.get("setup_hold"), None, "{s}");
+        wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+        end_by(&mut c, "stop").await;
+    };
+    goes_on(c, set.clone()).await;
+
+    let raised_on = an_agent_is_held(&b, &near, &b.model(), &hash).await;
+    let (mut p, mut a) = b.service_and_agent(&near, rows()).await;
+    let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": []});
+    p.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+    a.ok("mimo_random.identification.load", set.clone()).await;
+    // Told before a person approves the run.
+    let s = p.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["setup_hold"]["open_hold"]["run_uid"], raised_on, "{s}");
+    let ask = json!({"kind": "run", "module": "mimo_random"});
+    let r = a.ok("seat.request", ask).await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    let s = start_on_a_set(&mut a).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
+    assert_eq!(s["state"], "review", "{s}");
+    assert_eq!(s["setup_hold"]["waiting"], true, "{s}");
+    assert_eq!(s["setup_hold"]["because"], json!(["earlier_hold"]), "{s}");
+    let e = a.refused("mimo_random.proceed", json!({})).await;
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+    let go_on = json!({"reason": "Go on"});
+    let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    a.pump(Duration::from_millis(500)).await;
+    let s = a.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
+    end_by(&mut a, "stop").await;
+    b.assert_statuses(&a);
+
+    // A person is not taken past it by going on either, but by a reason.
+    let (mut c, _) = b.service_and_agent(&near, rows()).await;
+    c.ok("mimo_random.identification.load", set.clone()).await;
+    let s = start_on_a_set(&mut c).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
+    let e = c.refused("mimo_random.proceed", json!({})).await;
+    assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+    let why = json!({"reason": "The bracket was looked at"});
+    c.ok("mimo_random.model.acknowledge", why).await;
+    let s = wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let word = &s["setup_hold"]["acknowledged"];
+    assert_eq!(word["by"], "Shell (controller)", "{s}");
+    assert_eq!(word["reason"], "The bracket was looked at", "{s}");
+    assert_eq!(word["recorded_in"], json!(b.registers()), "{s}");
+    end_by(&mut c, "stop").await;
+    b.assert_statuses(&c);
+    goes_on(c, set).await;
+}
+
+/// The register could not be written when the hold was raised, so only the ledger beside the
+/// one folder has it. A service started later finds it there, whichever model it loads first.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_only_the_ledger_took_is_met_after_a_restart() {
+    let b = Bench::new("restart");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let (near, quieter) = near_the_gate(&b);
+    let second = b.dir.join("models/second");
+    let second_hash = b.store(&same).await;
+    std::fs::rename(b.model(), &second).unwrap();
+    let hash = b.store(&same).await;
+    let (mut c, _) = b.service_and_agent(&near, rows()).await;
+    c.ok("mimo_random.model.load", unsaid(&b, &b.model(), &hash))
+        .await;
+    start(&mut c).await;
+    b.register_writable(false);
+    let m = check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    assert_eq!(m["checks"][0]["ledger_seq"], 1, "{m}");
+    end_by(&mut c, "stop").await;
+    let raised_on = b.ledger()[0]["run"]["run_uid"].clone();
+    b.register_writable(true);
+
+    // This process still remembers the hold for the data root it was raised under. A service
+    // started later does not, which another name of the same folder shows.
+    let again = Bench {
+        dir: b.dir.with_extension("again"),
+        schema: Schema::load(),
+    };
+    std::fs::remove_file(&again.dir).ok();
+    std::os::unix::fs::symlink(&b.dir, &again.dir).unwrap();
+    let (mut c, _) = again.service_with(&near, rows(), quieter).await;
+    // While that ledger cannot be used, whether it has a hold is not known, and the setup is held.
+    let ledger = b.dir.join("models/bracket.ledger.json");
+    let whole = std::fs::read(&ledger).unwrap();
+    std::fs::write(&ledger, &whole[..200]).unwrap();
+    let look = preview_of(&unsaid(&again, &second, &second_hash));
+    let r = c.ok("mimo_random.model.preview", look).await;
+    let problem = r["preview"]["ledger"]["problem"].as_str().unwrap();
+    assert!(problem.contains("could not be read"), "{problem}");
+    std::fs::write(&ledger, &whole).unwrap();
+    let r = c
+        .ok(
+            "mimo_random.model.load",
+            unsaid(&again, &second, &second_hash),
+        )
+        .await;
+    let open = &r["model"]["history"]["open_hold"];
+    assert_eq!(open["run_uid"], raised_on, "{r}");
+    // It is in the register from now on, though the ledger goes.
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::remove_dir_all(b.model()).unwrap();
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    assert_holds(&mut c, &m).await;
+    end_by(&mut c, "stop").await;
+    again.assert_statuses(&c);
+}
+
+/// A hold raised on a copy is the original's too, and stays when the copy is deleted until a
+/// person has answered it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_raised_on_a_copy_outlives_the_copy() {
+    let b = Bench::new("copy-gone");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&same).await;
+    let mut moved = plain();
+    moved.modes[MOVED_MODE].f_hz *= 0.95;
+    let moved = structure_file(&b.dir, "moved", &moved);
+    let copy = b.dir.join("models/copy");
+    copy_folder(&b.model(), &copy);
+    let (mut c, _) = b.service_and_agent(&moved, rows()).await;
+    c.ok(
+        "mimo_random.model.load",
+        load_from(&b, &copy, &hash, "step"),
+    )
+    .await;
+    let m = start_and_check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    end_by(&mut c, "stop").await;
+    let name = std::fs::canonicalize(&copy).unwrap().display().to_string();
+    let name = name.trim_start_matches(r"\\?\").to_owned();
+    std::fs::remove_dir_all(&copy).unwrap();
+    std::fs::remove_file(b.dir.join("models/copy.ledger.json")).unwrap();
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "start_at_level"))
+        .await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains(&name), "{words}");
+    acknowledge(&mut c).await;
+    end_by(&mut c, "abort").await;
+    b.assert_statuses(&c);
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    end_by(&mut c, "abort").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_gauge_that_could_not_be_judged_is_named_and_never_current() {
     let b = Bench::new("quiet");
     let (table, setup) = with_a_limit();
-    // The limit channel hardly moves, and every channel has the same noise on it.
-    let (path, _) = structure_file(&b.dir, "bracket", &five_gauges(0.01));
-    let mut p: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    p["noise_rms"] = json!(0.0005);
-    let text = p.to_string();
-    std::fs::write(&path, &text).unwrap();
-    let digest = Sha256::digest(text.as_bytes());
-    let structure = (path, digest.iter().map(|b| format!("{b:02x}")).collect());
+    let structure = with_a_quiet_limit(&b.dir, "bracket", 0.0005);
     let hash = b.store_with(&structure, table.clone(), setup.clone()).await;
     let (mut c, _) = b.service_with(&structure, table, setup).await;
     c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
@@ -1242,6 +2519,10 @@ async fn a_gauge_that_could_not_be_judged_is_named_and_never_current() {
     assert_eq!(check["reading"]["gauges_not_judged"], json!([9]), "{check}");
     let words = check["message"].as_str().unwrap();
     assert!(words.contains("could be judged at channel 9 "), "{words}");
+    // Nothing that was judged has drifted, and no words say that anything has.
+    assert!(words.contains("reads as the model does"), "{words}");
+    assert!(!words.contains("drifted"), "{words}");
+    assert_eq!(m["mode_reason"], Value::Null, "{m}");
     c.ok("mimo_random.abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_statuses(&c);
@@ -1299,51 +2580,8 @@ fn bench_hardware() -> Vec<hertzforge_hal::DiscoveredDevice> {
     ]
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
-    let b = Bench::new("hardware");
-    let structure = structure_file(
-        &b.dir,
-        "bracket",
-        &softening(StandardPlant::Modal4x4.build()),
-    );
-    let simulated = b.store(&structure).await;
-    // The same model, said to be computed from the structure's file.
-    let computed_dir = b.dir.join("models").join("computed");
-    std::fs::create_dir_all(&computed_dir).unwrap();
-    for f in std::fs::read_dir(b.model()).unwrap() {
-        let f = f.unwrap();
-        std::fs::copy(f.path(), computed_dir.join(f.file_name())).unwrap();
-    }
-    let header = computed_dir.join("model.json");
-    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&header).unwrap()).unwrap();
-    let made = h["provenance"].as_object_mut().unwrap();
-    made.insert("made_by".into(), json!("computed"));
-    made.insert(
-        "converted_from".into(),
-        json!({"format": "hertzforge-plant", "sha256": format!("sha256:{}", structure.1)}),
-    );
-    made.remove("run");
-    h["content_hash"] = json!(hertzforge_article_model::content_hash(&h.to_string()).unwrap());
-    std::fs::write(&header, h.to_string()).unwrap();
-    let computed = h["content_hash"].as_str().unwrap().to_owned();
-
-    // Both are taken on the simulator.
-    let mut sim = b.service(&structure, rows()).await;
-    let named = |dir: &Path, hash: &str, mode: &str| {
-        let mut load = b.load(hash, mode);
-        load["path"] = json!(dir);
-        load
-    };
-    let models = [
-        (b.model(), &simulated, "model_simulated", "simulator"),
-        (computed_dir, &computed, "model_computed", "computed"),
-    ];
-    for (dir, hash, ..) in &models {
-        sim.ok("mimo_random.model.load", named(dir, hash, "step"))
-            .await;
-    }
-
+/// A service on that station, with the bench's table and setup.
+async fn on_hardware() -> Client {
     let mut o = options(
         FixedScanner(Ok(bench_hardware())),
         0.0,
@@ -1370,24 +2608,149 @@ async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
     let mut hardware = setup();
     hardware["backend"] = json!({"kind": "ni"});
     c.ok("mimo_random.setup", json!({"setup": hardware})).await;
-    for (dir, hash, reason, word) in &models {
-        let load = named(dir, hash, "step");
-        let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
-        for mode in ["step", "start_at_level"] {
-            let e = c
-                .refused("mimo_random.model.load", named(dir, hash, mode))
-                .await;
-            assert_eq!(e["reason"], *reason, "{mode}: {e}");
-            assert!(e["message"].as_str().unwrap().contains(word), "{e}");
-            let answer = &r["preview"]["modes"][mode];
-            if mode == "step" {
-                assert_eq!(answer["refusal"]["reason"], *reason, "{r}");
-            }
-            assert_eq!(answer["allowed"], false, "{r}");
-        }
-        // Compared with, it stands in for nothing.
-        assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
+    c
+}
+
+/// A copy of the bench's stored model with its provenance edited, and its hash.
+fn remade(b: &Bench, name: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> (PathBuf, String) {
+    let dir = b.dir.join("models").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), dir.join(f.file_name())).unwrap();
     }
+    let header = dir.join("model.json");
+    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&header).unwrap()).unwrap();
+    edit(h["provenance"].as_object_mut().unwrap());
+    h["content_hash"] = json!(hertzforge_article_model::content_hash(&h.to_string()).unwrap());
+    std::fs::write(&header, h.to_string()).unwrap();
+    let hash = h["content_hash"].as_str().unwrap().to_owned();
+    (dir, hash)
+}
+
+fn load_from(b: &Bench, dir: &Path, hash: &str, mode: &str) -> Value {
+    let mut load = b.load(hash, mode);
+    load["path"] = json!(dir);
+    load
+}
+
+/// Step and Start at Level are refused as `reason` by a load and by a preview; Compare is
+/// taken, and nothing else was held.
+async fn assert_only_compared(
+    c: &mut Client,
+    b: &Bench,
+    (dir, hash): (&Path, &str),
+    (reason, word): (&str, &str),
+) {
+    let load = load_from(b, dir, hash, "step");
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    for mode in ["step", "start_at_level"] {
+        let e = c
+            .refused("mimo_random.model.load", load_from(b, dir, hash, mode))
+            .await;
+        assert_eq!(e["reason"], reason, "{mode}: {e}");
+        assert!(e["message"].as_str().unwrap().contains(word), "{e}");
+        let answer = &r["preview"]["modes"][mode];
+        if mode == "step" {
+            assert_eq!(answer["refusal"]["reason"], reason, "{r}");
+        }
+        assert_eq!(answer["allowed"], false, "{r}");
+    }
+    // Compared with, it stands in for nothing.
+    assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
     let s = c.ok("mimo_random.status", json!({})).await;
     assert!(s.get("model").is_none(), "nothing is held: {s}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
+    let b = Bench::new("hardware");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let simulated = b.store(&structure).await;
+    // The same model, said to be computed from the structure's file.
+    let (computed_dir, computed) = remade(&b, "computed", |made| {
+        made.insert("made_by".into(), json!("computed"));
+        made.insert(
+            "converted_from".into(),
+            json!({"format": "hertzforge-plant", "sha256": format!("sha256:{}", structure.1)}),
+        );
+        made.remove("run");
+    });
+    let models = [
+        (b.model(), simulated, "model_simulated", "simulator"),
+        (computed_dir, computed, "model_computed", "computed"),
+    ];
+    let mut sim = b.service(&structure, rows()).await;
+    let mut c = on_hardware().await;
+    for (dir, hash, reason, word) in &models {
+        // Taken on the simulator.
+        sim.ok("mimo_random.model.load", load_from(&b, dir, hash, "step"))
+            .await;
+        assert_only_compared(&mut c, &b, (dir, hash), (reason, word)).await;
+    }
+}
+
+/// Until a bench pass has been made, whoever made the model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_run_starts_from_a_stored_model_on_a_hardware_station() {
+    let b = Bench::new("hardware-off");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    b.store(&structure).await;
+    // As a hardware station would have measured it.
+    let (dir, hash) = remade(&b, "measured", |made| {
+        made.insert("source".into(), json!("HARDWARE"));
+    });
+    let mut c = on_hardware().await;
+    assert_only_compared(&mut c, &b, (&dir, &hash), ("model_hardware_off", "bench")).await;
+    c.ok(
+        "mimo_random.model.load",
+        load_from(&b, &dir, &hash, "compare"),
+    )
+    .await;
+}
+
+/// Nothing made from a model is played on a hardware station: the check after the run is a
+/// burst scaled by the model, so it is refused there with Compare too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_check_burst_from_a_model_is_played_on_a_hardware_station() {
+    let b = Bench::new("hardware-after");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let simulated = b.store(&structure).await;
+    let (dir, measured) = remade(&b, "measured", |made| {
+        made.insert("source".into(), json!("HARDWARE"));
+    });
+    let mut sim = b.service(&structure, rows()).await;
+    let mut c = on_hardware().await;
+    for (dir, hash) in [(b.model(), simulated), (dir, measured)] {
+        let mut load = load_from(&b, &dir, &hash, "compare");
+        load["check_after"] = json!(true);
+        // The simulator has nothing to protect.
+        sim.ok("mimo_random.model.load", load.clone()).await;
+        let e = c.refused("mimo_random.model.load", load.clone()).await;
+        assert_eq!(e["reason"], "model_hardware_off", "{e}");
+        assert!(
+            e["message"].as_str().unwrap().contains("check_after"),
+            "{e}"
+        );
+        let s = c.ok("mimo_random.status", json!({})).await;
+        assert!(s.get("model").is_none(), "nothing is held: {s}");
+        load["check_after"] = json!(false);
+        c.ok("mimo_random.model.load", load).await;
+        // The setup sent again lets the model go.
+        let mut hardware = setup();
+        hardware["backend"] = json!({"kind": "ni"});
+        c.ok("mimo_random.setup", json!({"setup": hardware})).await;
+    }
 }

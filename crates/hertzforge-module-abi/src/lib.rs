@@ -420,11 +420,17 @@ pub enum StationClass {
     Dt9837Emulated,
     /// The DT9837A backend on a physical card. Runs are marked HARDWARE.
     Dt9837Real,
+    /// The LAN-XI backend on its emulator, a module played on this machine over the
+    /// same sockets. Held to every hardware rule, and its runs are marked SIM.
+    LanxiEmulated,
+    /// The LAN-XI backend on a physical module. Runs are marked HARDWARE.
+    LanxiReal,
 }
 
 impl StationClass {
-    /// Is this a HARDWARE station (`NI-SIM`, `NI-REAL`, `DT9837-EMU`, `DT9837-REAL`)?
-    /// The abort-latency rule binds these and exempts `HertzforgeSim`.
+    /// Is this a HARDWARE station (`NI-SIM`, `NI-REAL`, `DT9837-EMU`, `DT9837-REAL`,
+    /// `LANXI-EMU`, `LANXI-REAL`)? The abort-latency rule binds these and exempts
+    /// `HertzforgeSim`.
     ///
     /// Written as a full match with no wildcard on purpose: a station class added
     /// later does not compile until it is placed here, so it can never fall through
@@ -434,7 +440,9 @@ impl StationClass {
             StationClass::NiSimulated
             | StationClass::NiReal
             | StationClass::Dt9837Emulated
-            | StationClass::Dt9837Real => true,
+            | StationClass::Dt9837Real
+            | StationClass::LanxiEmulated
+            | StationClass::LanxiReal => true,
             StationClass::HertzforgeSim => false,
         }
     }
@@ -448,6 +456,8 @@ impl fmt::Display for StationClass {
             StationClass::NiReal => write!(f, "NI-REAL"),
             StationClass::Dt9837Emulated => write!(f, "DT9837-EMU (emulated)"),
             StationClass::Dt9837Real => write!(f, "DT9837-REAL"),
+            StationClass::LanxiEmulated => write!(f, "LANXI-EMU (emulated)"),
+            StationClass::LanxiReal => write!(f, "LANXI-REAL"),
         }
     }
 }
@@ -1368,6 +1378,8 @@ mod tests {
             StationClass::NiReal,
             StationClass::Dt9837Emulated,
             StationClass::Dt9837Real,
+            StationClass::LanxiEmulated,
+            StationClass::LanxiReal,
         ] {
             let err = arm_gate(
                 &caps,
@@ -1395,6 +1407,8 @@ mod tests {
             StationClass::NiReal,
             StationClass::Dt9837Emulated,
             StationClass::Dt9837Real,
+            StationClass::LanxiEmulated,
+            StationClass::LanxiReal,
         ] {
             assert_eq!(
                 arm_gate(
@@ -1431,6 +1445,8 @@ mod tests {
         assert!(StationClass::NiReal.is_hardware());
         assert!(StationClass::Dt9837Emulated.is_hardware());
         assert!(StationClass::Dt9837Real.is_hardware());
+        assert!(StationClass::LanxiEmulated.is_hardware());
+        assert!(StationClass::LanxiReal.is_hardware());
     }
 
     /// A capture-only run has no drive path, so the abort rule does not bind it

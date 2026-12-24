@@ -25,8 +25,12 @@
 //!   multiple coherence the core gives with the updated FRF.
 //! - **Buzz cross terms** are the buzz-test law's ([`crate::buzz_reference`]): the
 //!   reference's autospectra with the identification's coherence and phase, pairs
-//!   under a coherence floor left independent. The law then fits that reference's
-//!   cross terms band by band.
+//!   under a coherence floor left independent. The law then controls to that
+//!   reference's cross terms band by band.
+//!
+//! With cross terms as targets, a band is solved directly over realizable drives, with
+//! a price on drive energy; `cross_solve` set to `fit` runs the earlier regularized fit,
+//! whose negative eigenvalues are dropped after it.
 //!
 //! What differs from the law's inputs under Rattlesnake:
 //!
@@ -42,7 +46,8 @@ use crate::spec::{DiagDecl, DiagKind, LawSpec, ParamDecl, ParamKindDecl, ParamVa
 use crate::support::{diag_correction, largest_change_db, workers};
 use crate::BuiltinMimoLaw;
 use hertzforge_law_band_average_math::{
-    band_line_ranges, BandAverage, Frame, KappaRule, Params, Regularization, TfUpdateBlend,
+    band_line_ranges, BandAverage, CrossSolve, Frame, KappaRule, Params, Regularization,
+    TfUpdateBlend,
 };
 use hertzforge_sdm::law::{
     DiagnosticData, DiagnosticValue, LawError, MimoControlLaw, MimoInput, MimoLoopInputs,
@@ -53,7 +58,7 @@ use hertzforge_sdm::{HermitianStack, C64};
 /// The drive in force, for the gain correction's prediction of the response.
 const NEEDS: [MimoInput; 1] = [MimoInput::LastDrive];
 
-/// Where the cross terms the law fits come from.
+/// Where the cross terms the law controls to come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CrossTerms {
     /// None: the autospectra alone.
@@ -448,7 +453,7 @@ fn parameters() -> Vec<ParamDecl> {
         ParamDecl {
             key: "cross_terms",
             label: "Cross terms",
-            help: "Fit the autospectra alone, the reference's cross terms as well, or the \
+            help: "Control the autospectra alone, the reference's cross terms as well, or the \
                    cross terms of the buzz test: the identification's coherence and phase on \
                    the reference's autospectra.",
             kind: ParamKindDecl::Choice {
@@ -466,6 +471,45 @@ fn parameters() -> Vec<ParamDecl> {
             1.0,
             0.1,
         ),
+        ParamDecl {
+            key: "cross_solve",
+            label: "Cross-term solve",
+            help: "With cross terms, how each band is solved. Direct searches only the drives \
+                   that can be played, with a price on drive energy; the threshold rule, drive \
+                   reduction, regularization, fixed threshold and constrained solve do not act \
+                   on it. Its time grows fast with the number of drives: it suits a dozen, \
+                   and with two dozen a solve can outlast the loop. Fit is the regularized \
+                   fit, which drops what cannot be played afterwards.",
+            kind: ParamKindDecl::Choice {
+                options: &["direct", "fit"],
+                default: "direct",
+            },
+        },
+        number(
+            "cross_weight",
+            "Cross-term weight",
+            "In the direct cross-term solve, the weight of each pair's coherence and phase \
+             against each control's level. A larger weight follows the cross terms more \
+             closely and the levels less.",
+            "",
+            0.0,
+            100.0,
+            0.1,
+        ),
+        ParamDecl {
+            key: "drive_price",
+            label: "Drive price",
+            help: "In the direct cross-term solve, the price of drive energy: the mean square \
+                   level error that the energy of equal, uncorrelated drives is worth. A larger \
+                   price gives less drive and a larger error.",
+            kind: ParamKindDecl::Number {
+                unit: "",
+                min: 0.0001,
+                max: 1e3,
+                step: 0.0001,
+                default: 0.0266,
+            },
+        },
     ]
 }
 
@@ -484,7 +528,8 @@ fn diagnostics() -> Vec<DiagDecl> {
             unit: "",
             help: "The threshold of the band each line is in: the bound on the band \
                    sensitivity's condition number that its solve is regularized to. 0 out of \
-                   band and under the plain pseudoinverse.",
+                   band, under the plain pseudoinverse and in the direct cross-term solve, \
+                   which use none.",
             kind: DiagKind::PerLine,
         },
         DiagDecl {
@@ -528,7 +573,7 @@ impl BuiltinMimoLaw for BandAverageLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "band average",
-            version: "2026.11.10",
+            version: "2026.12.23",
             author: "Brandon Zwink",
             summary: "Solves the inverse in fractional-octave bands: for each band, one drive \
                       cross-spectral matrix, flat across the band, whose band-averaged response \
@@ -536,8 +581,9 @@ impl BuiltinMimoLaw for BandAverageLaw {
                       sensitivity. How correlated the drives are comes out of the solve, so they \
                       can be fully correlated, uncorrelated or partly correlated. Averaging the FRF over each band \
                       before the inverse keeps identification noise from being amplified. A \
-                      threshold per band is chosen by a sweep at the first solve and held; gain \
-                      correction and optional FRF updates then run on the measured response.",
+                      threshold per band is chosen by a sweep at the first solve and held, or, with \
+                      cross terms, each band is solved over realizable drives with a price on \
+                      drive energy; gain correction and optional FRF updates then run on the measured response.",
             params: parameters(),
             diagnostics: diagnostics(),
             shapes: ALL_SHAPES.to_vec(),
@@ -597,6 +643,15 @@ impl BuiltinMimoLaw for BandAverageLaw {
                 "n_e_seed" => p.n_e_seed = positive(v.number(key)?),
                 "cross_terms" => cross = v.choice(key)?.to_string(),
                 "coherence_floor" => floor = v.number(key)?,
+                "cross_solve" => {
+                    p.cross_solve = match v.choice(key)? {
+                        "direct" => CrossSolve::Direct,
+                        "fit" => CrossSolve::Fit,
+                        other => return Err(choice(key, other)),
+                    }
+                }
+                "cross_weight" => p.cross_weight = v.number(key)?,
+                "drive_price" => p.drive_price = v.number(key)?,
                 other => return Err(LawError(format!("parameter `{other}` is not declared"))),
             }
         }

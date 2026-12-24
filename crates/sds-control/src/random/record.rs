@@ -173,7 +173,8 @@ fn station_json(f: &ArmFacts<'_>) -> Value {
 }
 
 /// The manifest's `station`: its kind and class, the station's label and backend,
-/// every device with its model and serial number, its clock, and, for a hardware
+/// every device with its model and serial number (and its firmware, where the backend's
+/// devices state one), its clock, and, for a hardware
 /// station on a service with a data folder, its `calibration` (the status, the
 /// record and the corrections in force; docs/calibration-record.md).
 pub fn station_member(
@@ -186,12 +187,18 @@ pub fn station_member(
         .device_ids
         .iter()
         .zip(provenance.serials.iter())
-        .map(|(id, serial)| {
+        .enumerate()
+        .map(|(k, (id, serial))| {
             let model = devices
                 .iter()
                 .find(|d| &d.id == id)
                 .map_or(Value::Null, |d| Value::from(d.product.as_str()));
-            json!({"id": id, "model": model, "serial": serial})
+            let mut device = json!({"id": id, "model": model, "serial": serial});
+            // Only where the station's devices state one.
+            if let Some(firmware) = provenance.firmware.get(k) {
+                device["firmware"] = Value::from(firmware.as_str());
+            }
+            device
         })
         .collect();
     let clock = match caps.clock {
@@ -207,6 +214,9 @@ pub fn station_member(
         "devices": listed,
         "clock": clock,
     });
+    if let Some(sync) = &provenance.sync {
+        station["sync"] = json!(sync);
+    }
     if let Some(cal) = &provenance.calibration {
         station["calibration"] = serde_json::to_value(cal).unwrap_or(Value::Null);
     }

@@ -143,6 +143,7 @@ fn configured() -> MimoStatus {
         streaming: false,
         record: None,
         model: None,
+        setup_hold: None,
     }
 }
 

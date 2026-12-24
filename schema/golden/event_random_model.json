@@ -37,7 +37,9 @@
       "value": 0.0157
      }
     },
-    "problem": null
+    "open_hold": null,
+    "problem": null,
+    "not_recorded": null
    },
    "source": "SIM",
    "design": {
@@ -113,6 +115,7 @@
      "kind": "before_test",
      "at_unix": 1794750000,
      "verdict": "current",
+     "would_read": null,
      "message": "The response is the model's. The run goes on in step.",
      "alarms": {
       "over_upper_gate": false,
@@ -219,7 +222,6 @@
       "note": "no burst was played: the check of entry 4 stands for this one"
      },
      "ledger_seq": 5,
-     "would_read": null,
      "relied_on": {
       "seq": 4,
       "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
@@ -230,6 +232,7 @@
      "kind": "after_test",
      "at_unix": 1794750900,
      "verdict": "drifted",
+     "would_read": null,
      "message": "The response has drifted a little from the model.",
      "alarms": {
       "over_upper_gate": false,
@@ -333,7 +336,6 @@
       "child_model": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b"
      },
      "ledger_seq": 6,
-     "would_read": null,
      "against_before": {
       "verdict": "current",
       "reading": {

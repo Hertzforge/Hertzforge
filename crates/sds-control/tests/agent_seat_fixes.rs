@@ -586,3 +586,111 @@ async fn a_symlink_out_of_the_data_root_is_refused_in_every_form() {
 async fn a_dangling_symlink_out_of_the_data_root_is_refused_in_every_form() {
     every_path_form("dangling").await;
 }
+
+/// While a virtual limit is in force, the controls it reads are a person's: an agent may
+/// not reorder or re-point them in the setup, nor rename them in the table, which would
+/// change what the limit limits with its own text unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_controls_a_virtual_limit_reads_are_a_persons() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual(600.0)).await;
+    let table = p.ok("channels.get", json!({})).await;
+    let row = |k: u32| {
+        let drive = k > 5;
+        json!({
+            "index": k, "enabled": true, "description": format!("Point {k}"),
+            "role": if drive { "drive" } else if k == 5 { "monitor" } else { "control" },
+            "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+            "units": if drive { "V" } else { "g" }, "sensitivity_mv_per_eu": 100,
+            "range_max": 10, "polarity": "positive", "control_group": null,
+            "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+        })
+    };
+    p.ok(
+        "channels.set",
+        json!({"revision": table["revision"], "channels": (1..=9).map(row).collect::<Vec<_>>()}),
+    )
+    .await;
+    // Four flat, independent controls.
+    let freqs: Vec<f64> = (80..240).map(|k| 2.0 * f64::from(k)).collect();
+    let one = [1e-4, 0.0, 0.0, 0.0, 1e-4, 0.0, 0.0, 1e-4, 0.0, 1e-4];
+    let re: Vec<f64> = freqs.iter().flat_map(|_| one).collect();
+    let setup = |controls: [u32; 4], limits: Value| {
+        json!({
+            "title": "Lean",
+            "channels": {
+                "controls": controls.map(|c| json!({"channel": c})),
+                "drives": (6..=9).map(|d| json!({"channel": d, "ceiling_vrms": 2})).collect::<Vec<_>>(),
+                "virtual_limits": limits,
+            },
+            "reference": {"kind": "inline", "freqs_hz": freqs, "n": 4, "re": re,
+                          "im": vec![0.0; re.len()]},
+            "estimation": {"fs_hz": 4096, "n_pts": 2048, "frames_per_loop": 64},
+            "schedule": {"mode": "auto", "levels": [{"db": 0}], "full_level_s": 60},
+            "backend": {"kind": "sim"},
+        })
+    };
+    let lean = json!([{"label": "Lean", "weights": [1, -1, 0, 0], "ceiling": 1}]);
+    p.ok(
+        "mimo_random.setup",
+        json!({"setup": setup([1, 2, 3, 4], lean.clone())}),
+    )
+    .await;
+    connected(&mut p).await;
+    hand_off(&mut p, 2, "until_taken_back", json!([])).await;
+    let e = a
+        .refused(
+            "mimo_random.setup",
+            json!({"setup": setup([3, 4, 1, 2], lean.clone())}),
+        )
+        .await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
+    assert_eq!(
+        e["detail"]["fields"],
+        json!([
+            "channels.controls[0].channel",
+            "channels.controls[1].channel",
+            "channels.controls[2].channel",
+            "channels.controls[3].channel"
+        ])
+    );
+    // The names, by which a reference's limited motions find their channels.
+    let table = a.ok("channels.get", json!({})).await;
+    let rows = table["channels"].as_array().unwrap().clone();
+    let set = |at: usize, key: &str, v: Value| {
+        let mut rows = rows.clone();
+        rows[at][key] = v;
+        json!({"revision": table["revision"], "channels": rows})
+    };
+    for (key, v, field) in [
+        ("description", json!("Point 2"), "description"),
+        ("node", json!(12), "analysis.node"),
+        ("direction", json!("X+"), "analysis.direction"),
+    ] {
+        let e = a.refused("channels.set", set(0, key, v)).await;
+        assert_eq!(e["reason"], "protected_setting", "{key}: {e}");
+        assert_eq!(
+            e["detail"]["fields"],
+            json!([format!("channels[0].{field}")])
+        );
+    }
+    // A row no limit reads keeps its words the agent's to change.
+    a.ok("channels.set", set(4, "description", json!("the top")))
+        .await;
+    p.ok("seat.take_back", json!({})).await;
+    // With the limit taken out by a person, the order is the agent's again.
+    p.ok(
+        "mimo_random.setup",
+        json!({"setup": setup([1, 2, 3, 4], json!([]))}),
+    )
+    .await;
+    hand_off(&mut p, 2, "until_taken_back", json!([])).await;
+    a.ok(
+        "mimo_random.setup",
+        json!({"setup": setup([3, 4, 1, 2], json!([]))}),
+    )
+    .await;
+    p.ok("seat.take_back", json!({})).await;
+}
