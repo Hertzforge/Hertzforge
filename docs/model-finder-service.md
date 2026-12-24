@@ -12,7 +12,9 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 
 1. **Channels.** Set the channel table: at least one enabled `control` row and one enabled `drive`
    row. A gauge with a response limit is an enabled `monitor` row that the configuration names under
-   `channels.limits`. Every other enabled input is measured and stored with the model.
+   `channels.limits`. Every other enabled input is measured and stored with the model. A gauge with a
+   limit that does not rise out of its noise floor in the first survey is named in the log's notes:
+   its limit stops nothing if the gauge is dead.
 2. **Configure** (`model_finder.configure`). The configuration names the controls and drives, the
    frame, and the series of tests the model is for. With `dry_run` it is judged and not kept. The
    answer has the check and the plan.
@@ -95,7 +97,8 @@ was refused before it was played, or an input overloaded. `outcome.message` give
 
 **The exposure.** `exposure.ceiling_s` is the time spent so far as seconds at the ceiling, by power
 as measured. `budget_s` is the budget in force and `left_s` what remains of it. Without one
-configured it is three times the plan.
+configured it is three times the plan. While a control gives readings that are not numbers, the drive
+is counted at the ceiling.
 
 **The model.** `model` has the folder and the content hash once the run has stored it.
 
@@ -129,7 +132,7 @@ takes.
 | `not_judged` | The averages of the last step scatter too much to judge it | Goes to the next level | Goes to the closing survey |
 | `far_over` | A burst read far over a response limit | Goes to the closing survey: no higher level is played | The same |
 | `not_reached` | A level was tried as often as allowed | Goes to the closing survey | The same |
-| `overloaded` | An input overloaded | Plays the part again | Goes to the closing survey |
+| `overloaded` | An input overloaded, or gave a reading that is not a number | Plays the part again | Goes to the closing survey |
 | `survey_over_limit` | A survey passed a limit | Plays the part again | Goes to the closing survey |
 
 `hold.actions` says which of the two the run takes now. `end_climb` is not offered until both opening

@@ -9821,7 +9821,8 @@ not in the configuration, so a saved setup never carries one turned off.
 
 A configuration whose shape is wrong is refused `bad_params` naming the field. Its content is
 judged in `check`; a `configure` with errors is refused `config_invalid` with the check as `detail`
-and replaces nothing.
+and replaces nothing. Every number but the seed is under 2^53 in size, the most a stored
+model holds.
 
 ```
 {"ok":true,"errors":[],"warnings":[{"reason":"plan_note","message":"..."}],
