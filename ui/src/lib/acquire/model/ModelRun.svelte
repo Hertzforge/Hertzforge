@@ -37,7 +37,7 @@
 		{#if model.holding}<p role="status" data-testid="model-run-waits">{model.holdWhy}</p>{/if}
 		<p>{modelName(m)}</p>
 		{#if !compact && !model.holding && !model.playing}
-			<p class="more">{m.held && ended && !used ? `The run ended before it used the model.${forReason ? ' The hold stays open for the next run.' : ''}` : m.held ? `The run ${ended ? 'used' : 'uses'} the stored FRF, unchanged throughout.` : `The run ${ended ? 'used' : 'uses'} its own identification and nothing of the model.`}</p>
+			<p class="more">{m.held && ended && !used ? `The run ended before it used the model.${m.hold ? ' The hold stays open for the next run.' : ''}` : m.held ? `The run ${ended ? 'used' : 'uses'} the stored FRF, unchanged throughout.` : `The run ${ended ? 'used' : 'uses'} its own identification and nothing of the model.`}</p>
 		{/if}
 		<dl>
 			<div><dt>Mode</dt><dd>{MODE_WORDS[m.mode_in_force].label}{m.mode_in_force !== m.mode ? `, asked for ${MODE_WORDS[m.mode].label}` : ''}</dd></div>

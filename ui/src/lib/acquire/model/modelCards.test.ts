@@ -232,7 +232,7 @@ describe('the level while the check plays', () => {
 describe('a run stopped at its check', () => {
 	const side = (model: ModelStatus) => text(render(ModelRun, { props: { model: screen({ state: 'finished', phase: 'stopped', model }).model } }).body);
 	it('does not say it used the model, and says the hold stays open', () => {
-		const held = copy({ held: true, mode: 'step', mode_in_force: 'step', waiting: 'acknowledge', hold: { because: ['over_upper_gate'], message: 'Over.' } as never });
+		const held = copy({ held: true, mode: 'step', mode_in_force: 'step', waiting: null, hold: { because: ['over_upper_gate'], message: 'Over.' } as never });
 		expect(side(held)).toMatch(/Stored Model Not Used.*ended before it used the model\. The hold stays open for the next run/);
 		expect(side({ ...held, checks: [], hold: null, waiting: 'check' } as never)).toMatch(/ended before it used the model\./);
 		expect(side({ ...held, hold: null, waiting: null } as never)).toMatch(/used the stored FRF/);
