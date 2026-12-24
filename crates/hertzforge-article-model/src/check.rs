@@ -303,11 +303,13 @@ pub struct Alarms {
     pub common_gain: bool,
     /// The change is at one gauge ([`Pattern::OneGauge`]).
     pub one_gauge: bool,
+    /// A resonance came or went, however little it changes the bands.
+    pub resonance: bool,
 }
 
 impl Alarms {
     pub fn any(&self) -> bool {
-        self.over_upper_gate || self.common_gain || self.one_gauge
+        self.over_upper_gate || self.common_gain || self.one_gauge || self.resonance
     }
 }
 
@@ -320,8 +322,14 @@ impl Judgment {
             over_upper_gate: self.reading.as_ref().is_some_and(|r| self.gates.is_over(r)),
             common_gain: found(Pattern::CommonGain),
             one_gauge: found(Pattern::OneGauge),
+            resonance: self.reading.as_ref().is_some_and(came_or_went),
         }
     }
+}
+
+/// Whether a resonance is in the reading that the model has not, or the other way around.
+fn came_or_went(r: &Reading) -> bool {
+    !r.resonances_appeared.is_empty() || !r.resonances_gone.is_empty()
 }
 
 /// The gates from a setup's own repeatability: the reading of the second opening survey against
@@ -408,6 +416,9 @@ pub struct GaugeReading {
 pub struct Check {
     /// The worse of the whole reading's verdict and each gauge's.
     pub verdict: Verdict,
+    /// The verdict there would have been on the model's own setup; `verdict` unless that is
+    /// [`Verdict::ComparedOnly`].
+    pub if_same: Verdict,
     /// Absent only when no gauge was left to compare, or the averages do not exceed the drives.
     /// Its two members that name gauges by channel are filled in by [`Check::judgment`]; here
     /// they are absent and [`Check::gauges`] has what they are made from.
@@ -623,6 +634,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         };
         Check {
             verdict,
+            if_same: verdict,
             reading: None,
             gauges: Vec::new(),
             alarms: Alarms::default(),
@@ -710,7 +722,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let numbered = name_gauges(&mut judged_reading, &own, |g| Ok::<_, Infallible>(g as u32));
     let Ok(()) = numbered;
     let judged = input.gates.judge(&judged_reading);
-    let came_or_went = !resonances.appeared.is_empty() || !resonances.gone.is_empty();
+    let came_or_went = came_or_went(&judged_reading);
     // The whole reads over the lower gate, noise alone could have made it, and no gauge says more.
     let in_noise = worst.value >= input.gates.current_below
         && worst.value < NOISE_MARGIN * noise
@@ -721,12 +733,11 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         sorting.extend(not_judged.map(|g| gauge_fault(Pattern::GaugeNotJudged, g.gauge)));
     }
 
-    let verdict = if has_fault {
+    let unusable = has_fault || burst_lost || burst_short;
+    let if_same = if has_fault {
         Verdict::NotJudgedSetup
     } else if burst_lost || burst_short {
         Verdict::NotJudgedBurst
-    } else if input.setup != SetupState::Same {
-        Verdict::ComparedOnly
     } else if input_gain {
         Verdict::NotJudgedSetup
     } else if in_noise {
@@ -734,13 +745,20 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     } else {
         judged
     };
+    let verdict = if input.setup == SetupState::Same || unusable {
+        if_same
+    } else {
+        Verdict::ComparedOnly
+    };
     let alarms = Alarms {
         over_upper_gate: input.gates.is_over(&judged_reading),
         common_gain: input_gain,
         one_gauge: sorting.iter().any(|f| f.pattern == Pattern::OneGauge),
+        resonance: came_or_went,
     };
     Ok(Check {
         verdict,
+        if_same,
         reading: Some(reading),
         gauges: own,
         alarms,

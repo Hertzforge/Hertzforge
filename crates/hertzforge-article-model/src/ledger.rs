@@ -334,6 +334,33 @@ impl Ledger {
         entries.find(|e| e.setup == SetupState::Same)
     }
 
+    /// The newest hold that nobody has answered for the unit `serial`: a check that stopped its
+    /// run for a person with something to look at ([`crate::check::Alarms`]), with no later entry
+    /// for the unit in which a person accepted it or the run took the model. A serial number that
+    /// is not stated, here or in an entry, may be any unit's.
+    pub fn open_hold(&self, serial: Option<&str>) -> Option<&Entry> {
+        fn of(e: &Entry) -> Option<&str> {
+            e.checked.unit_serial.as_deref()
+        }
+        let one_unit = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
+        let answers = |e: &Entry, held: &Entry| {
+            use ActionKind::{AcceptedByPerson, BurstRefresh, LadderRun, ModelUsed};
+            matches!(
+                e.action.kind,
+                AcceptedByPerson | ModelUsed | LadderRun | BurstRefresh
+            ) && one_unit(of(e), of(held))
+                && one_unit(of(e), serial)
+        };
+        let mut newest = self.entries.iter().enumerate().rev();
+        let open = newest.find(|&(k, held)| {
+            held.action.kind == ActionKind::StoppedForPerson
+                && held.judgment().alarms().any()
+                && one_unit(of(held), serial)
+                && !self.entries[k + 1..].iter().any(|e| answers(e, held))
+        });
+        open.map(|(_, held)| held)
+    }
+
     /// Add an entry to a stored ledger's text and return the new text. The entry's
     /// `seq` is set to its place. Every byte of the text up to the end of the last
     /// stored entry is kept as it is. A ledger of a later minor version is refused,

@@ -849,10 +849,11 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
 
-Three findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
+Four findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
-`worst_gauge.value` is above `changed_above`, `sorting` has a `common_gain`, or `sorting` has a
-`one_gauge`.
+`worst_gauge.value` is above `changed_above`, a resonance appeared or went, `sorting` has a
+`common_gain`, or `sorting` has a `one_gauge`. A reading that would be `changed` on the model's own
+setup always has one of the first two.
 
 `extent` has a `kind`, the narrowest of these that holds all of the change:
 
@@ -880,6 +881,13 @@ result), `person` and `note`:
 A `stopped_for_person` entry says in `note` why the run stopped. The entry is written once its action
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
 answers.
+
+**An open hold** is a `stopped_for_person` entry with one of those four findings, and no later
+entry of the unit that is `accepted_by_person`, `model_used`, `ladder_run` or `burst_refresh`. A
+later reading that used nothing does not close it, whatever it says: near a gate one check reads
+over it and the next under it. A unit whose serial number is not stated, in the entry or on the
+station, may be the one held. The next test that would use the model on that unit holds for a person
+too.
 
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the
