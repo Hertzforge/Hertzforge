@@ -57,6 +57,8 @@ const LOW_CONTROL_DB: f64 = 30.0;
 /// under its limit, dB, or for this many frame lengths.
 const AT_REST_DB: f64 = -20.0;
 const MOST_REST: usize = 12;
+/// How far past the cut's own threshold a reading is that no retry is played after, dB.
+const FAR_OVER_DB: f64 = 6.0;
 
 /// Why a call could not do what was asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +118,9 @@ pub enum Hold {
     NotRepeatable,
     /// A level was tried as often as allowed and each burst was held or cut under it.
     NotReached { asked_db: f64 },
+    /// A burst was cut with its response so far over a limit that the article is not the
+    /// one the model describes. No higher level is played.
+    FarOver(WorstMeasured),
     /// An input was overloaded, so what it measured cannot be used.
     Overloaded(Vec<u32>),
     /// A survey ran into a response limit.
@@ -623,8 +628,11 @@ impl ModelFinder {
         self.note(format!("Continued after a hold: {}", reason.trim()));
         self.tries = 0;
         match hold {
-            Hold::NotReached { .. } => {
+            Hold::NotReached { .. } | Hold::FarOver(_) => {
                 // The level stays out of reach: go to the closing survey.
+                if matches!(hold, Hold::FarOver(_)) {
+                    self.ending = Some(Ending::Stopped);
+                }
                 self.rungs.clear();
                 self.next_part();
             }
@@ -1955,6 +1963,7 @@ impl ModelFinder {
         }
         let verdict = burst.verdict.clone();
         let outcome = burst.outcome.clone();
+        let far = p.highest.filter(|(_, over)| *over > FAR_OVER_DB);
         self.bursts.push(burst);
         let reached = self.last.as_ref().map(|(_, db)| *db);
         match outcome {
@@ -1992,6 +2001,16 @@ impl ModelFinder {
                     self.hold(Hold::NotReached {
                         asked_db: self.rungs[0].asked_db,
                     });
+                    return Ok(());
+                }
+                if let (BurstOutcome::Cut { .. }, Some((at, _))) = (&outcome, far) {
+                    self.rungs.clear();
+                    self.note(format!(
+                        "A burst was cut with a line {:.0} dB over its limit on {} frames. The model \
+                         does not describe the article as it is. The climb is over.",
+                        at.at.over_db, at.frames
+                    ));
+                    self.hold(Hold::FarOver(at));
                     return Ok(());
                 }
                 if matches!(outcome, BurstOutcome::Cut { .. }) {

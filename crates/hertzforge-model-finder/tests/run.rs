@@ -467,9 +467,9 @@ fn first_cut(bursts: &[Burst]) -> usize {
 
 #[test]
 fn no_burst_asks_for_a_level_one_was_cut_at() {
-    let c = jumps(20.0, 2.0);
+    let c = jumps(3.0, 2.0);
     let mut cfg = c.config();
-    // The exposure is counted from the response, which is 20 times what was planned.
+    // The exposure is counted from the response, which is 3 times what was planned.
     cfg.exposure_budget_s = Some(1e4);
     let bursts = bursts_past_holds(&c, cfg.clone());
     let at = first_cut(&bursts);
@@ -501,6 +501,25 @@ fn the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit() 
     let early = c.config().protections.measured_limit.unwrap().early_db;
     let (now, before) = (with(early), with(0.0));
     assert!(now < before, "{now} s against {before} s");
+}
+
+#[test]
+fn a_cut_far_over_a_limit_ends_the_climb() {
+    let c = jumps(20.0, 2.0);
+    let mut cfg = c.config();
+    cfg.exposure_budget_s = Some(1e4);
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let FinderState::Held(Hold::FarOver(at)) = f.state().clone() else {
+        panic!("{:?}", f.state());
+    };
+    assert!(at.at.over_db > 10.0 && at.frames <= 2, "{at:?}");
+    let played = f.bursts().len();
+    f.continue_with("take the closing survey").unwrap();
+    run(&mut f);
+    // Whatever the closing survey finds, no burst follows.
+    assert_eq!(f.bursts().len(), played);
+    assert_eq!(f.ending(), Some(&Ending::Stopped));
 }
 
 /// A structure whose response jumps by `gain` when the drive first passes a voltage.
@@ -1056,7 +1075,7 @@ fn a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances
 
 #[test]
 fn after_a_cut_the_article_rings_down_before_the_next_burst() {
-    let mut c = jumps(20.0, f64::INFINITY);
+    let mut c = jumps(3.0, f64::INFINITY);
     // Ten times lighter damping rings on for longer than the engine's own pause.
     for s in [&mut c.structure, &mut c.after.as_mut().unwrap().0] {
         s.modes.iter_mut().for_each(|m| m.zeta *= 0.1);

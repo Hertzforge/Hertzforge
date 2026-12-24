@@ -866,6 +866,7 @@ hertzforge-model-finder  tests/run.rs  the_response_to_the_expected_drive_cuts_b
 hertzforge-model-finder  tests/run.rs  a_gross_excess_cuts_in_the_frame_length_it_comes_in  drive-abort  a gross excess cuts within a frame length
 hertzforge-model-finder  tests/run.rs  a_drive_over_its_abort_level_ends_the_run_at_once  drive-abort  the drive rms abort
 hertzforge-model-finder  tests/run.rs  going_on_from_a_level_not_reached_ends_the_climb  envelope  a level not reached is not tried after a hold
+hertzforge-model-finder  tests/run.rs  a_cut_far_over_a_limit_ends_the_climb  envelope  a cut far over a limit ends the climb
 hertzforge-model-finder  tests/run.rs  after_a_cut_no_line_is_driven_as_hard_as_it_was  envelope  after a cut every line is driven less
 hertzforge-model-finder  tests/run.rs  a_setting_that_takes_a_protection_away_is_refused_or_named  envelope  a gutted protection is refused or named
 hertzforge-model-finder  tests/run.rs  a_step_that_can_not_be_judged_holds_the_climb  envelope  a step that cannot be judged holds

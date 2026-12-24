@@ -7,7 +7,7 @@
 //! `<set>` is `within` for the comparison of a burst's parts, or one that settings may be
 //! tried on: `development`, `breaks`, which holds only structures that break in, or
 //! `scored`, which an earlier experiment scored. `<folder>` receives `steps.csv`, one row for each
-//! step judged, and `surveys.csv`, one for each pair of opening surveys. The same set
+//! step judged, and `surveys.csv`, one for each pair of opening surveys, `stopped` where the run ended before it had them. The same set
 //! gives the same files. `[structures]` keeps the ones whose name holds one of the words, and
 //! `[changes]` the changes named, `none` among them; `drop_3@` keeps only those made during
 //! a burst.
@@ -20,7 +20,7 @@ mod common;
 
 use common::{changed, state, Case, Changing, Family, Grid, Recipe, State, Target};
 use hertzforge_hal_sim::jointed::JointedPlant;
-use hertzforge_model_finder::{FinderState, Hold, LevelRecord};
+use hertzforge_model_finder::{FinderState, Hold, LevelRecord, ModelFinder};
 use hertzforge_sdm::HermitianStack;
 use std::fmt::Write;
 use std::path::Path;
@@ -169,6 +169,12 @@ fn scored(
     // measured there before the frame length it came in.
     let mut came: Option<(usize, f64, usize)> = None;
     let (mut holds, mut survey) = (0, String::new());
+    // An engine that stops for a cause it names ends the run, which its state then says.
+    let step = |f: &mut ModelFinder| {
+        if let Err(e) = f.step(1.7e9) {
+            eprintln!("stopped: {e}");
+        }
+    };
     loop {
         let judged = f.bursts().len().checked_sub(1);
         let past = at.is_some_and(|at| judged.is_some_and(|b| b >= at));
@@ -205,7 +211,7 @@ fn scored(
                         place.map_or(0, |p| p.1),
                     ));
                 }
-                f.step(1.7e9).unwrap();
+                step(&mut f);
                 if came.is_none() && switch.load(Ordering::Relaxed) {
                     let now = f.playing_at().or(place).unwrap_or((0.0, 0));
                     let frames = place.filter(|p| p.0 == now.0).map_or(0, |p| p.1);
@@ -216,9 +222,9 @@ fn scored(
                 if *n == 2 && at.is_none() && change != "none" {
                     switch.store(true, Ordering::Relaxed);
                 }
-                f.step(1.7e9).unwrap();
+                step(&mut f);
             }
-            FinderState::Noise => f.step(1.7e9).map(|_| ()).unwrap(),
+            FinderState::Noise => step(&mut f),
             _ => break,
         }
         while switched.len() < f.levels().len() {
@@ -237,10 +243,10 @@ fn scored(
     let reading = reading.unwrap_or(f64::NAN);
     let surveys = format!(
         "{about},{},{reading:.4},{:.4}\n",
-        if survey.is_empty() {
-            "matched"
-        } else {
-            &survey
+        match (survey.as_str(), f.state()) {
+            ("", FinderState::Done(_)) if reading.is_nan() => "stopped",
+            ("", _) => "matched",
+            (held, _) => held,
         },
         f.repeat_noise(),
     );

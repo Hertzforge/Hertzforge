@@ -193,6 +193,8 @@ struct Replay {
     /// How far the last level's readings with three signals lie apart.
     spread_db: f64,
     dose: Dose,
+    /// Seconds at levels whose worst line replays 6 and 10 dB or more over the limit.
+    far_s: [f64; 2],
 }
 
 /// A burst replayed through the levels it was at, in each state of the structure it was
@@ -206,7 +208,7 @@ fn burst_replayed(case: &Case, b: &Burst, stood: &[(f64, bool)], limit: &[f64]) 
     let (band, frame_s) = (case.grid.band(), 1.0 / case.grid.df());
     let lines = (band.1 - band.0) * watched;
     let (mut worst, mut dose) = (f64::NEG_INFINITY, DoseSum::default());
-    let mut last = Vec::new();
+    let (mut last, mut far_s) = (Vec::new(), [0.0; 2]);
     for changed in [false, true] {
         let time = |db: f64| stood.iter().filter(|s| **s == (db, changed)).count();
         if levels.iter().all(|(db, _)| time(*db) == 0) {
@@ -225,6 +227,9 @@ fn burst_replayed(case: &Case, b: &Burst, stood: &[(f64, bool)], limit: &[f64]) 
             let gauges = e.g_rd.rows();
             let over = worst_line(&e.auto, gauges, limit, watched, band).over_db;
             worst = worst.max(over);
+            for (s, least) in far_s.iter_mut().zip([6.0, 10.0]) {
+                *s += f64::from(over >= least) * time(*db) as f64 * frame_s;
+            }
             let ratio = |k: usize| {
                 let (line, gauge) = (band.0 + k / watched, k % watched);
                 e.auto[line * gauges + gauge] / limit[line * watched + gauge]
@@ -246,6 +251,7 @@ fn burst_replayed(case: &Case, b: &Burst, stood: &[(f64, bool)], limit: &[f64]) 
         worst_db: worst.max(most),
         spread_db: most - least,
         dose: dose.worst(),
+        far_s,
     })
 }
 
@@ -404,7 +410,10 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
     let mut run = |f: &mut ModelFinder| {
         while !f.idle() {
             let (burst, at) = (f.bursts().len(), f.playing_at());
-            f.step(1.7e9).unwrap();
+            // An engine that stops for a cause it names ends the run.
+            if let Err(e) = f.step(1.7e9) {
+                eprintln!("{} {arm}: stopped: {e}", case.name);
+            }
             if let Some((db, _)) = at {
                 stood.resize(stood.len().max(burst + 1), Vec::new());
                 stood[burst].push((db, changed.load(Ordering::Relaxed)));
@@ -421,6 +430,11 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
                 .collect::<String>(),
         );
         if holds.len() > 20 {
+            break;
+        }
+        // A closing survey over a limit shows a structure that changed: it is left at that.
+        if f.ending().is_some() {
+            f.end_climb().unwrap();
             break;
         }
         f.continue_with("the study scores every level").unwrap();
@@ -457,7 +471,7 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         let lines = Shaper::ALL.map(|s| b.shaping.lines(s).len());
         writeln!(
             bursts,
-            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3}",
+            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5},{},{},{:.2},{:.3},{:.3},{:.2},{:.3},{:.3},{:.2},{:.2}",
             case.name,
             case.family.name(),
             case.controls,
@@ -489,6 +503,8 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             again.map_or(0.0, |r| r.dose.over_s),
             again.map_or(0.0, |r| r.dose.equivalent_s[0]),
             again.map_or(0.0, |r| r.dose.equivalent_s[1]),
+            again.map_or(0.0, |r| r.far_s[0]),
+            again.map_or(0.0, |r| r.far_s[1]),
         )
         .unwrap();
     }
@@ -561,7 +577,7 @@ const BURSTS: &str = "structure,family,controls,drives,seed,arm,burst,kind,asked
 stage_db,cut_from,worst_db,worst_gauge,worst_hz,worst_frames,worst_expected_db,lines_bound,\
 lines_dips,lines_growth,lines_limit,verdict,time_s,ceiling_s,\
 highest_db,replayed_db,drive_vrms,replay_spread_db,running_db,running_frames,\
-taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s\n";
+taken_over_s,taken_dose4_s,taken_dose8_s,over_s,dose4_s,dose8_s,over_6db_s,over_10db_s\n";
 const RUNS: &str = "structure,family,controls,drives,seed,arm,bursts,worst_db,held,cut,refused,\
 abrupt,reached_db,ceiling_s,first_loop_lines_out_percent,\
 survey_model_lines_out_percent,holds,ended,model,time_s,survey_replayed_db\n";
