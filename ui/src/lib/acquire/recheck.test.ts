@@ -140,16 +140,18 @@ describe('the check of a setup follows the channel table and the station', () =>
 		// The first checks are lost, as when the service is too busy to answer in time.
 		let asked = 0;
 		let busy = true;
+		let asking: unknown = null;
 		const request = client.request.bind(client);
 		client.request = ((m: string, params: Record<string, unknown> = {}, ...rest: []) => {
 			if (m !== method || params.dry_run !== true) return request(m, params, ...rest);
 			asked++;
+			// The screen's own first check may have been answered before the service was busy. An
+			// older answer is not taken once this one is asked for.
+			if (busy && acq === asking) Object.assign(acq, { checkedKey: null });
 			return busy ? new Promise((_, no) => setTimeout(() => no(new Error('no response')), 20)) : request(m, params, ...rest);
 		}) as typeof client.request;
-		const store = make(acq);
+		const store = (asking = make(acq));
 		if (store !== acq) Object.defineProperty(store, 'local', { value: {} });
-		// The screen's own first check may have been answered before the service was busy.
-		else Object.assign(acq, { checkedKey: null });
 		stops.push(store.watch());
 		await until(() => asked > 0, 'the first check');
 		for (let n = 0; n !== asked || store.checking; ) {
