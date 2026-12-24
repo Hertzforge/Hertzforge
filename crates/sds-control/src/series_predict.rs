@@ -116,7 +116,7 @@ fn tolerances_changed(a: &ReferenceSpec, b: &ReferenceSpec, shared: &[(usize, us
                 let y = distance(signed, &b.sdm, line, *w);
                 // A line that is not there is the same as one that was not.
                 let same = x == y || (x.is_nan() && y.is_nan());
-                !same && !((x - y).abs() <= SAME_DISTANCE_DB)
+                !same && ((x - y).is_nan() || (x - y).abs() > SAME_DISTANCE_DB)
             })
         })
     })

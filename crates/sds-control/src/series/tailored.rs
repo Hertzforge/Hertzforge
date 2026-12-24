@@ -253,9 +253,12 @@ fn past_agreed(c: &Notches, what: &str, start: f64, stop: f64, depth_db: f64) ->
         })
 }
 
+/// A notch: where it starts and stops, in Hz, and its depth in dB.
+type Band = (f64, f64, f64);
+
 /// The notches that lie over one another, or beside one another with no line between them, as
 /// the one notch they make: its band, and its depth where they add the most.
-fn joined(test: &Test, mut notches: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
+fn joined(test: &Test, mut notches: Vec<Band>) -> Vec<Band> {
     notches.sort_by(|a, b| a.0.total_cmp(&b.0));
     let line_between = |from: f64, to: f64| {
         test.issued
@@ -263,7 +266,7 @@ fn joined(test: &Test, mut notches: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)
             .flat_map(|c| &c.frequency_hz)
             .any(|f| from < *f && *f < to)
     };
-    let mut groups: Vec<(f64, Vec<(f64, f64, f64)>)> = Vec::new();
+    let mut groups: Vec<(f64, Vec<Band>)> = Vec::new();
     for n in notches {
         match groups.last_mut() {
             Some((stop, group)) if n.0 <= *stop || !line_between(*stop, n.0) => {
