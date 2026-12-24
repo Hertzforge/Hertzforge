@@ -148,6 +148,8 @@ describe('the check of a setup follows the channel table and the station', () =>
 		}) as typeof client.request;
 		const store = make(acq);
 		if (store !== acq) Object.defineProperty(store, 'local', { value: {} });
+		// The screen's own first check may have been answered before the service was busy.
+		else Object.assign(acq, { checkedKey: null });
 		stops.push(store.watch());
 		await until(() => asked > 0, 'the first check');
 		for (let n = 0; n !== asked || store.checking; ) {
