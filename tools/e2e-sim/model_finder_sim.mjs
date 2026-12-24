@@ -11,6 +11,8 @@
 // stops them. The simulator plays a structure of two gauges and one drive from a plant file, faster
 // than real time. Not part of `npm test`.
 //
+// 0. A person's first run, from the setup the screen opens with: it starts with only the article named,
+//    its example values say so, another tab and another workspace show the run, and the abort key ends it.
 // 1. Setup on every tab; the plan and what it costs, from the service. A setup error is said on
 //    its field. The setup is saved by name and opened again. A protection is turned off and on again,
 //    and the ceiling raised, each with a reason. Then a whole climb: the running response of the burst
@@ -293,6 +295,60 @@ async function both(name, prepare = async () => {}) {
 let failed = null;
 
 try {
+	// ---- 0: a person's first run, from the setup the screen opens with -------------------------------
+	const first = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	first.on('weberror', (e) => errors.push(`first: ${e.error().message}`));
+	// a service of its own, as a person first meets it: its own channel table and no structure given
+	const firstPort = await freePort();
+	const fresh = start('sds-control (first run)', exe, ['--simulate', '--port', String(firstPort)], { env: ENV });
+	await waitFor('the first control service', () => fresh.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+	const firstUrl = url('light').replace(`:${servicePort}/`, `:${firstPort}/`);
+	light = await openScreen(first, firstUrl, true);
+	check('the first screen says what the run does to the article', /shakes the article/.test(await text(light, 'mf-does')), await text(light, 'mf-does'));
+	const top = () => light.evaluate(() => [...document.querySelectorAll('*')].filter((e) => e.scrollTop > 0 && getComputedStyle(e).overflowY !== 'auto' && getComputedStyle(e).overflowY !== 'scroll').length);
+	for (const box of (await light.locator('.aq-switch:has(input:enabled):visible').all()).slice(-3)) for (const _ of [1, 2]) await box.click();
+	for (let i = 0; i < 40; i++) await light.keyboard.press('Tab');
+	check('clicking a switch and tabbing through the page leave the shell where it was', (await top()) === 0 && (await tid(light, 'tab-channels').boundingBox()).y > 0);
+	await tid(light, 'tab-channels').click();
+	await tid(light, 'tab-article').click();
+	await fill(tid(light, 'mf-id-design'), 'First Article');
+	await until(light, 'the first setup ready to send', async (p) => (await attr(p, 'proceed-to-run', 'aria-disabled')) !== 'true' && /Not checked yet|Nothing is missing/.test(await tid(p, 'model-finder-screen').innerText()), 30_000);
+	check('a setup the service has not seen says it is not checked', /Not checked yet.*Apply Setup/s.test(await text(light, 'mf-unchecked')), await text(light, 'mf-unchecked'));
+	await tid(light, 'tab-tests').click();
+	check('the values the screen filled in are marked as examples', /Example, Not Yet Set/.test(await text(light, 'mf-example')), await text(light, 'mf-example'));
+	await shot(light, 'first_tests', 'light');
+	await tid(light, 'proceed-to-run').click();
+	await until(light, 'what Start is about to do', (p) => tid(p, 'mf-before').isVisible(), 30_000);
+	check('beside Start: how high, how long, and what ends it', /of the highest test/.test(await text(light, 'mf-before')) && /closing survey/.test(await text(light, 'mf-before')), await text(light, 'mf-before'));
+	await shot(light, 'first_before', 'light');
+	await tid(light, 'act-start').click();
+	await until(light, 'the first survey playing', async (p) => (await attr(p, 'mf-run', 'data-part')) === 'opening_survey_1', 60_000, 50);
+	await until(light, 'the survey counting', async (p) => /Frame \d+ of \d+/.test(await text(p, 'mf-playing')) && !/^0 s/.test(await text(p, 'run-driven')), 30_000);
+	check('a survey counts its frames and the time driven', true, `${await text(light, 'mf-playing')}; ${await text(light, 'run-driven')}`);
+	const ink = await tid(light, 'act-abort').evaluate((e) => [e, e.querySelector('kbd')].map((x) => x && getComputedStyle(x).color + ' on ' + getComputedStyle(x).backgroundColor));
+	const seen = (el) => { const b = el.getBoundingClientRect(); const at = (y) => el.contains(document.elementFromPoint(b.x + b.width / 2, y)); return b.height > 20 && at(b.y + 3) && at(b.bottom - 3); };
+	for (const verb of ['act-stop', 'act-abort']) check(`${verb} is seen whole`, await tid(light, verb).evaluate(seen));
+	await tid(light, 'mf-run').evaluate((e) => e.querySelector('.scroll').scrollTo(0, 9999));
+	check('Abort is still seen whole with the page scrolled to its end', await tid(light, 'act-abort').evaluate(seen));
+	check('Abort is filled and names its key', !/rgba\(0, 0, 0, 0\)$/.test(ink[0]), ink.join('; '));
+	const second = await first.newPage();
+	await second.goto(firstUrl.replace('#acquire', '#signals'));
+	await until(second, 'the live run in the top bar of a second tab', (p) => tid(p, 'run-pill-abort').isEnabled(), 30_000);
+	await shot(second, 'second_tab_live', 'light');
+	await second.close();
+	await light.evaluate(() => (location.hash = '#signals'));
+	await until(light, 'the live run in the top bar of another workspace', (p) => tid(p, 'run-pill-abort').isVisible(), 30_000);
+	check('away from the run its state and Abort are in the top bar', /Model Finder/i.test(await light.locator('.runpill').first().innerText()), await light.locator('.runpill').first().innerText());
+	await light.keyboard.press('Control+.');
+	await until(light, 'the top bar quiet again', async (p) => !(await tid(p, 'run-pill-abort').isVisible()), 20_000);
+	await light.evaluate(() => (location.hash = '#acquire'));
+	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 20_000);
+	check('the abort key ends the run from another workspace', (await attr(light, 'mf-end', 'data-outcome')) === 'aborted', await text(light, 'mf-end'));
+	await tid(light, 'act-reset').click();
+	await until(light, 'the run put away', async (p) => (await state(p)) !== 'finished', 20_000);
+	await first.close();
+	fresh.child.kill('SIGTERM');
+
 	// ---- 1: the setup -------------------------------------------------------------------------------
 	await station(servicePort, structure('Bracket', 0.02, 8e-6), 4);
 	light = await openScreen(contexts.light, url('light'), true);
@@ -317,7 +373,8 @@ try {
 	await tab('levels')(light);
 	await fill(tid(light, 'mf-ladder'), '-6, -12, 0');
 	await until(light, 'the refusal of a ladder that falls', async (p) => /Levels: \d error/.test(await text(p, 'mf-ready')), 30_000);
-	check("the service's refusal of a falling ladder is said on the Levels tab", await tid(light, 'mf-said').isVisible(), await text(light, 'mf-said'));
+	const levels = await tid(light, 'model-finder-screen').innerText();
+	check('a falling ladder is refused in words beside it', /Each level is above the one before it/.test(levels));
 	await shot(light, 'setup_levels_refused', 'light');
 	await fill(tid(light, 'mf-ladder'), '-12, -6, 0');
 	await ready(light);
@@ -366,6 +423,7 @@ try {
 	check('a ceiling over 75 percent names who set it and why', /80%.*spare/.test(await text(light, 'mf-ceiling-changed')), await text(light, 'mf-ceiling-changed'));
 	await until(light, 'the plan at the new ceiling', async (p) => /80% \(/.test(await text(p, 'mf-plan')), 10_000);
 	await tid(light, 'mf-protections').scrollIntoViewIfNeeded();
+	check('the ceiling in force is the one selected', (await tid(light, 'mf-ceiling-80').getAttribute('aria-checked')) === 'true' && (await tid(light, 'mf-ceiling-75').getAttribute('aria-checked')) === 'false');
 	await shot(light, 'setup_levels_changed', 'light');
 	await tid(light, 'mf-turn-widened_dips').click();
 	await tid(light, 'mf-why-widened_dips').fill('On for this climb');
@@ -388,7 +446,7 @@ try {
 	const line = await text(light, 'mf-now-line');
 	check('the burst playing says its level, stage and frame', /^Burst 2\. Playing .*: stage \d of \d, (frame \d+ of \d+|settling)\.$/.test(line), line);
 	check('how near a limit it is now is said', /dB (under|over) at \d+ Hz/.test(await text(light, 'mf-now-worst')), await text(light, 'mf-now-worst'));
-	check('the reading nearest to a cut is told apart from it', /Nearest to a cut in this burst: .* over \d+ frames?\./.test(await text(light, 'mf-now-nearest')), await text(light, 'mf-now-nearest'));
+	check('the reading nearest to a cut is told apart from it', /Nearest to a cut while it played: .* averaged over \d+ frames? so far\./.test(await text(light, 'mf-now-nearest')), await text(light, 'mf-now-nearest'));
 	check('its prediction is beside it, each drive as a share of its ceiling', /Shaker.*%/.test(await text(light, 'mf-predicted')), await text(light, 'mf-predicted'));
 	const ahead = (p, now) => p.locator(`[data-testid="mf-ahead-row"][data-now="${now}"]`).count();
 	check('every level has its prediction once the opening surveys are measured, against the drive ceiling and the shaker', Number(await attr(light, 'mf-ahead', 'data-levels')) === 3 && (await ahead(light, 'to_come')) >= 1 && /velocity/.test(await text(light, 'mf-ahead')) && /%/.test(await text(light, 'mf-ahead')), await text(light, 'mf-ahead'));
@@ -415,6 +473,16 @@ try {
 	check('nothing on the page scrolls the shell', await fits(light));
 	await both('end');
 	check('a completed run says what to do next', /What to do next/.test(await text(light, 'mf-end-next')), await text(light, 'mf-end-next'));
+	const scroller = tid(light, 'mf-run').locator('.scroll');
+	await scroller.evaluate((e) => e.scrollTo(0, 0));
+	await light.locator('[data-testid="mf-run"] canvas').first().scrollIntoViewIfNeeded();
+	const plotBox = await light.locator('[data-testid="mf-run"] canvas').first().boundingBox();
+	await light.mouse.move(plotBox.x + plotBox.width / 2, plotBox.y + plotBox.height / 2);
+	const wasAt = await scroller.evaluate((e) => e.scrollTop);
+	await light.mouse.wheel(0, 200);
+	await light.waitForTimeout(400);
+	check('the wheel over a plot scrolls the page', (await scroller.evaluate((e) => e.scrollTop)) > wasAt + 50);
+	await scroller.evaluate((e) => e.scrollTo(0, 0));
 	await both('surveys', async (p) => {
 		await tid(p, 'mf-frf-surveys').click();
 		await until(p, 'the three surveys', async () => Number(await attr(p, 'mf-frf', 'data-surveys')) === 3, 20_000);
@@ -560,17 +628,16 @@ try {
 	await both('end_budget');
 	await light.close();
 	await dark.close();
-	await station(servicePort, structure('Bracket-slow', 0.1, 1e-7), 8);
+	await station(servicePort, structure('Bracket-slow', 0.2, 1e-7), 8);
 	await reopen(draftOf({ title: 'Bracket Model, Slow to Recover' }));
 	for (;;) {
-		await until(light, 'a hold or the end', async (p) => ['held', 'finished'].includes(await state(p)), 180_000);
+		await until(light, 'a hold or the end', async (p) => ['held', 'finished'].includes(await state(p)), 400_000);
 		if ((await state(light)) === 'finished') break;
 		await tid(light, 'mf-hold-why').fill('The article is known to soften');
 		await tid(light, 'mf-release-continue').click();
 		await until(light, 'the run going on', async (p) => (await state(p)) !== 'held', 20_000, 25);
 	}
-	check('an article still on its way back is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /not an alarm/.test(await text(light, 'mf-closing-help')), await text(light, 'mf-closing'));
-	check('how many closing surveys were taken and when is said', Number(await attr(light, 'mf-closing-taken', 'data-surveys')) === 6, await text(light, 'mf-closing-taken'));
+	check('an article not back within the time allowed is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /does not show that the climb changed it/.test(await text(light, 'mf-closing')), await text(light, 'mf-closing'));
 	await both('end_coming_back');
 
 	// ---- 4: a hardware station -------------------------------------------------------------------------

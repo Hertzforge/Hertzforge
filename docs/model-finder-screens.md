@@ -9,10 +9,23 @@ page goes through its screens. `docs/model-finder.md` describes the measurement 
 and gives the service's reason. A setup can still be made and checked there. Arm and Start are not
 offered, and the service refuses them.
 
+Without a structure of its own the simulator plays one of the channel table's size: 1 by 1, 2 by 1,
+4 by 4, 12 by 6, 24 by 24 or 72 by 24, gauges by drives. The table a first setup starts with has one.
+For any other table the setup says which sizes there are. A project can give the simulator another
+structure (`docs/plant-file.md`).
+
+While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
+Ctrl and period aborts it from any of them.
+
 ## Setup
 
 Setup has five tabs, with a summary beside each. The control service checks the setup as you edit.
 The summary shows the plan it returns, every refusal and note in its words, and what is left to fix.
+A number that cannot be right is marked on its own field as it is typed.
+
+The first setup is filled in so that only the article is left to name. Its test and its drive ceilings
+are marked **Example, Not Yet Set** until you edit them or choose **These Are My Values**. Enter your
+own before you run: they set how hard the article is shaken.
 
 **Save Setup**, **Open Setup** and **Open Setup From Run**, over the summary, keep and reopen the
 setup in the open project (`docs/run-data.md`). A saved setup holds each test's reference as the
@@ -33,7 +46,8 @@ is watched against a limit once you give it one.
 
 **Tests.** A reference is a table of breakpoints, one for every control or one each, or a reference
 already made: read from a file, or copied from the MIMO Random setup. From breakpoints the controls
-are independent of each other. The service shapes the bursts to the test with the highest response
+are independent of each other. A sample rate measures up to its 1/2.56. When a test goes higher the
+screen says what is left out and the rate that keeps it. The service shapes the bursts to the test with the highest response
 and the list says which that is.
 
 ### The Levels Tab
@@ -44,11 +58,13 @@ and the list says which that is.
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
   on any line beyond the step, and the exposure budget. Without a budget of its own a run may spend
-  three times the plan's exposure, and the screen says that number.
+  three times the plan's exposure, and the screen says that number. A climb whose highest level is no
+  higher than the surveys is warned of.
 - **What the Run Does** draws the planned level against time. The region over the ceiling is shaded.
 - **What the Article Sees** has a row for each survey and each level: the response against the
-  highest test, each control's rms, the time, and the seconds at the ceiling that carry the same
-  power. The total is read against the budget.
+  highest test, each control's rms, the time, and the time at the ceiling that carries the same
+  power. The total is read against the budget. Under it is the longest the run may drive when the
+  article is slow to come back.
 - **Protections** has the three, each On or Off in words and by shape. They are on for every new
   setup. Turning one off, or on again, is a person's act on the applied setup, before it is armed. It
   asks why. The screen then shows who changed it, when and the reason.
@@ -58,8 +74,9 @@ out from the opening surveys, and the run shows it from then on.
 
 ## The Climb
 
-Proceed to Run applies the setup and opens the run screen. Start arms the run and starts it. The run
-measures the noise floor, plays the opening survey twice, climbs, and plays the survey once more.
+Proceed to Run applies the setup and opens the run screen. Beside the verbs it says what Start is about
+to do: how high the run goes, how long it drives, which protections are off, and what ends it. Start arms the run and starts it. The run
+measures the noise floor, plays the opening survey twice, climbs, and plays the survey again until the article is back.
 Stop and Abort stay at the top of the screen wherever it is scrolled to. Any connected screen has
 them, in control or not.
 
@@ -69,8 +86,8 @@ them, in control or not.
   still to come with the half steps the run has added.
 - **Playing Now** has the burst that is playing: the stage it is at on its way to its level, the
   frame, and the running response of one gauge against its limit, its prediction and what was asked
-  for. Under it are how near a limit the run is now, the reading that came nearest to a cut in this
-  burst, and what the model predicts of each drive and gauge at the burst's full level. A reading
+  for. Under it are how near a limit the run is now, the reading that came nearest to a cut while
+  this burst played, and what the model predicts of each drive and gauge at the burst's full level. A reading
   over few frames scatters more and is allowed for, so the one nearest to a cut need not be the
   highest. Between two bursts it has the prediction of the next one, and during a survey the running
   response alone. It follows the states the service sends, a few a second at most.
@@ -101,7 +118,8 @@ them, in control or not.
   its peak reads too low, the climb may be held or cut under its ceiling, and a frame at least twice as
   long measures it.
 - **Response Against the Limits** shows how far each gauge's worst line stayed under its full-level
-  limit in the last finished burst.
+  limit in the last finished burst. It is averaged over the whole burst, so it differs from the reading nearest
+  to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
 - **Resonances** compares each resonance now with the opening survey.
@@ -115,7 +133,7 @@ run waits.
 
 The card says what happened and what changed, and offers only what the service allows from there.
 **Continue** goes on, and the card says to what. **End the Climb** goes to the closing survey and
-stores what was measured. Each needs a reason, which is kept in the record with your name. An agent
+stores what was measured. Each needs a reason, which is kept in the record with the name of the seat. An agent
 cannot release a hold. Stop ends the run where it is. The clock goes on through a hold.
 
 | The Hold | What Continue Does |
@@ -131,11 +149,19 @@ cannot release a hold. Stop ends the run where it is. The clock goes on through 
 
 ![The end of a run: how it ended, the closing survey, and the stored model](screenshots/model-finder-end-light.png)
 
-The card says how the run ended, whether the closing survey matches the opening one, and where the
+The card says how the run ended, and names what the way to its end leaves open. A run let past an
+abrupt step ends as **Completed, After 1 Hold Was Released**, with the level, who released it, why, and
+what that means for using the model. A run that reached fewer levels than it planned ends as **Completed, 1 of 3 Levels Reached**. A response limit
+that was passed is named, and whether the burst was cut. One line
+says how far the resonances moved with level. The highest level is the one reached, with the one asked
+for beside it when they differ. The card also says whether the closing survey matches the opening one, and where the
 model is stored, with its identity and whole content hash. **Open the Model** adds the model to the
 project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open in Analysis** opens
 the run itself. When no model was stored the card gives the reason and still names the article. An
 aborted run stores none, and the card says how far into its frame the drives stopped.
+
+**Report** on the model's page makes a report of the model, to print or save. So does **The recorded
+run's test** in Report, when the project holds a Model Finder run.
 
 Under how the run ended the card says what to do next. A run that ends short of its plan is named:
 
@@ -160,16 +186,16 @@ Under how the run ended the card says what to do next. A run that ends short of 
 ### The Closing Survey
 
 An article that softens with level can take a while to recover. A closing survey that does not match
-the opening one is taken again while each reads nearer to it, up to six in all and within the
-exposure budget. The card says how many were taken and how long after the climb the last one began.
+the opening one is taken again until one matches, for up to 300 seconds of drive (three surveys at least) and within
+the exposure budget. The card says how many were taken and how long after the climb the last one began.
 
-![A run that ended with the article still coming back](screenshots/model-finder-coming-back-dark.png)
+![A run that ended with the article not back within the time allowed](screenshots/model-finder-coming-back-dark.png)
 
 | Verdict | What It Means |
 |---|---|
 | Unchanged by This Run | The last survey matches the opening one |
-| Still Coming Back | It does not match yet, and was still getting nearer. This is not an alarm. Let the article rest and check the model again |
-| Drifted, Changed by This Run | It does not match, and had stopped getting nearer. With only one survey taken, the budget had no room for another, and the card says so |
+| Not Back Within the Time Allowed | It does not match yet. It was still getting nearer, or the budget ended the wait. This is not an alarm. Let the article rest and check the model again |
+| Drifted, Changed by This Run | It does not match, and did not come nearer in all the time allowed |
 | Not Judged | An input or a drive changed, or the averages scatter as much as the difference |
 
 Each has a shape of its own. An article that recovers slowly can still read Drifted or Changed. Let it
