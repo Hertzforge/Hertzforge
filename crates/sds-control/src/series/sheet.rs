@@ -120,6 +120,18 @@ fn rms(c: &Curve) -> f64 {
     (c.psd.iter().sum::<f64>() * df).sqrt()
 }
 
+/// A setup's levels in order, dB from full level, each with its time; none where a person
+/// steps it.
+pub fn levels(s: &MimoSetup) -> Vec<(f64, Option<f64>)> {
+    let last = s.schedule.levels.len().saturating_sub(1);
+    let all = s.schedule.levels.iter().enumerate();
+    all.map(|(k, (db, dwell))| {
+        let full = (k == last).then_some(s.schedule.full_level_s);
+        (*db, full.or(*dwell))
+    })
+    .collect()
+}
+
 /// What a test does to the article, as `kept` or, before it is tailored, as prepared.
 pub fn of_test(given: &Given, i: usize, kept: Option<&Kept>, shown: &Shown<'_>) -> Value {
     let test = &given.tests[i];
@@ -200,21 +212,7 @@ pub fn of_test(given: &Given, i: usize, kept: Option<&Kept>, shown: &Shown<'_>) 
         ),
     ));
 
-    let last = s.schedule.levels.len().saturating_sub(1);
-    let steps: Vec<(f64, Option<f64>)> = s
-        .schedule
-        .levels
-        .iter()
-        .enumerate()
-        .map(|(k, (db, dwell))| {
-            let time = if k == last {
-                Some(s.schedule.full_level_s)
-            } else {
-                *dwell
-            };
-            (*db, time)
-        })
-        .collect();
+    let steps = levels(s);
     rows.push(row(
         "Levels, in Order",
         steps

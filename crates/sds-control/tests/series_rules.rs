@@ -1027,6 +1027,41 @@ fn a_second_unit_never_starts_at_level_on_the_first_units_model() {
     assert_eq!(stopped_by(&r), Rule::BeforeCompared);
 }
 
+/// A person reads why a check could only compare, what doing it again leads to, and the gauge
+/// that reads worst by its name.
+#[test]
+fn a_check_that_only_compares_says_why() {
+    let mut raw = series(&["A"]);
+    raw["on_compared"] = json!("person");
+    for (setup, why, again) in [
+        ("remounted", "untouched since", "without the statement"),
+        ("other_unit", "another unit", "measured again"),
+        ("partial", "was moved or is missing", "measured again"),
+    ] {
+        let mut e = entry(When::Before, "compared_only", 0.06);
+        e["setup"] = json!(setup);
+        e["reading"]["worst_gauge"] = json!({"channel": 2, "center_hz": 500.0, "value": 0.09});
+        let answer = Outcome::Checked {
+            model_hash: MODEL.into(),
+            entry: serde_json::from_value(e).unwrap(),
+            shown: json!({"gauges": [{"channel": 2, "label": "Mast, top"}],
+                          "compared_because": ["2X+ is a gauge of the model and not of this test"]}),
+        };
+        let (r, _, _) = run(&raw, Script::default().with("before A", answer));
+        let stop = r.stopped().unwrap();
+        assert_eq!(stop.rule, Rule::BeforeCompared);
+        let said = stop.why.join(" ");
+        for w in [
+            why,
+            again,
+            "band of Mast, top, at 500 Hz",
+            "2X+ is a gauge of the model",
+        ] {
+            assert!(said.contains(w), "{setup}: {w}: {said}");
+        }
+    }
+}
+
 #[test]
 fn a_drifted_check_stops_where_the_series_says_so() {
     let mut raw = series(&["A"]);
@@ -2504,7 +2539,10 @@ fn the_golden_frames_are_what_the_runner_says() {
     let status_of = |r: &Runner| {
         let mut s = r.status();
         s["folder"] = json!("20261223T120000Z_Bracket__vertical");
-        s["saved"] = json!([]);
+        for t in s["tests"].as_array_mut().into_iter().flatten() {
+            t["levels"] = json!([[-3.0, 10.0], [0.0, 60.0]]);
+        }
+        s["check_s"] = json!(40.0);
         s
     };
     let kept = std::env::temp_dir().join(format!("sds-control-folder-{}", std::process::id()));
@@ -2606,6 +2644,17 @@ fn the_golden_frames_are_what_the_runner_says() {
     read["path"] = json!("/data/series/20261223T120000Z_Bracket__vertical");
     frames.push(("response_read", answer(&whole, read)));
     frames.push(("request_read", whole));
+    let list = request("series.list", json!({}));
+    let known = json!({
+        "prepared": [{"path": "prepared/bracket", "at_unix": 1_798_027_000.0, "name": "Bracket, Vertical",
+                      "design": "Bracket", "unit": "SN 7", "tests": ["A", "B"], "problem": null},
+                     {"path": "prepared/old", "at_unix": 1_798_026_000.0, "name": null, "design": null,
+                      "unit": null, "tests": [], "problem": "The series has no tests."}],
+        "saved": [{"folder": "20261223T120000Z_Bracket__vertical", "name": "Bracket, Vertical",
+                   "design": "Bracket", "unit": "SN 7", "state": "running", "put_down": false, "outcome": null,
+                   "at_unix": 1_798_027_260.0}]});
+    frames.push(("response_list", answer(&list, known)));
+    frames.push(("request_list", list));
     let curves = request("series.read", json!({"test": "A"}));
     frames.push((
         "response_read_test",

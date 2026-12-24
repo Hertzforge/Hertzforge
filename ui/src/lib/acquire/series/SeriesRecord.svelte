@@ -1,11 +1,10 @@
 <script lang="ts">
 	/** Every decision, the newest first: its number and time, the rule that made it, who acted, what was done and why. */
 	import type { SeriesDecision } from '$lib/protocol/series';
-	import { sentence } from '../mimo/mimoModel';
-	import SeriesCurves from './SeriesCurves.svelte';
+		import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesFound from './SeriesFound.svelte';
 	import type { SeriesStore } from './seriesStore.svelte';
-	import { actorWords, decisionTitle, hasFound, STEP_WORDS } from './seriesWords';
+	import { actorWords, decisionTitle, hasFound, says, STEP_WORDS } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -35,10 +34,10 @@
 							<td class="num">{e.seq}</td>
 							<td class="time">{time(e.at_unix)}</td>
 							<td>{e.kind ? (STEP_WORDS[e.kind as keyof typeof STEP_WORDS] ?? e.kind) : 'Series'}{#if e.test}<div class="aq-small">{e.test}</div>{/if}</td>
-							<td>{decisionTitle(e.rule)}<div class="rule">{e.rule}</div></td>
+							<td>{decisionTitle(e.rule)}</td>
 							<td>{actorWords(e.by)}{#if e.seat && e.seat !== actorWords(e.by)}<div class="aq-small">At {e.seat}</div>{/if}</td>
 							<td class="did">
-								{sentence(e.did)}
+								{says(e.did)}
 								{#if e.reason}<div class="aq-small">Reason given: {e.reason}</div>{/if}
 								{#if hasFound(e.saw)}<details><summary>What it saw</summary><SeriesFound saw={e.saw} /></details>{/if}
 								{#if e.test !== null && kept.get(e.test) === e.seq}<SeriesCurves {series} test={e.test} revision={String(e.seq)} open={false} />{/if}
@@ -63,10 +62,8 @@
 		white-space: nowrap;
 	}
 
-	.rule {
-		font-family: var(--font-mono);
-		font-size: var(--text-2xs);
-		color: var(--text-3);
+	th {
+		position: static;
 	}
 
 	.did {

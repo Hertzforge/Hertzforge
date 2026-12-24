@@ -672,6 +672,11 @@ class Client:
         how it was released; or one `test`'s reference as issued and as tailored."""
         return await self.call('series.read', {} if test is None else {'test': test})
 
+    async def series_list(self) -> dict[str, Any]:
+        """`series.list` (any level): the test series prepared in the service's data folder, and
+        those loaded before with where each stood."""
+        return await self.call('series.list')
+
     async def series_propose(self, choice: str, reason: str) -> dict[str, Any]:
         """`series.propose` (an agent only): propose how to release the stop a series waits
         at, with the reason. It releases nothing: a person takes it or puts it aside."""

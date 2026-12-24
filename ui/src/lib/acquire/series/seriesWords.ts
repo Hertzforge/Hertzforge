@@ -4,14 +4,17 @@
  * sends those, and the screen shows them as they are. Pure.
  */
 
-import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm } from '$lib/protocol/series';
+import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
-import type { Mark } from '../mimo/mimoModel';
+import { sentence, type Mark } from '../mimo/mimoModel';
 
 /** The service's reason on a hardware station, word for word (`series_simulator_only`). */
 export const SIMULATOR_ONLY = 'A series runs on the simulator only, and a hardware station is selected.';
 
-export const NO_AGENT_SIGNS = "A signature is a person's act. An agent or a rule that sends one is refused by the control service (person_only), whatever level it was handed.";
+export const NO_AGENT_SIGNS = "A signature is a person's act. An agent or a rule that sends one is refused by the control service, whatever level it was handed.";
+
+/** On the test's own screen, where the acts at a check are refused while a series is under way. */
+export const BELONGS = 'This test belongs to a series: decide on the Series board.';
 
 export type StateMark = 'none' | 'sign' | 'ready' | 'running' | 'stopping' | 'stopped' | 'done' | 'ended';
 
@@ -58,9 +61,9 @@ export function stepTitle(s: Pick<SeriesStep, 'step' | 'test'>): string {
 /** Who acts in a step. */
 export const BY_WORDS: Record<SeriesStep['by'], { word: string; title: string }> = {
 	person: { word: 'Person', title: 'Waits for a person. No rule and no agent may do it.' },
-	run: { word: 'Run', title: 'Plays on the station.' },
-	rule: { word: 'Rule', title: 'Decided by a rule under the signed policy.' },
-	code: { word: 'Code', title: 'Worked out from what was measured.' }
+	run: { word: 'Station', title: 'Plays on the station and drives the article.' },
+	rule: { word: 'Rules', title: 'Decided by the rules, inside what was signed.' },
+	code: { word: 'Computed', title: 'Worked out from what was measured. Nothing plays.' }
 };
 
 export function actorWords(a: SeriesActor | null): string {
@@ -84,9 +87,9 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	revision_as_signed: 'The Revision Is as Signed',
 	revision_changed: 'The Revision Changed After Signing',
 	before_current: 'The Check Before Read Current',
-	before_drifted_step: 'Drifted Before the Test, Signed to Go On in Step',
+	before_drifted_step: 'Drifted Before the Test, Signed to Go On',
 	before_drifted: 'The Check Before Read Drifted',
-	before_compared_step: 'Compared Only Before the Test, Signed to Go On in Step',
+	before_compared_step: 'Compared Only Before the Test, Signed to Go On',
 	before_compared: 'The Check Before Could Only Compare',
 	before_alarm: 'The Check Before Raised an Alarm',
 	before_changed: 'The Article Had Changed Before the Test',
@@ -102,9 +105,9 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	run_ended: 'The Test Ended Early',
 	run_above: 'The Test Started Higher Than Allowed',
 	after_current: 'The Check After Read Current',
-	after_drifted_step: 'Drifted After the Test, Signed to Go On in Step',
+	after_drifted_step: 'Drifted After the Test, Signed to Go On',
 	after_drifted: 'The Check After Read Drifted',
-	after_compared_step: 'Compared Only After the Test, Signed to Go On in Step',
+	after_compared_step: 'Compared Only After the Test, Signed to Go On',
 	after_compared: 'The Check After Could Only Compare',
 	after_alarm: 'The Check After Raised an Alarm',
 	after_changed: 'The Article Still Reads Changed After the Test',
@@ -139,6 +142,14 @@ export function decisionTitle(rule: SeriesDecision['rule']): string {
 	return (RULE_WORDS as Record<string, string>)[rule] ?? (ACT_WORDS as Record<string, string>)[rule] ?? rule.replaceAll('_', ' ');
 }
 
+/** Where a series loaded before stood. */
+export function savedWords(s: Pick<SeriesSaved, 'state' | 'put_down' | 'outcome'>): string {
+	if (s.outcome) return s.outcome.replace(/\.$/, '');
+	if (s.state === null) return 'Its folder does not say where it stood';
+	const word = s.state === 'running' ? 'Interrupted while it was running' : STATE_WORDS[s.state].word;
+	return s.put_down ? `Put down by a person: ${word}` : word;
+}
+
 /** The service's own words for a stop its restart made. */
 export function afterRestart(why: readonly string[]): boolean {
 	return why.some((w) => w.startsWith('The service restarted'));
@@ -168,9 +179,9 @@ const GO_ON: Record<SeriesStepKind, string> = {
 	model: 'You accept the model as it is, and the tests are tailored to it.',
 	tailor: 'You accept this revision as it is. It still waits for the second signature, which names you.',
 	sign: 'The series goes on.',
-	check_before: 'You take the finding on yourself and the test runs in Step: from the stored model, climbing its own start-up schedule. It never starts at level.',
+	check_before: 'You take the finding on yourself and the test starts from the stored model and climbs its own start-up levels. It never starts at level.',
 	run: 'You take the finding on yourself, and the check after the test follows. The test does not count as completed.',
-	check_after: 'You take the finding on yourself and the series goes on. The next test runs in Step and does not start at level.'
+	check_after: 'You take the finding on yourself and the series goes on. The next test starts from the model and climbs its own start-up levels.'
 };
 
 /** One release of a stop: its button's words and what it will do. */
@@ -211,8 +222,14 @@ export function termValue(t: SeriesTerm): string {
 
 /** The service's words, with a value it writes in backticks given the name the board has for it. */
 export function plainWords(words: string): string {
-	return words.replace(/`([^`]*)`/g, (_, v: string) => (VALUE_WORDS as Record<string, string>)[v] ?? v);
+	return kept(words.replace(/`([^`]*)`/g, (_, v: string) => (VALUE_WORDS as Record<string, string>)[v] ?? v));
 }
+
+/** A number stays on one line with its unit. */
+const kept = (words: string) => words.replace(/(\d) (?=(?:s|min|h|Hz|dB|g|V|percent)\b)/g, '$1\u00a0');
+
+/** The service's words as a sentence of their own. */
+export const says = (words: string): string => plainWords(sentence(words));
 
 /** The words that are signed say "in Step" for this way of starting. */
 export const STEP_MEANS = 'Step, in these words, is Start From the Model: the test begins from the stored model and climbs its own start-up levels.';
@@ -273,4 +290,10 @@ export function verdictWords(v: unknown): { name: string; mark: Mark; word: stri
 }
 
 /** What a step answered has something to show beyond the rule's words. */
-export const hasFound = (saw: Record<string, unknown> | null | undefined): boolean => ['checked', 'completed', 'predicted', 'tailored', 'model'].includes(str(saw?.outcome));
+export const hasFound = (saw: Record<string, unknown> | null | undefined): boolean => ['checked', 'completed', 'ended', 'predicted', 'tailored', 'model'].includes(str(saw?.outcome));
+
+/** A share of the response, as a person says it: 0.163 is 16.3 percent. */
+export const share = (v: unknown): string => (typeof v === 'number' ? `${formatNumber(v * 100, 3)}%` : '-');
+
+/** A folder by its own name. */
+export const folderName = (path: unknown): string => str(path).split(/[/\\]/).filter(Boolean).at(-1) ?? '';

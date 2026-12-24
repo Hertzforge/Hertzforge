@@ -330,7 +330,7 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.judge, run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
-    sequence.stop, series.load, series.sign, series.start, series.status, series.stop, \
+    sequence.stop, series.list, series.load, series.sign, series.decline, series.unload, series.start, series.status, series.stop, \
     series.release, series.record, series.read, series.propose, series.put_aside, \
     instrument.list, instrument.read, instrument.action, calibrate.plan, \
     calibrate.configure, calibrate.start, calibrate.acknowledge, calibrate.confirm, \
@@ -2819,6 +2819,7 @@ impl Service {
             "series.release" => self.series_release(conn, params).await,
             "series.record" => self.series_record(params),
             "series.read" => self.series_read(params),
+            "series.list" => self.series_list(params).await,
             "series.propose" => self.series_propose(conn, params).await,
             "series.put_aside" => self.series_put_aside(conn, params).await,
             "instrument.list" => Ok(self.instrument_list()),

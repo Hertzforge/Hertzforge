@@ -7,13 +7,12 @@
 	 */
 	import type { SeriesStatus, SeriesStop } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
-	import { sentence } from '../mimo/mimoModel';
-	import OperatorField from './OperatorField.svelte';
+		import OperatorField from './OperatorField.svelte';
 	import SeriesFound from './SeriesFound.svelte';
 	import SeriesMark from './SeriesMark.svelte';
 	import SeriesProposals from './SeriesProposals.svelte';
 	import UntouchedField from './UntouchedField.svelte';
-	import { afterRestart, hasFound, nameWanting, releaseWords, RULE_WORDS, stepTitle, untouchedMeans } from './seriesWords';
+	import { afterRestart, hasFound, nameWanting, releaseWords, RULE_WORDS, says, stepTitle, untouchedMeans } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -53,10 +52,9 @@
 	<div class="aq-head">
 		<SeriesMark mark="stopped" />
 		<h2 id="st-title">{restarted ? 'Stopped: the Control Service Restarted' : `Stopped: ${RULE_WORDS[stop.rule]}`}</h2>
-		<span class="aq-sub">Rule <code data-testid="stop-rule">{stop.rule}</code></span>
 	</div>
 	<p class="where">At step {stop.step + 1}, {step ? stepTitle(step) : ''}{stop.test ? `, test ${stop.test}` : ''}. {restarted ? 'Nothing was carried on by itself: a series read back after a restart waits for a person.' : 'It waits for a person, and no further step begins until one releases it.'}</p>
-	<ul class="why" data-testid="stop-why">{#each stop.why as w, i (i)}<li>{sentence(w)}</li>{/each}</ul>
+	<ul class="why" data-testid="stop-why">{#each stop.why as w, i (i)}<li>{says(w)}</li>{/each}</ul>
 	{#if hasFound(stop.saw)}
 		<h3>What Was Found</h3>
 		<SeriesFound saw={stop.saw} />
@@ -83,16 +81,12 @@
 		<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="st-why" data-testid="release-act" onclick={release}>{choice === null ? 'Release the Stop' : releaseWords(choice, stop.rule, step?.step ?? 'run').label}</button>
 		<span id="st-why" class="aq-small" data-testid="release-why" aria-live="polite">{why ?? `Released as ${series.operator.trim() || 'the person in control'}${taken ? `, taking the proposal of ${taken.by}` : ''}.`}</span>
 	</div>
-	<p class="aq-small agent">Only a person releases a stop: an agent is refused (person_only).</p>
+	<p class="aq-small agent">Only a person releases a stop: an agent is refused.</p>
 </section>
 
 <style>
 	.stop {
 		border: 1.5px solid var(--amber-2);
-	}
-
-	code {
-		font-family: var(--font-mono);
 	}
 
 	.where {

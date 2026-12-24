@@ -530,6 +530,7 @@ pub const TABLE: &[Method] = &[
     m("series.release", PersonOnly),
     m("series.record", Read),
     m("series.read", Read),
+    m("series.list", Read),
     // An agent's proposal at a stop is words for the person who decides, so any agent may
     // make one at any level. Accepting it is the person's release.
     m("series.propose", Note),

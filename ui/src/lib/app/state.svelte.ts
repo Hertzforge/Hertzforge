@@ -25,6 +25,7 @@ import { MimoSineStore } from '$lib/acquire/mimosine/msineStore.svelte';
 import { MsineViewsState } from '$lib/acquire/mimosine/msineViews.svelte';
 import { MimoMixedStore } from '$lib/acquire/mimomixed/mmixStore.svelte';
 import { MmixViewsState } from '$lib/acquire/mimomixed/mmixViews.svelte';
+import { HeldMimoState } from '$lib/acquire/series/heldMimo.svelte';
 import { SeriesStore } from '$lib/acquire/series/seriesStore.svelte';
 import { MimoTwrStore } from '$lib/acquire/mimotwr/mtwrStore.svelte';
 import { MtwrViewsState } from '$lib/acquire/mimotwr/mtwrViews.svelte';
@@ -1755,7 +1756,7 @@ export class ReportState {
 	async ofSeries(path: string): Promise<string | null> {
 		await this.act('Generating the report', async () => {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path } });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path, marking: '' } });
 			if (!res.project) return;
 			this.app.project.apply(res.project);
 			const made = res.project.objects.find((o) => !before.has(o.name));
@@ -2949,7 +2950,7 @@ export class AppState {
 	/** A finished Modal Test's way to its FRFs: the modal fit, in the Modal workspace. */
 	readonly modalTestRunOpen: RunOpen;
 	/** MIMO Random's setup and run; the station and table are the Acquire store's. */
-	readonly mimo: MimoState;
+	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
 	readonly tests: TestTypeView;
 	/** The Random run's display: its pages and plots, and the data this window asks for. */
@@ -3067,13 +3068,14 @@ export class AppState {
 		this.recorderRunOpen = new RunOpen(runHost, 'recorder');
 		this.playbackRunOpen = new RunOpen(runHost, 'playback');
 		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
-		this.mimo = new MimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimo = new HeldMimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoSine = new MimoSineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoMixed = new MimoMixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoTwr = new MimoTwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.series = new SeriesStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimo.inSeries = () => this.series.underWay;
 		this.srs = new SrsStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.sine = new SineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mixed = new MixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});

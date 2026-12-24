@@ -5,9 +5,8 @@
 	 * service's words, and who acts in it.
 	 */
 	import type { SeriesStatus, SeriesStep } from '$lib/protocol/series';
-	import { sentence } from '../mimo/mimoModel';
-	import SeriesMark from './SeriesMark.svelte';
-	import { BY_WORDS, stepMark, STEP_STATE_WORDS, stepTitle, termValue } from './seriesWords';
+		import SeriesMark from './SeriesMark.svelte';
+	import { BY_WORDS, says, stepMark, STEP_STATE_WORDS, stepTitle, termValue } from './seriesWords';
 
 	interface Props {
 		status: SeriesStatus;
@@ -30,7 +29,7 @@
 				<SeriesMark {mark} n={s.index + 1} />
 				<div class="what">
 					<p class="line"><span class="name">{stepTitle(s)}</span> <span class="state">{STEP_STATE_WORDS[mark]}</span></p>
-					{#if s.detail && mark !== 'pending'}<p class="detail">{sentence(s.detail)}</p>{/if}
+					{#if s.detail && mark !== 'pending'}<p class="detail">{says(s.detail)}</p>{/if}
 				</div>
 				<span class="by" title={BY_WORDS[s.by].title}>{BY_WORDS[s.by].word}</span>
 			</li>
@@ -41,7 +40,7 @@
 <section class="aq-panel steps" aria-labelledby="ss-title" data-testid="series-steps">
 	<div class="aq-head">
 		<h2 id="ss-title">Steps</h2>
-		<span class="aq-sub">Who acts is at the right</span>
+		<span class="aq-sub">Who or what acts is at the right</span>
 	</div>
 	<h3>Before the Tests</h3>
 	{@render rows(before)}
@@ -133,13 +132,8 @@
 	}
 
 	.by {
-		padding: 1px 6px;
-		font-size: var(--text-2xs);
-		font-weight: var(--weight-strong);
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		padding-top: 1px;
+		font-size: var(--text-xs);
 		color: var(--text-2);
-		border: 1px solid var(--line-2);
-		border-radius: 10px;
 	}
 </style>

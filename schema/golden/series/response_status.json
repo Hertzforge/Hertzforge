@@ -64,7 +64,17 @@
       {
         "test": "A",
         "end": "not_run",
-        "words": "Not run"
+        "words": "Not run",
+        "levels": [
+          [
+            -3.0,
+            10.0
+          ],
+          [
+            0.0,
+            60.0
+          ]
+        ]
       }
     ],
     "outcome": null,
@@ -224,6 +234,6 @@
       }
     ],
     "folder": "20261223T120000Z_Bracket__vertical",
-    "saved": []
+    "check_s": 40.0
   }
 }

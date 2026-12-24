@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 pub trait SeriesParts: Send + Sync {
     /// The series to run (`hertzforge-series-run/1`).
     fn series(&self, at: &Path) -> Result<Value, String>;
+    /// Whether a series is `series.json` in its folder.
+    fn in_files(&self) -> bool {
+        false
+    }
     /// Run Model Finder: `Model`, `Abrupt`, `Ended` or `Failed`.
     fn find_model(&self, at: &Path, setup: &Value, ceiling_percent: f64) -> Outcome;
     /// The folder of the article model with this content hash.
@@ -46,6 +50,10 @@ pub fn report(folder: &Path, closing: Option<Verdict>) -> Result<ModelReport, St
 pub struct Prepared;
 
 impl SeriesParts for Prepared {
+    fn in_files(&self) -> bool {
+        true
+    }
+
     fn series(&self, at: &Path) -> Result<Value, String> {
         read_json(&at.join("series.json"))
     }

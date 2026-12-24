@@ -15,6 +15,7 @@
 	import MimoShockScreen from '$lib/acquire/mimoshock/MimoShockScreen.svelte';
 	import MimoSineScreen from '$lib/acquire/mimosine/MimoSineScreen.svelte';
 	import MimoTwrScreen from '$lib/acquire/mimotwr/MimoTwrScreen.svelte';
+	import SeriesRunNote from '$lib/acquire/series/SeriesRunNote.svelte';
 	import SeriesScreen from '$lib/acquire/series/SeriesScreen.svelte';
 	import { STATE_WORDS as SERIES_STATE_WORDS } from '$lib/acquire/series/seriesWords';
 	import { MTWR_STATE_WORDS } from '$lib/acquire/mimotwr/mtwrWords';
@@ -123,7 +124,7 @@
 {:else if tests.screen === 'random'}
 	<RandomScreen {app} />
 {:else if tests.screen === 'mimo_random'}
-	<MimoRandomScreen {app} />
+	{#if app.series.underWay && app.mimo.isLive}<div class="insidenote"><SeriesRunNote {app} /><div class="run"><MimoRandomScreen {app} /></div></div>{:else}<MimoRandomScreen {app} />{/if}
 {:else if tests.screen === 'shock'}
 	<ShockScreen {app} />
 {:else if tests.screen === 'mimo_shock'}

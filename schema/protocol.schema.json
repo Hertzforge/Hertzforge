@@ -3458,6 +3458,42 @@
         }
       }
     },
+    "seriesListParams": {"type": "object", "additionalProperties": false},
+    "seriesListResult": {
+      "type": "object", "required": ["prepared", "saved"], "additionalProperties": false,
+      "properties": {
+        "prepared": {
+          "description": "The series prepared in the service's data folder, the latest first, no more than 50.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "at_unix", "name", "design", "unit", "tests", "problem"], "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string", "minLength": 1, "description": "What series.load takes."},
+              "at_unix": {"type": ["number", "null"]},
+              "name": {"type": ["string", "null"]}, "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "tests": {"type": "array", "items": {"type": "string"}},
+              "problem": {"type": ["string", "null"], "description": "Why it cannot be read as a series."}
+            }
+          }
+        },
+        "saved": {
+          "description": "The series loaded before, the latest first, no more than 50.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["folder", "name", "design", "unit", "state", "put_down", "outcome", "at_unix"], "additionalProperties": false,
+            "properties": {
+              "folder": {"type": "string", "minLength": 1, "description": "What series.load takes as resume."},
+              "name": {"type": ["string", "null"]}, "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "state": {"enum": ["unsigned", "ready", "running", "waiting_for_signature", "stopped", "completed", "ended", null],
+                        "description": "Where it stood when it was last written; running: it was interrupted. Null when its folder does not say."},
+              "put_down": {"type": "boolean", "description": "Whether a person put it down there."},
+              "outcome": {"type": ["string", "null"]},
+              "at_unix": {"type": ["number", "null"]}
+            }
+          }
+        }
+      }
+    },
     "seriesRecordParams": {
       "type": "object", "additionalProperties": false,
       "properties": {"after": {"type": "integer", "minimum": 0}}
@@ -3466,14 +3502,16 @@
       "type": "object",
       "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
                    "to_sign", "started_unix", "started_by", "signatures", "untouched", "folder",
-                   "saved", "given", "tests", "outcome", "same_person"],
+                   "given", "tests", "outcome", "same_person", "check_s"],
       "additionalProperties": false,
       "properties": {
         "tests": {
           "type": "array", "description": "Each test with how it ended (docs/series.md, What a Series Comes To).",
           "items": {
-            "type": "object", "required": ["test", "end", "words"], "additionalProperties": false,
+            "type": "object", "required": ["test", "end", "words", "levels"], "additionalProperties": false,
             "properties": {
+              "levels": {"type": ["array", "null"], "description": "Its levels in order, each [dB from full level, seconds]; the seconds null where a person steps it.",
+                         "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}}},
               "test": {"type": "string", "minLength": 1},
               "end": {"enum": ["not_run", "completed", "not_passed", "not_judged", "started_above", "stopped_by_person",
                                "stopped_by_agent", "ended_early", "end_not_known", "did_not_leave_check", "left_out"]},
@@ -3513,7 +3551,7 @@
         "stops": {"type": "integer", "minimum": 0},
         "model": {"type": ["string", "null"]},
         "folder": {"type": ["string", "null"], "description": "The series' own folder, in series/ of the service's data folder."},
-        "saved": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "While no series is loaded: the saved ones, the latest first, no more than 50."},
+        "check_s": {"type": "number", "minimum": 0, "description": "About how long a low-level check plays, seconds."},
         "untouched": {
           "description": "A person's word that nobody has touched the setup since the model was measured, or null.",
           "oneOf": [

@@ -9,19 +9,24 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesProposal, type SeriesSheet, type SeriesStatus, type SeriesStop, type SeriesTerm } from '$lib/protocol/series';
+import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesList, type SeriesProposal, type SeriesSheet, type SeriesStatus, type SeriesStop, type SeriesTerm } from '$lib/protocol/series';
 import { AGENT_HOLDS, PERSON_HOLDS, fakeControl } from '$lib/agent/fixtures/seatData';
 import type { SessionState } from '$lib/protocol/types';
+import type { MimoStatus } from '$lib/protocol/mimo';
 import { AcquireState } from '../store.svelte';
+import { HeldMimoState } from './heldMimo.svelte';
+import { left, nowWords, span } from './seriesProgress';
 import SeriesCurves from './SeriesCurves.svelte';
 import SeriesMark from './SeriesMark.svelte';
 import SeriesRecord from './SeriesRecord.svelte';
 import SeriesReport from './SeriesReport.svelte';
+import SeriesFound from './SeriesFound.svelte';
+import SeriesRunNote from './SeriesRunNote.svelte';
 import SeriesScreen from './SeriesScreen.svelte';
 import SeriesStopPanel from './SeriesStopPanel.svelte';
 import { curvesView, largestChange } from './seriesCurves';
 import { SeriesStore } from './seriesStore.svelte';
-import { afterRestart, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
+import { BELONGS, afterRestart, decisionTitle, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
 
 const at = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), 'utf-8');
 const golden = <T>(name: string): T => JSON.parse(at(`schema/golden/series/${name}.json`)).result as T;
@@ -59,9 +64,10 @@ function kept(): Storage {
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
 
-async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; entries?: SeriesDecision[] } = {}) {
+async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; run?: Partial<MimoStatus>; entries?: SeriesDecision[]; list?: SeriesList } = {}) {
 	const control = fakeControl();
 	control.answers['series.record'] = { entries: more.entries ?? [], last: 0 };
+	control.answers['series.list'] = more.list ?? { prepared: [], saved: [] };
 	const client = Object.assign(control, { status: 'open', isOpen: true, url: 'ws://t/', detail: null });
 	const acq = new AcquireState(client as never, { name: 'Bench', session: null, local: null, drafts: false });
 	acq.session = session;
@@ -69,9 +75,9 @@ async function board(status: SeriesStatus | null, session: SessionState = PERSON
 	const series = new SeriesStore(acq, { local: null });
 	if (status) control.emit('series.changed', status as never);
 	await settled();
-	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? false, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
+	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? !!more.run, status: more.run ?? null, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
 	const html = () => render(SeriesScreen, { props: { app: app as never } }).body.replace(/<!--[^]*?-->/g, '');
-	return { control, series, html };
+	return { control, client, series, app, html };
 }
 /** The words a person reads. */
 const words = (html: string) =>
@@ -196,10 +202,11 @@ describe('the store', () => {
 		control.answers['series.record'] = { entries: [], last: 0 };
 		control.emit('series.changed', second() as never);
 		await settled();
-		expect(control.sent.at(-1)).toEqual({ method: 'series.record', params: { after: record().at(-1)!.seq } });
+		const last = () => control.sent.filter((s) => s.method === 'series.record').at(-1)!.params;
+		expect(last()).toEqual({ after: record().at(-1)!.seq });
 		control.emit('series.changed', { ...first(), folder: 'another' } as never);
 		await settled();
-		expect(control.sent.at(-1)).toEqual({ method: 'series.record', params: { after: 0 } });
+		expect(last()).toEqual({ after: 0 });
 	});
 });
 
@@ -246,7 +253,7 @@ describe('the first signature', () => {
 		const s = first().to_sign!;
 		expect(html).toContain('data-phase="series"');
 		expect(sign).toContain(s.digest);
-		for (const t of s.terms) expect(sign).toContain(plainWords(t.words).slice(0, 60));
+		for (const t of s.terms) expect(sign).toContain(words(plainWords(t.words)).slice(0, 60));
 		const m = s.sheet!;
 		const all = [m.article, m.model, m.gates, m.stops, m.agent, m.unsaid, m.policy.always, ...m.policy.changes.flatMap((c) => [[c.name, c.who], c.within]), ...m.tests.flatMap((t) => t.rows.map((r) => [r.name, ...r.words]))].flat();
 		expect(all.length).toBeGreaterThan(60);
@@ -366,7 +373,8 @@ describe('a stop', () => {
 		const html = (await board(stopped())).html();
 		const stop = part(html, 'series-stop');
 		expect(words(stop)).toContain('Stopped: The Article Had Changed Before the Test');
-		expect(words(part(stop, 'stop-rule'))).toContain('before_changed');
+		expect(words(stop)).toContain(RULE_WORDS.before_changed);
+		expect(words(html)).not.toMatch(/before_changed|person_only|operator_stop/);
 		expect(words(part(stop, 'stop-why'))).toContain('The check read Changed (0.300).');
 		expect(words(part(stop, 'found-check'))).toMatch(/Changed.*30.*400 Hz/);
 		expect(stop.match(/data-testid="release-(again|go_on|tailor_again|leave_out|resume|end)"/g)).toHaveLength(4);
@@ -445,10 +453,103 @@ describe('the bar', () => {
 	});
 
 	it('opens with the saved series to go on with when none is loaded', async () => {
-		const none = { ...first(), state: 'none' as const, name: null, steps: [], to_sign: null, given: null, folder: null, saved: ['20261223T120000Z_Bracket'] };
-		const html = (await board(none)).html();
+		const none = { ...first(), state: 'none' as const, name: null, steps: [], to_sign: null, given: null, folder: null };
+		const html = (await board(none, PERSON_HOLDS, { list: golden('response_list') })).html();
 		expect(html).toContain('series-resume-20261223T120000Z_Bracket');
 		expect(html).not.toContain('series-stop-act');
+		// Each prepared one by its name, article, tests and date; one that cannot be read says why and is not offered.
+		expect(words(part(html, 'series-prepared'))).toMatch(/Bracket, Vertical Bracket, serial SN 7\. 2 tests: A, B Folder prepared\/bracket, .*2026/);
+		expect(html).toContain('series-load-prepared/bracket');
+		expect(words(html)).toContain('The series has no tests.');
+		expect(html).not.toContain('series-load-prepared/old');
+		// One the service was stopped in the middle of is told first, by its name.
+		expect(words(part(html, 'series-interrupted'))).toMatch(/Interrupted Bracket, Vertical was interrupted\. .* Open It/);
+		const down = golden<SeriesList>('response_list');
+		expect((await board(none, PERSON_HOLDS, { list: { ...down, saved: down.saved.map((s) => ({ ...s, state: 'stopped' as const, put_down: true })) } })).html()).not.toContain('series-interrupted');
+	});
+});
+
+describe('how a step is going', () => {
+	const RUN = { state: 'running', phase: 'engaged', level_db: -3, remaining_at_level_s: 4, at_level_s: 6, alarm: false, control_error_db: [0.2, -0.4] } as Partial<MimoStatus>;
+	const going = (step: number, test = second()): SeriesStatus => ({ ...test, state: 'running', step, to_sign: null, steps: test.steps.map((s) => ({ ...s, state: s.index < step ? ('done' as const) : s.index === step ? ('running' as const) : ('pending' as const) })) });
+
+	it('says the level, what is left at full level, and what is left of the series', async () => {
+		// Levels -3 dB for 10 s and 0 dB for 60 s, and a check of 40 s after it.
+		const html = (await board(going(4), PERSON_HOLDS, { run: RUN })).html();
+		expect(words(part(html, 'series-now')).trim()).toBe('At -3 dB, full level in 4 s, then 60 s to run; about 2 min left in the series.');
+		expect(nowWords(going(4), { ...RUN, level_db: 0, remaining_at_level_s: 20 } as MimoStatus)!.text).toBe('At full level, 20 s to run; about 60 s left in the series');
+		expect(left(going(3), null)).toBe(150);
+	});
+
+	it('says how long a check takes, and that time a person holds is not counted', async () => {
+		const html = (await board(going(3))).html();
+		expect(words(part(html, 'series-now'))).toContain('Low-level check, about 40 s; about 3 min left in the series');
+		const s = going(3);
+		expect(nowWords({ ...s, tests: s.tests.map((t) => ({ ...t, levels: [[-3, null], [0, 60]] })) }, null)!.text).toContain('and the time a person holds a level');
+		expect(nowWords({ ...s, tests: s.tests.map((t) => ({ ...t, levels: null })) }, null)!.text).toBe('Low-level check, about 40 s');
+		expect(span(5400)).toBe('1 h 30 min');
+	});
+
+	it('tells an alarm by word and shape, and nothing while the series waits', async () => {
+		const now = part((await board(going(4), PERSON_HOLDS, { run: { ...RUN, alarm: true } })).html(), 'series-now');
+		expect(words(now)).toContain('Alarm: a control is outside its alarm lines (rms error -0.4 dB)');
+		expect(now).toContain('<svg');
+		expect((await board(stopped())).html()).not.toContain('series-now');
+	});
+});
+
+describe('a lost connection', () => {
+	it('is said before what was last known, and nothing is claimed that is not known', async () => {
+		const { client, html } = await board({ ...second(), state: 'running', to_sign: null, step: 4 }, PERSON_HOLDS, { mimoLive: true });
+		client.isOpen = false;
+		client.status = 'closed';
+		const bar = words(part(html(), 'series-bar'));
+		expect(bar).toContain('Connection Lost. Last Known: Running');
+		expect(bar).not.toContain('In Control');
+		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="series-abort"/);
+	});
+});
+
+describe("the test's own screen", () => {
+	it('sends the person to the board in place of an act the service would refuse', async () => {
+		const { app } = await board(stopped());
+		const mimo = new HeldMimoState(app.acquire, { local: null });
+		expect(mimo.modelAcknowledgeWhy).not.toBe(BELONGS);
+		mimo.inSeries = () => app.series.underWay;
+		expect(mimo.modelAcknowledgeWhy).toBe(BELONGS);
+		expect(mimo.modelCheckWhy).toBe(BELONGS);
+		const note = words(render(SeriesRunNote, { props: { app: app as never } }).body);
+		expect(note.replaceAll(' ,', ',')).toContain(`The Series Is Stopped ${BELONGS} Bracket, vertical, A.`);
+		expect(note).toContain('Go to the Series Board');
+	});
+
+	it("a refusal of the test's shown here can be closed", async () => {
+		const { app, html } = await board(stopped());
+		app.mimo.refusal = { title: 'Not Taken', message: 'No.' } as never;
+		expect(html()).toContain('series-run-refusal-close');
+	});
+});
+
+describe('what a step found', () => {
+	const found = (saw: Record<string, unknown>) => render(SeriesFound, { props: { saw } }).body.replace(/<!--[^]*?-->/g, '');
+
+	it('gives a check in percent, with every gauge, the worst one, and what the article had of it', () => {
+		const saw = record().find((e) => e.rule === 'before_changed')!.saw!;
+		const gauge = (channel: number, label: string, value: number) => ({ channel, label, judged: 1, changed: value > 0.1, worst: { center_hz: 400, value } });
+		const html = found({ ...saw, shown: { gauges: [gauge(1, '1X+', 0.04), gauge(2, '2X+', 0.163)], exposure: { seconds: 47.3, response_rms: [{ channel: 1, label: '1X+', unit: 'g', rms: 0.12 }] } } });
+		expect(words(part(html, 'found-check'))).toContain('30% of the response, at 400 Hz');
+		expect(words(part(html, 'found-check'))).toContain('Under 5% it is Current, over 10% Changed');
+		expect(words(part(html, 'found-worst-gauge'))).toContain('2X+: 16.3%, at 400 Hz');
+		expect(words(part(html, 'found-exposure'))).toContain('47.3 s: 1X+ 0.12 g rms');
+		expect(words(part(html, 'found-gauges'))).toMatch(/1X\+ 4% .* 2X\+ 16\.3%/);
+	});
+
+	it('gives an early end its level, its seconds at full level, its folder, and what doing it again adds', () => {
+		const w = words(part(found({ outcome: 'ended', reason: 'x', message: 'y', folder: '/data/runs/one', reached: { level_db: -3, full_level_s: 0, of_s: 40 } }), 'found-ended'));
+		expect(w).toContain('-3 dB from full level');
+		expect(w).toContain('0 s of 40 s');
+		expect(w).toContain('Run folder one');
+		expect(w).toContain('Adds 40 s at full level to the 0 s already given');
 	});
 });
 
@@ -456,8 +557,8 @@ describe('the end of a series', () => {
 	it('is told by what each test came to, and is no completion when one did not complete', async () => {
 		const outcome = 'Ended: 0 of 2 tests completed. 1 stopped by a person, 1 did not leave its check.';
 		const tests = [
-			{ test: 'A', end: 'stopped_by_person' as const, words: 'Stopped by a person' },
-			{ test: 'B', end: 'did_not_leave_check' as const, words: 'Did not leave its check' }
+			{ test: 'A', end: 'stopped_by_person' as const, words: 'Stopped by a person', levels: null },
+			{ test: 'B', end: 'did_not_leave_check' as const, words: 'Did not leave its check', levels: null }
 		];
 		const html = (await board({ ...second(), state: 'ended', to_sign: null, outcome, tests, runs: { done: 0, of: 2 } })).html();
 		expect(words(part(html, 'series-outcome'))).toContain(outcome);
@@ -471,7 +572,7 @@ describe('the record', () => {
 	it('names the rule that made each decision, who acted, and the reason a person gave', async () => {
 		const { series } = await board(null);
 		const html = render(SeriesRecord, { props: { series, entries: record(), folder: 'x' } }).body.replace(/<!--[^]*?-->/g, '');
-		for (const e of record()) expect(words(part(html, `record-${e.seq}`)), e.rule).toContain(e.rule);
+		for (const e of record()) expect(words(part(html, `record-${e.seq}`)), e.rule).toContain(decisionTitle(e.rule));
 		const released = record().find((e) => e.rule === 'released')!;
 		expect(words(part(html, `record-${released.seq}`))).toMatch(/A\. Engineer.*At Station 1.*Reason given: A bolt was tightened/);
 		expect(words(part(html, `record-${record()[0].seq}`))).toContain('The rules');

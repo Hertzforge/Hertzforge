@@ -84,9 +84,9 @@
 			<span class="runpill" data-testid="series-pill">
 				<button class="go" data-testid="series-pill-go" onclick={toSeries} title="Return to the Series board">
 					<SeriesMark mark={SERIES_STATE_WORDS[seriesAway.state].mark} size={13} />
-					Series: {SERIES_STATE_WORDS[seriesAway.state].word}
+					<span class="which">{seriesAway.status?.name ?? 'Series'}{seriesAway.step?.test ? `, ${seriesAway.step.test}` : ''}</span>: {SERIES_STATE_WORDS[seriesAway.state].word}
 				</button>
-				{#if seriesAway.isLive}<button class="stopseries" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop'}</button>{/if}
+				{#if seriesAway.isLive}<button class="stopseries" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop the Series'}</button>{/if}
 			</span>
 		{/if}
 		{#if app.units.systems.length}
@@ -246,6 +246,15 @@
 
 	.runpill .go svg {
 		animation: pulse 1.2s ease-in-out infinite;
+	}
+
+	.which {
+		display: inline-block;
+		max-width: 30ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		vertical-align: bottom;
 	}
 
 	.runpill .stopseries {

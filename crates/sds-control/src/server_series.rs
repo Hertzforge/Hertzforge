@@ -31,6 +31,7 @@ use crate::series_record::{settled, SeriesRecord};
 use crate::session::ConnId;
 use hertzforge_article_model::ledger::{Entry, Ledger};
 use hertzforge_article_model::ArticleModel;
+use hertzforge_mimo_random::service::CHECK_BURST_S;
 use serde_json::{json, Map, Value};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -57,6 +58,8 @@ const LOOK: Duration = Duration::from_millis(100);
 const ENDS: Duration = Duration::from_secs(30);
 /// The most saved series a status names.
 const SAVED: usize = 50;
+/// The folders looked into for prepared series, at most.
+const LOOKED: usize = 5000;
 
 /// The loaded series.
 #[derive(Default)]
@@ -85,6 +88,8 @@ struct Loaded {
     /// What a person is shown of what waits to be signed, by its digest, or why it cannot be
     /// shown.
     sheet: Option<(String, Result<Value, String>)>,
+    /// Each test's levels with their times, for a screen.
+    levels: Vec<Value>,
 }
 
 /// The run a test and its checks belong to.
@@ -291,7 +296,7 @@ impl Service {
 
     /// `series.status`, and the data of `series.changed`.
     pub(super) fn series_status(&self) -> Value {
-        let mut status = match &self.series_slot().loaded {
+        match &self.series_slot().loaded {
             Some(l) => {
                 let mut s = l.runner.status();
                 if let Some(digest) = s["to_sign"]["digest"].as_str().map(str::to_owned) {
@@ -305,28 +310,43 @@ impl Service {
                     s["to_sign"]["not_shown"] = not_shown;
                 }
                 s["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
-                s["saved"] = json!([]);
-                return s;
+                let levels = l
+                    .levels
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::repeat(Value::Null));
+                for (t, levels) in s["tests"].as_array_mut().into_iter().flatten().zip(levels) {
+                    t["levels"] = levels;
+                }
+                s["check_s"] = json!(CHECK_BURST_S);
+                s
             }
             None => json!({
                 "state": "none", "name": null, "digest": null, "step": null, "steps": [],
                 "runs": {"done": 0, "of": 0}, "stops": 0, "model": null, "untouched": null,
                 "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
                 "signatures": [], "folder": null, "given": null,
-                "tests": [], "outcome": null, "same_person": null,
+                "tests": [], "outcome": null, "same_person": null, "check_s": CHECK_BURST_S,
             }),
-        };
-        let mut saved: Vec<String> = std::fs::read_dir(self.series_root())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|f| f.path().join(crate::series_record::RECORD).is_file())
-            .map(|f| f.file_name().to_string_lossy().into_owned())
-            .collect();
-        saved.sort_by(|a, b| b.cmp(a));
-        saved.truncate(SAVED);
-        status["saved"] = json!(saved);
-        status
+        }
+    }
+
+    /// `series.list`: the series prepared in the data folder, and those loaded before.
+    pub(super) async fn series_list(
+        &self,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &[])?;
+        let (data, saved, parts) = (
+            self.opts.data_root.clone(),
+            self.series_root(),
+            self.series_parts(),
+        );
+        read(move || {
+            json!({"prepared": prepared_in(&data, &saved, parts.as_ref()), "saved": saved_in(&saved)})
+        })
+        .await
+        .map_err(|e| refused("record_unreadable", e))
     }
 
     fn series_changed(&self) {
@@ -378,8 +398,9 @@ impl Service {
         Err(refused(
             "series_running",
             format!(
-                "A test series has the station, so {method} is not taken. Stop the series \
-                 (series.stop), or release its stop with another choice than going on."
+                "{} waits: a test series has the station. Decide on the Series board: stop the \
+                 series there, or release its stop.",
+                plain_method(method)
             ),
         ))
     }
@@ -561,6 +582,18 @@ impl Service {
             ));
         }
         let (parts, at) = (self.series_parts(), prepared.clone());
+        let named = path.trim().trim_matches('/').to_owned();
+        let none = if !prepared.is_dir() {
+            Some(format!(
+                "There is no folder \"{named}\" in the service's data folder."
+            ))
+        } else if !prepared.join(crate::series_record::GIVEN).is_file() {
+            Some(format!(
+                "The folder \"{named}\" holds no prepared series: it has no series.json."
+            ))
+        } else {
+            None
+        };
         let one = |reason, message: String| {
             bad_series(&[Problem {
                 step: None,
@@ -568,6 +601,9 @@ impl Service {
                 message,
             }])
         };
+        if let Some(why) = none.filter(|_| parts.in_files()) {
+            return Err(one("series_unreadable", why));
+        }
         let raw = read(move || parts.series(&at).and_then(settled))
             .await
             .and_then(|r| r)
@@ -577,6 +613,7 @@ impl Service {
         if !problems.is_empty() {
             return Err(bad_series(&problems));
         }
+        let levels = self.series_levels(&runner).await;
         let (root, at) = (self.series_root(), prepared.clone());
         let (runner, record) = read(move || {
             let record = SeriesRecord::create(&root, &runner, &at, now_unix());
@@ -596,7 +633,23 @@ impl Service {
             stop: watch::channel(false).0,
             releasing: None,
             sheet: None,
+            levels,
         })
+    }
+
+    /// Each test's levels in order, `[dB, seconds]`, the seconds null where a person steps it.
+    async fn series_levels(&self, runner: &Runner) -> Vec<Value> {
+        let mut all = Vec::new();
+        for t in &runner.given().tests {
+            all.push(match self.series_setup(&t.setup).await {
+                Ok((s, _)) => sheet::levels(&s)
+                    .into_iter()
+                    .map(|(db, t)| json!([db, t]))
+                    .collect(),
+                Err(_) => Value::Null,
+            });
+        }
+        all
     }
 
     async fn series_resumed(&self, name: &str, by: &Actor) -> Result<Loaded, MethodError> {
@@ -607,7 +660,7 @@ impl Service {
         ) {
             return Err(MethodError::bad_params(
                 "resume",
-                "\"resume\" is the name of a saved series' folder (series.status lists them).",
+                "\"resume\" is the name of a saved series' folder (series.list has them).",
             ));
         }
         let folder = self.series_root().join(name);
@@ -618,6 +671,7 @@ impl Service {
         let now = now_unix();
         let mut runner = Runner::restore(&opened.state, now).map_err(|p| bad_series(&p))?;
         runner.interrupted(now);
+        let levels = self.series_levels(&runner).await;
         let mut record = opened.record;
         record
             .append("resumed", json!({"by": by}), now)
@@ -635,6 +689,7 @@ impl Service {
             stop: watch::channel(false).0,
             releasing: None,
             sheet: None,
+            levels,
         })
     }
 
@@ -1614,7 +1669,8 @@ impl Service {
                     .cloned()
             });
             if let Some(c) = after.filter(|_| st["run_id"] == h.run_id.as_str()) {
-                return ledger_entry(&st, &c).await.map(|e| (e, c));
+                let shown = check_shown(&st, &c);
+                return ledger_entry(&st, &c).await.map(|e| (e, shown));
             }
         }
         let digest = crate::approvals::digest(MODULE, load.setup);
@@ -1732,7 +1788,7 @@ impl Service {
                 if c["kind"] != kind {
                     return Err(format!("The run answered a check of kind {}.", c["kind"]));
                 }
-                return ledger_entry(&st, c).await.map(|e| (e, c.clone()));
+                return ledger_entry(&st, c).await.map(|e| (e, check_shown(&st, c)));
             }
             if st["end"].is_object() || st["state"] == "finished" {
                 self.series_run_over(&held.run_id);
@@ -1884,7 +1940,7 @@ impl Service {
         if outcome != "completed" {
             return Outcome::Ended {
                 how: outcome,
-                why: st["end"]["message"].as_str().unwrap_or("").to_owned(),
+                why: ended_words(&st).await,
                 folder: folder(&st),
                 reached: reached(&st).await,
             };
@@ -1947,6 +2003,96 @@ impl Service {
     }
 }
 
+/// What a call would do, for a person: its name says it in words.
+fn plain_method(method: &str) -> String {
+    let act = method
+        .rsplit('.')
+        .next()
+        .unwrap_or(method)
+        .replace('_', " ");
+    let mut c = act.chars();
+    let first = c.next().map(|f| f.to_uppercase().to_string());
+    format!("\"{}{}\"", first.unwrap_or_default(), c.as_str())
+}
+
+/// The series prepared under `data`, in it or in one folder of it, the latest first.
+fn prepared_in(data: &Path, saved: &Path, parts: &dyn SeriesParts) -> Vec<Value> {
+    let folders = |at: &Path| -> Vec<PathBuf> {
+        let all = std::fs::read_dir(at).into_iter().flatten().flatten();
+        all.map(|f| f.path()).filter(|p| p.is_dir()).collect()
+    };
+    let holds = |at: &Path| at.join(crate::series_record::GIVEN).is_file();
+    let mut found = Vec::new();
+    for at in folders(data).into_iter().take(LOOKED) {
+        if at == saved || at.join("run.json").is_file() {
+            continue;
+        }
+        if holds(&at) {
+            found.push(at);
+        } else {
+            let inside = folders(&at).into_iter().take(LOOKED);
+            found.extend(inside.filter(|p| holds(p)));
+        }
+    }
+    let mut out: Vec<Value> = found
+        .iter()
+        .map(|at| {
+            let path = at
+                .strip_prefix(data)
+                .unwrap_or(at)
+                .to_string_lossy()
+                .into_owned();
+            let made = std::fs::metadata(at.join(crate::series_record::GIVEN))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64());
+            let read = parts.series(at).and_then(|raw| {
+                Runner::new(&raw)
+                    .map_err(|p| p.first().map_or_else(String::new, |p| p.message.clone()))
+            });
+            let g = read.as_ref().ok().map(Runner::given);
+            json!({"path": path, "at_unix": made,
+                   "name": g.map(|g| &g.name), "design": g.map(|g| &g.design),
+                   "unit": g.map(|g| &g.unit),
+                   "tests": g.map(|g| g.tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>())
+                             .unwrap_or_default(),
+                   "problem": read.as_ref().err()})
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let at = |v: &Value| v["at_unix"].as_f64().unwrap_or(0.0);
+        at(b).total_cmp(&at(a))
+    });
+    out.truncate(SAVED);
+    out
+}
+
+/// The series loaded before, the latest first, each with what it came to.
+fn saved_in(root: &Path) -> Vec<Value> {
+    let mut names: Vec<String> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.path().join(crate::series_record::RECORD).is_file())
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort_by(|a, b| b.cmp(a));
+    names.truncate(SAVED);
+    names
+        .into_iter()
+        .map(|folder| {
+            let s = crate::series_record::read_json(
+                &root.join(&folder).join(crate::series_record::SUMMARY),
+            )
+            .unwrap_or(Value::Null);
+            json!({"folder": folder, "name": s["name"], "design": s["design"], "unit": s["unit"],
+                   "state": s["state"], "put_down": s["put_down"] == true,
+                   "outcome": s["outcome"], "at_unix": s["at_unix"]})
+        })
+        .collect()
+}
+
 /// The verdict on the run in `folder` ([`judgment`]). A record that cannot be read leaves
 /// the run Not Judged and says why.
 fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
@@ -1956,6 +2102,34 @@ fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
         Ok((terms, facts)) => judgment::judge(&facts, &terms, asked),
         Err(why) => judgment::not_judged(&why, asked),
     }
+}
+
+/// The module's words on the end of its run, with a control it counts from 0 by its gauge's
+/// name, and the frequency of the worst line where the record holds the spectrum judged.
+async fn ended_words(st: &Value) -> String {
+    let said = st["end"]["message"].as_str().unwrap_or("").to_owned();
+    let Some((n, rest)) = said.strip_prefix("Control ").and_then(|r| {
+        let end = r.find(|c: char| !c.is_ascii_digit())?;
+        Some((r[..end].parse::<usize>().ok()?, r[end..].to_owned()))
+    }) else {
+        return said;
+    };
+    let Some(folder) = st["record"]["folder"].as_str().map(PathBuf::from) else {
+        return format!("Control {}{rest}", n + 1);
+    };
+    let (name, worst) = read(move || judgment::facts::outside_abort(&folder, n))
+        .await
+        .unwrap_or_default();
+    let who = name.map_or_else(
+        || format!("Control {}", n + 1),
+        |g| format!("{g} (Control {})", n + 1),
+    );
+    let at = worst
+        .filter(|(_, db)| rest.contains(&format!("(worst {db:+.1} dB)")))
+        .map_or(String::new(), |(hz, _)| {
+            format!(" The worst line is at {hz} Hz.")
+        });
+    format!("{who}{rest}{at}")
 }
 
 /// How far a run that ended early came. `None` when its record does not say.
@@ -2033,6 +2207,38 @@ fn warning_words(answer: &Value) -> String {
         .join("; ")
 }
 
+/// A check as the status shows it, with what keeps its setup from being the model's.
+fn check_shown(st: &Value, check: &Value) -> Value {
+    let identity = &st["model"]["identity"];
+    let mut because: Vec<String> = identity["not_same_because"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w.as_str().map(str::to_owned))
+        .collect();
+    for (rows, says) in [
+        (
+            "only_in_model",
+            "is a gauge of the model and not of this test",
+        ),
+        (
+            "only_in_test",
+            "is a gauge of this test and not of the model",
+        ),
+    ] {
+        for r in identity[rows].as_array().into_iter().flatten() {
+            if let Some(name) = r["label"].as_str().filter(|n| !n.trim().is_empty()) {
+                because.push(format!("{name} {says}"));
+            }
+        }
+    }
+    let mut shown = check.clone();
+    if check["setup"] != "same" && !because.is_empty() {
+        shown["compared_because"] = json!(because);
+    }
+    shown
+}
+
 /// The ledger's entry of a check the status shows. The status is for a screen; the rules
 /// judge the entry itself.
 async fn ledger_entry(st: &Value, check: &Value) -> Result<Entry, String> {
@@ -2073,6 +2279,53 @@ mod tests {
             assert!(what == same && text.starts_with(&plain) && !plain.contains("record"));
         }
         assert_eq!(of(State::Ended, Some("no space")), None);
+    }
+
+    #[tokio::test]
+    async fn the_control_that_ended_a_run_is_named_with_its_worst_line() {
+        let at = std::env::temp_dir().join(format!("series-ended-words-{}", std::process::id()));
+        std::fs::create_dir_all(at.join("results")).unwrap();
+        let put = |name: &str, head: Value, values: &[f64]| {
+            let path = |end: &str| at.join(format!("results/{name}.{end}"));
+            std::fs::write(path("json"), head.to_string()).unwrap();
+            let bin: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(path("bin"), bin).unwrap();
+        };
+        let array = |name: &str, offset: usize| json!({"name": name, "dtype": "f8", "shape": [2, 3], "offset": offset});
+        put(
+            "reference",
+            json!({"channels": {"labels": ["control 1X+", "control 2X+"]},
+                   "arrays": [array("abort_lower", 0), array("abort_upper", 48)]}),
+            &[[0.25; 6], [4.0; 6]].concat(),
+        );
+        put(
+            "control_spectra",
+            json!({"abscissa": {"start": 100.0, "step": 2.0},
+                   "arrays": [array("values", 0), array("error_db", 48)]}),
+            &[1.0, 1.0, 1.0, 1.0, 5.0, 8.0, 0.0, 0.0, 0.0, 0.0, 7.0, 9.03],
+        );
+        std::fs::write(
+            at.join("results/control_spectra.jsonl"),
+            "{\"loop_index\":4}\n",
+        )
+        .unwrap();
+        let of = |message: &str, folder: Value| json!({"end": {"message": message}, "record": {"folder": folder}});
+        let folder = json!(at.display().to_string());
+        let trip = "Control 1 was outside its abort lines on 2 of 3 lines (worst +9.0 dB).";
+        assert_eq!(
+            ended_words(&of(trip, folder.clone())).await,
+            "2X+ (Control 2) was outside its abort lines on 2 of 3 lines (worst +9.0 dB). The \
+             worst line is at 104 Hz."
+        );
+        // Spectra of another moment say nothing of this one.
+        let other = trip.replace("+9.0", "+6.0");
+        assert!(!ended_words(&of(&other, folder)).await.contains("104 Hz"));
+        assert!(ended_words(&of(trip, Value::Null))
+            .await
+            .starts_with("Control 2 was outside"));
+        let plain = "Stopped by A. Person.";
+        assert_eq!(ended_words(&of(plain, Value::Null)).await, plain);
+        std::fs::remove_dir_all(&at).unwrap();
     }
 
     #[test]

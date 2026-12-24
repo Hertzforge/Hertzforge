@@ -1004,17 +1004,21 @@ impl Runner {
             (
                 Step::CheckBefore(i),
                 Outcome::Checked {
-                    model_hash, entry, ..
+                    model_hash,
+                    entry,
+                    shown,
                 },
             ) if self.m.part == Part::Checking => {
-                self.judge_check(i, When::Before, &model_hash, &entry)
+                self.judge_check(i, When::Before, &model_hash, &entry, &shown)
             }
             (
                 Step::CheckAfter(i),
                 Outcome::Checked {
-                    model_hash, entry, ..
+                    model_hash,
+                    entry,
+                    shown,
                 },
-            ) => self.judge_check(i, When::After, &model_hash, &entry),
+            ) => self.judge_check(i, When::After, &model_hash, &entry, &shown),
             (Step::Run(i), Outcome::Completed(r)) => self.judge_run(i, &r),
             (Step::Run(_), Outcome::NotStarted { why }) => stops(Rule::RunNotStarted, why),
             (Step::Run(_), Outcome::Held { why, folder }) => stops(
@@ -1094,7 +1098,14 @@ impl Runner {
         }
     }
 
-    fn judge_check(&mut self, i: usize, when: When, model_hash: &str, e: &Entry) -> Does {
+    fn judge_check(
+        &mut self,
+        i: usize,
+        when: When,
+        model_hash: &str,
+        e: &Entry,
+        shown: &Value,
+    ) -> Does {
         let before = when == When::Before;
         let pick = |b: Rule, a: Rule| if before { b } else { a };
         // A module plays its check after a run once. One more is a check of its own, before
@@ -1128,7 +1139,11 @@ impl Runner {
             self.m.before[i].clone()
         };
         self.m.last_read = Some(read);
-        let said = format!("The check read {}{}.", words(e.verdict), reading_words(e));
+        let said = format!(
+            "The check read {}{}.",
+            words(e.verdict),
+            reading_words(e, shown)
+        );
         match e.verdict {
             Verdict::Changed if !before => {
                 let (during, how) = during(earlier.as_ref(), e);
@@ -1142,10 +1157,14 @@ impl Runner {
             Verdict::NotJudgedBurst if !self.m.burst_repeated => {
                 Does::Repeats(pick(Rule::BeforeBurstAgain, Rule::AfterBurstAgain))
             }
-            Verdict::NotJudgedBurst => stops(pick(Rule::BeforeBurst, Rule::AfterBurst), said),
-            Verdict::NotJudgedSetup => {
-                stops(pick(Rule::BeforeSetupFault, Rule::AfterSetupFault), said)
-            }
+            Verdict::NotJudgedBurst => Does::Stops(
+                pick(Rule::BeforeBurst, Rule::AfterBurst),
+                std::iter::once(said).chain(module_words(shown)).collect(),
+            ),
+            Verdict::NotJudgedSetup => Does::Stops(
+                pick(Rule::BeforeSetupFault, Rule::AfterSetupFault),
+                std::iter::once(said).chain(module_words(shown)).collect(),
+            ),
             Verdict::Changed => stops(Rule::BeforeChanged, said),
             _ if alarms.any() => Does::Stops(
                 pick(Rule::BeforeAlarm, Rule::AfterAlarm),
@@ -1158,7 +1177,12 @@ impl Runner {
                 if self.given.on_compared == OnFinding::Person
                     || !matches!(e.setup, SetupState::Remounted | SetupState::OtherUnit) =>
             {
-                stops(pick(Rule::BeforeCompared, Rule::AfterCompared), said)
+                Does::Stops(
+                    pick(Rule::BeforeCompared, Rule::AfterCompared),
+                    std::iter::once(said)
+                        .chain(compared_words(e, shown))
+                        .collect(),
+                )
             }
             v => {
                 let rule = match v {
@@ -2187,7 +2211,59 @@ fn percent(value: f64) -> String {
     format!("{:.1} percent", 100.0 * value)
 }
 
-fn reading_words(e: &Entry) -> String {
+/// Why a check of this setup can only compare, and what doing it again would lead to.
+fn compared_words(e: &Entry, shown: &Value) -> Vec<String> {
+    let because = match e.setup {
+        SetupState::Same => return module_words(shown).collect(),
+        SetupState::Remounted => {
+            "It could only compare: the setup is not known to be the one the model was measured \
+             on, untouched since."
+        }
+        SetupState::OtherUnit => {
+            "It could only compare: the model is of another unit of the same design."
+        }
+        SetupState::Partial => {
+            "It could only compare: a gauge of the model was moved or is missing, or one was added."
+        }
+    };
+    let named = shown["compared_because"].as_array();
+    std::iter::once(because.to_owned())
+        .chain(
+            named
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|w| format!("{}.", upper_first(w.trim_end_matches('.')))),
+        )
+        .chain(std::iter::once(
+            match e.setup {
+                SetupState::Remounted if e.declared_by.is_none() => {
+                    "Done again without the statement that nobody has touched the setup, the step \
+                     gives the same result."
+                }
+                _ => {
+                    "Done again as the setup is, the step gives the same result: what differs has \
+                     to be put right first, or the article measured again."
+                }
+            }
+            .to_owned(),
+        ))
+        .collect()
+}
+
+fn upper_first(w: &str) -> String {
+    let mut c = w.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The module's own words on a check it could not judge.
+fn module_words(shown: &Value) -> impl Iterator<Item = String> {
+    let said = shown["message"].as_str().map(str::trim).unwrap_or_default();
+    (!said.is_empty()).then(|| said.to_owned()).into_iter()
+}
+
+fn reading_words(e: &Entry, shown: &Value) -> String {
     let Some(r) = &e.reading else {
         return String::new();
     };
@@ -2195,7 +2271,7 @@ fn reading_words(e: &Entry) -> String {
     let (hz, at) = match &r.worst_gauge {
         Some(g) if g.value > whole.value => (
             g.center_hz,
-            format!(" of the gauge on channel {}", g.channel),
+            format!(" of {}", gauge_words(shown, g.channel)),
         ),
         _ => (whole.center_hz, String::new()),
     };
@@ -2204,6 +2280,18 @@ fn reading_words(e: &Entry) -> String {
          {hz:.0} Hz",
         percent(worst(r))
     )
+}
+
+/// A gauge by its name, or by its channel where the module gave none.
+fn gauge_words(shown: &Value, channel: u32) -> String {
+    let all = shown["gauges"].as_array();
+    let named = all
+        .into_iter()
+        .flatten()
+        .find(|g| g["channel"] == channel)
+        .and_then(|g| g["label"].as_str())
+        .filter(|l| !l.trim().is_empty());
+    named.map_or_else(|| format!("the gauge on channel {channel}"), str::to_owned)
 }
 
 /// Whether the check after a test shows more change than the one before it, by more than a

@@ -1,0 +1,41 @@
+{
+  "type": "response",
+  "id": 12,
+  "result": {
+    "prepared": [
+      {
+        "path": "prepared/bracket",
+        "at_unix": 1798027000.0,
+        "name": "Bracket, Vertical",
+        "design": "Bracket",
+        "unit": "SN 7",
+        "tests": [
+          "A",
+          "B"
+        ],
+        "problem": null
+      },
+      {
+        "path": "prepared/old",
+        "at_unix": 1798026000.0,
+        "name": null,
+        "design": null,
+        "unit": null,
+        "tests": [],
+        "problem": "The series has no tests."
+      }
+    ],
+    "saved": [
+      {
+        "folder": "20261223T120000Z_Bracket__vertical",
+        "name": "Bracket, Vertical",
+        "design": "Bracket",
+        "unit": "SN 7",
+        "state": "running",
+        "put_down": false,
+        "outcome": null,
+        "at_unix": 1798027260.0
+      }
+    ]
+  }
+}

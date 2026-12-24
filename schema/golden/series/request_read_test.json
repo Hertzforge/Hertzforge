@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 12,
+  "id": 13,
   "method": "series.read",
   "params": {
     "test": "A"

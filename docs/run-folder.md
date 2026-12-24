@@ -229,6 +229,8 @@ series is loaded, by a create that fails when the folder is there, so no series 
   `state` file with its `sha256`) or `resumed` (`data`: who, `by`).
 - `state-<n>.json`: the runner's whole state, written before the line that names it. The one before
   is deleted after that line is written, so one stands.
+- `summary.json`: its `name`, `design`, `unit`, the `state` it was last written in, whether
+  it was `put_down`, its `outcome` in words and `at_unix`, for the list of saved series. No rule reads it and the record does not cover it.
 
 A state is saved before a step is carried out and after it answers. When it cannot be written the step
 is not carried out and the series stops.

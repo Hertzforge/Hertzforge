@@ -19,7 +19,7 @@ const NAMES = readdirSync(`${DIR}series`).map((f) => f.replace('.json', '')).sor
 const keysOf = <T extends object>(keys: Record<keyof T, true>) => Object.keys(keys).sort();
 const STATUS = keysOf<SeriesStatus>({
 	state: true, name: true, digest: true, step: true, steps: true, runs: true, stops: true, model: true, untouched: true, stop: true, to_sign: true,
-	started_unix: true, started_by: true, signatures: true, folder: true, saved: true, given: true, tests: true, outcome: true, same_person: true
+	started_unix: true, started_by: true, signatures: true, folder: true, check_s: true, given: true, tests: true, outcome: true, same_person: true
 });
 
 const statuses = (): [string, SeriesStatus][] => [

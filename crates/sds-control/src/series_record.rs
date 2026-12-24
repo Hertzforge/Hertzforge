@@ -17,6 +17,9 @@ pub const FORMAT: &str = "hertzforge-series-record/1";
 pub const RECORD: &str = "record.jsonl";
 /// The series as it was given.
 pub const GIVEN: &str = "series.json";
+/// What the series came to so far, for a list of the saved ones. No rule reads it and the
+/// record does not cover it.
+pub const SUMMARY: &str = "summary.json";
 
 /// Why a saved series is not taken up: `reason` is for a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +172,20 @@ impl SeriesRecord {
             // One that stays is named by an earlier line, and nothing reads it.
             let _ = std::fs::remove_file(old);
         }
+        self.summarize(runner, at_unix);
         Ok(())
+    }
+
+    /// One that cannot be written costs the list a line and the series nothing.
+    fn summarize(&self, runner: &Runner, at_unix: f64) {
+        let given = runner.given();
+        let summary = json!({"name": given.name, "design": given.design, "unit": given.unit,
+                             "state": runner.state().name(), "outcome": runner.outcome(),
+                             "put_down": runner.decisions().last().is_some_and(|d| d.rule == "put_down"),
+                             "at_unix": at_unix});
+        let part = self.folder.join("summary.part");
+        let _ = write_through(&part, &summary.to_string())
+            .and_then(|()| std::fs::rename(&part, self.folder.join(SUMMARY)));
     }
 
     /// Whether the file still holds what was written to it: a line added to another record, or

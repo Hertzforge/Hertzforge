@@ -8,7 +8,7 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesWhole } from '$lib/protocol/series';
+import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesList, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesWhole } from '$lib/protocol/series';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { obj, str } from './seriesWords';
@@ -52,6 +52,8 @@ export class SeriesStore {
 	status = $state.raw<SeriesStatus | null>(null);
 	/** The record of decisions, in order. */
 	entries = $state.raw<SeriesDecision[]>([]);
+	/** The series there are to load, read while none is under way. */
+	list = $state.raw<SeriesList | null>(null);
 	/** The folder a prepared series is loaded from, as typed. */
 	path = $state('');
 	/** The person's own name, typed for each act: it is let go once the act is taken, so nobody acts in another's name. */
@@ -154,6 +156,7 @@ export class SeriesStore {
 	// --- reading ------------------------------------------------------------------------------
 
 	async sync(): Promise<void> {
+		this.list = null;
 		try {
 			this.onStatus(await this.control.request<SeriesStatus>('series.status'));
 			this.syncError = null;
@@ -167,6 +170,15 @@ export class SeriesStore {
 		this.status = s;
 		if (s.state === 'none' || was?.folder !== s.folder) this.entries = [];
 		if (s.state !== 'none') void this.readRecord();
+		if (!this.underWay && (this.list === null || was?.state !== s.state || was?.folder !== s.folder)) void this.readList();
+	}
+
+	async readList(): Promise<void> {
+		try {
+			this.list = await this.control.request<SeriesList>('series.list');
+		} catch {
+			// The folder can still be typed, and the next change reads it again.
+		}
 	}
 
 	/** Read the entries after the last one held. One read at a time; a change meanwhile reads again. */
@@ -234,8 +246,8 @@ export class SeriesStore {
 		return this.draft;
 	}
 
-	load(): Promise<boolean> {
-		return this.act('Load', 'series.load', { path: this.path.trim() });
+	load(path: string = this.path): Promise<boolean> {
+		return this.act('Load', 'series.load', { path: path.trim() });
 	}
 
 	resume(folder: string): Promise<boolean> {

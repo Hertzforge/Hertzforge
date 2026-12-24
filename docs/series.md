@@ -410,7 +410,7 @@ stops as well, and a test that had been checked and not started is checked again
 
 | An agent may, at any level | Method |
 |---|---|
-| Read where the series is, its record, and what is waiting for a person | `series.status`, `series.record` |
+| Read which series there are, where the loaded one is, its record, and what is waiting for a person | `series.list`, `series.status`, `series.record` |
 | Read the series whole, every stop with how it was released, and a test's reference as issued and as tailored | `series.read` |
 | Judge a finished run by its pass conditions | `run.judge` |
 | Ask for a stop | `series.stop` |

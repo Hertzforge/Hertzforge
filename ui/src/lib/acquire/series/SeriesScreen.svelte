@@ -29,7 +29,8 @@
 	import SeriesSteps from './SeriesSteps.svelte';
 	import SeriesStopPanel from './SeriesStopPanel.svelte';
 	import SeriesTerms from './SeriesTerms.svelte';
-	import { SIMULATOR_ONLY, STATE_WORDS, stepTitle, STOP_WORDS, TAKE_BACK, TAKE_BACK_FROM_ANOTHER } from './seriesWords';
+	import { nowWords } from './seriesProgress';
+	import { SIMULATOR_ONLY, STATE_WORDS, says, stepTitle, STOP_WORDS, TAKE_BACK, TAKE_BACK_FROM_ANOTHER } from './seriesWords';
 
 	interface Props {
 		app: AppState;
@@ -41,13 +42,15 @@
 	const mimo = $derived(app.mimo);
 	const tests = $derived(app.tests);
 	const status = $derived(series.status);
-	const mark = $derived(series.stopping ? { word: 'Stopping', mark: 'stopping' as const } : STATE_WORDS[series.state]);
+	const lost = $derived(!series.connected && series.loaded);
+	const mark = $derived(lost ? { word: `Connection Lost. Last Known: ${STATE_WORDS[series.state].word}`, mark: 'stopped' as const } : series.stopping ? { word: 'Stopping', mark: 'stopping' as const } : STATE_WORDS[series.state]);
 	const seat = $derived(acq.session?.controller ?? null);
 	const canClaim = $derived(acq.connected && !acq.isController && (acq.asksBack || !seat || !seat.present));
 	const seatFeed = agentSeatFeed();
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	let heading: HTMLElement;
 	let body: HTMLElement;
+	let where = $state<HTMLElement>();
 
 	// Whatever has come to wait for a person is at the top.
 	const waits = $derived(`${status?.folder}/${status?.to_sign?.phase}/${status?.stop ? status.stops : ''}`);
@@ -55,6 +58,13 @@
 		void waits;
 		body.scrollTo({ top: 0 });
 	});
+	// A panel that goes away with its button leaves the keyboard here, before what can be done next.
+	$effect(() => {
+		void waits;
+		void series.state;
+		if (document.activeElement === document.body || document.activeElement === null) where?.focus({ preventScroll: true });
+	});
+	const doing = $derived(status && !lost ? nowWords(status, mimo.isLive ? mimo.status : null) : null);
 
 	onMount(() => {
 		if (app.tests.takeFocus()) heading.focus();
@@ -71,6 +81,8 @@
 
 	const startWhy = $derived(series.whyNot ?? (series.hardware ? SIMULATOR_ONLY : null));
 	const stopWhy = $derived(!series.connected ? 'The control service is not connected.' : series.stopping ? 'A stop is asked for: it takes effect at the end of the ramp or the step.' : !series.isLive ? 'No step is under way, so there is nothing to stop.' : null);
+
+	const abortWhy = $derived(series.connected ? null : 'The control service is not connected: use the amplifier or the hardware stop.');
 
 	/** The refusals of the board and of the station's own verbs show in one place. */
 	const notices: NoticesHost = {
@@ -123,7 +135,7 @@
 
 		<section class="bar" aria-label="Series control" data-testid="series-bar">
 			<div class="line">
-				<span class="state {mark.mark}" role="status" data-testid="series-state" data-state={series.state}><SeriesMark mark={mark.mark} /> {mark.word}</span>
+				<span class="state {mark.mark}" role="status" tabindex="-1" bind:this={where} data-testid="series-state" data-state={series.state}><SeriesMark mark={mark.mark} /> {mark.word}</span>
 				{#if status && series.loaded}
 					<span class="name" data-testid="series-name" title={status.name}>{status.name}</span>
 					<dl class="nums">
@@ -134,7 +146,7 @@
 					</dl>
 				{/if}
 				<div class="seat" data-testid="session">
-					{#if acq.isController}
+					{#if acq.isController && acq.connected}
 						<span class="role mine" data-testid="session-role" data-role="controller">
 							<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><circle cx="5" cy="7" r="3.2" fill="currentColor" /><path d="M8 7h5M11 7v2.5M13 7v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
 							In Control
@@ -150,6 +162,9 @@
 					{#if orphanLeft !== null}<span class="orphan" role="alert"><MimoModelMark mark="warn" word="Nobody holds control. The test stops with its ramp in {orphanLeft} s" /></span>{/if}
 				</div>
 			</div>
+			{#if doing}
+				<div class="line now" data-testid="series-now">{says(doing.text)}{#if doing.alarm}<MimoModelMark mark="warn" word={doing.alarm} />{/if}</div>
+			{/if}
 			{#if series.loaded}
 				<div class="line verbs">
 					{#if series.state === 'ready'}
@@ -165,7 +180,7 @@
 							<span class="two"><span>Stop the Series</span><small>Ramps down</small></span>
 						</button>
 						{#if mimo.isLive}
-							<button class="btn abort" data-testid="series-abort" aria-keyshortcuts={abortKeys.replace('Cmd', 'Meta').replace('Ctrl', 'Control').replace(' ', '+')} title="Abort the test under way now ({abortKeys}). The series then stops for a person." onclick={() => mimo.abort()}>
+							<button class="btn abort" class:off={!!abortWhy} aria-disabled={!!abortWhy} data-testid="series-abort" aria-keyshortcuts={abortKeys.replace('Cmd', 'Meta').replace('Ctrl', 'Control').replace(' ', '+')} title={abortWhy ?? `Abort the test under way now (${abortKeys}). The series then stops for a person.`} onclick={() => mimo.abort()}>
 								<svg viewBox="0 0 14 14" width="16" height="16" aria-hidden="true"><path d="M4.5 1h5L13 4.5v5L9.5 13h-5L1 9.5v-5z" fill="currentColor" /><path d="M4.8 7h4.4" stroke="var(--status-fail-fill)" stroke-width="1.8" stroke-linecap="round" /></svg>
 								<span class="two"><span>Abort the Run</span><small>Immediate</small></span>
 								<kbd>{abortKeys}</kbd>
@@ -182,7 +197,7 @@
 			</div>
 		{/if}
 		{#if mimo.refusal}
-			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div></div>
+			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div><button class="btn sm" data-testid="series-run-refusal-close" onclick={() => mimo.dismissRefusal()}>Close</button></div>
 		{/if}
 		{#if acq.asksBack && !acq.isController}
 			<div class="aq-notice warn" role="status" data-testid="series-take-back">
@@ -236,12 +251,19 @@
 				<section class="aq-panel" aria-labelledby="sw-title">
 					<div class="aq-head"><h2 id="sw-title">What a Series Does</h2></div>
 					<ol class="how">
-						<li>A person signs the series, its policy and its terms.</li>
-						<li>The rules take the article model and tailor each test inside the policy.</li>
-						<li>A person signs the exact tailored revisions.</li>
-						<li>Each test runs after a low-level check against the model, with the same check after it.</li>
-						<li>It stops for a person wherever a rule says so, and every decision is recorded with its rule.</li>
+						<li>A person signs the series: its tests, what may be changed in them, and what it does when something is found.</li>
+						<li>The rules read the <strong>article model</strong>, a stored measurement of how the article responds, and fit each test to it.</li>
+						<li>A person signs the tests exactly as they will be driven.</li>
+						<li>Each test runs after a low-level check that the article still responds as the model says, with the same check after it.</li>
+						<li>It stops for a person at whatever it was not signed to go on from, and every decision is recorded with its reason.</li>
 					</ol>
+					<h3>The Words It Uses</h3>
+					<dl class="terms">
+						<dt>Tailor</dt><dd>To change a specification so that this article is tested as intended, for example to lower a band where it responds too much.</dd>
+						<dt>Policy</dt><dd>What tailoring may change and how far, with the limits on the predicted response and drive.</dd>
+						<dt>Terms</dt><dd>What the series does at a check that is not as the model, and how each test starts.</dd>
+						<dt>Agent</dt><dd>A program that holds the station for a person. It may read a series, ask for a stop and propose a release. It may not sign, start or release one.</dd>
+					</dl>
 				</section>
 			</div>
 		{/if}
@@ -321,6 +343,10 @@
 		font-weight: var(--weight-strong);
 	}
 
+	.state:focus {
+		outline: none;
+	}
+
 	.state.running,
 	.state.done,
 	.state.sign,
@@ -389,6 +415,25 @@
 
 	.orphan {
 		font-size: var(--text-xs);
+	}
+
+	.terms {
+		display: grid;
+		grid-template-columns: 64px minmax(0, 1fr);
+		gap: 6px var(--sp-2);
+		margin: 0;
+	}
+
+	.terms dd {
+		font-size: var(--text-xs);
+		color: var(--text-2);
+	}
+
+	.now {
+		border-top: 1px solid var(--line-1);
+		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
+		color: var(--text-1);
 	}
 
 	.says {

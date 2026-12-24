@@ -627,6 +627,9 @@ async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signatu
     ] {
         let e = c.refused(method, json!({})).await;
         assert_eq!(e["reason"], "series_running", "{method}: {e}");
+        let said = e["message"].as_str().unwrap();
+        assert!(said.contains("a test series has the station"), "{said}");
+        assert!(!said.contains(method), "{said}");
     }
     let e = c
         .refused("series.load", json!({"path": b.prepared()}))
@@ -634,6 +637,11 @@ async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signatu
     assert_eq!(e["reason"], "series_running", "{e}");
     let seen = a.ok("series.status", json!({})).await;
     assert_eq!(seen["runs"]["of"], 2);
+    // What a screen needs to say how long is left.
+    let levels = seen["tests"][0]["levels"].as_array().unwrap();
+    assert_eq!(levels.last().unwrap()[0], 0.0, "{seen}");
+    assert!(levels.iter().all(|l| l[1].as_f64().unwrap() > 0.0));
+    assert!(seen["check_s"].as_f64().unwrap() > 1.0);
 
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");
@@ -902,11 +910,26 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     let (mut c, mut a) = b.service(9).await;
     let s = a.ok("series.status", json!({})).await;
     b.schema.assert_valid(&s, Some("seriesStatus"));
+    let l = a.ok("series.list", json!({})).await;
+    b.schema.assert_valid(&l, Some("seriesListResult"));
     let name = folder.file_name().unwrap().to_str().unwrap();
     // Loaded twice, so saved twice; neither took the other's folder.
-    let saved = s["saved"].as_array().unwrap();
-    assert_eq!(saved.len(), 3, "{s}");
-    assert!(saved.contains(&json!(name)), "{s}");
+    let saved = l["saved"].as_array().unwrap();
+    assert_eq!(saved.len(), 3, "{l}");
+    let one = saved.iter().find(|s| s["folder"] == name).unwrap();
+    assert!(one["name"].is_string() && one["at_unix"].is_number(), "{l}");
+    assert_eq!(
+        (&one["state"], &one["put_down"]),
+        (&json!("stopped"), &json!(false)),
+        "{l}"
+    );
+    let prepared = l["prepared"].as_array().unwrap();
+    let mine = prepared.iter().find(|p| p["path"] == "prepared").unwrap();
+    assert!(mine["problem"].is_null() && !mine["tests"].as_array().unwrap().is_empty());
+    let e = c.refused("series.load", json!({"path": "nowhere"})).await;
+    let said = e["message"].as_str().unwrap();
+    assert!(said.contains("no folder \"nowhere\""), "{said}");
+    assert!(!said.contains("os error"), "{said}");
 
     // One edited is not taken up, whichever of its files was edited.
     let edited = b.dir.join("series").join("edited");
@@ -1750,6 +1773,10 @@ async fn a_signature_can_be_declined_and_a_series_put_down() {
         assert_eq!(s["state"], "none", "{s}");
         let e = c.refused("series.start", json!({})).await;
         assert_eq!(e["reason"], "no_series");
+        let l = c.ok("series.list", json!({})).await;
+        let kept = l["saved"].as_array().unwrap();
+        let kept = kept.iter().find(|k| k["folder"] == folder).unwrap();
+        assert_eq!(kept["put_down"], true, "{l}");
         let s = c.ok("series.load", json!({"resume": folder})).await;
         assert_eq!(s["state"], if signed { "ready" } else { "unsigned" });
         let record = entries(&mut c).await;

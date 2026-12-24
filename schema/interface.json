@@ -6009,6 +6009,22 @@
         ]
       },
       {
+        "name": "series.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesListParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesListResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
         "name": "series.propose",
         "class": "note",
         "min_level": 0,

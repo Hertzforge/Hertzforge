@@ -2644,12 +2644,13 @@ A series here is a signed list of tests on one article, with a policy for tailor
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
 | `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `stopped_meanwhile`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
+| `series.list` | read | `{}` | `record_unreadable` |
 | `series.read` | read | `{"test"}`, or `{}` for the series whole | `no_series`, `no_such_test` |
 | `series.propose` | note | `{"choice", "reason"}` | `agent_only`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `reason_too_long`, `already_proposed`, `proposal_limit`, `record_not_written` |
 | `series.put_aside` | person_only | `{"proposal", "operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `not_proposed`, `record_not_written` |
 | `run.judge` | read | `{"folder"}` or `{"module"}`, and `parameters` | `no_run` |
 
-Every method but `series.record`, `series.read` and `run.judge` answers the status, which the event `series.changed` also carries at
+Every method but `series.record`, `series.read`, `series.list` and `run.judge` answers the status, which the event `series.changed` also carries at
 each change.
 
 **A person's alone.** These acts are never an agent's, at any level, nor the service's own; an agent
@@ -2736,8 +2737,17 @@ that was edited is refused `record_altered`.
 - `given`, what the first signature covers, in short: `{"design", "unit", "policy", "terms"}`, the
   `policy` in words as in `to_sign.sheet` and the `terms` as in `to_sign`.
 - `started_unix` and `started_by`, null before the start.
-- `folder`, the series' own folder in `series/` of the service's data folder, and `saved`, while no
-  series is loaded, the names `series.load` may `resume`.
+- `folder`, the series' own folder in `series/` of the service's data folder.
+- `tests`, each `{"test", "end", "words", "levels"}`: how it ended, and its levels in order, each
+  `[dB from full level, seconds]`, the seconds null where a person steps it. `check_s` is about how long
+  a low-level check plays.
+
+**The list.** `series.list` answers `{"prepared", "saved"}`, the latest 50 of each. `prepared` are the
+folders with a `series.json` in the service's data folder or in one folder of it, each with the
+`path` that `series.load` takes, the `name`, the article's `design` and `unit`, its `tests`, and the
+`problem` when it cannot be read. `saved` are the series loaded before, each with the `folder` that
+`resume` takes and the `state` it was last written in; `running` is one that was interrupted, and `put_down`
+is whether a person put it down there.
 
 **The record.** `series.record` answers `{"entries", "last"}`: each decision after `after`, in order, as
 `docs/series.md` ("What It Records") lists them, and the last number there is.

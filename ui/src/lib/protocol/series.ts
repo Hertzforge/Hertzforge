@@ -145,7 +145,9 @@ export interface SeriesStatus {
 	/** `done` counts the tests that ran to their own end and were judged passed. */
 	runs: { done: number; of: number };
 	/** Each test with how it ended, in the service's words. */
-	tests: { test: string; end: SeriesTestEnd; words: string }[];
+	tests: { test: string; end: SeriesTestEnd; words: string; levels: SeriesLevel[] | null }[];
+	/** About how long a low-level check plays. */
+	check_s: number;
 	/** What the series came to, in the words of its record; null while it goes on. */
 	outcome: string | null;
 	/** How many times it has stopped for a person. */
@@ -165,8 +167,42 @@ export interface SeriesStatus {
 	signatures: SeriesSignature[];
 	/** Its own folder, in `series/` of the service's data folder. */
 	folder: string | null;
-	/** While none is loaded, the saved ones `series.load` may resume, the latest first. */
-	saved: string[];
+}
+
+/** dB from full level, and the seconds at it; null where a person steps it. */
+export type SeriesLevel = [number, number | null];
+
+/** A series prepared in the service's data folder. `path` is what `series.load` takes. */
+export interface SeriesPrepared {
+	path: string;
+	at_unix: number | null;
+	name: string | null;
+	design: string | null;
+	unit: string | null;
+	tests: string[];
+	/** Why it cannot be read as a series. */
+	problem: string | null;
+}
+
+/** A series loaded before. */
+export interface SeriesSaved {
+	/** What `series.load` takes as `resume`. */
+	folder: string;
+	name: string | null;
+	design: string | null;
+	unit: string | null;
+	/** Where it stood when it was last written: `running` is one that was interrupted. */
+	state: Exclude<SeriesState, 'none'> | null;
+	/** A person put it down there. */
+	put_down: boolean;
+	outcome: string | null;
+	at_unix: number | null;
+}
+
+/** `series.list`. */
+export interface SeriesList {
+	prepared: SeriesPrepared[];
+	saved: SeriesSaved[];
 }
 
 /** The folder a series was prepared in, or a saved series' folder name. */
