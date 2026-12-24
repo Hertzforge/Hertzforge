@@ -716,6 +716,9 @@ struct Inner {
     /// The configured Model Finder run, its count, and the log entries sent of it.
     model_finder: Option<Arc<crate::model_finder::run::FinderRun>>,
     model_finder_runs: u64,
+    /// The ceiling a person last set by hand, percent: no agent's configuration goes over
+    /// it until a person configures or clears.
+    model_finder_ceiling: Option<f64>,
     model_finder_log_sent: (String, u64),
     sim: SimSlot,
     /// The last `random.state` sent, and how much of the current run's log.
@@ -1460,6 +1463,7 @@ impl Service {
                 modal_test_log_sent: (String::new(), 0),
                 model_finder: None,
                 model_finder_runs: 0,
+                model_finder_ceiling: None,
                 model_finder_log_sent: (String::new(), 0),
                 sim: SimSlot::default(),
                 state_key: String::new(),

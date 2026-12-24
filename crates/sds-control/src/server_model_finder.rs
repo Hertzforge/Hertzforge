@@ -165,13 +165,10 @@ impl Service {
         let c = c.configured(Overrides::default())?;
         // A configuration starts from its own ceiling, so a person's lower one would go
         // with it: that is not an agent's to do.
-        if let Some((percent, _)) = inner
-            .model_finder
-            .as_ref()
-            .filter(|_| conn.agent.is_some())
-            .and_then(|r| r.overrides.ceiling.as_ref())
-        {
-            if c.wire.levels.ceiling_percent > *percent {
+        if conn.agent.is_none() {
+            inner.model_finder_ceiling = None;
+        } else if let Some(percent) = inner.model_finder_ceiling {
+            if c.wire.levels.ceiling_percent > percent {
                 return Err(refuse(
                     "protected_setting",
                     format!(
@@ -279,6 +276,9 @@ impl Service {
             });
         let next = Arc::new(FinderRun::new(run.id.clone(), run.shared.clone(), c));
         inner.model_finder = Some(next.clone());
+        if verb == "set_ceiling" {
+            inner.model_finder_ceiling = next.overrides.ceiling.as_ref().map(|(p, _)| *p);
+        }
         next.shared.publish(&next.id, first);
         Ok(json!({"state": state_json(Some(&next.view())), "check": next.check}))
     }
@@ -550,6 +550,9 @@ impl Service {
             inner.run_active()?;
         }
         inner.model_finder = None;
+        if conn.agent.is_none() {
+            inner.model_finder_ceiling = None;
+        }
         let state = state_json(None);
         self.emit("model_finder.status", state.clone());
         Ok(state)

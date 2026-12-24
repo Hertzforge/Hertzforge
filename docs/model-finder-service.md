@@ -108,7 +108,8 @@ service; if the run has not ended ten seconds later it is aborted.
 
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap
-or the exposure budget, or when it would replace a run whose ceiling a person had set lower.
+or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
+until a person configures or clears.
 `docs/agent-seat.md` explains the levels.
 
 ## Refusals

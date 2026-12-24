@@ -226,6 +226,13 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
         .await;
     assert_eq!(e["reason"], "protected_setting", "{e}");
     assert_eq!(e["detail"]["fields"], json!(["levels.ceiling_percent"]));
+    // Nor by clearing the run first.
+    b.agent.ok("model_finder.clear", json!({})).await;
+    let e = b
+        .agent
+        .refused("model_finder.configure", json!({"config": config()}))
+        .await;
+    assert_eq!(e["reason"], "protected_setting", "{e}");
     b.person.ok("seat.take_back", json!({})).await;
     b.person
         .ok("model_finder.configure", json!({"config": config()}))

@@ -9741,7 +9741,7 @@ event.
 
 Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
-exposure budget, or would replace a run whose ceiling a person set lower), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
+exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
 `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
 
