@@ -1,0 +1,597 @@
+//! A stored model in place of the identification: the check burst that is played
+//! before the model is used, the model's frequency response taken and held for the
+//! whole run, and the shortened start-up.
+//!
+//! The model stands in for the random part's identification and for nothing else. The
+//! burst is the identification's own noise, never above the identification's level or
+//! its drive limit, on a station started for it and parked after it, under every
+//! protection the identification has. The tones and narrow bands start as they do
+//! after an identification.
+
+use super::live::Ladder;
+use super::run::{lag_of, Ident, Played, Runtime, MAX_LAG_S};
+use super::status::{MixedEventKind, MixedOutcome, MixedPhase, MixedState};
+use super::{MixedError, MixedService};
+use hertzforge_dsp::check_burst::*;
+use hertzforge_dsp::frf::CrossSpectra;
+use hertzforge_random::service::config::PRETEST_STEP_MIN_BLOCKS;
+use hertzforge_random::RunMode;
+use std::sync::Arc;
+
+/// A burst in progress.
+pub(super) struct BurstRun {
+    vrms: f64,
+    /// Each channel's rms over the band at the burst's level, by the model.
+    predicted: Vec<f64>,
+    step: usize,
+    /// Each channel's response the drive did not explain at the first step.
+    noise: Vec<f64>,
+    seconds: f64,
+}
+
+/// A start at level: the comparisons made, and whether the run is still on it.
+#[derive(Debug)]
+pub(super) struct StartAtLevel {
+    /// The level the floor engages at, and the schedule goes on from.
+    from_db: f64,
+    /// Both comparisons passed, one failed, or a person took the level over.
+    settled: bool,
+    /// The comparison at the present level passed, so the run may go on.
+    passed_here: bool,
+    /// The own schedule is back.
+    given_up: bool,
+    checks: Vec<StartCheck>,
+}
+
+/// The drive and the responses of a run while a start at level compares them.
+pub(super) struct Compared {
+    lag: usize,
+    nfft: usize,
+    drive: Vec<f64>,
+    controls: Vec<Vec<f64>>,
+    sums: Vec<CrossSpectra>,
+    /// Lines a tone or a band stood on.
+    left_out: Vec<bool>,
+    /// Frames to pass over until the response is all of the present level.
+    skip: usize,
+}
+
+impl Compared {
+    fn new(controls: usize, nfft: usize, lines: usize, lag: usize) -> Self {
+        let mut c = Compared {
+            lag,
+            nfft,
+            drive: Vec::new(),
+            controls: vec![Vec::new(); controls],
+            sums: Vec::new(),
+            left_out: vec![false; lines],
+            skip: 0,
+        };
+        c.restart();
+        c
+    }
+
+    fn restart(&mut self) {
+        self.drive.clear();
+        self.controls.iter_mut().for_each(Vec::clear);
+        self.sums = vec![CrossSpectra::new(self.nfft); self.controls.len()];
+        self.left_out.iter_mut().for_each(|l| *l = false);
+        self.skip = self.lag + self.nfft / 2;
+    }
+
+    pub(super) fn leave_out(&mut self, mask: &[bool]) {
+        for (l, m) in self.left_out.iter_mut().zip(mask) {
+            *l |= m;
+        }
+    }
+
+    /// Take a batch's drive and responses, frame for frame, and sum the blocks that
+    /// are whole.
+    fn add(&mut self, drive: &[f64], controls: &[Vec<f64>], steady: bool) {
+        if !steady || controls.iter().any(|c| c.len() != drive.len()) {
+            self.restart();
+            return;
+        }
+        let from = self.skip.min(drive.len());
+        self.skip -= from;
+        self.drive.extend(&drive[from..]);
+        for (to, y) in self.controls.iter_mut().zip(controls) {
+            to.extend(&y[from..]);
+        }
+        while self.drive.len() >= self.lag + self.nfft {
+            for (sum, y) in self.sums.iter_mut().zip(&self.controls) {
+                sum.add(&self.drive[..self.nfft], &y[self.lag..self.lag + self.nfft]);
+            }
+            self.drive.drain(..self.nfft / 2);
+            for y in &mut self.controls {
+                y.drain(..self.nfft / 2);
+            }
+        }
+    }
+
+    fn blocks(&self) -> usize {
+        self.sums
+            .iter()
+            .map(CrossSpectra::blocks)
+            .min()
+            .unwrap_or(0)
+    }
+}
+
+impl Runtime {
+    /// The spectra of what was played from frame `from` on, the responses taken `lag`
+    /// frames later: the controls, then each limit channel that is not one.
+    pub(super) fn spectra_of(&self, played: &Played, from: usize, lag: usize) -> Identified {
+        let mut channels = self.controls.clone();
+        let late = |y: &Vec<f64>| y[from + lag..].to_vec();
+        let mut responses: Vec<Vec<f64>> = played.controls.iter().map(late).collect();
+        for (l, y) in self.limits.iter().zip(&played.limits) {
+            if !channels.contains(&l.channel_index) {
+                channels.push(l.channel_index);
+                responses.push(late(y));
+            }
+        }
+        Identified {
+            spectra: Spectra::of(
+                &played.drive[from..played.drive.len() - lag],
+                &responses,
+                &channels,
+                self.controls.len(),
+                self.fs,
+                self.nfft,
+            ),
+            lag_frames: lag,
+        }
+    }
+
+    /// The channels a stored model answers for, in order.
+    fn model_channels(&self) -> Vec<u32> {
+        let mut all = self.controls.clone();
+        for l in &self.limits {
+            if !all.contains(&l.channel_index) {
+                all.push(l.channel_index);
+            }
+        }
+        all
+    }
+
+    /// Hand the batch's drive and responses to a start at level's comparison.
+    pub(super) fn keep_compared(&mut self) {
+        let steady = self.step.level.settled() && self.step.random.settled();
+        let r = &mut self.step.records;
+        if let Some(c) = self.compared.as_mut() {
+            c.add(&r.drive, &r.control, steady);
+        }
+        r.drive.clear();
+    }
+}
+
+fn blocked(text: impl Into<String>) -> MixedError {
+    MixedError::BadState(text.into())
+}
+
+impl MixedService {
+    /// Whether the run holds a stored model instead of an identification.
+    pub fn model_held(&self) -> bool {
+        self.held
+    }
+
+    /// What this run's own identification measured; `None` before one and in a run on a
+    /// held model.
+    pub fn identified(&self) -> Option<&Arc<Identified>> {
+        self.rt.as_ref()?.identified.as_ref()
+    }
+
+    /// The floor's band on the run's line grid, the end left out, once it is armed.
+    pub fn band(&self) -> (usize, usize) {
+        self.rt.as_ref().map_or((0, 0), |r| r.band)
+    }
+
+    /// The run's frame length, once it is armed.
+    pub fn frame_length(&self) -> usize {
+        self.rt.as_ref().map_or(0, |r| r.nfft)
+    }
+
+    /// The comparisons a start at level made, oldest first.
+    pub fn start_checks(&self) -> &[StartCheck] {
+        self.start.as_ref().map_or(&[], |s| &s.checks[..])
+    }
+
+    /// Whether the run is on the shortened start-up: `false` when it never was, and
+    /// from the moment the test's own schedule was put back.
+    pub fn starts_at_level(&self) -> bool {
+        self.start.as_ref().is_some_and(|s| !s.given_up)
+    }
+
+    fn fits(&self, m: &StoredResponse) -> Result<&Runtime, MixedError> {
+        let rt = self.rt.as_deref().ok_or_else(|| blocked("not armed"))?;
+        if !m.fits(&rt.model_channels(), rt.lines, rt.band) {
+            return Err(blocked(
+                "the model does not fit this test's lines or channels",
+            ));
+        }
+        Ok(rt)
+    }
+
+    /// Set up a check burst from the model's response. It plays what the model was
+    /// measured at, or less: the level is lowered until the model predicts the control
+    /// no higher than the identification level, and the drive is within the
+    /// identification's limit. It is never raised.
+    pub fn begin_check_burst(&mut self, m: &StoredResponse) -> Result<(), MixedError> {
+        if !matches!(self.state, MixedState::Idle | MixedState::SysId) || self.burst.is_some() {
+            return Err(blocked(format!(
+                "a check burst does not begin from {}",
+                self.state.name()
+            )));
+        }
+        let (target_g, _, cap) = self.identification_level();
+        let rt = self.fits(m)?;
+        let (lo, hi) = rt.band;
+        let shape = vec![1.0 / ((hi - lo) as f64 * rt.df); rt.lines];
+        let unit: Vec<f64> =
+            m.h.iter()
+                .map(|h| predicted_rms(h, &shape, 1.0, rt.band, rt.df))
+                .collect();
+        // The controls together, as the identification's level is read.
+        let weights = self.cfg.control.channels.iter().map(|c| c.weight);
+        let sum: f64 = weights.clone().sum();
+        let square: f64 = weights.zip(&unit).map(|(w, u)| w * u * u).sum();
+        let gain = (square / sum.max(1e-300)).sqrt();
+        let vrms = m.drive_vrms.min(cap).min(target_g / gain);
+        if !(vrms.is_finite() && vrms > 0.0) {
+            return Err(blocked(
+                "the model predicts no response to its own drive, so no check burst can be made \
+                 from it",
+            ));
+        }
+        self.burst = Some(BurstRun {
+            vrms,
+            predicted: unit.iter().map(|u| u * vrms).collect(),
+            step: 0,
+            noise: Vec::new(),
+            seconds: 0.0,
+        });
+        // Clipping is judged for this burst alone.
+        if let Some(rt) = self.rt.as_mut() {
+            rt.step.overloads.clear();
+        }
+        self.set_state(MixedState::SysId);
+        self.log.push(
+            0.0,
+            MixedEventKind::Note {
+                text: format!(
+                    "check burst: {vrms:.4} V rms for {CHECK_BURST_S:.0} s, after steps up to it"
+                ),
+            },
+        );
+        Ok(())
+    }
+
+    /// Play the next part of the burst: a step up, or the record. `None` while it goes
+    /// on, and when a protection aborted the run (the state then says so). Nothing is
+    /// playing when this returns.
+    pub fn check_burst_step(&mut self) -> Result<Option<BurstEnd>, MixedError> {
+        let mut run = self
+            .burst
+            .take()
+            .ok_or_else(|| blocked("no check burst is in progress"))?;
+        let cancel = self.sysid_cancel.clone();
+        let rt = self.rt.as_mut().ok_or_else(|| blocked("not armed"))?;
+        let step_db = CHECK_BURST_STEPS_DB.get(run.step).copied();
+        let hops = match step_db {
+            Some(_) => PRETEST_STEP_MIN_BLOCKS,
+            None => ((CHECK_BURST_S * rt.fs / rt.hop as f64).ceil() as usize)
+                .max(CHECK_BURST_MIN_FRAMES),
+        };
+        let gain = 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
+        let from = rt.step.frames;
+        let played = rt.play_noise(run.vrms * gain, hops, &cancel, None);
+        run.seconds += (rt.step.frames - from) as f64 / rt.fs;
+        if let Some(t) = rt.take_step_trip() {
+            let part = t.part.map(|i| self.cfg.parts[i].id.clone());
+            self.latch_trip(t.kind, part);
+            if let Some(rt) = self.rt.as_mut() {
+                rt.emergency();
+            }
+            self.outcome = Some(MixedOutcome::Aborted);
+            self.set_state(MixedState::Aborted);
+            return Ok(None);
+        }
+        let played = match played {
+            Ok(p) => p,
+            Err(e) => {
+                self.outcome = Some(MixedOutcome::Aborted);
+                self.set_state(MixedState::Aborted);
+                return Err(e);
+            }
+        };
+        let rt = self.rt.as_mut().ok_or_else(|| blocked("not armed"))?;
+        let lag = lag_of(
+            &played.drive,
+            &played.controls,
+            rt.fs,
+            (MAX_LAG_S * rt.fs) as usize,
+        );
+        let found = rt.spectra_of(&played, 0, lag);
+        let (band, spectra) = (rt.band, found.spectra);
+        let Some(step_db) = step_db else {
+            return Ok(Some(BurstEnd::Recorded(Box::new(CheckBurst {
+                lag_frames: lag,
+                drive_rms: spectra.drive_rms(band),
+                response_rms: spectra.response_rms(band),
+                seconds: run.seconds,
+                overloaded: rt.step.overloads.clone(),
+                spectra,
+            }))));
+        };
+        let predicted: Vec<f64> = run.predicted.iter().map(|p| p * gain).collect();
+        let read = read_step(&spectra, band, &predicted, &run.noise);
+        if let Some((i, measured_rms, predicted_rms)) = read.over {
+            return Ok(Some(BurstEnd::OverPrediction {
+                channel_index: spectra.channels[i],
+                measured_rms,
+                predicted_rms,
+                step_db,
+                drive_rms: spectra.drive_rms(band),
+                response_rms: read.response_rms,
+                seconds: run.seconds,
+            }));
+        }
+        if run.noise.is_empty() {
+            run.noise = read.unexplained;
+        }
+        run.step += 1;
+        self.burst = Some(run);
+        Ok(None)
+    }
+
+    /// Use the stored model's response in place of an identification, and hold it:
+    /// the run goes to its coherence gate. The delay, and the coherence wherever it is
+    /// the lower, come from `burst`, which was measured on this setup.
+    pub fn adopt_model(
+        &mut self,
+        m: &StoredResponse,
+        burst: &CheckBurst,
+    ) -> Result<(), MixedError> {
+        if self.state != MixedState::SysId || self.burst.is_some() {
+            return Err(blocked(format!(
+                "a stored model is taken after its check burst; the run is {}",
+                self.state.name()
+            )));
+        }
+        let band = self.fits(m)?.band;
+        if burst.spectra.channels != m.channels {
+            return Err(blocked("the check burst read other channels"));
+        }
+        let id = &self.cfg.identification;
+        let trust = (id.trust_coherence, id.trust_h_floor_frac);
+        let weights: Vec<f64> = self.cfg.control.channels.iter().map(|c| c.weight).collect();
+        let (h, coherence): (Vec<_>, Vec<_>) = m.held(&burst.spectra, band).into_iter().unzip();
+        let square = |h: &Vec<(f64, f64)>| h.iter().map(|h| h.0 * h.0 + h.1 * h.1).collect();
+        let power: Vec<Vec<f64>> = h.iter().map(square).collect();
+        let nc = weights.len();
+        let Some(rt) = self.rt.as_mut() else {
+            return Err(blocked("not armed"));
+        };
+        for l in &mut rt.limits {
+            if let Some(i) = m.channels.iter().position(|c| *c == l.channel_index) {
+                l.h_mag2.clone_from(&power[i]);
+            }
+        }
+        let (controls, power) = (h[..nc].to_vec(), power[..nc].to_vec());
+        let coherence = coherence[..nc].to_vec();
+        rt.ident = Ident::of(
+            controls,
+            power,
+            coherence,
+            &weights,
+            band,
+            trust,
+            burst.lag_frames,
+        );
+        self.held = true;
+        self.log.push(
+            0.0,
+            MixedEventKind::Note {
+                text: "the stored model is held: the run does not change its frequency response"
+                    .into(),
+            },
+        );
+        self.set_state(MixedState::CoherenceGate);
+        Ok(())
+    }
+
+    /// Shorten the start-up of a run on a held model: the floor engages at
+    /// [`START_AT_LEVEL_DB`] and its response is compared with the model's prediction
+    /// before the other parts come in; then every part goes to full level together and
+    /// the response is compared again before the time at full level counts. A
+    /// comparison that fails puts the test's own schedule back. The soft start, the
+    /// ramps and every protection stay.
+    pub fn start_at_level(&mut self) -> Result<(), MixedError> {
+        if self.state != MixedState::CoherenceGate || !self.held {
+            return Err(blocked(format!(
+                "only a run that has just taken a stored model starts at level; the run is {}",
+                self.state.name()
+            )));
+        }
+        if self.run_mode != RunMode::Auto {
+            return Err(blocked("a manual schedule has no start-up to shorten"));
+        }
+        let full = self.full_level_db();
+        if full <= START_AT_LEVEL_DB {
+            return Err(blocked(format!(
+                "the test's own full level, {full:.1} dB, is no higher than the level a start at \
+                 level begins at"
+            )));
+        }
+        if let Some(rt) = self.rt.as_mut() {
+            let n = rt.controls.len();
+            rt.compared = Some(Compared::new(n, rt.nfft, rt.lines, rt.ident.lag));
+            rt.step.keep_drive = true;
+        }
+        self.start = Some(StartAtLevel {
+            from_db: START_AT_LEVEL_DB,
+            settled: false,
+            passed_here: false,
+            given_up: false,
+            checks: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn full_level_db(&self) -> f64 {
+        self.cfg.schedule.table_db.last().copied().unwrap_or(0.0)
+    }
+
+    /// Whether the shortened start-up is under way.
+    pub(super) fn starting_short(&self) -> bool {
+        self.start.as_ref().is_some_and(|s| !s.settled)
+    }
+
+    /// The level the floor engages at.
+    pub(super) fn start_level_db(&self) -> f64 {
+        let own = self.cfg.schedule.start_db;
+        self.start.as_ref().map_or(own, |s| s.from_db)
+    }
+
+    /// Whether the run must wait for a comparison at this level.
+    pub(super) fn start_waits(&self) -> bool {
+        self.start
+            .as_ref()
+            .is_some_and(|s| !s.settled && !s.passed_here)
+    }
+
+    /// The run went on to its next level: that one is compared too.
+    pub(super) fn start_level_left(&mut self) {
+        if let Some(s) = self.start.as_mut() {
+            s.passed_here = false;
+        }
+        if let Some(c) = self.rt.as_mut().and_then(|r| r.compared.as_mut()) {
+            c.restart();
+        }
+    }
+
+    /// Once the comparison at this level rests on enough blocks, judge it: the response
+    /// against the model's prediction for the drive that was played, line by line, at
+    /// each control by itself, the lines of the tones and the bands left out.
+    pub(super) fn check_start(&mut self) {
+        if !self.start_waits() || self.ending.is_some() {
+            return;
+        }
+        let begin = 10f64.powf(START_AT_LEVEL_DB / 20.0);
+        let at_full = self.at_full();
+        let phase = self.phase;
+        let Some(rt) = self.rt.as_mut() else { return };
+        let at_level = match phase {
+            MixedPhase::FloorOnly => rt.step.level.target() >= 0.999 * begin,
+            MixedPhase::Running => at_full,
+            _ => false,
+        };
+        let Some(c) = rt.compared.as_mut() else {
+            return;
+        };
+        if !at_level {
+            c.restart();
+            return;
+        }
+        if c.blocks() < START_BLOCKS {
+            return;
+        }
+        let band = rt.band;
+        let lines: Vec<usize> = (band.0..band.1).filter(|&k| !c.left_out[k]).collect();
+        let mut worst = (0.0f64, 0u32);
+        for ((sum, h), &channel) in c.sums.iter().zip(&rt.ident.h).zip(&rt.controls) {
+            let model: Vec<f64> = h.iter().map(|h| h.0 * h.0 + h.1 * h.1).collect();
+            let (h, coherence) = sum.h1_with_coherence();
+            let share = lines_out(&h, &coherence, &model, &lines);
+            if share > worst.0 || worst.1 == 0 {
+                worst = (share, channel);
+            }
+        }
+        let level_db = if at_full {
+            self.full_level_db()
+        } else {
+            START_AT_LEVEL_DB
+        };
+        let enough = 2 * lines.len() >= band.1 - band.0;
+        let passed = enough && worst.0 <= START_LINES_OUT;
+        let mut said = start_words(level_db, worst);
+        if !enough {
+            said = format!(
+                "at {level_db:.1} dB, only {} of the band's {} lines are clear of the tones and \
+                 the bands, and a comparison needs half of them",
+                lines.len(),
+                band.1 - band.0
+            );
+        }
+        if let Some(s) = self.start.as_mut() {
+            s.checks.push(StartCheck {
+                level_db,
+                lines_out: worst.0,
+                passed,
+            });
+            s.passed_here = passed;
+            s.settled = passed && at_full;
+        }
+        let word = if passed { "" } else { " given up" };
+        self.note(format!("start at level{word}: {said}"));
+        if !passed {
+            self.start_gives_up();
+        }
+        self.stop_comparing();
+    }
+
+    fn note(&mut self, text: String) {
+        let t = self.t_s();
+        self.log.push(t, MixedEventKind::Note { text });
+    }
+
+    /// Once nothing is left to compare, the drive is no longer kept.
+    fn stop_comparing(&mut self) {
+        if self.starting_short() {
+            return;
+        }
+        if let Some(rt) = self.rt.as_mut() {
+            rt.compared = None;
+            rt.step.keep_drive = false;
+        }
+    }
+
+    /// Go on by the test's own schedule. The level is never raised by it.
+    fn start_gives_up(&mut self) {
+        self.own_schedule_back();
+        let sch = &self.cfg.schedule;
+        let db = if self.phase == MixedPhase::FloorOnly {
+            sch.start_db.min(START_AT_LEVEL_DB)
+        } else {
+            let under = |l: &&f64| **l <= START_AT_LEVEL_DB + 1e-9;
+            let rung = sch.table_db.iter().rev().find(under);
+            rung.copied().unwrap_or(START_AT_LEVEL_DB)
+        };
+        let ramp_s = self.cfg.level_ramp_s.max(self.cfg.part_ramp_s);
+        let started = self.ladder.started;
+        self.ladder = Ladder::at(&sch.table_db, db);
+        self.ladder.started = started;
+        self.at_start_at = None;
+        if let Some(s) = self.start.as_mut() {
+            s.from_db = db;
+        }
+        if let Some(rt) = self.rt.as_mut() {
+            let frames = (ramp_s * rt.fs).max(1.0);
+            rt.step.level.go(10f64.powf(db / 20.0), frames);
+        }
+        self.note(format!(
+            "the run goes on up the test's own schedule from {db:.1} dB"
+        ));
+    }
+
+    /// The test's own schedule in place of the short one: after a comparison that
+    /// failed, or when a person takes the level over.
+    pub(super) fn own_schedule_back(&mut self) {
+        if let Some(s) = self.start.as_mut().filter(|s| !s.settled) {
+            s.given_up = true;
+            s.settled = true;
+        }
+        self.stop_comparing();
+    }
+}

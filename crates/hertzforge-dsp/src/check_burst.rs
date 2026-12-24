@@ -310,6 +310,28 @@ pub fn read_step(
     }
 }
 
+/// One comparison of the response with the model's prediction on the way to full level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartCheck {
+    pub level_db: f64,
+    /// The largest share of any control's lines out, 0 to 1.
+    pub lines_out: f64,
+    pub passed: bool,
+}
+
+/// What a comparison at `level_db` found: `worst` is the largest share of any control's
+/// lines out, and that control's channel.
+pub fn start_words(level_db: f64, worst: (f64, u32)) -> String {
+    format!(
+        "at {level_db:.1} dB, {:.1} percent of the lines of control channel {} are more than \
+         {START_LINE_DB:.0} dB from the model's prediction, the most of any control ({:.0} \
+         percent allowed)",
+        100.0 * worst.0,
+        worst.1,
+        100.0 * START_LINES_OUT
+    )
+}
+
 /// The share of `lines` on which a response is more than [`START_LINE_DB`] from what the
 /// model predicts for the drive that was played. `h` and `coherence` are the H1 response
 /// and its coherence with the drive, `model` the model's `|H|^2`.

@@ -29,15 +29,6 @@ pub(super) struct BurstRun {
     seconds: f64,
 }
 
-/// One comparison of the response with the model's prediction on the way to full level.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StartCheck {
-    pub level_db: f64,
-    /// The largest share of any control's lines out, 0 to 1.
-    pub lines_out: f64,
-    pub passed: bool,
-}
-
 /// A start at level: the test's own schedule, kept to fall back on, and the
 /// comparisons made.
 pub(super) struct StartAtLevel {
@@ -458,14 +449,7 @@ impl RandomService {
         let level_db = self.schedule_level_db;
         let full = self.cfg.schedule.full_db();
         let passed = worst.0 <= START_LINES_OUT;
-        let said = format!(
-            "at {level_db:.1} dB, {:.1} percent of the lines of control channel {} are more than \
-             {START_LINE_DB:.0} dB from the model's prediction, the most of any control ({:.0} \
-             percent allowed)",
-            100.0 * worst.0,
-            worst.1,
-            100.0 * START_LINES_OUT
-        );
+        let said = start_words(level_db, worst);
         if let Some(s) = self.start.as_mut() {
             s.checks.push(StartCheck {
                 level_db,

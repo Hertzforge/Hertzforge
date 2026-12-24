@@ -41,6 +41,8 @@ pub use service::display::{
     BandHistory, LineGrid, MixedDisplay, MixedDisplayChannel, MixedFrf, ToneHistory,
 };
 #[cfg(feature = "service")]
+pub use service::run::line_grid;
+#[cfg(feature = "service")]
 pub use service::status::{
     FloorSummary, MixedEvent, MixedEventKind, MixedLawStatus, MixedLog, MixedOutcome, MixedPhase,
     MixedState, MixedStatus, MixedTotals, MixedTrip, MixedTripKind, PartKind, PartRow, PartSummary,

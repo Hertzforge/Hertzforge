@@ -18,6 +18,7 @@
 //! the core lands; signatures do not change when it does.
 
 pub mod display;
+pub(crate) mod held;
 pub mod law_records;
 mod live;
 pub(crate) mod run;
@@ -293,6 +294,11 @@ pub struct MixedService {
     /// The laws' call records kept for the host since it last took them, when
     /// it asked for them ([`MixedService::keep_law_records`]).
     law_kept: Option<Vec<law_records::MixedLawRecord>>,
+    /// A stored model's check burst, while one is played.
+    burst: Option<held::BurstRun>,
+    /// The run holds a stored model instead of an identification.
+    held: bool,
+    start: Option<held::StartAtLevel>,
 }
 
 impl std::fmt::Debug for MixedService {
@@ -383,6 +389,9 @@ impl MixedService {
             law_bytes: Vec::new(),
             summaries: Vec::new(),
             law_kept: None,
+            burst: None,
+            held: false,
+            start: None,
         })
     }
 

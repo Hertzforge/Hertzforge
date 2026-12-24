@@ -20,6 +20,7 @@ use crate::band::{
 use crate::floor::{dof_per_frame, exclusion_mask, hann, periodogram, FloorEstimator};
 use crate::parts::{BandWidth, MixedConfig, PartBody};
 use crate::tone::{Ramp, ToneBank};
+use hertzforge_dsp::check_burst::Identified;
 use hertzforge_dsp::cola::ColaSynth;
 use hertzforge_engine::{Engine, EngineConfig, StopReason, VecCaptureSink};
 use hertzforge_hal::{Backend, ConfiguredActual};
@@ -42,7 +43,7 @@ const PROBE_FRAMES: usize = 8;
 /// The identification preview sums at most this many blocks between two batches.
 const PREVIEW_BLOCKS_PER_BATCH: usize = 2;
 /// Longest pipeline lag the identification searches, seconds.
-const MAX_LAG_S: f64 = 0.25;
+pub(super) const MAX_LAG_S: f64 = 0.25;
 /// A floor line is judged against its envelope at this many degrees of freedom.
 pub(crate) const MIN_ENVELOPE_DOF: f64 = 16.0;
 /// The share of the floor's in-band lines that must each hold
@@ -139,7 +140,7 @@ pub(crate) struct Runtime {
     /// The identification as it is measured, for a host to draw (see
     /// [`super::IdentPreviewSink`]); none by default.
     pub(crate) ident_preview: Option<super::IdentPreviewSink>,
-    hop: usize,
+    pub(crate) hop: usize,
     // Analysis.
     res_buf: Vec<VecDeque<f64>>,
     ctl_buf: Vec<VecDeque<f64>>,
@@ -160,6 +161,12 @@ pub(crate) struct Runtime {
     /// Drive frames the ring's tail will play at.
     pub(crate) ring_end: u64,
     pub(crate) ident: Ident,
+    /// The drive and the responses of a start at level, while it compares them.
+    pub(super) compared: Option<super::held::Compared>,
+    /// What the run's own identification measured, for a model to be stored from.
+    pub(crate) identified: Option<Arc<Identified>>,
+    /// The control channels, in the control set's order.
+    pub(crate) controls: Vec<u32>,
     // Display.
     pub(crate) last_control: Vec<Vec<f64>>,
     pub(crate) last_residual: Vec<Vec<f64>>,
@@ -215,6 +222,30 @@ pub(crate) fn frame_len(cfg: &MixedConfig, fs: f64) -> usize {
         let n = (fs / cfg.df_hz).ceil().max(16.0) as usize;
         n.next_power_of_two()
     })
+}
+
+/// The floor's band on lines of `df`, `[lo, hi)` of `lines` lines.
+fn band_of(cfg: &MixedConfig, df: f64, lines: usize) -> (usize, usize) {
+    let (flo, fhi) = cfg.floor().and_then(|f| f.band()).unwrap_or((0.0, 0.0));
+    (
+        ((flo / df).ceil() as usize).min(lines),
+        (((fhi / df).floor() as usize) + 1).min(lines),
+    )
+}
+
+/// The frame length and the floor's band, `[lo, hi)` lines, a run of `cfg` has at `fs`.
+pub fn line_grid(cfg: &MixedConfig, fs: f64) -> (usize, (usize, usize)) {
+    let nfft = frame_len(cfg, fs);
+    (nfft, band_of(cfg, fs / nfft as f64, nfft / 2 + 1))
+}
+
+/// What the station played and read during a stretch of the identification's noise.
+pub(super) struct Played {
+    pub(super) drive: Vec<f64>,
+    /// Each control, frame for frame with the drive.
+    pub(super) controls: Vec<Vec<f64>>,
+    /// Each limit channel, the same.
+    pub(super) limits: Vec<Vec<f64>>,
 }
 
 impl Runtime {
@@ -278,11 +309,7 @@ impl Runtime {
         let floor = cfg
             .floor()
             .ok_or(MixedError::Config(crate::parts::ConfigError::NoFloor))?;
-        let (flo, fhi) = floor.band().unwrap_or((0.0, 0.0));
-        let band = (
-            ((flo / df).ceil() as usize).min(lines),
-            (((fhi / df).floor() as usize) + 1).min(lines),
-        );
+        let band = band_of(cfg, df, lines);
         let spec = floor
             .breakpoints
             .interpolate(df, (lines - 1) as f64 * df)
@@ -415,6 +442,14 @@ impl Runtime {
             segs: VecDeque::new(),
             ring_end: 0,
             ident: Ident::default(),
+            compared: None,
+            identified: None,
+            controls: cfg
+                .control
+                .channels
+                .iter()
+                .map(|c| c.channel_index)
+                .collect(),
             last_control: vec![Vec::new(); n_ctrl],
             last_residual: vec![Vec::new(); n_ctrl],
             last_composite: Vec::new(),
@@ -564,9 +599,8 @@ impl Runtime {
         Ok(ms.sqrt())
     }
 
-    /// Flat noise in the floor's band at `vrms`, ramped in and out, `frames`
-    /// hops long; the plant it reads, stored as the identification when
-    /// `store`.
+    /// [`Self::play_noise`], and the response it reads, stored as the identification
+    /// when `store`.
     fn play_identification(
         &mut self,
         vrms: f64,
@@ -576,6 +610,44 @@ impl Runtime {
         cancel: &std::sync::atomic::AtomicBool,
         store: bool,
     ) -> Result<Ident, MixedError> {
+        let shown = store.then_some((weights, trust));
+        let max_lag = (MAX_LAG_S * self.fs) as usize;
+        let played = self.play_noise(vrms, frames, cancel, shown)?;
+        let (drive, resp) = (&played.drive, &played.controls);
+        let ident = estimate_plant(
+            drive, resp, weights, self.fs, self.nfft, self.band, max_lag, trust,
+        );
+        if !store {
+            return Ok(ident);
+        }
+        self.ident = ident.clone();
+        self.identified = Some(Arc::new(self.spectra_of(&played, 0, ident.lag)));
+        for (l, y) in self.limits.iter_mut().zip(&played.limits) {
+            l.h_mag2 = estimate_plant(
+                drive,
+                std::slice::from_ref(y),
+                &[1.0],
+                self.fs,
+                self.nfft,
+                self.band,
+                max_lag,
+                trust,
+            )
+            .h_mag2;
+        }
+        Ok(ident)
+    }
+
+    /// Flat noise in the floor's band at `vrms`, ramped in and out, `frames` hops
+    /// recorded, on a station started for it and parked after it. With `shown`, the
+    /// weights and the trust rule, the estimate so far goes to the preview.
+    pub(super) fn play_noise(
+        &mut self,
+        vrms: f64,
+        frames: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+        shown: Option<(&[f64], (f64, f64))>,
+    ) -> Result<Played, MixedError> {
         let (lo, hi) = self.band;
         let width = (hi - lo) as f64 * self.df;
         let mut psd = vec![0.0; self.lines];
@@ -591,7 +663,7 @@ impl Runtime {
         self.step.random.go(1.0, ramp);
         let lead = (ramp as usize) + self.batch_frames();
         let mut drive = Vec::with_capacity(need + lead);
-        let mut resp: Vec<Vec<f64>> = vec![Vec::with_capacity(need + lead); weights.len()];
+        let mut resp: Vec<Vec<f64>> = vec![Vec::with_capacity(need + lead); self.ctl_buf.len()];
         let mut lresp: Vec<Vec<f64>> = vec![Vec::new(); self.limits.len()];
         let mut recorded = 0usize;
         let skip = ramp as usize + self.batch_frames();
@@ -612,7 +684,14 @@ impl Runtime {
             }
             if let Some(t) = self.run_batch()? {
                 self.emergency();
-                return Err(MixedError::Plant(format!("identification stopped: {t:?}")));
+                let text = format!("identification stopped: {t:?}");
+                self.step.trip.get_or_insert(StepTrip {
+                    kind: t,
+                    part: None,
+                    frame: self.step.frames,
+                    abort: true,
+                });
+                return Err(MixedError::Plant(text));
             }
             let r = &mut self.step.records;
             if !stopping {
@@ -630,11 +709,9 @@ impl Runtime {
                 recorded += r.drive.len();
             }
             clear(r);
-            if store
-                && !stopping
-                && self.ident_preview.is_some()
-                && drive.len() >= self.fs as usize + self.nfft + max_lag
-            {
+            let shown = shown.filter(|_| !stopping && self.ident_preview.is_some());
+            let enough = self.fs as usize + self.nfft + max_lag;
+            if let Some((weights, trust)) = shown.filter(|_| drive.len() >= enough) {
                 let (lag, sums) = preview.get_or_insert_with(|| {
                     let lag = lag_of(&drive, &resp, self.fs, max_lag);
                     (lag, H1Sums::new(resp.len(), self.nfft))
@@ -668,27 +745,11 @@ impl Runtime {
                 "the identification was cancelled".into(),
             ));
         }
-        let ident = estimate_plant(
-            &drive, &resp, weights, self.fs, self.nfft, self.band, max_lag, trust,
-        );
-        if !store {
-            return Ok(ident);
-        }
-        self.ident = ident.clone();
-        for (l, y) in self.limits.iter_mut().zip(lresp) {
-            l.h_mag2 = estimate_plant(
-                &drive,
-                &[y],
-                &[1.0],
-                self.fs,
-                self.nfft,
-                self.band,
-                max_lag,
-                trust,
-            )
-            .h_mag2;
-        }
-        Ok(ident)
+        Ok(Played {
+            drive,
+            controls: resp,
+            limits: lresp,
+        })
     }
 
     // ---- engage --------------------------------------------------------------
@@ -974,6 +1035,7 @@ impl Runtime {
         cfg: &MixedConfig,
         weights: &[f64],
     ) -> Option<(MixedTripKind, Option<usize>, bool)> {
+        self.keep_compared();
         let r = &mut self.step.records;
         for c in 0..self.res_buf.len() {
             self.res_buf[c].extend(r.residual[c].drain(..));
@@ -1072,6 +1134,9 @@ impl Runtime {
                 }
                 self.est.add_frame(&norm, &mask);
                 self.last_excluded.copy_from_slice(&mask);
+                if let Some(c) = self.compared.as_mut() {
+                    c.leave_out(&mask);
+                }
                 if let Some(b) = &bands_now {
                     for (bc, &(c, s)) in self.bands.iter_mut().zip(b.iter()) {
                         bc.center_now = c;
@@ -1509,7 +1574,7 @@ fn estimate_plant(
 
 /// The lag: the largest cross-correlation of the drive with the first control
 /// channel, over a second of record.
-fn lag_of(drive: &[f64], resp: &[Vec<f64>], fs: f64, max_lag: usize) -> usize {
+pub(super) fn lag_of(drive: &[f64], resp: &[Vec<f64>], fs: f64, max_lag: usize) -> usize {
     let n = drive.len().saturating_sub(max_lag).min(fs as usize);
     let mut best = (0usize, f64::MIN);
     for l in 0..max_lag.min(drive.len()) {
@@ -1598,7 +1663,6 @@ impl H1Sums {
         let lines = self.nfft / 2 + 1;
         let n = self.sxx.len();
         let mut per_h2 = vec![vec![0.0; lines]; n];
-        let mut per_g = vec![vec![0.0; lines]; n];
         let mut per_coh = vec![vec![0.0; lines]; n];
         let mut per_h = vec![vec![(0.0, 0.0); lines]; n];
         for c in 0..n {
@@ -1607,7 +1671,6 @@ impl H1Sums {
                 let m2 = sxy[k].0 * sxy[k].0 + sxy[k].1 * sxy[k].1;
                 if sxx[k] > 0.0 {
                     per_h2[c][k] = m2 / (sxx[k] * sxx[k]);
-                    per_g[c][k] = per_h2[c][k].sqrt();
                     // The transform above has the positive exponent, so its
                     // conj(X) Y is the conjugate of the standard one: conjugated
                     // once here, the file's convention (a delay lags).
@@ -1618,6 +1681,24 @@ impl H1Sums {
                 }
             }
         }
+        Ident::of(per_h, per_h2, per_coh, weights, band, trust, lag)
+    }
+}
+
+impl Ident {
+    /// The identification by each control's response, its square and its coherence.
+    pub(super) fn of(
+        per_h: Vec<Vec<(f64, f64)>>,
+        per_h2: Vec<Vec<f64>>,
+        per_coh: Vec<Vec<f64>>,
+        weights: &[f64],
+        band: (usize, usize),
+        trust: (f64, f64),
+        lag: usize,
+    ) -> Ident {
+        let lines = per_h2.first().map_or(0, Vec::len);
+        let root = |h2: &Vec<f64>| h2.iter().map(|x| x.sqrt()).collect();
+        let per_g: Vec<Vec<f64>> = per_h2.iter().map(root).collect();
         let h_mag2 = composite(&per_h2, weights);
         let gain = composite(&per_g, weights);
         let coherence = composite(&per_coh, weights);

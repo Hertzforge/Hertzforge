@@ -90,7 +90,7 @@ fn db(g: f64) -> f64 {
 }
 
 impl MixedService {
-    fn set_state(&mut self, to: MixedState) {
+    pub(super) fn set_state(&mut self, to: MixedState) {
         if self.state != to {
             let t = self.t_s();
             self.log.push(
@@ -117,12 +117,12 @@ impl MixedService {
         self.rt.as_ref().map_or(0, |r| r.step.frames)
     }
 
-    fn t_s(&self) -> f64 {
+    pub(super) fn t_s(&self) -> f64 {
         self.frames().saturating_sub(self.engaged_at) as f64 / self.sample_rate_hz
     }
 
     fn start_gain(&self) -> f64 {
-        10f64.powf(self.cfg.schedule.start_db / 20.0)
+        10f64.powf(self.start_level_db() / 20.0)
     }
 
     fn full_db_range(&self) -> (f64, f64) {
@@ -170,17 +170,9 @@ impl MixedService {
         Ok(())
     }
 
-    /// Run Random's broadband pretest at the identification level: `|H|^2`,
-    /// coherence and the pipeline lag on the line grid. `pretest_frames` 0
-    /// takes the length the grid and the target degrees of freedom need. State
-    /// [`MixedState::SysId`] while it runs; cancelled by
-    /// [`Self::sysid_cancel_flag`].
-    pub fn run_sysid(&mut self, pretest_frames: usize) -> Result<(), MixedError> {
-        let _ = pretest_frames;
-        if self.rt.is_none() || self.state != MixedState::Idle {
-            return Err(MixedError::BadState("identify after arm".into()));
-        }
-        self.set_state(MixedState::SysId);
+    /// The control's rms the identification is played at, g; that level against the
+    /// floor's reference, dB; and the most drive it may take, V rms.
+    pub(super) fn identification_level(&self) -> (f64, f64, f64) {
         let id = &self.cfg.identification;
         let grms = self
             .cfg
@@ -198,6 +190,22 @@ impl MixedService {
         if let Some(m) = id.pretest_max_vrms {
             cap = cap.min(m);
         }
+        (target_g, db, cap)
+    }
+
+    /// Run Random's broadband pretest at the identification level: `|H|^2`,
+    /// coherence and the pipeline lag on the line grid. `pretest_frames` 0
+    /// takes the length the grid and the target degrees of freedom need. State
+    /// [`MixedState::SysId`] while it runs; cancelled by
+    /// [`Self::sysid_cancel_flag`].
+    pub fn run_sysid(&mut self, pretest_frames: usize) -> Result<(), MixedError> {
+        let _ = pretest_frames;
+        if self.rt.is_none() || self.state != MixedState::Idle {
+            return Err(MixedError::BadState("identify after arm".into()));
+        }
+        self.set_state(MixedState::SysId);
+        let (target_g, db, cap) = self.identification_level();
+        let id = &self.cfg.identification;
         let floor_v = id.pretest_min_vrms.unwrap_or(0.0).min(cap);
         let start = id
             .pretest_start_vrms
@@ -408,7 +416,7 @@ impl MixedService {
             let dt = (TICKS_PER_BATCH_F * rt.actual.block_frames.max(1) as f64) / rt.fs;
             if self.ladder.started && !rt.step.clock.held() && rt.step.level.settled() {
                 self.ladder.level_s += dt;
-                if self.at_full() {
+                if self.at_full() && !self.start_waits() {
                     self.ladder.full_s += dt;
                 }
             }
@@ -446,6 +454,7 @@ impl MixedService {
                     abort,
                 );
             }
+            self.check_start();
             self.advance_phase();
             self.flush_law_records();
             if self.ending.is_some() && self.drive_is_zero() {
@@ -472,7 +481,7 @@ impl MixedService {
         Ok(self.state.is_running())
     }
 
-    fn latch_trip(&mut self, kind: MixedTripKind, part: Option<String>) {
+    pub(super) fn latch_trip(&mut self, kind: MixedTripKind, part: Option<String>) {
         if self.trip.is_none() {
             let trip = MixedTrip {
                 kind,
@@ -568,6 +577,7 @@ impl MixedService {
             return;
         }
         let start = self.start_gain();
+        let waits = self.start_waits();
         let fs = self.sample_rate_hz;
         let in_phase_s = self.frames().saturating_sub(self.phase_at) as f64 / fs;
         let has_parts = self.cfg.tones().next().is_some() || self.cfg.bands().next().is_some();
@@ -604,7 +614,7 @@ impl MixedService {
                     .map(|f| rt.step.frames.saturating_sub(f) as f64 / fs);
                 let timeout = in_phase_s >= self.cfg.floor_settle_s
                     && since_start_s.is_some_and(|s| s >= grid_s + rt.loop_s(&self.cfg));
-                if equalized || timeout {
+                if (equalized || timeout) && !waits {
                     if timeout && !equalized {
                         let t = self.t_s();
                         self.log.push(
@@ -640,8 +650,7 @@ impl MixedService {
             }
             MixedPhase::Running => {
                 if !self.ladder.started {
-                    self.ladder =
-                        Ladder::at(&self.cfg.schedule.table_db, self.cfg.schedule.start_db);
+                    self.ladder = Ladder::at(&self.cfg.schedule.table_db, self.start_level_db());
                     self.ladder.started = true;
                 }
                 self.climb();
@@ -659,6 +668,7 @@ impl MixedService {
         }
         if self.state == MixedState::Engaged
             && self.phase == MixedPhase::Running
+            && !self.start_waits()
             && self
                 .rt
                 .as_ref()
@@ -669,7 +679,7 @@ impl MixedService {
     }
 
     /// Whether the level in force is the schedule's last rung.
-    fn at_full(&self) -> bool {
+    pub(super) fn at_full(&self) -> bool {
         let t = &self.cfg.schedule.table_db;
         self.ladder.on_rung && self.ladder.rung + 1 == t.len()
     }
@@ -681,6 +691,10 @@ impl MixedService {
         if self.run_mode != RunMode::Auto || self.at_full() {
             return;
         }
+        let short = self.starting_short();
+        if short && (self.start_waits() || self.is_held()) {
+            return;
+        }
         let sch = &self.cfg.schedule;
         let l = self.ladder;
         let dwell = sch.dwell_for(if l.on_rung {
@@ -688,10 +702,16 @@ impl MixedService {
         } else {
             l.rung.saturating_sub(1)
         });
-        if l.level_s < dwell {
+        if l.level_s < dwell && !short {
             return;
         }
-        let next = if l.on_rung { l.rung + 1 } else { l.rung };
+        let next = if short {
+            sch.table_db.len().saturating_sub(1)
+        } else if l.on_rung {
+            l.rung + 1
+        } else {
+            l.rung
+        };
         let Some(&db_) = sch.table_db.get(next) else {
             return;
         };
@@ -707,6 +727,9 @@ impl MixedService {
             started: true,
         };
         self.log.push(t, MixedEventKind::Level { level_db: db_ });
+        if short {
+            self.start_level_left();
+        }
     }
 
     fn sample_histories(&mut self) {
@@ -869,6 +892,10 @@ impl MixedService {
             return Err(MixedError::BadState("the run has ended".into()));
         }
         self.run_mode = mode;
+        // A person who takes the level over ends a start at level.
+        if mode != RunMode::Auto {
+            self.own_schedule_back();
+        }
         Ok(())
     }
 

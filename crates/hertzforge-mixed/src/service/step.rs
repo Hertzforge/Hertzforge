@@ -185,7 +185,8 @@ pub(crate) struct Records {
     /// The random part's gain (level times its ramp) that produced each
     /// response sample (read `lag` frames back).
     pub(crate) gain: Vec<f64>,
-    /// The random part as played, identification only.
+    /// The random part as played during the identification; the whole drive as played
+    /// while [`MixedProcessStep::keep_drive`] is on.
     pub(crate) drive: Vec<f64>,
     /// Raw samples per limit channel.
     pub(crate) limits: Vec<Vec<f64>>,
@@ -211,6 +212,8 @@ pub(crate) struct MixedProcessStep {
     /// The random part, synthesized ahead, at full level and full ramp.
     pub(crate) ring: VecDeque<f64>,
     pub(crate) underruns: u64,
+    /// Keep the drive of a run, for a start at level to compare the response with.
+    pub(crate) keep_drive: bool,
     pub(crate) bank: ToneBank,
     pub(crate) tones: Vec<ToneCtl>,
     pub(crate) clock: PartClock,
@@ -296,6 +299,7 @@ impl MixedProcessStep {
             mode: StepMode::Silent,
             ring: VecDeque::with_capacity(capacity * 4),
             underruns: 0,
+            keep_drive: false,
             bank: ToneBank::new(fs, &[], n_ctrl, cfg.tracking_hz, 0),
             tones: Vec::new(),
             clock,
@@ -930,7 +934,11 @@ impl ProcessStep for MixedProcessStep {
                 if x.abs() > self.ceiling_vpk {
                     self.records.clamped += 1;
                 }
-                x.clamp(-self.ceiling_vpk, self.ceiling_vpk)
+                let x = x.clamp(-self.ceiling_vpk, self.ceiling_vpk);
+                if self.keep_drive && self.mode == StepMode::Run {
+                    self.records.drive.push(x);
+                }
+                x
             };
             drive_out.push(x as f32);
             for _ in 1..self.out_channels {
