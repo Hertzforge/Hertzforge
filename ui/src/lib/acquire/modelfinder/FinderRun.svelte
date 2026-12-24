@@ -50,6 +50,9 @@
 	/** The bursts still to come, the service's own list: half steps and levels tried again are in it. The one about to play has a line of its own. */
 	const later = $derived((s?.upcoming ?? []).slice(s?.next ? 1 : 0));
 	const surveyed = (part: string) => s?.surveys.find((x) => x.part === part);
+	/** A run that is over promises nothing more. */
+	const ended = $derived(s?.state === 'finished');
+	const notMeasured = $derived(ended ? 'Not measured' : 'Not yet');
 	/** The latest finished burst that left a level: what the headroom shown is of. */
 	const measured = $derived(s?.bursts.findLast((b) => b.headroom.length > 0) ?? null);
 	const share = (part: number, whole: number) => `${Math.max(0, Math.min(100, (100 * part) / whole))}%`;
@@ -93,7 +96,7 @@
 							<div class="plot" data-testid="mf-frf" data-levels={measuredFrf?.levels.length} data-surveys={(measuredFrf?.surveys.length ?? 0) + 1}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} scaleToggle scaleOf="model_finder_frf" /></div>
 							{#if over === 'surveys'}<p class="aq-small aq-muted" data-testid="mf-surveys-said">{s.repeat ? `The two opening surveys differ by ${fixed(s.repeat.reading)}%; averaging alone gives ${fixed(s.repeat.noise)}%. The run holds for a person when they differ by more than ${fixed(s.repeat.changed_above)}% and averaging does not explain it.` : 'The repeat is drawn over the first survey when it ends.'}</p>{/if}
 							{#if what === 'singular'}<p class="aq-small aq-muted">The response from all drives to all controls, one line to a drive direction.</p>{/if}
-						{:else}<p class="say">{finder.frfError ?? 'The response is shown once the first survey ends.'}</p>{/if}
+						{:else}<p class="say">{finder.frfError ?? (ended ? 'The run ended before its first survey was measured.' : 'The response is shown once the first survey ends.')}</p>{/if}
 					</section>
 
 					<section class="aq-panel" aria-labelledby="mf-burst-t" data-testid="mf-burst" data-burst={burst?.n ?? ''}>
@@ -119,7 +122,7 @@
 							</div>
 							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">{nearestCut(burst.highest, name)}{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}Over a limit for {timeWords(burst.over_limit.time_s)}, which is as hard on the article as {burst.over_limit.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}.{/if}</p>{/if}
 							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small next">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
-						{:else}<p class="say">No burst has ended yet.</p>{/if}
+						{:else}<p class="say">{ended ? 'The run ended before a burst was measured.' : 'No burst has ended yet.'}</p>{/if}
 					</section>
 				</div>
 
@@ -128,7 +131,7 @@
 						<div class="aq-head"><h2 id="mf-steps-t">Steps</h2></div>
 						<ol data-testid="mf-steps">
 							{#each ['opening_survey_1', 'opening_survey_2'] as const as part (part)}
-								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? `The two differ by ${fixed(s.repeat.reading)}% (${fixed(s.repeat.noise)}% from averaging alone).` : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">Not yet</span>{/if}</li>
+								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? `The two differ by ${fixed(s.repeat.reading)}% (${fixed(s.repeat.noise)}% from averaging alone).` : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 							{/each}
 							{#each s.bursts as b (b.n)}
 								{@const v = verdictMark(b)}
@@ -141,7 +144,7 @@
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playing.title}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="said">{s.closing.label}</span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{s.state === 'finished' ? 'Not played' : 'Not yet'}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="said">{s.closing.label}</span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 						</ol>
 					</section>
 
@@ -155,7 +158,7 @@
 								{/each}
 							</ul>
 							<p class="aq-small aq-muted">Each gauge's worst line against its full-level limit. A full bar is at the limit, an empty one 20 dB under.</p>
-						{:else}<p class="say">Shown once a burst ends.</p>{/if}
+						{:else}<p class="say">{ended ? 'No burst was measured.' : 'Shown once a burst ends.'}</p>{/if}
 					</section>
 
 					<section class="aq-panel" aria-labelledby="mf-seen-t">
