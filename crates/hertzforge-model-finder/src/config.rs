@@ -500,8 +500,17 @@ impl FinderConfig {
             finite(b.stop_ramp_s) && b.stop_ramp_s <= frame_s,
             "the stop ramp must be above zero and no longer than one frame",
         )?;
+        let fewest = 2 * self.drives.len() + 4;
         need(
-            b.least_frames >= 2 * self.drives.len() + 4 && b.frames >= b.least_frames,
+            b.frames >= fewest,
+            &format!(
+                "a burst of {} frames can not tell {} drives apart; it averages at least {fewest}",
+                b.frames,
+                self.drives.len()
+            ),
+        )?;
+        need(
+            b.least_frames >= fewest && b.frames >= b.least_frames,
             "a level needs at least twice as many frames as drives and four more, and a burst at \
              least as many as the fewest a cut burst is kept with",
         )?;

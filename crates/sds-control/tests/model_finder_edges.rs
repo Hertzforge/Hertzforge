@@ -43,3 +43,20 @@ async fn a_reference_of_too_many_channels_is_refused_by_its_shape() {
         assert!(said.contains("An inline reference of"), "{e}");
     }
 }
+
+/// A burst too short for its drives was refused in terms no setting has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_too_short_for_its_drives_says_how_long_it_must_be() {
+    let mut b = Bench::new("edge-burst", 0.0, 0.0).await;
+    let mut c = config();
+    c["levels"]["burst_frames"] = json!(8);
+    let e = b
+        .person
+        .refused("model_finder.configure", json!({"config": c}))
+        .await;
+    let said = e["message"].as_str().unwrap();
+    assert!(
+        said.contains("A burst of 8 frames can not tell 4 drives apart; it averages at least 12."),
+        "{e}"
+    );
+}
