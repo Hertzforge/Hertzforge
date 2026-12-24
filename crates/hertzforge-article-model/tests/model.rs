@@ -926,7 +926,12 @@ fn edited(case: &Value) -> Result<ArticleModel, ModelError> {
     let mut bytes = std::fs::read(dir.join("model.bin")).unwrap();
     if let Some(swap) = case.get("text") {
         let (from, to) = (swap[0].as_str().unwrap(), swap[1].as_str().unwrap());
-        assert!(text.contains(from));
+        assert!(
+            text.contains(from),
+            "{}: {} does not hold the text {from:?}",
+            case["why"],
+            dir.join("model.json").display()
+        );
         return ArticleModel::from_parts(text.replacen(from, to, 1), bytes);
     }
     for edit in case

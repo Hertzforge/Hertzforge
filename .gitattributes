@@ -11,3 +11,10 @@ crates/hertzforge-twr/tests/data/twr_trace*.txt -text
 # the protocol description is generated and compared byte for byte against the generator's output
 # (crates/sds-control/tests/interface.rs): never converted to CRLF on checkout
 schema/interface.json -text
+# the article model goldens are edited as text and compared byte for byte (the bad models' text
+# swaps and the ledger's append in crates/hertzforge-article-model/tests; the reader's canonical
+# vectors): never converted to CRLF on checkout
+schema/golden/article_model*/model.json -text
+schema/golden/article_model_bad.json -text
+schema/golden/canonical_json.json -text
+schema/golden/model_ledger.json -text
