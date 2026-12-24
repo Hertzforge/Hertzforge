@@ -665,8 +665,8 @@ impl<P: ReferencePlayer> TwrService<P> {
         if self.player.lag_provenance() != Some(crate::player::LagSource::DerivedNoPeak) {
             return Ok(());
         }
-        let msg = "No peak of the control's response stands above the noise, so its delay \
-                   behind the drive is not known and no drive can be made from it. Check the \
+        let msg = "The control's response has no peak above the noise, so its delay behind \
+                   the drive is not known and no drive can be made from it. Check the \
                    control's sensor, its cable and the amplifier, then reset the run.";
         self.hold_for_coherence(msg);
         Err(TwrError::Play(msg.to_string()))
