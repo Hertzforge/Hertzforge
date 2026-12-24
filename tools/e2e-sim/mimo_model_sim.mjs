@@ -536,8 +536,10 @@ try {
 	await tid(a, 'override-arm').click();
 	await until(a, 'the refusal', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
 	check('a reason is not taken while it cannot be kept', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge');
-	await shot(a, 'acknowledge_refused');
 	await a.keyboard.press('Escape');
+	check('Escape still closes the dialog after a refusal', !(await tid(a, 'override-dialog').isVisible()));
+	if (await tid(a, 'override-dialog').isVisible()) await tid(a, 'override-dialog').getByText('Cancel', { exact: true }).click();
+	await shot(a, 'acknowledge_refused');
 	await stop(a);
 	await control(a);
 	await tid(a, 'model-preview-go').click();
