@@ -1380,6 +1380,7 @@ impl Actor {
     /// `setup.json` and the law written before any sample, the log attached, and
     /// the reference and its target at full level. Refused `record_unwritable`
     /// when it cannot be written.
+    #[allow(clippy::too_many_arguments)]
     fn open_record(
         &mut self,
         a: &super::engine::Armed,

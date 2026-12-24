@@ -106,7 +106,8 @@ async fn a_refresh_is_beside_the_folder_however_its_path_was_written() {
     let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
     let new = &end["model"]["checks"][1]["renewed"];
     let path = PathBuf::from(new["path"].as_str().expect("a refresh"));
-    assert_eq!(path.parent(), b.model().canonicalize().unwrap().parent());
+    let (path, model) = (path.canonicalize(), b.model().canonicalize());
+    assert_eq!(path.unwrap().parent(), model.unwrap().parent());
     c.configure(config()).await;
     let r = c.done("model.load", b.load(&hash, "step")).await;
     let used = &r["model"]["refresh"]["used"];

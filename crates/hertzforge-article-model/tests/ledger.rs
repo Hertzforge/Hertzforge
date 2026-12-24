@@ -394,12 +394,12 @@ fn a_models_refreshes_are_found_from_its_ledger_newest_first() {
         l.entries.push(e);
     }
     let found = refresh::all(&l, std::path::Path::new("/models/bracket"));
-    let named = |n: &refresh::Named| (n.seq, n.folder.display().to_string());
+    let named = |n: &refresh::Named| (n.seq, n.folder.clone());
     assert_eq!(
         found.iter().map(named).collect::<Vec<_>>(),
         [
-            (3, "/models/bracket-after-c".to_owned()),
-            (1, "/models/bracket-after-a".to_owned())
+            (3, "/models/bracket-after-c".into()),
+            (1, "/models/bracket-after-a".into())
         ]
     );
     assert!(found[0].read().is_err(), "it is not there");
