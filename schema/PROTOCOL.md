@@ -9728,7 +9728,8 @@ event.
   (`record_unwritable` when it cannot) and drives nothing. **`model_finder.start`** then runs the
   noise floor, the surveys and the climb with no further word from a person unless the run holds.
 - **`model_finder.release`** ends a hold. `action` `continue` goes on from it and `end_climb` goes
-  straight to the closing survey (refused `wrong_state` before a first survey is measured).
+  straight to the closing survey (refused `wrong_state` until both opening surveys are measured, and
+  not among the hold's `actions` then).
   `reason` is required, and both are kept in the record with the person's name.
 - **`model_finder.stop`** ramps the drives down 40 dB in one frame or one second, the shorter, at any
   time, and ends the run: no closing survey is played. At a hold or before the start the drives are
@@ -9740,7 +9741,7 @@ event.
 
 Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
-exposure budget), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
+exposure budget, or would replace a run whose ceiling a person set lower), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
 `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
 
@@ -9831,7 +9832,7 @@ tried again and the noise floor are not in the plan.
 | `repeat` | After the second survey: `reading` (how far the two differ in their worst third octave, percent), `noise` (what averaging alone would read), and `current_below` and `changed_above`, the gates set from them. Null before |
 | `bursts` | Every burst in order, below |
 | `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey |
-| `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s` and `left_s`, null without a budget; `highest`: per gauge `{"channel","rms"}`, the highest band rms a finished survey or burst measured |
+| `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s` and `left_s`, null without a budget; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
 | `hold` | Null unless held, below |
 | `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `label`, `message`, `reading`, `current_below`, `changed_above`. Null before |
 | `model` | The stored model, below; null until it is stored |
@@ -9861,7 +9862,7 @@ Every gauge and drive is named by its channel table `index`.
 | `reached_db` | The level it ended at, under the ceiling; null when it was never played |
 | `stages_db` | The levels it entered by, dB under the one asked |
 | `time_s`, `ceiling_s` | Seconds driven, and as seconds at the ceiling |
-| `controls` | Prediction against measurement, per control: `channel`, `asked_rms`, `predicted_rms`, `measured_rms`, `error_rms_db`, `largest_error_db`, `largest_error_hz`. Rms over the band at the level reached. The measured ones are null when the burst left no level |
+| `controls` | Prediction against measurement, per control: `channel`, `asked_rms`, `predicted_rms`, `measured_rms`, `error_rms_db`, `largest_error_db`, `largest_error_hz`. Rms over the band at the level reached. The prediction is for the drive as it was played, or as it was meant when the burst left no level, and then the measured ones are null |
 | `drives` | `channel`, `rms_v` at the level reached, `ceiling_percent` |
 | `headroom` | Per watched gauge (controls and limits): `channel`, `headroom_db`, `hz`: how far the worst line stayed under the full-level limit. Empty when the burst left no level |
 | `worst_measured` | `{"over_db","channel","hz","frames","stage_db"}`: the worst line of the averaged spectrum against the full-level limit, negative below it; few frames read high by scatter. Or null |

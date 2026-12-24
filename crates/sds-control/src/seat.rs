@@ -474,6 +474,25 @@ pub const TABLE: &[Method] = &[
     m("modal_test.clear", Prepare),
     m("modal_test.state", Read),
     m("modal_test.log", Read),
+    // Model Finder (`server_model_finder.rs`).
+    dry("model_finder.configure"),
+    m("model_finder.validate", Plan),
+    m("model_finder.config", Read),
+    // How hard and how safely the climb drives: a person's, with a reason.
+    m("model_finder.set_ceiling", PersonOnly),
+    m("model_finder.set_protection", PersonOnly),
+    m("model_finder.arm", Run),
+    m("model_finder.start", Run),
+    // Going on after an abrupt step, or any other hold.
+    m("model_finder.release", PersonOnly),
+    m("model_finder.stop", Stop),
+    m("model_finder.abort", Stop),
+    m("model_finder.reset", Prepare),
+    m("model_finder.clear", Prepare),
+    m("model_finder.status", Read),
+    m("model_finder.log", Read),
+    m("model_finder.frf", Read),
+    m("model_finder.burst", Read),
     // Control laws: a law brought into the controller is a person's choice.
     m("laws.list", Read),
     m("laws.import", PersonOnly),
@@ -598,6 +617,7 @@ pub fn has_warnings(answer: &Value, state: &Value) -> bool {
     let review = &state["review"];
     listed(&answer["warnings"])
         || listed(&answer["validation"]["warnings"])
+        || listed(&answer["check"]["warnings"])
         || listed(&state["warnings"])
         || matches!(f["verdict"].as_str(), Some("advisory" | "exceeded"))
         || f["checks"]

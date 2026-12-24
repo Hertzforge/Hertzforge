@@ -24,6 +24,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.config`, `recorder.recordings`, `recorder.marks`, `recorder.state`, `recorder.log`, `recorder.subscribe`
 - playback: `playback.config`, `playback.state`, `playback.log`
 - modal_test: `modal_test.config`, `modal_test.state`, `modal_test.log`
+- model_finder: `model_finder.config`, `model_finder.status`, `model_finder.log`, `model_finder.frf`, `model_finder.burst`
 - laws: `laws.list`
 - sim: `sim.profiles`, `sim.state`
 - seat: `seat.answer`
@@ -40,6 +41,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - mimo_mixed: `mimo_mixed.reference.build_breakpoints`, `mimo_mixed.reference.build_rigid_body`, `mimo_mixed.reference.validate`, `mimo_mixed.reference.import`
 - sine: `sine.profile.import`, `sine.profile.validate`
 - twr: `twr.reference.preview`
+- model_finder: `model_finder.validate`
 - laws: `laws.check`
 - sequence: `sequence.validate`
 - calibrate: `calibrate.plan`
@@ -48,7 +50,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 
 - channels: `channels.set`
 - random: `random.configure`, `random.reset`, `random.clear`
-- mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`
+- mimo_random: `mimo_random.setup`, `mimo_random.identification.save`, `mimo_random.identification.load`, `mimo_random.model.store`, `mimo_random.model.load`
 - shock: `shock.configure`, `shock.reset`, `shock.clear`
 - srs: `srs.configure`, `srs.reset`, `srs.clear`
 - mimo_shock: `mimo_shock.configure`, `mimo_shock.reset`, `mimo_shock.clear`
@@ -62,13 +64,14 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.configure`, `recorder.reset`, `recorder.clear`
 - playback: `playback.configure`, `playback.reset`, `playback.clear`
 - modal_test: `modal_test.configure`, `modal_test.reset`, `modal_test.clear`
+- model_finder: `model_finder.configure`, `model_finder.reset`, `model_finder.clear`
 - sequence: `sequence.load`
 - calibrate: `calibrate.configure`, `calibrate.clear`, `calibrate.sensor.configure`
 
 ## Level 3, run
 
 - random: `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`
-- mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`
+- mimo_random: `mimo_random.start`, `mimo_random.proceed`, `mimo_random.iterate_prediction`, `mimo_random.model.check`
 - shock: `shock.arm`, `shock.start`, `shock.proceed`, `shock.fire`, `shock.level`, `shock.train`, `shock.burst`
 - srs: `srs.arm`, `srs.start`, `srs.proceed`, `srs.fire`, `srs.level`
 - mimo_shock: `mimo_shock.arm`, `mimo_shock.start`, `mimo_shock.proceed`, `mimo_shock.fire`
@@ -82,6 +85,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - recorder: `recorder.start`, `recorder.arm`, `recorder.record`, `recorder.cut`
 - playback: `playback.start`
 - modal_test: `modal_test.start`, `modal_test.select`, `modal_test.next`, `modal_test.previous`, `modal_test.arm`, `modal_test.accept`, `modal_test.reject`, `modal_test.undo`, `modal_test.clear_point`, `modal_test.target_from_hit`, `modal_test.drive_start`, `modal_test.sim_hit`
+- model_finder: `model_finder.arm`, `model_finder.start`
 - seat: `seat.request`
 - sequence: `sequence.start`
 - instrument: `instrument.action`
@@ -106,6 +110,7 @@ Open at every level while you hold the seat.
 - recorder: `recorder.disarm`, `recorder.stop`, `recorder.abort`
 - playback: `playback.stop`, `playback.abort`
 - modal_test: `modal_test.disarm`, `modal_test.drive_stop`, `modal_test.end`, `modal_test.abort`
+- model_finder: `model_finder.stop`, `model_finder.abort`
 - sequence: `sequence.stop`
 - calibrate: `calibrate.stop`, `calibrate.abort`, `calibrate.sensor.interrupt`, `calibrate.sensor.abort`
 
@@ -116,9 +121,10 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - session: `session.claim`
 - station: `station.select`
 - channels: `channels.apply`
-- mimo_random: `mimo_random.override`, `mimo_random.exclude`
+- mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
+- model_finder: `model_finder.set_ceiling`, `model_finder.set_protection`, `model_finder.release`
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`

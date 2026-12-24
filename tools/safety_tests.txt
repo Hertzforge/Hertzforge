@@ -690,6 +690,17 @@ hertzforge-modal-test   tests/host.rs                          modal_test_shaker
 hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_run_thread_panic_ends_in_the_emergency_stop  run-thread-failure  a panic on the Modal Test run's own thread takes the drive to zero with the emergency stop
 hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_that_cannot_start_its_loop_closes_the_station  run-thread-failure  a Modal Test whose loop thread cannot start stops and closes the station
 sds-control             tests/modal_test_safety.rs             modal_test_no_drive_starts_after_an_end_or_an_abort  arm-gate  no Modal Test drive start is taken through the control service after an end or an abort
+
+# ---------------------------------------------------------------- Model Finder
+sds-control             src/model_finder/mod.rs                only_the_simulator_may_run_a_model_finder  arm-gate  only the simulator passes the gate Model Finder's arm, start and release go through
+sds-control             tests/model_finder_safety.rs           model_finder_refuses_every_starting_verb_on_a_hardware_station  arm-gate  every Model Finder verb that could drive is refused by name on a hardware station, whatever is set
+sds-control             tests/model_finder_safety.rs           an_agent_is_refused_what_is_a_persons_in_model_finder  arm-gate  an agent cannot release a Model Finder hold, turn a protection off or raise the ceiling
+sds-control             tests/model_finder_safety.rs           a_raised_ceiling_and_a_protection_turned_off_are_a_persons_and_recorded  drive-ceiling  a Model Finder ceiling over 75 percent is only set by a person, with a reason on record
+sds-control             tests/model_finder_safety.rs           model_finder_stop_ramps_down_and_abort_zeroes_at_once_while_it_drives  stop-ramp  a Model Finder stop ramps the drives down and an abort zeroes them at once
+sds-control             tests/model_finder_safety.rs           model_finder_does_not_arm_without_its_record  arm-gate  a Model Finder run whose record cannot be opened does not arm
+sds-control             tests/model_finder_safety.rs           a_model_finder_run_nobody_controls_ends_in_the_safe_stop  dropped-controller  a Model Finder run nobody holds ends in the safe stop
+sds-control             tests/model_finder_safety.rs           the_shutdown_ends_a_model_finder_run_with_its_ramp  stop-ramp  the shutdown ends a Model Finder run with its ramp
+sds-control             tests/model_finder_sim_run.rs          an_abrupt_change_holds_the_run_until_a_person_releases_it  arm-gate  an abrupt step holds a Model Finder run at zero drive until a person releases it
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

@@ -434,6 +434,7 @@ impl Service {
                 || inner.recorder_live()
                 || inner.playback_live()
                 || inner.modal_test_live()
+                || inner.model_finder_live()
                 || inner.mimo_twr_live()
                 || inner.mimo_shock_live()
             {

@@ -409,9 +409,8 @@ fn resolve_law(
     controls: usize,
     opts: &AdapterOptions,
 ) -> Result<ResolvedLaw, String> {
-    if let Some(b) = BuiltinMimo::from_id(id) {
-        let specs = builtin_mimo_manifest(b).law.params;
-        return Ok((LawChoice::new(id, params_of(&specs, params)), None, None));
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
     }
     let Some(cell) = opts.catalog.as_ref() else {
         return Err(format!(
@@ -427,6 +426,24 @@ fn resolve_law(
         *guard = Some(LawCatalog::open(&opts.data_root).map_err(|e| e.to_string())?);
     }
     let cat = guard.as_ref().ok_or("the law catalog did not open")?;
+    law_in(cat, id, params, controls)
+}
+
+fn builtin_law(id: &str, params: &Map<String, Value>) -> Option<ResolvedLaw> {
+    let specs = builtin_mimo_manifest(BuiltinMimo::from_id(id)?).law.params;
+    Some((LawChoice::new(id, params_of(&specs, params)), None, None))
+}
+
+/// [`resolve_law`] in the catalog at hand.
+pub(crate) fn law_in(
+    cat: &LawCatalog,
+    id: &str,
+    params: &Map<String, Value>,
+    controls: usize,
+) -> Result<ResolvedLaw, String> {
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
+    }
     let entry = cat
         .entry(id)
         .ok_or_else(|| format!("the law `{id}` is not in the catalog; import it first"))?;
@@ -484,7 +501,7 @@ fn catalog_entry(id: &str, opts: &AdapterOptions) -> Option<CatalogEntry> {
 
 /// A law as a run takes it: the choice, the factory for a law file (none for a
 /// built-in) and the law file's place in the catalog.
-type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
+pub(crate) type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
 
 /// The controller's configuration of `setup` on `table`.
 pub fn config_of(
@@ -648,7 +665,7 @@ pub fn sim_size_words(inputs: usize, drives: usize) -> String {
 /// The station wrapper the run drives through: paced on the simulator, and the
 /// drive to zero when it is dropped (the end of a run, a panic on the run thread, or
 /// the service dropping the run). Every call is forwarded explicitly.
-struct RunStation {
+pub(crate) struct RunStation {
     inner: Box<dyn Backend>,
     /// `(fs_hz, speed, started, frames)` when the simulator is paced.
     pace: Option<(f64, f64, Instant, Arc<AtomicU64>)>,
@@ -656,7 +673,7 @@ struct RunStation {
 }
 
 impl RunStation {
-    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, f64)>) -> Box<dyn Backend> {
+    pub(crate) fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, f64)>) -> Box<dyn Backend> {
         Box::new(RunStation {
             inner,
             pace: pace.map(|(fs, s)| (fs, s, Instant::now(), Arc::new(AtomicU64::new(0)))),

@@ -372,8 +372,8 @@ impl Service {
         let answer = seat_protected::of_module(module)
             .and_then(|p| self.checks().get(p.method).cloned())
             .unwrap_or(Value::Null);
-        let state_method = if module == "mimo_random" {
-            "mimo_random.status".to_owned()
+        let state_method = if matches!(module, "mimo_random" | "model_finder") {
+            format!("{module}.status")
         } else {
             format!("{module}.state")
         };
@@ -1201,6 +1201,12 @@ fn note_runs(
                 .add_log_data(kind, text.to_owned(), Some(data.clone()));
         }
     }
+    if let Some(s) = &inner.model_finder {
+        if which("model_finder", s.view().is_live()) {
+            s.shared
+                .add_log_data(kind, text.to_owned(), Some(data.clone()));
+        }
+    }
 }
 
 /// Every module whose run is live now.
@@ -1223,6 +1229,9 @@ pub(super) fn live_modules(inner: &Inner) -> Vec<&'static str> {
         .is_some_and(|s| s.view().is_live())
     {
         out.push("modal_test");
+    }
+    if inner.model_finder_live() {
+        out.push("model_finder");
     }
     if inner.mimo_live() {
         out.push("mimo_random");
@@ -1249,6 +1258,9 @@ fn live_module(inner: &Inner) -> Option<&'static str> {
         .is_some_and(|s| s.view().is_live())
     {
         return Some("modal_test");
+    }
+    if inner.model_finder_live() {
+        return Some("model_finder");
     }
     inner.mimo_live().then_some("mimo_random")
 }
