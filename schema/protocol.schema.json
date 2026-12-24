@@ -1758,7 +1758,7 @@
                "ceiling_missing", "station_changed", "law_over_budget",
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
-               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off"]
+               "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4443,11 +4443,12 @@
         "waiting": {"enum": ["check", "acknowledge", "identify", null]},
         "hold": {
           "description": "Why the last check left the run holding; null before a check and once the run goes on.",
-          "type": ["object", "null"], "required": ["because", "message"], "additionalProperties": false,
+          "type": ["object", "null"], "required": ["because", "message", "recorded"], "additionalProperties": false,
           "properties": {
             "because": {"type": "array", "minItems": 1, "items": {
-              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold"]}},
-            "message": {"type": "string", "minLength": 1}
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold", "ledger_unusable"]}},
+            "message": {"type": "string", "minLength": 1},
+            "recorded": {"description": "False when the hold could not be written to the model's ledger: nothing starts from the model until it can be.", "type": "boolean"}
           }
         },
         "bursts": {"type": "object", "required": ["played", "left"], "additionalProperties": false,
@@ -4482,14 +4483,15 @@
     },
     "mimoModelLedger": {
       "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit.",
-      "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem"], "additionalProperties": false,
+      "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem", "not_recorded"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "checks": {"type": "integer", "minimum": 0},
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "open_hold": {"$ref": "#/$defs/mimoModelLedgerEntry"},
-        "problem": {"type": ["string", "null"], "minLength": 1}
+        "problem": {"description": "Why the ledger cannot be used; the run then holds for a person.", "type": ["string", "null"], "minLength": 1},
+        "not_recorded": {"description": "The hold of this model that could not be written to its ledger, in words; nothing starts from the model until it can be.", "type": ["string", "null"], "minLength": 1}
       }
     },
     "mimoModelLedgerEntry": {

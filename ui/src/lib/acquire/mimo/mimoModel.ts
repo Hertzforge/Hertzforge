@@ -311,7 +311,8 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	over_prediction: 'Far over the prediction',
 	setup_fault: 'A gauge could not be used',
 	burst_not_judged: 'The burst could not be judged',
-	earlier_hold: 'An earlier hold was not acknowledged'
+	earlier_hold: 'An earlier hold was not acknowledged',
+	ledger_unusable: "The model's ledger cannot be used"
 };
 
 /** The hold an earlier run left open, and what it does to the next one. */
@@ -319,9 +320,19 @@ export function openHoldWords(h: NonNullable<MimoModelLedger['open_hold']>): str
 	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.`;
 }
 
-/** Whether the run waits on a person's reason only for what an earlier run left open. */
+/** A ledger that cannot be used, and what it does to the next run. */
+export function ledgerProblemWords(problem: string): string {
+	return `${problem} So a hold that nobody has acknowledged may be missed, and a run that uses this model holds for a person after its check. Put the right ledger back, or go on with a reason: that starts a new ledger, and the old file is kept.`;
+}
+
+/** A hold that could not be written, and what it does until it is. */
+export function notRecordedWords(why: string): string {
+	return `${why} Nothing starts from this model in Step or Start at Level until it can be written. Each try writes it first.`;
+}
+
+/** Whether the run waits on a person's reason only for what came before it. */
 export function onlyEarlierHold(m: MimoModelStatus | null | undefined): boolean {
-	return !!m?.hold && m.hold.because.every((b) => b === 'earlier_hold');
+	return !!m?.hold && m.hold.because.every((b) => b === 'earlier_hold' || b === 'ledger_unusable');
 }
 
 /** How many check bursts a run may still play. */

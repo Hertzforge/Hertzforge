@@ -10,7 +10,7 @@
 	import type { MimoModelMode } from '$lib/protocol/mimo';
 	import MimoModelIdentity from './MimoModelIdentity.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerWords, levelWords, levelsWords, madeWords, modelName, openHoldWords, sentence } from './mimoModel';
+	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modelName, notRecordedWords, openHoldWords, sentence } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -92,7 +92,7 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-last-verdict" data-verdict={own?.verdict ?? ''}>
-								{#if own}<MimoModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ?? 'Not checked yet on its own unit and setup.'}{/if}
+								{#if own}<MimoModelMark mark={VERDICT_WORDS[own.verdict].mark} word={VERDICT_WORDS[own.verdict].word} /> {ledgerWords(own)}, {when(own.at_unix)}{:else}{p.ledger.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						{#if last && last.seq !== own?.seq}
@@ -100,6 +100,12 @@
 						{/if}
 						<div><dt>Content hash</dt><dd class="mono" data-testid="model-hash">{p.content_hash}</dd></div>
 					</dl>
+					{#if p.ledger.problem}
+						<p class="aq-notice warn aq-small" data-testid="model-preview-ledger-problem"><MimoModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(p.ledger.problem)}</span></p>
+					{/if}
+					{#if p.ledger.not_recorded}
+						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><MimoModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(p.ledger.not_recorded)}</span></p>
+					{/if}
 					{#if p.ledger.open_hold}
 						<p class="aq-notice warn aq-small" data-testid="model-preview-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(p.ledger.open_hold)}</span></p>
 					{/if}
@@ -211,12 +217,18 @@
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-loaded-verdict" data-verdict={before?.verdict ?? ''}>
-								{#if before}<MimoModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ?? 'Not checked yet on its own unit and setup.'}{/if}
+								{#if before}<MimoModelMark mark={VERDICT_WORDS[before.verdict].mark} word={VERDICT_WORDS[before.verdict].word} /> {ledgerWords(before)}, {when(before.at_unix)}{:else}{loaded.history.problem ? 'Not known' : 'Not checked yet on its own unit and setup.'}{/if}
 							</dd>
 						</div>
 						<div><dt>Content hash</dt><dd class="mono">{loaded.content_hash}</dd></div>
 						<div><dt>Ledger</dt><dd class="mono">{loaded.ledger}</dd></div>
 					</dl>
+					{#if loaded.history.problem && loaded.mode !== 'compare'}
+						<p class="aq-notice warn aq-small" data-testid="model-loaded-ledger-problem"><MimoModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(loaded.history.problem)}</span></p>
+					{/if}
+					{#if loaded.history.not_recorded && loaded.mode !== 'compare'}
+						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><MimoModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
+					{/if}
 					{#if loaded.history.open_hold && loaded.mode !== 'compare'}
 						<p class="aq-notice warn aq-small" data-testid="model-loaded-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(loaded.history.open_hold)}</span></p>
 					{/if}

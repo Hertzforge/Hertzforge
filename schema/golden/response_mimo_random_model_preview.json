@@ -110,7 +110,8 @@
      "why": "the reading is over the upper gate",
      "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04"
     },
-    "problem": null
+    "problem": null,
+    "not_recorded": null
    },
    "comparison": {
     "run_id": "m-0003",

@@ -19,6 +19,45 @@ const NAME: &str = "hertzforge-model-ledger";
 const MAJOR: u64 = 1;
 const MINOR: u64 = 0;
 
+/// The mark a model's folder has of its checks: a file beside the header, outside the
+/// `content_hash`, so that a ledger that was lost or left behind is missed.
+pub const CHECKED_FILE: &str = "checked.json";
+const CHECKED_FORMAT: &str = "hertzforge-model-checked/1";
+
+#[derive(Serialize, Deserialize)]
+struct CheckedMark {
+    format: String,
+    model: String,
+    entries: u64,
+}
+
+/// How many entries the ledger of the model in the folder `dir` had by the folder's own mark;
+/// `None` when it has no mark of that model, so by the folder it was never checked. A mark that
+/// cannot be read is still one, and tells no number.
+pub fn marked(dir: &Path, model: &str) -> Option<u64> {
+    let text = match std::fs::read(dir.join(CHECKED_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(0),
+    };
+    match serde_json::from_slice::<CheckedMark>(&text) {
+        Ok(m) => (m.model == model).then_some(m.entries),
+        Err(_) => Some(0),
+    }
+}
+
+/// Mark the folder `dir` as the one of a model whose ledger has `entries` entries.
+pub fn mark(dir: &Path, model: &str, entries: u64) -> Result<(), ModelError> {
+    let path = dir.join(CHECKED_FILE);
+    let text = serde_json::to_string_pretty(&CheckedMark {
+        format: CHECKED_FORMAT.into(),
+        model: model.into(),
+        entries,
+    })
+    .map_err(unwritable)?;
+    write_atomic(&path, (text + "\n").as_bytes()).map_err(|e| file_error(&path, e))
+}
+
 /// A model's checks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {

@@ -7,7 +7,7 @@
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
 // of its own) and the shell's dev server (a free port), and stops both. The simulator plays a
 // structure of two gauges and two drives from a plant file, in real time; the whole takes about
-// nine minutes. Not part of `npm test`.
+// twelve minutes. Not part of `npm test`.
 //
 // 1. The run identifies unless told otherwise. After it, Store as a Model writes the
 //    identification into a new folder and shows its hash.
@@ -25,6 +25,10 @@
 //    open, and the run is blocked after a quiet reading too, until a reason is given.
 // 6. With one small resonance more and no untouched statement, the reading is under the upper gate
 //    and Compared Only. The screen says it would have read Changed, and the run is blocked.
+// 7. With the ledger damaged, the preview and the load say it cannot be used, and the run is blocked
+//    after a quiet reading until a reason is given, which starts a new ledger and keeps the old.
+// 8. With a ledger that cannot be written, a hold is shown as not recorded, going on is refused, and
+//    so is the next load, until it can be written.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>.png` (prefix `model`).
 
@@ -481,6 +485,70 @@ try {
 	await tid(a, 'model-would-read').scrollIntoViewIfNeeded();
 	await shot(a, 'check_would_read');
 	await stop(a);
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
+	await a.close();
+
+	// ---- 7: the ledger is damaged, and the structure is as it was --------------------------------------
+	const ledger = `${MODEL}.ledger.json`;
+	const damaged = fs.readFileSync(ledger, 'utf8').slice(0, 200);
+	fs.writeFileSync(ledger, damaged);
+	const notUsable = async (id) => /Ledger Not Usable.*could not be read/.test(await text(a, id)) && (await tid(a, id).locator('[data-mark="fail"]').isVisible());
+	await station(servicePort, structure('bracket-ledger', 420));
+	a = await openScreen(ctx, URL_);
+	await control(a);
+	await load(a, 'Step');
+	check('the preview and the load say the ledger cannot be used, by word and shape', (await notUsable('model-preview-ledger-problem')) && (await notUsable('model-loaded-ledger-problem')), await text(a, 'model-loaded-ledger-problem'));
+	await tid(a, 'model-loaded-ledger-problem').scrollIntoViewIfNeeded();
+	await shot(a, 'loaded_ledger_problem');
+	await startToCheck(a);
+	await runCheck(a);
+	check('a quiet reading does not go on past a ledger that cannot be used', (await attr(a, 'model-would-read', 'data-verdict')) === 'current' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /The model's ledger cannot be used\.$/.test(await text(a, 'model-hold')) && (await notUsable('model-ledger-problem')), await text(a, 'model-hold'));
+	await tid(a, 'model-ledger-problem').scrollIntoViewIfNeeded();
+	await shot(a, 'check_ledger_problem');
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The article was looked at');
+	await tid(a, 'override-arm').click();
+	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
+	const last = JSON.parse(fs.readFileSync(ledger, 'utf8')).entries.at(-1).action;
+	check('the reason starts a new ledger that says so, and the old file is kept', last.kind === 'accepted_by_person' && /could not be read/.test(last.note) && fs.readFileSync(`${MODEL}.ledger.unusable-1.json`, 'utf8') === damaged, last.note);
+	await stop(a);
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 10_000);
+	await a.close();
+
+	// ---- 8: a hold that cannot be written -------------------------------------------------------------
+	// The service writes through this name, so a folder there keeps the ledger as it is.
+	const inTheWay = path.join(DATA_ROOT, `.${path.basename(ledger)}.tmp`);
+	await station(servicePort, structure('bracket-unwritten', 445));
+	a = await openScreen(ctx, URL_);
+	await control(a);
+	await load(a, 'Step');
+	check('a new ledger is like any other', !(await tid(a, 'model-loaded-ledger-problem').isVisible()));
+	fs.mkdirSync(inTheWay);
+	await startToCheck(a);
+	await runCheck(a);
+	check('a hold that cannot be written says so, by word and shape', /Hold Not Recorded.*could not be written/.test(await text(a, 'model-not-recorded')) && (await tid(a, 'model-not-recorded').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-not-recorded'));
+	await tid(a, 'model-not-recorded').scrollIntoViewIfNeeded();
+	await shot(a, 'check_not_recorded');
+	await tid(a, 'model-acknowledge').click();
+	await tid(a, 'override-text').fill('The article was looked at');
+	await tid(a, 'override-arm').click();
+	await until(a, 'the refusal', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
+	check('a reason is not taken while it cannot be kept', (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge');
+	await shot(a, 'acknowledge_refused');
+	await a.keyboard.press('Escape');
+	await stop(a);
+	await control(a);
+	await tid(a, 'model-preview-go').click();
+	await until(a, 'the preview says so', (p) => tid(p, 'model-preview-not-recorded').isVisible(), 30_000);
+	await tid(a, 'model-load').click();
+	await until(a, 'the load refused', async (p) => /A Hold Could Not Be Recorded/.test(await p.locator('body').innerText()), 30_000);
+	check('nothing starts from the model meanwhile, and the preview says why', /Hold Not Recorded.*Nothing starts from this model/.test(await text(a, 'model-preview-not-recorded')), await text(a, 'model-preview-not-recorded'));
+	await shot(a, 'load_not_recorded');
+	fs.rmdirSync(inTheWay);
+	await load(a, 'Step');
+	check('once it can be written it is, and the hold is open like any other', /Nobody has acknowledged it/.test(await text(a, 'model-loaded-open-hold')) && !(await tid(a, 'model-loaded-not-recorded').isVisible()), await text(a, 'model-loaded-open-hold'));
 } catch (e) {
 	failed = e;
 	console.error(e);

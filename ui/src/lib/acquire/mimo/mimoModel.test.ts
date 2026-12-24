@@ -32,7 +32,7 @@ import {
 	loadWhy,
 	madeWords,
 	modelName,
-	openHoldWords,
+	ledgerProblemWords, notRecordedWords, openHoldWords,
 	previewParams,
 	readModelDraft,
 	remember,
@@ -402,7 +402,7 @@ describe('the store with a stored model', () => {
 
 	it('offers a person one way on besides stopping once the bursts are spent', async () => {
 		const { mimo, on, sent } = await screen();
-		const hold = { because: ['over_prediction' as const], message: 'No check burst is left in this run.' };
+		const hold = { because: ['over_prediction' as const], message: 'No check burst is left in this run.', recorded: true };
 		on({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'identify', hold, bursts: { played: 3, left: 0 } }) });
 		expect(mimo.modelCheckWhy).toMatch(/Let it identify instead/);
 		expect(mimo.actions.proceed.reason).toMatch(/Let the run identify instead/);
@@ -511,10 +511,17 @@ describe('the words of a stored model', () => {
 		expect(at('check_burst', null).mark).toBe('identify');
 		expect(at('model_check', 'identify').text).toMatch(/no check burst is left/);
 		// Held only for what an earlier run left open, nothing is said to have changed.
-		const hold = (because: MimoModelHoldReason[]) => fresh({ waiting: 'acknowledge', hold: { because, message: 'Held.' } });
+		const hold = (because: MimoModelHoldReason[]) => fresh({ waiting: 'acknowledge', hold: { because, message: 'Held.', recorded: true } });
 		const words = (because: MimoModelHoldReason[]) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: hold(because) } as MimoStatus).text;
 		expect(words(['earlier_hold'])).toBe('Held: an earlier check of the stored model was not acknowledged');
 		expect(words(['resonance', 'earlier_hold'])).toMatch(/has changed/);
+		expect(words(['ledger_unusable'])).toBe("Held: the stored model's ledger cannot be used");
+		expect(words(['resonance', 'ledger_unusable'])).toMatch(/has changed/);
+	});
+
+	it('says what a ledger that cannot be used and a hold that was not written do to the next run', () => {
+		expect(ledgerProblemWords('The ledger beside the folder is another model\'s.')).toMatch(/^The ledger beside the folder is another model's\. So a hold .* holds for a person after its check\..* starts a new ledger, and the old file is kept\.$/);
+		expect(notRecordedWords('It held because of X.')).toMatch(/^It held because of X\. Nothing starts from this model in Step or Start at Level until it can be written\./);
 	});
 
 	it('says which hold is open before a run, why it held and what it does to the next', () => {

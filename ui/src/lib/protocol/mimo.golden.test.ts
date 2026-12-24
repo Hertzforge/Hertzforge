@@ -205,6 +205,7 @@ describe('the stored-model messages match their types', () => {
 		expect([p.made.by, p.level.index, p.levels.length, p.ledger.last_own?.verdict, p.ledger.last?.verdict]).toEqual(['stored_from_test', 0, 1, 'current', 'compared_only']);
 		expect([p.modes.compare.allowed, p.modes.step.allowed, p.modes.start_at_level.refusal?.reason]).toEqual([true, true, 'start_at_level_refused']);
 		expect(p.comparison?.identity.setup).toBe('remounted');
+		expect([p.ledger.problem, p.ledger.not_recorded]).toEqual([null, null]);
 		expect([p.ledger.open_hold?.verdict, p.ledger.open_hold?.why]).toEqual(['changed', 'the reading is over the upper gate']);
 	});
 

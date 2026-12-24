@@ -2195,8 +2195,8 @@ struct ModelRun {
     /// What the run holds for before it goes on: `check`, `acknowledge`, or `identify`
     /// once its bursts are spent without a reading that could be judged.
     waiting: Option<&'static str>,
-    /// Why the last check left the run holding, and in words.
-    hold: Option<(Vec<&'static str>, String)>,
+    /// Why the last check left the run holding, in words, and whether the ledger has it.
+    hold: Option<(Vec<&'static str>, String, bool)>,
     burst: Option<BurstAsk>,
     /// Check bursts begun.
     bursts: u32,
@@ -2262,10 +2262,9 @@ impl ModelRun {
         v["held"] = json!(self.in_force != Mode::Compare);
         v["mode_reason"] = json!(self.why);
         v["waiting"] = json!(self.waiting);
-        v["hold"] = json!(self
-            .hold
-            .as_ref()
-            .map(|(because, message)| json!({"because": because, "message": message})));
+        v["hold"] = json!(self.hold.as_ref().map(|(because, message, recorded)| {
+            json!({"because": because, "message": message, "recorded": recorded})
+        }));
         v["bursts"] = json!({"played": self.bursts, "left": self.bursts_left()});
         v["checks"] = Value::from(self.checks.clone());
         v["check_seconds"] = json!(seconds);
@@ -3458,10 +3457,12 @@ impl Actor {
         let mut reasons = loaded.hold_reasons(&judged);
         let not_judged = matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
         if !ask.after && !not_judged {
-            reasons.extend(loaded.earlier_hold());
+            reasons.extend(loaded.carried());
         }
         let awaits_person = !reasons.is_empty() && !ask.after && !not_judged;
-        let only_earlier = reasons.iter().all(|r| r.0 == "earlier_hold");
+        let no_ledger = reasons.iter().any(|r| r.0 == "ledger_unusable");
+        let only_earlier = no_ledger || reasons.iter().any(|r| r.0 == "earlier_hold");
+        let only_earlier = only_earlier && reasons.len() == 1;
         let as_the_model = loaded.reads_as_the_model(&judged);
         let would_read = judged.would_read.map(|v| {
             let v = json!(v).as_str().unwrap_or_default().replace('_', " ");
@@ -3477,9 +3478,15 @@ impl Actor {
             Verdict::ComparedOnly if awaits_person && only_earlier => (
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
-                "The setup is not the model's own, so the reading is not judged, and an earlier \
-                 hold is still open. The run holds until a person acknowledges it with a reason, \
-                 or stops it.",
+                if no_ledger {
+                    "The setup is not the model's own, so the reading is not judged, and the \
+                     model's ledger cannot be used. The run holds until a person acknowledges it \
+                     with a reason, or stops it."
+                } else {
+                    "The setup is not the model's own, so the reading is not judged, and an \
+                     earlier hold is still open. The run holds until a person acknowledges it \
+                     with a reason, or stops it."
+                },
             ),
             Verdict::ComparedOnly if awaits_person => (
                 CheckKind::BeforeTest,
@@ -3491,8 +3498,13 @@ impl Actor {
             Verdict::Current if awaits_person => (
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
-                "The response reads as the model does, but an earlier hold is still open. The \
-                 run holds until a person acknowledges it with a reason, or stops it.",
+                if no_ledger {
+                    "The response reads as the model does, but the model's ledger cannot be used. \
+                     The run holds until a person acknowledges it with a reason, or stops it."
+                } else {
+                    "The response reads as the model does, but an earlier hold is still open. The \
+                     run holds until a person acknowledges it with a reason, or stops it."
+                },
             ),
             Verdict::Drifted if awaits_person && as_the_model => (
                 CheckKind::BeforeTest,
@@ -3589,10 +3601,8 @@ impl Actor {
                  in its own way, with a reason; the model is then only compared."
             );
         }
-        let hold = holds.then(|| {
-            let because: Vec<&'static str> = reasons.iter().map(|r| r.0).collect();
-            (because, message.clone())
-        });
+        let because: Vec<&'static str> = reasons.iter().map(|r| r.0).collect();
+        let held_for = message.clone();
         // The ledger says why a run held in the entry itself.
         let action = Action {
             note: holds.then(|| {
@@ -3605,9 +3615,23 @@ impl Actor {
             }),
             ..model::action(action)
         };
-        self.write_check(
+        let recorded = self.write_check(
             &loaded, kind, &exposure, judged, action, ask.repeat, message,
         );
+        let hold = holds.then(|| {
+            let words = match recorded {
+                true => held_for,
+                false if no_ledger => format!(
+                    "{held_for} The hold could not be recorded; a person's acknowledgment starts \
+                     a new ledger."
+                ),
+                false => format!(
+                    "{held_for} The hold could not be recorded in the model's ledger, and nothing \
+                     starts from this model until it can be."
+                ),
+            };
+            (because, words, recorded)
+        });
         if ask.after {
             self.finish_from_service();
             return;
@@ -3656,7 +3680,7 @@ impl Actor {
 
     /// Keep a check: in the model's ledger, the run's record and the status. Nothing
     /// is being driven when it is called, so the ledger's file is written here; when
-    /// it cannot be, the run says so and goes on.
+    /// it cannot be, the run says so. Whether it was written.
     #[allow(clippy::too_many_arguments)]
     fn write_check(
         &mut self,
@@ -3667,9 +3691,9 @@ impl Actor {
         action: Action,
         repeat: bool,
         message: String,
-    ) {
+    ) -> bool {
         let Some(run) = lock(&self.shared.armed).clone() else {
-            return;
+            return false;
         };
         let entry = loaded.entry(kind, &run, exposure, judged.judgment, action);
         let band_lines = self.svc.as_ref().map_or(0, |s| s.band().1 - s.band().0);
@@ -3685,16 +3709,21 @@ impl Actor {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
-        match model::append(&loaded.ledger(), &loaded.content_hash, &result.entry) {
-            Ok(seq) => shown["ledger_seq"] = Value::from(seq),
-            Err(e) => {
-                shown["ledger_seq"] = Value::Null;
-                self.faults.push(Fault {
-                    kind: "records",
-                    message: format!("The model's ledger was not written: {e}"),
-                });
-            }
-        }
+        let written = model::record(&loaded.request.path, &loaded.content_hash, &result.entry);
+        let recorded = written.is_ok();
+        shown["ledger_seq"] = json!(written.as_ref().ok().map(|(seq, _)| seq));
+        let fault = match written {
+            Ok((_, None)) => None,
+            Ok((_, Some(e))) => Some(format!(
+                "The model's folder could not be marked as checked, so a ledger that is lost \
+                 would not be missed: {e}"
+            )),
+            Err(e) => Some(format!("The model's ledger was not written: {e}")),
+        };
+        self.faults.extend(fault.map(|message| Fault {
+            kind: "records",
+            message,
+        }));
         self.shared.log_line_data(
             "model",
             format!("model check: {}", result.message),
@@ -3704,6 +3733,7 @@ impl Actor {
             m.checks.push(shown);
             m.last = Some(result);
         }
+        recorded
     }
 
     /// Take the model in place of an identification and hold it, by what the burst
@@ -3770,6 +3800,30 @@ impl Actor {
                 return self.identify_instead(reason, by);
             }
         }
+        let awaited = self
+            .model
+            .as_ref()
+            .filter(|m| holding && m.changed.is_some());
+        let no_ledger = awaited.is_some_and(|m| {
+            let because = m.hold.as_ref().map(|h| &h.0);
+            because.is_some_and(|b| b.contains(&"ledger_unusable"))
+        });
+        if let Some(m) = awaited {
+            let (dir, model) = (&m.loaded.request.path, &m.loaded.content_hash);
+            if no_ledger {
+                model::can_start_ledger(dir).map_err(|e| {
+                    refused(
+                        "model_hold_not_recorded",
+                        format!(
+                            "The model's ledger cannot be used, and a new one cannot be written \
+                             in its place: {e}."
+                        ),
+                    )
+                })?;
+            } else {
+                model::waiting_gate(dir, model)?;
+            }
+        }
         let taken = self
             .model
             .as_mut()
@@ -3808,9 +3862,32 @@ impl Actor {
             gauges: last.by_gauge,
             would_read: last.would_read,
         };
+        // Only a person who was told that the ledger cannot be used starts a new one.
+        let aside = match no_ledger {
+            true => model::set_aside(&loaded.request.path, &loaded.content_hash),
+            false => Ok(None),
+        };
+        let note = match aside {
+            Ok(None) => reason.to_owned(),
+            Ok(Some((why, kept))) => {
+                let kept =
+                    kept.map_or_else(String::new, |p| format!(" It is kept as {}.", p.display()));
+                format!(
+                    "{reason} (The model's earlier history could not be read, and a new ledger \
+                     starts here. {why}{kept})"
+                )
+            }
+            Err(e) => {
+                self.faults.push(Fault {
+                    kind: "records",
+                    message: format!("The model's ledger could not be set aside: {e}"),
+                });
+                reason.to_owned()
+            }
+        };
         let action = Action {
             person: Some(by.to_owned()),
-            note: Some(reason.to_owned()),
+            note: Some(note),
             ..model::action(ActionKind::AcceptedByPerson)
         };
         // Nothing was driven for this entry: the burst's own holds its exposure.

@@ -8,7 +8,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
-	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, modelName, onlyEarlierHold, openHoldWords, sentence, signed, sortingWords, worstGauge } from './mimoModel';
+	import { HOLD_WORDS, MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, burstsWords, change, extentWords, gateWords, gaugeReadingWords, lastCheck, ledgerProblemWords, modelName, onlyEarlierHold, openHoldWords, sentence, signed, sortingWords, worstGauge } from './mimoModel';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -27,6 +27,8 @@
 	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
 	const earlierOnly = $derived(onlyEarlierHold(m));
 	const open = $derived(m?.history.open_hold ?? null);
+	const problem = $derived(m?.history.problem ?? null);
+	const noLedger = $derived(!!m?.hold?.because.includes('ledger_unusable'));
 	const why = $derived(mimo.modelCheckWhy);
 	const ackWhy = $derived(mimo.modelAcknowledgeWhy);
 	const worst = $derived(c ? worstGauge(c) : null);
@@ -42,6 +44,8 @@
 	const ack = $derived(
 		spent
 			? { title: 'Let the Run Identify Instead', lead: 'No check burst is left, and none could be judged. The run then identifies as it always does, and the model is only compared with what it finds.' }
+			: earlierOnly && noLedger
+				? { title: 'Go On With a New Ledger', lead: `${m?.hold?.message ?? ''} ${differs}` }
 			: earlierOnly
 				? { title: 'Go On After an Earlier Hold', lead: `${open ? openHoldWords(open) : ''} ${differs}` }
 				: { title: 'Go On With a Changed Response', lead: differs }
@@ -71,6 +75,13 @@
 		</div>
 		{#if open && !m.acknowledged && m.mode !== 'compare'}
 			<p class="aq-notice warn aq-small" data-testid="model-open-hold"><MimoModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(open)}</span></p>
+		{/if}
+
+		{#if problem && !m.acknowledged && m.mode !== 'compare'}
+			<p class="aq-notice warn aq-small" data-testid="model-ledger-problem"><MimoModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(problem)}</span></p>
+		{/if}
+		{#if m.hold && !m.hold.recorded}
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-not-recorded"><MimoModelMark mark="fail" word="Hold Not Recorded" /> <span>{noLedger ? "The model's ledger cannot take this hold. A person's acknowledgment starts a new one." : "The hold could not be written to the model's ledger. Nothing starts from this model until it can be, and going on tries again."}</span></p>
 		{/if}
 
 		{#if c && !playing}
@@ -133,8 +144,8 @@
 							{#each r.resonances_appeared as x, i (i)}
 								<tr><td>New</td><td class="num">-</td><td class="num">{formatNumber(x.f_hz, 5)}</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td>Appeared</td></tr>
 							{/each}
-							{#each r.resonances_gone as x (x.mode)}
-								<tr><td>{x.mode}</td><td class="num">{formatNumber(x.f_hz, 5)}</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td>Gone</td></tr>
+							{#each r.resonances_gone as x, i (i)}
+								<tr><td>{x.mode ?? 'Not numbered'}</td><td class="num">{formatNumber(x.f_hz, 5)}</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td>Gone</td></tr>
 							{/each}
 						</tbody>
 					</table>
@@ -205,7 +216,7 @@
 			<div class="aq-actions">
 				<button class="btn" class:primary={!blocked} disabled={why !== null} title={why ?? undefined} onclick={() => mimo.checkModel()} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>
 				{#if blocked}
-					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : earlierOnly ? 'Acknowledge the Earlier Hold' : 'Acknowledge the Change'}</button>
+					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : earlierOnly && noLedger ? 'Go On With a New Ledger' : earlierOnly ? 'Acknowledge the Earlier Hold' : 'Acknowledge the Change'}</button>
 				{/if}
 				{#if why}<span class="aq-small" data-testid="model-check-why">{why}</span>{/if}
 			</div>

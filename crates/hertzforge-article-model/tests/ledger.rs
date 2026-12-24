@@ -341,3 +341,19 @@ fn the_models_last_verdict_is_of_its_own_setup() {
     setup.channels[0].sensor = None;
     assert_ne!(&setup.sha256().unwrap(), named);
 }
+
+#[test]
+fn a_models_folder_remembers_that_it_was_checked() {
+    use hertzforge_article_model::ledger::{mark, marked, CHECKED_FILE};
+    let dir = std::env::temp_dir().join(format!("checked-mark-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let hash = golden().content_hash().to_owned();
+    assert_eq!(marked(&dir, &hash), None);
+    mark(&dir, &hash, 4).unwrap();
+    assert_eq!(marked(&dir, &hash), Some(4));
+    // Another model's mark says nothing of this one; one that is damaged is still a mark.
+    assert_eq!(marked(&dir, "sha256:other"), None);
+    std::fs::write(dir.join(CHECKED_FILE), "{").unwrap();
+    assert_eq!(marked(&dir, &hash), Some(0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -38,7 +38,8 @@
      }
     },
     "open_hold": null,
-    "problem": null
+    "problem": null,
+    "not_recorded": null
    },
    "source": "SIM",
    "design": {
@@ -108,7 +109,8 @@
     "because": [
      "over_upper_gate"
     ],
-    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate."
+    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+    "recorded": true
    },
    "bursts": {
     "played": 1,

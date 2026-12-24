@@ -44,7 +44,7 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 			return { mark: 'identify', text: words, tone: 'info' };
 		case 'model_check':
 			if (s.model?.waiting === 'identify') return { mark: 'hold', text: 'Held: no check burst is left, and none could be judged', tone: 'warn' };
-			if (s.model?.waiting === 'acknowledge' && onlyEarlierHold(s.model)) return { mark: 'hold', text: 'Held: an earlier check of the stored model was not acknowledged', tone: 'warn' };
+			if (s.model?.waiting === 'acknowledge' && onlyEarlierHold(s.model)) return { mark: 'hold', text: s.model.hold?.because.includes('ledger_unusable') ? "Held: the stored model's ledger cannot be used" : 'Held: an earlier check of the stored model was not acknowledged', tone: 'warn' };
 			return s.model?.waiting === 'acknowledge' ? { mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' } : { mark: 'hold', text: words, tone: 'info' };
 		case 'awaiting_review':
 			return { mark: 'hold', text: words, tone: 'info' };

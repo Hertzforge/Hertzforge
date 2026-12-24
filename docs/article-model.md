@@ -28,7 +28,8 @@ model/
 The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
 A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
 `model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again. A measurement that stops early leaves a model of the levels
+already holds one is never written again. The one file added later is `checked.json`, the folder's
+mark of its checks (The Check Ledger); it is outside the content hash. A measurement that stops early leaves a model of the levels
 it finished, with no closing survey, or no folder when it finished none.
 
 ## Conventions
@@ -395,7 +396,7 @@ burst's response is the later. With no line to fit, nothing is taken out.
 | `worst_third_octave` | object | yes | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
 | `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db`, `damping_before` and `damping_after` (the damping ratios fitted in the stored response and in the new one) and `moved` (whether the shift is more than the fit's own scatter) |
 | `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
-| `resonances_gone` | list | yes | Resonances of the stored table not found now: `mode` and `f_hz`. Empty when there are none |
+| `resonances_gone` | list | yes | Resonances of the stored response not found now: `f_hz`, and `mode` when the stored table names it. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
 | `worst_gauge` | object | no | The gauge with the largest band when each is read by itself: `channel`, `value` and `center_hz`, over the bands that could be judged |
 | `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines. Left out when there are none |
@@ -733,8 +734,9 @@ absent is left out, by the rule under Conventions.
 ## The Check Ledger
 
 A project lists a model by its `content_hash` and keeps the model's ledger with that listing.
-The ledger is not in the model's folder, so a check never touches the model. It is one JSON
-object:
+The ledger is not in the model's folder, so a check never touches the model's own files. The control
+service keeps it beside the folder, as `<folder>.ledger.json`, the folder being the real one when it
+is reached by a link. It is one JSON object:
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -748,6 +750,19 @@ reordered. `seq` counts from 1 with no gaps. A program that replaces a stored le
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
 that is not the ledger's `model`.
+
+**The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
+an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
+`hertzforge-model-checked/1`, `model` the content hash, and `entries` how many the ledger now has. A
+mark of another model says nothing, and one that cannot be read is still a mark. A folder with no
+mark and no ledger was never checked. The ledger cannot be used when it cannot be read, when it is of
+another model, when the folder is marked and it is not there, or when it has fewer entries than the
+mark. A copy of the folder takes the mark along, so the ledger is copied with it, under the copy's
+name; from then on each has its own history.
+
+A run that would use a model whose ledger cannot be used holds for a person. The person's
+acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
+why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
 
 Each entry:
 

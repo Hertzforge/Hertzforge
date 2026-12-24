@@ -1009,6 +1009,7 @@ MODEL_LEDGER = {
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
              'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
     'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+    'not_recorded': None,
 }
 
 #: An earlier check that held its run and that nobody has acknowledged since.
@@ -1046,7 +1047,8 @@ MODEL_LOADED = {
                  'test': 'SN 1'},
         'differences': [], 'only_in_model': [], 'only_in_test': [], 'not_same_because': []},
     'mode_in_force': 'start_at_level', 'mode_reason': None, 'waiting': 'acknowledge',
-    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS},
+    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS,
+             'recorded': True},
     'bursts': {'played': 1, 'left': 2},
     'checks': [{
         'kind': 'before_test', 'at_unix': 1794750000, 'verdict': 'changed',

@@ -14,7 +14,7 @@ use hertzforge_article_model::check::{
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::ledger::{
-    Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
+    self, Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
 };
 use hertzforge_article_model::{
     compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
@@ -25,7 +25,9 @@ use hertzforge_mimo_random::{IdentificationSet, ReferenceSpec};
 use hertzforge_random::RunMode;
 use hertzforge_sdm::{linalg, HermitianStack, MatrixStack};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
@@ -1015,7 +1017,13 @@ pub fn load(
     test: IdentityRecord,
 ) -> Result<LoadedModel, MethodError> {
     let m = ArticleModel::read(&request.path).map_err(unreadable)?;
-    load_read(&m, request, setup, reference, test)
+    let loaded = load_read(&m, request, setup, reference, test)?;
+    if loaded.request.mode != Mode::Compare {
+        waiting_gate(&loaded.request.path, &loaded.content_hash)?;
+    }
+    // Read again, since a hold that waited may be in the ledger only now.
+    let history = ledger_json(&loaded.request.path, &loaded.content_hash);
+    Ok(LoadedModel { history, ..loaded })
 }
 
 /// [`load`] with the model's folder read. A preview asks this too, so what it says of
@@ -1475,6 +1483,9 @@ impl From<Judgment> for Judged {
 /// One reason a run holds after a check: its name on the wire, and in words.
 pub type HoldReason = (&'static str, String);
 
+const EARLIER: &str = "an earlier hold still awaits a person's acknowledgment";
+const NOT_KEPT: &str = "of something that was not written down";
+
 impl LoadedModel {
     /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
     fn named(&self, read: &Judged, pick: impl Fn(&GaugeReading) -> bool) -> String {
@@ -1523,21 +1534,45 @@ impl LoadedModel {
         })
     }
 
-    /// The hold of an earlier run of this model that no person has answered, on whatever
-    /// unit, in words: this run then holds too, whatever its own check reads.
-    pub fn earlier_hold(&self) -> Option<HoldReason> {
-        let open = &self.history["open_hold"];
-        let seq = open["seq"].as_u64()?;
-        let run = open["run_uid"].as_str().unwrap_or("not named");
-        let unit = open["unit_serial"].as_str().map_or_else(
-            || "a unit whose serial number was not stated".into(),
-            |s| format!("serial {s}"),
-        );
-        let words = format!(
-            "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
-             ledger), and no person has acknowledged it since"
-        );
-        Some(("earlier_hold", words))
+    /// What earlier runs of this model left for a person, on whatever unit: this run then
+    /// holds too, whatever its own check reads. A hold that nobody has answered, or a ledger
+    /// that cannot say whether there is one.
+    pub fn carried(&self) -> Option<HoldReason> {
+        let now = read_ledger(&self.request.path, &self.content_hash);
+        let open = match now {
+            Err(why) => {
+                let why = why.trim_end_matches('.');
+                let words = format!(
+                    "the model's ledger cannot be used, so a hold that nobody has acknowledged \
+                     may be missed ({why})"
+                );
+                return Some(("ledger_unusable", words));
+            }
+            // What was wrong with it has been put right since the arm.
+            Ok(l) if !self.history["problem"].is_null() => {
+                l.as_ref().and_then(open_hold_json).unwrap_or_default()
+            }
+            Ok(_) => self.history["open_hold"].clone(),
+        };
+        if let Some(seq) = open["seq"].as_u64() {
+            let run = open["run_uid"].as_str().unwrap_or("not named");
+            let unit = open["unit_serial"].as_str().map_or_else(
+                || "a unit whose serial number was not stated".into(),
+                |s| format!("serial {s}"),
+            );
+            // Its own reason, without the holds that it carried in turn.
+            let why = open["why"].as_str().unwrap_or(NOT_KEPT);
+            let why = why.split(&format!(", and {EARLIER}")).next().unwrap_or(why);
+            let words = format!(
+                "{EARLIER}: a check of this model on {unit} held its run {run} (entry {seq} of \
+                 the ledger) because {why}"
+            );
+            return Some(("earlier_hold", words));
+        }
+        not_recorded(&self.content_hash).map(|_| {
+            let words = format!("{EARLIER}, and it could not be written to the model's ledger");
+            ("earlier_hold", words)
+        })
     }
 
     /// The gauges that were judged on too few lines, by name, when there are any.
@@ -1567,6 +1602,9 @@ impl LoadedModel {
         hardware_gate(&self.request, &armed)?;
         may_use(self.request.mode, &standing)?;
         // Another run may have held since the load.
+        if self.request.mode != Mode::Compare {
+            waiting_gate(&self.request.path, &self.content_hash)?;
+        }
         let history = ledger_json(&self.request.path, &self.content_hash);
         Ok(LoadedModel {
             standing,
@@ -1574,10 +1612,6 @@ impl LoadedModel {
             history,
             ..self.clone()
         })
-    }
-
-    pub fn ledger(&self) -> PathBuf {
-        ledger_path(&self.request.path)
     }
 
     /// Compare a measured response with the model.
@@ -1750,7 +1784,7 @@ impl LoadedModel {
         json!({
             "path": self.request.path.display().to_string(),
             "content_hash": self.content_hash,
-            "ledger": self.ledger().display().to_string(),
+            "ledger": ledger_path(&self.request.path).display().to_string(),
             "history": self.history,
             "source": self.source,
             "design": d.design,
@@ -1987,48 +2021,46 @@ impl Previewed {
     }
 }
 
+/// The hold that no person has answered, as the wire has it: the entry, why it held and the
+/// run it held.
+fn open_hold_json(l: &Ledger) -> Option<Value> {
+    let e = l.open_hold()?;
+    let mut v = entry_json(e);
+    v["why"] = json!(e.action.note);
+    v["run_uid"] = json!(e.run.run_uid);
+    Some(v)
+}
+
+fn entry_json(e: &Entry) -> Value {
+    json!({
+        "seq": e.seq,
+        "at_unix": e.time.unix,
+        "kind": e.kind,
+        "verdict": e.verdict,
+        "setup": e.setup,
+        "source": e.source,
+        "unit_serial": e.checked.unit_serial,
+        "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
+    })
+}
+
 /// What a model's ledger says of it: how many checks, the last, the last made on the
 /// model's own unit and setup, and the hold that no person has answered, on any unit,
-/// which holds the next run too. A ledger that cannot be used is said to be so, and
-/// stops no load.
+/// which holds the next run too. A ledger that cannot be used is said to be so: it stops
+/// no load, and holds the run ([`LoadedModel::carried`]).
 fn ledger_json(dir: &Path, model: &str) -> Value {
-    let path = ledger_path(dir);
-    let shown = |e: &Entry| {
-        json!({
-            "seq": e.seq,
-            "at_unix": e.time.unix,
-            "kind": e.kind,
-            "verdict": e.verdict,
-            "setup": e.setup,
-            "source": e.source,
-            "unit_serial": e.checked.unit_serial,
-            "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
-        })
-    };
-    let (ledger, problem) = if !path.exists() {
-        (None, None)
-    } else {
-        match Ledger::read(&path) {
-            Ok(l) if l.model == model => (Some(l), None),
-            Ok(_) => (
-                None,
-                Some("The ledger beside the folder is another model's.".into()),
-            ),
-            Err(e) => (None, Some(format!("The ledger could not be read: {e}."))),
-        }
+    let (ledger, problem) = match read_ledger(dir, model) {
+        Ok(l) => (l, None),
+        Err(why) => (None, Some(why)),
     };
     json!({
-        "path": path.display().to_string(),
+        "path": ledger_path(dir).display().to_string(),
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
-        "last": ledger.as_ref().and_then(Ledger::last).map(shown),
-        "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
-        "open_hold": ledger.as_ref().and_then(Ledger::open_hold).map(|e| {
-            let mut v = shown(e);
-            v["why"] = json!(e.action.note);
-            v["run_uid"] = json!(e.run.run_uid);
-            v
-        }),
+        "last": ledger.as_ref().and_then(Ledger::last).map(entry_json),
+        "last_own": ledger.as_ref().and_then(Ledger::last_own).map(entry_json),
+        "open_hold": ledger.as_ref().and_then(open_hold_json),
         "problem": problem,
+        "not_recorded": not_recorded(model),
     })
 }
 
@@ -2040,8 +2072,10 @@ fn now_unix() -> f64 {
 
 // ---- the ledger ----------------------------------------------------------------------
 
-/// A model's ledger is beside its folder: `<folder>.ledger.json`.
+/// A model's ledger is beside its folder: `<folder>.ledger.json`. The folder is the real one,
+/// so a link to it has no ledger of its own.
 pub fn ledger_path(dir: &Path) -> PathBuf {
+    let dir = real_folder(dir);
     let mut name = dir
         .file_name()
         .map(|n| n.to_os_string())
@@ -2050,13 +2084,161 @@ pub fn ledger_path(dir: &Path) -> PathBuf {
     dir.with_file_name(name)
 }
 
-/// Add an entry to a model's ledger, made when there is none.
-pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<u64, ModelError> {
-    if !path.exists() {
-        Ledger::new(model)?.create(path)?;
+/// The folder with every link in its path followed; the path as given when it is not there.
+fn real_folder(dir: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(dir) else {
+        return dir.to_owned();
+    };
+    // Windows answers a drive's path in its long form, which a person does not write.
+    let text = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    match text.filter(|s| s.as_bytes().get(1) == Some(&b':')) {
+        Some(short) => PathBuf::from(short),
+        None => real,
     }
-    let ledger = Ledger::append(path, model, entry)?;
-    Ok(ledger.last().map_or(0, |e| e.seq))
+}
+
+/// The ledger beside a model's folder, `None` for a model that was never checked, or what is
+/// wrong with it, in a sentence. A folder keeps a mark of its checks, so a ledger that was
+/// deleted, cut short or not copied with it is missed.
+fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
+    let path = ledger_path(dir);
+    let marked = ledger::marked(dir, model);
+    let there = path
+        .try_exists()
+        .map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if !there {
+        return match marked {
+            None => Ok(None),
+            Some(_) => Err(
+                "The model has been checked before, and its ledger is not beside its folder."
+                    .into(),
+            ),
+        };
+    }
+    let l = Ledger::read(&path).map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if l.model != model {
+        return Err("The ledger beside the folder is another model's.".into());
+    }
+    match marked {
+        Some(n) if n > l.entries.len() as u64 => Err(format!(
+            "The ledger has {} entries, and the model's folder says that it had {n}.",
+            l.entries.len()
+        )),
+        _ => Ok(Some(l)),
+    }
+}
+
+/// Holds that could not be written, and what came after them, by the model's hash; each with
+/// the folder it is of. They are kept while the service runs, and nothing starts from the
+/// model until they are in its ledger.
+static WAITING: Mutex<BTreeMap<String, Vec<(PathBuf, Entry)>>> = Mutex::new(BTreeMap::new());
+
+fn waiting() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<(PathBuf, Entry)>>> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The hold of this model that could not be written to its ledger, in words.
+fn not_recorded(model: &str) -> Option<String> {
+    let all = waiting();
+    let (_, held) = all.get(model)?.first()?;
+    let why = held.action.note.as_deref().unwrap_or(NOT_KEPT);
+    Some(format!(
+        "A check of this model held its run, and the hold could not be written to the model's \
+         ledger. It held because {why}."
+    ))
+}
+
+/// Write what could not be written before, oldest first.
+fn write_waiting(model: &str) -> Result<(), String> {
+    let mut all = waiting();
+    let Some(entries) = all.get_mut(model) else {
+        return Ok(());
+    };
+    while let Some((dir, e)) = entries.first() {
+        append(dir, model, e)?;
+        entries.remove(0);
+    }
+    all.remove(model);
+    Ok(())
+}
+
+/// Refuse to start from a model while a hold of it is not in its ledger. A ledger beside this
+/// folder that cannot be used refuses nothing here, since it holds the run by itself and a
+/// person's word on that starts a new one.
+pub fn waiting_gate(dir: &Path, model: &str) -> Result<(), MethodError> {
+    match write_waiting(model) {
+        Err(e) if read_ledger(dir, model).is_ok() => Err(refused(
+            "model_hold_not_recorded",
+            format!(
+                "{} Nothing starts from this model until it can be written: {}.",
+                not_recorded(model).unwrap_or_default(),
+                e.trim_end_matches('.')
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Add an entry to a model's ledger, made when there is none, and count it in the folder's
+/// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
+/// folder could not be marked when it could not.
+fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not there", dir.display()));
+    }
+    let path = ledger_path(dir);
+    if read_ledger(dir, model)?.is_none() {
+        let new = Ledger::new(model).map_err(|e| e.to_string())?;
+        new.create(&path).map_err(|e| e.to_string())?;
+    }
+    let l = Ledger::append(&path, model, entry).map_err(|e| e.to_string())?;
+    let seq = l.entries.len() as u64;
+    let marked = ledger::mark(dir, model, seq);
+    Ok((seq, marked.err().map(|e| e.to_string())))
+}
+
+/// Keep an entry in the model's ledger, as [`append`] does. A hold that cannot be written
+/// waits, with what comes after it ([`waiting_gate`]).
+pub fn record(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+    let written = write_waiting(model).and_then(|()| append(dir, model, entry));
+    if written.is_err() {
+        let mut all = waiting();
+        if all.contains_key(model) || entry.action.kind == ActionKind::StoppedForPerson {
+            let entries = all.entry(model.to_owned()).or_default();
+            entries.push((dir.to_owned(), entry.clone()));
+        }
+    }
+    written
+}
+
+/// Whether a new ledger could be put beside the folder.
+pub fn can_start_ledger(dir: &Path) -> Result<(), String> {
+    let probe = ledger_path(dir).with_extension("probe");
+    hertzforge_capture::write_atomic(&probe, b"").map_err(|e| e.to_string())?;
+    std::fs::remove_file(&probe).map_err(|e| e.to_string())
+}
+
+/// A person went on past a ledger that cannot be used: put it aside under a name of its own, so
+/// that the next entry starts a new one. Answers what was wrong with it, and where it is now
+/// when there was a file. `None` when nothing is wrong with it by now.
+pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
+    let Err(why) = read_ledger(dir, model) else {
+        return Ok(None);
+    };
+    let path = ledger_path(dir);
+    let mut kept = None;
+    if path.symlink_metadata().is_ok() {
+        let to = (1..)
+            .map(|n| path.with_extension(format!("unusable-{n}.json")))
+            .find(|p| p.symlink_metadata().is_err())
+            .unwrap_or_else(|| path.clone());
+        std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        kept = Some(to);
+    }
+    match std::fs::remove_file(dir.join(ledger::CHECKED_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(Some((why, kept))),
+    }
 }
 
 /// An action with no person and no words.
@@ -2153,6 +2335,18 @@ mod tests {
     fn a_ledger_is_beside_the_folder_and_never_in_it() {
         let p = ledger_path(Path::new("/data/models/bracket"));
         assert_eq!(p, Path::new("/data/models/bracket.ledger.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_has_the_ledger_of_the_folder() {
+        let dir = std::env::temp_dir().join(format!("ledger-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bracket")).unwrap();
+        std::os::unix::fs::symlink(dir.join("bracket"), dir.join("link")).unwrap();
+        let of = |name: &str| ledger_path(&dir.join(name));
+        assert_eq!(of("link"), of("bracket"));
+        assert!(of("link").ends_with("bracket.ledger.json"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

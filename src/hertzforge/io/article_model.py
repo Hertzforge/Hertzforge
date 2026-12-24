@@ -24,6 +24,7 @@ same in both.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -42,6 +43,9 @@ BINARY_FILE = 'model.bin'
 MAGIC = b'HFMDL01\0'
 FORMAT = 'hertzforge-article-model/1'
 LEDGER_FORMAT = 'hertzforge-model-ledger/1'
+#: A folder's mark that its model was checked, outside the content hash.
+CHECKED_FILE = 'checked.json'
+CHECKED_FORMAT = 'hertzforge-model-checked/1'
 #: the minor version of both formats this module knows in full
 FORMAT_MINOR = 0
 CONVENTION = 'G = E[X X^H] per line'
@@ -1495,7 +1499,23 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
     if ledger['format_minor'] <= FORMAT_MINOR:
         _check_judged(entry)
     replace_ledger(path, ledger)
+    _mark_checked(path, name, added['seq'])
     return ledger
+
+
+def _mark_checked(path: str, name: str, entries: int) -> None:
+    """Mark the model's folder as checked when the ledger is the one beside it, so that a ledger
+    that is lost is missed. A mark of more entries is kept: the ledger is then short of some."""
+    folder = path.removesuffix('.ledger.json')
+    if folder == path or not os.path.isfile(os.path.join(folder, HEADER_FILE)):
+        return
+    mark = os.path.join(folder, CHECKED_FILE)
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+        with open(mark, encoding='utf-8') as f:
+            old = json.load(f)
+        if old['model'] == name and old['entries'] >= entries:
+            return
+    _put_file(mark, _json_bytes({'format': CHECKED_FORMAT, 'model': name, 'entries': entries}))
 
 
 def _check_same_unit(entry: Mapping[str, Any], model: ArticleModel) -> None:

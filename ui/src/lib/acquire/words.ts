@@ -344,6 +344,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
 	model_hardware_off: 'Starting From a Model Is Off on Hardware',
+	model_hold_not_recorded: 'A Hold Could Not Be Recorded',
 	person_only: 'Only a Person Can Do This'
 };
 

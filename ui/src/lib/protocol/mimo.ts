@@ -440,8 +440,10 @@ export interface MimoModelLedger {
 	last_own: MimoModelLedgerEntry | null;
 	/** The hold no person has answered, on any unit: it holds the next run too. */
 	open_hold: (MimoModelLedgerEntry & { why: string | null; run_uid: string }) | null;
-	/** Why a ledger that is there cannot be used. */
+	/** Why the ledger cannot be used: the next run holds for a person. */
 	problem: string | null;
+	/** The hold that could not be written: nothing starts from the model until it is. */
+	not_recorded: string | null;
 }
 
 /** What a load in one mode would answer now. */
@@ -523,7 +525,8 @@ export interface MimoModelReading {
 		moved?: boolean;
 	}[];
 	resonances_appeared: { f_hz: number; damping_ratio?: number }[];
-	resonances_gone: { mode: number; f_hz: number }[];
+	/** Without a mode when the model has no table that names it. */
+	resonances_gone: { mode?: number; f_hz: number }[];
 	/** The fraction of the lines whose change is more than noise. */
 	significant_line_fraction: number;
 }
@@ -617,7 +620,7 @@ export interface MimoModelCheck {
 	ledger_seq: number | null;
 }
 
-export type MimoModelHoldReason = keyof MimoModelAlarms | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold';
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
 
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
@@ -655,8 +658,8 @@ export interface MimoModelStatus {
 	};
 	/** `identify` once the bursts are spent and none could be judged. */
 	waiting: 'check' | 'acknowledge' | 'identify' | null;
-	/** Why the last check left the run holding. */
-	hold: { because: MimoModelHoldReason[]; message: string } | null;
+	/** Why the last check left the run holding, and whether the model's ledger has it. */
+	hold: { because: MimoModelHoldReason[]; message: string; recorded: boolean } | null;
 	/** Check bursts this run has played, and may still play. */
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];

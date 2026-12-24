@@ -1293,6 +1293,15 @@ async fn a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads() {
         assert_eq!(because(&m), ["earlier_hold"], "{m}");
         let words = m["hold"]["message"].as_str().unwrap();
         assert!(words.contains("serial SN 1"), "{words}");
+        // It is told as an earlier one that waits for a person, with what it was for.
+        assert!(
+            words.contains("an earlier hold still awaits a person's acknowledgment"),
+            "{words}"
+        );
+        assert!(
+            words.contains("because the reading is over the upper gate"),
+            "{words}"
+        );
         assert!(words.contains(&raised_on), "{words}");
         assert_holds(&mut a, &m).await;
         let e = a.refused("mimo_random.model.check", json!({})).await;
@@ -1388,7 +1397,11 @@ async fn a_limit_channel_beside_more_gauges_than_drives_is_checked_too() {
 
 /// The structure with a limit channel that hardly moves, and `noise_rms` on every channel.
 fn with_a_quiet_limit(dir: &Path, name: &str, noise_rms: f64) -> (String, String) {
-    let (path, _) = structure_file(dir, name, &five_gauges(0.01));
+    with_a_noisy_limit(dir, name, 0.01, noise_rms)
+}
+
+fn with_a_noisy_limit(dir: &Path, name: &str, gain: f64, noise_rms: f64) -> (String, String) {
+    let (path, _) = structure_file(dir, name, &five_gauges(gain));
     let mut p: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     p["noise_rms"] = json!(noise_rms);
     let text = p.to_string();
@@ -1427,6 +1440,226 @@ async fn a_limit_channel_under_its_noise_ends_no_burst_on_an_unchanged_article()
         wait(&mut c, "the end", |d| d["state"] == "finished").await;
         b.assert_statuses(&c);
     }
+}
+
+/// A prediction under a channel's own noise turns no protection off: the limit channel is
+/// quiet in the model, and reads far over it now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_channel_predicted_under_its_noise_that_reads_far_over_ends_the_burst() {
+    let b = Bench::new("loud-limit");
+    let (table, setup) = with_a_limit();
+    let quiet = with_a_quiet_limit(&b.dir, "bracket", 0.004);
+    let hash = b.store_with(&quiet, table.clone(), setup.clone()).await;
+    // Each step of the burst takes 4.5 s.
+    for (times, at_most_s) in [(100.0, 4.6), (30.0, 9.1)] {
+        let loud = with_a_noisy_limit(&b.dir, "loud", 0.01 * times, 0.004);
+        let (mut c, _) = b.service_with(&loud, table.clone(), setup.clone()).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        assert_eq!(because(&m), ["over_prediction"], "{times}: {check}");
+        assert!(
+            m["hold"]["message"].as_str().unwrap().contains("channel 9"),
+            "{m}"
+        );
+        let seconds = check["exposure"]["seconds"].as_f64().unwrap();
+        println!("{times} times over: ended after {seconds} s");
+        assert!(seconds <= at_most_s, "{times}: {seconds}");
+        c.ok("mimo_random.stop", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
+}
+
+/// A ledger that cannot say whether a hold is open holds the run, whatever the check reads,
+/// until a person has answered; the answer starts a new one and loses nothing of the old.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
+    let b = Bench::new("ledger");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&same).await;
+    let ledger = b.dir.join("models/bracket.ledger.json");
+    let mut load = b.load(&hash, "step");
+
+    // A model that was never checked has no ledger, and is not held for that.
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    c.ok("mimo_random.model.load", load.clone()).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"], Value::Null, "{m}");
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let good = std::fs::read_to_string(&ledger).unwrap();
+
+    let other = good.replace(&hash, &format!("sha256:{}", "0".repeat(64)));
+    let mut short: Value = serde_json::from_str(&good).unwrap();
+    short["entries"] = json!([]);
+    let cases = [
+        ("damaged", Some(good[..good.len() / 2].to_owned()), "read"),
+        ("another model's", Some(other), "another model"),
+        ("cut short", Some(short.to_string()), "0 entries"),
+        ("deleted", None, "not beside"),
+    ];
+    let mut kept = 0;
+    for (name, text, word) in cases {
+        match &text {
+            Some(text) => std::fs::write(&ledger, text).unwrap(),
+            None => std::fs::remove_file(&ledger).unwrap(),
+        }
+        let (mut p, mut a) = b.service_and_agent(&same, rows()).await;
+        let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+        b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+        let problem = r["preview"]["ledger"]["problem"].as_str().expect(name);
+        assert!(problem.contains(word), "{name}: {problem}");
+        // An agent cannot say that the setup was left alone.
+        let mut unsaid = load.clone();
+        unsaid.as_object_mut().unwrap().remove("untouched");
+        agent_loads(&mut p, &mut a, &unsaid).await;
+        let m = start_and_check(&mut a).await;
+        assert_eq!(m["checks"][0]["would_read"], "current", "{name}: {m}");
+        assert_eq!(because(&m), ["ledger_unusable"], "{name}");
+        assert_eq!(m["hold"]["recorded"], false, "{name}");
+        let words = m["hold"]["message"].as_str().unwrap();
+        assert!(words.contains(word), "{name}: {words}");
+        assert_holds(&mut a, &m).await;
+        // The agent cannot answer it, and nothing touched the ledger.
+        let why = json!({"reason": "The bracket was looked at"});
+        let e = a
+            .refused("mimo_random.model.acknowledge", why.clone())
+            .await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        assert_eq!(std::fs::read_to_string(&ledger).ok(), text, "{name}");
+        a.ok("mimo_random.stop", json!({})).await;
+        wait(&mut a, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&a);
+
+        // A person goes on: a new ledger says so, and the old one is kept.
+        let (mut c, _) = b.service_and_agent(&same, rows()).await;
+        c.ok("mimo_random.model.load", load.clone()).await;
+        let m = start_and_check(&mut c).await;
+        assert_eq!(because(&m), ["ledger_unusable"], "{name}");
+        c.ok("mimo_random.model.acknowledge", why).await;
+        wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        c.ok("mimo_random.abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&c);
+        let entries = b.ledger();
+        let last = &entries.last().unwrap()["action"];
+        assert_eq!(last["kind"], "accepted_by_person", "{name}");
+        let note = last["note"].as_str().unwrap();
+        assert!(note.starts_with("The bracket was looked at"), "{note}");
+        assert!(note.contains("could not be read"), "{note}");
+        assert!(note.contains(word), "{name}: {note}");
+        if let Some(text) = text {
+            kept += 1;
+            let old = b
+                .dir
+                .join(format!("models/bracket.ledger.unusable-{kept}.json"));
+            assert_eq!(std::fs::read_to_string(old).unwrap(), text, "{name}");
+        }
+        c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+        let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+        let now = &r["preview"]["ledger"];
+        assert_eq!(now["problem"], Value::Null, "{name}: {now}");
+        assert_eq!(now["open_hold"], Value::Null, "{name}: {now}");
+    }
+
+    // A copy of the folder without its ledger is held; with it, it is not.
+    let copy = b.dir.join("models/copy");
+    std::fs::create_dir(&copy).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), copy.join(f.file_name())).unwrap();
+    }
+    load["path"] = json!(copy);
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    let problem = r["preview"]["ledger"]["problem"].as_str().unwrap();
+    assert!(problem.contains("not beside"), "{problem}");
+    std::fs::copy(&ledger, b.dir.join("models/copy.ledger.json")).unwrap();
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert_eq!(r["preview"]["ledger"]["problem"], Value::Null, "{r}");
+}
+
+/// A hold that the ledger cannot take is still a hold: the status says that it is not
+/// recorded, and nothing starts from the model, by a link to it either, until it is.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() {
+    use std::os::unix::fs::PermissionsExt;
+    let b = Bench::new("unwritable");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&same).await;
+    let mut moved = plain();
+    moved.modes[MOVED_MODE].f_hz *= 0.95;
+    let moved = structure_file(&b.dir, "moved", &moved);
+    let link = b.dir.join("link");
+    std::os::unix::fs::symlink(b.model(), &link).unwrap();
+    let models = b.dir.join("models");
+    let writable = |yes: bool| {
+        let mode = if yes { 0o755 } else { 0o555 };
+        std::fs::set_permissions(&models, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    writable(false);
+    let (mut c, _) = b.service_and_agent(&moved, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_holds(&mut c, &m).await;
+    assert_eq!(m["hold"]["recorded"], false, "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("could not be recorded"), "{words}");
+    assert_eq!(m["checks"][0]["ledger_seq"], Value::Null);
+    // A person's word is not taken either, since neither could be kept.
+    let why = json!({"reason": "The bracket was looked at"});
+    let e = c
+        .refused("mimo_random.model.acknowledge", why.clone())
+        .await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    c.ok("mimo_random.stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_statuses(&c);
+
+    let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let mut linked = b.load(&hash, "step");
+    linked["path"] = json!(link);
+    let r = c.ok("mimo_random.model.preview", preview_of(&linked)).await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    let waits = r["preview"]["ledger"]["not_recorded"].as_str().unwrap();
+    assert!(waits.contains("held its run"), "{waits}");
+    for mode in ["step", "start_at_level"] {
+        for path in [&b.model(), &link] {
+            let load = load_from(&b, path, &hash, mode);
+            let e = c.refused("mimo_random.model.load", load).await;
+            assert_eq!(e["reason"], "model_hold_not_recorded", "{mode}: {e}");
+        }
+    }
+    c.ok("mimo_random.model.load", b.load(&hash, "compare"))
+        .await;
+
+    // Once it can be written it is, and it is a hold like any other, by the link too.
+    writable(true);
+    let r = c.ok("mimo_random.model.load", linked).await;
+    let history = &r["model"]["history"];
+    assert_eq!(history["not_recorded"], Value::Null, "{history}");
+    assert_eq!(history["open_hold"]["seq"], 1, "{history}");
+    let real = std::fs::canonicalize(b.model()).unwrap();
+    let beside = format!("{}.ledger.json", real.display());
+    assert_eq!(history["path"], beside, "{history}");
+    assert!(!b.dir.join("link.ledger.json").exists());
+    assert_eq!(b.ledger().len(), 1);
+    let m = start_and_check(&mut c).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    assert_eq!(m["hold"]["recorded"], true);
+    c.ok("mimo_random.model.acknowledge", why).await;
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_statuses(&c);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

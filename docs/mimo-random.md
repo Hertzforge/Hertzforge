@@ -630,10 +630,10 @@ Run view opens the form on the Predict page.
 check: every drive plays independent low-level random noise for 40 s at the identification level,
 20 dB below full level when the setup does not say otherwise, and the response to each drive is
 compared with the model. A response far above the model's prediction ends the burst early: more than
-10 dB over it, at a gauge the model predicts above its own noise floor. The floor is the rms over the
-band each gauge read with the drives off, measured when the run was armed. A gauge predicted under
-its floor reads noise, so it does not end the burst; its limit and every other protection still
-hold. The time and the response the check cost the test article are in the run's record and the
+10 dB over the prediction and the gauge's own noise floor together, at any control or limit channel.
+The floor is the rms over the band each gauge read with the drives off, measured when the run was
+armed. So a gauge that reads only noise does not end the burst, and one the model predicts under its
+floor still ends it when it responds far more than it should. The time and the response the check cost the test article are in the run's record and the
 ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
@@ -646,7 +646,7 @@ stored from a test has none.
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
-| Changed | Over the upper gate, a resonance appeared, or one of the model's table is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
 | Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
 | Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
@@ -666,7 +666,26 @@ the next run that would use the model holds for a person after its check, whatev
 and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
 The preview and the load say that a hold is open before the run starts, and name the unit and the run
 it was raised on. It closes when a person acknowledges it, or when another model is stored and used
-instead. Compare uses nothing of the model and does not hold.
+instead. Compare uses nothing of the model and does not hold. The run says that it is an earlier hold
+that awaits a person, and what it was for. That stays so when the cause has been put right since, a
+gain on the drives for one: the check then reads Current, and a person still answers the hold. A
+check that was not judged and found nothing to look at, such as a lost gauge, leaves no hold open,
+because the next run plays its own burst and finds it again.
+
+**A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
+it. The model's folder remembers that it was checked, so the next run that would use the model holds
+for a person after its check when the ledger is damaged, is another model's, has lost entries, was
+deleted, or was not copied along with the folder. The run says what is wrong. Stop it and put the
+right ledger back, or go on with a reason: that starts a new ledger, whose entry says that the
+earlier history could not be read, and the old file is kept beside it under another name. To copy a
+model, copy the folder and the ledger beside it, `<folder>.ledger.json`, and give both the new name.
+A link to a folder uses the ledger of the folder itself.
+
+**A hold that cannot be written.** When the ledger cannot be written, the disk being full or the
+folder read-only, the run still holds and says that the hold could not be recorded. A person's
+acknowledgment is refused, and so is every load in Step or Start at Level, until it can be written.
+The service tries again at each of them and keeps the hold for as long as it runs. Compare is still
+offered.
 
 **When no check could be judged.** Once the three bursts are spent without a verdict, a person may
 stop the run, or give a reason and let it identify in its own way. The model is then only compared
@@ -676,8 +695,9 @@ anybody accepted the model.
 Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
 disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
 resonance table. A check of one therefore shows a resonance that moved as a difference in the bands
-around it, and never as a named resonance that moved or is gone. One that moved far can read as a
-resonance that appeared at its new frequency.
+around it, and never as a named resonance that moved. One that is gone is still named, by its
+frequency and with no number. One that moved far can read as a resonance that is gone from the old
+frequency and one that appeared at the new.
 
 **What is not judged.** The check compares responses at a low level. It does not say that a test
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
