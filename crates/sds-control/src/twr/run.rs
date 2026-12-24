@@ -754,6 +754,9 @@ impl Actor {
                 self.view.identification = facts;
                 self.data.set_identification(self.engine.identification());
                 self.hold_message = message.clone();
+                // Only a reset is left: a check that could not be read is over.
+                self.seat.ended(self.burst_s);
+                self.view.model = self.seat.json();
                 self.set(State::Held, "coherence_hold");
                 let ident = self.view.identification.as_ref();
                 self.shared.add_log_data(

@@ -5,10 +5,12 @@
 
 mod support;
 
+use hertzforge_hal_sim::plants::StandardPlant;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use support::stored_model::{
-    self, identity, start, start_and_check, wait, Bench, Kind, Seated, BAND, FS, NPTS,
+    self, identity, softening, start, start_and_check, structure_file, wait, Bench, Kind, Seated,
+    BAND, FS, NPTS,
 };
 use support::{plant_row, record_log};
 
@@ -286,6 +288,36 @@ async fn a_model_is_read_onto_twrs_own_lines_or_refused() {
 }
 
 /// The test identifying on lines of its own.
+/// A control that answers nothing: the check is over, and only a reset is left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dead_control_ends_the_check_and_its_burst_is_counted() {
+    let b = Bench::new(&TWR, "dead");
+    let hash = b.store(&b.original()).await;
+    let mut dead = softening(StandardPlant::Modal4x4.build(), 1.0);
+    for m in &mut dead.modes {
+        m.output_shape[0] = 0.0;
+    }
+    dead.residual.iter_mut().for_each(|r| *r = 0.0);
+    dead.feedthrough = 0.0;
+    let dead = structure_file(&b.dir, "dead", &dead);
+    let mut c = b.service(&dead).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    c.done("model.check", json!({})).await;
+    let held = wait(&mut c, "the hold", |d| d["state"] == "held").await;
+    assert_eq!(held["phase"], "coherence_hold", "{held}");
+    assert!(held["model"]["check_seconds"].as_f64().unwrap() > 1.0);
+    for (verb, params) in [
+        ("model.check", json!({})),
+        ("model.acknowledge", json!({"reason": "Go on"})),
+    ] {
+        let e = c.not_done(verb, params).await;
+        assert_eq!(e["reason"], "wrong_state", "{verb}: {e}");
+    }
+    let log = c.done("log", json!({})).await.to_string();
+    assert!(log.contains("delay behind the drive is not known"), "{log}");
+}
+
 fn on_lines(nfft: usize, band: (f64, f64)) -> Value {
     let mut c = config();
     c["identification"]["nfft"] = json!(nfft);
