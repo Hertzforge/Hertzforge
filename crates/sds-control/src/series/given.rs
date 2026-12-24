@@ -432,6 +432,47 @@ pub struct ReshapeBand {
     pub down_db: f64,
 }
 
+/// What of the policy's bounds cannot be meant. A band written high to low holds no line, so
+/// a `never` band written so would let every notch by without a word.
+fn unsound(c: &Classes) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut band = |what: &str, low: f64, high: Option<f64>| {
+        if !(low >= 0.0 && high.is_none_or(|h| h > low)) {
+            let high = high.map_or("no end".to_owned(), |h| format!("{h} Hz"));
+            out.push(format!(
+                "{what} from {low} Hz to {high} is not a band: it goes from the lower frequency \
+                 to the higher."
+            ));
+        }
+    };
+    for [low, high] in &c.notches.never {
+        band("The band no notch may reach into,", *low, Some(*high));
+    }
+    for b in &c.notches.bands {
+        band("The band agreed for notches,", b.low, b.high);
+    }
+    for b in &c.reference.bands {
+        band("The band agreed for cross terms,", b.low, Some(b.high));
+    }
+    for b in &c.reshape.bands {
+        band("The band agreed for a level,", b.low, Some(b.high));
+    }
+    let negative = c.feasibility.response_share < 0.0
+        || c.feasibility.drive_share < 0.0
+        || c.notches
+            .bands
+            .iter()
+            .any(|b| b.deepest_db < 0.0 || b.widest_octaves < 0.0)
+        || c.reshape
+            .bands
+            .iter()
+            .any(|b| b.up_db < 0.0 || b.down_db < 0.0);
+    if negative {
+        out.push("A bound of the policy is below 0; each is a size, 0 or more.".to_owned());
+    }
+    out
+}
+
 /// What each term of a series means, in the words a person signs: its name, its value and
 /// the words (docs/series.md, "The Terms a Person Signs").
 pub const TERMS: [(&str, &str, &str); 8] = [
@@ -635,6 +676,11 @@ impl Given {
                 "The levels are reshaped only with a person.",
             ));
         }
+        out.extend(
+            unsound(&policy.classes)
+                .into_iter()
+                .map(|why| problem(None, "bad_policy", why)),
+        );
         if let ModelFrom::Find {
             ceiling_percent, ..
         } = &f.model

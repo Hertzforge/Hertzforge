@@ -1796,6 +1796,35 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
     }
 }
 
+/// A band written high to low holds nothing: a `never` band so written would never have said a
+/// word, and the notch in it would have gone without a person.
+#[test]
+fn a_policy_with_a_band_or_a_bound_that_cannot_be_meant_is_refused() {
+    for (path, value) in [
+        ("notches/never/0", json!([900.0, 700.0])),
+        ("notches/never/0", json!([700.0, 700.0])),
+        ("notches/bands/0/high", json!(100.0)),
+        ("reference/bands/0/high", json!(50.0)),
+        ("reshape/bands/0/low", json!(-1.0)),
+        ("notches/bands/0/deepest_db", json!(-9.0)),
+        ("reshape/bands/0/up_db", json!(-1.0)),
+        ("feasibility/drive_share", json!(-0.8)),
+    ] {
+        let mut raw = series(&["A"]);
+        *raw.pointer_mut(&format!("/policy/classes/{path}")).unwrap() = value;
+        name_policy(&mut raw);
+        let problems = Runner::new(&raw).map(|_| ()).unwrap_err();
+        assert_eq!(problems[0].reason, "bad_policy", "{path}: {problems:?}");
+    }
+    let mut raw = series(&["A"]);
+    raw["policy"]["classes"]["notches"]["bands"][0]["high"] = Value::Null;
+    name_policy(&mut raw);
+    assert!(
+        Runner::new(&raw).is_ok(),
+        "no upper end is every frequency above"
+    );
+}
+
 /// The hash Python's canonical JSON gives, worked out by Python.
 #[test]
 fn a_policy_is_hashed_as_the_workspace_that_wrote_it_does() {

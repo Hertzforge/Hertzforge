@@ -871,3 +871,4 @@ sds-control             tests/series_service.rs                a_series_the_serv
 sds-control             tests/series_service.rs                two_signed_tests_run_to_the_end_with_no_person_after_the_second_signature  authority  nothing else arms, starts or changes the station while a series runs
 sds-control             tests/series_service.rs                a_series_is_never_carried_out_on_a_hardware_station  arm-gate  a series is refused while a hardware station is selected
 sds-control             tests/series_service.rs                a_setup_whose_pre_run_checks_warn_starts_nothing  arm-gate  a series starts no test whose pre-run checks warn
+sds-control             tests/series_rules.rs                 a_policy_with_a_band_or_a_bound_that_cannot_be_meant_is_refused  checked-input  a series' band written the wrong way round, which would keep nothing out, is refused
