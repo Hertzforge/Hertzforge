@@ -18,6 +18,17 @@ const PERIOD: usize = WINDOW / 13;
 /// How much of the pattern has to be in what is read for it to be the pattern.
 const LIKENESS: f64 = 0.8;
 
+/// A number with its sign, and "+" on one that rounds to zero: which side of zero the last
+/// digits fall on differs from one computer to the next, and "-0.000" reads as a finding.
+pub(super) fn signed(v: f64, places: usize) -> String {
+    let said = format!("{v:+.places$}");
+    if !v.is_finite() || said.contains(|c: char| ('1'..='9').contains(&c)) {
+        said
+    } else {
+        said.replacen('-', "+", 1)
+    }
+}
+
 /// What tells one output from another: the step its pattern is taken at from one sequence,
 /// and its tone's periods in a [`WINDOW`]. No two patterns are more than a third alike
 /// wherever one is laid on the other, and no tone is a multiple of another.
@@ -315,6 +326,22 @@ mod tests {
             .map(|k| tone(k) * (1.0 - k.saturating_sub(from) as f64 / 2000.0).max(0.0))
             .collect();
         assert!(Ending::of(&v, from, &quiet, 0.5).step_v < 0.01);
+    }
+
+    /// RED-MUTATION: print the number as it comes, and this reds.
+    #[test]
+    fn a_number_that_rounds_to_zero_has_one_sign() {
+        for (v, said) in [
+            (-4e-4, "+0.000"),
+            (-0.0, "+0.000"),
+            (4e-4, "+0.000"),
+            (-6e-4, "-0.001"),
+            (-10.0, "-10.000"),
+            (2.5, "+2.500"),
+            (f64::NEG_INFINITY, "-inf"),
+        ] {
+            assert_eq!(signed(v, 3), said);
+        }
     }
 
     /// RED-MUTATION: give two voices one step, and this reds.

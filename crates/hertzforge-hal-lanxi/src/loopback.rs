@@ -36,7 +36,7 @@ use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Interface, Un
 use hertzforge_hal::{AcquisitionConfig, Backend, HalError};
 use hertzforge_lanxi_proto::generator::{FILL_SAMPLES, STREAM_RATES};
 use serde_json::{json, Value};
-use signal::{find, tone_hz, Ending, Found, Quiet, Steady, Windows, VOICES_MOST};
+use signal::{find, signed, tone_hz, Ending, Found, Quiet, Steady, Windows, VOICES_MOST};
 use std::net::SocketAddrV4;
 use std::path::PathBuf;
 
@@ -711,11 +711,11 @@ fn measure(
         .collect();
     for (n, s) in steady.iter().enumerate() {
         lines.push(format!(
-            "{}Over {:.1} s the output ran {:+.4} parts per million fast of the input, with {} \
+            "{}Over {:.1} s the output ran {} parts per million fast of the input, with {} \
              breaks. The tone was {:.4} V.",
             whose(n),
             s.seconds(rate),
-            s.ppm,
+            signed(s.ppm, 4),
             s.breaks,
             s.level_v
         ));
@@ -820,7 +820,7 @@ fn measure(
             };
             format!(
                 "{}Full scale {:.3} V. Starts {:.2} to {:.2} ms after the command. At zero after: \
-                 stop {}, no samples {}, closed {}. Runs {:+.3} ppm fast. Reads {:.4} V for \
+                 stop {}, no samples {}, closed {}. Runs {} ppm fast. Reads {:.4} V for \
                  {:.4} V.",
                 whose(n),
                 m.full_scale_v,
@@ -829,7 +829,7 @@ fn measure(
                 zero(&m.stops),
                 zero(&ends[0][n..=n]),
                 zero(&ends[1][n..=n]),
-                steady[n].ppm,
+                signed(steady[n].ppm, 3),
                 steady[n].level_v,
                 m.level_v
             )
@@ -914,11 +914,13 @@ fn compared(
         let at: Vec<f64> = apart.iter().map(|a| a[n]).collect();
         let (least, most) = range(&at);
         lines.push(format!(
-            "At {} starts {name} came back {least:+.3} to {most:+.3} samples after {first}, which \
-             is {:+.2} to {:+.2} microseconds.",
+            "At {} starts {name} came back {} to {} samples after {first}, which is {} to {} \
+             microseconds.",
             at.len(),
-            us(least),
-            us(most)
+            signed(least, 3),
+            signed(most, 3),
+            signed(us(least), 2),
+            signed(us(most), 2)
         ));
         for (start, a) in at.iter().enumerate().filter(|a| a.1.abs() > SAME_SAMPLE) {
             problems.push((
@@ -1002,7 +1004,7 @@ fn against_the_first(set: &Settings, together: &Value) -> Vec<String> {
             let at: Vec<String> = starts
                 .iter()
                 .filter_map(|s| s[n].as_f64())
-                .map(|v| format!("{v:+.3}"))
+                .map(|v| signed(v, 3))
                 .collect();
             format!(
                 "Samples from {} to {}, by start: {}. Moved {:.3}.",
