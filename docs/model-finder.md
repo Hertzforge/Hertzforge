@@ -186,14 +186,16 @@ protections in force; the exposure; and what the operator was told. See the sect
 
 ## What Is Not Proven
 
-- **The worst single line of a burst is not shown to be bounded.** On 42 simulated structures, with all
-  three protections on, nine bursts in ten stayed under the full-level limit at every line. The worst read
-  6.9 dB over it, on a spectrum of nine frames, in a burst that was then cut. The pass line set beforehand was
-  6 dB. Without the protections the worst was 17.9 dB. Until this is settled the measurement is not to be run
-  on hardware.
+- **The worst single line of a burst is bounded on simulated structures only.** The first form of the
+  protections failed its test: one burst read 6.9 dB over the full-level limit against a pass line of 6 dB.
+  The present form was scored on 42 new simulated structures. With all three protections on, the worst burst
+  stood 3.1 dB over the limit and nine in ten were at least 0.9 dB under it. Without them the worst was 19.7 dB
+  over. Each burst's drive was played again for longer to take the averaging scatter out of these figures.
+  The longest time a cut burst spent on the article was worth 33 equivalent full-level seconds. This is not
+  yet leave to run on hardware.
 - **The protections cost model quality** on built-up structures with several shakers. The first full-level
-  loop from the resulting model had a median of 7 percent of its lines outside 3 dB, and 60 percent on the worst
-  structure.
+  loop from the resulting model had a median of 9 percent of its lines outside 3 dB, against 3 without the
+  protections, and 51 percent on the worst structure.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
@@ -202,9 +204,13 @@ protections in force; the exposure; and what the operator was told. See the sect
   rms abort and the overload check act separately.
 - **A sudden change during a burst** is seen only at the end of a frame length, and at first only when
   it is gross. Until then the article takes what the drive gives it.
-- **The bands of the verdicts** (1.5 dB, 2 percent, 3 dB, 0.2 of coherence) are starting values. How
-  often they miss an abrupt change has not been measured. On built-up structures they called many smooth
-  steps abrupt.
+- **The verdicts failed their test on one count of seven.** On 56 new simulated structures 5 percent of the
+  steps without an abrupt change were called abrupt (15 percent on built-up structures), and one of 392 changes
+  made before a burst was missed. But of eight structures that changed for good *during* a burst, two were
+  called "as predicted" for that burst, and abrupt only at the next, higher one. The climb can go one
+  step past such a change.
+- **A small permanent change at the first burst is mostly not seen.** The frequency bound there is 4 percent.
+  Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt.
 - **Which law should shape the bursts** is not settled.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
