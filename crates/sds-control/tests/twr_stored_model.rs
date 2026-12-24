@@ -503,3 +503,8 @@ async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
 async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
     stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&TWR).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compare_holds_for_a_person_when_one_gauge_disagrees() {
+    stored_model::compare_holds_for_a_person_when_one_gauge_disagrees(&TWR).await;
+}

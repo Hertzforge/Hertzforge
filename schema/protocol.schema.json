@@ -4565,8 +4565,7 @@
             "child_model": {"$ref": "#/$defs/mimoModelHash"}
           }
         },
-        "closes": {"description": "In an acknowledgment: the ledger entries of the holds it closes, the oldest first.",
-                   "type": "array", "items": {"type": "integer", "minimum": 1}},
+        "closes": {"$ref": "#/$defs/modelClosedHolds"},
         "ledger_seq": {"type": ["integer", "null"], "minimum": 0}
       }
     },
@@ -4611,7 +4610,13 @@
     },
     "modelOpenHolds": {
       "description": "The holds of earlier checks on this setup that no person has answered, the oldest first, as they were when the run was configured; left out when there are none.",
-      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mimoModelLedgerEntry"}
+      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mimoModelOpenHold"}
+    },
+    "modelClosedHolds": {
+      "description": "Every hold that word closed, the oldest first. seq is null for one that is in no ledger.",
+      "type": "array", "items": {
+        "type": "object", "required": ["seq", "run_uid", "folder"], "additionalProperties": false,
+        "properties": {"seq": {"type": ["integer", "null"], "minimum": 1}, "run_uid": {"type": "string", "minLength": 1}, "folder": {"type": "string", "minLength": 1}}}
     },
     "modelTimes": {
       "description": "How long the drive plays in this test's own identification and in a check burst, about, and the mode a load without one takes.",
@@ -4716,8 +4721,6 @@
         "mode_reason": {"type": ["string", "null"]},
         "waiting": {"enum": ["check", "acknowledge", "identify", null]},
         "playing": {"$ref": "#/$defs/modelPlaying"},
-        "review": {"description": "Why a run that only compares stops for a review before it drives; null when it does so only by its setup.",
-                   "type": ["string", "null"], "minLength": 1},
         "hold": {
           "description": "Why the last check left the run holding; null before a check and once the run goes on.",
           "type": ["object", "null"], "required": ["because", "message", "recorded"], "additionalProperties": false,
@@ -4734,6 +4737,7 @@
         "check_seconds": {"type": "number", "minimum": 0},
         "acknowledged": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
                          "properties": {"by": {"type": "string"}, "seat": {"type": "string"}, "at_unix": {"type": "number"}, "reason": {"type": "string", "minLength": 1},
+                                        "closes": {"$ref": "#/$defs/modelClosedHolds"},
                                         "recorded_in": {"description": "The files that have it: the model's ledger, when it could be written, and the service's register of holds. None when a person let the run identify in its own way.", "type": "array", "items": {"type": "string", "minLength": 1}}}},
         "start_checks": {"type": "array", "items": {
           "type": "object", "required": ["level_db", "lines_out", "passed"], "additionalProperties": false,
@@ -4791,15 +4795,15 @@
     },
     "mimoModelLedger": {
       "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold no person has answered, on any unit and from any folder of the same measurement.",
-      "type": "object", "required": ["path", "checks", "last", "last_own", "problem"], "additionalProperties": false,
+      "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "open_holds", "problem", "not_recorded"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "checks": {"type": "integer", "minimum": 0},
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
-        "open_hold": {"anyOf": [{"$ref": "#/$defs/mimoModelOpenHold"}, {"$ref": "#/$defs/mimoModelLedgerEntry"}]},
+        "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
         "open_holds": {"description": "Every hold that no person has answered, the oldest first; open_hold is the newest.",
-                       "type": "array", "items": {"$ref": "#/$defs/mimoModelLedgerEntry"}},
+                       "type": "array", "items": {"$ref": "#/$defs/mimoModelOpenHold"}},
         "problem": {"description": "Why the ledger, the mark in the model's folder or the service's register of holds cannot be used; the run then holds for a person.", "type": ["string", "null"], "minLength": 1},
         "not_recorded": {"description": "Why the service could not keep a hold now, or which one it could not write, in words; nothing starts from any stored model until it can.", "type": ["string", "null"], "minLength": 1}
       }
@@ -4816,9 +4820,6 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
-        "path": {"description": "In a run's open_holds only: the folder of the model it was raised on.", "type": "string", "minLength": 1},
-        "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
-        "run_uid": {"description": "In open_hold only: the run that check held.", "type": "string", "minLength": 1},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }
@@ -4846,10 +4847,11 @@
     "mimoSetupHold": {
       "description": "A hold that no person has answered on the setup of a run that uses no stored model. waiting is true while the run holds for it, which only a run with a loaded identification set does.",
       "type": "object",
-      "required": ["open_hold", "because", "message", "waiting", "acknowledged"],
+      "required": ["open_hold", "open_holds", "because", "message", "waiting", "acknowledged"],
       "additionalProperties": false,
       "properties": {
         "open_hold": {"$ref": "#/$defs/mimoModelOpenHold"},
+        "open_holds": {"description": "Every one of them, the oldest first; open_hold is the newest.", "type": "array", "items": {"$ref": "#/$defs/mimoModelOpenHold"}},
         "because": {"type": "array", "minItems": 1, "items": {"enum": ["ledger_unusable", "earlier_hold"]}},
         "message": {"type": "string", "minLength": 1},
         "waiting": {"type": "boolean"},

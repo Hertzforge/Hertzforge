@@ -37,6 +37,7 @@ use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::server::setup_channels;
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
@@ -463,6 +464,11 @@ impl Actor {
                 let _ = reply.send(r);
             }
             Cmd::Proceed { by, reply } => match self.view.state {
+                State::Review
+                    if self.view.phase == "awaiting_review" && self.seat.waits_compared() =>
+                {
+                    let _ = reply.send(self.seat.may_proceed());
+                }
                 State::Review if self.view.phase == "awaiting_review" => {
                     self.shared.add_log_data(
                         "note",
@@ -638,6 +644,7 @@ impl Actor {
         };
         let table = ctx.table.clone();
         let stored = ctx.stored.clone();
+        let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
         let revision = ctx.revision;
         let plan = ArmPlan {
             cfg: self.plan.cfg.clone(),
@@ -684,7 +691,9 @@ impl Actor {
                 self.view.feasibility = Some(a.feasibility.clone());
                 // The run's record, before any sample: refused here, the arm is
                 // refused and the station released (nothing has been driven).
-                if let Err(e) = self.open_record(&a, &table, &stored, revision, root, streams_off) {
+                if let Err(e) =
+                    self.open_record(&a, &table, &stored, revision, root, streams_off, channels)
+                {
                     self.engine.release();
                     return Err(e);
                 }
@@ -780,7 +789,7 @@ impl Actor {
                 self.data.set_identification(self.engine.identification());
                 self.data.set_mask(self.engine.mask());
                 self.data.set_target(self.engine.level_target());
-                if review || self.seat.asks_review() {
+                if review || self.seat.waits_compared() {
                     self.set(State::Review, "awaiting_review");
                     self.publish();
                 } else {
@@ -1051,6 +1060,10 @@ impl Actor {
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
             GoOn::CheckAgain => return Ok(()),
+            GoOn::GoOn => {
+                self.go_on_compared();
+                return Ok(());
+            }
             GoOn::Identify => {
                 self.set(State::Running, "sysid");
                 return Ok(());
@@ -1060,6 +1073,16 @@ impl Actor {
             return Ok(());
         }
         Err(stored_model::not_acknowledged())
+    }
+
+    /// A person has answered for how the identification compares with the model: the run goes
+    /// on as its setup says, through the review it asks for or without one.
+    fn go_on_compared(&mut self) {
+        self.seat.leave_answered(&mut self.view.open_holds);
+        self.view.model = self.seat.json();
+        if !self.plan.cfg.review && self.view.phase == "awaiting_review" {
+            self.proceed();
+        }
     }
 
     /// Ended by the operator's signal while a long call ran.
@@ -1365,6 +1388,7 @@ impl Actor {
         revision: u64,
         root: PathBuf,
         streams_off: Option<String>,
+        channels: Vec<String>,
     ) -> Result<(), MethodError> {
         let cfg = self.plan.cfg.clone();
         let armed_unix = now_unix();
@@ -1381,6 +1405,7 @@ impl Actor {
             &self.model_setup(a.fs_hz),
             table,
             &as_model,
+            channels,
         )?;
         let streams_off = streams_off.or_else(|| {
             station

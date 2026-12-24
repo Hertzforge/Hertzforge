@@ -1755,12 +1755,20 @@ fn in_front(
     let mut blocks = hertzforge_article_model::Blocks::new();
     let test = model::identity_of(&setup, table, station, stated, &mut blocks).map_err(invalid)?;
     Ok(model::InFront {
-        channels: channels_of(&setup, table, ctx),
+        channels: setup_channels(&setup, table, ctx),
         run_id: ctx.run_id.clone(),
         setup,
         reference,
         test,
     })
+}
+
+/// The station's channels the setup uses ([`channels_of`]).
+fn setup_channels(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -> Vec<String> {
+    let used = (setup.controls.iter().map(|c| c.channel))
+        .chain(setup.limits.iter().map(|l| l.channel))
+        .chain(setup.drives.iter().map(|d| d.channel));
+    channels_of(ctx.kind, ctx.selection.devices(), used, table)
 }
 
 /// What is held on the setup of a run that uses no stored model; `set` is the folder of the
@@ -1772,7 +1780,7 @@ fn setup_hold(
     ctx: &StartContext,
     set: Option<&Path>,
 ) -> Option<SetupHold> {
-    let on = Holds::on(&opts.data_root, channels_of(setup, table, ctx));
+    let on = Holds::on(&opts.data_root, setup_channels(setup, table, ctx));
     SetupHold::met(on, set.map(Path::to_owned))
 }
 
@@ -3430,7 +3438,7 @@ impl Actor {
                 &mut blocks,
             )
             .map_err(could)?;
-            let channels = channels_of(&self.setup, a.table, a.ctx);
+            let channels = setup_channels(&self.setup, a.table, a.ctx);
             let loaded = loaded.at_arm(armed, channels)?;
             loaded.begin()?;
             self.model = Some(ModelRun::new(Arc::new(loaded)));
@@ -3908,7 +3916,12 @@ impl Actor {
             response_rms: exposure.response_rms.clone(),
         };
         let mut shown = result.json();
-        let kept = model::record(loaded, &result.entry);
+        let kept = model::record(
+            &loaded.request.path,
+            &loaded.content_hash,
+            &loaded.holds,
+            &result.entry,
+        );
         shown["ledger_seq"] = json!(kept.ledger.as_ref().ok().map(|(seq, _)| seq));
         let fault = match &kept.ledger {
             Ok((_, None)) => None,
@@ -4026,7 +4039,7 @@ impl Actor {
         let Some(m) = self.model.as_mut() else {
             return Err(MethodError::internal("no model to answer for"));
         };
-        let kept_in = m.loaded.answered(by, reason, &run_uid)?.paths();
+        let kept_in = m.loaded.answered(by, reason, &run_uid)?.1.paths();
         if !compared && m.bursts_left() == 0 {
             return self.identify_instead(reason, by, kept_in);
         }
@@ -4088,7 +4101,7 @@ impl Actor {
         });
         // A word that is not kept is not taken, so the register has it before the run goes on.
         let before = match awaited {
-            Some(m) => Some(m.loaded.answered(by, reason, &self.run_uid())?),
+            Some(m) => Some(m.loaded.answered(by, reason, &self.run_uid())?.1),
             None => None,
         };
         let taken = self

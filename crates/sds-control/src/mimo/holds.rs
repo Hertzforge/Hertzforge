@@ -6,8 +6,6 @@
 //! with a saved identification set. A model's ledger is beside its folder and knows nothing of
 //! the others. The register is under the service's own data root, one file for each measurement.
 
-use super::driver::StartContext;
-use super::setup::MimoSetup;
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::holds::{Answer, Held, Register, Use};
 use hertzforge_article_model::{sha256, ArticleModel};
@@ -49,22 +47,23 @@ fn unstopped(words: &str) -> &str {
 /// The station's channels a setup uses, by names that only a person can change: the station's
 /// kind and the front-end channel each row is bound to, or the station's devices and the row's
 /// number when it is not bound. What an agent can write (a label, a node, the design, the
-/// order of the controls) is in none of them.
-pub fn channels_of(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -> Vec<String> {
-    let mut devices = ctx.selection.devices();
+/// order of the controls) is in none of them. `used` are the rows' numbers.
+pub fn channels_of(
+    kind: &str,
+    mut devices: Vec<String>,
+    used: impl IntoIterator<Item = u32>,
+    table: &ChannelTable,
+) -> Vec<String> {
     devices.sort();
     let devices = devices.join("+");
-    let used = (setup.controls.iter().map(|c| c.channel))
-        .chain(setup.limits.iter().map(|l| l.channel))
-        .chain(setup.drives.iter().map(|d| d.channel));
-    used.map(|index| {
+    let name = |index| {
         let row = table.channels.iter().find(|c| c.index == index);
         match row.and_then(|c| c.physical.as_ref()) {
-            Some(p) => format!("{} {}/{}", ctx.kind, p.device_id, p.channel),
-            None => format!("{} {devices} channel {index}", ctx.kind),
+            Some(p) => format!("{kind} {}/{}", p.device_id, p.channel),
+            None => format!("{kind} {devices} channel {index}"),
         }
-    })
-    .collect()
+    };
+    used.into_iter().map(name).collect()
 }
 
 /// The holds there are for a measurement on a setup.
@@ -132,6 +131,19 @@ impl Holds {
             root: root.to_owned(),
             key: String::new(),
             channels,
+        }
+    }
+
+    /// The register of what `m` states was measured, for the same setup.
+    pub fn of_model(&self, m: &ArticleModel) -> Holds {
+        Holds::of(&self.root, m, self.channels.clone())
+    }
+
+    /// The same register for a run on `channels`.
+    pub fn on_channels(&self, channels: Vec<String>) -> Holds {
+        Holds {
+            channels,
+            ..self.clone()
         }
     }
 

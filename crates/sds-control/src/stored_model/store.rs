@@ -4,6 +4,7 @@
 //! run's own identification written as a model.
 
 use super::{no_place, overall_db, refused, Loaded, Measured, Previewed, Test};
+use crate::mimo::holds::Holds;
 use crate::mimo::model::{ArmedRun, Exposure, Stated};
 use crate::protocol::MethodError;
 use hertzforge_article_model::header::*;
@@ -111,6 +112,7 @@ impl InFront {
 pub fn preview(
     params: &Map<String, Value>,
     by: &str,
+    place: &Holds,
     front: Result<(InFront, Option<MethodError>), MethodError>,
 ) -> Result<Value, MethodError> {
     let article = front.as_ref().map_or("", |(f, _)| f.setup.article());
@@ -119,7 +121,7 @@ pub fn preview(
         Ok((front, not_now)) => (not_now, seen.stated().and_then(|s| front.test(s))),
         Err(e) => (Some(e.clone()), Err(e)),
     };
-    seen.json(not_now, test)
+    seen.json(not_now, place, test)
 }
 
 // ---- what was measured -------------------------------------------------------------------

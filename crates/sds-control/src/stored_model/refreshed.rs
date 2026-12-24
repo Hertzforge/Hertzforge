@@ -74,7 +74,7 @@ impl Refreshes {
         &self,
         reading: Reading,
         measured: Option<&Measured>,
-        earlier_hold: Option<HoldReason>,
+        earlier_hold: Vec<HoldReason>,
     ) -> (Reading, Option<Value>) {
         let read = self.used.as_ref().zip(measured);
         let read = read.and_then(|(r, m)| Some((r, r.on.judge(m).ok()?)));

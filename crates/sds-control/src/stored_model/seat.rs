@@ -9,7 +9,7 @@ use super::{
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
 use hertzforge_article_model::header::{Software, Source, Station};
-use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released, State};
+use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released};
 use hertzforge_article_model::ledger::ActionKind;
 use hertzforge_article_model::refresh;
 use hertzforge_channel_table::ChannelTable;
@@ -123,6 +123,8 @@ pub enum GoOn {
     CheckAgain,
     /// Identify in the test's own way.
     Identify,
+    /// Go on with the identification the run has.
+    GoOn,
 }
 
 /// The facts of an armed run a model or its ledger names.
@@ -233,6 +235,7 @@ impl Seat {
         setup: &dyn TestSetup,
         table: &ChannelTable,
         station: &Result<Station, String>,
+        channels: Vec<String>,
     ) -> Result<Option<Arc<Loaded>>, MethodError> {
         let Some(m) = self.model.as_ref() else {
             return Ok(None);
@@ -247,7 +250,9 @@ impl Seat {
                     format!("The model could not be compared with this station: {e}."),
                 )
             })?;
-        Ok(Some(Arc::new(m.loaded.at_arm(armed)?)))
+        let loaded = m.loaded.at_arm(armed, channels)?;
+        loaded.begin()?;
+        Ok(Some(Arc::new(loaded)))
     }
 
     /// The run is armed as `run`, with the model [`Self::at_arm`] read.
@@ -390,9 +395,22 @@ impl Seat {
         written(m.compare(found, run), log);
     }
 
-    /// Whether the comparison asks for a review before the run drives.
-    pub fn asks_review(&self) -> bool {
-        self.model.as_ref().is_some_and(|m| m.review.is_some())
+    /// Whether the run waits for a person after its identification was compared with the model.
+    pub fn waits_compared(&self) -> bool {
+        let m = self.model.as_ref();
+        m.is_some_and(|m| m.hold.waits_compared())
+    }
+
+    /// Nothing but a person's acknowledgment takes a run past such a comparison.
+    pub fn may_proceed(&self) -> Result<(), MethodError> {
+        if !self.waits_compared() {
+            return Ok(());
+        }
+        Err(refused(
+            "acknowledgment_awaited",
+            "The comparison with the stored model waits for a person's acknowledgment; \
+             acknowledge it with a reason, or stop the run.",
+        ))
     }
 
     /// Judge a burst that is over and write it down.
@@ -521,18 +539,20 @@ impl Seat {
             return;
         };
         written(m.taken(took, run), log);
+        if !took {
+            if let Err(why) = m.take_back() {
+                log.line("record", why, None);
+            }
+        }
         if at_level && own_schedule {
             m.hold.start_given_up(true);
         }
     }
 
-    /// Leave out of `open` the holds that a person has just answered by going on.
+    /// Leave out of `open` the holds that a person has just answered.
     pub fn leave_answered(&self, open: &mut Vec<Value>) {
-        let answered = (self.model.as_ref())
-            .filter(|m| m.hold.state() == State::Adopted && m.hold.acknowledged().is_some());
-        if let Some(m) = answered {
-            let path = m.loaded.request.path.display().to_string();
-            open.retain(|h| h["path"] != path.as_str());
+        if let Some(m) = &self.model {
+            open.retain(|h| m.closed().all(|run| h["run_uid"] != run));
         }
     }
 
@@ -550,9 +570,8 @@ impl Seat {
         if let Some(e) = not_live {
             return Err(e);
         }
-        let released = m.hold.acknowledge(&by.to_string(), reason);
-        let released = released.map_err(refusal)?;
-        m.signed = Some(by.clone());
+        let run_uid = self.armed.as_ref().map_or("", |r| &r.run_uid);
+        let released = m.acknowledge(by, reason, run_uid)?;
         let data = |action| {
             json!({"action": action, "by": by.name, "seat": by.seat, "at_unix": by.at_unix,
                    "reason": reason})
@@ -566,6 +585,14 @@ impl Seat {
                     Some(data("acknowledge")),
                 );
                 Ok(GoOn::CheckAgain)
+            }
+            Released::GoOn => {
+                log.line(
+                    "model",
+                    format!("{by} answered for how the identification compares: {reason}"),
+                    Some(data("acknowledge")),
+                );
+                Ok(GoOn::GoOn)
             }
             Released::Identify => {
                 self.desk.drove();

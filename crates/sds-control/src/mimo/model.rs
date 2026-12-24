@@ -14,6 +14,7 @@ use hertzforge_article_model::check::{
 };
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
+use hertzforge_article_model::hold::NO_LEDGER;
 use hertzforge_article_model::holds::{Answer, Held, Use};
 use hertzforge_article_model::ledger::{
     self, Action, ActionKind, CheckKind, Checked, Entry, Finding, Gauge, Judgment, Ledger, Marked,
@@ -735,7 +736,7 @@ pub fn refuse_refresh(params: &Map<String, Value>) -> Result<(), MethodError> {
 impl LoadRequest {
     /// Whether anything made from the model reaches a drive: the run itself, or the check
     /// burst after it.
-    fn plays(&self) -> bool {
+    pub fn plays(&self) -> bool {
         self.mode != Mode::Compare || self.check_after
     }
 
@@ -1510,30 +1511,66 @@ pub type HoldReason = (&'static str, String);
 const EARLIER: &str = "an earlier hold still awaits a person's acknowledgment";
 const UNUSABLE: &str = "the record of the model's earlier checks cannot be used";
 
-/// What earlier runs left for a person, as reasons of a hold: the newest hold that nobody has
-/// answered, and why the records cannot say whether there is another.
-fn left_open(open: Option<&Held>, problem: Option<&str>) -> Vec<HoldReason> {
+/// What earlier runs left for a person, as reasons of a hold: every hold that nobody has
+/// answered, the oldest first, and why the records cannot say whether there is another.
+fn left_open(open: &[Held], problem: Option<&str>) -> Vec<HoldReason> {
     let mut reasons = Vec::new();
     if let Some(why) = problem {
         let why = why.trim_end_matches('.');
         let words =
             format!("{UNUSABLE}, so a hold that nobody has acknowledged may be missed ({why})");
-        reasons.push(("ledger_unusable", words));
+        reasons.push((NO_LEDGER, words));
     }
-    if let Some(h) = open {
+    let of = |h: &Held| {
         let unit = h.entry.checked.unit_serial.as_ref().map_or_else(
             || "a unit whose serial number was not stated".into(),
             |s| format!("serial {s}"),
         );
-        let why = own_reason(h);
-        let words = format!(
-            "{EARLIER}: a check on {unit} of the model in {} held its run {} because {why}",
+        format!(
+            "a check on {unit} of the model in {} held its run {} because {}",
             h.folder,
-            h.run_uid()
-        );
+            h.run_uid(),
+            own_reason(h)
+        )
+    };
+    match open {
+        [] => {}
+        [one] => reasons.push(("earlier_hold", format!("{EARLIER}: {}", of(one)))),
+        all => {
+            let each: Vec<String> = all.iter().map(of).collect();
+            let words = format!("{EARLIER}, {} of them: {}", all.len(), each.join("; "));
+            reasons.push(("earlier_hold", words));
+        }
+    }
+    reasons
+}
+
+/// What earlier runs of the measurement in `dir` or on its setup left for a person, on whatever
+/// unit and from whichever folder: the run `run_uid` then holds too, whatever its own check
+/// reads.
+pub fn carried(dir: &Path, model: &str, holds: &Holds, run_uid: &str) -> Vec<HoldReason> {
+    let now = earlier(dir, model, holds, Some(run_uid));
+    let mut reasons = left_open(&now.open, now.problem.as_deref());
+    if now.open.is_empty() && holds.waits() {
+        let words = format!("{EARLIER}, and it could not be recorded");
         reasons.push(("earlier_hold", words));
     }
     reasons
+}
+
+/// A person's word on every hold there is of the measurement in `dir` and of its setup, kept in
+/// the service's register. Answers the holds it closed and the registers as they were.
+pub fn answered(
+    dir: &Path,
+    model: &str,
+    holds: &Holds,
+    (by, reason, run_uid): (&str, &str, &str),
+) -> Result<(Vec<Held>, Before), MethodError> {
+    let closes = earlier(dir, model, holds, None).open;
+    let l = read_ledger(dir, model).ok().flatten();
+    let beside = l.map_or(Vec::new(), |l| open_beside(dir, &l));
+    let before = holds.close(beside, answer(dir, by, reason, run_uid))?;
+    Ok((closes, before))
 }
 
 fn answer(from: &Path, by: &str, reason: &str, run_uid: &str) -> Answer {
@@ -1552,7 +1589,8 @@ fn answer(from: &Path, by: &str, reason: &str, run_uid: &str) -> Answer {
 #[derive(Debug, Clone)]
 pub struct SetupHold {
     holds: Holds,
-    open: Option<Held>,
+    /// The oldest first.
+    open: Vec<Held>,
     reasons: Vec<HoldReason>,
     /// The saved identification set the run was given.
     set: Option<PathBuf>,
@@ -1565,8 +1603,8 @@ impl SetupHold {
     /// What is open on the setup `holds` was asked for; `None` when nothing is.
     pub fn met(holds: Holds, set: Option<PathBuf>) -> Option<SetupHold> {
         let met = holds.met(None);
-        let open = newest(met.open);
-        let reasons = left_open(open.as_ref(), met.problem.as_deref());
+        let open = by_age(met.open);
+        let reasons = left_open(&open, met.problem.as_deref());
         (!reasons.is_empty()).then_some(SetupHold {
             holds,
             open,
@@ -1609,7 +1647,8 @@ impl SetupHold {
     pub fn json(&self) -> Value {
         let because: Vec<&str> = self.reasons.iter().map(|r| r.0).collect();
         json!({
-            "open_hold": self.open.as_ref().map(open_hold_json),
+            "open_hold": self.open.last().map(open_hold_json),
+            "open_holds": self.open.iter().map(open_hold_json).collect::<Vec<_>>(),
             "because": because,
             "message": self.message(),
             "waiting": self.waiting,
@@ -1625,6 +1664,24 @@ pub(super) fn own_reason(held: &Held) -> &str {
         why = why.split(&format!(", and {carried}")).next().unwrap_or(why);
     }
     why
+}
+
+/// The test's channels that state another polarity than the model's, by number, and that in
+/// words.
+pub fn turned(st: &Standing) -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    for r in &st.comparison.rows {
+        let differs = |i: &&Item| i.name == "polarity" && i.outcome == Outcome::Differs;
+        for i in r.items.iter().filter(differs) {
+            let side = |s: &Option<String>| s.clone().unwrap_or_else(|| "not stated".into());
+            let (channel, label) = (r.other.channel, &r.other.label);
+            let (here, model) = (side(&i.other), side(&i.model));
+            let words =
+                format!("channel {channel} ({label}) is {here} here and {model} in the model");
+            out.push((channel, words));
+        }
+    }
+    out
 }
 
 impl LoadedModel {
@@ -1714,32 +1771,21 @@ impl LoadedModel {
         })
     }
 
-    /// What earlier runs of this measurement or on this setup left for a person, on whatever unit
-    /// and from whichever folder: the run `run_uid` then holds too, whatever its own check reads.
-    /// A hold that nobody has answered, or records that cannot say whether there is one.
+    /// What earlier runs left for a person ([`carried`]).
     pub fn carried(&self, run_uid: &str) -> Vec<HoldReason> {
-        let now = earlier(
-            &self.request.path,
-            &self.content_hash,
-            &self.holds,
-            Some(run_uid),
-        );
-        let open = now.open.is_some();
-        let mut reasons = left_open(now.open.as_ref(), now.problem.as_deref());
-        if !open && self.holds.waits() {
-            let words = format!("{EARLIER}, and it could not be recorded");
-            reasons.push(("earlier_hold", words));
-        }
-        reasons
+        carried(&self.request.path, &self.content_hash, &self.holds, run_uid)
     }
 
     /// A person's word on this reading and on every hold there is of the measurement and of the
-    /// setup, kept in the service's register. Answers the registers as they were.
-    pub fn answered(&self, by: &str, reason: &str, run_uid: &str) -> Result<Before, MethodError> {
-        let dir = &self.request.path;
-        let l = read_ledger(dir, &self.content_hash).ok().flatten();
-        let beside = l.map_or(Vec::new(), |l| open_beside(dir, &l));
-        self.holds.close(beside, answer(dir, by, reason, run_uid))
+    /// setup ([`answered`]).
+    pub fn answered(
+        &self,
+        by: &str,
+        reason: &str,
+        run_uid: &str,
+    ) -> Result<(Vec<Held>, Before), MethodError> {
+        let word = (by, reason, run_uid);
+        answered(&self.request.path, &self.content_hash, &self.holds, word)
     }
 
     /// The run is about to use the model: the register says so while it can be written. A
@@ -2269,7 +2315,7 @@ impl Previewed {
 
 /// The hold that no person has answered, as the wire has it: the entry, why it held, the run
 /// it held and the folder that run had the model from.
-fn open_hold_json(h: &Held) -> Value {
+pub fn open_hold_json(h: &Held) -> Value {
     let mut v = entry_json(&h.entry);
     v["seq"] = json!(h.seq);
     v["why"] = json!(h.entry.action.note.as_ref().map(|_| own_reason(h)));
@@ -2292,11 +2338,11 @@ fn entry_json(e: &Entry) -> Value {
 }
 
 /// What a model's ledger says of it: how many checks, the last, the last made on the
-/// model's own unit and setup, and the hold that no person has answered, on any unit,
+/// model's own unit and setup, and the holds that no person has answered, on any unit,
 /// from any folder of the same measurement or on the setup in front, which holds the next run too. A ledger that
 /// cannot be used is said to be so: it stops no load, and holds the run
 /// ([`LoadedModel::carried`]).
-fn ledger_json(dir: &Path, model: &str, holds: &Holds) -> Value {
+pub fn ledger_json(dir: &Path, model: &str, holds: &Holds) -> Value {
     let Earlier {
         ledger,
         open,
@@ -2307,7 +2353,8 @@ fn ledger_json(dir: &Path, model: &str, holds: &Holds) -> Value {
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
         "last": ledger.as_ref().and_then(Ledger::last).map(entry_json),
         "last_own": ledger.as_ref().and_then(Ledger::last_own).map(entry_json),
-        "open_hold": open.as_ref().map(open_hold_json),
+        "open_hold": open.last().map(open_hold_json),
+        "open_holds": open.iter().map(open_hold_json).collect::<Vec<_>>(),
         "problem": problem,
         "not_recorded": holds.not_recorded(),
     })
@@ -2451,17 +2498,17 @@ pub(super) fn open_beside_use(u: &Use) -> Result<Vec<Held>, String> {
     Ok(open)
 }
 
-/// The one raised last.
-fn newest(open: Vec<Held>) -> Option<Held> {
-    let by_time = |a: &Held, b: &Held| a.entry.time.unix.total_cmp(&b.entry.time.unix);
-    open.into_iter().max_by(by_time)
+/// The oldest first.
+pub fn by_age(mut open: Vec<Held>) -> Vec<Held> {
+    open.sort_by(|a, b| a.entry.time.unix.total_cmp(&b.entry.time.unix));
+    open
 }
 
-/// What earlier runs left of a model: its ledger, the newest hold that no person has answered,
-/// in the ledger or in the service's register, and why either cannot be used.
+/// What earlier runs left of a model: its ledger, the holds that no person has answered, the
+/// oldest first, in the ledger or in the service's register, and why either cannot be used.
 struct Earlier {
     ledger: Option<Ledger>,
-    open: Option<Held>,
+    open: Vec<Held>,
     problem: Option<String>,
 }
 
@@ -2478,7 +2525,7 @@ fn earlier(dir: &Path, model: &str, holds: &Holds, but: Option<&str>) -> Earlier
     problem = problem.or(met.problem);
     Earlier {
         ledger,
-        open: newest(open),
+        open: by_age(open),
         problem,
     }
 }
@@ -2532,13 +2579,12 @@ impl Kept {
 
 /// Keep an entry in the model's ledger, as [`append`] does, and a hold in the service's
 /// register too.
-pub fn record(loaded: &LoadedModel, entry: &Entry) -> Kept {
-    let (dir, model) = (&loaded.request.path, &loaded.content_hash);
+pub fn record(dir: &Path, model: &str, holds: &Holds, entry: &Entry) -> Kept {
     let ledger = append(dir, model, entry);
     let register = entry.opens_hold().then(|| {
         let seq = ledger.as_ref().ok().map(|(seq, _)| *seq);
-        loaded.holds.raise(Held {
-            channels: loaded.holds.channels.clone(),
+        holds.raise(Held {
+            channels: holds.channels.clone(),
             ..held_by(dir, model, seq, entry)
         })
     });

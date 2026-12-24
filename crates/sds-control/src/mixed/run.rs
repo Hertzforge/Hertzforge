@@ -17,6 +17,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
 use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::server::setup_channels;
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sim_pace::Pace;
 use crate::sine::record::Blocks;
@@ -808,9 +809,11 @@ impl Actor {
         // against it and the grid it programmed.
         let member = rrec::station_member(class, &provenance, &ctx.devices, &caps);
         let as_model = stored_model::as_model(&member);
-        let judged =
-            self.seat
-                .at_arm(&self.plan.run_id, &self.model_setup(fs), &table, &as_model)?;
+        let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
+        let setup = self.model_setup(fs);
+        let judged = self
+            .seat
+            .at_arm(&self.plan.run_id, &setup, &table, &as_model, channels)?;
 
         // The run's record, before any sample: refused here, the arm is refused and
         // the station released (nothing has been driven).
@@ -1105,7 +1108,7 @@ impl Actor {
             Ok(true) => {
                 // The core always parks at review on a pass; without a review the run
                 // proceeds at once.
-                if self.plan.wire.random.control.review_after_sysid || self.seat.asks_review() {
+                if self.plan.wire.random.control.review_after_sysid || self.seat.waits_compared() {
                     self.set(State::Review, "awaiting_review");
                     self.publish();
                 } else if let Err(e) = self.proceed() {
@@ -1363,6 +1366,7 @@ impl Actor {
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
             GoOn::CheckAgain => return Ok(()),
+            GoOn::GoOn => return self.go_on_compared(),
             GoOn::Identify => {
                 self.set(State::Running, "sysid");
                 return Ok(());
@@ -1372,6 +1376,18 @@ impl Actor {
             return Ok(());
         }
         Err(stored_model::not_acknowledged())
+    }
+
+    /// A person has answered for how the identification compares with the model: the run goes
+    /// on as its setup says, through the review it asks for or without one.
+    fn go_on_compared(&mut self) -> Result<(), MethodError> {
+        self.seat.leave_answered(&mut self.view.open_holds);
+        self.view.model = self.seat.json();
+        let review = self.plan.wire.random.control.review_after_sysid;
+        if review || self.view.phase != "awaiting_review" {
+            return Ok(());
+        }
+        self.proceed()
     }
 
     /// Follow a start at level: its comparisons, and the test's own schedule once it is
@@ -1450,6 +1466,7 @@ impl Actor {
         if self.view.phase != "awaiting_review" {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
+        self.seat.may_proceed()?;
         self.shared.add_log_data(
             "note",
             format!("{by} reviewed the identification and proceeded"),

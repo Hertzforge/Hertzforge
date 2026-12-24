@@ -301,8 +301,8 @@ async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn compare_stops_for_a_review_when_one_gauge_disagrees() {
-    stored_model::compare_stops_for_a_review_when_one_gauge_disagrees(&RANDOM).await;
+async fn compare_holds_for_a_person_when_one_gauge_disagrees() {
+    stored_model::compare_holds_for_a_person_when_one_gauge_disagrees(&RANDOM).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

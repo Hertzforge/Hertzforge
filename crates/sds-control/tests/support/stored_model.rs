@@ -1078,16 +1078,16 @@ async fn compared_run(b: &Bench, c: &mut Seated, hash: &str, config: Value) -> V
     c.done("model.load", with_after(b.load(hash, "compare"), true))
         .await;
     c.done("start", json!({})).await;
-    // A small change that one gauge shows the most of stops a run that compares for a review.
-    let d = wait(c, "the end, or a review", |d| {
-        d["state"] == "finished" || d["state"] == "review"
+    // A small change that one gauge shows the most of holds a run that compares.
+    let d = wait(c, "the end, or a hold", |d| {
+        d["state"] == "finished" || d["model"]["waiting"] == "acknowledge"
     })
     .await;
     if d["state"] == "finished" {
         return d;
     }
-    assert!(d["model"]["review"].is_string(), "{d}");
-    c.done("proceed", json!({})).await;
+    c.done("model.acknowledge", signed("The gauge was looked at"))
+        .await;
     wait(c, "the end", |d| d["state"] == "finished").await
 }
 
@@ -1354,7 +1354,7 @@ pub async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(ki
     assert_eq!(s["t_s"], Value::Null, "nothing has run: {s}");
     assert_eq!(seqs(&s["open_holds"]), [1, 2], "{s}");
     for h in s["open_holds"].as_array().unwrap() {
-        assert!(h["path"].as_str().unwrap().ends_with("bracket"), "{h}");
+        assert!(h["folder"].as_str().unwrap().ends_with("bracket"), "{h}");
         assert!(h["why"].is_string() && h["run_uid"].is_string(), "{h}");
         assert!(h["at_unix"].as_f64().unwrap() > 0.0, "{h}");
     }
@@ -1368,18 +1368,27 @@ pub async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(ki
     let because = m["hold"]["because"].as_array().unwrap();
     assert!(because.contains(&json!("earlier_hold")), "{m}");
     let words = m["hold"]["message"].as_str().unwrap();
-    for entry in ["entry 1 of the ledger", "entry 2 of the ledger"] {
-        assert!(words.contains(entry), "{entry}: {words}");
-    }
+    let runs: Vec<&str> = (history["open_holds"].as_array().unwrap().iter())
+        .map(|h| h["run_uid"].as_str().unwrap())
+        .collect();
+    let at: Vec<_> = runs.iter().map(|run| words.find(run)).collect();
+    assert!(
+        at[0].is_some() && at[0] < at[1],
+        "the oldest first: {words}"
+    );
     let meant = signed("The mass was added on purpose");
     c.done("model.acknowledge", meant).await;
     let s = wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
     let checks = s["model"]["checks"].as_array().unwrap();
     assert_eq!(checks[0].get("closes"), None, "the reading itself: {s}");
     let check = checks.last().unwrap();
-    assert_eq!(check["closes"], json!([1, 2, 3]), "{check}");
+    assert_eq!(seqs(&check["closes"]), [1, 2, 3], "{check}");
+    assert_eq!(s["model"]["acknowledged"]["closes"], check["closes"], "{s}");
     let message = check["message"].as_str().unwrap();
-    assert!(message.contains("entries 1, 2, 3"), "{message}");
+    for (run, entry) in runs.iter().zip(1..) {
+        let named = format!("run {run} (entry {entry} of the ledger of ");
+        assert!(message.contains(&named), "{named}: {message}");
+    }
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_states(&c);
@@ -1392,9 +1401,15 @@ pub async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(ki
     assert_eq!(seqs(&r["model"]["history"]["open_holds"]), [0; 0], "{r}");
 }
 
+fn because(m: &Value) -> Vec<&str> {
+    let names = m["hold"]["because"].as_array().expect("a hold");
+    names.iter().map(|b| b.as_str().unwrap()).collect()
+}
+
 /// In compare a change of the article does not stop the run, and one gauge that disagrees
-/// by itself does: the run's own identification was measured through it.
-pub async fn compare_stops_for_a_review_when_one_gauge_disagrees(kind: &'static Kind) {
+/// by itself does: the run's own identification was measured through it. Only a person's
+/// word takes it on, not a proceed, and one that nobody answers holds the next run.
+pub async fn compare_holds_for_a_person_when_one_gauge_disagrees(kind: &'static Kind) {
     let b = Bench::new(kind, "review");
     let hash = b.store(&b.original()).await;
     let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
@@ -1407,22 +1422,42 @@ pub async fn compare_stops_for_a_review_when_one_gauge_disagrees(kind: &'static 
     let drives = p.modes[0].input_shape.len();
     p.residual.iter_mut().take(drives).for_each(|v| *v *= 1.25);
     let one = structure_file(&b.dir, "one-gauge", &p);
-    let mut c = b.service(&one).await;
-    c.done("model.load", b.load(&hash, "compare")).await;
-    c.done("start", json!({})).await;
-    let s = wait(&mut c, "the review", |d| {
-        d["state"] == "review" || d["phase"] == kind.at_a_level
-    })
-    .await;
-    assert_eq!(s["state"], "review", "{s}");
-    let why = s["model"]["review"].as_str().expect("why it stopped");
-    assert!(why.contains("One gauge disagrees"), "{why}");
-    assert_eq!(s["model"]["checks"][0]["verdict"], "changed", "{s}");
-    c.done("proceed", json!({})).await;
-    wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
-    c.done("abort", json!({})).await;
-    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let (mut c, mut a) = b.service_and_agent(&one).await;
+    let goes_on = signed("The gauge was looked at");
+    for word in [false, true] {
+        c.events.clear();
+        c.configure((kind.config)()).await;
+        c.done("model.load", b.load(&hash, "compare")).await;
+        c.done("start", json!({})).await;
+        let s = wait(&mut c, "the hold", |d| {
+            d["model"]["waiting"] == "acknowledge" && d["state"] == "review"
+                || d["phase"] == kind.at_a_level
+        })
+        .await;
+        let m = &s["model"];
+        assert_eq!(s["state"], "review", "{s}");
+        assert_eq!(m["checks"][0]["verdict"], "changed", "{s}");
+        assert!(because(m).contains(&"one_gauge"), "{m}");
+        let e = c.not_done("proceed", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+        let e = a.not_done("model.acknowledge", goes_on.clone()).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        if word {
+            let s = c.done("model.acknowledge", goes_on.clone()).await;
+            let by = &s["model"]["acknowledged"];
+            assert_eq!(by["by"], PERSON, "{by}");
+            assert_eq!(by["closes"].as_array().unwrap().len(), 2, "{by}");
+            wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
+        } else {
+            let s = c.done("state", json!({})).await;
+            assert_eq!(s["open_holds"], Value::Null, "its own is not earlier: {s}");
+        }
+        c.done("abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
     b.assert_states(&c);
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s.get("open_holds"), None, "both are answered: {s}");
 }
 
 /// While the check plays, the run says which part it is in, how long is left and what the
@@ -1795,8 +1830,10 @@ pub async fn a_word_without_a_typed_name_is_refused(kind: &'static Kind) {
     assert!(word["at_unix"].as_f64().unwrap() > 1.7e9, "{word}");
     c.done("stop", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
-    // The next run holds for it, and its answer is in the ledger under the name and the seat.
-    let mut c = b.service(&b.original()).await;
+    // That word closed the hold in the service's register. The answer for a reading a run goes
+    // on by is in the ledger too, under the name and the seat.
+    let moved = b.structure("moved", modal_4x4_moved(), 1.0);
+    let mut c = b.service(&moved).await;
     c.done("model.load", b.load(&hash, "step")).await;
     start_and_check(&mut c).await;
     c.done("model.acknowledge", signed("The cables were mended"))

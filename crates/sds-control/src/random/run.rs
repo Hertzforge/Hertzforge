@@ -27,6 +27,7 @@ use super::view::{
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
 use crate::record::{outcome, ProblemFn, RecordStatus, RunRecord};
+use crate::server::setup_channels;
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sim_pace::Pace;
 use crate::station::{self, class_name, NiScanner, StationPlan};
@@ -838,9 +839,10 @@ impl Actor {
             cfg: cfg.clone(),
             loop_cfg: svc.loop_config().clone(),
         };
+        let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
         let judged = self
             .seat
-            .at_arm(&self.plan.run_id, &as_setup, &table, &as_model)?;
+            .at_arm(&self.plan.run_id, &as_setup, &table, &as_model, channels)?;
 
         // The run's record, before any sample: refused here, the arm is refused and
         // the station released (nothing has been driven).
@@ -1235,7 +1237,7 @@ impl Actor {
         }
         let found = svc.identified().map(|i| &**i);
         self.seat.compare(found, svc.band(), &*self.shared);
-        if self.seat.asks_review() {
+        if self.seat.waits_compared() {
             if let Some(svc) = self.svc.as_mut() {
                 svc.set_review_after_sysid(true);
             }
@@ -1423,6 +1425,7 @@ impl Actor {
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
             GoOn::CheckAgain => return Ok(()),
+            GoOn::GoOn => return self.go_on_compared(),
             GoOn::Identify => {
                 self.begin_sysid();
                 return Ok(());
@@ -1432,6 +1435,30 @@ impl Actor {
             return Ok(());
         }
         Err(stored_model::not_acknowledged())
+    }
+
+    /// A person has answered for how the identification compares with the model: the run goes
+    /// on as its setup says, through the review it asks for or without one.
+    fn go_on_compared(&mut self) -> Result<(), MethodError> {
+        self.seat.leave_answered(&mut self.view.open_holds);
+        self.view.model = self.seat.json();
+        let review = self.plan.config.control.review_after_sysid;
+        let waits = self.view.phase == "awaiting_review";
+        if review {
+            return Ok(());
+        }
+        let Some(svc) = self.svc.as_mut() else {
+            return Ok(());
+        };
+        if !waits {
+            svc.set_review_after_sysid(false);
+            return Ok(());
+        }
+        svc.proceed_after_review()
+            .map_err(|e| refuse("wrong_state", e.to_string()))?;
+        self.forward_log_now();
+        self.engaged();
+        Ok(())
     }
 
     /// Follow a start at level: its comparisons, and the test's own schedule once it is
@@ -1875,6 +1902,7 @@ impl Actor {
         if self.view.phase != "awaiting_review" {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
+        self.seat.may_proceed()?;
         let svc = self
             .svc
             .as_mut()

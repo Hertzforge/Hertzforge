@@ -1458,6 +1458,17 @@ impl StationPlan {
         }
     }
 
+    /// The device ids the plan binds, as [`Selection::devices`] gives them; empty for the
+    /// simulator.
+    pub fn devices(&self) -> Vec<String> {
+        match self {
+            StationPlan::Sim { .. } => Vec::new(),
+            StationPlan::Ni { devices, .. } => devices.clone(),
+            StationPlan::Dt9837 { device, .. } => vec![device.clone()],
+            StationPlan::Lanxi { addresses, .. } => addresses.clone(),
+        }
+    }
+
     /// Whether the plan is a hardware station: anything but the simulator.
     pub fn is_hardware(&self) -> bool {
         match self {

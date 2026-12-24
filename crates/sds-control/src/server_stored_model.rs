@@ -4,13 +4,16 @@
 //! module whose run is a [`ModelSlot`].
 
 use super::{Conn, Inner, Service};
+use crate::mimo::holds::{channels_of, Holds};
 use crate::mimo::model::{
-    full_path, refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
+    by_age, full_path, open_hold_json, refuse_refresh, station_of, stored_json, LoadRequest,
+    Stated, PREVIEW_PARAMS,
 };
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::stored_model::{
-    self, holds, refused, InFront, Loaded, ModelCmd, ModelSlot, Signed, LOAD_NOT_NOW,
+    self, refused, InFront, Loaded, ModelCmd, ModelSlot, Signed, LOAD_NOT_NOW,
 };
+use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,12 +32,24 @@ pub(super) fn hold_words(h: &Value) -> String {
     let text = |k: &str| h[k].as_str().unwrap_or("not stated");
     format!(
         "an earlier check of a stored model on this setup held its run {} and no person has \
-         answered it: {} (entry {} of the ledger beside {})",
+         answered it: {} (the model in {})",
         text("run_uid"),
         text("why"),
-        h["seq"],
-        text("path")
+        text("folder")
     )
+}
+
+/// The channels a one-drive test uses: its controls and drives, as every module takes them
+/// from the channel table.
+pub(crate) fn setup_channels(
+    kind: &str,
+    devices: Vec<String>,
+    table: &ChannelTable,
+) -> Vec<String> {
+    let used = (table.channels.iter())
+        .filter(|c| c.enabled && matches!(c.role, ChannelRole::Control | ChannelRole::Drive));
+    let used: Vec<u32> = used.map(|c| c.index).collect();
+    channels_of(kind, devices, used, table)
 }
 
 /// What `<module>.model.load` takes. `mode` left out is chosen by the
@@ -263,22 +278,27 @@ impl Service {
         }
     }
 
-    /// The holds that no person has answered on the channels in front, for the state and the
-    /// log of a run that is being configured. A folder that does not answer is passed over.
+    /// The holds that no person has answered on the channels in front, the oldest first, for
+    /// the state and the log of a run that is being configured. A disk that does not answer
+    /// is passed over: a run that takes a model asks again.
     pub(super) async fn setup_holds(&self) -> Vec<Value> {
-        let channels = self.setup_channels().await;
-        let root = self.opts.data_root.clone();
-        let read = off_thread(move || Ok(holds::open_on(&root, &channels)));
+        let place = self.setup_place().await;
+        let read = off_thread(move || {
+            let open = by_age(place.met(None).open);
+            Ok(open.iter().map(open_hold_json).collect())
+        });
         match tokio::time::timeout(HOLDS_WAIT, read).await {
             Ok(Ok(open)) => open,
             _ => Vec::new(),
         }
     }
 
-    async fn setup_channels(&self) -> Vec<String> {
+    /// The service's register of holds, for the setup in front.
+    async fn setup_place(&self) -> Holds {
         let inner = self.inner.lock().await;
         let selection = inner.stations.selected();
-        holds::channels_of(selection.kind(), &selection.devices(), &inner.table.table)
+        let channels = setup_channels(selection.kind(), selection.devices(), &inner.table.table);
+        Holds::on(&self.opts.data_root, channels)
     }
 
     async fn model_store(
@@ -354,31 +374,13 @@ impl Service {
         };
         params.remove("operator");
         let mut request = LoadRequest::parse(&params, front.setup.article(), &by)?;
+        let place = self.setup_place().await;
         let loaded = off_thread(move || {
             let test = front.test(&request.stated)?;
             if !mode {
                 request.mode = test.default_mode();
             }
-            Loaded::open(request, test).map(Arc::new)
-        })
-        .await?;
-        let used = holds::Use {
-            folder: loaded.request.path.clone(),
-            model: loaded.content_hash.clone(),
-            channels: self.setup_channels().await,
-        };
-        let root = self.opts.data_root.clone();
-        off_thread(move || {
-            holds::remember(&root, used).map_err(|e| {
-                refused(
-                    "model_use_not_kept",
-                    format!(
-                        "The model was not loaded: the service could not write under {} which \
-                         models it was given ({e}), and a later run would not hear of a hold.",
-                        root.display()
-                    ),
-                )
-            })
+            Loaded::open(request, test, &place).map(Arc::new)
         })
         .await?;
         let model = ask(&*run, |reply| ModelCmd::Load {
@@ -402,8 +404,10 @@ impl Service {
             Ok(run) => Ok((self.in_front(&*run).await, not_now(&*run))),
             Err(e) => Err(e),
         };
+        let place = self.setup_place().await;
         let params = params.clone();
-        let preview = off_thread(move || stored_model::preview(&params, &by, front)).await?;
+        let preview =
+            off_thread(move || stored_model::preview(&params, &by, &place, front)).await?;
         Ok(json!({ "preview": preview }))
     }
 

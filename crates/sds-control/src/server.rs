@@ -49,6 +49,7 @@ use tokio_tungstenite::tungstenite::Message;
 mod mimo_methods;
 #[path = "server_stored_model.rs"]
 mod stored_model_methods;
+pub(crate) use stored_model_methods::setup_channels;
 use stored_model_methods::Module;
 
 #[path = "server_shock.rs"]

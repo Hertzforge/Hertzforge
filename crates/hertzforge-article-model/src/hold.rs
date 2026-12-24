@@ -129,9 +129,12 @@ pub struct Reading {
     /// Nothing that was judged is over the lower gate, so only a gauge that could not be
     /// judged keeps the reading from current.
     pub as_the_model: bool,
-    /// What earlier runs left for a person: `earlier_hold`, one that nobody has answered, or
-    /// `ledger_unusable`, when the model's ledger cannot say whether there is one.
-    pub earlier_hold: Option<HoldReason>,
+    /// What earlier runs left for a person: `earlier_hold`, those that nobody has answered, and
+    /// `ledger_unusable`, when the records cannot say whether there is another.
+    pub earlier_hold: Vec<HoldReason>,
+    /// The channels that state another polarity than the model's, in words, when the reading
+    /// has something to be looked at.
+    pub polarity: Option<String>,
     /// What the burst reads against the model as it was measured and against its newest
     /// refresh, when it has one: [`Reading::by_both`] says it.
     pub both: Option<Both>,
@@ -181,6 +184,12 @@ impl Reading {
     /// The refresh a stop is because of, when the model's own reading shows no reason.
     fn stopped_by(&self) -> Option<String> {
         self.both.as_ref().and_then(|b| b.since.clone())
+    }
+
+    /// What a person looks at in this reading before the run goes on, whatever the setup is;
+    /// empty when there is nothing.
+    pub fn reasons(&self) -> Vec<HoldReason> {
+        reasons(self)
     }
 
     fn judged(&self) -> bool {
@@ -258,6 +267,9 @@ pub enum Released<B> {
     /// Identify in the test's own way: no check could be judged, and the model is only
     /// compared.
     Identify,
+    /// Go on with the test's own identification: the reading was of that one, and the model
+    /// is only compared.
+    GoOn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,6 +303,8 @@ pub struct Hold<B> {
     /// What waits for a person is a burst that was ended early, so there is no reading to go
     /// on by.
     ended_early: bool,
+    /// What waits for a person is how the run's own identification compared with the model.
+    compared: bool,
     /// Who answered for such a burst, and the reason: written once the run takes the model.
     answered: Option<(String, String)>,
     /// What is written once the run has taken the model.
@@ -335,6 +349,7 @@ impl<B> Hold<B> {
             because: None,
             kept: None,
             ended_early: false,
+            compared: false,
             answered: None,
             pending: None,
             acknowledged: None,
@@ -475,9 +490,23 @@ impl<B> Hold<B> {
         }
     }
 
+    /// The run's own identification reads otherwise than the model at a place the
+    /// identification was measured through too, so it waits for a person before it drives by
+    /// it: `reasons`, and the whole in words.
+    pub fn compared(&mut self, reasons: Vec<HoldReason>, message: String) {
+        self.because = Some((reasons, message));
+        self.compared = true;
+        self.state = State::HeldForPerson;
+    }
+
+    /// Whether the run waits for a person after such a comparison.
+    pub fn waits_compared(&self) -> bool {
+        self.compared && self.state == State::HeldForPerson
+    }
+
     /// The mode the run would go on in by this reading, without a person.
     pub fn goes_on(&self, r: &Reading) -> Option<Mode> {
-        let quiet = reasons(r).is_empty() && r.earlier_hold.is_none() && !r.changed();
+        let quiet = reasons(r).is_empty() && r.earlier_hold.is_empty() && !r.changed();
         mode_after(self.asked, self.setup, r.verdict, r.alarms).filter(|_| quiet)
     }
 
@@ -500,10 +529,10 @@ impl<B> Hold<B> {
         let not_judged = !r.judged();
         let own = !reasons.is_empty();
         let both = r.both.as_ref().map(|b| b.words.clone());
-        if let Some(earlier) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
-            reasons.push(earlier.clone());
+        if !not_judged {
+            reasons.extend(r.earlier_hold.iter().cloned());
         }
-        let no_ledger = r.earlier_hold.as_ref().is_some_and(|e| e.0 == NO_LEDGER);
+        let no_ledger = r.earlier_hold.iter().any(|e| e.0 == NO_LEDGER);
         let only_earlier = !own && !reasons.is_empty() && !r.changed();
         let burst = match (next, burst) {
             (Some(mode), Some(burst)) => {
@@ -767,7 +796,7 @@ impl<B> Hold<B> {
         // Only a drift that every gauge was judged for is a new state of the article.
         // A renewed model has a ledger of its own, and would leave behind a hold that no
         // person has answered.
-        let open = r.earlier_hold.is_some() && self.acknowledged.is_none();
+        let open = !r.earlier_hold.is_empty() && self.acknowledged.is_none();
         let renew =
             r.verdict == Verdict::Drifted && !r.as_the_model && r.gauges_short.is_none() && !open;
         let (kind, words) = if renew {
@@ -790,15 +819,36 @@ impl<B> Hold<B> {
         Decision::Write(outcome(kind, message, since))
     }
 
-    /// A person goes on past the reading that waits for one, or lets a run whose bursts
-    /// are spent identify in its own way. A run that takes the model keeps its own
-    /// schedule.
-    pub fn acknowledge(&mut self, by: &str, reason: &str) -> Result<Released<B>, Refusal> {
+    /// Whether there is something for a person to answer now.
+    pub fn may_acknowledge(&self) -> Result<(), Refusal> {
         if self.state == State::Checking {
             return Err(refusal(
                 "check_playing",
                 "A check burst is playing, so there is no reading to acknowledge yet.",
             ));
+        }
+        let held = self.state == State::HeldForPerson
+            && (self.kept.is_some() || self.ended_early || self.compared);
+        if held || self.waiting() == Some("identify") {
+            return Ok(());
+        }
+        Err(refusal(
+            "wrong_state",
+            "Only a reading that waits for a person is acknowledged; a check that was not judged \
+             is played again, or the run is stopped.",
+        ))
+    }
+
+    /// A person goes on past the reading that waits for one, or lets a run whose bursts
+    /// are spent identify in its own way. A run that takes the model keeps its own
+    /// schedule.
+    pub fn acknowledge(&mut self, by: &str, reason: &str) -> Result<Released<B>, Refusal> {
+        self.may_acknowledge()?;
+        if std::mem::take(&mut self.compared) {
+            self.because = None;
+            self.state = State::Loaded;
+            self.acknowledged = Some((by.to_owned(), reason.to_owned()));
+            return Ok(Released::GoOn);
         }
         let ended_early = std::mem::take(&mut self.ended_early);
         if ended_early && self.bursts < MOST_BURSTS {
@@ -819,15 +869,10 @@ impl<B> Hold<B> {
             self.acknowledged = Some((by.to_owned(), reason.to_owned()));
             return Ok(Released::Identify);
         }
-        let kept = self
-            .kept
-            .take()
-            .filter(|_| self.state == State::HeldForPerson);
-        let Some(burst) = kept else {
+        let Some(burst) = self.kept.take() else {
             return Err(refusal(
                 "wrong_state",
-                "Only a reading that waits for a person is acknowledged; a check that was not \
-                 judged is played again, or the run is stopped.",
+                "The check left no burst to go on by.",
             ));
         };
         self.state = State::Taking;
@@ -964,6 +1009,9 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
     if r.alarms.resonance {
         out.push(resonance());
     }
+    if let Some(rows) = &r.polarity {
+        out.push(("polarity", format!("the polarity stated for {rows}")));
+    }
     if let Some(why) = &r.limit_reached {
         out.push(("limit_reached", why.clone()));
     }
@@ -1052,7 +1100,8 @@ mod tests {
             too_quiet: false,
             would_read: None,
             as_the_model: false,
-            earlier_hold: None,
+            earlier_hold: Vec::new(),
+            polarity: None,
             both: None,
         }
     }
@@ -1251,7 +1300,7 @@ mod tests {
             ..read(Drifted, NONE)
         };
         let still_held = Reading {
-            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
+            earlier_hold: vec![("earlier_hold", "an earlier check held its run".into())],
             ..read(Drifted, NONE)
         };
         for (accepted, r, before, kind) in [
@@ -1372,7 +1421,7 @@ mod tests {
         ] {
             let mut h = hold(Mode::StartAtLevel, setup);
             let r = Reading {
-                earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
+                earlier_hold: vec![("earlier_hold", "an earlier check held its run".into())],
                 ..read(verdict, NONE)
             };
             let Decision::Write(out) = check(&mut h, r) else {
@@ -1385,7 +1434,7 @@ mod tests {
         // A burst that was not judged is corrected first.
         let mut h = hold(Mode::Step, SetupState::Same);
         let r = Reading {
-            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
+            earlier_hold: vec![("earlier_hold", "an earlier check held its run".into())],
             ..read(Verdict::NotJudgedSetup, NONE)
         };
         check(&mut h, r);
