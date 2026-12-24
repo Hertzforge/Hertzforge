@@ -3,7 +3,7 @@
 	import type { FinderReleaseAction } from '$lib/protocol/modelFinder';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { CONTINUE_WORDS, dateWords, END_CLIMB_WORDS, HOLD_WORDS } from './finderWords';
+	import { CONTINUE_WORDS, dateWords, END_CLIMB_WORDS, FAULT_HOLDS, HOLD_WORDS } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -20,7 +20,7 @@
 
 {#if hold}
 	<section class="hold" aria-labelledby="mf-hold-t" data-testid="mf-hold" data-what={hold.what}>
-		<h3 id="mf-hold-t"><MimoModelMark mark={hold.what === 'abrupt' || hold.what === 'survey_over_limit' ? 'fail' : 'warn'} word={HOLD_WORDS[hold.what] ?? 'Held'} /></h3>
+		<h3 id="mf-hold-t"><MimoModelMark mark={FAULT_HOLDS.includes(hold.what) ? 'fail' : hold.what === 'not_judged' ? 'unknown' : 'warn'} word={HOLD_WORDS[hold.what] ?? 'Held'} /></h3>
 		<div role="alert">
 			<p>{hold.message}</p>
 			{#if hold.reasons.length}<ul data-testid="mf-hold-reasons">{#each hold.reasons as r, i (i)}<li>{r}</li>{/each}</ul>{/if}

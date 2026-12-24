@@ -6,7 +6,7 @@
 	import type { RunOpen } from '../runOpen.svelte';
 	import { db } from '../words';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { closingMark, dateWords, FINDER_OUTCOME_WORDS } from './finderWords';
+	import { closingMark, dateWords, endWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -19,6 +19,9 @@
 
 	const s = $derived(finder.now?.state === 'finished' ? finder.now : null);
 	const m = $derived(s?.model ?? null);
+	/** The article: the stored model's own, or the run's when none was stored. */
+	const article = $derived(m ?? s?.identity ?? null);
+	const said = $derived(s?.end ? endWords(s.end) : null);
 	const opening = $derived(m ? modelOpener.at(m.folder) : 'idle');
 	let copied = $state<string | null>(null);
 	async function copy(text: string) {
@@ -31,11 +34,19 @@
 	}
 </script>
 
-{#if s?.end}
-	<section class="aq-panel end" aria-labelledby="mf-end-t" data-testid="mf-end" data-outcome={s.end.outcome}>
-		<h2 id="mf-end-t">{FINDER_OUTCOME_WORDS[s.end.outcome] ?? s.end.outcome}</h2>
+{#snippet who()}
+	{#if article}
+		<div><dt>Design</dt><dd>{[article.design.name, article.design.part_number && `part ${article.design.part_number}`, article.design.revision && `revision ${article.design.revision}`].filter(Boolean).join(', ') || 'Not stated'}</dd></div>
+		<div><dt>Unit</dt><dd>{article.unit?.serial ? `Serial ${article.unit.serial}` : 'Not stated'}</dd></div>
+	{/if}
+{/snippet}
+
+{#if s?.end && said}
+	<section class="aq-panel end" aria-labelledby="mf-end-t" data-testid="mf-end" data-outcome={s.end.outcome} data-reason={s.end.reason ?? ''}>
+		<h2 id="mf-end-t">{said.title}</h2>
 		<p>{s.end.message}</p>
-		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}.</p>
+		<p data-testid="mf-end-next"><strong>What to do next.</strong> {said.next}</p>
+		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}{s.end.by ? ` by ${s.end.by}` : ''}. {stoppedWords(s.end.stopped_at) ?? ''}</p>
 		{#if s.closing}
 			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict}>
 				<MimoModelMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
@@ -46,8 +57,7 @@
 			<div class="model" data-testid="mf-model">
 				<h3>Stored Model</h3>
 				<dl>
-					<div><dt>Design</dt><dd>{[m.design.name, m.design.part_number, m.design.revision && `revision ${m.design.revision}`].filter(Boolean).join(', ')}</dd></div>
-					<div><dt>Unit</dt><dd>{m.unit?.serial ? `Serial ${m.unit.serial}` : 'Not stated'}</dd></div>
+					{@render who()}
 					<div><dt>Levels</dt><dd class="num">{m.levels}{m.highest_db === null ? '' : `, the highest ${db(m.highest_db)} against the highest test`}</dd></div>
 					<div><dt>Band</dt><dd class="num">{m.band_hz[0]} to {m.band_hz[1]} Hz, every {Number(m.df_hz.toPrecision(4))} Hz</dd></div>
 				</dl>
@@ -62,6 +72,7 @@
 			</div>
 		{:else}
 			<p data-testid="mf-no-model"><strong>No model was stored.</strong> {s.model_problem ?? ''}</p>
+			<dl data-testid="mf-end-article">{@render who()}</dl>
 		{/if}
 		{#if finder.record}
 			<RunRecordLine record={finder.record} ended actions={false} />

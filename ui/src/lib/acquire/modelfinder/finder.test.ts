@@ -3,18 +3,21 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { FinderBurstSpectra, FinderFrf, FinderRun } from '$lib/protocol/modelFinder';
+import type { FinderBurstSpectra, FinderFrf, FinderLive, FinderRun } from '$lib/protocol/modelFinder';
 import type { ChannelRow } from '$lib/protocol/types';
 import { newBreakpoint } from '../setup';
 import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, localErrors, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
-import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
-import { burstView, frfView, planView } from './finderViews';
-import { BURST_OUTCOME_WORDS, closingMark, HOLD_WORDS, playingNow, verdictMark } from './finderWords';
+import { finderActions, finderPrimary, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { burstView, frfView, liveView, planView } from './finderViews';
+import { BURST_OUTCOME_WORDS, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
 const HELD = golden('event_model_finder_status').data as FinderRun;
 const DONE = golden('event_model_finder_finished').data as FinderRun;
+const PLAYING = golden('event_model_finder_playing').data as FinderRun;
+const NEXT = golden('event_model_finder_next').data as FinderRun;
+const FAILED = golden('event_model_finder_failed').data as FinderRun;
 const SIM_ONLY = golden('response_error_model_finder_simulator_only').error.message as string;
 
 const row = (index: number, role: ChannelRow['role'], enabled = true) => ({ index, role, enabled, description: `${role} ${index}`, units: 'g' }) as unknown as ChannelRow;
@@ -124,6 +127,17 @@ describe('what a Model Finder run offers', () => {
 	});
 });
 
+describe('the last burst with narrow dips', () => {
+	it('goes on only with every protection on, and off at any time before the run is armed', () => {
+		const set = { ...HELD, state: 'configured' as const, hold: null };
+		const less = { ...set, protections: { ...set.protections, widened_dips: { ...set.protections.widened_dips, on: false } } };
+		expect(narrowDipsAction(ctx({ run: set, setup: 'applied' }), true).enabled).toBe(true);
+		expect(narrowDipsAction(ctx({ run: less, setup: 'applied' }), true)).toMatchObject({ enabled: false, reason: 'It needs all three protections on.' });
+		expect(narrowDipsAction(ctx({ run: less, setup: 'applied' }), false).enabled).toBe(true);
+		expect(narrowDipsAction(ctx({ run: { ...set, state: 'running' }, setup: 'applied' }), true).enabled).toBe(false);
+	});
+});
+
 describe('words, shapes and lines', () => {
 	it('tells each verdict and each closing by a word and a shape of its own', () => {
 		const of = (what: string | null, label = '') => verdictMark({ verdict: what ? ({ what, label } as never) : null });
@@ -135,12 +149,39 @@ describe('words, shapes and lines', () => {
 		for (const w of [...Object.values(HOLD_WORDS), ...Object.values(BURST_OUTCOME_WORDS)]) expect(w).toMatch(/^[A-Z]/);
 	});
 
-	it('says a part is playing and nothing of its spectrum', () => {
+	it('says which burst plays and where it is in it, and which is about to', () => {
 		expect(playingNow({ ...HELD, state: 'held' })).toBeNull();
-		const p = playingNow({ ...HELD, state: 'running', part: 'climb' })!;
-		expect(p.title).toMatch(/^Burst/);
-		expect(p.line).toMatch(/Playing/);
 		expect(playingNow(DONE)).toBeNull();
+		expect(playingNow(PLAYING)).toEqual({ title: 'Burst 2', line: 'Playing -4.5 dB, half step: stage 3 of 4, frame 5 of 8.' });
+		expect(playingNow({ ...PLAYING, playing: { ...PLAYING.playing!, settling: true } })?.line).toContain('settling');
+		expect(playingNow(NEXT)?.line).toBe('About to play -4.5 dB, half step.');
+		expect(playingNow({ ...NEXT, next: null })?.line).toBe('Working out the next burst.');
+		expect(playingNow({ ...PLAYING, part: 'noise', playing: null })?.line).toContain('drives at zero');
+		expect([overWords(-7.5), overWords(1.25)]).toEqual(['7.5 dB under', '1.3 dB over']);
+	});
+
+	it('ends every run in plain words with what to do next, a named end in its own', () => {
+		const named = endWords(FAILED.end!);
+		expect(named.title).toBe('Failed: The Gauges Did Not Follow the Drives');
+		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
+		expect(new Set(titles).size).toBe(4);
+		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
+		expect(endWords({ outcome: 'aborted', reason: null }).title).toBe('Aborted on Command');
+		expect(stoppedWords({ samples: 256, of: 4096 })).toBe('The drives stopped 256 samples into a frame of 4096.');
+		expect(stoppedWords({ samples: 4096, of: 4096 })).toContain('between two frames');
+		expect(stoppedWords(null)).toBeNull();
+		// each hold says what going on does; after a burst far over a limit it is no higher level
+		expect(Object.keys(CONTINUE_WORDS).sort()).toEqual(Object.keys(HOLD_WORDS).sort());
+		expect(CONTINUE_WORDS.far_over).toContain('No higher level');
+	});
+
+	it('draws the running response against its limit, and nothing when nothing plays', () => {
+		const live = golden('response_model_finder_live').result as FinderLive;
+		const v = liveView(live, '1, Base')!;
+		expect(v.view.series.map((x) => x.name)).toEqual(['Measured', 'Predicted', 'Asked For', 'Limit']);
+		expect(new Set(v.styles.map((x) => String(x.dash))).size).toBe(4);
+		expect(liveView({ ...live, what: 'survey', asked: null, predicted: null }, 'x')!.view.series.map((x) => x.name)).toEqual(['Measured', 'Limit']);
+		expect(liveView({ ...live, what: 'nothing' }, 'x')).toBeNull();
 	});
 
 	it('draws the plan under its ceiling, a burst in four line styles, and a line style to a level', () => {
@@ -157,6 +198,10 @@ describe('words, shapes and lines', () => {
 		expect(none.view.series).toHaveLength(2);
 		const f = frfView(golden('response_model_finder_frf').result as FinderFrf, 'magnitude');
 		expect(new Set(f.styles.map((s) => String(s.dash))).size).toBe(3);
+		const both = frfView(golden('response_model_finder_frf').result as FinderFrf, 'magnitude', 'surveys');
+		expect(both.view.series[0].name).toBe('Opening Survey');
+		expect(both.view.series[1].name).toBe('Opening Survey, Repeated');
+		expect(both.styles[0].dash).not.toEqual(both.styles[1].dash);
 		const sv = frfView(golden('response_model_finder_frf').result as FinderFrf, 'singular');
 		expect(sv.view.series).toHaveLength(6);
 		expect(sv.styles[0]).toEqual(sv.styles[1]);

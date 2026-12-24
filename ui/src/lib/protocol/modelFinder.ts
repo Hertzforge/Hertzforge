@@ -6,8 +6,8 @@
  * The control service plans, plays, predicts, measures and judges; the shell sends the setup and a
  * person's word at a hold, and shows what comes back. Every level in dB is under the climb's
  * ceiling unless its name says otherwise, and every channel is its channel table `index`. The run
- * has no binary event: the spectra of a finished burst are read with `model_finder.burst`, the
- * frequency responses with `model_finder.frf`.
+ * has no binary event: the running response is read with `model_finder.live`, the spectra of a
+ * finished burst with `model_finder.burst`, the frequency responses with `model_finder.frf`.
  */
 import type { MimoDriveRow, MimoLawChoice, MimoModelIdentity, MimoReference } from './mimo';
 import type { DataSource, ReportItem, StationClass } from './types';
@@ -29,7 +29,7 @@ export interface FinderLevels {
 	ladder_db?: number[];
 	burst_frames?: number;
 	growth_cap_db?: number;
-	/** Seconds at the ceiling the whole run may put on the article; null for no budget. */
+	/** Seconds at the ceiling the whole run may put on the article; null for three times the plan's. */
 	exposure_budget_s?: number | null;
 }
 
@@ -61,8 +61,8 @@ export interface FinderConfigureParams {
 
 // --- the check and the plan ----------------------------------------------------------------
 
-export type FinderRowPart = 'opening_survey_1' | 'opening_survey_2' | 'level' | 'closing_survey';
-export type FinderSurveyPart = Exclude<FinderRowPart, 'level'>;
+export type FinderRowPart = 'opening_survey_1' | 'opening_survey_2' | 'level' | 'narrow_dips' | 'closing_survey';
+export type FinderSurveyPart = Exclude<FinderRowPart, 'level' | 'narrow_dips'>;
 export type FinderPart = 'noise' | FinderSurveyPart | 'climb';
 
 export interface FinderRms {
@@ -100,7 +100,9 @@ export interface FinderPlan {
 	ceiling_db: number;
 	burst: { frames: number; time_s: number; entry_db: number[] };
 	growth_cap_db: number;
-	budget_s: number | null;
+	budget_s: number;
+	/** Whether a person set the budget or the service took three times the plan's exposure. */
+	budget_from: 'configuration' | 'plan';
 	rows: FinderPlanRow[];
 	time_s: number;
 	full_level_s: number;
@@ -138,7 +140,7 @@ export interface FinderProtection {
 	changed: FinderChanged | null;
 }
 
-export type FinderVerdictWhat = 'as_predicted' | 'level_dependent' | 'abrupt';
+export type FinderVerdictWhat = 'as_predicted' | 'level_dependent' | 'abrupt' | 'not_judged';
 
 export interface FinderVerdict {
 	what: FinderVerdictWhat;
@@ -160,13 +162,50 @@ export interface FinderWorst {
 	stage_db?: number;
 }
 
+export type FinderBurstKind = 'ladder' | 'half_step' | 'retry' | 'narrow_dips';
+
+/** A burst at the level it asks for, as the model it is shaped from predicts it. */
+export interface FinderPrediction {
+	asked_db: number;
+	response_db: number;
+	kind: FinderBurstKind;
+	gauges: FinderRms[];
+	drives: { channel: number; rms_v: number; ceiling_percent: number }[];
+	/** Shaker ratings that can be checked, each against what the burst asks of it. */
+	ratings: { channel: number; label: string; predicted: number; rating: number; percent: number }[];
+	/** Why it would not be played, in words. */
+	refused: string[];
+}
+
+/** The burst the drives are playing now. */
+export interface FinderPlaying {
+	asked_db: number;
+	response_db: number;
+	kind: FinderBurstKind;
+	/** The levels it steps up through, and the one it is at, from 0. */
+	stages_db: number[];
+	stage: number;
+	level_db: number;
+	settling: boolean;
+	frames: number;
+	frames_planned: number;
+	burst_frames: number;
+	burst_frames_planned: number;
+	/** Set when it is kept at a lower level than it asked for. */
+	held: FinderWorst | null;
+	time_s: number;
+	ceiling_s: number;
+	highest: FinderWorst | null;
+	predicted: FinderPrediction;
+}
+
 export type FinderBurstOutcome = 'completed' | 'held' | 'cut' | 'refused' | 'overloaded' | 'stopped';
 
 export interface FinderBurst {
 	n: number;
 	asked_db: number;
 	response_db: number;
-	kind: 'ladder' | 'half_step' | 'retry';
+	kind: FinderBurstKind;
 	outcome: { what: FinderBurstOutcome; message: string; worst: FinderWorst | null };
 	reached_db: number | null;
 	stages_db: number[];
@@ -185,6 +224,10 @@ export interface FinderBurst {
 	headroom: { channel: number; headroom_db: number; hz: number }[];
 	worst_measured: FinderWorst | null;
 	worst_expected: FinderWorst | null;
+	/** The highest the running response came to in any few frames, stages included. */
+	highest: FinderWorst | null;
+	/** How long the running response was over a limit, and the time at the limit it equals. */
+	over_limit: { time_s: number; equivalents: { exponent: number; seconds: number }[] } | null;
 	lowered_lines: { neighbor_bound: number; widened_dips: number; growth_cap: number; response_limits: number };
 	/** Null when the burst left none: the screen says Not Judged. */
 	verdict: FinderVerdict | null;
@@ -201,7 +244,7 @@ export interface FinderResonance {
 	by_level: { level_db: number | null; hz: number; damping_percent: number }[];
 }
 
-export type FinderHoldWhat = 'abrupt' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit';
+export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit';
 export type FinderReleaseAction = 'continue' | 'end_climb';
 
 export interface FinderHold {
@@ -231,6 +274,26 @@ export interface FinderModel {
 
 export type FinderOutcome = 'completed' | 'budget' | 'refused_level' | 'climb_ended' | 'operator_stop' | 'safe_stop' | 'aborted' | 'tripped' | 'failed';
 
+/** Why the first survey could not be used. */
+export type FinderEndReason = 'poor_coherence' | 'limit_in_noise' | 'control_gauge' | 'survey_too_low';
+
+export interface FinderEnd {
+	outcome: FinderOutcome;
+	/** Named only for a run that failed before its climb. */
+	reason: FinderEndReason | null;
+	message: string;
+	emergency_stop: boolean;
+	by: string | null;
+	at_unix: number;
+	/** How far into the frame in hand the drives stopped; equal numbers are between frames. */
+	stopped_at: { samples: number; of: number } | null;
+}
+
+export interface FinderIdentity {
+	design: { name: string; part_number?: string | null; revision?: string | null };
+	unit: { serial?: string | null } | null;
+}
+
 export interface FinderRun {
 	run_id: string;
 	title: string;
@@ -239,20 +302,30 @@ export interface FinderRun {
 	state: FinderRunState;
 	part: FinderPart | null;
 	plan: FinderPlan;
+	identity: FinderIdentity;
 	ceiling: { percent: number; changed: FinderChanged | null };
+	/** The last burst with narrow dips: off unless a person asks for it. */
+	narrow_dips: FinderProtection;
+	/** The run's clock at the last status; `started_unix` lets a screen count on between two. */
+	clock: { started_unix: number | null; elapsed_s: number; driven_s: number; left_s: number };
+	playing: FinderPlaying | null;
+	/** The burst about to play; only between two bursts. */
+	next: FinderPrediction | null;
+	/** The bursts to come, the one about to play among them. */
+	upcoming: { asked_db: number; response_db: number; kind: FinderBurstKind }[];
 	protections: Record<FinderProtectionId, FinderProtection>;
 	progress: { next_db: number | null; levels_done: number; levels_planned: number; driven_s: number; left_s: number };
 	surveys: { part: FinderSurveyPart; started_unix: number; time_s: number; ceiling_s: number }[];
 	repeat: { reading: number; noise: number; current_below: number; changed_above: number } | null;
 	bursts: FinderBurst[];
 	resonances: FinderResonance[];
-	exposure: { driven_s: number; ceiling_s: number; budget_s: number | null; left_s: number | null; highest: FinderRms[] };
+	exposure: { driven_s: number; ceiling_s: number; budget_s: number; left_s: number; highest: FinderRms[] };
 	hold: FinderHold | null;
 	closing: { verdict: FinderClosingVerdict; label: string; message: string; reading: number | null; current_below: number | null; changed_above: number | null } | null;
 	model: FinderModel | null;
 	model_problem: string | null;
 	record: { folder: string; streams: boolean; problem: string | null } | null;
-	end: { outcome: FinderOutcome; message: string; emergency_stop: boolean; by: string | null; at_unix: number } | null;
+	end: FinderEnd | null;
 }
 
 export type FinderState = FinderRun | { run_id: null; state: 'none' };
@@ -297,6 +370,29 @@ export interface FinderFrf {
 	frequency_hz: number[];
 	/** Level 0 is the survey, whose `level_db` is null. */
 	levels: { level: number; level_db: number | null; magnitude: number[]; phase_deg: number[]; coherence: number[]; singular_values: number[][] }[];
+	/** The surveys after the first, which is level 0. */
+	surveys: { part: 'opening_survey_2' | 'closing_survey'; magnitude: number[]; phase_deg: number[]; coherence: number[]; singular_values: number[][] }[];
+}
+
+/** The running response at one gauge, as of the last status. */
+export interface FinderLive {
+	run_id: string;
+	gauge: number;
+	unit: string;
+	what: 'survey' | 'burst' | 'next_burst' | 'nothing';
+	part: FinderPart | null;
+	asked_db: number | null;
+	kind: FinderBurstKind | null;
+	/** The stage now playing, dB under the burst's own level. */
+	stage_db: number | null;
+	/** Frames averaged in what is measured. */
+	frames: number;
+	frequency_hz: number[];
+	asked: number[] | null;
+	predicted: number[] | null;
+	measured: number[] | null;
+	limit: number[] | null;
+	worst: { over_db: number; channel: number; hz: number } | null;
 }
 
 export interface FinderBurstSpectra {

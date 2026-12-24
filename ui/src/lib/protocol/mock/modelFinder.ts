@@ -1,8 +1,8 @@
 /**
  * Mock Model Finder (schema/PROTOCOL.md, "Model Finder"), on the mock control service's run slot
  * and controller seat: a plan from the ladder, two surveys, a burst to a level, and the closing
- * survey, each a few ticks long. `abruptAt` makes the burst with that number abrupt, which holds
- * the run until it is released. It refuses by the service's own reasons: hardware `simulator_only`,
+ * survey, each a few ticks long. `abruptAt` makes the burst with that number hold the run until it
+ * is released (`holdWhat` says as what), and `failsAs` ends the run at its first survey by name. It refuses by the service's own reasons: hardware `simulator_only`,
  * a ceiling over 75 percent in the setup `ceiling_needs_person`, an agent `person_only`. Every
  * number is synthetic, made only so the shell has something to draw; nothing here is the service's
  * plan, prediction or verdict.
@@ -13,9 +13,13 @@ import {
 	type FinderChanged,
 	type FinderCheck,
 	type FinderConfig,
+	type FinderEndReason,
+	type FinderHoldWhat,
 	type FinderLogEntry,
 	type FinderPart,
 	type FinderPlan,
+	type FinderPlaying,
+	type FinderPrediction,
 	type FinderProtectionId,
 	type FinderReleaseAction,
 	type FinderRun,
@@ -41,6 +45,10 @@ export type ModelFinderMockHost = Pick<ShockMockHost, 'speed' | 'own' | 'otherRu
 	recordFolder: (runId: string) => string;
 	/** The burst whose step is abrupt, from 1; none when absent. */
 	abruptAt?: number;
+	/** What that burst holds as; an abrupt step when absent. */
+	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over'>;
+	/** The first survey cannot be used, for this reason. */
+	failsAs?: FinderEndReason;
 	/** The connection is an agent's: what only a person may do is refused it. */
 	isAgent?: (conn: MockConnection) => boolean;
 };
@@ -59,6 +67,9 @@ const LABELS: Record<FinderProtectionId, [string, Record<string, number>]> = {
 	widened_dips: ['Widened Dips', { shift_percent: 4, slack_db: 3 }],
 	neighbor_bound: ['Bound Against Neighboring Lines', { octaves: 0.375, over_db: 10 }]
 };
+
+const NARROW_DIPS = { on: false, label: 'Last Burst with Narrow Dips', settings: { least_shift_percent: 1, carried_share: 1, growth_cap_db: 12 }, changed: null };
+const STAGES = [-6, -3, 0];
 
 export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMock {
 	let run: FinderRun | null = null;
@@ -118,7 +129,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			ceiling_db: round(ceiling_db),
 			burst: { frames: c.levels?.burst_frames ?? 32, time_s: PART_S, entry_db: [-6, -3] },
 			growth_cap_db: c.levels?.growth_cap_db ?? 3,
-			budget_s: c.levels?.exposure_budget_s ?? null,
+			budget_s: c.levels?.exposure_budget_s ?? round(3 * sum('ceiling_s')),
+			budget_from: c.levels?.exposure_budget_s == null ? 'plan' : 'configuration',
 			rows: list,
 			time_s: sum('time_s'),
 			full_level_s: sum('full_level_s'),
@@ -161,7 +173,13 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			state: 'configured',
 			part: null,
 			plan,
+			identity: { design: { name: config?.identity?.design?.name || config?.article || '', part_number: config?.identity?.design?.part_number, revision: config?.identity?.design?.revision }, unit: config?.identity?.unit?.serial ? { serial: config.identity.unit.serial } : null },
 			ceiling: { percent: plan.ceiling_percent, changed: null },
+			narrow_dips: { ...NARROW_DIPS },
+			clock: { started_unix: null, elapsed_s: 0, driven_s: 0, left_s: plan.time_s },
+			playing: null,
+			next: null,
+			upcoming: upcoming(plan, 0),
 			protections: Object.fromEntries(FINDER_PROTECTIONS.map((p) => [p, { on: true, label: LABELS[p][0], settings: LABELS[p][1], changed: null }])) as FinderRun['protections'],
 			progress: { next_db: plan.rows.find((r) => r.part === 'level')?.level_db ?? null, levels_done: 0, levels_planned: plan.rows.filter((r) => r.part === 'level').length, driven_s: 0, left_s: plan.time_s },
 			surveys: [],
@@ -179,10 +197,31 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	}
 	const update = (patch: Partial<FinderRun>) => {
 		if (run) run = { ...run, ...patch };
+		if (run) run = { ...run, clock: clockOf(run) };
 		send();
 	};
+	function clockOf(r: FinderRun): FinderRun['clock'] {
+		const { started_unix } = r.clock;
+		const driven_s = r.progress.driven_s + (r.state === 'running' && r.part !== 'noise' ? Math.min(clock, PART_S) : 0);
+		return { started_unix, elapsed_s: started_unix === null ? 0 : (r.end?.at_unix ?? Date.now() / 1000) - started_unix, driven_s, left_s: r.state === 'finished' ? 0 : Math.max(0, r.plan.time_s - driven_s) };
+	}
+	function upcoming(plan: FinderPlan, done: number): FinderRun['upcoming'] {
+		return plan.rows.filter((x) => x.part === 'level').slice(done).map((x) => ({ asked_db: x.level_db as number, response_db: x.response_db, kind: 'ladder' }));
+	}
+	function predictionOf(r: FinderRun, level: number): FinderPrediction {
+		const row = r.plan.rows.find((x) => x.part === 'level' && x.level_db === level) as FinderPlan['rows'][number];
+		return { asked_db: level, response_db: row.response_db, kind: 'ladder', gauges: r.plan.gauges.map((g) => ({ channel: g.channel, rms: round(amplitude(row.response_db)) })), drives: r.plan.drives.map((d) => ({ channel: d.channel, rms_v: round(0.4 * d.ceiling_vrms * amplitude(level)), ceiling_percent: round(40 * amplitude(level)) })), ratings: [], refused: [] };
+	}
+	function playingOf(r: FinderRun): FinderPlaying | null {
+		if (r.state !== 'running' || r.part !== 'climb') return null;
+		const level = levelsOf(r)[r.bursts.length];
+		const stage = Math.min(STAGES.length - 1, Math.floor((clock / PART_S) * STAGES.length));
+		const predicted = predictionOf(r, level);
+		return { asked_db: level, response_db: predicted.response_db, kind: 'ladder', stages_db: STAGES, stage, level_db: level + STAGES[stage], settling: false, frames: 1, frames_planned: 8, burst_frames: 8 * stage + 1, burst_frames_planned: 8 * STAGES.length, held: null, time_s: clock, ceiling_s: 0, highest: { over_db: -7.5, channel: r.plan.gauges[0].channel, hz: 143, frames: 2, stage_db: STAGES[stage] }, predicted };
+	}
+	const levelsOf = (r: FinderRun) => r.plan.rows.filter((x) => x.part === 'level').map((x) => x.level_db as number);
 
-	function finish(outcome: NonNullable<FinderRun['end']>['outcome'], message: string, by: string | null, emergency = false) {
+	function finish(outcome: NonNullable<FinderRun['end']>['outcome'], message: string, by: string | null, emergency = false, reason: FinderEndReason | null = null) {
 		if (!run) return;
 		if (timer) clearInterval(timer);
 		timer = null;
@@ -192,10 +231,13 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			state: 'finished',
 			part: null,
 			hold: null,
+			playing: null,
+			next: null,
+			upcoming: [],
 			progress: { ...run.progress, left_s: 0 },
 			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
-			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : 'The opening surveys were not both measured.',
-			end: { outcome, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000 }
+			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : outcome === 'failed' ? 'A run that failed stores no model.' : 'The opening surveys were not both measured.',
+			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null }
 		});
 		say('end', message);
 	}
@@ -203,7 +245,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	function burst(level: number): FinderBurst {
 		const r = run as FinderRun;
 		const n = r.bursts.length + 1;
-		const abrupt = host.abruptAt === n;
+		const holds = host.abruptAt === n ? (host.holdWhat ?? 'abrupt') : null;
+		const abrupt = holds === 'abrupt';
 		const row = r.plan.rows.find((x) => x.part === 'level' && x.level_db === level) ?? r.plan.rows[2];
 		const watched = r.plan.gauges.filter((g) => g.role !== 'monitor');
 		return {
@@ -221,8 +264,12 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			headroom: watched.map((g) => ({ channel: g.channel, headroom_db: round(2.5 - level), hz: 143 })),
 			worst_measured: null,
 			worst_expected: null,
+			highest: holds === 'far_over' ? { over_db: 7.5, channel: watched[0].channel, hz: 143, frames: 2, stage_db: 0 } : { over_db: round(level - 2.5), channel: watched[0].channel, hz: 143, frames: 2, stage_db: 0 },
+			over_limit: { time_s: holds === 'far_over' ? 0.5 : 0, equivalents: [4, 8].map((exponent) => ({ exponent, seconds: holds === 'far_over' ? 2 * exponent : 0 })) },
 			lowered_lines: { neighbor_bound: 0, widened_dips: 6, growth_cap: 0, response_limits: 0 },
-			verdict: abrupt
+			verdict: holds === 'not_judged'
+				? { what: 'not_judged', label: 'Not Judged', message: 'The averages scattered too much to tell a smooth change with level from an abrupt one.', reasons: ['the averages at gauge 1 scatter by 2.1 dB'], error_rms_db: [2.1], away_rms_db: [2], share_of_bound: 0, half_step: false }
+				: abrupt
 				? { what: 'abrupt', label: 'Abrupt', message: 'The response jumped between two levels.', reasons: ['A resonance moved from 141.0 Hz to 134.0 Hz.'], error_rms_db: [3.5], away_rms_db: [2], share_of_bound: 1.6, half_step: false }
 				: { what: 'as_predicted', label: 'As Predicted', message: 'The response matched its prediction.', reasons: [], error_rms_db: [0.26], away_rms_db: [0.2], share_of_bound: 0.2, half_step: false }
 		};
@@ -234,25 +281,33 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		const part = queue.shift() as FinderPart;
 		const at_unix = Date.now() / 1000;
 		if (part === 'climb') {
-			const levels = r.plan.rows.filter((x) => x.part === 'level').map((x) => x.level_db as number);
+			const levels = levelsOf(r);
 			const b = burst(levels[r.bursts.length]);
 			const driven_s = r.progress.driven_s + PART_S;
 			const ceiling_s = round(r.exposure.ceiling_s + b.ceiling_s);
 			const more = levels[b.n] ?? null;
-			run = { ...r, bursts: [...r.bursts, b], progress: { ...r.progress, next_db: more, levels_done: b.n, driven_s, left_s: r.progress.left_s - PART_S }, exposure: { ...r.exposure, driven_s, ceiling_s, left_s: r.exposure.budget_s === null ? null : r.exposure.budget_s - ceiling_s, highest: b.controls.map((c) => ({ channel: c.channel, rms: c.measured_rms ?? 0 })) } };
+			run = { ...r, playing: null, upcoming: upcoming(r.plan, b.n), bursts: [...r.bursts, b], progress: { ...r.progress, next_db: more, levels_done: b.n, driven_s, left_s: r.progress.left_s - PART_S }, exposure: { ...r.exposure, driven_s, ceiling_s, left_s: round(r.exposure.budget_s - ceiling_s), highest: b.controls.map((c) => ({ channel: c.channel, rms: c.measured_rms ?? 0 })) } };
 			say('burst', `burst ${b.n}: ${b.outcome.message} ${b.verdict?.label}.`);
-			if (b.verdict?.what === 'abrupt') {
+			const what = host.abruptAt === b.n ? (host.holdWhat ?? 'abrupt') : null;
+			if (what) {
 				if (timer) clearInterval(timer);
 				timer = null;
-				queue = [more === null ? 'closing_survey' : 'climb'];
-				return update({ state: 'held', hold: { what: 'abrupt', message: 'The last step was abrupt. The drives are at zero until a person releases the run.', reasons: b.verdict.reasons, part: 'climb', since_unix: at_unix, actions: ['continue', 'end_climb'] } });
+				queue = [more === null || what === 'far_over' ? 'closing_survey' : 'climb'];
+				if (what === 'far_over') outcome = 'climb_ended';
+				const said = { abrupt: 'The last step was abrupt.', not_judged: 'The last step could not be judged.', far_over: 'A burst read far over a response limit.' }[what];
+				return update({ state: 'held', hold: { what, message: `${said} The drives are at zero until a person releases the run.`, reasons: what === 'far_over' ? ['Gauge 1 read 7.5 dB over its limit at 143.00 Hz, over 2 frames at the level asked for.'] : (b.verdict?.reasons ?? []), part: 'climb', since_unix: at_unix, actions: ['continue', 'end_climb'] } });
 			}
 			queue = [more === null ? 'closing_survey' : 'climb'];
 		} else if (part !== 'noise') {
 			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: { verdict: 'current', label: 'Current', message: 'The closing survey matches the opening one.', reading: 1.6, current_below: 5, changed_above: 10 } } : {}) };
 		}
+		if (part === 'opening_survey_1' && host.failsAs) return finish('failed', 'The run could not go on: The gauges do not follow the drives.', null, true, host.failsAs);
 		if (!queue.length) return finish(outcome, outcome === 'completed' ? 'The climb reached its ceiling.' : 'The climb was ended at a hold.', null);
-		update({ part: queue[0] });
+		clock = 0;
+		run = { ...(run as FinderRun), part: queue[0] };
+		// the state between two bursts carries the prediction of the one about to play
+		if (queue[0] === 'climb') update({ next: predictionOf(run, levelsOf(run)[run.bursts.length]) });
+		update({ next: null, playing: playingOf(run), upcoming: upcoming(run.plan, run.bursts.length + (queue[0] === 'climb' ? 1 : 0)) });
 	}
 	let outcome: 'completed' | 'climb_ended' = 'completed';
 
@@ -260,7 +315,11 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		clock = 0;
 		timer = setInterval(() => {
 			clock += (TICK_MS / 1000) * host.speed;
-			if (clock < PART_S) return;
+			if (clock < PART_S) {
+				const now = run && playingOf(run);
+				if (now && now.stage !== run?.playing?.stage) update({ playing: now });
+				return;
+			}
 			clock = 0;
 			partDone();
 		}, TICK_MS);
@@ -317,7 +376,18 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				person(conn);
 				const r = need('set_protection', 'configured');
 				const id = params.protection as FinderProtectionId;
+				if (params.on !== true && r.narrow_dips.on) refuse('config_invalid', 'The last burst with narrow dips needs every protection on. Turn it off first.');
 				update({ protections: { ...r.protections, [id]: { ...r.protections[id], on: params.on === true, changed: change(params, conn) } } });
+				return { state: run, check };
+			},
+			'model_finder.set_narrow_dips': (params, conn) => {
+				host.own(conn);
+				person(conn);
+				const r = need('set_narrow_dips', 'configured');
+				const on = params.on === true;
+				const changed = change(params, conn);
+				if (on && FINDER_PROTECTIONS.some((p) => !r.protections[p].on)) refuse('config_invalid', 'The last burst with narrow dips needs every protection on.');
+				update({ narrow_dips: { ...r.narrow_dips, on, changed } });
 				return { state: run, check };
 			},
 			'model_finder.arm': (_params, conn) => {
@@ -334,7 +404,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				need('start', 'armed');
 				outcome = 'completed';
 				queue = ['noise', 'opening_survey_1', 'opening_survey_2', 'climb'];
-				update({ state: 'running', part: 'noise' });
+				update({ state: 'running', part: 'noise', clock: { ...(run as FinderRun).clock, started_unix: Date.now() / 1000 } });
 				play();
 				return run;
 			},
@@ -350,7 +420,9 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 					outcome = 'climb_ended';
 				}
 				say('operator', `released with ${action}: ${reason}`);
-				update({ state: 'running', hold: null, part: queue[0] });
+				clock = 0;
+				const on = { ...(run as FinderRun), state: 'running' as const, part: queue[0] };
+				update({ state: 'running', hold: null, part: queue[0], playing: playingOf(on), upcoming: queue[0] === 'climb' ? upcoming(on.plan, on.bursts.length + 1) : [] });
 				play();
 				return run;
 			},
@@ -389,7 +461,19 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 					const mag = frequency_hz.map((f) => 1 / Math.hypot(1 - (f / f0) ** 2, (0.05 * f) / f0));
 					return { level, level_db, magnitude: mag, phase_deg: frequency_hz.map((f) => (-180 / Math.PI) * Math.atan2((0.05 * f) / f0, 1 - (f / f0) ** 2)), coherence: frequency_hz.map(() => 0.99), singular_values: r.plan.drives.map((_, k) => mag.map((m) => m / (k + 1))) };
 				});
-				return { run_id: r.run_id, gauge: params.gauge, drive: params.drive, unit: 'g/V', frequency_hz, levels };
+				return { run_id: r.run_id, gauge: params.gauge, drive: params.drive, unit: 'g/V', frequency_hz, levels, surveys: r.surveys.slice(1).map(({ part }) => ({ part, magnitude: levels[0].magnitude.map((m) => 1.01 * m), phase_deg: levels[0].phase_deg, coherence: levels[0].coherence, singular_values: levels[0].singular_values })) };
+			},
+			'model_finder.live': (params) => {
+				if (!run) return refuse('not_configured', 'No Model Finder run is configured.');
+				const r = run;
+				const g = r.plan.gauges.find((x) => x.channel === params.gauge);
+				if (!g) return refuse('no_such_channel', `Channel ${params.gauge} is not a gauge of the run.`);
+				const p = r.playing ?? r.next;
+				const survey = r.state === 'running' && !!r.part?.includes('survey');
+				const what = r.playing ? 'burst' : r.next ? 'next_burst' : survey ? 'survey' : 'nothing';
+				const frequency_hz = Array.from({ length: 120 }, (_, i) => 20 + 8 * i);
+				const level = p ? amplitude(p.response_db + (r.playing ? STAGES[r.playing.stage] : 0)) ** 2 * 0.001 : 1e-5;
+				return { run_id: r.run_id, gauge: g.channel, unit: 'g²/Hz', what, part: r.part, asked_db: p?.asked_db ?? null, kind: p?.kind ?? null, stage_db: r.playing ? STAGES[r.playing.stage] : null, frames: r.playing || survey ? 4 : 0, frequency_hz, asked: p && g.role === 'control' ? frequency_hz.map(() => level) : null, predicted: p ? frequency_hz.map(() => level) : null, measured: r.playing || survey ? frequency_hz.map((_, i) => level * (1 + 0.2 * Math.sin(i))) : null, limit: g.role === 'monitor' ? null : frequency_hz.map(() => 0.004), worst: r.playing ? { over_db: -7.5, channel: g.channel, hz: 143 } : null };
 			},
 			'model_finder.burst': (params) => {
 				const b = run?.bursts.find((x) => x.n === params.burst);

@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
 	 * The climb, on one fixed screen with Stop and Abort always on top. Left: the frequency response
-	 * at every level over each other, and one finished burst against its prediction. Right: the steps
-	 * with each verdict by word and shape, how far each gauge stays under its limit, what the article
-	 * has seen, the resonances and the protections. A hold or the end comes first. The service sends
-	 * a burst's numbers when it ends, so the one playing is shown as playing and nothing more.
+	 * at every level or survey over each other, and one finished burst against its prediction, under
+	 * what plays now. Right: the steps with each verdict by word and shape and the bursts to come, how
+	 * far each gauge stays under its limit, what the article has seen, the resonances and the
+	 * protections. A hold or the end comes first.
 	 */
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { timeWords } from '$lib/model/modelWords';
@@ -16,10 +16,11 @@
 	import FinderEndCard from './FinderEndCard.svelte';
 	import FinderHere from './FinderHere.svelte';
 	import FinderHoldCard from './FinderHoldCard.svelte';
+	import FinderPlaying from './FinderPlaying.svelte';
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { burstView, FRF_SHOWN, frfView, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetWords, FINDER_PART_WORDS, playingNow, shortLevel, verdictMark } from './finderWords';
+	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
+	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, FINDER_PART_WORDS, overWords, playingNow, shortLevel, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -39,13 +40,15 @@
 	};
 
 	let what = $state<FrfShown>('magnitude');
-	const frf = $derived(finder.frf && finder.frf.run_id === s?.run_id ? frfView(finder.frf, what) : null);
+	/** Every level, or the surveys, which are all at the same low level. */
+	let over = $state<FrfOver>('levels');
+	const measuredFrf = $derived(finder.frf && finder.frf.run_id === s?.run_id ? finder.frf : null);
+	const frf = $derived(measuredFrf ? frfView(measuredFrf, what, over) : null);
 	const spectra = $derived(finder.spectra && finder.spectra.run_id === s?.run_id && finder.spectra.burst === burst?.n ? finder.spectra : null);
 	const drawn = $derived(spectra ? burstView(spectra, name(spectra.gauge)) : null);
 
-	/** Planned levels the climb has not come to: those over the last level reached. */
-	const next = $derived(s?.progress.next_db ?? null);
-	const later = $derived(plan && s && s.state !== 'finished' && next !== null ? plan.rows.filter((r) => r.part === 'level' && (r.level_db ?? 0) >= next) : []);
+	/** The bursts still to come, the service's own list: half steps and levels tried again are in it. The one about to play has a line of its own. */
+	const later = $derived((s?.upcoming ?? []).slice(s?.next ? 1 : 0));
 	const surveyed = (part: string) => s?.surveys.find((x) => x.part === part);
 	/** The latest finished burst that left a level: what the headroom shown is of. */
 	const measured = $derived(s?.bursts.findLast((b) => b.headroom.length > 0) ?? null);
@@ -62,8 +65,8 @@
 {#snippet nums()}
 	<div><dt>Part</dt><dd data-testid="run-part">{s?.part ? FINDER_PART_WORDS[s.part] : '-'}</dd></div>
 	<div><dt>Levels</dt><dd class="num" data-testid="run-levels">{s ? `${s.progress.levels_done} of ${s.progress.levels_planned}` : '-'}</dd></div>
-	<div><dt>Driven</dt><dd class="num" data-testid="run-driven">{s ? timeWords(s.progress.driven_s) : '-'}</dd></div>
-	<div><dt>Left</dt><dd class="num" data-testid="run-left">{s ? timeWords(s.progress.left_s) : '-'}</dd></div>
+	<div><dt>Driven</dt><dd class="num" data-testid="run-driven">{s ? timeWords(s.clock.driven_s) : '-'}</dd></div>
+	<div><dt>Still to Drive</dt><dd class="num" data-testid="run-left">{s ? timeWords(s.clock.left_s) : '-'}</dd></div>
 {/snippet}
 
 <div class="climb" data-testid="mf-run" data-state={s?.state ?? 'none'} data-part={s?.part ?? ''}>
@@ -77,15 +80,18 @@
 		{:else}
 			<div class="cols">
 				<div class="col">
+					<FinderPlaying {finder} {name} />
 					<section class="aq-panel" aria-labelledby="mf-frf-t">
 						<div class="aq-head wrap">
-							<h2 id="mf-frf-t">Frequency Response by Level</h2>
+							<h2 id="mf-frf-t">Frequency Response by {over === 'levels' ? 'Level' : 'Survey'}</h2>
+							<div class="aq-seg sm" role="radiogroup" aria-label="What is compared"><button role="radio" aria-checked={over === 'levels'} onclick={() => (over = 'levels')} data-testid="mf-frf-levels">Levels</button><button role="radio" aria-checked={over === 'surveys'} onclick={() => (over = 'surveys')} title="The opening survey, its repeat and the closing one" data-testid="mf-frf-surveys">Surveys</button></div>
 							<label>Gauge <select class="field" value={finder.gauge?.channel} onchange={(e) => (finder.shown.gauge = Number(e.currentTarget.value))} data-testid="mf-gauge">{#each finder.gauges as g (g.channel)}<option value={g.channel}>{g.channel}, {g.label}</option>{/each}</select></label>
 							<label>Drive <select class="field" value={finder.drive?.channel} onchange={(e) => (finder.shown.drive = Number(e.currentTarget.value))} data-testid="mf-drive">{#each plan?.drives ?? [] as d (d.channel)}<option value={d.channel}>{d.channel}, {d.label}</option>{/each}</select></label>
 							<div class="aq-seg sm" role="radiogroup" aria-label="What is drawn">{#each FRF_SHOWN as x (x.id)}<button role="radio" aria-checked={what === x.id} onclick={() => (what = x.id)} data-testid="mf-frf-{x.id}">{x.label}</button>{/each}</div>
 						</div>
 						{#if frf}
-							<div class="plot" data-testid="mf-frf" data-levels={finder.frf?.levels.length}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} scaleToggle scaleOf="model_finder_frf" /></div>
+							<div class="plot" data-testid="mf-frf" data-levels={measuredFrf?.levels.length} data-surveys={(measuredFrf?.surveys.length ?? 0) + 1}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} scaleToggle scaleOf="model_finder_frf" /></div>
+							{#if over === 'surveys'}<p class="aq-small aq-muted" data-testid="mf-surveys-said">{s.repeat ? `The two opening surveys differ by ${fixed(s.repeat.reading)}%; averaging alone gives ${fixed(s.repeat.noise)}%. The run holds for a person when they differ by more than ${fixed(s.repeat.changed_above)}% and averaging does not explain it.` : 'The repeat is drawn over the first survey when it ends.'}</p>{/if}
 							{#if what === 'singular'}<p class="aq-small aq-muted">The response from all drives to all controls, one line to a drive direction.</p>{/if}
 						{:else}<p class="say">{finder.frfError ?? 'The response is shown once the first survey ends.'}</p>{/if}
 					</section>
@@ -95,7 +101,6 @@
 							<h2 id="mf-burst-t">Burst Against Its Prediction</h2>
 							{#if burst}<label>Burst <select class="field" value={finder.shown.burst ?? 'latest'} onchange={(e) => (finder.shown.burst = e.currentTarget.value === 'latest' ? null : Number(e.currentTarget.value))} data-testid="mf-burst-pick"><option value="latest">Latest</option>{#each s.bursts as b (b.n)}<option value={b.n}>{b.n}, {shortLevel(b.asked_db)}</option>{/each}</select></label>{/if}
 						</div>
-						{#if playing && s.part === 'climb'}<p class="playing" data-testid="mf-burst-playing">{playing.title}. {playing.line}</p>{/if}
 						{#if burst}
 							{#if drawn}
 								<div class="plot" data-testid="mf-burst-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} showTitle minHeight={190} scaleToggle scaleOf="model_finder_burst" /></div>
@@ -112,6 +117,7 @@
 									<tbody>{#each burst.drives as d (d.channel)}<tr><td>{name(d.channel)}</td><td class="num">{fixed(d.rms_v)}</td><td class="num">{fixed(d.ceiling_percent)}%</td></tr>{/each}</tbody>
 								</table>
 							</div>
+							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">Highest at any time in the burst: {name(burst.highest.channel)}, {overWords(burst.highest.over_db)} its limit at {fixed(burst.highest.hz, 4)} Hz.{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}Over a limit for {timeWords(burst.over_limit.time_s)}, which is as hard on the article as {burst.over_limit.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}.{/if}</p>{/if}
 							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small next">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
 						{:else}<p class="say">No burst has ended yet.</p>{/if}
 					</section>
@@ -134,7 +140,7 @@
 								</li>
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playing.title}</span><span class="now">{playing.line}</span></li>{/if}
-							{#each later as r, i (i)}{#if !(playing && s.part === 'climb' && i === 0 && !s.bursts.at(-1)?.verdict?.half_step)}<li class="later"><span class="lev">{shortLevel(r.level_db)}</span><span class="said">Planned, {timeWords(r.time_s)}</span></li>{/if}{/each}
+							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
 							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="said">{s.closing.label}</span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{s.state === 'finished' ? 'Not played' : 'Not yet'}</span>{/if}</li>
 						</ol>
 					</section>
@@ -159,6 +165,7 @@
 							<div><dt>At the ceiling</dt><dd class="num" data-testid="mf-exposure">{budgetWords(s.exposure)}</dd></div>
 							{#each s.exposure.highest as h (h.channel)}<div><dt>Highest, {name(h.channel)}</dt><dd class="num">{fixed(h.rms)} {plan?.gauges.find((g) => g.channel === h.channel)?.unit ?? ''} rms</dd></div>{/each}
 						</dl>
+						{#if plan}<p class="aq-small aq-muted" data-testid="mf-budget-from">The budget is {budgetFrom(plan)}.</p>{/if}
 						{#if s.exposure.budget_s}<div class="bar budget" role="meter" aria-label="Exposure budget spent" aria-valuemin="0" aria-valuemax={s.exposure.budget_s} aria-valuenow={s.exposure.ceiling_s}><i style:width={share(s.exposure.ceiling_s, s.exposure.budget_s)}></i></div>{/if}
 					</section>
 
@@ -175,7 +182,7 @@
 					{/if}
 
 					<section class="aq-panel" aria-labelledby="mf-rprot-t"><div class="aq-head"><h2 id="mf-rprot-t">Protections</h2></div><FinderProtections {finder} />
-						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}.</p>
+						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}. Last burst with narrow dips: {s.narrow_dips.on ? `on, turned on by ${s.narrow_dips.changed?.by ?? 'a person'}` : 'off'}.</p>
 					</section>
 					{#if finder.record && s.state !== 'finished'}<section class="aq-panel"><RunRecordLine record={finder.record} ended={false} /></section>{/if}
 					{#if finder.log.length}
@@ -246,18 +253,10 @@
 		color: var(--text-2);
 	}
 
-	.playing,
 	.now {
 		margin: 0;
 		font-size: var(--text-sm);
 		color: var(--text-1);
-	}
-
-	.playing {
-		margin-bottom: var(--sp-2);
-		padding: var(--sp-1) var(--sp-2);
-		border: 1px dashed var(--line-3);
-		border-radius: var(--radius-sm);
 	}
 
 	.wide {

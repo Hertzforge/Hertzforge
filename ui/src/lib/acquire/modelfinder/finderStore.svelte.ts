@@ -19,10 +19,12 @@ import {
 	type FinderBurstSpectra,
 	type FinderCheck,
 	type FinderCheckResult,
+	type FinderConfig,
 	type FinderConfigResult,
 	type FinderConfigureResult,
 	type FinderFrf,
 	type FinderGauge,
+	type FinderLive,
 	type FinderLogEntry,
 	type FinderLogResult,
 	type FinderProtectionId,
@@ -39,7 +41,7 @@ import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
-import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
+import { finderActions, finderIsLive, finderPrimary, narrowDipsAction, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
@@ -97,6 +99,11 @@ export class ModelFinderStore {
 	frfError = $state<string | null>(null);
 	spectra = $state.raw<FinderBurstSpectra | null>(null);
 	spectraError = $state<string | null>(null);
+	/** The running response at the gauge on show, while something plays. */
+	live = $state.raw<FinderLive | null>(null);
+	/** This computer's time at which the run's clock read zero, ms; null before it starts. */
+	private zeroMs = $state<number | null>(null);
+	private tick = $state(Date.now());
 
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
@@ -104,6 +111,10 @@ export class ModelFinderStore {
 	syncError = $state<string | null>(null);
 
 	private built = new Map<string, MimoReferenceResult>();
+	/** Counts what `built` holds, so what is derived from it follows. */
+	private builtCount = $state(0);
+	private reading = false;
+	private readAgain = false;
 	private checkSeq = 0;
 	private frfSeq = 0;
 	private spectraSeq = 0;
@@ -191,6 +202,18 @@ export class ModelFinderStore {
 	}
 
 	readonly key = $derived.by(() => draftKey(this.setup, this.rows));
+	/** The configuration the draft makes; null while a test has no reference, or none is built from its tables yet. */
+	readonly wire = $derived.by((): FinderConfig | null => {
+		void this.builtCount;
+		const d = $state.snapshot(this.setup) as FinderDraft;
+		if (errorCount(this.local) > 0) return null;
+		const controls = finderChannels(this.rows, d).controls;
+		const list = d.tests.map((t) => {
+			const params = buildParams(d, t, controls);
+			return (params ? this.built.get(canonical(params))?.reference : t.held?.reference) ?? null;
+		});
+		return list.every((r) => r !== null) ? toFinderConfig(d, this.rows, list as MimoReference[]) : null;
+	});
 	readonly local = $derived.by((): FieldErrors => localErrors(this.setup, this.rows));
 
 	/** The dry run for the draft, the applied table and the station as they stand, or null. */
@@ -319,11 +342,16 @@ export class ModelFinderStore {
 		};
 	}
 
-	/** The service sends no level of the burst playing and no run clock: the header has numbers of its own. */
+	/** The header has its own word for the level: this one is under the climb's ceiling. */
 	readonly frame = null;
 	readonly levelHidden = true;
-	readonly clockHidden = true;
-	readonly elapsed = null;
+
+	/** Seconds since the start, holds included. The service sends no state during a hold, so the clock counts on here until the end. */
+	get elapsed(): number | null {
+		const n = this.now;
+		if (!n || this.zeroMs === null) return null;
+		return n.state === 'finished' ? n.clock.elapsed_s : Math.max(n.clock.elapsed_s, (this.tick - this.zeroMs) / 1000);
+	}
 	readonly outcomeWords = FINDER_OUTCOME_WORDS;
 	readonly stateWords = FINDER_CHIP_WORDS;
 	readonly phaseWords = FINDER_PHASE_WORDS;
@@ -380,6 +408,18 @@ export class ModelFinderStore {
 				untrack(() => this.write(SETUP_KEY, d));
 			});
 			recheckOnChange(this, this.drafts);
+			$effect(() => {
+				if (!this.isLive) return;
+				const timer = setInterval(() => (this.tick = Date.now()), 500);
+				return () => clearInterval(timer);
+			});
+			// the running response is new with every state the service sends
+			$effect(() => {
+				const n = this.now;
+				const gauge = this.gauge?.channel;
+				const plays = n?.state === 'running' && n.part !== 'noise' && this.step === 'run' && gauge !== undefined;
+				untrack(() => (plays ? void this.loadLive() : (this.live = null)));
+			});
 			// the frequency responses gain a level with each survey and each burst that ends
 			$effect(() => {
 				const n = this.now;
@@ -412,14 +452,31 @@ export class ModelFinderStore {
 		if (regresses(was, s)) return;
 		this.status = s;
 		const id = s.run_id;
+		this.countFrom(isFinderRun(s) ? s : null, was);
 		if (was?.run_id !== id) {
 			this.frf = null;
 			this.spectra = null;
+			this.live = null;
 			this.shown.burst = null;
 			if (id) void this.readServed();
 		}
 		if (id !== this.logRun) void this.loadLog(id);
 		if (finderIsLive(s) && !finderIsLive(was) && this.step === 'setup') this.step = 'run';
+	}
+
+	/**
+	 * Where the run's clock reads zero on this computer. A state may be old when it is read (none is
+	 * sent during a hold), which can only put the zero late, so the earliest one seen stands.
+	 */
+	private countFrom(s: FinderRun | null, was: FinderRun | null) {
+		this.tick = Date.now();
+		if (!s || s.clock.started_unix === null) {
+			this.zeroMs = null;
+			return;
+		}
+		const same = was?.run_id === s.run_id && this.zeroMs !== null;
+		const zero = this.tick - 1000 * s.clock.elapsed_s;
+		this.zeroMs = Math.min(zero, same ? (this.zeroMs as number) : 1000 * s.clock.started_unix);
 	}
 
 	private addLog(entries: FinderLogEntry[]) {
@@ -461,6 +518,29 @@ export class ModelFinderStore {
 			const r = toRefusal('Read the responses', err);
 			// before the first survey is done there is nothing to draw, which the plot says itself
 			this.frfError = r.reason === 'nothing_measured' ? null : r.message;
+		}
+	}
+
+	/** Read the running response at the gauge on show. One is asked for at a time: a state that comes meanwhile asks once more after it. */
+	async loadLive(): Promise<void> {
+		if (this.reading) {
+			this.readAgain = true;
+			return;
+		}
+		this.reading = true;
+		try {
+			do {
+				this.readAgain = false;
+				const [run, gauge] = [this.now?.run_id, this.gauge?.channel];
+				if (!run || gauge === undefined) break;
+				const res = await this.control.request<FinderLive>('model_finder.live', { gauge });
+				if (this.now?.run_id === run && this.now.state === 'running' && this.gauge?.channel === gauge) this.live = res;
+			} while (this.readAgain);
+		} catch {
+			// the next state asks again; what is drawn is not left to look live
+			this.live = null;
+		} finally {
+			this.reading = false;
 		}
 	}
 
@@ -533,6 +613,7 @@ export class ModelFinderStore {
 					res = await this.control.request<MimoReferenceResult>('mimo_random.reference.build_breakpoints', params as unknown as Record<string, unknown>);
 					if (this.built.size > 40) this.built.clear();
 					this.built.set(key, res);
+					this.builtCount++;
 				}
 				if (!res.reference) errors[k] = res.errors.length ? res.errors.map((e) => e.message) : ['The service could not build this reference.'];
 				return res.reference;
@@ -662,6 +743,17 @@ export class ModelFinderStore {
 	async setProtection(protection: FinderProtectionId, on: boolean, reason: string): Promise<boolean> {
 		if (!this.setting.enabled || !reason.trim()) return false;
 		return this.change('Change the Protection', 'model_finder.set_protection', { protection, on, reason: reason.trim() });
+	}
+
+	/** Play the last level once more with narrow dips, or not: a person's act, with a reason. */
+	async setNarrowDips(on: boolean, reason: string): Promise<boolean> {
+		if (!narrowDipsAction(this.verbContext, on).enabled || !reason.trim()) return false;
+		return this.change('Change the Last Burst', 'model_finder.set_narrow_dips', { on, reason: reason.trim() });
+	}
+
+	/** Whether the last burst with narrow dips can be switched now, and why not. */
+	narrowDips(on: boolean): ActionState {
+		return narrowDipsAction(this.verbContext, on);
 	}
 
 	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. */

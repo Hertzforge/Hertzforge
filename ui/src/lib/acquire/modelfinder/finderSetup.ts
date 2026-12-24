@@ -165,8 +165,8 @@ export function draftKey(d: FinderDraft, rows: ChannelRow[]): string {
 	return canonical(toFinderConfig(d, rows, d.tests.map((t) => (buildParams(d, t, controls) ?? t.held?.reference ?? null) as unknown as MimoReference)));
 }
 
-/** The draft of a configuration the service holds. Its references stay as they are. */
-export function fromFinderConfig(c: FinderConfig): FinderDraft {
+/** The draft of a configuration, from the service or a saved setup. Its references stay as they are. */
+export function fromFinderConfig(c: FinderConfig, from = 'From the setup the control service holds.'): FinderDraft {
 	const base = defaultFinderSetup();
 	const i = c.identity ?? {};
 	const text = (v: string | null | undefined) => v ?? '';
@@ -176,7 +176,7 @@ export function fromFinderConfig(c: FinderConfig): FinderDraft {
 		limits: Object.fromEntries((c.channels.limits ?? []).map((x) => [String(x.channel), x.ceiling])),
 		article_mass_lb: c.channels.article_mass_lb ?? 0,
 		estimation: { ...c.estimation },
-		tests: c.series.map((s) => ({ ...newTest(s.name), source: 'held', held: { reference: s.reference, from: 'From the setup the control service holds.' } })),
+		tests: c.series.map((s) => ({ ...newTest(s.name), source: 'held', held: { reference: s.reference, from } })),
 		levels: { ...base.levels, ...c.levels, exposure_budget_s: c.levels?.exposure_budget_s ?? null, ladder_db: [...(c.levels?.ladder_db ?? base.levels.ladder_db)] },
 		identity: {
 			design: text(i.design?.name),

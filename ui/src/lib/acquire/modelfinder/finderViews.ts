@@ -3,11 +3,11 @@
  * burst's spectrum beside its prediction and limit, and the frequency response at every level over
  * each other. Lines differ by dash as well as by color. Presentation only.
  */
-import type { FinderBurstSpectra, FinderFrf, FinderPlan } from '$lib/protocol/modelFinder';
+import type { FinderBurstSpectra, FinderFrf, FinderLive, FinderPlan } from '$lib/protocol/modelFinder';
 import type { Series, SpectrumView } from '$lib/protocol/types';
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { curveLook } from '$lib/model/modelWords';
-import { shortLevel } from './finderWords';
+import { FINDER_PART_WORDS, shortLevel } from './finderWords';
 
 const f64 = (v: ArrayLike<number>) => Float64Array.from(v);
 
@@ -55,28 +55,31 @@ export const BURST_LOOKS: Record<'measured' | 'predicted' | 'limit' | 'asked', S
 	asked: { color: '#8290a0', width: 1.4, dash: [9, 3, 2, 3], dashName: 'dash-dot' }
 };
 
-/** One finished burst at one gauge: measured solid, predicted dashed, the limit dotted, asked dash-dot. */
-export function burstView(b: FinderBurstSpectra, label: string): { view: SpectrumView; styles: SeriesOverride[] } {
+type Lines = Record<keyof typeof BURST_LOOKS, number[] | null>;
+
+/** What was measured solid, what was predicted dashed, the limit dotted, what was asked for dash-dot; a line that is not there is left out. */
+function against(b: Lines & { frequency_hz: number[]; unit: string }, title: string, pane: string): { view: SpectrumView; styles: SeriesOverride[] } {
 	const x = f64(b.frequency_hz);
-	const lines: [keyof typeof BURST_LOOKS, string, number[] | null][] = [
-		['measured', 'Measured', b.measured],
-		['predicted', 'Predicted', b.predicted],
-		['asked', 'Asked For', b.asked],
-		['limit', 'Limit', b.limit]
-	];
-	const shown = lines.filter((l): l is [keyof typeof BURST_LOOKS, string, number[]] => l[2] !== null);
+	const NAMES = [['measured', 'Measured'], ['predicted', 'Predicted'], ['asked', 'Asked For'], ['limit', 'Limit']] as const;
+	const shown = NAMES.filter(([k]) => b[k] !== null);
 	return {
 		view: {
 			view: 'spectrum',
-			title: `Burst ${b.burst} at ${label}`,
-			pane: 'Burst Against Its Prediction',
+			title,
+			pane,
 			x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
 			y: { label: 'PSD', unit: b.unit, scale: 'log' },
-			series: shown.map(([k, name, y]) => ({ name, role: k === 'measured' ? 'measured' : 'reference', x, y: f64(y) }))
+			series: shown.map(([k, name]) => ({ name, role: k === 'measured' ? 'measured' : 'reference', x, y: f64(b[k] as number[]) }))
 		},
 		styles: shown.map(([k]) => BURST_LOOKS[k])
 	};
 }
+
+/** One finished burst at one gauge. */
+export const burstView = (b: FinderBurstSpectra, label: string) => against(b, `Burst ${b.burst} at ${label}`, 'Burst Against Its Prediction');
+
+/** The running response at one gauge against its limit, or null when nothing plays. */
+export const liveView = (l: FinderLive, label: string) => (l.what === 'nothing' ? null : against(l, `Running Response at ${label}`, 'Playing Now'));
 
 export type FrfShown = 'magnitude' | 'phase' | 'coherence' | 'singular';
 export const FRF_SHOWN: { id: FrfShown; label: string }[] = [
@@ -86,19 +89,23 @@ export const FRF_SHOWN: { id: FrfShown; label: string }[] = [
 	{ id: 'singular', label: 'Singular Values' }
 ];
 
-/** The frequency response at every level measured, one line style to a level. */
-export function frfView(f: FinderFrf, what: FrfShown): { view: SpectrumView; styles: SeriesOverride[] } {
+/** What the frequency response is compared over: the levels of the climb, or the surveys, which are all at one level. */
+export type FrfOver = 'levels' | 'surveys';
+
+/** The frequency response at every level measured, or at every survey, one line style to each. */
+export function frfView(f: FinderFrf, what: FrfShown, over: FrfOver = 'levels'): { view: SpectrumView; styles: SeriesOverride[] } {
 	const x = f64(f.frequency_hz);
 	const series: Series[] = [];
 	const styles: SeriesOverride[] = [];
-	f.levels.forEach((l, i) => {
+	const curves = over === 'levels' ? f.levels.map((l) => ({ ...l, name: shortLevel(l.level_db) })) : [...f.levels.slice(0, 1).map((l) => ({ ...l, name: FINDER_PART_WORDS.opening_survey_1 })), ...f.surveys.map((s) => ({ ...s, name: FINDER_PART_WORDS[s.part] }))];
+	curves.forEach((l, i) => {
 		const lists = what === 'magnitude' ? [l.magnitude] : what === 'phase' ? [l.phase_deg] : what === 'coherence' ? [l.coherence] : l.singular_values;
 		lists.forEach((y, k) => {
-			// the legend names a level once: its other singular values share its line style
-			series.push({ name: k ? `${shortLevel(l.level_db)}, value ${k + 1}` : shortLevel(l.level_db), role: 'measured', x, y: f64(y) });
+			// the legend names a curve once: its other singular values share its line style
+			series.push({ name: k ? `${l.name}, value ${k + 1}` : l.name, role: 'measured', x, y: f64(y) });
 			styles.push(curveLook(i));
 		});
 	});
 	const y = { magnitude: { label: 'Magnitude', unit: f.unit, scale: 'log' }, phase: { label: 'Phase', unit: 'deg', scale: 'linear' }, coherence: { label: 'Multiple Coherence', unit: '', scale: 'linear' }, singular: { label: 'Singular Values', unit: '', scale: 'log' } } as const;
-	return { view: { view: 'spectrum', title: `Frequency Response, ${FRF_SHOWN.find((s) => s.id === what)?.label}`, pane: 'Frequency Response by Level', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: y[what], series }, styles };
+	return { view: { view: 'spectrum', title: `Frequency Response, ${FRF_SHOWN.find((s) => s.id === what)?.label}`, pane: over === 'levels' ? 'Frequency Response by Level' : 'Frequency Response by Survey', x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, y: y[what], series }, styles };
 }

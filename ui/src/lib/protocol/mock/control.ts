@@ -132,8 +132,12 @@ export interface ControlServerOptions {
 	mimoShockAbsoluteAbort?: boolean;
 	/** A MIMO TWR run's second rung trips: on the first control's envelope, or on the first limit channel's peak. */
 	mimoTwrTrip?: 'envelope' | 'limit';
-	/** The Model Finder burst whose step is abrupt, from 1: it holds the run. */
+	/** The Model Finder burst that holds the run, from 1. */
 	modelFinderAbruptAt?: number;
+	/** What that burst holds as; an abrupt step when absent. */
+	modelFinderHold?: 'abrupt' | 'not_judged' | 'far_over';
+	/** The Model Finder's first survey cannot be used, for this reason. */
+	modelFinderFails?: 'poor_coherence' | 'limit_in_noise' | 'control_gauge' | 'survey_too_low';
 	/** Every connection is an agent's to the Model Finder, which refuses it what only a person may do. */
 	modelFinderAgent?: boolean;
 	/** Where a Random or Sine run's folder is made (default `~/Hertzforge_Data`). */
@@ -1326,6 +1330,8 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		},
 		clientName,
 		abruptAt: options.modelFinderAbruptAt,
+		holdWhat: options.modelFinderHold,
+		failsAs: options.modelFinderFails,
 		isAgent: options.modelFinderAgent ? () => true : undefined,
 		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'model_finder')}`
 	});

@@ -192,4 +192,75 @@ describe('the Model Finder store', () => {
 		await expect(client.request('model_finder.arm')).rejects.toMatchObject({ reason: 'simulator_only' });
 		expect(mf.now?.state).toBe('configured');
 	});
+
+	it('reads the running response while a burst plays, and counts its clock on through a hold', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'not_judged', speed: 20 });
+		await applied(mf);
+		expect(mf.elapsed).toBeNull();
+		const stop = mf.watch();
+		await mf.start();
+		const seen = new Set<string>();
+		const t0 = Date.now();
+		while (mf.now?.state !== 'held' && Date.now() - t0 < 10000) {
+			if (mf.live) seen.add(mf.live.what);
+			if (mf.now?.playing) expect(mf.now.upcoming).toHaveLength(2);
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		expect([...seen]).toEqual(expect.arrayContaining(['survey', 'burst']));
+		expect(mf.live).toBeNull(); // nothing plays at a hold
+		expect(mf.now?.hold).toMatchObject({ what: 'not_judged', actions: ['continue', 'end_climb'] });
+		// no state comes during a hold, and the clock goes on
+		const [state, at] = [mf.now, mf.elapsed!];
+		await until(() => mf.elapsed! > at + 0.4);
+		expect(mf.now).toBe(state);
+		expect(await mf.releaseHold('end_climb', 'Too noisy.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.elapsed).toBe(mf.now!.clock.elapsed_s);
+		stop();
+	});
+
+	it('plays no higher level after a burst far over a limit, whichever word is given', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'far_over' });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(await mf.releaseHold('continue', 'Look at the closing survey.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.bursts.length, mf.now?.end?.outcome]).toEqual([1, 'climb_ended']);
+	});
+
+	it('ends by name when the first survey cannot be used', async () => {
+		const { mf } = await screen({ modelFinderFails: 'survey_too_low' });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'finished');
+		expect(mf.now?.end).toMatchObject({ outcome: 'failed', reason: 'survey_too_low' });
+		expect([mf.now?.model, mf.now?.bursts.length, mf.now?.identity.design.name]).toEqual([null, 0, 'Bracket']);
+	});
+
+	it('switches the last burst with narrow dips as a person with a reason, never beside a protection that is off, and starts every setup without it', async () => {
+		const { mf } = await screen();
+		await applied(mf);
+		expect(mf.now?.narrow_dips.on).toBe(false);
+		expect(await mf.setNarrowDips(true, ' ')).toBe(false);
+		expect(await mf.setNarrowDips(true, 'Nearer the level.')).toBe(true);
+		expect(mf.now?.narrow_dips).toMatchObject({ on: true, changed: { reason: 'Nearer the level.' } });
+		// the service's rule, in its words: a protection stays on while it is
+		expect(await mf.setProtection('neighbor_bound', false, 'why')).toBe(false);
+		expect(mf.refusal?.message).toMatch(/every protection on/);
+		expect(await mf.setNarrowDips(false, 'Not today.')).toBe(true);
+		expect(await mf.setProtection('neighbor_bound', false, 'why')).toBe(true);
+		expect(mf.narrowDips(true).enabled).toBe(false);
+		mf.setup.title = 'Another';
+		await applied(mf);
+		expect(mf.now?.narrow_dips.on).toBe(false);
+	});
+
+	it('refuses an agent the last burst with narrow dips by name', async () => {
+		const { mf } = await screen({ modelFinderAgent: true });
+		await applied(mf);
+		expect(await mf.setNarrowDips(true, 'why')).toBe(false);
+		expect(mf.refusal?.reason).toBe('person_only');
+		expect(mf.now?.narrow_dips.on).toBe(false);
+	});
 });

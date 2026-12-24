@@ -11,11 +11,12 @@
 	import NumberField from '../NumberField.svelte';
 	import { under } from '../setup';
 	import { db } from '../words';
+	import FinderNarrowDips from './FinderNarrowDips.svelte';
 	import FinderProtections from './FinderProtections.svelte';
 	import { parseLadder, SETUP_CEILING_MAX } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { planView } from './finderViews';
-	import { dateWords, FINDER_PART_WORDS } from './finderWords';
+	import { budgetFrom, dateWords, FINDER_PART_WORDS } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -27,7 +28,7 @@
 	const E = $derived(finder.fieldErrors);
 	const plan = $derived(finder.plan);
 	const drawn = $derived(plan ? planView(plan) : null);
-	const over = $derived(plan?.budget_s != null && plan.ceiling_s > plan.budget_s);
+	const over = $derived(!!plan && plan.ceiling_s > plan.budget_s);
 	const raised = $derived(finder.setupStatus === 'applied' ? (finder.now?.ceiling ?? null) : null);
 	const gate = $derived(finder.setting);
 	const shown = $derived(new Set(['ceiling_percent', 'ladder_db', 'burst_frames', 'growth_cap_db', 'exposure_budget_s'].flatMap((f) => E[`levels.${f}`] ?? [])));
@@ -83,7 +84,7 @@
 				<div class="aq-fields">
 					<NumberField id="mf-frames" label="Burst length" unit="frames" integer min={8} max={1024} bind:value={l.burst_frames} errors={E['levels.burst_frames'] ?? []} disabled={locked} testid="mf-frames" />
 					<NumberField id="mf-growth" label="Growth beyond the step" unit="dB" min={0} max={20} bind:value={l.growth_cap_db} errors={E['levels.growth_cap_db'] ?? []} disabled={locked} testid="mf-growth" />
-					<NumberField id="mf-budget" label="Exposure budget at the ceiling" unit="s" nullable="No budget" fallback={120} bind:value={l.exposure_budget_s} errors={E['levels.exposure_budget_s'] ?? []} disabled={locked} testid="mf-budget" />
+					<NumberField id="mf-budget" label="Exposure budget at the ceiling" unit="s" nullable="Three times the plan" fallback={120} bind:value={l.exposure_budget_s} errors={E['levels.exposure_budget_s'] ?? []} disabled={locked} testid="mf-budget" />
 				</div>
 				<p class="aq-small aq-muted aq-lead">After a step that depends on level, the run adds a half step by itself. After an abrupt one it holds for a person. Neither is in the plan.</p>
 			</div>
@@ -92,6 +93,10 @@
 		<section class="aq-panel" aria-labelledby="mf-prot-t">
 			<div class="aq-head"><h2 id="mf-prot-t">Protections</h2><span class="aq-sub">On for every new setup.</span></div>
 			<FinderProtections {finder} edit />
+		</section>
+		<section class="aq-panel" aria-labelledby="mf-narrow-t">
+			<div class="aq-head"><h2 id="mf-narrow-t">One More Burst</h2><span class="aq-sub">Off for every new setup.</span></div>
+			<FinderNarrowDips {finder} />
 		</section>
 	</div>
 
@@ -111,13 +116,13 @@
 						<thead><tr><th>Stage</th><th class="num">Level</th><th class="num">Response</th><th class="num">Control rms</th><th class="num">Time (s)</th><th class="num">At Ceiling (s)</th></tr></thead>
 						<tbody>
 							{#each plan.rows as r, i (i)}
-								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.part === 'level' ? db(r.level_db ?? 0, 1) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{rms(r.control_rms)}</td><td class="num">{r.time_s.toFixed(1)}</td><td class="num">{r.ceiling_s.toFixed(2)}</td></tr>
+								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.level_db !== null ? db(r.level_db ?? 0, 1) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{rms(r.control_rms)}</td><td class="num">{r.time_s.toFixed(1)}</td><td class="num">{r.ceiling_s.toFixed(2)}</td></tr>
 							{/each}
 							<tr class="total"><td colspan="4">Total</td><td class="num" data-testid="mf-plan-time">{plan.time_s.toFixed(1)}</td><td class="num" data-testid="mf-plan-ceiling">{plan.ceiling_s.toFixed(2)}</td></tr>
 						</tbody>
 					</table>
 				</div>
-				<p class="aq-small" data-testid="mf-plan-budget">{plan.budget_s === null ? 'No exposure budget is set.' : over ? `The plan needs ${timeWords(plan.ceiling_s)} at the ceiling and the budget is ${timeWords(plan.budget_s)}. The climb ends at the last level that fits.` : `Within the budget of ${timeWords(plan.budget_s)} at the ceiling.`}</p>
+				<p class="aq-small" data-testid="mf-plan-budget">{over ? `The plan needs ${timeWords(plan.ceiling_s)} at the ceiling and the budget is ${timeWords(plan.budget_s)}. The climb ends at the last level that fits.` : `Within the budget of ${timeWords(plan.budget_s)} at the ceiling, ${budgetFrom(plan)}.`}</p>
 				{#if plan.monitors_without_limit.length}<p class="aq-small">Measured with no limit: {plan.monitors_without_limit.length === 1 ? 'channel' : 'channels'} {plan.monitors_without_limit.join(', ')}.</p>{/if}
 			{:else}<p class="aq-small aq-muted">Nothing to show yet.</p>{/if}
 		</section>

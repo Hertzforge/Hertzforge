@@ -9,6 +9,7 @@
 	import { timeWords } from '$lib/model/modelWords';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import RunRecordEditor from '../RunRecordEditor.svelte';
+	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 	import type { ScreenState } from '../screen/screen.svelte';
 	import FinderArticle from './FinderArticle.svelte';
 	import FinderChannels from './FinderChannels.svelte';
@@ -36,7 +37,7 @@
 
 {#snippet nums()}
 	<div><dt>Levels</dt><dd class="num">{now ? `${now.progress.levels_done} of ${now.progress.levels_planned}` : '-'}</dd></div>
-	<div><dt>Left</dt><dd class="num">{now ? timeWords(now.progress.left_s) : '-'}</dd></div>
+	<div><dt>Still to Drive</dt><dd class="num">{now ? timeWords(now.clock.left_s) : '-'}</dd></div>
 {/snippet}
 
 {#snippet setup(section: string)}
@@ -48,7 +49,11 @@
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}
-	<FinderSummary {finder} onopen={open} onconfigure={() => tests.toConfigure()} />
+	<!-- One column beside the section: the frame's grid has a single cell for the summary. -->
+	<div class="side">
+		<SetupFileBar {app} module="model_finder" />
+		<FinderSummary {finder} onopen={open} onconfigure={() => tests.toConfigure()} />
+	</div>
 {/snippet}
 
 {#snippet run()}
@@ -72,3 +77,12 @@
 	proceedTitle="Apply the setup, which the control service checks and plans, and show the climb: start from there."
 	{abortKeys}
 />
+
+<style>
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		min-width: 0;
+	}
+</style>
