@@ -276,7 +276,7 @@ A host reads the engine between two steps, and reading changes nothing in the ru
 | `running_spectrum()` | The averages so far at the present level, and the line nearest to its limit |
 | `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, the share of each shaker rating, and its notches with what made each |
 | `outlook()` | Between two bursts: the same for every burst still to come, each worked out as if those before it go as predicted |
-| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, and whether the article was not back within the time allowed |
+| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, the gauges that were not counted since they fell out from under the others, and whether the article was not back within the time allowed |
 | `may_survey_again()`, `survey_again(backend, unix)`, `surveys_again()` | After a run whose closing survey did not match: one more survey of the article, at the opening survey's level, and what each of them read. The closing reading and the model stay as they were |
 | `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
 | `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
