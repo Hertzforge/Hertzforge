@@ -186,6 +186,30 @@ fn signer(
     }
 }
 
+/// What a person is told when a series waits or is over. A record that lacks its last lines
+/// is said with it: nothing else would show that the series and its record differ.
+fn rest_words(
+    state: State,
+    why: Option<String>,
+    unwritten: Option<&str>,
+) -> Option<(&'static str, String)> {
+    let (what, mut text) = match state {
+        State::WaitingForSignature => (
+            "waits for a signature",
+            "Every test is tailored. A person reads the exact setups and signs them.".to_owned(),
+        ),
+        State::Stopped => ("stopped", why.unwrap_or_default()),
+        State::Completed => ("is complete", "Every step is done.".to_owned()),
+        _ => return None,
+    };
+    if let Some(e) = unwritten {
+        text.push_str(&format!(
+            " Its record could not be written and does not hold the last of what happened: {e}"
+        ));
+    }
+    Some((what, text))
+}
+
 /// What a person said of the setup: `untouched`, `{"reason"}`.
 fn untouched_of(params: &Map<String, Value>) -> Result<Option<String>, MethodError> {
     match params.get("untouched") {
@@ -967,7 +991,7 @@ impl Service {
 
     /// Carry the series on until it needs a person or is over.
     async fn series_work(self: Arc<Self>) {
-        let conn = loop {
+        let (conn, unwritten) = loop {
             let (act, conn, stop) = {
                 let mut slot = self.series_slot();
                 let Some(l) = slot.loaded.as_mut() else {
@@ -980,10 +1004,7 @@ impl Service {
                     return;
                 };
                 let Next::Act(act) = next else {
-                    if let Err(e) = l.record.save(&l.runner, now) {
-                        eprintln!("series record: {e}");
-                    }
-                    break conn;
+                    break (conn, l.record.save(&l.runner, now).err());
                 };
                 // Under way on disk before it is carried out.
                 let act = l.record.save(&l.runner, now).map(|()| act);
@@ -998,7 +1019,7 @@ impl Service {
             };
             self.series_answer(outcome).await;
         };
-        self.series_rest(&conn).await;
+        self.series_rest(&conn, unwritten).await;
     }
 
     /// Give the runner a step's outcome, record it, and note it in a run that is live.
@@ -1040,8 +1061,8 @@ impl Service {
     }
 
     /// The series waits or is over: a held run nobody can go on with is stopped, and a
-    /// person is told.
-    async fn series_rest(self: &Arc<Self>, conn: &Conn) {
+    /// person is told, also when the record could not take what happened (`unwritten`).
+    async fn series_rest(self: &Arc<Self>, conn: &Conn, unwritten: Option<String>) {
         let (state, name, why, keep) = {
             let slot = self.series_slot();
             let Some(l) = slot.loaded.as_ref() else {
@@ -1063,17 +1084,7 @@ impl Service {
         if let Some(l) = self.series_slot().loaded.as_mut() {
             l.working = false;
         }
-        let said = match state {
-            State::WaitingForSignature => Some((
-                "waits for a signature",
-                "Every test is tailored. A person reads the exact setups and signs them."
-                    .to_owned(),
-            )),
-            State::Stopped => Some(("stopped", why.unwrap_or_default())),
-            State::Completed => Some(("is complete", "Every step is done.".to_owned())),
-            _ => None,
-        };
-        if let Some((what, text)) = said {
+        if let Some((what, text)) = rest_words(state, why, unwritten.as_deref()) {
             self.tell(
                 crate::notify::Event::Person,
                 format!("Hertzforge: series {name} {what}"),
@@ -1749,6 +1760,18 @@ async fn look(stop: &mut watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_is_told_when_the_record_lacks_the_end_of_the_series() {
+        let of = |state, unwritten| rest_words(state, Some("why".into()), unwritten);
+        for state in [State::Completed, State::Stopped, State::WaitingForSignature] {
+            let (what, text) = of(state, Some("record.jsonl: no space")).unwrap();
+            assert!(text.contains("could not be written") && text.contains("no space"));
+            let (same, plain) = of(state, None).unwrap();
+            assert!(what == same && text.starts_with(&plain) && !plain.contains("record"));
+        }
+        assert_eq!(of(State::Ended, Some("no space")), None);
+    }
 
     #[test]
     fn a_word_of_another_shape_is_refused_and_ends_nothing() {
