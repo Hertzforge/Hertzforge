@@ -857,3 +857,15 @@ hertzforge-model-finder  tests/run.rs  a_last_burst_that_is_cut_leaves_nothing_a
 hertzforge-model-finder  tests/run.rs  the_last_burst_needs_every_protection  envelope  the last burst is refused without every protection
 hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
 hertzforge-model-finder  tests/run.rs  a_control_that_does_not_answer_stops_the_survey_search_by_name  envelope  a dead control stops the survey search
+hertzforge-model-finder  tests/run.rs  a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down  envelope  a survey over a limit stops the run
+hertzforge-model-finder  tests/run.rs  the_survey_search_rises_by_no_more_than_its_step  envelope  the survey search rises in bounded steps
+hertzforge-model-finder  tests/run.rs  no_line_grows_past_the_step_and_the_cap  envelope  no line of a burst grows past the cap
+hertzforge-model-finder  tests/run.rs  no_line_of_a_burst_stands_over_its_neighbors_by_more_than_the_bound  envelope  no line stands out of its neighbors
+hertzforge-model-finder  tests/run.rs  the_response_to_the_expected_drive_cuts_before_the_running_spectrum_can  abort  the expected-drive reading cuts a burst
+hertzforge-model-finder  tests/run.rs  a_gross_excess_cuts_in_the_frame_length_it_comes_in  abort  a gross excess cuts within a frame length
+hertzforge-model-finder  tests/run.rs  a_drive_over_its_abort_level_ends_the_run_at_once  abort  the drive rms abort
+hertzforge-model-finder  tests/run.rs  going_on_from_a_level_not_reached_ends_the_climb  envelope  a level not reached is not tried after a hold
+hertzforge-model-finder  tests/run.rs  after_a_cut_no_line_is_driven_as_hard_as_it_was  envelope  after a cut every line is driven less
+hertzforge-model-finder  tests/run.rs  a_setting_that_takes_a_protection_away_is_refused_or_named  envelope  a gutted protection is refused or named
+hertzforge-model-finder  tests/run.rs  a_step_that_can_not_be_judged_holds_the_climb  envelope  a step that cannot be judged holds
+hertzforge-model-finder  src/engine.rs  a_burst_predicted_over_a_response_limit_is_refused  envelope  a predicted excess is refused

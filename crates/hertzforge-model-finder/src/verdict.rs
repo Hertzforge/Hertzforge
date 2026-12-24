@@ -524,6 +524,33 @@ mod tests {
             let told = matches!(v, Verdict::Abrupt | Verdict::NotJudged);
             assert!(told, "{v:?} with {scatter} dB of scatter");
         }
+        // The scatter at the resonance alone, where the whole band's says little of it.
+        let errors: Vec<f64> = (1..=LINES)
+            .map(|f| if f.abs_diff(200) < 10 { 9.0 } else { 0.3 })
+            .collect();
+        let scatter: Vec<f64> = errors
+            .iter()
+            .map(|e| if *e > 1.0 { 7.0 } else { 0.1 })
+            .collect();
+        let (before, after) = sizes(&errors);
+        let step = Step {
+            first: false,
+            band: (1, LINES + 1),
+            df_hz: 1.0,
+            controls: 1,
+            error_db: &errors,
+            scatter_db: &scatter,
+            size: (&before, &after),
+            reading: &reading(-8.0),
+            resonances: &mode(),
+            last_way: &[],
+            coherence: (&[0.99], &[0.98]),
+            within: None,
+        };
+        assert_eq!(
+            judge(&step, &VerdictBands::default()).verdict,
+            Verdict::Abrupt
+        );
         // Nothing to see, and no saying so.
         let v = given_with(5.0, false, 0.0, 0.3, 0.3, 0.3, 0);
         assert_eq!(v.verdict, Verdict::NotJudged);

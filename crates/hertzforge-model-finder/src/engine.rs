@@ -521,6 +521,10 @@ impl ModelFinder {
     pub fn full_level_limit(&self) -> &[f64] {
         &self.limit
     }
+    /// The levels the search for the survey's level has played.
+    pub fn survey_steps(&self) -> usize {
+        self.survey_steps
+    }
     /// The most the run may come to, in seconds at the ceiling.
     pub fn budget_s(&self) -> f64 {
         self.plan.budget_s

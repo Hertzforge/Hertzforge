@@ -1029,6 +1029,61 @@ fn a_gross_excess_cuts_in_the_frame_length_it_comes_in() {
 }
 
 #[test]
+fn a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances() {
+    // Every resonance is 10 percent lower from the first entry level of the fifth burst on.
+    let mut c = case(Family::Unchanged);
+    c.after = Some((changed(&c.structure, 0.10, 0.0), f64::INFINITY));
+    let mut cfg = c.config();
+    let m = cfg.protections.measured_limit.as_mut().unwrap();
+    // The other reading that may hold it is set as loose as it goes.
+    m.hold_db = 6.0;
+    let f = changed_when(&c, cfg, |f| {
+        f.bursts().len() == 5 && f.playing_at().is_some_and(|(db, _)| db == -12.0)
+    });
+    let b = &f.bursts()[5];
+    let BurstOutcome::Held {
+        stage_db,
+        projected,
+    } = &b.outcome
+    else {
+        panic!("{:?}", b.outcome);
+    };
+    assert!(
+        *stage_db < -1.5 && projected.over_db > 3.0,
+        "{stage_db} {projected:?}"
+    );
+}
+
+#[test]
+fn after_a_cut_the_article_rings_down_before_the_next_burst() {
+    let mut c = jumps(20.0, f64::INFINITY);
+    // Ten times lighter damping rings on for longer than the engine's own pause.
+    for s in [&mut c.structure, &mut c.after.as_mut().unwrap().0] {
+        s.modes.iter_mut().for_each(|m| m.zeta *= 0.1);
+    }
+    let (backend, switch) = c.watched_backend();
+    let mut cfg = c.config();
+    cfg.exposure_budget_s = Some(1e4);
+    let mut f = c.finder_on(cfg, backend);
+    let mut waited = 0;
+    while f.bursts().len() < 4 && !f.idle() {
+        let at = f.playing_at();
+        let burst = f.bursts().len();
+        if burst == 2 && at.is_some_and(|(db, n)| db == 0.0 && n >= 4) {
+            switch.store(true, Ordering::Relaxed);
+        }
+        f.step(1.7e9).unwrap();
+        waited += usize::from(burst == 3 && at.is_none());
+        if burst == 3 && at.is_some() {
+            break;
+        }
+    }
+    assert!(matches!(f.bursts()[2].outcome, BurstOutcome::Cut { .. }));
+    // One step works the next burst out; the others wait.
+    assert!(waited > 2, "{waited}");
+}
+
+#[test]
 fn a_drive_over_its_abort_level_ends_the_run_at_once() {
     let c = case(Family::Unchanged);
     let mut cfg = c.config();
@@ -1195,6 +1250,69 @@ fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
     // The whole of a sound run, its climb included, is the most it may read.
     assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
     assert!(peaks[2] < normal[2], "{peaks:?} against {normal:?}");
+}
+
+#[test]
+fn a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    cfg.survey.start_vrms = 20.0;
+    let mut f = c.finder(cfg);
+    let words = f.run(|| 1.7e9).expect_err("over the limit").to_string();
+    assert!(words.contains("near its limit"), "{words}");
+    assert_eq!(f.survey_steps(), 1);
+}
+
+#[test]
+fn the_survey_search_rises_by_no_more_than_its_step() {
+    // Started low, the search has more than its largest step to go.
+    let c = case(Family::Unchanged);
+    let backend = Changing::new(c.sim(&c.structure), c.sim(&c.structure), f64::INFINITY);
+    let peaks = backend.peaks.clone();
+    let mut cfg = c.config();
+    cfg.survey.start_vrms = 2e-3;
+    let most_step = cfg.survey.most_step_db;
+    let mut f = c.finder_on(cfg, Box::new(backend));
+    let (mut last, mut largest) = (0.0f32, 0.0f32);
+    while f.opening().is_empty() {
+        f.step(1.7e9).unwrap();
+        let now = peaks.lock().unwrap()[1];
+        if last > 0.0 {
+            largest = largest.max(now / last);
+        }
+        last = now;
+    }
+    let rose = 20.0 * f64::from(largest).log10();
+    // The peak of a random drive over a frame length is itself 3 dB or so uncertain.
+    assert!(
+        rose > 6.0 && rose < most_step + 4.0,
+        "{rose} dB in one step"
+    );
+}
+
+#[test]
+fn a_step_that_can_not_be_judged_holds_the_climb() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    // No widening at all, so that the scatter every average has is too much.
+    cfg.bands.most_widening = 1.0;
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let FinderState::Held(Hold::NotJudged(reasons)) = f.state().clone() else {
+        panic!("{:?}", f.state());
+    };
+    assert!(matches!(reasons[..], [Reason::TooMuchScatter { .. }]));
+    assert_eq!(f.bursts().len(), 1);
+    let (m, _folder) = stored(&f, "not judged");
+    let step = m.header().climb.as_ref().unwrap().bursts[0]
+        .verdict
+        .as_ref()
+        .unwrap()
+        .step;
+    assert_eq!(step, ClimbStep::NotJudged);
+    f.continue_with("the average is good enough here").unwrap();
+    run(&mut f);
+    assert_eq!(f.bursts().len(), 2);
 }
 
 #[test]
