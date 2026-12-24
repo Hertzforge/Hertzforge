@@ -234,8 +234,8 @@ predict, not the one Specify says it wrote. The issued one is the one under the 
 ## Where It Stops and What a Person Is Shown
 
 Every stop shows the rule, the step, the reasons in words, what the step answered, and the releases
-offered. The second signature shows, for each test, the revision, each change made, who accepted it
-where a person did, the start mode and the setup's digest.
+offered. The second signature shows, for each test, the revision, each change made, what of it is
+outside the policy and who accepted that, the start mode and the setup's digest.
 
 | Release | What follows |
 |---|---|

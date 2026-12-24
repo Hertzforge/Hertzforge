@@ -83,6 +83,9 @@ pub struct Signature {
 pub struct Kept {
     pub tailored: Tailored,
     pub accepted_by: Option<String>,
+    /// What of it the policy leaves to a person, in the words of its stop.
+    #[serde(default)]
+    pub outside: Vec<String>,
 }
 
 /// The digest the first signature covers: everything the series was given with.

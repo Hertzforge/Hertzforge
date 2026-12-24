@@ -84,6 +84,8 @@ export interface SeriesStatus {
 	untouched: { by: string; reason: string } | null;
 	stop: SeriesStop | null;
 	to_sign: SeriesToSign | null;
+	/** What the first signature covers, in short; null while none is loaded. */
+	given: { design: string; unit: string; policy: Record<string, unknown>; terms: SeriesTerm[] } | null;
 	started_unix: number | null;
 	started_by: SeriesActor | null;
 	signatures: { phase: SeriesPhase; by: string; at_unix: number; digest: string }[];

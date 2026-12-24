@@ -308,6 +308,99 @@
         }
       ]
     },
+    "given": {
+      "design": "Bracket",
+      "unit": "SN 7",
+      "policy": {
+        "format": "hertzforge-tailoring-policy/2",
+        "by": "A. Engineer",
+        "at": "2026-12-23",
+        "basis": "notch agreement 4",
+        "classes": {
+          "feasibility": {
+            "state": "without_person",
+            "gauges": [
+              "1Z",
+              "2Z"
+            ],
+            "response_share": 0.9,
+            "drive_share": 0.8
+          },
+          "notches": {
+            "state": "without_person",
+            "most": 2,
+            "never": [
+              [
+                700.0,
+                900.0
+              ]
+            ],
+            "bands": [
+              {
+                "low": 150.0,
+                "high": 1000.0,
+                "owner": "A. Engineer",
+                "limit_channel": "9X",
+                "deepest_db": 9.0,
+                "widest_octaves": 1.0,
+                "basis": "agreed"
+              }
+            ]
+          },
+          "reference": {
+            "state": "without_person",
+            "bands": [
+              {
+                "low": 100.0,
+                "high": 1600.0,
+                "coherence": [
+                  0.0,
+                  0.3
+                ],
+                "phase_deg": [
+                  -180.0,
+                  180.0
+                ]
+              }
+            ]
+          },
+          "reshape": {
+            "state": "with_person",
+            "gauges": [
+              "1Z"
+            ],
+            "bands": [
+              {
+                "low": 100.0,
+                "high": 250.0,
+                "up_db": 3.0,
+                "down_db": 3.0
+              }
+            ]
+          }
+        }
+      },
+      "terms": [
+        {
+          "term": "on_drifted",
+          "value": "person",
+          "test": null,
+          "words": "A Drifted reading stops the series for a person, who may go on (in Step), repeat the check, leave the test out, or end the series."
+        },
+        {
+          "term": "on_compared",
+          "value": "step",
+          "test": null,
+          "words": "If the unit on the table is not the unit the model was measured on, or the setup was not declared untouched since, the check can only compare and gives no verdict. With no alarm, the series goes on without a person, and every test starts from the stored model and climbs its own start-up schedule. No test starts at level."
+        },
+        {
+          "term": "start_mode",
+          "value": "at_level",
+          "test": "A",
+          "words": "The test skips its start-up schedule and engages at 6 dB under full level with the stored model, compares the response with the model there, and falls back to its own schedule if more than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads Current, on the unit the model was measured on, with the setup declared untouched by a person. The runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode above the one signed."
+        }
+      ]
+    },
     "started_unix": null,
     "started_by": null,
     "signatures": [],

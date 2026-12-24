@@ -214,7 +214,7 @@ impl Service {
                 "state": "none", "name": null, "digest": null, "step": null, "steps": [],
                 "runs": {"done": 0, "of": 0}, "stops": 0, "model": null, "untouched": null,
                 "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
-                "signatures": [], "folder": null,
+                "signatures": [], "folder": null, "given": null,
             }),
         };
         let mut saved: Vec<String> = std::fs::read_dir(self.series_root())

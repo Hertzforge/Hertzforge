@@ -2688,14 +2688,16 @@ that was edited is refused `record_altered`.
 - `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
 - `model`, the content hash of the article model in use.
 - `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms"}`. `shown` is what
-  the person must be shown before signing: the whole series, or each test's revision, changes, start
-  mode and setup digest and who accepted it. `terms` are what the series does at a finding and each
+  the person must be shown before signing: the whole series, or each test's revision, changes, what of
+  it is outside the policy (`outside`, in words), start mode and setup digest and who accepted it. `terms` are what the series does at a finding and each
   test at its start, `{"term", "value", "test", "words"}`, `test` null for a term of the whole series.
   `words` are the ones being signed: a client shows them as they are and writes none of its own.
   `series.sign` sends the `digest` back.
 - `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices"}`. `rule` is a rule of
   `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, and `choices` the
   releases that may be sent.
+- `given`, what the first signature covers, in short: `{"design", "unit", "policy", "terms"}`, the
+  `terms` as in `to_sign`.
 - `started_unix` and `started_by`, null before the start.
 - `folder`, the series' own folder in `series/` of the service's data folder, and `saved`, while no
   series is loaded, the names `series.load` may `resume`.

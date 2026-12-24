@@ -760,6 +760,7 @@ impl Runner {
                     self.m.kept[i] = Some(Kept {
                         tailored: t,
                         accepted_by: None,
+                        outside: j.person.clone(),
                     });
                     if j.person.is_empty() {
                         Does::Goes(Rule::TailoredInside, words)
@@ -1116,6 +1117,7 @@ impl Runner {
                 let kept = self.m.kept[i].as_ref()?;
                 let mut v = signing::setup_entry(&self.given, i, kept);
                 v["changes"] = json!(kept.tailored.changes);
+                v["outside"] = json!(kept.outside);
                 v["accepted_by"] = json!(kept.accepted_by);
                 Some(v)
             })
@@ -1491,6 +1493,9 @@ impl Runner {
                 json!({"phase": phase, "digest": digest, "shown": shown,
                        "terms": self.given.terms()})
             }),
+            // What the first signature covers, short enough to come with each status.
+            "given": {"design": self.given.design, "unit": self.given.unit,
+                      "policy": self.given.raw["policy"], "terms": self.given.terms()},
             "started_unix": self.m.decisions.iter()
                 .find(|d| d.rule == "started").map(|d| d.at_unix),
             "started_by": self.m.decisions.iter()

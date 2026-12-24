@@ -1250,7 +1250,13 @@ fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
             panic!("{n}")
         };
         assert_eq!(phase, Phase::Setups);
+        // What was signed first is still shown, now that it is no longer waiting.
+        let given = &r.status()["given"];
+        assert_eq!(given["policy"], raw["policy"]);
+        assert_eq!(given["terms"], r.status()["to_sign"]["terms"]);
         assert_eq!(shown["tests"][0]["accepted_by"], "A. Engineer");
+        let outside = shown["tests"][0]["outside"].to_string();
+        assert!(outside.contains(words), "{n} {words}: {outside}");
         assert_eq!(s.count("read A"), 0);
     }
 }
