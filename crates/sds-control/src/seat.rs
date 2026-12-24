@@ -1141,6 +1141,82 @@ mod tests {
         }
     }
 
+    /// The run-level and person-only methods that start no drive and raise none, each
+    /// with why. A method of those classes is here, in [`crate::server::DRIVE_METHODS`],
+    /// or refused by name as not built.
+    const DRIVES_NOTHING: [(&str, &str); 27] = [
+        ("station.select", "names the station; nothing plays"),
+        ("channels.apply", "sets the channel table while idle"),
+        ("mimo_random.iterate_prediction", "computes at a hold"),
+        ("mimo_sine.hold", "holds the sweep where it is"),
+        ("mimo_mixed.hold", "holds the tones where they are"),
+        ("sine.hold", "holds the sweep where it is"),
+        ("mixed.hold", "holds the tones where they are"),
+        ("explorer.hold", "ends a sweep; the tone holds"),
+        (
+            "twr.freeze",
+            "stops the law's corrections, or lets them go on",
+        ),
+        ("recorder.cut", "splits a recording"),
+        ("modal_test.select", "chooses a point"),
+        ("modal_test.next", "chooses a point"),
+        ("modal_test.previous", "chooses a point"),
+        ("modal_test.accept", "judges the latest hit"),
+        ("modal_test.reject", "judges the latest hit"),
+        ("modal_test.undo", "judges the latest hit"),
+        ("modal_test.clear_point", "drops a point's hits"),
+        ("modal_test.target_from_hit", "reads a hit already taken"),
+        (
+            "modal_test.sim_hit",
+            "a hit on the simulated structure only",
+        ),
+        ("laws.import", "reads a file"),
+        ("sim.stop", "stops"),
+        ("seat.request", "asks a person"),
+        (
+            "sequence.start",
+            "each run it makes starts by its own module's methods",
+        ),
+        ("instrument.action", "commands an instrument, not a drive"),
+        ("calibrate.limits", "states a device's limits"),
+        ("calibrate.review", "judges the corrections proposed"),
+        ("calibrate.sensor.review", "judges the sensitivity proposed"),
+    ];
+
+    /// A run verb left out of the drive list could be called with no approval, and
+    /// while the service shuts down. A new one fails here until someone says which it is.
+    #[test]
+    fn every_run_verb_is_a_drive_method_or_says_why_not() {
+        let drives = |n: &str| crate::server::DRIVE_METHODS.contains(&n);
+        let excused = |n: &str| DRIVES_NOTHING.iter().any(|(e, _)| *e == n);
+        let not_built = |n: &str| crate::mimo_mixed::NOT_BUILT.iter().any(|(b, _)| *b == n);
+        let unsaid: Vec<&str> = TABLE
+            .iter()
+            .filter(|m| matches!(m.class, Class::Run | Class::PersonOnly))
+            .map(|m| m.name)
+            .filter(|n| !drives(n) && !excused(n) && !not_built(n))
+            .collect();
+        assert!(
+            unsaid.is_empty(),
+            "run verbs in neither DRIVE_METHODS nor DRIVES_NOTHING: {unsaid:?}"
+        );
+        for (name, _) in DRIVES_NOTHING {
+            assert!(classify(name).is_some(), "{name} is no longer served");
+            assert!(!drives(name), "{name} is on both lists");
+        }
+    }
+
+    /// The same movement of a sweep is a drive in both sine modules.
+    #[test]
+    fn a_reversal_is_a_drive_in_both_sine_modules() {
+        for name in ["sine.reverse", "mimo_sine.reverse"] {
+            assert!(
+                crate::server::DRIVE_METHODS.contains(&name),
+                "{name} needs an approval and is refused at shutdown"
+            );
+        }
+    }
+
     #[test]
     fn the_rows_agree_with_their_class() {
         for m in TABLE {

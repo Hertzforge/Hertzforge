@@ -890,8 +890,10 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
           "seat_folder",
+          "sequence_bound",
           "start_pending",
           "stop_condition"
         ]
@@ -909,7 +911,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -2174,7 +2178,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "start_pending",
           "stop_condition"
         ]

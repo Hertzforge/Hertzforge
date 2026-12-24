@@ -2393,7 +2393,8 @@ Any change of the channel table or the station clears Gate 2.
 **Starts.** An agent's start (`*.arm`, `*.start`) is refused `not_approved` unless an approved
 request has an unused run for that module whose `digest` is the setup configured now. The start
 uses that run; a run request is then gone, and a series' runs are used in order. Until the run
-that started ends, the module's other drive verbs are the agent's under it. For a series the agent
+that started ends, the module's other drive verbs are the agent's under it: every verb that can play
+something or raise it, a stored model's check and a sweep's reversal included. For a series the agent
 configures each run's setup in turn: a configure carrying exactly the next run's setup is passed as
 the person approved it, protected settings and all; any other setup is checked as usual. A `series`
 hand-off ends when the last run of an approved series ends.
