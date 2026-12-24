@@ -8,8 +8,17 @@ it go on, it stops for a person.
 
 ## What Is Built
 
-Nothing yet. This is the design the rules will be built to, as a library beside the sequence code in
-the control service.
+The rules, as a library: `crates/sds-control/src/series/`. It decides; it carries nothing out. It is
+tested against a scripted stand-in for the station, not against the simulator or hardware.
+
+Not built: the part of the control service that carries out the runner's steps, any protocol method
+or screen for it, Model Finder itself, and a signature that covers a range of setups rather than the
+exact ones. A series marked `HARDWARE` is refused by name.
+
+The library sits beside the sequence code (`sequence.rs`) and uses it. The signed tests are put in a
+sequence file and read by the sequence reader. Setups are named by the digest approvals use, recipe
+verdicts are judged by the function that judges a sequence's `confirm` step, and a check is an entry
+of the model's ledger (`docs/article-model.md`).
 
 ## What a Series Holds
 

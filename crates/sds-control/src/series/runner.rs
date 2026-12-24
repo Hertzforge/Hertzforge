@@ -1,0 +1,1454 @@
+//! The state machine (docs/series.md): which step comes next, what each outcome does,
+//! and the record of it. Each rule's name is in [`super::rules`]; each is applied in
+//! one place here.
+
+use super::given::{Given, ModelFrom, OnFinding, Start};
+use super::rules::{Choice, Rule};
+use super::signing::{self, Actor, Kept, Phase, Refused, Signature};
+use super::tailored::{self, Prediction, Tailored};
+use crate::sequence::Problem;
+use hertzforge_article_model::check::Alarms;
+use hertzforge_article_model::header::Source;
+use hertzforge_article_model::ledger::{CheckKind, Entry, SetupState, Verdict};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// The state's own format, for [`Runner::save`].
+pub const STATE_FORMAT: &str = "hertzforge-series-state/1";
+
+/// Before or after a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Before,
+    After,
+}
+
+/// A step to carry out. The caller does exactly this and answers with its [`Outcome`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// Run Model Finder.
+    FindModel { setup: Value, ceiling_percent: f64 },
+    /// Read a stored model.
+    TakeModel { content_hash: String },
+    /// Ask Specify for a revision of a test's specification for this model.
+    Tailor { test: String, model_hash: String },
+    /// Have the control service predict a setup. Nothing is driven.
+    Predict {
+        test: String,
+        module: String,
+        setup: Value,
+        model_hash: String,
+    },
+    /// Read the test's revision as it is now.
+    ReadRevision { test: String },
+    /// The low-level check. Before a test it is of the setup the test will run.
+    Check {
+        test: String,
+        when: When,
+        module: String,
+        setup: Value,
+        model_hash: String,
+    },
+    /// Run the test from the model and judge it by its recipes.
+    RunTest {
+        test: String,
+        module: String,
+        setup: Value,
+        /// The setup's digest, as signed. The caller holds what it configures to it.
+        setup_digest: String,
+        model_hash: String,
+        level: u32,
+        start: Start,
+    },
+}
+
+/// What a step came to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+// One is made for each step, minutes apart, and never held in number.
+#[allow(clippy::large_enum_variant)]
+pub enum Outcome {
+    Model(ModelReport),
+    /// Model Finder stopped at an abrupt step of its climb.
+    Abrupt {
+        why: String,
+    },
+    Tailored {
+        revision: Tailored,
+    },
+    /// Specify gave no revision, or it cannot be read.
+    NoRevision {
+        why: String,
+    },
+    Predicted {
+        prediction: Prediction,
+    },
+    Checked {
+        model_hash: String,
+        entry: Entry,
+    },
+    Completed(RunReport),
+    /// The checks before a run warned, or its start was refused. Nothing was driven.
+    NotStarted {
+        why: String,
+    },
+    /// The checks at a review hold warned, and the run is held there.
+    Held {
+        why: String,
+    },
+    /// A run (Model Finder's or a test's) ended before its end: `how` is its outcome.
+    Ended {
+        how: String,
+        why: String,
+    },
+    /// The step could not be carried out.
+    Failed {
+        why: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelReport {
+    pub content_hash: String,
+    pub source: Source,
+    pub design: String,
+    pub unit: Option<String>,
+    /// Model Finder's closing check; none for a stored model.
+    pub closing: Option<Verdict>,
+    pub highest_db: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunReport {
+    pub run_uid: String,
+    pub folder: String,
+    /// The highest mode the run used.
+    pub started: Start,
+    /// The model it ended on, when it stored one.
+    pub child_model: Option<String>,
+    /// The analysis service's sealed verdicts, one for each recipe of the test in order.
+    pub verdicts: Vec<Value>,
+}
+
+/// What carries the steps out: the control service, or a script in a test.
+pub trait Station {
+    fn carry_out(&mut self, act: &Act) -> Outcome;
+    /// The time, Unix seconds.
+    fn now(&self) -> f64;
+}
+
+/// Carry a series on with `station` until it needs a person or is over; what it needs.
+pub fn drive(runner: &mut Runner, station: &mut dyn Station) -> Result<Next, Refused> {
+    loop {
+        match runner.begin() {
+            Next::Act(act) => {
+                let outcome = station.carry_out(&act);
+                runner.answer(outcome, station.now())?;
+            }
+            next => return Ok(next),
+        }
+    }
+}
+
+/// What the caller does now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    Act(Box<Act>),
+    /// A person signs: `digest` names what `shown` shows.
+    Sign {
+        phase: Phase,
+        digest: String,
+        shown: Value,
+    },
+    /// Signed and not started.
+    Start,
+    /// A person releases the stop.
+    Stopped(Box<Stop>),
+    Completed,
+    Ended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Unsigned,
+    Ready,
+    Running,
+    WaitingForSignature,
+    Stopped,
+    Completed,
+    Ended,
+}
+
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            State::Unsigned => "unsigned",
+            State::Ready => "ready",
+            State::Running => "running",
+            State::WaitingForSignature => "waiting_for_signature",
+            State::Stopped => "stopped",
+            State::Completed => "completed",
+            State::Ended => "ended",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", content = "test", rename_all = "snake_case")]
+pub enum Step {
+    Model,
+    Tailor(usize),
+    Sign,
+    CheckBefore(usize),
+    Run(usize),
+    CheckAfter(usize),
+}
+
+impl Step {
+    pub fn kind(self) -> &'static str {
+        match self {
+            Step::Model => "model",
+            Step::Tailor(_) => "tailor",
+            Step::Sign => "sign",
+            Step::CheckBefore(_) => "check_before",
+            Step::Run(_) => "run",
+            Step::CheckAfter(_) => "check_after",
+        }
+    }
+
+    pub fn test(self) -> Option<usize> {
+        match self {
+            Step::Model | Step::Sign => None,
+            Step::Tailor(i) | Step::CheckBefore(i) | Step::Run(i) | Step::CheckAfter(i) => Some(i),
+        }
+    }
+
+    /// Who acts, as the Series board says it.
+    fn by(self) -> &'static str {
+        match self {
+            Step::Sign => "person",
+            Step::Model | Step::CheckBefore(_) | Step::Run(_) => "run",
+            Step::Tailor(_) => "rule",
+            Step::CheckAfter(_) => "code",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mark {
+    Pending,
+    Done,
+    LeftOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Place {
+    at: Step,
+    done: Mark,
+    /// What it came to, in words.
+    detail: String,
+}
+
+/// A stop, as a person is shown it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    pub rule: Rule,
+    /// The step's place, from 0.
+    pub step: usize,
+    pub test: Option<String>,
+    pub why: Vec<String>,
+    /// What the step answered.
+    pub saw: Value,
+    pub choices: Vec<Choice>,
+}
+
+/// One entry of the record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decision {
+    /// From 1.
+    pub seq: u64,
+    pub at_unix: f64,
+    /// The step's place, from 0; none for the series as a whole.
+    pub step: Option<usize>,
+    pub kind: Option<String>,
+    pub test: Option<String>,
+    /// A rule's name, or `signed_series`, `signed_setups`, `started`, `stop_asked`,
+    /// `released`, `series_completed`.
+    pub rule: String,
+    pub by: Actor,
+    pub saw: Value,
+    pub did: String,
+    pub reason: Option<String>,
+}
+
+/// What a stop asked for came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopAnswer {
+    /// The series is stopped.
+    Stopped,
+    /// A step is under way: the caller stops it by the module's own stop, and the series
+    /// stops with its outcome.
+    AfterThisStep,
+    /// Nothing was running.
+    NotRunning,
+}
+
+/// How far a step has got: a tailoring has its revision and waits for the prediction; a
+/// check before a test has read the revision.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Part {
+    #[default]
+    First,
+    Predicting(Box<Tailored>),
+    Checking,
+}
+
+/// Everything the runner remembers beside the series itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Memory {
+    signatures: Vec<Signature>,
+    started: bool,
+    ended: bool,
+    completed: bool,
+    steps: Vec<Place>,
+    model: Option<ModelReport>,
+    /// By test.
+    kept: Vec<Option<Kept>>,
+    part: Part,
+    /// The burst of this check has been repeated.
+    burst_repeated: bool,
+    /// The last ledger entry judged, by its place in the model's ledger.
+    last_entry: u64,
+    /// The next test starts in Step.
+    step_next: bool,
+    /// The start mode of the test whose check before has passed.
+    start: Option<Start>,
+    /// The step a person or a caller was given and has not answered.
+    under_way: bool,
+    stop_asked: Option<Actor>,
+    stop: Option<Stop>,
+    decisions: Vec<Decision>,
+}
+
+/// A series being run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Runner {
+    given: Given,
+    m: Memory,
+}
+
+/// What an outcome does.
+enum Does {
+    /// The step is done.
+    Goes(Rule, String),
+    /// The step goes on to its next part.
+    Part(Rule, String, Part),
+    /// The same as `Part`, and not a decision of its own.
+    Quietly(Part),
+    /// The check's burst is played once more.
+    Repeats(Rule),
+    Stops(Rule, Vec<String>),
+}
+
+fn stops(rule: Rule, why: impl Into<String>) -> Does {
+    Does::Stops(rule, vec![why.into()])
+}
+
+impl Runner {
+    /// A series, unsigned.
+    pub fn new(raw: &Value) -> Result<Runner, Vec<Problem>> {
+        let given = Given::read(raw)?;
+        let n = given.tests.len();
+        let mut steps = vec![Step::Model];
+        steps.extend((0..n).map(Step::Tailor));
+        steps.push(Step::Sign);
+        steps
+            .extend((0..n).flat_map(|i| [Step::CheckBefore(i), Step::Run(i), Step::CheckAfter(i)]));
+        let steps = steps
+            .into_iter()
+            .map(|at| Place {
+                at,
+                done: Mark::Pending,
+                detail: String::new(),
+            })
+            .collect();
+        Ok(Runner {
+            m: Memory {
+                signatures: Vec::new(),
+                started: false,
+                ended: false,
+                completed: false,
+                steps,
+                model: None,
+                kept: vec![None; n],
+                part: Part::First,
+                burst_repeated: false,
+                last_entry: 0,
+                step_next: false,
+                start: None,
+                under_way: false,
+                stop_asked: None,
+                stop: None,
+                decisions: Vec::new(),
+            },
+            given,
+        })
+    }
+
+    pub fn given(&self) -> &Given {
+        &self.given
+    }
+
+    pub fn decisions(&self) -> &[Decision] {
+        &self.m.decisions
+    }
+
+    pub fn stopped(&self) -> Option<&Stop> {
+        self.m.stop.as_ref()
+    }
+
+    // ---- where it is -----------------------------------------------------------------
+
+    fn signed_series(&self) -> bool {
+        self.m
+            .signatures
+            .iter()
+            .any(|s| s.stands_for_series(&self.given))
+    }
+
+    /// Whether the last second signature covers test `i` as it is kept.
+    fn signed_setup(&self, i: usize) -> bool {
+        let last = self
+            .m
+            .signatures
+            .iter()
+            .rev()
+            .find(|s| s.phase == Phase::Setups);
+        match (last, &self.m.model, &self.m.kept[i]) {
+            (Some(s), Some(model), Some(kept)) => {
+                s.covers_setup(&self.given, &model.content_hash, i, kept)
+            }
+            _ => false,
+        }
+    }
+
+    /// The tests whose run is still to come: neither done nor left out.
+    fn tests_to_run(&self) -> Vec<usize> {
+        (0..self.given.tests.len())
+            .filter(|i| self.m.steps[self.at(Step::Run(*i))].done == Mark::Pending)
+            .collect()
+    }
+
+    fn at(&self, step: Step) -> usize {
+        self.m
+            .steps
+            .iter()
+            .position(|p| p.at == step)
+            .expect("every step of every test is made in Runner::new")
+    }
+
+    /// The first step not done.
+    fn current(&self) -> Option<usize> {
+        self.m.steps.iter().position(|p| p.done == Mark::Pending)
+    }
+
+    pub fn state(&self) -> State {
+        if self.m.ended {
+            State::Ended
+        } else if self.m.completed {
+            State::Completed
+        } else if !self.signed_series() {
+            State::Unsigned
+        } else if !self.m.started {
+            State::Ready
+        } else if self.m.stop.is_some() {
+            State::Stopped
+        } else if self
+            .current()
+            .is_some_and(|i| self.m.steps[i].at == Step::Sign)
+        {
+            State::WaitingForSignature
+        } else {
+            State::Running
+        }
+    }
+
+    // ---- what comes next -------------------------------------------------------------
+
+    /// What the caller does now. An act given is under way until it is answered, and is
+    /// given again, the same, to a caller that asks again.
+    pub fn begin(&mut self) -> Next {
+        // A test is reached only under a signature that covers it as it is kept, whatever
+        // the memory says of the signing step.
+        if !self.m.under_way && self.m.stop.is_none() {
+            let sign = self.at(Step::Sign);
+            let uncovered = self.tests_to_run().iter().any(|i| !self.signed_setup(*i));
+            if uncovered && self.m.steps[sign].done == Mark::Done {
+                self.m.steps[sign].done = Mark::Pending;
+                for i in self.tests_to_run() {
+                    self.redo_check_before(i);
+                }
+            }
+        }
+        match self.state() {
+            State::Ended => Next::Ended,
+            State::Completed => Next::Completed,
+            State::Ready => Next::Start,
+            State::Stopped => {
+                Next::Stopped(Box::new(self.m.stop.clone().expect("the state is stopped")))
+            }
+            State::Unsigned | State::WaitingForSignature => match self.to_sign() {
+                Ok((phase, digest, shown)) => Next::Sign {
+                    phase,
+                    digest,
+                    shown,
+                },
+                // Each revision kept makes a sequence, so only a state edited on disk gets
+                // here: nothing to sign, and nothing to run.
+                Err(why) => {
+                    let i = self.at(Step::Sign);
+                    let last = self.m.decisions.last().map_or(0.0, |d| d.at_unix);
+                    self.stop_at(i, Rule::StepFailed, vec![why], Value::Null, last);
+                    self.begin()
+                }
+            },
+            State::Running => {
+                let act = self.act();
+                self.m.under_way = true;
+                Next::Act(Box::new(act))
+            }
+        }
+    }
+
+    /// What waits for a person's signature: its phase, its digest and what is shown. Only
+    /// called while a signature is waited for.
+    fn to_sign(&self) -> Result<(Phase, String, Value), String> {
+        if !self.signed_series() {
+            let digest = signing::series_digest(&self.given);
+            return Ok((Phase::Series, digest, self.given.raw.clone()));
+        }
+        let (digest, shown) = self.setups_to_sign()?;
+        Ok((Phase::Setups, digest, shown))
+    }
+
+    /// The current step's act. Only called while running, so there is one.
+    fn act(&self) -> Act {
+        let step = self.m.steps[self.current().expect("a running series has a step")].at;
+        let model = || {
+            self.m
+                .model
+                .as_ref()
+                .expect("the model step is done before any other")
+                .content_hash
+                .clone()
+        };
+        let kept = |i: usize| {
+            &self.m.kept[i]
+                .as_ref()
+                .expect("a signed test has its revision")
+                .tailored
+        };
+        let test = |i: usize| self.given.tests[i].name.clone();
+        let module = |i: usize| self.given.tests[i].module.clone();
+        match step {
+            Step::Model => match &self.given.model {
+                ModelFrom::Find {
+                    setup,
+                    ceiling_percent,
+                } => Act::FindModel {
+                    setup: setup.clone(),
+                    ceiling_percent: *ceiling_percent,
+                },
+                ModelFrom::Stored { content_hash } => Act::TakeModel {
+                    content_hash: content_hash.clone(),
+                },
+            },
+            Step::Tailor(i) => match &self.m.part {
+                Part::Predicting(t) => Act::Predict {
+                    test: test(i),
+                    module: module(i),
+                    setup: t.setup.clone(),
+                    model_hash: model(),
+                },
+                _ => Act::Tailor {
+                    test: test(i),
+                    model_hash: model(),
+                },
+            },
+            Step::Sign => unreachable!("a series at its signing step is not running"),
+            Step::CheckBefore(i) if self.m.part == Part::First => {
+                Act::ReadRevision { test: test(i) }
+            }
+            Step::CheckBefore(i) | Step::CheckAfter(i) => Act::Check {
+                test: test(i),
+                when: if matches!(step, Step::CheckBefore(_)) {
+                    When::Before
+                } else {
+                    When::After
+                },
+                module: module(i),
+                setup: kept(i).setup.clone(),
+                model_hash: model(),
+            },
+            Step::Run(i) => {
+                let t = kept(i);
+                Act::RunTest {
+                    test: test(i),
+                    module: module(i),
+                    setup: t.setup.clone(),
+                    setup_digest: crate::approvals::digest(&self.given.tests[i].module, &t.setup),
+                    model_hash: model(),
+                    level: t.level,
+                    start: self.start_allowed(i),
+                }
+            }
+        }
+    }
+
+    /// The mode test `i` starts in: the lowest anything allows.
+    fn start_allowed(&self, i: usize) -> Start {
+        let own_unit = self
+            .m
+            .model
+            .as_ref()
+            .is_some_and(|m| m.unit.as_deref() == Some(self.given.unit.as_str()));
+        if own_unit {
+            self.given.tests[i]
+                .start
+                .min(self.m.start.unwrap_or_default())
+        } else {
+            Start::Step
+        }
+    }
+
+    // ---- outcomes --------------------------------------------------------------------
+
+    /// Take a step's outcome at `at_unix`. An outcome that does not answer the act given
+    /// is refused and changes nothing.
+    pub fn answer(&mut self, outcome: Outcome, at_unix: f64) -> Result<(), Refused> {
+        if !self.m.under_way {
+            return Err(Refused::new("not_running", "No step is under way."));
+        }
+        let at = self.current().expect("a step is under way");
+        let step = self.m.steps[at].at;
+        let saw = serde_json::to_value(&outcome).unwrap_or(Value::Null);
+        let does = self.judge(step, outcome)?;
+        self.m.under_way = false;
+        match does {
+            Does::Quietly(part) => self.m.part = part,
+            Does::Part(rule, did, part) => {
+                self.record(at_unix, Some(at), rule.name(), Actor::Rules, saw, did, None);
+                self.m.part = part;
+            }
+            Does::Repeats(rule) => {
+                self.m.burst_repeated = true;
+                let did = "has the check repeated once".to_owned();
+                self.record(at_unix, Some(at), rule.name(), Actor::Rules, saw, did, None);
+            }
+            Does::Goes(rule, did) => {
+                self.record(
+                    at_unix,
+                    Some(at),
+                    rule.name(),
+                    Actor::Rules,
+                    saw,
+                    did.clone(),
+                    None,
+                );
+                self.finish(at, did);
+                self.complete_if_done(at_unix);
+            }
+            Does::Stops(rule, why) => self.stop_at(at, rule, why, saw, at_unix),
+        }
+        if let Some(by) = self.m.stop_asked.take() {
+            if self.m.stop.is_none() && !self.m.completed {
+                self.stop_for(&by, at_unix);
+            }
+        }
+        Ok(())
+    }
+
+    fn judge(&mut self, step: Step, outcome: Outcome) -> Result<Does, Refused> {
+        let wrong = || {
+            Err(Refused::new(
+                "wrong_outcome",
+                format!(
+                    "That is not an outcome of the step under way ({}).",
+                    step.kind()
+                ),
+            ))
+        };
+        Ok(match (step, outcome) {
+            // A run that could not be followed to its end may have driven the article.
+            (Step::Run(_), Outcome::Failed { why }) => {
+                stops(Rule::RunEnded, format!("The run's end is not known: {why}"))
+            }
+            (_, Outcome::Failed { why }) => stops(Rule::StepFailed, why),
+            (Step::Model, Outcome::Model(m)) => self.judge_model(m),
+            (Step::Model, Outcome::Abrupt { why }) => stops(Rule::ModelAbrupt, why),
+            (Step::Model, Outcome::Ended { how, why }) => stops(
+                Rule::ModelEnded,
+                format!("Model Finder ended \"{how}\": {why}"),
+            ),
+            (Step::Tailor(_), Outcome::NoRevision { why }) if self.m.part == Part::First => {
+                stops(Rule::NotTailored, why)
+            }
+            (Step::Tailor(i), Outcome::Tailored { revision }) if self.m.part == Part::First => {
+                let wrong = tailored::judge_names(&self.given.tests[i], self.model(), &revision);
+                if wrong.is_empty() {
+                    Does::Quietly(Part::Predicting(Box::new(revision)))
+                } else {
+                    Does::Stops(Rule::TailoredRefused, wrong)
+                }
+            }
+            (Step::Tailor(i), Outcome::Predicted { prediction }) => {
+                let Part::Predicting(t) = &self.m.part else {
+                    return wrong();
+                };
+                let t = (**t).clone();
+                let test = &self.given.tests[i];
+                let mut j = tailored::judge(&self.given, test, self.model(), &t, &prediction);
+                if let Err(why) = signing::sequence_of(&self.given, &[(i, &t.setup)]) {
+                    j.refused.push(why);
+                }
+                let words = format!("keeps {} with {} changes", t.revision, t.changes.len());
+                if !j.refused.is_empty() {
+                    Does::Stops(
+                        Rule::TailoredRefused,
+                        j.refused.into_iter().chain(j.person).collect(),
+                    )
+                } else {
+                    self.m.kept[i] = Some(Kept {
+                        tailored: t,
+                        accepted_by: None,
+                    });
+                    if j.person.is_empty() {
+                        Does::Goes(Rule::TailoredInside, words)
+                    } else {
+                        Does::Stops(Rule::TailoredForPerson, j.person)
+                    }
+                }
+            }
+            (Step::CheckBefore(_), Outcome::NoRevision { why }) if self.m.part == Part::First => {
+                stops(
+                    Rule::RevisionChanged,
+                    format!("The revision cannot be read: {why}"),
+                )
+            }
+            (Step::CheckBefore(i), Outcome::Tailored { revision })
+                if self.m.part == Part::First =>
+            {
+                let signed = self.m.kept[i].as_ref().map(|k| &k.tailored);
+                if signed == Some(&revision) && self.signed_setup(i) {
+                    Does::Part(
+                        Rule::RevisionAsSigned,
+                        format!("{} is as signed; checks the article", revision.revision),
+                        Part::Checking,
+                    )
+                } else {
+                    stops(
+                        Rule::RevisionChanged,
+                        format!(
+                            "The revision read now ({}) is not the one signed ({}).",
+                            revision.revision,
+                            signed.map_or("none", |s| s.revision.as_str())
+                        ),
+                    )
+                }
+            }
+            (Step::CheckBefore(i), Outcome::Checked { model_hash, entry })
+                if self.m.part == Part::Checking =>
+            {
+                self.judge_check(i, When::Before, &model_hash, &entry)
+            }
+            (Step::CheckAfter(i), Outcome::Checked { model_hash, entry }) => {
+                self.judge_check(i, When::After, &model_hash, &entry)
+            }
+            (Step::Run(i), Outcome::Completed(r)) => self.judge_run(i, &r),
+            (Step::Run(_), Outcome::NotStarted { why }) => stops(Rule::RunNotStarted, why),
+            (Step::Run(_), Outcome::Held { why }) => stops(
+                Rule::RunHeld,
+                format!("{why} The run is held: finish it or stop it before releasing the series."),
+            ),
+            (Step::Run(_), Outcome::Ended { how, why }) => {
+                stops(Rule::RunEnded, format!("The run ended \"{how}\": {why}"))
+            }
+            _ => return wrong(),
+        })
+    }
+
+    /// The model's hash, once there is one.
+    fn model(&self) -> &str {
+        self.m
+            .model
+            .as_ref()
+            .map_or("", |m| m.content_hash.as_str())
+    }
+
+    fn judge_model(&mut self, m: ModelReport) -> Does {
+        let stored = match &self.given.model {
+            ModelFrom::Stored { content_hash } => Some(content_hash),
+            ModelFrom::Find { .. } => None,
+        };
+        let mut why = Vec::new();
+        if m.content_hash.is_empty() || stored.is_some_and(|h| *h != m.content_hash) {
+            why.push("It is not the model the series was signed with.".to_owned());
+        }
+        if m.design != self.given.design {
+            why.push(format!(
+                "It is of design {}, and the series is for {}.",
+                m.design, self.given.design
+            ));
+        }
+        if m.source != Source::Sim {
+            why.push("Its source is not the series' (SIM).".to_owned());
+        }
+        if !why.is_empty() {
+            return Does::Stops(Rule::ModelNotTheOne, why);
+        }
+        let own = m.unit.as_deref() == Some(self.given.unit.as_str());
+        let closing =
+            (stored.is_none() && m.closing != Some(Verdict::Current)).then_some(m.closing);
+        let hash = m.content_hash.clone();
+        self.m.model = Some(m);
+        self.m.last_entry = 0;
+        match closing {
+            Some(None) => stops(Rule::ModelClosing, "Model Finder made no closing check."),
+            Some(Some(v)) => stops(
+                Rule::ModelClosing,
+                format!("Model Finder's closing check read {}.", words(v)),
+            ),
+            None if own => Does::Goes(Rule::ModelCurrent, format!("uses model {hash}")),
+            None => Does::Goes(
+                Rule::ModelOtherUnit,
+                format!("uses model {hash} of another unit; every test starts in Step"),
+            ),
+        }
+    }
+
+    fn judge_check(&mut self, i: usize, when: When, model_hash: &str, e: &Entry) -> Does {
+        let before = when == When::Before;
+        let pick = |b: Rule, a: Rule| if before { b } else { a };
+        let kind = if before {
+            CheckKind::BeforeTest
+        } else {
+            CheckKind::AfterTest
+        };
+        let other_unit = e
+            .checked
+            .unit_serial
+            .as_ref()
+            .is_some_and(|u| *u != self.given.unit);
+        if model_hash != self.model()
+            || e.kind != kind
+            || e.source != Source::Sim
+            || other_unit
+            || e.seq <= self.m.last_entry
+        {
+            return stops(
+                pick(Rule::BeforeNotThis, Rule::AfterNotThis),
+                "The entry is not a new check of this unit, at this point, against this model.",
+            );
+        }
+        self.m.last_entry = e.seq;
+        let alarms = e.judgment().alarms();
+        let reading = e.reading.as_ref().map_or("no reading".to_owned(), |r| {
+            format!("{:.3}", r.worst_third_octave.value)
+        });
+        let said = format!("The check read {} ({reading}).", words(e.verdict));
+        match e.verdict {
+            Verdict::NotJudgedBurst if !self.m.burst_repeated => {
+                Does::Repeats(pick(Rule::BeforeBurstAgain, Rule::AfterBurstAgain))
+            }
+            Verdict::NotJudgedBurst => stops(pick(Rule::BeforeBurst, Rule::AfterBurst), said),
+            Verdict::NotJudgedSetup => {
+                stops(pick(Rule::BeforeSetupFault, Rule::AfterSetupFault), said)
+            }
+            Verdict::Changed => stops(pick(Rule::BeforeChanged, Rule::AfterChanged), said),
+            _ if alarms.any() => Does::Stops(
+                pick(Rule::BeforeAlarm, Rule::AfterAlarm),
+                std::iter::once(said).chain(alarm_words(alarms)).collect(),
+            ),
+            Verdict::Drifted if self.given.on_drifted == OnFinding::Person => {
+                stops(pick(Rule::BeforeDrifted, Rule::AfterDrifted), said)
+            }
+            Verdict::ComparedOnly
+                if self.given.on_compared == OnFinding::Person
+                    || !matches!(e.setup, SetupState::Remounted | SetupState::OtherUnit) =>
+            {
+                stops(pick(Rule::BeforeCompared, Rule::AfterCompared), said)
+            }
+            v => {
+                let rule = match v {
+                    Verdict::Current => pick(Rule::BeforeCurrent, Rule::AfterCurrent),
+                    Verdict::Drifted => pick(Rule::BeforeDriftedStep, Rule::AfterDriftedStep),
+                    _ => pick(Rule::BeforeComparedStep, Rule::AfterComparedStep),
+                };
+                let to_step = v != Verdict::Current;
+                if before {
+                    self.checked(to_step);
+                    Does::Goes(
+                        rule,
+                        format!("{said} Starts the test in {}", self.start_allowed(i).name()),
+                    )
+                } else {
+                    self.m.step_next = to_step;
+                    Does::Goes(
+                        rule,
+                        if to_step {
+                            format!("{said} The next test starts in step")
+                        } else {
+                            said
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /// A check before a test let it go on, in Step or as high as the test may.
+    fn checked(&mut self, to_step: bool) {
+        let step = std::mem::take(&mut self.m.step_next) || to_step;
+        self.m.start = Some(if step {
+            Start::Step
+        } else {
+            Start::StartAtLevel
+        });
+    }
+
+    fn judge_run(&self, i: usize, r: &RunReport) -> Does {
+        let given = self.start_allowed(i);
+        if r.started > given {
+            return stops(
+                Rule::RunAbove,
+                format!(
+                    "The run used {}, and it was given {}.",
+                    r.started.name(),
+                    given.name()
+                ),
+            );
+        }
+        let recipes = &self.given.tests[i].confirm;
+        let mut passed = Vec::new();
+        let mut failed = Vec::new();
+        for (n, recipe) in recipes.iter().enumerate() {
+            match r.verdicts.get(n) {
+                None => failed.push(format!("{} gave no verdict", recipe.name)),
+                Some(v) => match crate::sequence::judge_recipe_verdict(&recipe.step(), v) {
+                    Ok(words) => passed.push(words),
+                    Err(words) => failed.push(words),
+                },
+            }
+        }
+        if !failed.is_empty() {
+            return Does::Stops(Rule::RunRecipe, failed);
+        }
+        let judged = if passed.is_empty() {
+            "no recipe judges it".to_owned()
+        } else {
+            passed.join("; ")
+        };
+        Does::Goes(
+            Rule::RunCompleted,
+            format!("The run completed; {judged}. Checks the article again"),
+        )
+    }
+
+    // ---- moving on -------------------------------------------------------------------
+
+    fn finish(&mut self, at: usize, detail: String) {
+        self.m.steps[at].done = Mark::Done;
+        self.m.steps[at].detail = detail;
+        self.fresh_part();
+    }
+
+    fn fresh_part(&mut self) {
+        self.m.part = Part::First;
+        self.m.burst_repeated = false;
+    }
+
+    fn redo(&mut self, step: Step) {
+        let at = self.at(step);
+        self.m.steps[at].done = Mark::Pending;
+        self.m.steps[at].detail = String::new();
+        self.fresh_part();
+    }
+
+    /// Test `i` starts over from the check before it, so none runs on an old check. What
+    /// held its last check to Step is kept for the next.
+    fn redo_check_before(&mut self, i: usize) {
+        let at = self.at(Step::CheckBefore(i));
+        if self.m.steps[at].done == Mark::Done {
+            if self.m.start == Some(Start::Step) {
+                self.m.step_next = true;
+            }
+            self.redo(Step::CheckBefore(i));
+        }
+    }
+
+    fn complete_if_done(&mut self, at_unix: f64) {
+        // With no test left to run there is nothing to sign.
+        let sign = self.at(Step::Sign);
+        if self.m.steps[sign].done == Mark::Pending && self.tests_to_run().is_empty() {
+            self.m.steps[sign].done = Mark::LeftOut;
+        }
+        if self.current().is_none() && !self.m.completed {
+            self.m.completed = true;
+            let did = "The series is complete".to_owned();
+            self.record(
+                at_unix,
+                None,
+                "series_completed",
+                Actor::Rules,
+                Value::Null,
+                did,
+                None,
+            );
+        }
+    }
+
+    fn stop_at(&mut self, at: usize, rule: Rule, why: Vec<String>, saw: Value, at_unix: f64) {
+        let did = format!("Stops for a person. {}", why.join(" "));
+        self.record(
+            at_unix,
+            Some(at),
+            rule.name(),
+            Actor::Rules,
+            saw.clone(),
+            did.clone(),
+            None,
+        );
+        self.m.steps[at].detail = did;
+        self.m.stop = Some(Stop {
+            rule,
+            step: at,
+            test: self.m.steps[at]
+                .at
+                .test()
+                .map(|i| self.given.tests[i].name.clone()),
+            why,
+            saw,
+            choices: rule.choices().to_vec(),
+        });
+    }
+
+    fn stop_for(&mut self, by: &Actor, at_unix: f64) {
+        let at = self.current().unwrap_or(0);
+        // Whatever the step had done is done again, and a check before is not relied on.
+        self.fresh_part();
+        self.stop_at(
+            at,
+            Rule::PersonStopped,
+            vec![format!("{} asked for a stop.", by.name())],
+            Value::Null,
+            at_unix,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        at_unix: f64,
+        step: Option<usize>,
+        rule: &str,
+        by: Actor,
+        saw: Value,
+        did: String,
+        reason: Option<String>,
+    ) {
+        let at = step.map(|i| self.m.steps[i].at);
+        self.m.decisions.push(Decision {
+            seq: self.m.decisions.len() as u64 + 1,
+            at_unix,
+            step,
+            kind: at.map(|s| s.kind().to_owned()),
+            test: at
+                .and_then(Step::test)
+                .map(|i| self.given.tests[i].name.clone()),
+            rule: rule.to_owned(),
+            by,
+            saw,
+            did,
+            reason,
+        });
+    }
+
+    // ---- people ----------------------------------------------------------------------
+
+    /// What the second signature covers now, by digest, and what the person is shown.
+    fn setups_to_sign(&self) -> Result<(String, Value), String> {
+        let (digest, _) = self.setups_covered()?;
+        let tests: Vec<Value> = self
+            .tests_to_run()
+            .into_iter()
+            .filter_map(|i| {
+                let kept = self.m.kept[i].as_ref()?;
+                let mut v = signing::setup_entry(&self.given, i, kept);
+                v["changes"] = json!(kept.tailored.changes);
+                v["accepted_by"] = json!(kept.accepted_by);
+                Some(v)
+            })
+            .collect();
+        Ok((digest, json!({"model": self.model(), "tests": tests})))
+    }
+
+    fn setups_covered(&self) -> Result<(String, Value), String> {
+        let kept: Vec<(usize, &Kept)> = self
+            .tests_to_run()
+            .into_iter()
+            .map(|i| self.m.kept[i].as_ref().map(|k| (i, k)))
+            .collect::<Option<_>>()
+            .ok_or("A test has no tailored revision.")?;
+        let covered = signing::setups_covered(&self.given, self.model(), &kept)?;
+        Ok((signing::setups_digest(&covered), covered))
+    }
+
+    /// A person's signature on `digest`, which must be what is to be signed now.
+    pub fn sign(&mut self, by: &Actor, digest: &str, at_unix: f64) -> Result<(), Refused> {
+        let person = by.person("Signing a series")?.to_owned();
+        let (phase, wanted, covered) = match self.state() {
+            State::Unsigned => (
+                Phase::Series,
+                signing::series_digest(&self.given),
+                Value::Null,
+            ),
+            State::WaitingForSignature => {
+                let (digest, covered) = self
+                    .setups_covered()
+                    .map_err(|why| Refused::new("nothing_to_sign", why))?;
+                (Phase::Setups, digest, covered)
+            }
+            _ => {
+                return Err(Refused::new(
+                    "nothing_to_sign",
+                    "The series waits for no signature.",
+                ))
+            }
+        };
+        if digest != wanted {
+            return Err(Refused::new(
+                "not_what_is_signed",
+                "The digest signed is not that of what is to be signed now. Read it again.",
+            ));
+        }
+        self.m.signatures.push(Signature {
+            phase,
+            by: person,
+            at_unix,
+            digest: wanted.clone(),
+            covered,
+        });
+        let (rule, step) = match phase {
+            Phase::Series => ("signed_series", None),
+            Phase::Setups => ("signed_setups", Some(self.at(Step::Sign))),
+        };
+        let did = format!("Signed {wanted}");
+        self.record(
+            at_unix,
+            step,
+            rule,
+            by.clone(),
+            json!({"digest": wanted}),
+            did.clone(),
+            None,
+        );
+        if let Some(at) = step {
+            self.finish(at, did);
+        }
+        Ok(())
+    }
+
+    /// Start a signed series: a person, or an agent the caller has found may.
+    pub fn start(&mut self, by: &Actor, at_unix: f64) -> Result<(), Refused> {
+        match self.state() {
+            State::Ready => {}
+            State::Unsigned => return Err(Refused::new("not_signed", "The series is not signed.")),
+            _ => {
+                return Err(Refused::new(
+                    "already_started",
+                    "The series has been started.",
+                ))
+            }
+        }
+        self.m.started = true;
+        self.record(
+            at_unix,
+            None,
+            "started",
+            by.clone(),
+            Value::Null,
+            "The series starts".to_owned(),
+            None,
+        );
+        Ok(())
+    }
+
+    /// Stop: anybody may, at any time, and it is never refused.
+    pub fn stop(&mut self, by: &Actor, at_unix: f64) -> StopAnswer {
+        if self.state() != State::Running {
+            return StopAnswer::NotRunning;
+        }
+        let at = self.current();
+        let did = if self.m.under_way {
+            "Stops after the step under way"
+        } else {
+            "Stops"
+        };
+        self.record(
+            at_unix,
+            at,
+            "stop_asked",
+            by.clone(),
+            Value::Null,
+            did.to_owned(),
+            None,
+        );
+        if self.m.under_way {
+            self.m.stop_asked = Some(by.clone());
+            StopAnswer::AfterThisStep
+        } else {
+            self.stop_for(by, at_unix);
+            StopAnswer::Stopped
+        }
+    }
+
+    /// Release a stop: a person's act, with a reason for all but `resume`.
+    pub fn release(
+        &mut self,
+        by: &Actor,
+        choice: Choice,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let person = by.person("Releasing a stop")?.to_owned();
+        let Some(stop) = self.m.stop.clone().filter(|_| !self.m.ended) else {
+            return Err(Refused::new("not_stopped", "The series is not stopped."));
+        };
+        if !stop.choices.contains(&choice) {
+            return Err(Refused::new(
+                "not_offered",
+                format!(
+                    "\"{}\" is not offered at this stop. It offers {}.",
+                    choice.name(),
+                    stop.choices
+                        .iter()
+                        .map(|c| c.name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
+        let reason = reason.trim();
+        if reason.is_empty() && choice != Choice::Resume {
+            return Err(Refused::new(
+                "no_reason",
+                "A release is given with its reason.",
+            ));
+        }
+        self.record(
+            at_unix,
+            Some(stop.step),
+            "released",
+            by.clone(),
+            json!({"rule": stop.rule.name(), "choice": choice.name()}),
+            format!("Releases the stop: {}", choice.name()),
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        );
+        self.m.stop = None;
+        let step = self.m.steps[stop.step].at;
+        match choice {
+            Choice::End => self.m.ended = true,
+            Choice::Again => {
+                self.redo(step);
+                if let Step::Run(i) = step {
+                    self.redo_check_before(i);
+                }
+            }
+            Choice::Resume => {
+                self.redo(step);
+                if let Some(i) = self.current().and_then(|c| self.m.steps[c].at.test()) {
+                    if matches!(step, Step::Run(_)) {
+                        self.redo_check_before(i);
+                    }
+                }
+            }
+            Choice::TailorAgain => {
+                let i = step.test().unwrap_or(0);
+                self.m.kept[i] = None;
+                self.redo(Step::Tailor(i));
+                self.redo(Step::Sign);
+            }
+            Choice::LeaveOut => {
+                if let Some(i) = step.test() {
+                    for s in [
+                        Step::Tailor(i),
+                        Step::CheckBefore(i),
+                        Step::Run(i),
+                        Step::CheckAfter(i),
+                    ] {
+                        let at = self.at(s);
+                        self.m.steps[at].done = Mark::LeftOut;
+                        self.m.steps[at].detail = format!("Left out by {person}");
+                    }
+                    self.fresh_part();
+                }
+            }
+            Choice::GoOn => {
+                match step {
+                    Step::Tailor(i) => {
+                        if let Some(k) = &mut self.m.kept[i] {
+                            k.accepted_by = Some(person.clone());
+                        }
+                    }
+                    Step::CheckBefore(_) => self.checked(true),
+                    Step::CheckAfter(_) => self.m.step_next = true,
+                    _ => {}
+                }
+                self.finish(stop.step, format!("{person} went on: {reason}"));
+            }
+        }
+        if choice != Choice::End {
+            self.complete_if_done(at_unix);
+        }
+        Ok(())
+    }
+
+    // ---- keeping and showing it --------------------------------------------------------
+
+    /// The whole state, for a file. The decisions are in it.
+    pub fn save(&self) -> Value {
+        json!({"format": STATE_FORMAT, "given": self.given.raw, "memory": self.m})
+    }
+
+    /// The state [`Runner::save`] gave. A step that was under way did not come back, so
+    /// the series stops there. Its signatures stand only as far as they cover what is read.
+    pub fn restore(saved: &Value, at_unix: f64) -> Result<Runner, Vec<Problem>> {
+        let bad = |message: String| {
+            vec![Problem {
+                step: None,
+                reason: "bad_state",
+                message,
+            }]
+        };
+        if saved["format"] != STATE_FORMAT {
+            return Err(bad(format!("It is not a {STATE_FORMAT} state.")));
+        }
+        let mut r = Runner::new(&saved["given"])?;
+        let m = Memory::deserialize(&saved["memory"]).map_err(|e| bad(e.to_string()))?;
+        let places = |m: &Memory| m.steps.iter().map(|p| p.at).collect::<Vec<_>>();
+        let model_done =
+            m.steps.first().is_some_and(|p| p.done == Mark::Pending) || m.model.is_some();
+        let kept_done = m.steps.iter().all(|p| match p.at {
+            Step::Tailor(i) => p.done != Mark::Done || m.kept.get(i).is_some_and(Option::is_some),
+            _ => true,
+        });
+        if places(&m) != places(&r.m) || m.kept.len() != r.m.kept.len() || !model_done || !kept_done
+        {
+            return Err(bad("Its steps are not those of its series.".to_owned()));
+        }
+        r.m = m;
+        if std::mem::take(&mut r.m.under_way) {
+            r.m.stop_asked = None;
+            if let Some(at) = r.current() {
+                let rule = match r.m.steps[at].at {
+                    Step::Run(_) => Rule::RunEnded,
+                    _ => Rule::StepFailed,
+                };
+                let why = "The service restarted during this step, and its end is not known.";
+                r.stop_at(at, rule, vec![why.to_owned()], Value::Null, at_unix);
+            }
+        }
+        Ok(r)
+    }
+
+    /// The series for the Series board.
+    pub fn status(&self) -> Value {
+        let stopped_at = self.m.stop.as_ref().map(|s| s.step);
+        let state = self.state();
+        let current = match state {
+            State::Running | State::WaitingForSignature | State::Stopped => {
+                stopped_at.or(self.current())
+            }
+            _ => None,
+        };
+        let steps: Vec<Value> = self
+            .m
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let shown = match p.done {
+                    _ if stopped_at == Some(i) => "stopped",
+                    Mark::Done => "done",
+                    Mark::LeftOut => "left_out",
+                    Mark::Pending if self.m.under_way && current == Some(i) => "running",
+                    Mark::Pending => "pending",
+                };
+                json!({"index": i, "step": p.at.kind(), "by": p.at.by(), "state": shown,
+                       "test": p.at.test().map(|t| &self.given.tests[t].name),
+                       "detail": p.detail})
+            })
+            .collect();
+        let runs = |done: Option<Mark>| {
+            self.m
+                .steps
+                .iter()
+                .filter(|p| matches!(p.at, Step::Run(_)) && done.is_none_or(|d| p.done == d))
+                .count()
+        };
+        json!({
+            "state": state.name(),
+            "name": self.given.name,
+            "digest": signing::series_digest(&self.given),
+            "step": current,
+            "steps": steps,
+            "runs": {"done": runs(Some(Mark::Done)), "of": runs(None)},
+            "stops": self.m.decisions.iter()
+                .filter(|d| Rule::ALL.iter().any(|r| r.name() == d.rule && !r.choices().is_empty()))
+                .count(),
+            "model": self.m.model.as_ref().map(|m| &m.content_hash),
+            "stop": self.m.stop,
+            "to_sign": match state {
+                State::Unsigned | State::WaitingForSignature => self.to_sign().ok(),
+                _ => None,
+            }
+            .map(|(phase, digest, shown)| {
+                json!({"phase": phase, "digest": digest, "shown": shown})
+            }),
+            "started_unix": self.m.decisions.iter()
+                .find(|d| d.rule == "started").map(|d| d.at_unix),
+            "started_by": self.m.decisions.iter()
+                .find(|d| d.rule == "started").map(|d| &d.by),
+            "signatures": self.m.signatures.iter()
+                .map(|s| json!({"phase": s.phase, "by": s.by, "at_unix": s.at_unix,
+                                "digest": s.digest}))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn words(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Current => "Current",
+        Verdict::Drifted => "Drifted",
+        Verdict::Changed => "Changed",
+        Verdict::NotJudgedSetup => "Not Judged (Setup)",
+        Verdict::NotJudgedBurst => "Not Judged (Burst)",
+        Verdict::ComparedOnly => "Compared Only",
+    }
+}
+
+fn alarm_words(a: Alarms) -> impl Iterator<Item = String> {
+    [
+        (a.over_upper_gate, "The reading is over the upper gate."),
+        (a.common_gain, "One gain on the drives explains the change."),
+        (a.one_gauge, "The change is at one gauge."),
+    ]
+    .into_iter()
+    .filter(|(is, _)| *is)
+    .map(|(_, w)| w.to_owned())
+}

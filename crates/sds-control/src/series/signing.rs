@@ -1,0 +1,174 @@
+//! Who acts, the two signatures and what each covers (docs/series.md, "The Two
+//! Signatures"). A signature is a person's: there is no way to make one for an agent
+//! or for the rules, and whether one stands is worked out each time it is asked.
+
+use super::given::Given;
+use super::tailored::Tailored;
+use crate::sequence::{self, Sequence};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// Who acts. The caller knows a person from an agent by the seat, never by what a
+/// client says of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Actor {
+    Person(String),
+    Agent(String),
+    /// The runner itself.
+    Rules,
+}
+
+impl Actor {
+    pub fn name(&self) -> &str {
+        match self {
+            Actor::Person(n) | Actor::Agent(n) => n,
+            Actor::Rules => "the rules",
+        }
+    }
+
+    /// The person's name, or the refusal: what only a person does.
+    pub(super) fn person(&self, what: &str) -> Result<&str, Refused> {
+        match self {
+            Actor::Person(n) if !n.trim().is_empty() => Ok(n),
+            Actor::Person(_) => Err(Refused::new("no_name", format!("{what} names a person."))),
+            _ => Err(Refused::new(
+                "person_only",
+                format!("{what} is a person's act; {} may not.", self.name()),
+            )),
+        }
+    }
+}
+
+/// A call refused: nothing changed. `reason` is for a program, `message` for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub reason: &'static str,
+    pub message: String,
+}
+
+impl Refused {
+    pub(super) fn new(reason: &'static str, message: impl Into<String>) -> Refused {
+        Refused {
+            reason,
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// The series and its policy, before the article is measured.
+    Series,
+    /// The exact tailored setups, before the first test.
+    Setups,
+}
+
+/// A person's signature on what `digest` names. `covered` is what was signed, for the
+/// setups (the series is held by the runner and does not change).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signature {
+    pub phase: Phase,
+    pub by: String,
+    pub at_unix: f64,
+    pub digest: String,
+    #[serde(default)]
+    pub covered: Value,
+}
+
+/// A tailored revision the runner keeps, and the person who accepted it, if one had to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub tailored: Tailored,
+    pub accepted_by: Option<String>,
+}
+
+/// The digest the first signature covers: everything the series was given with.
+pub fn series_digest(given: &Given) -> String {
+    crate::approvals::digest("series", &given.raw)
+}
+
+/// What the second signature says of one test.
+pub fn setup_entry(given: &Given, i: usize, kept: &Kept) -> Value {
+    let test = &given.tests[i];
+    let t = &kept.tailored;
+    json!({
+        "test": test.name,
+        "module": test.module,
+        "revision": t.revision,
+        "specification_sha256": t.specification_sha256,
+        "derivation_sha256": t.derivation_sha256,
+        "model": t.model_hash,
+        "level": t.level,
+        "controls": t.controls,
+        "control_law": t.control_law,
+        "start": test.start.name(),
+        "setup": crate::approvals::digest(&test.module, &t.setup),
+    })
+}
+
+/// The tests of `kept` as one sequence: each its run and the recipes that judge it.
+/// The control service's own reader reads it, so a series runs nothing a sequence
+/// could not.
+pub fn sequence_of(given: &Given, kept: &[(usize, &Value)]) -> Result<Sequence, String> {
+    let mut steps = Vec::new();
+    for (i, setup) in kept {
+        let test = &given.tests[*i];
+        steps
+            .push(json!({"step": "run", "module": test.module, "name": test.name, "setup": setup}));
+        for c in &test.confirm {
+            steps.push(
+                json!({"step": "confirm", "name": c.name, "version": c.version,
+                              "parameters": c.parameters}),
+            );
+        }
+    }
+    let file = json!({"format": sequence::FORMAT, "name": given.name, "steps": steps});
+    sequence::parse(&file, &|f| Err(format!("{f} is not read here"))).map_err(|p| {
+        p.iter()
+            .map(|p| p.message.clone())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// What the second signature covers, for the tests still to run.
+pub fn setups_covered(
+    given: &Given,
+    model: &str,
+    kept: &[(usize, &Kept)],
+) -> Result<Value, String> {
+    let setups: Vec<(usize, &Value)> = kept.iter().map(|(i, k)| (*i, &k.tailored.setup)).collect();
+    Ok(json!({
+        "series": series_digest(given),
+        "model": model,
+        "sequence": sequence_of(given, &setups)?.digest,
+        "tests": kept.iter().map(|(i, k)| setup_entry(given, *i, k)).collect::<Vec<_>>(),
+    }))
+}
+
+/// The digest of [`setups_covered`].
+pub fn setups_digest(covered: &Value) -> String {
+    crate::approvals::digest("series_setups", covered)
+}
+
+impl Signature {
+    /// Whether this is the first signature and stands for `given`.
+    pub fn stands_for_series(&self, given: &Given) -> bool {
+        self.phase == Phase::Series && !self.by.is_empty() && self.digest == series_digest(given)
+    }
+
+    /// Whether this is the second signature and covers test `i` as `kept` on `model`.
+    pub fn covers_setup(&self, given: &Given, model: &str, i: usize, kept: &Kept) -> bool {
+        self.phase == Phase::Setups
+            && !self.by.is_empty()
+            && self.digest == setups_digest(&self.covered)
+            && self.covered["series"] == series_digest(given)
+            && self.covered["model"] == model
+            && self.covered["tests"]
+                .as_array()
+                .is_some_and(|t| t.contains(&setup_entry(given, i, kept)))
+    }
+}

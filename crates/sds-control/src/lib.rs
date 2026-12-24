@@ -42,6 +42,9 @@
 //!   setting is on); an agent connection's client is [`agent_client::AgentClient`].
 //! - [`sequence`]: a series' sequence file, its checks, its digest and the
 //!   providers its confirmation and instrument steps need.
+//! - [`series`]: a signed test series run by rules: its steps, its two signatures
+//!   and the rule for every outcome (docs/series.md). It carries nothing out, and no
+//!   method reaches it yet.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
@@ -80,6 +83,7 @@ pub mod seat_admin;
 pub mod seat_protected;
 pub mod seat_setting;
 pub mod sequence;
+pub mod series;
 pub mod server;
 pub mod session;
 pub mod shock;
