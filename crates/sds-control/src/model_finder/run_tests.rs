@@ -245,6 +245,9 @@ impl Bench {
         loop {
             let v = self.run.view();
             if v.state == state {
+                if state == "finished" {
+                    closed(&v.json);
+                }
                 return v.json.clone();
             }
             assert!(
@@ -265,15 +268,17 @@ impl Bench {
     /// Every file of the run's folder that is text, as one.
     fn record(&self, state: &Value) -> String {
         let folder = PathBuf::from(state["record"]["folder"].as_str().unwrap());
-        let end = Instant::now() + Duration::from_secs(60);
-        // The record closes after the run has finished.
-        while !std::fs::read_to_string(folder.join("run.json"))
-            .is_ok_and(|t| t.contains("\"complete\": true"))
-        {
-            assert!(Instant::now() < end, "the record did not close");
-            std::thread::sleep(Duration::from_millis(5));
-        }
         texts(&folder).replace("\": ", "\":")
+    }
+}
+
+/// Wait for the record: it closes after the run has finished.
+fn closed(state: &Value) {
+    let manifest = Path::new(state["record"]["folder"].as_str().unwrap()).join("run.json");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("\"complete\": true")) {
+        assert!(Instant::now() < end, "the record did not close");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
