@@ -67,6 +67,7 @@
 pub mod config;
 pub mod engine;
 pub mod guard;
+pub mod held;
 pub mod law;
 pub mod ramp;
 pub mod report;
@@ -514,6 +515,16 @@ pub struct RandomService {
     trip_judged_psd: Option<Vec<f64>>,
     /// Whether an override was armed past a feasibility exceedance.
     override_ack: Option<String>,
+
+    // --- a stored model (see [`held`]) ------------------------------------------------
+    /// What this run's own identification measured.
+    identified: Option<Arc<held::Identified>>,
+    /// The run holds a stored model in place of an identification.
+    held: bool,
+    /// The check burst being played.
+    burst: Option<held::BurstRun>,
+    /// The shortened start-up, once one was asked for.
+    start: Option<held::StartAtLevel>,
 }
 
 /// The reference-on-the-line-grid state: everything the service derives from
@@ -728,6 +739,10 @@ impl RandomService {
             trip: None,
             trip_judged_psd: None,
             override_ack: None,
+            identified: None,
+            held: false,
+            burst: None,
+            start: None,
         })
     }
 
@@ -1191,38 +1206,7 @@ impl RandomService {
             .cfg
             .pretest_reference_db
             .unwrap_or(self.cfg.sysid_level_db);
-        // The excitation's SHAPE: flat in band, or (operator knob) proportional to
-        // the reference in band so a resonant article gets its energy where the
-        // run will put it. Normalized to 1 V rms; the level is set below.
-        let mut pretest_psd = vec![0.0f64; nbins];
-        if self.cfg.shaped_pretest {
-            let mean = {
-                let sl = &self.full_target[band.0..band.1.min(self.full_target.len())];
-                let m = sl.iter().sum::<f64>() / sl.len().max(1) as f64;
-                if m > 0.0 {
-                    m
-                } else {
-                    1.0
-                }
-            };
-            for (p, &t) in pretest_psd[band.0..band.1]
-                .iter_mut()
-                .zip(self.full_target[band.0..].iter())
-            {
-                *p = (t / mean).max(0.0);
-            }
-        } else {
-            for p in pretest_psd[band.0..band.1].iter_mut() {
-                *p = 1.0;
-            }
-        }
-        let unit_vrms = Self::psd_vrms(&pretest_psd, df);
-        if unit_vrms > 0.0 {
-            let k = 1.0 / (unit_vrms * unit_vrms);
-            for p in pretest_psd.iter_mut() {
-                *p *= k;
-            }
-        }
+        let (mut pretest_psd, unit_vrms) = self.sysid_shape();
         let drive_vrms = match self.cfg.pretest_reference_db {
             Some(level_db) => match self.sysid_drive_for_level(&pretest_psd, level_db)? {
                 Some(v) => v,
@@ -1514,6 +1498,29 @@ impl RandomService {
                 )
             })
             .collect();
+        self.identified = Some(Arc::new(held::Identified {
+            spectra: held::Spectra::of(
+                &last_drive,
+                &all_chan,
+                &ident_channels,
+                self.cfg.control.channels.len(),
+                self.loop_cfg.fs_hz,
+                self.loop_cfg.nfft,
+            ),
+            lag_frames: lag,
+        }));
+        self.install_identification(&ident_channels, &per_channel)
+    }
+
+    /// Take these responses to the drive, one per identified channel, as the run's
+    /// identification: the composite the loop controls on, the band coherence, the
+    /// law seeded from them, and `SysId -> CoherenceGate`.
+    fn install_identification(
+        &mut self,
+        ident_channels: &[u32],
+        per_channel: &[ChannelEstimate],
+    ) -> Result<(), ServiceError> {
+        let (band, nbins, df) = (self.band, self.loop_cfg.nbins(), self.df_hz);
         let n_controls = self.cfg.control.channels.len();
         let (h, mag2, coh) = composite_identification(
             &per_channel[..n_controls.min(per_channel.len())],
@@ -1603,9 +1610,45 @@ impl RandomService {
         self.law_drive_level_db = 0.0;
         self.law = Some(law);
 
-        let _ = df; // silence if the grid becomes implicit later
         self.transition(RunState::CoherenceGate);
         Ok(())
+    }
+
+    /// The identification excitation's shape at 1 V rms, and the V rms it had at one
+    /// unit a line. Flat in band, or (operator knob) proportional to the reference in
+    /// band so a resonant article gets its energy where the run will put it.
+    fn sysid_shape(&self) -> (Vec<f64>, f64) {
+        let band = self.band;
+        let mut pretest_psd = vec![0.0f64; self.loop_cfg.nbins()];
+        if self.cfg.shaped_pretest {
+            let mean = {
+                let sl = &self.full_target[band.0..band.1.min(self.full_target.len())];
+                let m = sl.iter().sum::<f64>() / sl.len().max(1) as f64;
+                if m > 0.0 {
+                    m
+                } else {
+                    1.0
+                }
+            };
+            for (p, &t) in pretest_psd[band.0..band.1]
+                .iter_mut()
+                .zip(self.full_target[band.0..].iter())
+            {
+                *p = (t / mean).max(0.0);
+            }
+        } else {
+            for p in pretest_psd[band.0..band.1].iter_mut() {
+                *p = 1.0;
+            }
+        }
+        let unit_vrms = Self::psd_vrms(&pretest_psd, self.df_hz);
+        if unit_vrms > 0.0 {
+            let k = 1.0 / (unit_vrms * unit_vrms);
+            for p in pretest_psd.iter_mut() {
+                *p *= k;
+            }
+        }
+        (pretest_psd, unit_vrms)
     }
 
     /// The legacy ABSOLUTE identification drive, V rms: `sysid_level_db` of a
@@ -2554,6 +2597,7 @@ impl RandomService {
     fn maybe_advance_auto(&mut self) -> bool {
         if !matches!(self.state, RunState::Engaged)
             || !matches!(self.cfg.schedule.mode, RunMode::Auto)
+            || self.start_waits()
         {
             return false;
         }
@@ -2585,6 +2629,7 @@ impl RandomService {
         // top.
         if self.level_index + 1 < self.cfg.schedule.table_db.len() {
             self.level_index += 1;
+            self.start_level_left();
             let next = self.cfg.schedule.table_db[self.level_index];
             self.set_schedule_level(next, true);
             true
@@ -2619,14 +2664,17 @@ impl RandomService {
             return Ok(());
         }
         if !matches!(self.state, RunState::Engaged | RunState::FullLevel) {
-            // Not live: a plain configure-time mode change.
+            // Not live: a plain configure-time mode change, and an end to a start-up
+            // that was to climb by itself.
             self.cfg.schedule.mode = mode;
+            self.own_schedule_back(mode);
             self.auto_resume_at_rung = false;
             return Ok(());
         }
         match mode {
             RunMode::Manual => {
                 self.cfg.schedule.mode = RunMode::Manual;
+                self.own_schedule_back(RunMode::Manual);
                 self.auto_resume_at_rung = false;
                 self.log.push(EventKind::Note {
                     text: format!(
@@ -2863,7 +2911,7 @@ impl RandomService {
             Self::clip_sigma(&mut drive, sig);
         }
         let drive = drive;
-        if !self.frf_pairs.is_empty() || self.trust_release.pending() {
+        if !self.frf_pairs.is_empty() || self.trust_release.pending() || self.start_waits() {
             self.last_drive_record = drive.clone();
         }
         let synth_ms = t_synth.elapsed().as_secs_f64() * 1e3;
@@ -3054,6 +3102,7 @@ impl RandomService {
             self.fresh_est = None;
             // Nor does the trust gate judge a held line on it.
             self.trust_release.clear_window();
+            self.start_window_cleared();
             self.advance_capture_clocks();
             return Ok(true);
         }
@@ -3063,6 +3112,7 @@ impl RandomService {
         // only the clearing went).
         if moved {
             self.alarm_active = false;
+            self.start_window_cleared();
             self.advance_capture_clocks();
             return Ok(true);
         }
@@ -3231,6 +3281,11 @@ impl RandomService {
 
         // 11. Capture/save clocks + AUTO ladder advance + full-duration stop.
         self.advance_capture_clocks();
+        if self.start_waits() {
+            let drive = std::mem::take(&mut self.last_drive_record);
+            self.check_start(&seg, &drive);
+            self.last_drive_record = drive;
+        }
         self.maybe_advance_auto();
         //     The end of the schedule takes the same controlled stop as an
         //     operator's Stop: the shutdown ramp, then Stopped (step 7a). With no
