@@ -155,6 +155,14 @@ impl Stated {
             Some(v) => {
                 let list: Vec<AmplifierGain> = serde_json::from_value(v.clone())
                     .map_err(|_| bad("identity.amplifier_gains", gains_words))?;
+                for (i, g) in list.iter().enumerate() {
+                    if list[..i].iter().any(|h| h.channel == g.channel) {
+                        return Err(bad(
+                            "identity.amplifier_gains",
+                            format!("The amplifier of channel {} is given two settings.", g.channel),
+                        ));
+                    }
+                }
                 Some(list).filter(|l| !l.is_empty())
             }
         };
@@ -2172,6 +2180,11 @@ mod tests {
             (
                 json!({"identity": {"desing": {}}}),
                 "params.identity.desing",
+            ),
+            (
+                json!({"identity": {"design": {"name": "Bracket"}, "amplifier_gains":
+                    [{"channel": 3, "setting": "2"}, {"channel": 3, "setting": "10"}]}}),
+                "identity.amplifier_gains",
             ),
             (
                 json!({"identity": {"design": {"name": "B"}, "fixture": {}}}),
