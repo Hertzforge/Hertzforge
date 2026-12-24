@@ -28,6 +28,7 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
 use crate::record::{outcome, ProblemFn, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
+use crate::sim_pace::Pace;
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::stored_model::{self, GoOn, ModelCmd, ModelRun, Next, RunLog, Seat, LOAD_NOT_NOW};
 use crate::table::{role_name, unit_name, Report};
@@ -43,7 +44,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::oneshot;
 
 pub use crate::session::SHUTDOWN_BY;
@@ -412,16 +413,13 @@ fn arm_refused(words: impl std::fmt::Display) -> MethodError {
 /// simulated time runs ahead of wall time. It paces the same with a stop or abort
 /// pending: the station signal, not the pacer, is what ends a call early.
 fn pacer(frames: Arc<AtomicU64>, fs_hz: f64, speed: f64) -> BlockObserver {
-    let t0 = Instant::now();
+    let mut pace = Pace::new(speed);
+    pace.wait(0.0, Instant::now());
+    let pace = Mutex::new(pace);
     Arc::new(move |_input: &[f32], n: usize| {
         let total = frames.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-        if speed <= 0.0 {
-            return;
-        }
-        let ahead = total as f64 / fs_hz / speed - t0.elapsed().as_secs_f64();
-        if ahead > 0.005 {
-            std::thread::sleep(Duration::from_secs_f64(ahead.min(0.25)));
-        }
+        let mut pace = pace.lock().unwrap_or_else(|e| e.into_inner());
+        std::thread::sleep(pace.wait(total as f64 / fs_hz, Instant::now()));
     })
 }
 

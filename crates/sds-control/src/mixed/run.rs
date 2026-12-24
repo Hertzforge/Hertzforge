@@ -18,6 +18,7 @@ use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
 use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
+use crate::sim_pace::Pace;
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
@@ -370,7 +371,7 @@ struct Actor {
     stop_at_t: Option<f64>,
     t_before: Option<f64>,
     last_publish: Option<Instant>,
-    pace_origin: Option<(Instant, f64)>,
+    pace: Pace,
     /// Station time of the first engaged chunk; `elapsed_s` counts holds out.
     held_s: f64,
     /// Seconds at full level, holds left out: the level card's "At this level".
@@ -406,6 +407,7 @@ pub fn spawn(
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     let name = format!("mixed-{}", plan.run_id);
     std::thread::Builder::new().name(name).spawn(move || {
+        let pace = Pace::new(plan.sim_speed);
         let mut a = Actor {
             plan,
             shared,
@@ -417,7 +419,7 @@ pub fn spawn(
             stop_at_t: None,
             t_before: None,
             last_publish: None,
-            pace_origin: None,
+            pace,
             held_s: 0.0,
             full_level_done_s: 0.0,
             last_t: None,
@@ -1517,15 +1519,11 @@ impl Actor {
     }
 
     fn pace(&mut self) {
-        if self.plan.sim_speed <= 0.0 || self.view.station.kind != "sim" {
+        if self.view.station.kind != "sim" {
             return;
         }
         let Some(t) = self.view.t_s else { return };
-        let (w0, t0) = *self.pace_origin.get_or_insert((Instant::now(), t));
-        let ahead = (t - t0) / self.plan.sim_speed - w0.elapsed().as_secs_f64();
-        if ahead > 0.002 {
-            std::thread::sleep(Duration::from_secs_f64(ahead.min(0.25)));
-        }
+        std::thread::sleep(self.pace.wait(t, Instant::now()));
     }
 
     /// Read the controller's live status into the view.

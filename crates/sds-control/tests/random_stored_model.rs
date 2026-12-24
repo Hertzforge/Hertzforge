@@ -86,6 +86,36 @@ async fn finish(c: &mut Seated) -> Outcome {
     }
 }
 
+/// The schedule a person's answer starts is the setup's: each level has its time, by the
+/// station's own clock in the record, however long the answer took.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_persons_answer_every_level_has_its_time() {
+    let b = Bench::new(&RANDOM, "dwell");
+    let hash = b.store(&b.original()).await;
+    let moved = b.structure("moved", hertzforge_hal_sim::plants::modal_4x4_moved(), 1.0);
+    let mut c = b.service(&moved).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["waiting"], "acknowledge", "{m}");
+    let meant = json!({"reason": "The mass was added on purpose"});
+    c.done("model.acknowledge", meant).await;
+    let run = finish(&mut c).await;
+    let log = record_log(&run.end).await;
+    let begun = logged(&log, "to", "engaged")["frame"].as_f64().unwrap();
+    let raised = (log.iter()).filter(|e| e["kind"] == "level").map(|e| {
+        (
+            e["data"]["level_db"].as_f64().unwrap(),
+            e["frame"].as_f64().unwrap(),
+        )
+    });
+    let levels: Vec<(f64, f64)> = std::iter::once((-12.0, begun)).chain(raised).collect();
+    let db: Vec<f64> = levels.iter().map(|l| l.0).collect();
+    assert_eq!(db, [-12.0, -9.0, -6.0, -3.0, 0.0]);
+    for w in levels.windows(2) {
+        assert!((w[1].1 - w[0].1) / FS >= 8.0, "{levels:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_structure_goes_on_and_reaches_full_level_sooner() {
     let b = Bench::new(&RANDOM, "same");
