@@ -21,7 +21,9 @@ use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{
     Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, State, NO_LEDGER,
 };
-use hertzforge_article_model::ledger::{Entry, Judgment, Ledger, SetupState, Verdict};
+use hertzforge_article_model::ledger::{
+    Entry, Finding, Gauge, Judgment, Ledger, Pattern, SetupState, Verdict,
+};
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
 use hertzforge_dsp::check_burst::CheckTimes;
@@ -660,6 +662,37 @@ impl Loaded {
             .collect()
     }
 
+    /// What a burst that was ended early is written down as: the gauge that read far over
+    /// the model's prediction, and by how much.
+    fn ended_by(&self, channel: u32, measured_rms: f64, predicted_rms: f64) -> Finding {
+        let all = self.test_gauges();
+        let at = all.iter().position(|g| g.0 == channel);
+        let (name, unit) = at.map_or_else(
+            || (format!("channel {channel}"), String::new()),
+            |i| {
+                let (_, label, unit) = &all[i];
+                (format!("channel {channel} ({label})"), format!("{unit} "))
+            },
+        );
+        let gain = 20.0 * (measured_rms / predicted_rms).log10();
+        let gauge = at.and_then(|i| self.gauge_rows.get(i)).map(|r| Gauge {
+            channel: r.channel,
+            node: r.node,
+            direction: r.direction.clone(),
+        });
+        Finding {
+            pattern: Pattern::OverPrediction,
+            gauges: gauge.map(|g| vec![g]),
+            modes: None,
+            gain_change_db: gain.is_finite().then_some(gain),
+            delay_change_s: None,
+            note: Some(format!(
+                "{name} read {measured_rms:.3} {unit}rms where the model predicts \
+                 {predicted_rms:.3} {unit}rms, so the burst was ended early"
+            )),
+        }
+    }
+
     /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
     fn named(&self, read: &Judged, pick: impl Fn(&GaugeReading) -> bool) -> String {
         let all = self.test_gauges();
@@ -1019,8 +1052,8 @@ pub struct Measured {
 /// How a burst came out.
 pub enum Burst {
     Measured(Measured),
-    /// A response read far over the model's prediction and ended it: why, in words.
-    Over(String, Exposure),
+    /// It was ended early: by which gauge and why.
+    Over(Finding, Exposure),
 }
 
 /// A check written down: what the run says of it, and what kept the ledger from it.
@@ -1082,9 +1115,11 @@ impl<B> ModelRun<B> {
                 measured = Some(m);
                 (read, exposure, None, failed)
             }
-            Burst::Over(why, exposure) => {
-                let r = self.loaded.not_judged(Verdict::NotJudgedSetup);
-                (r, exposure, Some(why), None)
+            Burst::Over(finding, exposure) => {
+                let mut r = self.loaded.not_judged(Verdict::NotJudgedSetup);
+                let why = finding.note.clone();
+                r.judged.judgment.sorting = vec![finding];
+                (r, exposure, why, None)
             }
         };
         let earlier = self.loaded.earlier_hold(&run.run_uid);

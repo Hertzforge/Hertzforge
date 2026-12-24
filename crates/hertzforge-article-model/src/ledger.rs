@@ -138,6 +138,7 @@ impl Entry {
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
         use Verdict::{Changed, NotJudgedBurst, NotJudgedSetup};
+        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
         // A check after a run may stop for what changed since the one before it, which the
         // reading against the model need not show.
         let changed_in_run = self.kind == CheckKind::AfterTest
@@ -147,6 +148,7 @@ impl Entry {
         self.action.kind == ActionKind::StoppedForPerson
             && (self.verdict == Changed
                 || self.judgment().alarms().any()
+                || self.sorting.iter().any(over)
                 || changed_in_run
                 || since)
     }
@@ -287,6 +289,8 @@ pub enum Pattern {
     Unsorted,
     /// Fewer than half of the gauge's lines could be judged.
     GaugeNotJudged,
+    /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
+    OverPrediction,
 }
 
 /// A gauge of the model.

@@ -215,3 +215,8 @@ async fn many_small_drifts_add_up_to_a_change() {
 async fn a_load_that_names_no_mode_costs_no_time() {
     stored_model::a_load_that_names_no_mode_costs_no_time(&RANDOM, "step").await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
+    stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&RANDOM).await;
+}

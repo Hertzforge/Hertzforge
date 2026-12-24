@@ -3389,6 +3389,9 @@ plain words. The holds are those of MIMO Random with these besides, on every set
 - A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
   since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
   beside it (`docs/article-model.md`, "The Check Ledger").
+- A burst that was ended early, `over_prediction`, waits for `acknowledge`. A person's word lets the
+  check be played again while bursts are left, and after the last lets the run identify in its own
+  way. The entry written once the run takes the model is that person's.
 - Once no burst is left and none could be judged, `waiting` is `identify`: a person's
   `random.model.acknowledge` lets the run identify in its own way. `mode_in_force` becomes
   `compare`, `held` false, and the ledger has nobody accept the model.

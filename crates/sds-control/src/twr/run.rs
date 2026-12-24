@@ -1042,6 +1042,7 @@ impl Actor {
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
             GoOn::Take(burst) => burst,
+            GoOn::CheckAgain => return Ok(()),
             GoOn::Identify => {
                 self.set(State::Running, "sysid");
                 return Ok(());

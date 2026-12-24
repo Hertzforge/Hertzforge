@@ -102,7 +102,7 @@ The reading and its verdicts are those of MIMO Random
 | Current | Goes on in the mode asked for |
 | Drifted | Goes on in Step |
 | Changed | Holds. A person goes on with a reason, in Step, or stops the run. |
-| Not Judged (Setup) | Holds. Correct the setup and check again. |
+| Not Judged (Setup) | Holds. Correct the setup and check again. A burst that was ended early waits for a person first. |
 | Not Judged (Burst) | Plays the burst once more, then holds |
 | Compared Only | The unit or the setup is not the model's own: goes on in Step, or holds as below |
 

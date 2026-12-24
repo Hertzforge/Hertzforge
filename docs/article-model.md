@@ -863,6 +863,7 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
+| `over_prediction` | That gauge or its setup: it read far over the model's prediction, and the burst was ended before it reached its level |
 
 Four findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and

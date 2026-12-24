@@ -686,15 +686,23 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
             "not_judged_setup",
             "{s}"
         );
-        let waits = if left == 0 { "identify" } else { "check" };
-        assert_eq!(s["model"]["waiting"], waits, "{s}");
+        // The burst was ended early, so a person looks at the setup before each other one.
+        assert_eq!(s["model"]["waiting"], "acknowledge", "{s}");
+        let because = &s["model"]["hold"]["because"];
+        assert_eq!(because[0], "over_prediction", "{s}");
+        let words = s["model"]["checks"][2 - left]["message"].as_str().unwrap();
+        assert!(
+            words.contains("g rms where the model predicts"),
+            "the gauge's unit: {words}"
+        );
+        let e = c.not_done("model.check", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
         if left > 0 {
-            let e = c.not_done("model.acknowledge", go_on.clone()).await;
-            assert_eq!(e["reason"], "wrong_state", "{e}");
+            let looked = json!({"reason": "The cables were looked at"});
+            let s = c.done("model.acknowledge", looked).await;
+            assert_eq!(s["model"]["waiting"], "check", "{s}");
         }
     }
-    let e = c.not_done("model.check", json!({})).await;
-    assert_eq!(e["reason"], "no_check_left", "{e}");
     let e = a.not_done("model.acknowledge", go_on.clone()).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     c.done("model.acknowledge", go_on).await;
@@ -1155,4 +1163,56 @@ pub async fn many_small_drifts_add_up_to_a_change(kind: &'static Kind, config: f
     b.assert_states(&c);
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// A burst that a response far over the prediction ended holds for a person, plays no other
+/// by itself, and holds the next run too, whatever that one reads, until a person answers.
+pub async fn a_burst_ended_early_holds_for_a_person_and_stays_open(kind: &'static Kind) {
+    let b = Bench::new(kind, "over");
+    let hash = b.store(&b.original()).await;
+    let loud = b.structure("loud", StandardPlant::Modal4x4.build(), 5.0);
+    let (mut c, mut a) = b.service_and_agent(&loud).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "over_prediction");
+    assert_eq!(m["checks"][0]["sorting"][0]["gauges"][0]["channel"], 1);
+    let go_on = json!({"reason": "I looked at the cables"});
+    let e = a.not_done("model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+    let first = b.ledger().remove(0);
+    assert_eq!(first["sorting"][0]["pattern"], "over_prediction", "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// The reading of a burst that was ended early for `why`: one entry with its exposure, one
+/// burst, and a run that waits for a person.
+fn ended_early(m: &Value, why: &str) {
+    assert_eq!(m["hold"]["because"], json!([why]), "{m}");
+    assert_eq!(m["waiting"], "acknowledge", "{m}");
+    assert_eq!(m["bursts"], json!({"played": 1, "left": 2}), "{m}");
+    let checks = m["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{m}");
+    assert_eq!(checks[0]["verdict"], "not_judged_setup", "{m}");
+    assert_eq!(checks[0]["sorting"][0]["pattern"], why, "{m}");
+}
+
+/// The structure as it was measured reads as the model, and the hold an earlier run left
+/// holds this one until a person answers it.
+async fn the_next_run_holds_for_it(b: &Bench, hash: &str) {
+    let mut c = b.service(&b.original()).await;
+    let s = c.done("model.load", b.load(hash, "step")).await;
+    let open = &s["model"]["history"]["open_hold"];
+    assert_eq!(open["verdict"], "not_judged_setup", "{s}");
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
+    assert_holds(&mut c, &m).await;
+    let go_on = json!({"reason": "The cables were looked at"});
+    c.done("model.acknowledge", go_on).await;
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
 }

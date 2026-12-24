@@ -89,6 +89,8 @@ pub enum Next {
 pub enum GoOn {
     /// Take the model by this burst.
     Take(Box<CheckBurst>),
+    /// Wait for another check: the burst that was answered for left no reading.
+    CheckAgain,
     /// Identify in the test's own way.
     Identify,
 }
@@ -370,16 +372,13 @@ impl Seat {
                 seconds,
                 ..
             } => {
-                let words = format!(
-                    "channel {channel_index} read {measured_rms:.4} rms where the model predicts \
-                     {predicted_rms:.4}, so the burst was ended early"
-                );
+                let finding = (m.loaded).ended_by(channel_index, measured_rms, predicted_rms);
                 let exposure = Exposure {
                     seconds,
                     drive_rms: vec![drive_rms],
                     response_rms,
                 };
-                (Burst::Over(words, exposure), None)
+                (Burst::Over(finding, exposure), None)
             }
         };
         match m.over(burst, take, run) {
@@ -470,6 +469,14 @@ impl Seat {
         }
         match m.hold.acknowledge(by, reason).map_err(refusal)? {
             Released::Take(burst) => Ok(GoOn::Take(burst)),
+            Released::CheckAgain => {
+                log.line(
+                    "model",
+                    format!("{by} answered for the burst that was ended early: {reason}"),
+                    Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
+                );
+                Ok(GoOn::CheckAgain)
+            }
             Released::Identify => {
                 self.desk.drove();
                 log.line(

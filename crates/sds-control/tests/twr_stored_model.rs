@@ -426,3 +426,8 @@ async fn a_plain_run_between_two_tests_ends_what_a_check_said() {
     c.done("stop", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
+    stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&TWR).await;
+}
