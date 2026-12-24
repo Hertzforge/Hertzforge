@@ -208,10 +208,15 @@ cargo run --release --locked -p hertzforge-hal-lanxi --features lanxi-hardware -
 The inputs' sensor current is off. The first signals are far below the level of the test, because the
 volts at full scale are not known yet, and they go up only until each is read back. The rest are at
 0.5 V peak, and `--level` takes no more than 1 V. If an input ever reads more than 1.3 V every output is
-stopped. A test takes a minute or two and writes a folder with `report.txt`, `report.json` and
-every recording. Send the whole folder back, whether or not the test finished. It holds the modules' types
-and firmware, and neither their serial numbers nor their addresses. The largest, of two chassis, is about
-80 MB.
+stopped.
+
+A test takes a minute or two and ends with a block of text between two marked lines. It says PASSED or
+FAILED, then the same for each thing that was checked, and then the figures a module's line in the table of
+measured outputs needs. Copy the block and send it back, whether or not the test passed or finished. It
+holds the modules' types and firmware, and neither their serial numbers nor their addresses.
+
+Nothing is written to the disk. `--folder PATH` also keeps every figure and every recording in a folder, for a
+closer look at a test that failed. For two chassis that is about 80 MB.
 
 ### Two Outputs of One Module
 

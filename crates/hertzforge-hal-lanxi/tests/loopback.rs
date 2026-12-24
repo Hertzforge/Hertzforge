@@ -165,6 +165,8 @@ fn each_recording_is_kept_and_the_address_is_not() {
     .unwrap();
     let warned = |p: &String| p.contains("the module/ai1");
     assert!(r.problems.iter().any(warned), "{:?}", r.problems);
+    let reading = r.checks.iter().find(|c| c.problems.iter().any(warned));
+    assert_eq!(reading.unwrap().what, "The modules reported nothing wrong");
     let kept = std::fs::read_dir(&folder).unwrap().count();
     let starts = e.commands();
     let played = starts.iter().filter(|c| c.ends_with("generator/prepare"));
@@ -303,8 +305,11 @@ fn held_for_a_meter_the_tone_plays_and_then_stops() {
         ..settings(&e)
     };
     let mut said = String::new();
-    run(&set, &mut |s| said = s.to_string()).unwrap();
+    let r = run(&set, &mut |s| said = s.to_string()).unwrap();
     assert!(said.contains("0.354 V RMS on a meter"), "{said}");
+    // Nothing was judged, which is not a pass.
+    assert!(!r.passed());
+    assert!(r.summary().starts_with("RESULT: NOTHING WAS JUDGED"));
     assert!(e.commands().iter().any(|c| c.ends_with("generator/stop")));
 }
 
@@ -770,7 +775,7 @@ fn held_for_a_meter_every_output_plays_and_then_stops() {
 /// The command itself, on emulated modules, and what it refuses before it does anything.
 #[test]
 fn the_command_runs_each_wiring_and_refuses_options_of_another() {
-    let command = |args: &str| {
+    let command = |args: &str, keep: bool| {
         let folder = std::env::temp_dir().join(format!(
             "lanxi-command-{}-{}",
             std::process::id(),
@@ -778,9 +783,17 @@ fn the_command_runs_each_wiring_and_refuses_options_of_another() {
         ));
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_lanxi-loopback"))
             .args(args.split(' '))
-            .args(["--rate", "16384", "--starts", "1", "--steady", "1"])
-            .arg("--folder")
-            .arg(&folder)
+            .args(["--rate", "16384", "--steady", "1"])
+            .args(if args.contains("--starts") {
+                &[][..]
+            } else {
+                &["--starts", "1"]
+            })
+            .args(if keep {
+                vec!["--folder".into(), folder.clone()]
+            } else {
+                vec![]
+            })
             .output()
             .unwrap();
         let report = std::fs::read_to_string(folder.join("report.json"));
@@ -794,9 +807,15 @@ fn the_command_runs_each_wiring_and_refuses_options_of_another() {
     std::thread::scope(|s| {
         for (args, outputs) in [("--emulate --two-outputs", 2), ("--emulate --crossed", 4)] {
             s.spawn(move || {
-                let (code, said, report) = command(args);
+                let (code, said, report) = command(args, outputs == 4);
                 assert_eq!(code, Some(0), "{args}: {said}");
-                let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+                let copied = said.split("copy from here").nth(1).unwrap();
+                assert!(copied.contains("RESULT: PASSED"), "{said}");
+                // No folder is written unless one is asked for.
+                assert_eq!(report.is_some(), outputs == 4);
+                assert_eq!(said.contains("Written to"), outputs == 4);
+                let Some(report) = report else { return };
+                let report: serde_json::Value = serde_json::from_str(&report).unwrap();
                 assert_eq!(report["outputs"].as_array().unwrap().len(), outputs);
             });
         }
@@ -815,10 +834,70 @@ fn the_command_runs_each_wiring_and_refuses_options_of_another() {
         ("--crossed 192.0.2.1", "give two addresses"),
         ("192.0.2.1 192.0.2.2", "give an address"),
         ("--crossed 192.0.2.1 192.0.2.1", "one address between them"),
+        ("--emulate --starts 0", "at least once"),
     ] {
-        let (code, said, report) = command(args);
+        let (code, said, report) = command(args, false);
         assert_ne!(code, Some(0), "{args}");
         assert!(said.contains(wanted), "{args}: {said}");
         assert!(report.is_none(), "{args}");
     }
+}
+
+/// What is passed on by hand: one word for the whole, a line for each check and no address.
+/// RED-MUTATION: leave a problem out of its check, or call a result with one a pass, and this
+/// reds.
+#[test]
+fn the_summary_says_pass_or_fail_for_each_check_and_fails_with_any() {
+    let good = two(GeneratorParams::default());
+    let bad = two(GeneratorParams {
+        full_scale_v: -10.0,
+        apart: 2,
+        cross: 0.05,
+        dry: Dry::Hold,
+        ..GeneratorParams::default()
+    });
+    let [good, bad] = [&good, &bad].map(|e| run(&two_settings(e), &mut |_| {}).unwrap());
+    let said = good.summary();
+    assert!(
+        good.passed() && said.starts_with("RESULT: PASSED\nSIMULATED"),
+        "{said}"
+    );
+    assert_eq!(said.matches("  pass  ").count(), 10, "{said}");
+    assert!(!said.contains("FAIL"), "{said}");
+    for wanted in [
+        "Output 1. Full scale 10.0",
+        "Output 2. Full scale 10.0",
+        "Samples from output 1 to output 2, by start: +0.000, +0.000. Moved 0.000.",
+    ] {
+        assert!(said.contains(wanted), "{wanted}: {said}");
+    }
+
+    let said = bad.summary();
+    assert!(
+        !bad.passed() && said.starts_with("RESULT: FAILED"),
+        "{said}"
+    );
+    let failed: Vec<&str> = bad
+        .checks
+        .iter()
+        .filter(|c| !c.problems.is_empty())
+        .map(|c| c.what.as_str())
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            "A positive sample is a positive voltage",
+            "Every output went to zero when its samples ended",
+            "Every output went to zero when its connection was closed",
+            "The outputs started on the same sample every time",
+            "No input heard an output that is not wired to it",
+        ]
+    );
+    assert_eq!(said.matches("  FAIL  ").count(), 5, "{said}");
+    assert!(said.contains("no samples NEVER, closed NEVER"), "{said}");
+    // Every problem is under a check, so none is left unsaid.
+    let under: usize = bad.checks.iter().map(|c| c.problems.len()).sum();
+    assert_eq!(under, bad.problems.len());
+    assert!(bad.problems.iter().all(|p| said.contains(p.as_str())));
+    assert!(!said.contains("127.0.0.1"), "{said}");
 }

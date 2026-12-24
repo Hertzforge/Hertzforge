@@ -7,10 +7,9 @@ use hertzforge_hal_lanxi::{
     PTP_DOMAIN_MAX,
 };
 use std::net::SocketAddrV4;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "\
 lanxi-loopback ADDRESS --only-the-cable [options]
@@ -19,7 +18,7 @@ lanxi-loopback ADDRESS ADDRESS --crossed --only-the-cable [options]
 Any of them with --emulate in place of the addresses and --only-the-cable
 
 Plays signals of at most 1 V peak on outputs of LAN-XI modules, reads each on the input it
-is wired to, and writes what it measured to a folder.
+is wired to, and prints whether each thing it checks passed.
 
   (neither)         one output of a module, wired to one of its inputs
   --two-outputs     outputs 1 and 2 of a module, wired to its inputs 1 and 2
@@ -38,7 +37,7 @@ is wired to, and writes what it measured to a folder.
   --starts N        how many times to start (5)
   --steady S        how long to play without a break, seconds (20)
   --hold S          measure nothing and hold the tone on for a meter, seconds
-  --folder PATH     where to write (lanxi-loopback-TIME, here)";
+  --folder PATH     also write every figure and recording there";
 
 fn value<T: FromStr>(name: &str, args: &mut impl Iterator<Item = String>) -> Result<T, String> {
     let text = args.next().ok_or(format!("{name} needs a value"))?;
@@ -150,33 +149,40 @@ fn go() -> Result<bool, String> {
         sync,
         ..asked
     };
-    let folder = folder.unwrap_or_else(|| {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        format!("lanxi-loopback-{}", now.map_or(0, |t| t.as_secs())).into()
-    });
-    let unwritten = |e: std::io::Error| format!("{} was not written: {e}", folder.display());
-    std::fs::create_dir_all(&folder).map_err(unwritten)?;
-    set.recordings = Some(folder.clone());
-    let report = run(&set, &mut |doing| println!("{doing}"));
-    let (text, figures) = match &report {
-        Ok(r) => {
-            let mut text = r.lines.join("\n");
-            text.push_str("\n\n");
-            text.push_str(&match r.problems.len() {
-                0 => "Nothing it measured was out of order.".to_string(),
-                _ => format!("Problems:\n{}", r.problems.join("\n")),
-            });
-            (text, r.figures.to_string())
-        }
-        Err(why) => (format!("It did not finish: {why}."), String::new()),
-    };
-    std::fs::write(folder.join("report.txt"), format!("{text}\n")).map_err(unwritten)?;
-    if !figures.is_empty() {
-        std::fs::write(folder.join("report.json"), figures).map_err(unwritten)?;
+    if let Some(folder) = &folder {
+        std::fs::create_dir_all(folder).map_err(|e| unwritten(folder, &e))?;
+        set.recordings = Some(folder.clone());
     }
-    println!("\n{text}\n\nWritten to {}", folder.display());
+    let report = run(&set, &mut |doing| println!("{doing}"));
     drop(emulators);
+    let summary = match &report {
+        Ok(r) => r.summary(),
+        Err(why) => format!("RESULT: DID NOT FINISH\n  {why}"),
+    };
+    println!(
+        "\n---------- copy from here ----------\nlanxi-loopback {}\n{summary}\n\
+         ----------- to here ------------",
+        env!("CARGO_PKG_VERSION")
+    );
+    if let Some(folder) = &folder {
+        let write = |name: &str, text: String| {
+            std::fs::write(folder.join(name), text).map_err(|e| unwritten(folder, &e))
+        };
+        let lines = report
+            .as_ref()
+            .map_or(String::new(), |r| r.lines.join("\n"));
+        write("report.txt", format!("{summary}\n\n{lines}\n"))?;
+        if let Ok(r) = &report {
+            write("report.json", r.figures.to_string())?;
+        }
+        println!("\nWritten to {}", folder.display());
+    }
+    // A tone held for a meter has done what it was asked, and judged nothing.
     Ok(report.is_ok_and(|r| r.problems.is_empty()))
+}
+
+fn unwritten(folder: &Path, why: &std::io::Error) -> String {
+    format!("{} was not written: {why}", folder.display())
 }
 
 fn main() -> ExitCode {

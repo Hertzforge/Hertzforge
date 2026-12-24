@@ -172,6 +172,111 @@ pub struct Report {
     pub lines: Vec<String>,
     /// What did not go as a generator should.
     pub problems: Vec<String>,
+    /// What was judged. Empty when the tone was only held for a meter.
+    pub checks: Vec<Judged>,
+    /// What was tested, and the figures a person passes on with the result.
+    pub what: String,
+    pub numbers: Vec<String>,
+}
+
+/// One thing the test judges, and what was wrong with it.
+#[derive(Debug, Clone)]
+pub struct Judged {
+    pub what: String,
+    pub problems: Vec<String>,
+}
+
+impl Report {
+    /// Something was judged and nothing was wrong.
+    pub fn passed(&self) -> bool {
+        !self.checks.is_empty() && self.problems.is_empty()
+    }
+
+    /// The result, for a person to pass on as text. It has what a module's row in
+    /// [`crate::shown`] needs, and what says where to look when something failed.
+    pub fn summary(&self) -> String {
+        let result = match (self.checks.is_empty(), self.passed()) {
+            (true, _) => "NOTHING WAS JUDGED. What the meter did is the result",
+            (_, true) => "PASSED",
+            (_, false) => "FAILED",
+        };
+        let mut all = vec![
+            format!("RESULT: {result}"),
+            self.what.clone(),
+            String::new(),
+        ];
+        for c in &self.checks {
+            let word = if c.problems.is_empty() {
+                "pass"
+            } else {
+                "FAIL"
+            };
+            all.push(format!("  {word}  {}", c.what));
+            all.extend(c.problems.iter().map(|p| format!("        {p}")));
+        }
+        if self.checks.is_empty() {
+            all.extend(self.problems.iter().map(|p| format!("  {p}")));
+        }
+        if !self.numbers.is_empty() {
+            all.push(String::new());
+            all.extend(self.numbers.iter().map(|n| format!("  {n}")));
+        }
+        all.join("\n").trim_end().to_string()
+    }
+}
+
+/// What the test judges.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Check {
+    Polarity,
+    Level,
+    Stop,
+    Whole,
+    Dry,
+    Closed,
+    SameSample,
+    Together,
+    Cross,
+    Reading,
+}
+
+/// Those that a test of one output has, and those that one of several has as well.
+const CHECKS: [Check; 7] = [
+    Check::Polarity,
+    Check::Level,
+    Check::Stop,
+    Check::Whole,
+    Check::Dry,
+    Check::Closed,
+    Check::Reading,
+];
+const CHECKS_OF_SEVERAL: [Check; 3] = [Check::SameSample, Check::Together, Check::Cross];
+
+impl Check {
+    fn what(self) -> &'static str {
+        match self {
+            Check::Polarity => "A positive sample is a positive voltage",
+            Check::Level => "The level came back as sent at every start",
+            Check::Stop => "Every output stopped when told to",
+            Check::Whole => "The long tone had no breaks",
+            Check::Dry => "Every output went to zero when its samples ended",
+            Check::Closed => "Every output went to zero when its connection was closed",
+            Check::SameSample => "The outputs started on the same sample every time",
+            Check::Together => "The outputs stayed together over the long tone",
+            Check::Cross => "No input heard an output that is not wired to it",
+            Check::Reading => "The modules reported nothing wrong",
+        }
+    }
+}
+
+/// A report before it is known what goes with which check.
+struct Outcome {
+    figures: Value,
+    lines: Vec<String>,
+    problems: Vec<(Check, String)>,
+    judged: Vec<Check>,
+    what: String,
+    numbers: Vec<String>,
 }
 
 /// How a signal is ended.
@@ -210,13 +315,34 @@ pub fn run(set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Report, String> 
         }
         text
     };
-    let mut report = test(set, say).map_err(hide)?;
-    report.problems = report.problems.into_iter().map(hide).collect();
-    report.figures["problems"] = json!(report.problems);
-    Ok(report)
+    let mut found = test(set, say).map_err(hide)?;
+    let problems: Vec<(Check, String)> = found
+        .problems
+        .into_iter()
+        .map(|(c, text)| (c, hide(text)))
+        .collect();
+    let of = |check: Check| Judged {
+        what: check.what().into(),
+        problems: problems
+            .iter()
+            .filter(|p| p.0 == check)
+            .map(|p| p.1.clone())
+            .collect(),
+    };
+    let checks = found.judged.into_iter().map(of).collect();
+    let problems: Vec<String> = problems.iter().map(|p| p.1.clone()).collect();
+    found.figures["problems"] = json!(problems);
+    Ok(Report {
+        figures: found.figures,
+        lines: found.lines,
+        problems,
+        checks,
+        what: found.what,
+        numbers: found.numbers,
+    })
 }
 
-fn test(set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Report, String> {
+fn test(set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
     if !(set.level_v > 0.0 && set.level_v <= LEVEL_LIMIT_V) {
         return Err(format!(
             "the level is up to {LEVEL_LIMIT_V} V peak, not {}",
@@ -229,6 +355,9 @@ fn test(set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Report, String> {
             STREAM_RATES.map(|(rate, _)| rate),
             set.rate
         ));
+    }
+    if set.starts == 0 {
+        return Err("the test starts the outputs at least once".into());
     }
     if set.cables.is_empty() || set.cables.len() > VOICES_MOST {
         return Err(format!("the test plays 1 to {VOICES_MOST} outputs"));
@@ -279,8 +408,11 @@ fn test(set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let measured = measure(&mut bench, set, say);
     let closed = bench.backend.close().map_err(text);
     let mut report = measured?;
-    report.problems.extend(closed.err());
-    report.problems.extend(bench.backend.take_warnings());
+    let said = closed
+        .err()
+        .into_iter()
+        .chain(bench.backend.take_warnings());
+    report.problems.extend(said.map(|w| (Check::Reading, w)));
     let modules: Vec<Value> = bench
         .backend
         .infos()
@@ -342,7 +474,11 @@ struct Measured {
     stops: Vec<Ending>,
 }
 
-fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Result<Report, String> {
+fn measure(
+    bench: &mut Bench,
+    set: &Settings,
+    say: &mut dyn FnMut(&str),
+) -> Result<Outcome, String> {
     let rate = bench.rate();
     let ms = |samples: f64| 1e3 * samples / rate;
     let alone = set.cables.len() == 1;
@@ -384,6 +520,22 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
             kinds.join("; ")
         ),
     }];
+    let wiring = match (set.modules.len(), set.cables.len()) {
+        (1, 1) => "One output",
+        (1, _) => "Two outputs of one module",
+        _ => "Two modules, each playing into the other",
+    };
+    let about = match bench.backend.is_emulated() {
+        true => format!(
+            "SIMULATED, so nothing about a real module. {wiring}, {rate} samples/s, {} V",
+            set.level_v
+        ),
+        false => format!(
+            "{wiring}, {}, {rate} samples/s, {} V",
+            kinds.join("; "),
+            set.level_v
+        ),
+    };
     let mut problems = Vec::new();
 
     say(match set.inputs.len() {
@@ -436,10 +588,11 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
             if m.inverted { "negative" } else { "positive" }
         ));
         if m.inverted {
-            problems.push(match alone {
+            let said = match alone {
                 true => "a positive sample comes out as a negative voltage".to_string(),
                 false => format!("a positive sample on {} is a negative voltage", the(n)),
-            });
+            };
+            problems.push((Check::Polarity, said));
         }
     }
     let levels: Vec<f64> = all.iter().map(|m| m.level).collect();
@@ -469,10 +622,13 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
         let each = all
             .iter()
             .map(|m| json!({"full_scale_v": m.full_scale_v, "level_v": m.level_v}));
-        return Ok(Report {
+        return Ok(Outcome {
             figures: figures_of(set, each.collect()),
             lines,
             problems,
+            judged: Vec::new(),
+            what: about,
+            numbers: Vec::new(),
         });
     }
 
@@ -515,11 +671,14 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
         ));
         for (start, level) in m.levels.iter().enumerate() {
             if (level / m.level_v - 1.0).abs() > 0.02 {
-                problems.push(format!(
-                    "{}start {} came back at {level:.4} V for {:.4} V sent",
-                    whose(n),
-                    start + 1,
-                    m.level_v
+                problems.push((
+                    Check::Level,
+                    format!(
+                        "{}start {} came back at {level:.4} V for {:.4} V sent",
+                        whose(n),
+                        start + 1,
+                        m.level_v
+                    ),
                 ));
             }
         }
@@ -531,10 +690,13 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
             &mut lines,
         );
         for e in m.stops.iter().filter(|e| e.quiet_after.is_none()) {
-            problems.push(format!(
-                "{} did not stop when told to; it still read {:.3} V RMS",
-                the(n),
-                e.rest_rms
+            problems.push((
+                Check::Stop,
+                format!(
+                    "{} did not stop when told to; it still read {:.3} V RMS",
+                    the(n),
+                    e.rest_rms
+                ),
             ));
         }
     }
@@ -558,11 +720,14 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
             s.level_v
         ));
         if s.breaks > 0 {
-            problems.push(format!(
-                "{}the signal was not whole: {} breaks in {:.1} s",
-                whose(n),
-                s.breaks,
-                s.seconds(rate)
+            problems.push((
+                Check::Whole,
+                format!(
+                    "{}the signal was not whole: {} breaks in {:.1} s",
+                    whose(n),
+                    s.breaks,
+                    s.seconds(rate)
+                ),
             ));
         }
     }
@@ -588,14 +753,16 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
     });
 
     let mut ends: Vec<Vec<Ending>> = Vec::new();
-    for (end, name, what) in [
+    for (end, check, name, what) in [
         (
             End::Dry,
+            Check::Dry,
             "dry",
             "After the last sample, with the connection open",
         ),
         (
             End::Close,
+            Check::Closed,
             "closed",
             "After the last sample, with the connection closed",
         ),
@@ -623,17 +790,53 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
                 &mut lines,
             );
             if ending.quiet_after.is_none() {
-                problems.push(format!(
+                problems.push((
+                    check,
+                    format!(
                     "with no more samples ({name}) {} did not go to zero; it read {:.3} V mean \
                      and {:.3} V RMS until the stop command",
                     the(n),
                     ending.rest_mean,
                     ending.rest_rms
+                ),
                 ));
             }
             each.push(ending);
         }
         ends.push(each);
+    }
+    let mut numbers: Vec<String> = every
+        .clone()
+        .map(|n| {
+            let m = &all[n];
+            let sent = m.delays.iter().map(|d| d.1);
+            let least = sent.clone().fold(f64::INFINITY, f64::min);
+            let zero = |ends: &[Ending]| {
+                let after = ends.iter().map(|e| e.quiet_after);
+                match after.collect::<Option<Vec<usize>>>() {
+                    Some(all) => format!("{:.2} ms", ms(all.into_iter().max().unwrap_or(0) as f64)),
+                    None => "NEVER".into(),
+                }
+            };
+            format!(
+                "{}Full scale {:.3} V. Starts {:.2} to {:.2} ms after the command. At zero after: \
+                 stop {}, no samples {}, closed {}. Runs {:+.3} ppm fast. Reads {:.4} V for \
+                 {:.4} V.",
+                whose(n),
+                m.full_scale_v,
+                ms(least),
+                ms(sent.fold(0.0, f64::max)),
+                zero(&m.stops),
+                zero(&ends[0][n..=n]),
+                zero(&ends[1][n..=n]),
+                steady[n].ppm,
+                steady[n].level_v,
+                m.level_v
+            )
+        })
+        .collect();
+    if let Some(t) = &together {
+        numbers.extend(against_the_first(set, t));
     }
     let each = every.map(|n| {
         let (m, s) = (&all[n], &steady[n]);
@@ -656,10 +859,17 @@ fn measure(bench: &mut Bench, set: &Settings, say: &mut dyn FnMut(&str)) -> Resu
     if let Some(together) = together {
         figures["together"] = together;
     }
-    Ok(Report {
+    let mut judged = CHECKS.to_vec();
+    if !alone {
+        judged.extend(CHECKS_OF_SEVERAL);
+    }
+    Ok(Outcome {
         figures,
         lines,
         problems,
+        judged,
+        what: about,
+        numbers,
     })
 }
 
@@ -690,7 +900,7 @@ fn compared(
     steady: &[Steady],
     cross: &[(usize, usize, f64)],
     lines: &mut Vec<String>,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<(Check, String)>,
 ) -> Value {
     let first = set.output_name(0);
     let us = |samples: f64| 1e6 * samples / rate;
@@ -711,10 +921,13 @@ fn compared(
             us(most)
         ));
         for (start, a) in at.iter().enumerate().filter(|a| a.1.abs() > SAME_SAMPLE) {
-            problems.push(format!(
+            problems.push((
+                Check::SameSample,
+                format!(
                 "at start {} {name} came back {a:+.2} samples after {first}, so they did not start \
                  on the same sample",
                 start + 1
+            ),
             ));
         }
         let gap = steady[n].zero_at.iter().zip(&steady[0].zero_at);
@@ -726,11 +939,14 @@ fn compared(
             most - least
         ));
         if most - least > SAME_SAMPLE {
-            problems.push(format!(
+            problems.push((
+                Check::Together,
+                format!(
                 "{name} and {first} did not stay together: they moved {:.2} samples against each \
                  other in {:.1} s",
                 most - least,
                 steady[n].seconds(rate)
+            ),
             ));
         }
     }
@@ -751,11 +967,14 @@ fn compared(
         ));
     }
     for (i, n, part) in cross.iter().filter(|c| c.2 > CROSS_MOST) {
-        problems.push(format!(
-            "{} hears {:.1} % of {}, which is not wired to it",
-            set.input_name(*i),
-            100.0 * part,
-            set.output_name(*n)
+        problems.push((
+            Check::Cross,
+            format!(
+                "{} hears {:.1} % of {}, which is not wired to it",
+                set.input_name(*i),
+                100.0 * part,
+                set.output_name(*n)
+            ),
         ));
     }
     json!({
@@ -770,6 +989,37 @@ fn compared(
             })
             .collect::<Vec<_>>(),
     })
+}
+
+/// The figures of [`compared`], a line for each output but the first: those of one module are
+/// not mixed with those of two.
+fn against_the_first(set: &Settings, together: &Value) -> Vec<String> {
+    let none = Vec::new();
+    let list = |v: &Value| v.as_array().unwrap_or(&none).clone();
+    let starts = list(&together["after_the_first_samples"]);
+    let mut lines: Vec<String> = (1..set.cables.len())
+        .map(|n| {
+            let at: Vec<String> = starts
+                .iter()
+                .filter_map(|s| s[n].as_f64())
+                .map(|v| format!("{v:+.3}"))
+                .collect();
+            format!(
+                "Samples from {} to {}, by start: {}. Moved {:.3}.",
+                set.output_name(0),
+                set.output_name(n),
+                at.join(", "),
+                together["moved_samples"][n].as_f64().unwrap_or(f64::NAN)
+            )
+        })
+        .collect();
+    let cross = list(&together["cross"]);
+    let heard = cross.iter().filter_map(|c| c["part"].as_f64());
+    lines.push(format!(
+        "The most an input heard of another output: {:.3} %.",
+        100.0 * heard.fold(0.0, f64::max)
+    ));
+    lines
 }
 
 /// Where each output's signal is at its input.
