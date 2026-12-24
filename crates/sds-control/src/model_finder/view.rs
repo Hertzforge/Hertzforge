@@ -5,6 +5,7 @@
 use super::config::{sentence, Ready, WireFinder};
 use crate::protocol::num;
 use crate::table::unit_name;
+use hertzforge_article_model::check::Check;
 use hertzforge_article_model::header::Gates;
 use hertzforge_article_model::ledger::Verdict as Judged;
 use hertzforge_channel_table::ChannelTable;
@@ -536,7 +537,7 @@ pub fn measured_json(
                "left_s": f.budget_s.map(|b| num((b - m.exposure_s()).max(0.0))),
                "highest": if m.levels().is_empty() { json!([]) } else { per_channel(&channels, most) }}),
     );
-    out.insert("closing".into(), closing_json(m));
+    out.insert("closing".into(), closing_json(f, m));
     out
 }
 
@@ -589,10 +590,11 @@ fn resonances_json(m: &ModelFinder, f: &Facts) -> Value {
     Value::Array(rows.collect())
 }
 
-fn closing_json(m: &ModelFinder) -> Value {
-    let Some((_, c)) = m.closing() else {
-        return Value::Null;
-    };
+fn closing_json(f: &Facts, m: &ModelFinder) -> Value {
+    m.closing().map_or(Value::Null, |(_, c)| check_json(f, c))
+}
+
+fn check_json(f: &Facts, c: &Check) -> Value {
     let (verdict, label, message) = match c.verdict {
         Judged::Current => (
             "current",
@@ -631,8 +633,35 @@ fn closing_json(m: &ModelFinder) -> Value {
         .reading
         .as_ref()
         .map(|r| fin(100.0 * r.worst_third_octave.value));
+    let message = match gauge_alone(f, c) {
+        Some(gauge) => format!("{message} {gauge}"),
+        None => message.into(),
+    };
     json!({"verdict": verdict, "label": label, "message": message, "reading": reading,
            "current_below": below, "changed_above": above})
+}
+
+/// The worst gauge in words, when a gauge by itself makes the verdict and not the reading of all
+/// of them.
+fn gauge_alone(f: &Facts, c: &Check) -> Option<String> {
+    let gate = match c.verdict {
+        Judged::Drifted => c.gates.current_below,
+        Judged::Changed => c.gates.changed_above,
+        _ => return None,
+    };
+    if c.reading.as_ref()?.worst_third_octave.value >= gate {
+        return None;
+    }
+    let read = c.gauges.iter().filter(|g| g.is_change);
+    let (gauge, worst) = read
+        .filter_map(|g| Some((g.gauge, g.worst.as_ref()?)))
+        .max_by(|a, b| a.1.value.total_cmp(&b.1.value))?;
+    Some(format!(
+        "Channel {} by itself reads {:.1}% near {:.0} Hz.",
+        f.gauges.get(gauge)?.0,
+        100.0 * worst.value,
+        worst.center_hz
+    ))
 }
 
 /// A hold's `what`, `message` and `reasons`.
@@ -823,4 +852,80 @@ pub fn burst_spectra_json(f: &Facts, s: &Spectra, k: usize, gauge: usize) -> Val
             json!({"channel": c, "psd": pick(&b.drives, f.drives.len(), d)})
         }).collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hertzforge_article_model::check::{Alarms, Extent, GaugeReading};
+    use hertzforge_article_model::header::{Reading, ThirdOctave};
+
+    fn at(value: f64) -> ThirdOctave {
+        ThirdOctave {
+            center_hz: 200.0,
+            value,
+        }
+    }
+
+    fn closing(verdict: Judged, whole: f64, gauge: f64) -> Value {
+        let f = Facts {
+            gauges: vec![(3, "g".into()), (7, "g".into())],
+            drives: vec![(1, 1.0)],
+            controls: 2,
+            watched: 2,
+            band: (1, 2),
+            df_hz: 1.0,
+            ceiling_db: 0.0,
+            ladder_db: Vec::new(),
+            budget_s: None,
+            planned_s: (0.0, 0.0),
+        };
+        let gauges = [(0, 0.01), (1, gauge)].map(|(gauge, value)| GaugeReading {
+            gauge,
+            worst: Some(at(value)),
+            judged: 1.0,
+            is_change: value > 0.1,
+        });
+        check_json(
+            &f,
+            &Check {
+                verdict,
+                reading: Some(Reading {
+                    method: "test".into(),
+                    whole_band_median: 0.01,
+                    worst_third_octave: at(whole),
+                    resonance_shifts: Vec::new(),
+                    resonances_appeared: Vec::new(),
+                    resonances_gone: Vec::new(),
+                    significant_line_fraction: 0.1,
+                    worst_gauge: None,
+                    gauges_not_judged: None,
+                }),
+                gauges: gauges.into(),
+                alarms: Alarms::default(),
+                gates: Gates::default(),
+                sorting: Vec::new(),
+                extent: Extent::Nowhere,
+                delay: None,
+                worst_band_noise: None,
+            },
+        )
+    }
+
+    /// The reading is over all gauges, so a verdict that one gauge makes says which one.
+    #[test]
+    fn a_closing_verdict_one_gauge_makes_names_the_gauge() {
+        let alone = closing(Judged::Changed, 0.05, 0.4);
+        assert_eq!(alone["reading"], 5.0);
+        let message = alone["message"].as_str().unwrap();
+        assert!(
+            message.ends_with("Channel 7 by itself reads 40.0% near 200 Hz."),
+            "{message}"
+        );
+        for (verdict, whole) in [(Judged::Changed, 0.5), (Judged::Current, 0.05)] {
+            let said = closing(verdict, whole, 0.4);
+            let message = said["message"].as_str().unwrap();
+            assert!(!message.contains("by itself"), "{message}");
+        }
+    }
 }
