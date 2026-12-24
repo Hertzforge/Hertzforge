@@ -247,7 +247,7 @@ def checks(method: str, given: Mapping[str, Any]) -> dict[str, Any]:
                       f'{given["model"]}')
     last = article_model.last_own(ledger)
     out = {'path': given['path'], 'model': ledger['model'],
-           'newer': ledger['format_minor'] > article_model.FORMAT_MINOR,
+           'newer': ledger['format_minor'] > article_model.LEDGER_MINOR,
            'verdict': article_model.last_verdict(ledger)}
     if method == 'article_model.verdict':
         return {**out, 'entry': last, 'checks': len(ledger['entries'])}

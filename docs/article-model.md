@@ -16,6 +16,7 @@ page, and `schema/golden/model_ledger.json` is its ledger. `schema/golden/articl
 holds what the example does not: partial storage, directions that were never measured,
 transformations, a limit that varies with frequency, and a sine and a pulse level. The delays and
 strengths in both are stated and not fitted, and the readings are invented.
+`schema/golden/article_model_climb/` is the example with a `climb`.
 
 ## The Folder
 
@@ -72,7 +73,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` |
+| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -86,6 +87,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | `station_limits` | list | no | What the station and shakers can do |
 | `surveys` | object | yes | What a later check compares with, and its gates |
 | `validity` | object | yes | Where the model may be used |
+| `climb` | object | no | How the levels were reached (minor version 1) |
 
 ### Identity
 
@@ -417,6 +419,37 @@ A reader that is not told which level to use takes the random level with the hig
 the random level whose `overall_db` is nearest to it: the lower of two that are as near, and the
 later of two that reached the same.
 
+### Climb
+
+`climb` records how a measurement that raises its own level got there: what was asked, what acted,
+and what the article was exposed to (`docs/model-finder.md`). It came with minor version 1. It
+changes nothing about how the levels are read, so a reader may ignore it.
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `ceiling_share` | number | yes | The highest level planned, as a share of the reference's rms response |
+| `ladder_db` | list | yes | The planned levels, dB against the ceiling |
+| `exposure_budget_s` | number | no | The most equivalent seconds at the ceiling the run could spend |
+| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
+| `bursts` | list | yes | Every burst in the order played, the refused ones included |
+| `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
+| `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
+| `notes` | list of strings | no | What the operator was told |
+
+A burst has:
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `asked_db` | number | yes | The level asked for, dB against the ceiling, so 0 is the ceiling |
+| `kind` | string | yes | `ladder`, `half_step` or `retry` |
+| `outcome` | string | yes | `completed`, `held` (kept at an entry level because the next was projected over a limit), `cut`, `refused` (never played), `overloaded` or `stopped` |
+| `stage_db` | number | no | The entry level it ended at, dB under `asked_db`; 0 is the level asked for |
+| `level` | integer | no | The random level it left. Absent when it left none |
+| `worst` | object | no | The line nearest to its limit as measured: `channel`, `f_hz`, `over_db` and the `frames` it was averaged over |
+| `shaped` | array | no | `u1`, `[B, 4]`: 1 where the drive was lowered, a column each for the bound against neighboring lines, the widened dips, the growth cap and the response limits. Absent when nothing was |
+| `verdict` | object | no | `step` (`as_predicted`, `smooth`, `abrupt`) and `error_db`, one value per control: the rms difference from the prediction, `null` when it is not finite |
+| `reasons` | list of strings | no | Why it was refused or judged as it was |
+
 ## `model.bin`
 
 The file is the 8 bytes `HFMDL01` and a zero byte, then the arrays. The header points at each
@@ -653,8 +686,8 @@ these does not hold:
   deeper text in the same way as any other it does not take, whatever its JSON library would do. The
   ledger has the same limit;
 - `format` has a major version it knows, and both hashes are right;
-- at a minor version it knows, the header fits the schema: an unknown member there is a mistake
-  and is refused by name. A pattern holds for the whole string, a trailing line break included;
+- the members it knows fit its schema, whatever the minor version (Versions). At a minor version it
+  knows, an unknown member is a mistake and is refused by name. A pattern holds for the whole string, a trailing line break included;
 - a member whose type is integer is written with no decimal point and no exponent. `5.0` there is
   refused, though it hashes as `5` does and a JSON Schema accepts it. A channel or mode number above
   4294967295 is refused at any minor version, and so is a list where this page has an object, even one
@@ -680,7 +713,10 @@ these does not hold:
   direction is carried from knows the whole of it;
 - the timing level's `applied_s` is 0, the first opening survey is the reference level, and
   `current_below` is not above `changed_above`;
-- `validity.highest` holds the largest `reached` values of the random levels.
+- `validity.highest` holds the largest `reached` values of the random levels;
+- a `climb` is in a model of minor version 1 or later, every `level` in it is a random level, every
+  `worst.channel` is a gauge, `error_db` has one value per control, `shaped` holds only 0 and 1, and
+  every `burst` its exposure names is there.
 
 `schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
 models, and says how to apply them. Every reader must refuse every one of its `cases`. Its
@@ -691,13 +727,17 @@ writer must refuse to write them.
 
 A **minor** version only adds: optional members and arrays, none of which changes the meaning of
 what was there. A reader that meets a higher minor version reads the model, ignores the members
-it does not know, says that it did, does not validate against its own schema, and still checks
-the hash over all of it. Copying a model copies its files; a reader never writes back one it
+it does not know, says that it did, and still checks the hash over all of it. Nothing that was
+there may have changed, so it holds the members it does know to its own schema, as it does at a
+version it knows: a required one that is missing, a null, a value out of range or outside its closed
+list, and a value of the wrong kind are all refused. The ledger's reader does the same. Copying a model copies its files; a reader never writes back one it
 knows only in part.
 
 Anything else is a new **major** version: a member removed or made required, a changed meaning, a
 new value in a closed list such as `signal.kind`. A reader refuses a major version it does not
-know. The ledger follows the same rules under its own number.
+know. The ledger follows the same rules under its own number, which is still 0.
+
+Minor version 1 added `climb`.
 
 ### A Model Converted From a Saved Identification
 

@@ -279,9 +279,60 @@
       "bytes": [[1960, "0000000000000000"]]
     },
     {
+      "why": "a climb in a model of minor version 0",
+      "base": "article_model_climb",
+      "set": {"/format_minor": 0}
+    },
+    {
+      "why": "a burst that left a level that is not there",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/0/level": 2}
+    },
+    {
+      "why": "a burst judged at a gauge that is no row",
+      "base": "article_model_climb",
+      "set": {"/climb/bursts/0/worst/channel": 4}
+    },
+    {
+      "why": "exposure of a burst that is not there",
+      "base": "article_model_climb",
+      "set": {"/climb/exposure/1/burst": 2}
+    },
+    {
+      "why": "a survey counted as a burst",
+      "base": "article_model_climb",
+      "set": {"/climb/exposure/0/burst": 0}
+    },
+    {
       "why": "a measured direction with no power",
       "base": "article_model_partial",
       "bytes": [[28416, "01000000"]]
+    },
+    {
+      "why": "a later minor version with a null for a member left out",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/sensor": null}
+    },
+    {
+      "why": "a later minor version with a new word in a closed list",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/setup/channels/0/polarity": "either"}
+    },
+    {
+      "why": "a later minor version with a value out of range",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/level_reference/rms/0": -1}
+    },
+    {
+      "why": "a later minor version with a list for an object",
+      "base": "article_model",
+      "set": {"/format_minor": 99, "/identity/unit": ["001"]}
+    },
+    {
+      "why": "a later minor version without a member every model has",
+      "base": "article_model",
+      "set": {"/format_minor": 99},
+      "remove": ["/identity/setup/channels/0/label"]
     }
   ],
   "writer_cases": [

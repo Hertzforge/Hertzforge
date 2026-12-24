@@ -1,0 +1,1690 @@
+//! [`ModelFinder`]: the run, one frame length of drive at a time.
+//!
+//! In order: the drives' noise floor, the opening survey twice, the climb, the
+//! closing survey. A host owns the station and the clock: it builds the engine with
+//! a backend, calls [`ModelFinder::step`] until the run is over, and may ask for a
+//! controlled stop from another thread through [`ModelFinder::drive_ramp`]. The
+//! drives are at zero whenever a matrix is solved or a person is waited for.
+//!
+//! The later stages, sine detail at the resonances and pulses, belong between the
+//! climb and the closing survey: `next_part` is the one place that orders the parts.
+
+use crate::config::{at_level, BurstLaw, FinderConfig};
+use crate::level::{self, compare, InHand, Measured};
+use crate::plan::{burst_s, entry_frames, frames_s, Plan};
+use crate::player::{merge, Chunk, Player, Trip};
+use crate::shape::{shape, ShapeInput, Shaping};
+use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
+use crate::watch::{averages, referred, scatter_ratio, worst_line, WorstLine};
+use hertzforge_article_model::check::{
+    gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
+};
+use hertzforge_article_model::delay::{self, DelayFit};
+use hertzforge_article_model::header::{ChannelRow, Gates, Law, Reading};
+use hertzforge_breakpoints::LineSpectrum;
+use hertzforge_channel_table::ChannelTable;
+use hertzforge_hal::Backend;
+use hertzforge_mimo_random::estimate::{rows, Estimate};
+use hertzforge_mimo_random::law::{builtin_factory, guarded_call};
+use hertzforge_mimo_random::{guards, pool, ConfigError};
+use hertzforge_module_abi::StationClass;
+use hertzforge_random::service::engine::{DriveFactor, LoopConfig};
+use hertzforge_random::service::law::{LawClock, MonotonicClock};
+use hertzforge_random::service::ramp::DriveRamp;
+use hertzforge_random_laws::{LawBudgets, MimoLawFactory};
+use hertzforge_sdm::law::{MimoInput, MimoLoopInputs, MimoSetup, MimoShape};
+use hertzforge_sdm::linalg::Regularization;
+use hertzforge_sdm::{HermitianStack, C64};
+use hertzforge_shaker_db::{FeasibilityCalculator, Verdict as Rating};
+use std::sync::Arc;
+
+/// A law's first solve runs with the drives at zero and may take this long, seconds.
+const LAW_BUDGET_S: f64 = 120.0;
+/// The opening surveys differ from this many times the reading their averaging alone
+/// makes up, the margin the article model's check takes.
+const NOISE_MARGIN: f64 = 1.5;
+/// A line this near the noise floor, dB, says nothing about the prediction.
+const NOISE_MARGIN_DB: f64 = 10.0;
+/// How far the survey is turned down when a short average cuts it, dB.
+const SURVEY_BACK_OFF_DB: f64 = 10.0;
+
+/// Why a call could not do what was asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FinderError {
+    Config(ConfigError),
+    /// The call does not apply in the run's state.
+    BadState(String),
+    Station(String),
+    Law(String),
+    /// A matrix could not be worked out.
+    Numbers(String),
+}
+
+impl std::fmt::Display for FinderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FinderError::Config(e) => f.write_str(&e.0),
+            FinderError::BadState(s)
+            | FinderError::Station(s)
+            | FinderError::Law(s)
+            | FinderError::Numbers(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for FinderError {}
+
+fn numbers(e: impl std::fmt::Display) -> FinderError {
+    FinderError::Numbers(e.to_string())
+}
+
+/// Where the run is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FinderState {
+    /// Planned. Nothing has been driven.
+    Planned,
+    Noise,
+    OpeningSurvey(u8),
+    Climb,
+    ClosingSurvey,
+    /// The drives are at zero and the run waits for a person.
+    Held(Hold),
+    /// Over, with what ended the climb.
+    Done(Ending),
+    /// Stopped at once by a protection.
+    Aborted(Trip),
+}
+
+/// Why the run waits for a person.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hold {
+    /// The last step was abrupt.
+    Abrupt(Vec<Reason>),
+    /// The second opening survey does not match the first.
+    NotRepeatable,
+    /// A level was tried as often as allowed and each burst was held or cut under it.
+    NotReached { asked_db: f64 },
+    /// An input was overloaded, so what it measured cannot be used.
+    Overloaded(Vec<u32>),
+    /// A survey ran into a response limit.
+    SurveyOverLimit(WorstLine),
+}
+
+/// What ended the climb.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ending {
+    /// Every level was reached.
+    Completed,
+    /// The next burst would have passed the exposure budget.
+    Budget,
+    /// The next burst was refused before it was played.
+    Refused(Vec<String>),
+    /// A person ended it.
+    Stopped,
+}
+
+/// Why a level is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BurstKind {
+    Ladder,
+    HalfStep,
+    /// A level tried again after a burst was held or cut under it.
+    Retry,
+}
+
+/// How a burst ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BurstOutcome {
+    /// Every frame, at the level asked for.
+    Completed,
+    /// It stayed at a lower level of its own entry, this many dB under the one asked
+    /// for, because the next was predicted over the limit from what it measured.
+    Held { stage_db: f64, projected: WorstLine },
+    /// Stopped during play on what was measured.
+    Cut {
+        stage_db: f64,
+        on: WorstLine,
+        from: CutOn,
+    },
+    /// Not played.
+    Refused(Vec<String>),
+    /// An input was overloaded.
+    Overloaded(Vec<u32>),
+    /// Stopped by a person or by an absolute protection.
+    Stopped,
+}
+
+/// Which reading cut a burst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutOn {
+    /// The running spectrum, over its limit by more than scatter explains.
+    RunningSpectrum,
+    /// The response to the drive's expected spectrum.
+    ExpectedDrive,
+}
+
+/// The worst line measured in a burst against the full-level limit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorstMeasured {
+    pub at: WorstLine,
+    /// The frames behind the reading. Few frames read high by scatter alone.
+    pub frames: usize,
+    /// The level it was read at, dB under the one the burst asked for.
+    pub stage_db: f64,
+}
+
+/// One burst of the climb, played or refused.
+#[derive(Debug, Clone)]
+pub struct Burst {
+    /// dB under the ceiling.
+    pub asked_db: f64,
+    pub kind: BurstKind,
+    pub outcome: BurstOutcome,
+    pub shaping: Shaping,
+    /// The drive as shaped, at the level asked for, over the whole grid.
+    pub drive: HermitianStack,
+    /// The levels it was at in turn, dB under the one asked for. Empty when it was
+    /// never played.
+    pub stages_db: Vec<f64>,
+    /// Seconds the drives were on, and those as seconds at the ceiling by power.
+    pub time_s: f64,
+    pub ceiling_s: f64,
+    /// The largest over the burst's levels of the averaged spectrum's worst line.
+    pub worst: Option<WorstMeasured>,
+    /// The worst line of the response to the drive's expected spectrum.
+    pub worst_expected: Option<WorstLine>,
+    pub verdict: Option<StepVerdict>,
+    /// Its place in [`ModelFinder::levels`], when it left one.
+    pub level: Option<usize>,
+}
+
+/// A level of the model as it was measured.
+#[derive(Debug, Clone)]
+pub struct LevelRecord {
+    /// dB against the highest reference of the series; none for the survey.
+    pub asked_db: Option<f64>,
+    pub started_unix: f64,
+    pub time_s: f64,
+    pub measured: Measured,
+    /// The level's frequency response, measured and carried directions together.
+    pub response: InHand,
+    /// `[band line, direction]`, strongest first: measured here, or carried.
+    pub directions: Vec<bool>,
+    /// The delay against the first survey, and the one taken out.
+    pub fit: Option<DelayFit>,
+    pub applied_s: f64,
+    pub law: Option<Law>,
+    pub shaping: Option<Shaping>,
+    pub seed: u64,
+}
+
+/// A survey as the run counted it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurveyRecord {
+    pub started_unix: f64,
+    pub time_s: f64,
+    pub ceiling_s: f64,
+}
+
+/// What a level of drive is being played for.
+#[derive(Debug, Clone)]
+struct Playing {
+    /// The drive at the level asked for, over the whole grid.
+    drive: HermitianStack,
+    /// Levels under it in turn, dB, the last 0 unless the burst was held.
+    stages: Vec<f64>,
+    stage: usize,
+    factor: DriveFactor,
+    settling: bool,
+    acc: Option<Estimate>,
+    held: Option<WorstLine>,
+    started_unix: f64,
+    time_s: f64,
+    ceiling_s: f64,
+    worst: Option<WorstMeasured>,
+    worst_expected: Option<WorstLine>,
+    seed: u64,
+}
+
+impl Playing {
+    fn db(&self) -> f64 {
+        self.stages[self.stage]
+    }
+    fn reached(&self) -> Vec<f64> {
+        self.stages[..=self.stage].to_vec()
+    }
+    fn target(&self) -> HermitianStack {
+        at_level(&self.drive, self.db())
+    }
+    fn last(&self) -> bool {
+        self.stage + 1 == self.stages.len()
+    }
+}
+
+/// What a chunk made of the play it belongs to.
+enum Heard {
+    Going,
+    Complete,
+    Cut(WorstLine, CutOn),
+    Overloaded(Vec<u32>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rung {
+    asked_db: f64,
+    kind: BurstKind,
+}
+
+/// A burst made ready: its drive and what was done to it.
+struct Ready {
+    drive: HermitianStack,
+    shaping: Shaping,
+    law: Option<Law>,
+    refused: Vec<String>,
+}
+
+/// The measurement engine. See the module's words.
+pub struct ModelFinder {
+    cfg: FinderConfig,
+    table: ChannelTable,
+    lc: LoopConfig,
+    station: StationClass,
+    backend: Option<Box<dyn Backend>>,
+    player: Option<Player>,
+    factory: Option<Arc<dyn MimoLawFactory>>,
+    clock: Arc<dyn LawClock>,
+    rows: Vec<ChannelRow>,
+    plan: Plan,
+    state: FinderState,
+    band: (usize, usize),
+    df_hz: f64,
+    limit: Vec<f64>,
+    reference_ms: Vec<f64>,
+    noise: Option<Estimate>,
+    playing: Option<Playing>,
+    pending: Option<(Rung, Shaping, Option<Law>)>,
+    plays: u64,
+    // The survey.
+    survey_vrms: Vec<f64>,
+    survey_steps: usize,
+    survey_set: bool,
+    survey_time: (f64, f64),
+    opening: Vec<SurveyRecord>,
+    repeat: Option<Reading>,
+    /// What averaging alone makes of its worst third-octave band.
+    repeat_noise: f64,
+    gates: Gates,
+    closing: Option<(SurveyRecord, Check)>,
+    // The climb.
+    rungs: Vec<Rung>,
+    tries: usize,
+    last: Option<(HermitianStack, f64)>,
+    last_way: Vec<(u32, i8)>,
+    hand: Option<InHand>,
+    resonances: Vec<Resonance>,
+    levels: Vec<LevelRecord>,
+    bursts: Vec<Burst>,
+    ending: Option<Ending>,
+    exposure_s: f64,
+    notes: Vec<String>,
+}
+
+impl ModelFinder {
+    /// Check the setup and plan the run. Nothing is opened or driven.
+    pub fn new(
+        cfg: FinderConfig,
+        table: ChannelTable,
+        lc: LoopConfig,
+        backend: Box<dyn Backend>,
+        station: StationClass,
+    ) -> Result<Self, FinderError> {
+        cfg.validate(&lc, &table).map_err(FinderError::Config)?;
+        let factory = match &cfg.burst.law {
+            BurstLaw::Series(choice) => builtin_factory(choice, cfg.controls.len()).ok(),
+            BurstLaw::PerLinePseudoInverse { .. } => None,
+        };
+        let shape = &cfg.shape_reference().spec;
+        let (band, df_hz) = (shape.band, shape.df_hz);
+        let mean_square = |i: usize| -> f64 {
+            (band.0..band.1)
+                .map(|l| shape.sdm.get(l, i, i).re)
+                .sum::<f64>()
+                * df_hz
+        };
+        let rungs = cfg.ladder_db.iter().map(|db| Rung {
+            asked_db: *db,
+            kind: BurstKind::Ladder,
+        });
+        Ok(ModelFinder {
+            plan: Plan::new(&cfg, &lc),
+            rows: crate::store::rows(&cfg, &table),
+            limit: cfg.full_level_limit(),
+            reference_ms: (0..cfg.controls.len()).map(mean_square).collect(),
+            survey_vrms: vec![cfg.survey.start_vrms; cfg.drives.len()],
+            rungs: rungs.collect(),
+            band,
+            df_hz,
+            factory,
+            clock: Arc::new(MonotonicClock::new()),
+            table,
+            lc,
+            station,
+            backend: Some(backend),
+            player: None,
+            state: FinderState::Planned,
+            noise: None,
+            playing: None,
+            pending: None,
+            plays: 0,
+            survey_steps: 0,
+            survey_set: false,
+            survey_time: (0.0, 0.0),
+            opening: Vec::new(),
+            repeat: None,
+            repeat_noise: 0.0,
+            gates: Gates::default(),
+            closing: None,
+            tries: 0,
+            last: None,
+            last_way: Vec::new(),
+            hand: None,
+            resonances: Vec::new(),
+            levels: Vec::new(),
+            bursts: Vec::new(),
+            ending: None,
+            exposure_s: 0.0,
+            notes: Vec::new(),
+            cfg,
+        })
+    }
+
+    /// The factory of a law that is not built in, resolved by the host.
+    pub fn with_law_factory(mut self, factory: Arc<dyn MimoLawFactory>) -> Self {
+        self.factory = Some(factory);
+        self
+    }
+
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+    pub fn config(&self) -> &FinderConfig {
+        &self.cfg
+    }
+    pub fn loop_config(&self) -> &LoopConfig {
+        &self.lc
+    }
+    pub fn state(&self) -> &FinderState {
+        &self.state
+    }
+    pub fn channel_rows(&self) -> &[ChannelRow] {
+        &self.rows
+    }
+    pub fn table(&self) -> &ChannelTable {
+        &self.table
+    }
+    pub fn levels(&self) -> &[LevelRecord] {
+        &self.levels
+    }
+    pub fn bursts(&self) -> &[Burst] {
+        &self.bursts
+    }
+    pub fn opening(&self) -> &[SurveyRecord] {
+        &self.opening
+    }
+    pub fn repeat_reading(&self) -> Option<&Reading> {
+        self.repeat.as_ref()
+    }
+
+    /// What the averaging of the two opening surveys alone reads in their worst band.
+    pub fn repeat_noise(&self) -> f64 {
+        self.repeat_noise
+    }
+    pub fn gates(&self) -> Gates {
+        self.gates
+    }
+    /// The closing survey against the first, judged on the opening's gates.
+    pub fn closing(&self) -> Option<&(SurveyRecord, Check)> {
+        self.closing.as_ref()
+    }
+    pub fn resonances(&self) -> &[Resonance] {
+        &self.resonances
+    }
+    pub fn noise(&self) -> Option<&Estimate> {
+        self.noise.as_ref()
+    }
+    /// The highest limit in force on each line, `[line, watched gauge]`.
+    pub fn full_level_limit(&self) -> &[f64] {
+        &self.limit
+    }
+    /// Seconds at the ceiling so far, by power, as measured.
+    pub fn exposure_s(&self) -> f64 {
+        self.exposure_s
+    }
+    /// What ended the climb, once something has.
+    pub fn ending(&self) -> Option<&Ending> {
+        self.ending.as_ref()
+    }
+    /// What happened, in words, in order.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+    pub(crate) fn lag_s(&self) -> f64 {
+        self.player.as_ref().map_or(0.0, Player::lag_s)
+    }
+    pub(crate) fn band(&self) -> (usize, usize) {
+        self.band
+    }
+    /// The run is over or waits for a person: a step would do nothing.
+    pub fn idle(&self) -> bool {
+        matches!(
+            self.state,
+            FinderState::Planned
+                | FinderState::Held(_)
+                | FinderState::Done(_)
+                | FinderState::Aborted(_)
+        )
+    }
+
+    fn player(&mut self) -> Result<&mut Player, FinderError> {
+        let closed = || FinderError::BadState("the run is not armed".into());
+        self.player.as_mut().ok_or_else(closed)
+    }
+
+    fn note(&mut self, words: impl Into<String>) {
+        self.notes.push(words.into());
+    }
+
+    // ---- what a person does --------------------------------------------------------
+
+    /// Open the station and arm the run. The drives stay at zero.
+    pub fn start(&mut self) -> Result<(), FinderError> {
+        let Some(backend) = self.backend.take() else {
+            return Err(FinderError::BadState("the run was started before".into()));
+        };
+        if self.factory.is_none() && matches!(self.cfg.burst.law, BurstLaw::Series(_)) {
+            return Err(FinderError::Law(
+                "the series' control law is not a built-in one and no factory was given for it"
+                    .into(),
+            ));
+        }
+        let player = Player::open(&self.cfg, &self.table, &self.lc, backend, self.station);
+        self.player = Some(player.map_err(FinderError::Station)?);
+        self.state = FinderState::Noise;
+        Ok(())
+    }
+
+    /// The drives' ramp, on which any thread may ask for a controlled stop. The run
+    /// ends at the step that meets it.
+    pub fn drive_ramp(&self) -> Option<Arc<DriveRamp>> {
+        self.player.as_ref().map(Player::ramp)
+    }
+
+    /// Bring the drives to zero now and end the run.
+    pub fn abort(&mut self, why: &str) {
+        if let Some(p) = self.player.as_mut() {
+            p.stop(0);
+        }
+        self.finish_stopped();
+        self.state = FinderState::Aborted(Trip::Host(why.into()));
+    }
+
+    /// Go on after a hold, with the person's reason. An abrupt step is accepted as
+    /// the model in hand.
+    pub fn continue_with(&mut self, reason: &str) -> Result<(), FinderError> {
+        let FinderState::Held(hold) = self.state.clone() else {
+            return Err(FinderError::BadState("the run is not held".into()));
+        };
+        if reason.trim().is_empty() {
+            return Err(FinderError::BadState(
+                "say why the run may go on; the reason is kept with it".into(),
+            ));
+        }
+        self.note(format!("Continued after a hold: {}", reason.trim()));
+        self.tries = 0;
+        match hold {
+            Hold::NotReached { .. } => {
+                // The level stays out of reach: go to the closing survey.
+                self.rungs.clear();
+                self.next_part();
+            }
+            Hold::SurveyOverLimit(_) | Hold::Overloaded(_) => {
+                self.state = match (self.opening.len(), self.ending.is_some()) {
+                    (0, _) => FinderState::OpeningSurvey(1),
+                    (1, _) => FinderState::OpeningSurvey(2),
+                    (_, true) => FinderState::ClosingSurvey,
+                    _ => FinderState::Climb,
+                };
+            }
+            Hold::Abrupt(_) | Hold::NotRepeatable => self.next_part(),
+        }
+        Ok(())
+    }
+
+    /// End the climb at a hold. The closing survey still runs.
+    pub fn end_climb(&mut self) -> Result<(), FinderError> {
+        if !matches!(self.state, FinderState::Held(_)) || self.levels.is_empty() {
+            return Err(FinderError::BadState(
+                "the climb can be ended here only while the run is held".into(),
+            ));
+        }
+        self.ending = Some(Ending::Stopped);
+        self.state = FinderState::ClosingSurvey;
+        Ok(())
+    }
+
+    /// The climb while levels are left, then the closing survey. Later stages go
+    /// between the two.
+    fn next_part(&mut self) {
+        if self.rungs.is_empty() || self.ending.is_some() {
+            self.ending.get_or_insert(Ending::Completed);
+            self.state = FinderState::ClosingSurvey;
+        } else {
+            self.state = FinderState::Climb;
+        }
+    }
+
+    fn hold(&mut self, why: Hold) {
+        self.state = FinderState::Held(why);
+    }
+
+    // ---- one step --------------------------------------------------------------------
+
+    /// One frame length of drive, or the work between two bursts. `unix` is the host's
+    /// clock, kept as the time of what starts now.
+    pub fn step(&mut self, unix: f64) -> Result<&FinderState, FinderError> {
+        let ramp = self.drive_ramp();
+        if let Some(ramp) = ramp.filter(|r| r.stop_requested().is_some() && !self.idle()) {
+            if self.playing.is_some() && ramp.moving() {
+                // Play on while the drives come down; what is heard is only counted.
+                self.play_out()?;
+                if self.idle() {
+                    return Ok(&self.state);
+                }
+            }
+            self.finish_stopped();
+            self.stop_drives()?;
+            self.state = FinderState::Done(Ending::Stopped);
+            return Ok(&self.state);
+        }
+        let did = match self.state.clone() {
+            FinderState::Noise => self.noise_step(),
+            FinderState::OpeningSurvey(n) => self.survey_step(Some(n), unix),
+            FinderState::ClosingSurvey => self.survey_step(None, unix),
+            FinderState::Climb => self.climb_step(unix),
+            _ => Err(FinderError::BadState(
+                "there is no step to take: the run is planned, held or over".into(),
+            )),
+        };
+        if did.is_err() && !matches!(self.state, FinderState::Aborted(_)) {
+            // Whatever could not be worked out, the drives do not stay on.
+            self.stop_drives()?;
+        }
+        did.map(|()| &self.state)
+    }
+
+    /// Step until the run is over or held. `clock` gives the time in Unix seconds.
+    pub fn run(&mut self, mut clock: impl FnMut() -> f64) -> Result<&FinderState, FinderError> {
+        while !self.idle() {
+            self.step(clock())?;
+        }
+        Ok(&self.state)
+    }
+
+    /// The signal's seed for the play now starting, all different.
+    fn next_seed(&self) -> u64 {
+        self.cfg
+            .seed
+            .wrapping_add((self.plays + 1).wrapping_mul(0x9E37_79B9))
+    }
+
+    fn stop_drives(&mut self) -> Result<(), FinderError> {
+        self.plays += 1;
+        let seed = self.next_seed();
+        self.player()?.stop(seed);
+        self.playing = None;
+        Ok(())
+    }
+
+    /// Keep what a stopped burst was, so that its exposure is not lost.
+    fn finish_stopped(&mut self) {
+        self.ending = Some(Ending::Stopped);
+        if let (Some(p), Some((rung, shaping, _))) = (self.playing.take(), self.pending.take()) {
+            self.bursts.push(Burst {
+                asked_db: rung.asked_db,
+                kind: rung.kind,
+                outcome: BurstOutcome::Stopped,
+                shaping,
+                stages_db: p.reached(),
+                drive: p.drive,
+                time_s: p.time_s,
+                ceiling_s: p.ceiling_s,
+                worst: p.worst,
+                worst_expected: p.worst_expected,
+                verdict: None,
+                level: None,
+            });
+        }
+    }
+
+    /// Play a chunk; a trip ends the run and gives `None`.
+    fn play(&mut self, factor: &DriveFactor) -> Result<Option<Chunk>, FinderError> {
+        match self.player()?.play(factor) {
+            Ok(c) => Ok(Some(c)),
+            Err(trip) => {
+                self.finish_stopped();
+                self.state = FinderState::Aborted(trip);
+                Ok(None)
+            }
+        }
+    }
+
+    fn noise_step(&mut self) -> Result<(), FinderError> {
+        let n = self.cfg.drives.len();
+        let zero = DriveFactor::zeros(self.lc.nbins(), n, n);
+        let Some(chunk) = self.play(&zero)? else {
+            return Ok(());
+        };
+        let e = self.player()?.estimate(chunk);
+        let acc = merge(self.noise.take(), e);
+        let done = acc.frames >= self.cfg.survey.noise_frames;
+        self.noise = Some(acc);
+        if done {
+            self.stop_drives()?;
+            self.state = FinderState::OpeningSurvey(1);
+        }
+        Ok(())
+    }
+
+    // ---- a play, whatever it is for ------------------------------------------------------
+
+    fn begin(
+        &mut self,
+        drive: HermitianStack,
+        stages: Vec<f64>,
+        unix: f64,
+    ) -> Result<(), FinderError> {
+        let first = at_level(&drive, stages[0]);
+        let factor = self.player()?.factor(&first).map_err(numbers)?;
+        self.playing = Some(Playing {
+            factor,
+            drive,
+            stages,
+            stage: 0,
+            settling: true,
+            acc: None,
+            held: None,
+            started_unix: unix,
+            time_s: 0.0,
+            ceiling_s: 0.0,
+            worst: None,
+            worst_expected: None,
+            seed: if self.plays == 0 {
+                self.cfg.seed
+            } else {
+                self.next_seed()
+            },
+        });
+        Ok(())
+    }
+
+    /// One more chunk of what is playing, for the ramp of a stop, which is no longer
+    /// than a chunk.
+    fn play_out(&mut self) -> Result<(), FinderError> {
+        let Some(mut p) = self.playing.take() else {
+            return Ok(());
+        };
+        match self.player()?.play(&p.factor) {
+            Ok(chunk) => {
+                self.count(&mut p, &chunk);
+                self.playing = Some(p);
+            }
+            Err(trip) => {
+                self.playing = Some(p);
+                self.finish_stopped();
+                self.state = FinderState::Aborted(trip);
+            }
+        }
+        Ok(())
+    }
+
+    /// Add a chunk to the exposure of its play and of the run.
+    fn count(&mut self, p: &mut Playing, chunk: &Chunk) {
+        let share = chunk.mean_square.iter().zip(&self.reference_ms);
+        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
+        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
+        p.time_s += chunk.seconds;
+        p.ceiling_s += ceiling_s;
+        self.exposure_s += ceiling_s;
+    }
+
+    /// How many times a burst's running spectrum is looked at.
+    fn looks(&self, frames: usize, stages: usize) -> f64 {
+        let chunks = |f: usize| f.div_ceil(2) + 2;
+        (chunks(frames) + (stages - 1) * chunks(entry_frames(&self.cfg))) as f64
+    }
+
+    /// Play one chunk of what is playing and read it. `None` when a protection ended
+    /// the run.
+    fn listen(&mut self, frames: usize) -> Result<Option<Heard>, FinderError> {
+        let mut p = self.playing.take().expect("something is playing");
+        let chunk = match self.player()?.play(&p.factor) {
+            Ok(chunk) => chunk,
+            Err(trip) => {
+                self.playing = Some(p);
+                self.finish_stopped();
+                self.state = FinderState::Aborted(trip);
+                return Ok(None);
+            }
+        };
+        self.count(&mut p, &chunk);
+        let heard = self.read(&mut p, chunk, frames);
+        self.playing = Some(p);
+        heard.map(Some)
+    }
+
+    fn read(&mut self, p: &mut Playing, chunk: Chunk, frames: usize) -> Result<Heard, FinderError> {
+        if !chunk.overloads.is_empty() {
+            return Ok(Heard::Overloaded(chunk.overloads));
+        }
+        let (watched, band) = (self.cfg.n_watched(), self.band);
+        let now = self.player()?.estimate(chunk);
+        let gauges = now.g_rd.rows();
+        let limit = &self.limit;
+        let worst_of = |power: &[f64]| worst_line(power, gauges, limit, watched, band);
+        let protect = self.cfg.protections.measured_limit;
+        let margin_db = |n: usize| {
+            let lines = (band.1 - band.0) as f64;
+            let looks = lines * watched as f64 * self.looks(frames, p.stages.len());
+            protect.map(|m| 10.0 * scatter_ratio(n, m.false_cut / looks).log10())
+        };
+        if p.settling {
+            // The level is moving, or the article has not settled at it. Nothing here is
+            // averaged; a gross excess still cuts.
+            let w = worst_of(&now.auto);
+            if margin_db(now.frames).is_some_and(|m| w.over_db > m) {
+                p.worst.get_or_insert(WorstMeasured {
+                    at: w,
+                    frames: now.frames,
+                    stage_db: p.stages[p.stage],
+                });
+                return Ok(Heard::Cut(w, CutOn::RunningSpectrum));
+            }
+            p.settling = false;
+            // The next frame starts at level: this chunk's end is not joined to it.
+            self.player()?.level_changes();
+            return Ok(Heard::Going);
+        }
+        let acc = merge(p.acc.take(), now);
+        let raw = worst_of(&acc.auto);
+        let n = acc.frames;
+        let enough = n >= entry_frames(&self.cfg);
+        let mut heard = Heard::Going;
+        let mut expected = None;
+        let early_db = protect.map_or(0.0, |m| m.early_db);
+        if margin_db(n).is_some_and(|m| raw.over_db > m - early_db) {
+            heard = Heard::Cut(raw, CutOn::RunningSpectrum);
+        } else if enough && (protect.is_some() || n >= frames) {
+            let m = Measured::new(acc.clone(), band).map_err(numbers)?;
+            let w = worst_of(&referred(&m, &p.target()));
+            expected = Some(w);
+            if let Some(limit) = protect {
+                if w.over_db > limit.cut_db {
+                    heard = Heard::Cut(w, CutOn::ExpectedDrive);
+                } else if !p.last() && p.held.is_none() {
+                    let up = p.stages[p.stage + 1] - p.db();
+                    if w.over_db + up > limit.hold_db {
+                        p.held = Some(WorstLine {
+                            over_db: w.over_db + up,
+                            ..w
+                        });
+                    }
+                }
+            }
+        }
+        p.acc = Some(acc);
+        let cut = matches!(heard, Heard::Cut(..));
+        let leaves = p.last() || p.held.is_some();
+        let done = !cut && if leaves { n >= frames } else { enough };
+        if cut || done {
+            // The reading a level ends with: the most frames it had.
+            if p.worst.is_none_or(|w| raw.over_db > w.at.over_db) {
+                p.worst = Some(WorstMeasured {
+                    at: raw,
+                    frames: n,
+                    stage_db: p.db(),
+                });
+            }
+            if let Some(w) = expected {
+                if p.worst_expected.is_none_or(|e| w.over_db > e.over_db) {
+                    p.worst_expected = Some(w);
+                }
+            }
+        }
+        if done && !leaves {
+            p.stage += 1;
+            p.acc = None;
+            p.settling = true;
+            let target = p.target();
+            let player = self.player()?;
+            p.factor = player.factor(&target).map_err(numbers)?;
+            player.level_changes();
+            return Ok(Heard::Going);
+        }
+        Ok(if done { Heard::Complete } else { heard })
+    }
+
+    // ---- the surveys --------------------------------------------------------------------
+
+    /// The survey's drive: flat over the band and independent on every output.
+    fn survey_drive(&self) -> HermitianStack {
+        let bandwidth = (self.band.1 - self.band.0) as f64 * self.df_hz;
+        let mut g = HermitianStack::zeros(self.lc.nbins(), self.cfg.drives.len());
+        for line in self.band.0..self.band.1 {
+            for (k, v) in self.survey_vrms.iter().enumerate() {
+                g.set(line, k, k, C64::new(v * v / bandwidth, 0.0));
+            }
+        }
+        g
+    }
+
+    /// The overall response over the band against the highest reference, dB.
+    fn overall_db(&self, auto: &[f64], gauges: usize) -> f64 {
+        let rms = level::rms(auto, gauges, self.band, self.df_hz);
+        let share = rms.iter().zip(&self.reference_ms).map(|(r, m)| r * r / m);
+        10.0 * (share.sum::<f64>() / self.reference_ms.len() as f64).log10()
+    }
+
+    /// Scale the survey's drive; false when every drive is already at its limit.
+    fn turn_survey(&mut self, db: f64) -> bool {
+        let gain = 10f64.powf(db / 20.0);
+        let mut moved = false;
+        for (v, d) in self.survey_vrms.iter_mut().zip(&self.cfg.drives) {
+            let to = (*v * gain).min(d.pretest_max_vrms);
+            moved |= (to / *v - 1.0).abs() > 1e-9;
+            *v = to;
+        }
+        moved
+    }
+
+    /// `Some(1)` and `Some(2)` are the opening surveys, `None` the closing one.
+    fn survey_step(&mut self, opening: Option<u8>, unix: f64) -> Result<(), FinderError> {
+        let first = opening == Some(1);
+        let s = self.cfg.survey;
+        if self.playing.is_none() {
+            if first && self.survey_steps == 0 {
+                self.survey_time = (0.0, 0.0);
+                self.player()?.find_lag();
+            }
+            let drive = self.survey_drive();
+            self.begin(drive, vec![0.0], unix)?;
+        }
+        if first && !self.survey_set {
+            return self.survey_level_step();
+        }
+        let Some(heard) = self.listen(s.frames)? else {
+            return Ok(());
+        };
+        let p = self.playing.as_ref().expect("playing");
+        // A line of the first survey too near its limit: turn it down, start again.
+        let near = match (&heard, first) {
+            (Heard::Cut(..), true) => Some(-SURVEY_BACK_OFF_DB),
+            (Heard::Complete, true) => p
+                .worst_expected
+                .map(|w| -(w.over_db + s.line_margin_db))
+                .filter(|db| *db < 0.0),
+            _ => None,
+        };
+        if let Some(db) = near {
+            self.survey_steps += 1;
+            if self.survey_steps <= s.max_steps + 4 {
+                self.survey_time.0 += p.time_s;
+                self.survey_time.1 += p.ceiling_s;
+                self.turn_survey(db - 0.5);
+                self.note(format!(
+                    "The survey came within {:.0} dB of a response limit on a line and was turned \
+                     down by {:.1} dB.",
+                    s.line_margin_db,
+                    0.5 - db
+                ));
+                return self.stop_drives();
+            }
+        }
+        match heard {
+            Heard::Going => return Ok(()),
+            Heard::Cut(at, _) => {
+                self.stop_drives()?;
+                self.hold(Hold::SurveyOverLimit(at));
+                return Ok(());
+            }
+            Heard::Overloaded(channels) => {
+                self.stop_drives()?;
+                self.hold(Hold::Overloaded(channels));
+                return Ok(());
+            }
+            Heard::Complete => {}
+        }
+        let mut p = self.playing.take().expect("playing");
+        self.stop_drives()?;
+        if first {
+            p.time_s += self.survey_time.0;
+            p.ceiling_s += self.survey_time.1;
+        }
+        let record = SurveyRecord {
+            started_unix: p.started_unix,
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+        };
+        let acc = p.acc.take().expect("a complete play has averages");
+        let measured = Measured::new(acc, self.band).map_err(numbers)?;
+        if first {
+            let (hand, directions) = InHand::with(
+                None,
+                &measured,
+                self.cfg.burst.direction_floor,
+                0.0,
+                self.df_hz,
+            )
+            .map_err(numbers)?;
+            self.levels.push(LevelRecord {
+                asked_db: None,
+                started_unix: p.started_unix,
+                time_s: p.time_s,
+                measured,
+                response: hand.clone(),
+                directions,
+                fit: None,
+                applied_s: 0.0,
+                law: None,
+                shaping: None,
+                seed: p.seed,
+            });
+            self.hand = Some(hand);
+            self.opening.push(record);
+            self.state = FinderState::OpeningSurvey(2);
+            return Ok(());
+        }
+        let fit = self.fit_delay(&measured);
+        let floor = self.cfg.burst.direction_floor;
+        let late = fit.map_or(0.0, |f| f.fitted_s);
+        let (again, _) = InHand::with(None, &measured, floor, late, self.df_hz).map_err(numbers)?;
+        let mut stored = self.levels[0].response.clone();
+        if opening.is_some() {
+            stored.resonances = level::peaks(&stored, self.band, self.df_hz);
+            let c = self.against(&stored, &again, Gates::default())?;
+            let reading = c
+                .reading
+                .ok_or_else(|| numbers("the surveys gave no reading"))?;
+            self.gates = gates_from_repeat(&reading);
+            self.resonances = level::refined(&stored.resonances, &reading);
+            let hand = self.hand.as_mut().expect("the first survey");
+            hand.resonances = self.resonances.clone();
+            self.levels[0].response.resonances = self.resonances.clone();
+            self.opening.push(record);
+            // What the averaging of two short surveys alone reads is no change.
+            let worst = reading.worst_third_octave.value;
+            let noise = c.worst_band_noise.unwrap_or(0.0);
+            let whole = worst > self.gates.changed_above && worst > NOISE_MARGIN * noise;
+            // One gauge of many hardly moves the worst band of them all.
+            let one = matches!(c.extent, Extent::OneGauge { .. });
+            let changed = whole || one;
+            self.repeat_noise = noise;
+            self.repeat = Some(reading);
+            if changed {
+                self.hold(Hold::NotRepeatable);
+            } else {
+                self.next_part();
+            }
+        } else {
+            let c = self.against(&stored, &again, self.gates)?;
+            match c.verdict {
+                CheckVerdict::Current => {}
+                CheckVerdict::NotJudgedBurst
+                | CheckVerdict::NotJudgedSetup
+                | CheckVerdict::ComparedOnly => self.note(
+                    "The closing survey could not be judged against the opening one: see its \
+                     reading.",
+                ),
+                _ => self.note(
+                    "The closing survey does not match the opening one: the climb changed the \
+                     article or its setup.",
+                ),
+            }
+            self.closing = Some((record, c));
+            let ending = self.ending.clone().unwrap_or(Ending::Completed);
+            self.state = FinderState::Done(ending);
+        }
+        Ok(())
+    }
+
+    /// One chunk of the search for the survey's level.
+    fn survey_level_step(&mut self) -> Result<(), FinderError> {
+        let s = self.cfg.survey;
+        let target = self.cfg.ceiling_db() - s.below_ceiling_db;
+        let mut p = self.playing.take().expect("playing");
+        let Some(chunk) = self.play(&p.factor)? else {
+            return Ok(());
+        };
+        let share = chunk.mean_square.iter().zip(&self.reference_ms);
+        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
+        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
+        self.exposure_s += ceiling_s;
+        self.survey_time.0 += chunk.seconds;
+        self.survey_time.1 += ceiling_s;
+        if !chunk.overloads.is_empty() {
+            let channels = chunk.overloads;
+            self.stop_drives()?;
+            self.hold(Hold::Overloaded(channels));
+            return Ok(());
+        }
+        let e = self.player()?.estimate(chunk);
+        self.player()?.level_changes();
+        let level = self.overall_db(&e.auto, e.g_rd.rows());
+        self.survey_steps += 1;
+        let short = target - level;
+        if short.abs() <= s.tolerance_db {
+            self.survey_set = true;
+            // The delay again, now that the response is well over the noise.
+            self.player()?.find_lag();
+            p.settling = true;
+            self.playing = Some(p);
+            return Ok(());
+        }
+        let moved = short.is_finite() && self.turn_survey(short.clamp(-20.0, 20.0));
+        if !moved || self.survey_steps >= s.max_steps {
+            self.stop_drives()?;
+            self.state = FinderState::Done(Ending::Stopped);
+            return Err(FinderError::BadState(format!(
+                "the survey reached {level:.1} dB against the reference after {} steps, not \
+                 {target:.1} dB within {:.1} dB; raise the drives' survey limits or check the \
+                 wiring and the sensitivities",
+                self.survey_steps, s.tolerance_db
+            )));
+        }
+        let drive = self.survey_drive();
+        p.factor = self.player()?.factor(&drive).map_err(numbers)?;
+        p.drive = drive;
+        self.playing = Some(p);
+        Ok(())
+    }
+
+    /// The delay of a measurement against the first survey's response, as the article
+    /// model's rules fit it.
+    fn fit_delay(&self, m: &Measured) -> Option<DelayFit> {
+        let first = &self.levels.first()?.response;
+        let (_, gauges, d) = first.response.dims();
+        let (mut predicted, mut found, mut freqs) = (Vec::new(), Vec::new(), Vec::new());
+        for line in self.band.0..self.band.1 {
+            freqs.push(line as f64 * self.df_hz);
+            for g in 0..gauges {
+                for j in 0..d {
+                    let of = |k: usize| first.response.get(line, g, k) * m.est.g_dd.get(line, k, j);
+                    predicted.push((0..d).map(of).sum::<C64>());
+                    found.push(m.est.g_rd.get(line, g, j));
+                }
+            }
+        }
+        delay::fit(&freqs, self.df_hz, &predicted, &found, gauges * d)
+    }
+
+    fn against(&self, old: &InHand, new: &InHand, gates: Gates) -> Result<Check, FinderError> {
+        compare(&self.rows, self.band, self.df_hz, old, new, gates).map_err(numbers)
+    }
+
+    // ---- the climb ----------------------------------------------------------------------
+
+    /// Seconds at the ceiling the closing survey is expected to take.
+    fn closing_s(&self) -> f64 {
+        let frame_s = self.lc.nfft as f64 / self.lc.fs_hz;
+        let measured = self.opening.iter().map(|s| s.ceiling_s).fold(0.0, f64::max);
+        let planned = (frames_s(self.cfg.survey.frames, frame_s) + 2.0 * frame_s)
+            * 10f64.powf(-self.cfg.survey.below_ceiling_db / 10.0);
+        measured.max(planned)
+    }
+
+    fn climb_step(&mut self, unix: f64) -> Result<(), FinderError> {
+        if self.playing.is_none() {
+            return self.start_burst(unix);
+        }
+        let Some(heard) = self.listen(self.cfg.burst.frames)? else {
+            return Ok(());
+        };
+        if matches!(heard, Heard::Going) {
+            return Ok(());
+        }
+        let p = self.playing.take().expect("playing");
+        self.stop_drives()?;
+        self.end_burst(p, heard)
+    }
+
+    fn start_burst(&mut self, unix: f64) -> Result<(), FinderError> {
+        let Some(&rung) = self.rungs.first() else {
+            self.next_part();
+            return Ok(());
+        };
+        let frame_s = self.lc.nfft as f64 / self.lc.fs_hz;
+        let next = burst_s(&self.cfg, frame_s).1 * 10f64.powf(rung.asked_db / 10.0);
+        let would = self.exposure_s + next + self.closing_s();
+        if self.cfg.exposure_budget_s.is_some_and(|b| would > b) {
+            self.note(format!(
+                "The climb ended before its level of {:.1} dB: with it and the closing survey the \
+                 run would reach {would:.0} seconds at the ceiling.",
+                rung.asked_db
+            ));
+            self.ending = Some(Ending::Budget);
+            self.next_part();
+            return Ok(());
+        }
+        let ready = self.ready(rung)?;
+        if !ready.refused.is_empty() {
+            self.bursts.push(Burst {
+                asked_db: rung.asked_db,
+                kind: rung.kind,
+                outcome: BurstOutcome::Refused(ready.refused.clone()),
+                shaping: ready.shaping,
+                drive: ready.drive,
+                stages_db: Vec::new(),
+                time_s: 0.0,
+                ceiling_s: 0.0,
+                worst: None,
+                worst_expected: None,
+                verdict: None,
+                level: None,
+            });
+            self.note(format!("Not played: {}", ready.refused.join(" ")));
+            self.ending = Some(Ending::Refused(ready.refused));
+            self.next_part();
+            return Ok(());
+        }
+        let mut stages = Vec::new();
+        if self.cfg.protections.measured_limit.is_some() {
+            stages.extend(&self.cfg.burst.entry_db);
+        }
+        stages.push(0.0);
+        self.pending = Some((rung, ready.shaping, ready.law));
+        self.begin(ready.drive, stages, unix)
+    }
+
+    /// The burst's drive at its level: the law's, then what the protections and the
+    /// limits make of it, then what would refuse it.
+    fn ready(&self, rung: Rung) -> Result<Ready, FinderError> {
+        let hand = self.hand.as_ref().expect("the opening survey");
+        let reference = &self.cfg.shape_reference().spec;
+        let step = at_level(&reference.sdm, self.cfg.ceiling_db() + rung.asked_db);
+        let (mut drive, law) = self.solve(hand, &step)?;
+        let (lines, n) = (self.lc.nbins(), self.cfg.drives.len());
+        guards::check_output(&mut drive, lines, n, self.band)
+            .map_err(|(f, detail)| FinderError::Law(format!("{} ({detail})", f.words())))?;
+        let controls = self.cfg.controls.len();
+        let mut target = Vec::with_capacity(lines * controls);
+        for line in 0..lines {
+            target.extend((0..controls).map(|i| step.get(line, i, i).re));
+        }
+        let last = self.last.as_ref();
+        let shaping = shape(
+            &mut drive,
+            &ShapeInput {
+                response: &hand.response,
+                target: &target,
+                controls,
+                limit: &self.limit,
+                watched: self.cfg.n_watched(),
+                band: self.band,
+                neighbor_bound: self.cfg.protections.neighbor_bound,
+                widened_dips: self.cfg.protections.widened_dips,
+                last: last
+                    .map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + self.cfg.growth_cap_db)),
+            },
+        );
+        let refused = self.refusals(hand, &drive);
+        Ok(Ready {
+            drive,
+            shaping,
+            law,
+            refused,
+        })
+    }
+
+    fn solve(
+        &self,
+        hand: &InHand,
+        step: &HermitianStack,
+    ) -> Result<(HermitianStack, Option<Law>), FinderError> {
+        let controls = self.cfg.controls.len();
+        let frf = rows(&hand.response, 0..controls);
+        let BurstLaw::PerLinePseudoInverse { rcond } = self.cfg.burst.law else {
+            return self.solve_law(&frf, step);
+        };
+        let z = pool::pinv(&frf, Regularization::Truncated { rcond }, self.band);
+        let z = z.map_err(numbers)?;
+        let g = pool::congruence(&z, step, self.band).map_err(numbers)?;
+        Ok((g, None))
+    }
+
+    fn solve_law(
+        &self,
+        frf: &hertzforge_sdm::MatrixStack,
+        step: &HermitianStack,
+    ) -> Result<(HermitianStack, Option<Law>), FinderError> {
+        let law_error = |s: String| FinderError::Law(s);
+        let factory = self.factory.as_ref().expect("checked when the run started");
+        let (n_c, n_d) = (self.cfg.controls.len(), self.cfg.drives.len());
+        let spec = &self.cfg.shape_reference().spec;
+        let setup = MimoSetup {
+            controls: n_c,
+            drives: n_d,
+            lines: self.lc.nbins(),
+            df_hz: self.df_hz,
+            band: self.band,
+            reference: step.clone(),
+            tolerances: spec.tolerances.clone(),
+        };
+        let budget = std::time::Duration::from_secs_f64(LAW_BUDGET_S);
+        let mut law = factory
+            .build(&setup, LawBudgets::same(budget))
+            .map_err(|e| law_error(e.to_string()))?;
+        if !law.shapes().contains(&MimoShape::of(n_c, n_d)) {
+            return Err(law_error(format!(
+                "the series' law does not support {n_c} controls and {n_d} drives; choose another \
+                 law or the per-line pseudo-inverse for the bursts"
+            )));
+        }
+        let needs = law.needs().to_vec();
+        let of = |g: &HermitianStack| leading(g, n_c);
+        let (newest, survey) = (
+            self.levels.last().expect("the survey"),
+            self.levels.first().expect("the survey"),
+        );
+        // The newest response, moved to the level of the step.
+        let reached = self.overall_db(&newest.measured.est.auto, newest.measured.gauges());
+        let up = {
+            let asked: f64 = (0..n_c)
+                .map(|i| {
+                    let p = (self.band.0..self.band.1).map(|l| step.get(l, i, i).re);
+                    p.sum::<f64>() * self.df_hz / self.reference_ms[i]
+                })
+                .sum();
+            10.0 * (asked / n_c as f64).log10() - reached
+        };
+        let response = at_level(&of(&newest.measured.est.g_cc), up);
+        let last_drive = at_level(&newest.measured.est.g_dd, up);
+        let sysid_response = of(&survey.measured.est.g_cc);
+        let noise = self.noise.as_ref().map(|e| of(&e.g_cc));
+        let mut csd = rows(&newest.measured.est.g_rd, 0..n_c);
+        let power = 10f64.powf(up / 10.0);
+        csd.data_mut().iter_mut().for_each(|v| *v *= power);
+        let mut coherence = vec![0.0; self.lc.nbins() * n_c];
+        for line in self.band.0..self.band.1 {
+            for i in 0..n_c {
+                coherence[line * n_c + i] = newest.measured.coherence(line, i);
+            }
+        }
+        let want = |n: MimoInput| needs.contains(&n);
+        let inputs = MimoLoopInputs {
+            reference: step,
+            tolerances: &spec.tolerances,
+            response: &response,
+            response_dof: 2.0 * newest.measured.frames() as f64,
+            frf,
+            multiple_coherence: &coherence,
+            df_hz: self.df_hz,
+            band: self.band,
+            loop_index: 0,
+            last_drive: want(MimoInput::LastDrive).then_some(&last_drive),
+            response_drive_csd: want(MimoInput::ResponseDriveCsd).then_some(&csd),
+            sysid_response: want(MimoInput::SysidResponse).then_some(&sysid_response),
+            sysid_drive: want(MimoInput::SysidDrive).then_some(&survey.measured.est.g_dd),
+            sysid_noise: noise.as_ref().filter(|_| want(MimoInput::SysidNoise)),
+        };
+        let out = guarded_call(law.as_mut(), self.clock.as_ref(), LAW_BUDGET_S, |l| {
+            l.seed(&inputs)
+        });
+        let out = out.map_err(|m| law_error(format!("the law gave no drive: {}", m.words())))?;
+        let id = factory.identity();
+        let params: serde_json::Map<String, serde_json::Value> = factory
+            .params()
+            .iter()
+            .map(hertzforge_mimo_random::records::param_json)
+            .filter_map(|p| {
+                let v = &p["value"];
+                let plain = v.is_number() || v.is_string() || v.is_boolean();
+                plain.then(|| (p["key"].as_str().unwrap_or("").to_owned(), v.clone()))
+            })
+            .collect();
+        let BurstLaw::Series(choice) = &self.cfg.burst.law else {
+            unreachable!("the caller chose a law");
+        };
+        let law = Law {
+            id: choice.id.clone(),
+            name: id.name,
+            version: id.version,
+            sha256: Some(id.sha256)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("sha256:{}", s.trim_start_matches("sha256:"))),
+            params: (!params.is_empty()).then_some(params),
+        };
+        Ok((out.drive, Some(law)))
+    }
+
+    /// What the predicted drive and response pass: each in words, none when it may
+    /// be played.
+    fn refusals(&self, hand: &InHand, drive: &HermitianStack) -> Vec<String> {
+        let mut out = Vec::new();
+        let rms = guards::drive_rms(drive, self.band, self.df_hz);
+        for (d, v) in self.cfg.drives.iter().zip(&rms) {
+            // Written so that a value that is not a number is refused.
+            if v.is_nan() || *v > d.ceiling_vrms {
+                out.push(format!(
+                    "Drive {} is predicted at {v:.3} V rms and its ceiling is {:.3} V rms.",
+                    d.channel_index, d.ceiling_vrms
+                ));
+            }
+        }
+        let gauges = guards::predict_limits(&hand.response, drive, self.band);
+        let n = hand.response.rows();
+        let w = worst_line(&gauges, n, &self.limit, self.cfg.n_watched(), self.band);
+        if w.over_db > 0.01 {
+            out.push(format!(
+                "Gauge {} is predicted {:.1} dB over its limit at {:.2} Hz.",
+                self.cfg.gauges()[w.gauge],
+                w.over_db,
+                w.line as f64 * self.df_hz
+            ));
+        }
+        out.extend(self.ratings_passed(hand, &gauges));
+        out
+    }
+
+    /// Each shaker's force, velocity and stroke against the acceleration predicted at
+    /// the control its drive moves most.
+    fn ratings_passed(&self, hand: &InHand, predicted: &[f64]) -> Vec<String> {
+        let n = hand.response.rows();
+        let mut shakers = Vec::new();
+        let (mut pairs, mut profiles) = (Vec::new(), Vec::new());
+        for (k, d) in self.cfg.drives.iter().enumerate() {
+            let Some(shaker) = &d.shaker else { continue };
+            let moves = |i: &usize| -> f64 {
+                let lines = self.band.0..self.band.1;
+                lines.map(|l| hand.response.get(l, *i, k).norm_sqr()).sum()
+            };
+            let at = (0..self.cfg.controls.len())
+                .max_by(|a, b| moves(a).total_cmp(&moves(b)))
+                .unwrap_or(0);
+            let mut psd = vec![0.0; self.lc.nbins()];
+            for l in self.band.0..self.band.1 {
+                psd[l] = predicted[l * n + at];
+            }
+            shakers.push(d.channel_index);
+            pairs.push((shaker.clone(), d.moving_mass));
+            profiles.push(LineSpectrum {
+                f0_hz: 0.0,
+                df_hz: self.df_hz,
+                psd,
+            });
+        }
+        let report = FeasibilityCalculator::assess_shared(
+            &pairs,
+            self.cfg.article_mass_lb,
+            &profiles,
+            self.cfg.crest_factor,
+        );
+        let mut out = Vec::new();
+        for (channel, r) in shakers.iter().zip(&report.drives) {
+            for item in r.items.iter().filter(|i| i.verdict == Rating::Exceeded) {
+                out.push(format!(
+                    "The shaker on drive {channel} is predicted past its rating: {}.",
+                    item.label
+                ));
+            }
+        }
+        out
+    }
+
+    fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
+        let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
+        let stage_db = p.db();
+        let kept = p.acc.take().filter(|e| match heard {
+            Heard::Complete => true,
+            Heard::Cut(..) => e.frames >= self.cfg.burst.least_frames,
+            _ => false,
+        });
+        let outcome = match (heard, p.held) {
+            (Heard::Cut(on, from), _) => BurstOutcome::Cut { stage_db, on, from },
+            (Heard::Overloaded(channels), _) => BurstOutcome::Overloaded(channels),
+            (_, Some(projected)) => BurstOutcome::Held {
+                stage_db,
+                projected,
+            },
+            _ => BurstOutcome::Completed,
+        };
+        let mut burst = Burst {
+            asked_db: rung.asked_db,
+            kind: rung.kind,
+            outcome,
+            shaping: shaping.clone(),
+            drive: p.drive.clone(),
+            stages_db: p.reached(),
+            time_s: p.time_s,
+            ceiling_s: p.ceiling_s,
+            worst: p.worst,
+            worst_expected: p.worst_expected,
+            verdict: None,
+            level: None,
+        };
+        if let Some(acc) = kept {
+            let v = self.adopt(&p, acc, rung.asked_db + stage_db, shaping, law)?;
+            burst.level = Some(self.levels.len() - 1);
+            burst.verdict = Some(v);
+            self.last = Some((p.target(), rung.asked_db + stage_db));
+        }
+        let verdict = burst.verdict.clone();
+        let outcome = burst.outcome.clone();
+        self.bursts.push(burst);
+        let reached = self.last.as_ref().map(|(_, db)| *db);
+        match outcome {
+            BurstOutcome::Completed => {
+                self.rungs.remove(0);
+                self.tries = 0;
+                let half = verdict.as_ref().is_some_and(|v| v.half_step);
+                if let (true, Some(next)) = (half, self.rungs.first()) {
+                    let asked_db = 0.5 * (rung.asked_db + next.asked_db);
+                    self.rungs.insert(
+                        0,
+                        Rung {
+                            asked_db,
+                            kind: BurstKind::HalfStep,
+                        },
+                    );
+                }
+            }
+            BurstOutcome::Overloaded(channels) => {
+                self.hold(Hold::Overloaded(channels));
+                return Ok(());
+            }
+            BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } => {
+                self.tries += 1;
+                if self.tries > self.cfg.retries {
+                    self.hold(Hold::NotReached {
+                        asked_db: self.rungs[0].asked_db,
+                    });
+                    return Ok(());
+                }
+                if matches!(outcome, BurstOutcome::Cut { .. }) {
+                    self.come_down(rung.asked_db + stage_db, reached);
+                } else {
+                    self.rungs[0].kind = BurstKind::Retry;
+                }
+            }
+            BurstOutcome::Refused(_) | BurstOutcome::Stopped => {}
+        }
+        if let Some(v) = verdict.filter(|v| v.verdict == Verdict::Abrupt) {
+            self.hold(Hold::Abrupt(v.reasons));
+            return Ok(());
+        }
+        self.next_part();
+        Ok(())
+    }
+
+    /// After a burst was cut at `at_db`: no later burst asks for as much, and the next
+    /// one stands half way between the last level reached and the new top.
+    fn come_down(&mut self, at_db: f64, reached: Option<f64>) {
+        let top = at_db - self.cfg.retry_drop_db;
+        self.rungs.retain(|r| r.asked_db < top);
+        let retry = |asked_db| Rung {
+            asked_db,
+            kind: BurstKind::Retry,
+        };
+        let from = reached.unwrap_or(top - 12.0).min(top);
+        if top - from > 2.0 * self.cfg.retry_drop_db {
+            self.rungs.insert(0, retry(0.5 * (from + top)));
+        }
+        self.rungs.push(retry(top));
+        self.note(format!(
+            "A burst was cut at {at_db:.1} dB under the ceiling. The climb goes no higher than \
+             {top:.1} dB."
+        ));
+    }
+
+    /// Work a burst's averages into the model and give the verdict on the step.
+    fn adopt(
+        &mut self,
+        p: &Playing,
+        acc: Estimate,
+        reached_rung_db: f64,
+        shaping: Shaping,
+        law: Option<Law>,
+    ) -> Result<StepVerdict, FinderError> {
+        let m = Measured::new(acc, self.band).map_err(numbers)?;
+        let fit = self.fit_delay(&m);
+        // The strongest fit so far, the earlier one on a tie, as the format has it.
+        let mut best: Option<DelayFit> = None;
+        for f in self.levels.iter().map(|l| l.fit).chain([fit]).flatten() {
+            if best.is_none_or(|b| f.strength > b.strength) {
+                best = Some(f);
+            }
+        }
+        let applied_s = best.map_or(0.0, |f| f.fitted_s);
+        let held = self.hand.clone().expect("the opening survey");
+        let floor = self.cfg.burst.direction_floor;
+        let (mut hand, directions) =
+            InHand::with(Some(&held), &m, floor, applied_s, self.df_hz).map_err(numbers)?;
+        let check = self.against(&held, &hand, self.gates)?;
+        let reading = check
+            .reading
+            .ok_or_else(|| numbers("the step gave no reading"))?;
+        let controls = self.cfg.controls.len();
+        let (error_db, said, found) = self.errors(&held, &m, controls);
+        let scatter_db = self.scatter_db(&held, &m, controls);
+        // Which way a resonance goes means something only from one burst to a higher
+        // one: the survey's even drive loads each mode differently, and a retry may
+        // stand under the burst before it.
+        let rises = self
+            .last
+            .as_ref()
+            .is_some_and(|(_, db)| reached_rung_db > *db);
+        let before = self.levels.last().expect("the survey");
+        let coherence = (before.measured.median_coherence(), m.median_coherence());
+        let verdict = judge(
+            &Step {
+                first: self.levels.len() == 1,
+                band: self.band,
+                df_hz: self.df_hz,
+                controls,
+                error_db: &error_db,
+                scatter_db: &scatter_db,
+                size: (&said, &found),
+                reading: &reading,
+                resonances: &held.resonances,
+                last_way: if rises { &self.last_way } else { &[] },
+                coherence: (&coherence.0, &coherence.1),
+            },
+            &self.cfg.bands,
+        );
+        for s in &reading.resonance_shifts {
+            if rises && s.moved == Some(true) {
+                let way = if s.shift_percent < 0.0 { -1 } else { 1 };
+                self.last_way.retain(|(mode, _)| *mode != s.mode);
+                self.last_way.push((s.mode, way));
+            }
+        }
+        hand.resonances = level::followed(&held.resonances, &reading);
+        self.levels.push(LevelRecord {
+            asked_db: Some(self.cfg.ceiling_db() + reached_rung_db),
+            started_unix: p.started_unix,
+            time_s: p.time_s,
+            measured: m,
+            response: hand.clone(),
+            directions,
+            fit,
+            applied_s,
+            law,
+            shaping: Some(shaping),
+            seed: p.seed,
+        });
+        self.hand = Some(hand);
+        Ok(verdict)
+    }
+
+    /// Measured over predicted at each control for the drive as it was played, dB, and
+    /// both of them per unit of drive power.
+    fn errors(
+        &self,
+        held: &InHand,
+        m: &Measured,
+        controls: usize,
+    ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let predicted = guards::predict_limits(&held.response, &m.est.g_dd, self.band);
+        let g = m.gauges();
+        let clear = 10f64.powf(NOISE_MARGIN_DB / 10.0);
+        let mut out = Vec::with_capacity((self.band.1 - self.band.0) * controls);
+        let (mut before, mut after) = (out.clone(), out.clone());
+        for line in self.band.0..self.band.1 {
+            let drive = m.est.g_dd.trace(line).max(f64::MIN_POSITIVE);
+            for i in 0..controls {
+                let at = line * g + i;
+                let noise = self.noise.as_ref().map_or(0.0, |e| e.auto[at]);
+                let (found, said) = (m.est.auto[at], predicted[at]);
+                before.push(said / drive);
+                after.push(found / drive);
+                out.push(if found > clear * noise && said > 0.0 {
+                    10.0 * (found / said).log10()
+                } else {
+                    f64::NAN
+                });
+            }
+        }
+        (out, before, after)
+    }
+
+    /// One standard deviation of [`Self::errors`] from the averaging of both
+    /// measurements alone, by the article model check's noise formula, dB.
+    fn scatter_db(&self, held: &InHand, m: &Measured, controls: usize) -> Vec<f64> {
+        let (gauges, drives) = (m.gauges(), self.cfg.drives.len() as f64);
+        let relative = |coherence: f64, averages: f64| {
+            let c = coherence.clamp(1e-6, 1.0);
+            drives * (1.0 - c) / ((averages - drives).max(1.0) * c)
+        };
+        let new = averages(m.frames());
+        (0..self.band.1 - self.band.0)
+            .flat_map(|l| (0..controls).map(move |i| l * gauges + i))
+            .map(|at| {
+                let both =
+                    relative(m.coherences()[at], new) + relative(held.coherence[at], held.averages);
+                // Half of the relative error is along the response; 8.69 dB to a neper.
+                8.69 * (0.5 * both).sqrt()
+            })
+            .collect()
+    }
+}
+
+/// The leading `n` rows and columns of every line.
+fn leading(g: &HermitianStack, n: usize) -> HermitianStack {
+    let mut out = HermitianStack::zeros(g.lines(), n);
+    for l in 0..g.lines() {
+        for r in 0..n {
+            for c in r..n {
+                out.set(l, r, c, g.get(l, r, c));
+            }
+        }
+    }
+    out
+}

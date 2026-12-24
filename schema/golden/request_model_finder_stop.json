@@ -1,0 +1,6 @@
+{
+ "type": "request",
+ "id": 227,
+ "method": "model_finder.stop",
+ "params": {}
+}

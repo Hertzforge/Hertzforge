@@ -1,0 +1,1110 @@
+//! One configured Model Finder run: its view, its arm, and its own thread, which owns
+//! the engine ([`hertzforge_model_finder::ModelFinder`]), the station and the record.
+//!
+//! The thread steps the engine one frame at a time and looks at its requests between
+//! steps. A stop reaches a drive that is playing through the engine's ramp and an abort
+//! through the station's own signal ([`Interruptible`]), so neither waits for a step.
+//! The station's wrapper takes the drives to zero when it is dropped, so a thread that
+//! ends any way at all leaves nothing playing.
+
+use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
+use super::records::{self, StartFacts};
+use super::view::{self, Facts, Spectra};
+use crate::mimo::adapter::RunStation;
+use crate::mimo::model::station_of;
+use crate::protocol::{num, ErrorCode, MethodError};
+use crate::pulse::rails::{guarded, now_unix, Shared};
+use crate::random::backend::{self, Interruptible};
+use crate::random::record as rrec;
+use crate::record::tap::{self, Recording};
+use crate::record::{LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::station;
+use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
+use hertzforge_channel_table::ChannelTable;
+use hertzforge_model_finder::{Ending, FinderState, Hold, ModelFinder, Stated, Trip};
+use hertzforge_random::service::ramp::DriveRamp;
+use hertzforge_random_laws::MimoLawFactory;
+use hertzforge_station::{BackendKind, SimPlantSpec, StationSpec};
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// How often a waiting thread looks at its requests.
+const POLL: Duration = Duration::from_millis(20);
+/// The most often the state goes out while nothing in it but the exposure changes.
+const TICK: Duration = Duration::from_millis(250);
+/// How long a call waits for the run's thread. A step is one frame's work.
+const CALL_WAIT: Duration = Duration::from_secs(60);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+pub fn refuse(reason: &'static str, message: impl Into<String>) -> MethodError {
+    MethodError::named(ErrorCode::Refused, reason, message.into())
+}
+
+pub fn wrong_state(verb: &str, state: &str) -> MethodError {
+    refuse(
+        "wrong_state",
+        format!("model_finder.{verb} does not apply while the run is {state}."),
+    )
+}
+
+/// What the state shows: the whole `model_finder.status` object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FinderView {
+    pub state: &'static str,
+    pub json: Value,
+}
+
+impl FinderView {
+    pub fn is_live(&self) -> bool {
+        !matches!(self.state, "configured" | "finished")
+    }
+
+    fn set(&mut self, state: &'static str) {
+        self.state = state;
+        self.json["state"] = Value::from(state);
+    }
+}
+
+/// `model_finder.status`.
+pub fn state_json(v: Option<&FinderView>) -> Value {
+    match v {
+        None => json!({"run_id": null, "state": "none"}),
+        Some(v) => v.json.clone(),
+    }
+}
+
+/// What a person does at a hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    Continue,
+    EndClimb,
+}
+
+impl Release {
+    pub fn name(self) -> &'static str {
+        match self {
+            Release::Continue => "continue",
+            Release::EndClimb => "end_climb",
+        }
+    }
+}
+
+type Reply = mpsc::Sender<Result<(), MethodError>>;
+
+enum Cmd {
+    Start {
+        by: String,
+        reply: Reply,
+    },
+    Release {
+        action: Release,
+        reason: String,
+        by: String,
+        reply: Reply,
+    },
+}
+
+/// A stop or an abort asked for, and by whom.
+#[derive(Debug, Clone, PartialEq)]
+struct EndRequest {
+    outcome: &'static str,
+    by: String,
+}
+
+/// What an arm needs from the service.
+pub struct ArmContext {
+    pub table: ChannelTable,
+    /// The plant the simulator holds, if any.
+    pub plant: Option<Arc<crate::sim_plant::PlantFile>>,
+    pub records_root: PathBuf,
+    pub revision: u64,
+    pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    pub record: RecordOptions,
+    pub sim_speed: f64,
+    /// The factory of a law that is not built in, its record and its file.
+    pub factory: Option<Arc<dyn MimoLawFactory>>,
+    pub law: Option<(Value, Option<LawFile>)>,
+    pub by: String,
+}
+
+/// The service's handle on one configured run.
+pub struct FinderRun {
+    pub id: String,
+    pub shared: Arc<Shared<FinderView>>,
+    pub wire: WireFinder,
+    pub ready: Ready,
+    pub overrides: Overrides,
+    /// The configuration's check, with its plan.
+    pub check: Value,
+    pub facts: Facts,
+    /// The table it was configured on.
+    pub table: ChannelTable,
+    spectra: Mutex<Spectra>,
+    signal: Arc<AtomicU8>,
+    ramp: Mutex<Option<Arc<DriveRamp>>>,
+    cmds: Mutex<Option<mpsc::Sender<Cmd>>>,
+    request: Mutex<Option<EndRequest>>,
+    publishing: Mutex<()>,
+}
+
+/// What a run is configured from.
+pub struct Configured {
+    pub wire: WireFinder,
+    pub ready: Ready,
+    pub overrides: Overrides,
+    pub check: Value,
+    pub table: ChannelTable,
+    pub source: &'static str,
+    pub class: &'static str,
+}
+
+/// `ceiling` of the state.
+fn ceiling_json(r: &Ready, o: &Overrides) -> Value {
+    json!({"percent": num(100.0 * r.finder.ceiling_share),
+           "changed": o.ceiling.as_ref().map(|(_, c)| c.to_json())})
+}
+
+/// The view a configured run starts from.
+pub fn configured_view(run_id: &str, c: &Configured) -> FinderView {
+    let facts = Facts::of(&c.ready, &c.table);
+    let mut v = json!({
+        "run_id": run_id, "title": c.wire.title, "source": c.source, "station_class": c.class,
+        "state": "configured", "part": null, "plan": c.check["plan"],
+        "ceiling": ceiling_json(&c.ready, &c.overrides),
+        "protections": protections_json(&c.overrides),
+        "hold": null, "model": null, "model_problem": null, "record": null, "end": null,
+    });
+    merge(&mut v, view::unmeasured_json(&facts));
+    FinderView {
+        state: "configured",
+        json: v,
+    }
+}
+
+fn merge(v: &mut Value, more: Map<String, Value>) {
+    if let Some(o) = v.as_object_mut() {
+        o.extend(more);
+    }
+}
+
+/// What the log says as a part begins.
+fn part_words(part: &Value) -> Option<&'static str> {
+    Some(match part.as_str()? {
+        "noise" => "noise floor",
+        "opening_survey_1" => "first opening survey",
+        "opening_survey_2" => "second opening survey",
+        "climb" => "the climb",
+        "closing_survey" => "closing survey",
+        _ => return None,
+    })
+}
+
+impl FinderRun {
+    pub fn new(id: String, shared: Arc<Shared<FinderView>>, c: Configured) -> FinderRun {
+        FinderRun {
+            facts: Facts::of(&c.ready, &c.table),
+            id,
+            shared,
+            wire: c.wire,
+            ready: c.ready,
+            overrides: c.overrides,
+            check: c.check,
+            table: c.table,
+            spectra: Mutex::new(Spectra::default()),
+            signal: Arc::new(AtomicU8::new(backend::NONE)),
+            ramp: Mutex::new(None),
+            cmds: Mutex::new(None),
+            request: Mutex::new(None),
+            publishing: Mutex::new(()),
+        }
+    }
+
+    pub fn view(&self) -> Arc<FinderView> {
+        self.shared.view()
+    }
+
+    /// Publish `v`. A run that has finished stays finished, and one that was asked to
+    /// end shows it from then on, whichever thread is the last to publish.
+    fn publish(&self, mut v: FinderView) {
+        let _one = lock(&self.publishing);
+        let now = self.view();
+        if now.state == "finished" {
+            return;
+        }
+        if v.is_live() && self.requested().is_some() {
+            v.set("stopping");
+        }
+        if *now != v {
+            self.shared.publish(&self.id, v);
+        }
+    }
+
+    pub fn mark_starting(&self) {
+        let mut v = (*self.view()).clone();
+        v.set("starting");
+        self.publish(v);
+    }
+
+    fn requested(&self) -> Option<EndRequest> {
+        lock(&self.request).clone()
+    }
+
+    /// Ask for the run's end: a stop ramps the drives down, an abort takes them to zero
+    /// at once, and an abort overrides a stop under way.
+    pub fn end(&self, outcome: &'static str, by: &str) {
+        let abort = outcome == "aborted";
+        {
+            let mut r = lock(&self.request);
+            if r.as_ref().is_some_and(|r| !abort || r.outcome == "aborted") {
+                return;
+            }
+            *r = Some(EndRequest {
+                outcome,
+                by: by.to_owned(),
+            });
+        }
+        self.shared.add_log_data(
+            "operator",
+            format!("{} asked by {by}", if abort { "abort" } else { "stop" }),
+            Some(json!({"action": if abort { "abort" } else { "stop" }, "by": by})),
+        );
+        if abort {
+            self.signal.store(backend::ABORT, Ordering::SeqCst);
+        } else if let Some(r) = lock(&self.ramp).as_ref() {
+            r.request_stop();
+        }
+        self.publish((*self.view()).clone());
+    }
+
+    fn call(&self, make: impl FnOnce(Reply) -> Cmd) -> Result<(), MethodError> {
+        if self.requested().is_some() {
+            return Err(refuse("ending", "The run is ending."));
+        }
+        let (tx, rx) = mpsc::channel();
+        let sent = lock(&self.cmds)
+            .as_ref()
+            .is_some_and(|c| c.send(make(tx)).is_ok());
+        if !sent {
+            return Err(refuse("ending", "The run is ending."));
+        }
+        match rx.recv_timeout(CALL_WAIT) {
+            Ok(r) => r,
+            // The thread ended the run in place of answering.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(refuse("ending", "The run is ending."))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(MethodError::internal("the run did not answer in time"))
+            }
+        }
+    }
+
+    pub fn start(&self, by: String) -> Result<(), MethodError> {
+        self.call(|reply| Cmd::Start { by, reply })
+    }
+
+    pub fn release(&self, action: Release, reason: String, by: String) -> Result<(), MethodError> {
+        self.call(|reply| Cmd::Release {
+            action,
+            reason,
+            by,
+            reply,
+        })
+    }
+
+    /// `model_finder.frf` at two channels, by their places.
+    pub fn frf(&self, gauge: usize, drive: usize) -> Option<Value> {
+        let s = lock(&self.spectra);
+        (!s.levels.is_empty()).then(|| view::frf_json(&self.facts, &s, gauge, drive))
+    }
+
+    /// `model_finder.burst` for burst `n` (from 1).
+    pub fn burst(&self, n: u64, gauge: usize) -> Option<Value> {
+        let s = lock(&self.spectra);
+        let k = usize::try_from(n).ok()?.checked_sub(1)?;
+        (k < s.bursts.len()).then(|| view::burst_spectra_json(&self.facts, &s, k, gauge))
+    }
+
+    // ---- the arm ----------------------------------------------------------------------
+
+    /// Open the station and the record on the run's own thread and wait until it is
+    /// armed. A refusal leaves the run configured as it was.
+    pub fn arm(self: &Arc<Self>, ctx: ArmContext) -> Result<(), MethodError> {
+        let (tx, rx) = mpsc::channel();
+        let (reply, answer) = mpsc::channel();
+        *lock(&self.cmds) = Some(tx);
+        let run = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("model-finder {}", self.id))
+            .spawn(move || run.thread(ctx, rx, reply));
+        let r = match spawned {
+            Err(e) => Err(MethodError::internal(format!(
+                "the run's thread could not start: {e}"
+            ))),
+            Ok(_) => answer
+                .recv()
+                .unwrap_or_else(|_| Err(MethodError::internal("the run failed while arming"))),
+        };
+        if let Err(e) = &r {
+            *lock(&self.cmds) = None;
+            *lock(&self.ramp) = None;
+            // A stop asked while arming met no run to end.
+            *lock(&self.request) = None;
+            self.signal.store(backend::NONE, Ordering::SeqCst);
+            self.shared.add_log_data(
+                "state",
+                format!("arm refused: {}", e.message),
+                Some(json!({"event": "refused", "reason": e.reason})),
+            );
+            let mut v = (*self.view()).clone();
+            v.set("configured");
+            v.json["record"] = Value::Null;
+            self.publish(v);
+        }
+        r
+    }
+
+    fn thread(self: Arc<Self>, ctx: ArmContext, cmds: mpsc::Receiver<Cmd>, reply: Reply) {
+        let mut live = match guarded(|| self.open(ctx)) {
+            Ok(Ok(live)) => live,
+            Ok(Err(e)) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+            Err(why) => {
+                let _ = reply.send(Err(MethodError::internal(format!(
+                    "the run failed while arming: {why}"
+                ))));
+                return;
+            }
+        };
+        let mut v = (*self.view()).clone();
+        v.set("armed");
+        v.json["record"] = live.record_json();
+        self.publish(v);
+        let _ = reply.send(Ok(()));
+        let end = match guarded(|| self.drive(&mut live, &cmds)) {
+            Ok(end) => end,
+            Err(why) => End::new("failed", format!("The run failed: {why}."), true),
+        };
+        *lock(&self.cmds) = None;
+        drop(cmds);
+        self.finish(live, end);
+    }
+
+    /// The station, the engine and the record, armed. Nothing is driven.
+    fn open(&self, ctx: ArmContext) -> Result<Live, MethodError> {
+        let fs = self.ready.loop_cfg.fs_hz;
+        let table = ctx.table;
+        let arm_refused = |m: String| refuse("arm_refused", m);
+        let sim = match &ctx.plant {
+            Some(p) => station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None),
+            None => {
+                let (inputs, drives) = crate::mimo::adapter::sim_size(&table);
+                let plant =
+                    crate::mimo::adapter::sim_plant_for(inputs, drives).ok_or_else(|| {
+                        arm_refused(crate::mimo::adapter::sim_size_words(inputs, drives))
+                    })?;
+                SimPlantSpec {
+                    sample_rate_hz: fs,
+                    noise_level: 1e-4,
+                    shared_clock: true,
+                    seed: 0x4D49_4D4F,
+                    max_input_channels: inputs as u32,
+                    max_output_channels: drives as u32,
+                    plant: hertzforge_station::SimPlant::Modal(plant),
+                    ..SimPlantSpec::default()
+                }
+            }
+        };
+        let spec = StationSpec {
+            sim,
+            ..StationSpec::default()
+        };
+        // The simulator by name, whatever is selected by now.
+        let built = hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
+            .map_err(station::build_refusal)?;
+        super::simulator_only(built.station)?;
+        let caps = built.backend.caps();
+        let streams_off = if !self.wire.first().record.streams {
+            Some("switched off in the setup".to_owned())
+        } else {
+            match hertzforge_capture::free_space_bytes_for(&ctx.records_root) {
+                Ok(free) if free < ctx.record.free_space_floor_bytes => Some(format!(
+                    "the disk had {} MB free, under the {} MB kept free",
+                    free / 1_000_000,
+                    ctx.record.free_space_floor_bytes / 1_000_000
+                )),
+                _ => None,
+            }
+        };
+        let buffers = match streams_off {
+            None => rrec::tap_buffers(fs, ctx.record.stream_buffer_s),
+            Some(_) => 1,
+        };
+        let tap = |n: usize| tap::pair(n, rrec::TAP_BLOCK_FRAMES, buffers);
+        let (inputs_tap, inputs_link) = tap(rrec::input_rows(&table).len());
+        let (drives_tap, drives_link) = tap(rrec::drive_rows(&table).len());
+        self.shared.station_frame.store(0, Ordering::SeqCst);
+        let recorded = Recording::wrap(
+            built.backend,
+            inputs_tap,
+            drives_tap,
+            self.shared.station_frame.clone(),
+        );
+        // The pace is kept here between steps, not by the station: a run waits at a hold.
+        let backend = RunStation::wrap(Interruptible::wrap(recorded, self.signal.clone()), None);
+        let mut finder = ModelFinder::new(
+            self.ready.finder.clone(),
+            table.clone(),
+            self.ready.loop_cfg.clone(),
+            backend,
+            built.station,
+        )
+        .map_err(|e| arm_refused(format!("The run could not be built: {e}.")))?;
+        if let Some(f) = ctx.factory {
+            finder = finder.with_law_factory(f);
+        }
+        finder
+            .start()
+            .map_err(|e| arm_refused(format!("The station refused to arm: {e}.")))?;
+        *lock(&self.ramp) = finder.drive_ramp();
+
+        // The record, before any sample is driven: refused here, the arm is refused and
+        // the station is released with the engine.
+        let started_unix = now_unix();
+        let utc_offset_s = rrec::utc_offset_s();
+        let run_uid = rrec::run_uid(started_unix, &self.id);
+        let begin = records::begin(
+            StartFacts {
+                run_id: &self.id,
+                run_uid: &run_uid,
+                wire: &self.wire,
+                check: &self.check,
+                ceiling: ceiling_json(&self.ready, &self.overrides),
+                protections: protections_json(&self.overrides),
+                table: &table,
+                revision: ctx.revision,
+                class: built.station,
+                sim: station::sim_identity(&spec.sim),
+                provenance: &built.provenance,
+                devices: &ctx.devices,
+                caps: &caps,
+                started_unix,
+                utc_offset_s,
+                streams_off: streams_off.clone(),
+                law: ctx.law,
+            },
+            ctx.records_root,
+            (inputs_link, drives_link),
+        );
+        let station = station_of(&begin.manifest["station"])
+            .map_err(|e| arm_refused(format!("The station cannot be named in a model: {e}.")))?;
+        let build = begin.manifest["build"].clone();
+        let shared = self.shared.clone();
+        let problem: ProblemFn = Box::new(move |words: String, data: Value| {
+            shared.add_log_data("record", words, Some(data));
+        });
+        let record = RunRecord::open(begin, &ctx.record, problem).map_err(|e| {
+            refuse(
+                "record_unwritable",
+                format!(
+                    "The run's record could not be written, so the run did not arm: {} ({}). \
+                     Choose a data folder that can be written.",
+                    e.path.display(),
+                    e.reason
+                ),
+            )
+            .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
+        })?;
+        self.shared.attach_record(record.log());
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.add_log_data("seat", words, Some(facts));
+        });
+        if let Some(why) = &streams_off {
+            self.shared.add_log_data(
+                "record",
+                format!("the run's streams are not recorded: {why}"),
+                Some(json!({"stream": null, "failed": why})),
+            );
+        }
+        let limit = &finder.full_level_limit()
+            [self.facts.band.0 * self.facts.watched..self.facts.band.1 * self.facts.watched];
+        let (name, d, arrays, line) = records::limit_result(&self.facts, limit);
+        record.put_result(&name, d, arrays, line);
+        lock(&self.spectra).limit = limit.to_vec();
+        self.shared.add_log_data(
+            "operator",
+            format!("armed by {}", ctx.by),
+            Some(json!({"action": "arm", "by": ctx.by})),
+        );
+        let folder = record.folder().to_path_buf();
+        let word = |k: &str| build[k].as_str().map(str::to_owned);
+        let stated = Stated {
+            design: self.wire.stated.design.clone(),
+            unit: self.wire.stated.unit.clone(),
+            station,
+            declared: self.wire.stated.declared.clone(),
+            source: match station::source_of(built.station) {
+                "SIM" => Source::Sim,
+                _ => Source::Hardware,
+            },
+            measured: Time {
+                unix: started_unix,
+                utc_offset_s,
+            },
+            run: Some(SourceRun {
+                run_uid: run_uid.clone(),
+                test: "model_finder".into(),
+                folder: folder.file_name().map(|n| n.to_string_lossy().into_owned()),
+            }),
+            software: Software {
+                version: word("version").unwrap_or_default(),
+                commit: word("commit").filter(|c| !c.is_empty()),
+                dirty: build["dirty"].as_bool(),
+            },
+            parent_model: None,
+        };
+        Ok(Live {
+            finder,
+            status: record.status(),
+            record,
+            folder,
+            streams: streams_off.is_none(),
+            run_uid,
+            stated,
+            speed: ctx.sim_speed,
+            bursts: Vec::new(),
+            released: Vec::new(),
+            notes: 0,
+            sent: Instant::now(),
+            seen: None,
+            part: String::new(),
+        })
+    }
+
+    // ---- the run --------------------------------------------------------------------------
+
+    /// Run to an end. The drives are at zero when it returns, or go there as the engine
+    /// is dropped.
+    fn drive(&self, live: &mut Live, cmds: &mpsc::Receiver<Cmd>) -> End {
+        // Armed: nothing is driven until the start.
+        loop {
+            if let Some(r) = self.requested() {
+                return self.asked_end(live, &r);
+            }
+            match cmds.recv_timeout(POLL) {
+                Ok(Cmd::Start { by, reply }) => {
+                    self.shared.add_log_data(
+                        "operator",
+                        format!("started by {by}"),
+                        Some(json!({"action": "start", "by": by})),
+                    );
+                    self.tell(live, "running", true);
+                    let _ = reply.send(Ok(()));
+                    break;
+                }
+                Ok(Cmd::Release { reply, .. }) => {
+                    let _ = reply.send(Err(wrong_state("release", "armed")));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return End::new("failed", "The service dropped the run.", true)
+                }
+            }
+        }
+        loop {
+            if let FinderState::Held(hold) = live.finder.state().clone() {
+                match self.held(live, &hold, cmds) {
+                    Some(end) => return end,
+                    None => continue,
+                }
+            }
+            // An abort outside a step: the signal has the station; end the run.
+            if let Some(r) = self.requested().filter(|r| r.outcome == "aborted") {
+                return self.asked_end(live, &r);
+            }
+            let (began, frame) = (Instant::now(), self.frame());
+            let stepped = live.finder.step(now_unix()).map(|_| ());
+            self.keep(live);
+            if let Err(e) = stepped {
+                live.finder.abort("the run could not go on");
+                return match self.requested() {
+                    Some(r) if r.outcome == "aborted" => aborted_end(&r),
+                    _ => End::new(
+                        "failed",
+                        super::config::sentence(&format!("the run could not go on: {e}")),
+                        true,
+                    ),
+                };
+            }
+            match live.finder.state() {
+                FinderState::Done(ending) => {
+                    let ending = ending.clone();
+                    return self.done(live, &ending);
+                }
+                FinderState::Aborted(trip) => {
+                    return match self.requested() {
+                        Some(r) if r.outcome == "aborted" => aborted_end(&r),
+                        _ => End::new("tripped", trip_words(trip), true),
+                    }
+                }
+                FinderState::Held(_) => {}
+                _ => {
+                    self.tell(live, "running", false);
+                    self.pace(live, began, frame);
+                }
+            }
+        }
+    }
+
+    fn frame(&self) -> u64 {
+        self.shared.station_frame.load(Ordering::Relaxed)
+    }
+
+    /// Wait until the frames a step played would have been over, watching for a request.
+    fn pace(&self, live: &Live, began: Instant, from: u64) {
+        if live.speed <= 0.0 {
+            return;
+        }
+        let played = self.frame().saturating_sub(from) as f64 / self.ready.loop_cfg.fs_hz;
+        let until = began + Duration::from_secs_f64((played / live.speed).min(60.0));
+        while self.requested().is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(POLL));
+        }
+    }
+
+    /// Wait at `hold` for a person. `None`: go on.
+    fn held(&self, live: &mut Live, hold: &Hold, cmds: &mpsc::Receiver<Cmd>) -> Option<End> {
+        let (what, message, reasons) = view::hold_words(&self.facts, hold);
+        let part = self.part_held(live, hold);
+        let mut actions = vec![Release::Continue];
+        // Ending the climb needs a climb to end and a model to store.
+        if live.finder.opening().len() == 2 && live.finder.ending().is_none() {
+            actions.push(Release::EndClimb);
+        }
+        self.shared.add_log_data(
+            "hold",
+            format!("held: {message} {}", reasons.join(" ")),
+            Some(json!({"hold": what, "reasons": reasons, "part": part})),
+        );
+        live.seen = None;
+        let hold_json = json!({"what": what, "message": message, "reasons": reasons, "part": part,
+                               "since_unix": num(now_unix()),
+                               "actions": actions.iter().map(|a| a.name()).collect::<Vec<_>>()});
+        let mut v = self.read(live, "held");
+        v.json["part"] = Value::from(part);
+        v.json["hold"] = hold_json;
+        self.publish(v);
+        loop {
+            if let Some(r) = self.requested() {
+                return Some(self.asked_end(live, &r));
+            }
+            match cmds.recv_timeout(POLL) {
+                Ok(Cmd::Start { reply, .. }) => {
+                    let _ = reply.send(Err(wrong_state("start", "held")));
+                }
+                Ok(Cmd::Release {
+                    action,
+                    reason,
+                    by,
+                    reply,
+                }) => {
+                    if !actions.contains(&action) {
+                        let _ = reply.send(Err(refuse(
+                            "wrong_state",
+                            "The climb cannot be ended here: it needs both opening surveys and \
+                             a climb still under way.",
+                        )));
+                        continue;
+                    }
+                    let done = match action {
+                        Release::Continue => live.finder.continue_with(&reason),
+                        Release::EndClimb => live.finder.end_climb(),
+                    };
+                    if let Err(e) = done {
+                        let _ = reply.send(Err(MethodError::internal(e.to_string())));
+                        continue;
+                    }
+                    self.shared.add_log_data(
+                        "operator",
+                        format!("released by {by} ({}): {reason}", action.name()),
+                        Some(
+                            json!({"action": "release", "release": action.name(), "hold": what,
+                                    "reason": reason, "by": by}),
+                        ),
+                    );
+                    live.released.push(json!({"hold": what, "action": action.name(),
+                                              "reason": reason, "by": by, "at_unix": num(now_unix())}));
+                    // What the engine noted of it is said already.
+                    live.notes = live.finder.notes().len();
+                    self.tell(live, "running", true);
+                    let _ = reply.send(Ok(()));
+                    return None;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Some(End::new("failed", "The service dropped the run.", true))
+                }
+            }
+        }
+    }
+
+    fn part_held(&self, live: &Live, hold: &Hold) -> &'static str {
+        match (hold, live.finder.opening().len()) {
+            (Hold::NotRepeatable, _) | (_, 1) => "opening_survey_2",
+            (_, 0) => "opening_survey_1",
+            _ if live.finder.ending().is_some() => "closing_survey",
+            _ => "climb",
+        }
+    }
+
+    /// The end a person or the service asked for.
+    fn asked_end(&self, live: &mut Live, r: &EndRequest) -> End {
+        if r.outcome == "aborted" {
+            live.finder.abort("abort asked");
+            self.keep(live);
+            return aborted_end(r);
+        }
+        // Armed or held, with the drives at zero.
+        if !live.finder.idle() {
+            if let Some(ramp) = live.finder.drive_ramp() {
+                ramp.request_stop();
+            }
+            let _ = live.finder.step(now_unix());
+            self.keep(live);
+        }
+        stopped_end(r, "the drives were at zero")
+    }
+
+    fn done(&self, live: &Live, ending: &Ending) -> End {
+        match ending {
+            Ending::Completed => {
+                let top = view::highest_db(&live.finder, &self.facts);
+                let message = match top {
+                    Some(db) if db < -1e-6 => format!(
+                        "The climb ended {:.1} dB under its ceiling, the highest level reached.",
+                        -db
+                    ),
+                    Some(_) => "Every level was measured.".to_owned(),
+                    None => "No level was reached; the model holds the survey alone.".to_owned(),
+                };
+                End::new("completed", message, false)
+            }
+            Ending::Budget => End::new(
+                "budget",
+                "The next level would have passed the exposure budget, so the climb ended.",
+                false,
+            ),
+            Ending::Refused(why) => End::new(
+                "refused_level",
+                super::config::sentence(&format!(
+                    "the next level was refused before it was played: {}",
+                    why.join("; ")
+                )),
+                false,
+            ),
+            Ending::Stopped => match self.requested() {
+                Some(r) if r.outcome == "aborted" => aborted_end(&r),
+                Some(r) => stopped_end(&r, "the drives were ramped down"),
+                None => {
+                    let by = live.released.last().and_then(|r| r["by"].as_str());
+                    let mut end = End::new("climb_ended", "The climb was ended at a hold.", false);
+                    end.by = by.map(str::to_owned);
+                    end
+                }
+            },
+        }
+    }
+
+    // ---- what is told and kept -------------------------------------------------------------
+
+    /// Take what the engine has finished since the last look: its bursts, its levels'
+    /// spectra and its notes, into the state, the record and the log.
+    fn keep(&self, live: &mut Live) {
+        let (m, f) = (&live.finder, &self.facts);
+        let hands = view::hands(m.bursts());
+        while live.bursts.len() < m.bursts().len() {
+            let k = live.bursts.len();
+            let line = view::burst_json(m, f, k, hands[k].0);
+            let spectra = view::burst_spectra(m, f, k, hands[k].0);
+            let (name, d, arrays, record) = records::burst_result(f, &line, &spectra);
+            live.record.put_result(&name, d, arrays, record);
+            lock(&self.spectra).bursts.push(spectra);
+            let verdict = line["verdict"]["label"].as_str();
+            self.shared.add_log_data(
+                "burst",
+                format!(
+                    "burst {} at {} dB under the ceiling: {}{}",
+                    k + 1,
+                    num((-m.bursts()[k].asked_db * 100.0).round() / 100.0),
+                    line["outcome"]["message"].as_str().unwrap_or(""),
+                    verdict.map_or(String::new(), |v| format!(" {v}.")),
+                ),
+                Some(json!({"burst": k + 1, "outcome": line["outcome"]["what"],
+                            "verdict": line["verdict"]["what"]})),
+            );
+            live.bursts.push(line);
+        }
+        let kept = lock(&self.spectra).levels.len();
+        for k in kept..m.levels().len() {
+            let s = view::level_spectra(m, f, k);
+            lock(&self.spectra).levels.push(s);
+        }
+        for words in m.notes().iter().skip(live.notes) {
+            self.shared.add_log("note", words.clone());
+        }
+        live.notes = m.notes().len();
+    }
+
+    fn read(&self, live: &Live, state: &'static str) -> FinderView {
+        let over = state == "finished";
+        let mut v = (*self.view()).clone();
+        merge(
+            &mut v.json,
+            view::measured_json(&live.finder, &self.facts, &live.bursts, over),
+        );
+        v.json["part"] = match live.finder.state() {
+            _ if over => Value::Null,
+            FinderState::Noise => Value::from("noise"),
+            FinderState::OpeningSurvey(n) => Value::from(view::survey_part(*n)),
+            FinderState::Climb => Value::from("climb"),
+            FinderState::ClosingSurvey => Value::from("closing_survey"),
+            _ => Value::Null,
+        };
+        v.json["hold"] = Value::Null;
+        v.json["record"] = live.record_json();
+        v.set(state);
+        v
+    }
+
+    /// Publish the state when a part or a burst ended, `now`, or once a [`TICK`].
+    fn tell(&self, live: &mut Live, state: &'static str, now: bool) {
+        let m = &live.finder;
+        let mark = (
+            m.state().clone(),
+            m.bursts().len(),
+            m.opening().len(),
+            m.levels().len(),
+        );
+        let changed = live.seen.as_ref() != Some(&mark);
+        if !(now || changed || live.sent.elapsed() >= TICK) {
+            return;
+        }
+        live.seen = Some(mark);
+        live.sent = Instant::now();
+        let v = self.read(live, state);
+        let part = v.json["part"].clone();
+        if let Some((name, words)) = part.as_str().zip(part_words(&part)) {
+            if live.part != name {
+                live.part = name.to_owned();
+                self.shared
+                    .add_log_data("part", words, Some(json!({"part": name})));
+            }
+        }
+        self.publish(v);
+    }
+
+    /// Store the model, close the record and publish the end.
+    fn finish(&self, mut live: Live, mut end: End) {
+        if !live.finder.idle() {
+            live.finder.abort("the run ended");
+        }
+        let mut v = self.read(&live, "finished");
+        let (model, problem) = match guarded(|| self.store(&live, &end)) {
+            Ok(Ok(m)) => (m, Value::Null),
+            Ok(Err(why)) => (Value::Null, Value::from(why)),
+            Err(why) => (
+                Value::Null,
+                Value::from(format!("The model was not stored: {why}.")),
+            ),
+        };
+        if let Some(why) = problem.as_str() {
+            self.shared
+                .add_log("model", format!("no model was stored: {why}"));
+        } else {
+            self.shared.add_log_data(
+                "model",
+                format!(
+                    "model stored: {}",
+                    model["content_hash"].as_str().unwrap_or("")
+                ),
+                Some(json!({"content_hash": model["content_hash"], "folder": model["folder"]})),
+            );
+        }
+        v.json["model"] = model;
+        v.json["model_problem"] = problem;
+        end.at_unix = now_unix();
+        v.json["end"] = end.to_json();
+        let mut kept = records::outcome_result(&v.json);
+        kept.1
+            .insert("released".into(), Value::Array(live.released.clone()));
+        let (name, d, arrays, line) = kept;
+        live.record.put_result(&name, d, arrays, line);
+        self.shared.add_log_data(
+            "outcome",
+            format!("ended ({}): {}", end.outcome, end.message),
+            Some(
+                json!({"outcome": end.outcome, "emergency_stop": end.emergency_stop, "by": end.by}),
+            ),
+        );
+        self.shared.detach_record();
+        let map = records::end_map(&live.run_uid, &v.json, Some(self.frame()));
+        // The engine goes first: the station is stopped and the taps are closed.
+        let Live { finder, record, .. } = live;
+        drop(finder);
+        record.finish(map);
+        self.publish(v);
+    }
+
+    /// The model stored in the run's folder, or why there is none.
+    fn store(&self, live: &Live, end: &End) -> Result<Value, String> {
+        if matches!(end.outcome, "aborted" | "tripped" | "failed") {
+            return Err(match end.outcome {
+                "aborted" => "An aborted run stores no model.",
+                "tripped" => "A run ended by a protection stores no model.",
+                _ => "A run that failed stores no model.",
+            }
+            .into());
+        }
+        if live.finder.opening().len() < 2 {
+            return Err(
+                "The run ended before both opening surveys were measured, so there is no model."
+                    .into(),
+            );
+        }
+        let dir = live.folder.join("model");
+        let model = live
+            .finder
+            .store(&dir, &live.stated)
+            .map_err(|e| super::config::sentence(&e.to_string()))?;
+        let h = model.header();
+        let design = &live.stated.design;
+        let highest = view::highest_db(&live.finder, &self.facts);
+        // The survey alone: its level is the plan's first row.
+        let highest = highest.map_or(self.check["plan"]["rows"][0]["response_db"].clone(), |db| {
+            num(db + self.facts.ceiling_db)
+        });
+        Ok(json!({
+            "folder": dir.display().to_string(), "content_hash": h.content_hash,
+            "made_by": "model_finder", "design": design, "unit": live.stated.unit,
+            "levels": live.finder.levels().len(), "highest_db": highest,
+            "band_hz": self.facts.band_hz().map(num), "df_hz": num(self.facts.df_hz),
+            "stored_unix": num(now_unix()),
+        }))
+    }
+
+    /// Whether `p` is on in this run.
+    pub fn protected(&self, p: Protection) -> bool {
+        self.overrides.on(p)
+    }
+}
+
+type Mark = (FinderState, usize, usize, usize);
+
+/// What the run's thread owns.
+struct Live {
+    finder: ModelFinder,
+    record: RunRecord,
+    status: Arc<RecordStatus>,
+    folder: PathBuf,
+    streams: bool,
+    run_uid: String,
+    stated: Stated,
+    speed: f64,
+    /// Each burst as the state says it.
+    bursts: Vec<Value>,
+    /// Each hold a person released.
+    released: Vec<Value>,
+    notes: usize,
+    sent: Instant,
+    seen: Option<Mark>,
+    /// The part the log last named.
+    part: String,
+}
+
+impl Live {
+    fn record_json(&self) -> Value {
+        json!({"folder": self.folder.display().to_string(), "streams": self.streams,
+               "problem": self.status.problem()})
+    }
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq)]
+struct End {
+    outcome: &'static str,
+    message: String,
+    emergency_stop: bool,
+    by: Option<String>,
+    at_unix: f64,
+}
+
+impl End {
+    fn new(outcome: &'static str, message: impl Into<String>, emergency_stop: bool) -> End {
+        End {
+            outcome,
+            message: message.into(),
+            emergency_stop,
+            by: None,
+            at_unix: 0.0,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"outcome": self.outcome, "message": self.message,
+               "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix)})
+    }
+}
+
+fn aborted_end(r: &EndRequest) -> End {
+    let mut end = End::new(
+        "aborted",
+        format!("Aborted by {}: the drives went to zero at once.", r.by),
+        true,
+    );
+    end.by = Some(r.by.clone());
+    end
+}
+
+fn stopped_end(r: &EndRequest, drives: &str) -> End {
+    let mut end = End::new(r.outcome, format!("Stopped by {}: {drives}.", r.by), false);
+    end.by = Some(r.by.clone());
+    end
+}
+
+fn trip_words(t: &Trip) -> String {
+    super::config::sentence(&match t {
+        Trip::Station(m) | Trip::Host(m) => format!("the station stopped the run: {m}"),
+        Trip::Kinematic {
+            channel,
+            axis,
+            value,
+            limit,
+        } => format!("channel {channel} passed its {axis} limit: {value:.3} against {limit:.3}"),
+        Trip::DriveRms {
+            channel,
+            rms_v,
+            limit_v,
+        } => {
+            format!("drive {channel} passed its abort level: {rms_v:.3} V rms against {limit_v:.3}")
+        }
+    })
+}

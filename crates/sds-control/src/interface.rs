@@ -397,6 +397,42 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("modal_test.drive_start", "result", &["modalTestCallResult"]),
     ("modal_test.drive_stop", "result", &["modalTestCallResult"]),
     ("modal_test.sim_hit", "result", &["modalTestCallResult"]),
+    ("model_finder.arm", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.start", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.stop", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.abort", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.reset", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.clear", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.status", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.config", "params", &["modelFinderEmptyParams"]),
+    ("model_finder.arm", "result", &["modelFinderStatus"]),
+    ("model_finder.start", "result", &["modelFinderStatus"]),
+    ("model_finder.release", "result", &["modelFinderStatus"]),
+    ("model_finder.stop", "result", &["modelFinderStatus"]),
+    ("model_finder.abort", "result", &["modelFinderStatus"]),
+    ("model_finder.reset", "result", &["modelFinderStatus"]),
+    ("model_finder.clear", "result", &["modelFinderStatus"]),
+    ("model_finder.status", "result", &["modelFinderStatus"]),
+    (
+        "model_finder.configure",
+        "dry_run_result",
+        &["modelFinderCheckResult"],
+    ),
+    (
+        "model_finder.validate",
+        "result",
+        &["modelFinderCheckResult"],
+    ),
+    (
+        "model_finder.set_ceiling",
+        "result",
+        &["modelFinderConfigureResult"],
+    ),
+    (
+        "model_finder.set_protection",
+        "result",
+        &["modelFinderConfigureResult"],
+    ),
     // A check may name the law's world, or its role in a Mixed or MIMO Mixed test.
     (
         "laws.check",
@@ -828,6 +864,8 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("modal_test.state", &["modalTestState"]),
     ("modal_test.live", &["modalTestLive"]),
     ("modal_test.log", &["modalTestLogEvent"]),
+    ("model_finder.status", &["modelFinderStatus"]),
+    ("model_finder.log", &["runLogEvent"]),
 ];
 
 /// The marker an [`EVENT_TOPICS`] row names in place of definitions when its data

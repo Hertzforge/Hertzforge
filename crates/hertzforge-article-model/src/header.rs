@@ -75,6 +75,9 @@ pub struct Header {
     pub station_limits: Option<Vec<StationLimit>>,
     pub surveys: Surveys,
     pub validity: Validity,
+    /// How the levels of a climb were reached. Minor version 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub climb: Option<Climb>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -786,6 +789,160 @@ pub struct Validity {
 pub struct Highest {
     pub overall_db: f64,
     pub gauges: PerGauge,
+}
+
+/// How a Model Finder run climbed to its levels: what was asked, what held it back,
+/// what each step was found to be and what it put on the article.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Climb {
+    /// The highest level asked for, as a share of `level_reference` in amplitude.
+    pub ceiling_share: f64,
+    /// The levels planned, dB under the ceiling, rising.
+    pub ladder_db: Vec<f64>,
+    /// The most the run was allowed, in seconds at the ceiling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposure_budget_s: Option<f64>,
+    pub protections: ClimbProtections,
+    pub bursts: Vec<ClimbBurst>,
+    pub exposure: Vec<ClimbExposure>,
+    pub ended: ClimbEnd,
+    /// What was noted during the run, a person's reasons for going on among it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<String>>,
+}
+
+/// The protections in force. One that was switched off is absent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbProtections {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_limit: Option<ClimbMeasuredLimit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widened_dips: Option<ClimbWidenedDips>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub neighbor_bound: Option<ClimbNeighborBound>,
+    /// How much further than the step one line's drive may grow, dB.
+    pub growth_cap_db: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbMeasuredLimit {
+    pub false_cut: f64,
+    pub cut_db: f64,
+    pub hold_db: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbWidenedDips {
+    pub shift: f64,
+    pub slack_db: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbNeighborBound {
+    pub octaves: f64,
+    pub over_db: f64,
+}
+
+/// One burst, played or refused.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbBurst {
+    /// dB under the ceiling.
+    pub asked_db: f64,
+    pub kind: ClimbBurstKind,
+    pub outcome: ClimbOutcome,
+    /// How far under the level asked for a burst that was held or cut stood, dB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage_db: Option<f64>,
+    /// The level of the model it left, when it left one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<usize>,
+    /// The line measured nearest to, or furthest over, the full-level limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst: Option<ClimbWorst>,
+    /// `u1`, `[B, 4]`: 1 where the drive was lowered on a line by the bound on its
+    /// neighbors, the widened dips, the growth cap or a response limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shaped: Option<ArrayRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<ClimbVerdict>,
+    /// Why it was refused, or why its step was abrupt, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasons: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbBurstKind {
+    Ladder,
+    HalfStep,
+    Retry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbOutcome {
+    Completed,
+    Held,
+    Cut,
+    Refused,
+    Overloaded,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbWorst {
+    pub channel: u32,
+    pub f_hz: f64,
+    /// Over the limit, dB; under zero when every line was under it.
+    pub over_db: f64,
+    /// The frames averaged. Few frames read high by scatter alone.
+    pub frames: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbVerdict {
+    pub step: ClimbStep,
+    /// The rms over the band of measured over predicted, dB, for each control. `None`
+    /// where too few lines stood clear of the noise.
+    pub error_db: PerGauge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbStep {
+    AsPredicted,
+    Smooth,
+    Abrupt,
+}
+
+/// What one part of the run put on the article.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimbExposure {
+    pub part: ClimbPart,
+    /// The burst's place in `bursts`, for a burst.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub burst: Option<usize>,
+    /// Seconds the drives were on.
+    pub time_s: f64,
+    /// Those as seconds at the ceiling, by power, from the measured response.
+    pub ceiling_s: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbPart {
+    OpeningSurvey,
+    Burst,
+    ClosingSurvey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClimbEnd {
+    Completed,
+    Budget,
+    Refused,
+    Stopped,
 }
 
 impl Setup {

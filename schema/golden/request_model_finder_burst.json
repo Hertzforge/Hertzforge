@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 229,
+ "method": "model_finder.burst",
+ "params": {
+  "burst": 2,
+  "gauge": 1
+ }
+}

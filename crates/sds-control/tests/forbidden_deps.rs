@@ -227,6 +227,16 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // list, `num-complex`, `serde`, `serde_json` and `sha2`. It names no backend and
     // reaches no hardware: the burst it judges is played by `hertzforge-mimo-random`.
     "hertzforge-article-model",
+    // Model Finder behind the wire's `model_finder.*` methods, 2026-12-23: the
+    // measurement of an article model at rising levels (`hertzforge-model-finder`, MIT,
+    // written here). Its `[dependencies]` are `hertzforge-article-model`,
+    // `hertzforge-breakpoints`, `hertzforge-channel-table`, `hertzforge-hal`,
+    // `hertzforge-mimo-random`, `hertzforge-module-abi`, `hertzforge-random`,
+    // `hertzforge-random-laws`, `hertzforge-sdm`, `hertzforge-shaker-db` and
+    // `serde_json`, the controller crates all on this list, and it names no backend: it
+    // is handed a finished `Box<dyn Backend>` by the station factory, and the Sim is a
+    // dev-dependency only.
+    "hertzforge-model-finder",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for
@@ -293,6 +303,10 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// measurement of a test article and its check ledger. Its `[dependencies]` are
 /// `hertzforge-capture`, `hertzforge-sdm`, `num-complex`, `serde`, `serde_json` and
 /// `sha2` (all MIT or Apache-2.0); it names no backend and reaches no hardware.
+///
+/// `hertzforge-model-finder` was written here as well (2026-12-23): Model Finder's plan,
+/// surveys, climb, protections and verdicts. It names no backend; the run service hands
+/// it a finished station, and the Sim is a dev-dependency only.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-article-model",
@@ -319,6 +333,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-mimo-twr",
     "hertzforge-mixed",
     "hertzforge-modal-test",
+    "hertzforge-model-finder",
     "hertzforge-module-abi",
     "hertzforge-playback",
     "hertzforge-protocol",

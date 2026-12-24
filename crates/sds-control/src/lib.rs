@@ -64,6 +64,7 @@ pub mod mimo_sine;
 pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
+pub mod model_finder;
 pub mod notify;
 pub mod octave;
 pub mod playback;

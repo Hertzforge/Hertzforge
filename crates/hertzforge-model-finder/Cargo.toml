@@ -1,0 +1,28 @@
+[package]
+name = "hertzforge-model-finder"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+description = "The Model Finder measurement: low-level surveys and a climb of shaped random bursts that record how a test article answers its drives at rising levels, written as an article model"
+
+# The measurement engine of the Model Finder test type. It follows the
+# multiple-output Random service: the host hands it a backend and calls it one
+# step at a time. It reuses that service's estimator, guards and per-line
+# algebra, the single-output module's plant loop, synthesizer and level ramp,
+# and the control laws. The result is written through the article model crate.
+[dependencies]
+hertzforge-article-model = { path = "../hertzforge-article-model" }
+hertzforge-breakpoints = { path = "../hertzforge-breakpoints" }
+hertzforge-channel-table = { path = "../hertzforge-channel-table" }
+hertzforge-hal = { path = "../hertzforge-hal" }
+hertzforge-mimo-random = { path = "../hertzforge-mimo-random" }
+hertzforge-module-abi = { path = "../hertzforge-module-abi" }
+hertzforge-random = { path = "../hertzforge-random" }
+hertzforge-random-laws = { path = "../hertzforge-random-laws" }
+hertzforge-sdm = { path = "../hertzforge-sdm" }
+hertzforge-shaker-db = { path = "../hertzforge-shaker-db" }
+serde_json = "1"
+
+[dev-dependencies]
+hertzforge-hal-sim = { path = "../hertzforge-hal-sim" }

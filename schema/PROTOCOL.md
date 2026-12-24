@@ -9762,6 +9762,240 @@ Each run writes its folder `capture.run_name` under the local data root, a name 
 getting the first free `<name>-<n>`. The state names it from start on (`record.folder`). What the
 folder holds is "What a Modal Test Run Saves" in `docs/run-folder.md`.
 
+## Model Finder
+
+The Model Finder measures how a test article answers its drives at rising levels and stores what it
+learned as an article model (`docs/article-model.md`). A run is a noise floor, a low-level survey
+twice, a climb of short random bursts shaped to the highest test of a series, and the survey again.
+Each burst is predicted from the model in hand, checked, played open loop, measured and compared
+with its prediction. `docs/model-finder-service.md` is the guide to this test type,
+`docs/model-finder.md` the guide to the measurement.
+
+**It runs only on the simulator.** With hardware selected, `model_finder.arm`,
+`model_finder.start` and `model_finder.release` are refused `simulator_only`, and no setting changes
+that. Configuring, validating and reading work on any station.
+
+The run is one test like any other: it and any other live run refuse each other `run_active`.
+**Any connected screen may stop or abort** (`model_finder.stop`, `model_finder.abort`); every other
+verb that acts needs control; everything that only reads is open to every connection.
+
+| Method | Seat class | Params | From | Result |
+|---|---|---|---|---|
+| `model_finder.configure` | prepare (dry run: plan) | `{"config","dry_run"}` (`dry_run` optional) | any but live | `{"state","check"}`; a dry run `{"check"}` |
+| `model_finder.validate` | plan | `{"config"}` (optional) | any | `{"check"}`, the present configuration's without a `config` |
+| `model_finder.config` | read | `{}` | any | `{"run_id","config","check"}` |
+| `model_finder.set_ceiling` | person only | `{"ceiling_percent","reason"}` | `configured` | `{"state","check"}` |
+| `model_finder.set_protection` | person only | `{"protection","on","reason"}` | `configured` | `{"state","check"}` |
+| `model_finder.arm` | run | `{}` | `configured` | state |
+| `model_finder.start` | run | `{}` | `armed` | state |
+| `model_finder.release` | person only | `{"action","reason"}` | `held` | state |
+| `model_finder.stop` | stop | `{}` | any | state |
+| `model_finder.abort` | stop | `{}` | any | state |
+| `model_finder.reset`, `model_finder.clear` | prepare | `{}` | any but live | state |
+| `model_finder.status` | read | `{}` | any | state |
+| `model_finder.log` | read | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
+| `model_finder.frf` | read | `{"gauge","drive"}` | once a survey is done | the frequency response at every level |
+| `model_finder.burst` | read | `{"burst","gauge"}` | once a burst has ended | one burst's spectra |
+
+"state" is the `model_finder.status` object below. The event `model_finder.status` carries it to
+every connection at each change and about once a frame while the drives are on;
+`model_finder.log` carries each run's new log entries (`{"run_id","entries"}`). There is no binary
+event.
+
+- **`model_finder.arm`** passes the channel table's arm gate, opens the station and the run's record
+  (`record_unwritable` when it cannot) and drives nothing. **`model_finder.start`** then runs the
+  noise floor, the surveys and the climb with no further word from a person unless the run holds.
+- **`model_finder.release`** ends a hold. `action` `continue` goes on from it and `end_climb` goes
+  straight to the closing survey (refused `wrong_state` until both opening surveys are measured, and
+  not among the hold's `actions` then).
+  `reason` is required, and both are kept in the record with the person's name.
+- **`model_finder.stop`** ramps the drives down 40 dB in one frame or one second, the shorter, at any
+  time, and ends the run: no closing survey is played. At a hold or before the start the drives are
+  already at zero. **`model_finder.abort`** takes the drives to zero at once with the emergency stop.
+- **`model_finder.set_ceiling`** changes the climb's ceiling, above 0 to 100 percent of the highest
+  test. **`model_finder.set_protection`** turns one of `measured_limit`, `widened_dips` and
+  `neighbor_bound` off or on again. Each is a person's, needs a `reason`, and is kept with who and
+  when in the state, the log and the record. A new `configure` starts from the protections on.
+
+Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
+`configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
+exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
+`run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
+`nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
+
+### Model Finder Configuration
+
+```
+{"title":"Bracket Model","operator":"A. Operator","article":"Bracket, SN 0007",
+ "channels":{"controls":[{"channel":1},{"channel":2}],
+             "drives":[{"channel":4,"ceiling_vrms":2},{"channel":5,"ceiling_vrms":2}],
+             "limits":[{"channel":3,"ceiling":0.02}]},
+ "estimation":{"fs_hz":2048,"n_pts":2048},
+ "series":[{"name":"Acceptance","reference":{"kind":"inline","freqs_hz":[30,...],"n":2,"re":[...],"im":[...]}},
+           {"name":"Qualification","reference":{"kind":"file","path":"...","sha256":"..."}}],
+ "levels":{"ceiling_percent":75,"ladder_db":[-18,-12,-9,-6,-3,0]}}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `title` | (required) | The run's name for a person |
+| `channels.controls` | (required) | The control gauges, by table `index`: enabled `control` rows |
+| `channels.drives` | (required) | MIMO Random's drives: `channel`, `ceiling_vrms` and, optionally, `abort_vrms`, `peak_v`, `shaker`, `moving_mass_lb`. In the table's own order |
+| `channels.limits` | none | MIMO Random's response limits: an enabled `monitor` row by `channel` and its PSD `ceiling` at full level, the unit squared per hertz |
+| `channels.article_mass_lb` | 0 | The test article's mass, shared across the shakers for their ratings |
+| `estimation` | (required) | `fs_hz` and `n_pts`, the frame. Every reference is on this grid |
+| `series` | (required) | The tests the model is for, each a `name` and a MIMO Random `reference` over the controls. All cover the same band. The bursts are shaped to the one with the highest response |
+| `law` | per-line pseudo-inverse | The control law that makes a burst's drive: MIMO Random's `{"id","params"}`, or null |
+| `levels.ceiling_percent` | 75 | The highest burst, percent of the highest test in amplitude. Over 75 is refused `ceiling_needs_person` here: `model_finder.set_ceiling` raises it |
+| `levels.ladder_db` | -18, -12, -9, -6, -3, 0 | The levels, dB under the ceiling, rising |
+| `levels.burst_frames` | 32 | Half-overlapped frames averaged at each level |
+| `levels.growth_cap_db` | 3 | How far one line of the drive may grow from burst to burst beyond the step |
+| `levels.exposure_budget_s` | none | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
+| `identity` | none | What a person states of the article for its model, as in `mimo_random.model.store`. The design's name is `article` when it is not given |
+| `seed` | 1296433153 | The bursts' seed |
+| `operator`, `article`, `notes`, `specification`, `record` | as MIMO Random's | For the run's record |
+
+Every enabled input that is not a control or a limit is measured as a monitor. The protections are
+not in the configuration, so a saved setup never carries one turned off.
+
+A configuration whose shape is wrong is refused `bad_params` naming the field. Its content is
+judged in `check`; a `configure` with errors is refused `config_invalid` with the check as `detail`
+and replaces nothing.
+
+```
+{"ok":true,"errors":[],"warnings":[{"reason":"plan_note","message":"..."}],
+ "runs_here":{"allowed":true,"reason":null,"message":null},"plan":{...}}
+```
+
+`runs_here` says whether the selected station may run it: with hardware selected `allowed` is false
+and `reason` is `simulator_only`. It is not an error of the configuration. `plan` is null when the
+configuration has errors.
+
+### Model Finder Plan
+
+| Member | Meaning |
+|---|---|
+| `grid` | `fs_hz`, `n_pts`, `df_hz`, `band_hz` (first and last line) and `frame_s` |
+| `gauges` | Every gauge in the order of the run: `channel`, `label`, `unit`, `role` (`control`, `limit`, `monitor`) |
+| `drives` | `channel`, `label`, `ceiling_vrms`, `peak_v` |
+| `series` | Each test: `name`, `below_highest_db` (0 for the highest), `control_rms` (`{"channel","rms"}` over the band), `shaped_to` (true for the one the bursts are shaped to) |
+| `ceiling_percent`, `ceiling_db` | The ceiling against the highest test, in amplitude and in dB |
+| `burst` | `frames`, `time_s` (one burst with its entry levels and ramps), `entry_db` (the levels a burst enters by, dB under its own) |
+| `growth_cap_db`, `budget_s` | As configured; `budget_s` null without one |
+| `rows` | What will be played, in order (below) |
+| `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
+| `monitors_without_limit` | Monitor channels with no response limit |
+
+A row is `part` (`opening_survey_1`, `opening_survey_2`, `level`, `closing_survey`), `level_db` (dB
+under the ceiling; null for a survey), `response_db` and `response_percent` (against the highest
+test), `control_rms` (each control's rms asked for; a survey is flat in drive, so its figures are the
+reference's at that level), `start_s` (when it would start, from the first), `time_s`,
+`full_level_s` and `ceiling_s`. A half step that a run adds after a level-dependent step, a level
+tried again and the noise floor are not in the plan.
+
+### Model Finder Run State
+
+`{"run_id":null,"state":"none"}` with nothing configured; otherwise:
+
+| Member | Meaning |
+|---|---|
+| `run_id`, `title`, `source`, `station_class` | The run, `SIM` or `HARDWARE`, and the station's class |
+| `state` | `configured`, `starting` (the station is being opened), `armed`, `running`, `held`, `stopping`, `finished` |
+| `part` | What is measured, or where the run is held: `noise`, `opening_survey_1`, `opening_survey_2`, `climb`, `closing_survey`; null before the start and after the end |
+| `plan` | The plan, as above |
+| `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
+| `protections` | The three protections, below |
+| `progress` | `next_db`: the lowest planned level not yet measured, dB under the ceiling, or null; `levels_done` and `levels_planned`; `driven_s`: seconds the drives have been on in finished parts; `left_s`: the plan's seconds not yet played |
+| `surveys` | Each survey done: `part`, `started_unix`, `time_s`, `ceiling_s` |
+| `repeat` | After the second survey: `reading` (how far the two differ in their worst third octave, percent), `noise` (what averaging alone would read), and `current_below` and `changed_above`, the gates set from them. Null before |
+| `bursts` | Every burst in order, below |
+| `resonances` | Each resonance followed: `mode`, `survey_hz`, `hz` and `level_db` at the highest level it was found at, `change_percent`, `survey_damping_percent`, `damping_percent`, and `by_level`: `{"level_db","hz","damping_percent"}`, `level_db` null for the survey |
+| `exposure` | `driven_s`; `ceiling_s`, seconds at the ceiling by power as measured, level searches included; `budget_s` and `left_s`, null without a budget; `highest`: per gauge `{"channel","rms"}`, the highest band rms of the first survey and of every burst that left a level |
+| `hold` | Null unless held, below |
+| `closing` | After the closing survey: `verdict` (`current`, `drifted`, `changed`, `not_judged_setup`, `not_judged_burst`, `compared_only`), `label`, `message`, `reading`, `current_below`, `changed_above`. The verdict is the worse of `reading`, which is over all gauges, and of each gauge by itself, so it can be `drifted` or `changed` with a `reading` under its gate; `message` then names the gauge. Null before |
+| `model` | The stored model, below; null until it is stored |
+| `model_problem` | Why no model was stored, in words, or null |
+| `record` | `{"folder","streams","problem"}` from arm on, null before |
+| `end` | Null, or `{"outcome","message","emergency_stop","by","at_unix"}` |
+
+Every gauge and drive is named by its channel table `index`.
+
+**`protections`** always has all three, each with `on`, `label`, `settings` and `changed` (null, or
+`{"by","reason","at_unix"}` of the last person to turn it):
+
+| Protection | What it does | `settings` |
+|---|---|---|
+| `measured_limit` | Reads the running spectrum of every watched gauge each frame against the full-level limit. A burst is cut when it passes it, and stays at a lower entry level when the next is predicted over it | `cut_db`, `hold_db`, `early_db`, `false_cut_percent` |
+| `widened_dips` | Widens each dip the drive has at a resonance, so that a resonance that moves stays in it | `shift_percent`, `slack_db` |
+| `neighbor_bound` | Bounds each line of the drive against its neighbors, so that a deep anti-resonance calls for no spike | `octaves`, `over_db` |
+
+**A burst** (`bursts`):
+
+| Member | Meaning |
+|---|---|
+| `n` | Its number, from 1 |
+| `asked_db`, `response_db` | The level asked for, under the ceiling and against the highest test |
+| `kind` | `ladder`, `half_step` (added after a level-dependent step) or `retry` (after a hold or a cut) |
+| `outcome` | `what`: `completed`; `held` (it stayed at a lower entry level); `cut`; `refused` (never played); `overloaded`; `stopped`. With `message` in words and, for `held` and `cut`, `worst` |
+| `reached_db` | The level it ended at, under the ceiling; null when it was never played |
+| `stages_db` | The levels it entered by, dB under the one asked |
+| `time_s`, `ceiling_s` | Seconds driven, and as seconds at the ceiling |
+| `controls` | Prediction against measurement, per control: `channel`, `asked_rms`, `predicted_rms`, `measured_rms`, `error_rms_db`, `largest_error_db`, `largest_error_hz`. Rms over the band at the level reached. The prediction is for the drive as it was played, or as it was meant when the burst left no level, and then the measured ones are null |
+| `drives` | `channel`, `rms_v` at the level reached, `ceiling_percent` |
+| `headroom` | Per watched gauge (controls and limits): `channel`, `headroom_db`, `hz`: how far the worst line stayed under the full-level limit. Empty when the burst left no level |
+| `worst_measured` | `{"over_db","channel","hz","frames","stage_db"}`: the worst line of the averaged spectrum against the full-level limit, negative below it; few frames read high by scatter. Or null |
+| `worst_expected` | `{"over_db","channel","hz"}`: the same for the response to the drive's expected spectrum, without the scatter. Or null |
+| `lowered_lines` | Lines where the drive was lowered, by cause: `neighbor_bound`, `widened_dips`, `growth_cap`, `response_limits` |
+| `verdict` | The step's verdict, or null when the burst left none |
+
+**The verdict** has `what`, `label` and `message`, to be shown as words:
+
+| `what` | `label` | What the run does |
+|---|---|---|
+| `as_predicted` | As Predicted | Goes to the next level |
+| `level_dependent` | Level Dependent and Smooth | Goes on, with a half step first when `half_step` is true |
+| `abrupt` | Abrupt | Holds until a person releases it |
+
+with `reasons` (each in words; what made it more than as predicted), `error_rms_db` and
+`away_rms_db` (one value per control: measured over predicted across the band, and away from every
+resonance), `share_of_bound` (the largest change as a share of its bound; over 1 is abrupt) and
+`half_step`.
+
+**`hold`** is `{"what","message","reasons","part","since_unix","actions"}`. `actions` lists what
+`release` takes now. `what` is `abrupt` (the last step), `not_repeatable` (the two opening surveys
+differ), `not_reached` (a level was tried as often as allowed; `continue` goes to the closing
+survey), `overloaded` or `survey_over_limit` (`continue` plays the part again). Every hold has the
+drives at zero and is a person's to release.
+
+**`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
+"df_hz","stored_unix"}`, `made_by` always `model_finder` and `content_hash` `sha256:` and 64 digits.
+`highest_db` is its highest level against the highest test. It is stored in `model` inside the run's
+folder when the run ends on its own or by a stop, once both opening surveys are measured. An aborted
+run stores none.
+
+**`end.outcome`**: `completed`; `budget` (the exposure budget ended the climb); `refused_level` (the
+next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold);
+`operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
+`failed`.
+
+### Model Finder Spectra
+
+`model_finder.frf` answers `{"run_id","gauge","drive","unit","frequency_hz","levels"}`: at each level
+measured, `level` (0 for the survey), `level_db` (under the ceiling, null for the survey),
+`magnitude`, `phase_deg` and `coherence` (the gauge's multiple coherence) on `frequency_hz`, and
+`singular_values`, one list per drive, the largest first, of the response from the drives to the
+controls. `unit` is the gauge's per volt. A level holds each direction it did not drive from the
+level before it.
+
+`model_finder.burst` answers `{"run_id","burst","gauge","unit","frequency_hz","asked","predicted",
+"measured","limit","drives"}` for burst `n`, PSDs at the level it reached: `asked` (null for a gauge
+that is not a control), `predicted` (from the model in hand before it), `measured` (null when it left
+no level), `limit` (the full-level limit; null for a monitor without one) and `drives`, each
+`{"channel","psd"}`.
+
+Both are JSON numbers and take every k-th line, k the smallest whole step that leaves 1024 or fewer.
+What is played now has no spectrum: a burst's are there once it has ended.
+
 ## Station Calibration
 
 The station's drive outputs are calibrated against a reference meter, and a calibrated output
