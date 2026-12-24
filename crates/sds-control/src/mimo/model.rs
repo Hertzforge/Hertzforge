@@ -1958,14 +1958,29 @@ fn now_unix() -> f64 {
 
 // ---- the ledger ----------------------------------------------------------------------
 
-/// A model's ledger is beside its folder: `<folder>.ledger.json`.
+/// A model's ledger is beside its folder: `<folder>.ledger.json`. The folder is the real one,
+/// so a link to it has no ledger of its own.
 pub fn ledger_path(dir: &Path) -> PathBuf {
+    let dir = real_folder(dir);
     let mut name = dir
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_else(|| "model".into());
     name.push(".ledger.json");
     dir.with_file_name(name)
+}
+
+/// The folder with every link in its path followed; the path as given when it is not there.
+pub fn real_folder(dir: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(dir) else {
+        return dir.to_owned();
+    };
+    // Windows answers a drive's path in its long form, which a person does not write.
+    let text = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    match text.filter(|s| s.as_bytes().get(1) == Some(&b':')) {
+        Some(short) => PathBuf::from(short),
+        None => real,
+    }
 }
 
 /// Add an entry to a model's ledger, made when there is none.

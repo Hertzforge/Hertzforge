@@ -3,8 +3,8 @@
 //! and keeps to itself the states of its run and the playing of the burst.
 
 use super::{
-    refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun, Own,
-    TestSetup, Written,
+    real_folder, refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun,
+    Own, TestSetup, Written,
 };
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
@@ -517,7 +517,7 @@ fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome)
     let l = m.loaded.clone();
     let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
     let stored = stored.and_then(|own| {
-        let path = refresh::folder(&l.request.path, &own.run.run_uid);
+        let path = refresh::folder(&real_folder(&l.request.path), &own.run.run_uid);
         let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
         model.map(|m| (path, m)).map_err(|e| e.message)
     });

@@ -2,7 +2,7 @@
 //! and the second thing its checks are judged by
 //! ([`hertzforge_article_model::refresh`]).
 
-use super::{alarms_json, ledger_path, Loaded, Measured, Read};
+use super::{alarms_json, ledger_path, real_folder, Loaded, Measured, Read};
 use crate::protocol::MethodError;
 use hertzforge_article_model::hold::Reading;
 use hertzforge_article_model::refresh::{all, Named};
@@ -38,7 +38,7 @@ impl Refreshes {
         if ledger.model != of.content_hash {
             return found;
         }
-        for named in all(&ledger, path) {
+        for named in all(&ledger, &real_folder(path)) {
             match named.read() {
                 Ok(m) => {
                     let on = read(&m, &named);

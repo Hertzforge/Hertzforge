@@ -987,7 +987,7 @@ fn walked(b: &Bench, steps: i32) -> (String, String) {
 }
 
 /// The bench's structure with one resonance at `by` of its frequency.
-fn moved(b: &Bench, name: &str, by: f64) -> (String, String) {
+pub fn moved(b: &Bench, name: &str, by: f64) -> (String, String) {
     let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
     p.modes[MOVED_MODE].f_hz *= by;
     structure_file(&b.dir, name, &p)
