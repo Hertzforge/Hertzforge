@@ -4,7 +4,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/playback_sim.mjs [--exe <sds-control>] [--python <python with hertzforge installed>]
-//                                       [--data <dir>] [--shots <dir>] [--headed]
+//                                       [--data <dir>] [--shots <dir>] [--headed] [--abort-key]
 //
 // Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service
 // (loopback, a free port, its data folder `--data`, else a new temporary folder), the analysis
@@ -44,6 +44,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-playback'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-playback-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -268,6 +270,14 @@ try {
 	await tid(a, 'proceed-to-run').click();
 	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step' && (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
 	await tid(a, 'act-start').click();
+	if (ABORT_KEY) await until(a, 'the drive playing', async (p) => (await attr(p, 'playback-run-view', 'data-phase')) === 'playing', 30_000);
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await attr(p, 'run-state', 'data-state')) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	let shotRunning = false;
 	await until(a, 'the play', async (p) => {
 		const phase = await attr(p, 'playback-run-view', 'data-phase');
@@ -323,9 +333,10 @@ try {
 	const fixedSidecar = JSON.parse(fs.readFileSync(path.join(fixed, 'drive.json'), 'utf8'));
 	check("the fix is kept in the copy's sidecar", fixedSidecar.fixes.length === 1 && fixedSidecar.fixes[0].kind === 'fix_ends', JSON.stringify(fixedSidecar.fixes.map((f) => f.kind)));
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

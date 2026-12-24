@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isAbortKey, runToAbort } from './abortKey';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { openLogWindow } from '$lib/runlog/ownWindow';
 	/** The shell frame: top bar, workspace rail, the active workspace, and the command palette. */
@@ -120,31 +121,11 @@
 		// A display window keeps its own keys (it aborts on Cmd or Ctrl and period too).
 		if (app.config.popout) return;
 		// Abort a live run from anywhere in the shell, whatever has focus (Cmd or Ctrl and period).
-		if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === '.' || e.code === 'Period')) {
-			if (app.acquire.actions.abort.enabled) {
+		if (isAbortKey(e)) {
+			const run = runToAbort(app);
+			if (run) {
 				e.preventDefault();
-				void app.acquire.abort();
-			} else if (app.shock.actions.abort.enabled) {
-				e.preventDefault();
-				void app.shock.abort();
-			} else if (app.srs.actions.abort.enabled) {
-				e.preventDefault();
-				void app.srs.abort();
-			} else if (app.sine.actions.abort.enabled) {
-				e.preventDefault();
-				void app.sine.abort();
-			} else if (app.twr.actions.abort.enabled) {
-				e.preventDefault();
-				void app.twr.abort();
-			} else if (app.explorer.actions.abort.enabled) {
-				e.preventDefault();
-				void app.explorer.abort();
-			} else if (app.recorder.actions.abort.enabled) {
-				e.preventDefault();
-				void app.recorder.abort();
-			} else if (app.modalTest.actions.abort.enabled) {
-				e.preventDefault();
-				void app.modalTest.abort();
+				void run.abort();
 			}
 			return;
 		}

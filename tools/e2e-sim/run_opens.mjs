@@ -5,7 +5,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/run_opens.mjs --module <module> [--exe <sds-control>] [--python <python with hertzforge installed>]
-//                                    [--data <dir>] [--shots <dir>] [--unwritable] [--headed]
+//                                    [--data <dir>] [--shots <dir>] [--unwritable | --abort-key] [--headed]
 //
 // <module> is one of random, sine, shock (Classical Shock), srs, twr, mixed, mimo_random, explorer,
 // recorder, mimo_sine, mimo_twr. MIMO Sine's run, its table set over the wire, is
@@ -29,6 +29,9 @@
 //
 // With `--unwritable` the data folder is made read-only before the service starts: starting (or,
 // for Random, arming) is refused, and the refusal names the path and the reason (screenshot).
+//
+// With `--abort-key` it presses the key the screen shows for Abort, Ctrl and period, once the run is
+// under way, checks that the run ended by it, and stops there.
 
 import { chromium } from 'playwright-core';
 import { execFileSync, spawn } from 'node:child_process';
@@ -52,6 +55,7 @@ if (MODULE === 'mimo_sine' || MODULE === 'mimo_twr') {
 	process.exit(r.status ?? 1);
 }
 const UNWRITABLE = args.includes('--unwritable');
+const ABORT_KEY = args.includes('--abort-key');
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-opens', MODULE));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
@@ -567,6 +571,13 @@ try {
 				await tid(a, 'flow-run').click().catch(() => {});
 				await shot(a, '02-recording');
 				shotRunning = true;
+				if (ABORT_KEY) {
+					check('the screen shows the key', /period|\./i.test((await tid(a, 'act-abort').getAttribute('aria-keyshortcuts')) ?? (await text(a, 'act-abort'))), await text(a, 'act-abort'));
+					await a.keyboard.press('Control+Period');
+					await until(a, 'the abort by the key', async (p) => !!(await outcomeOf(p)), 10_000);
+					check('the key ends the run at once', (await outcomeOf(a)) === 'operator_abort', await outcomeOf(a));
+					throw null;
+				}
 				if (M.whileRunning) {
 					await M.whileRunning(a);
 					await tid(a, 'act-stop').click();

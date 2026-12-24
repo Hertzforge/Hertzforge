@@ -488,10 +488,10 @@ try {
 	await until(a, 'the floor engaged past the override', async (p) => ['floor_only', 'engaged', 'full_level'].includes(await runPhase(p)), 60_000);
 	check('the override releases the hold and the floor engages', true, await runPhase(a));
 	await a.waitForTimeout(2000);
-	await tid(a, 'act-abort').click();
-	await until(a, 'the abort', async (p) => (await runState(p)) === 'finished', 30_000);
+	await a.keyboard.press('Control+Period');
+	await until(a, 'the abort by its key', async (p) => (await runState(p)) === 'finished', 30_000);
 	const aborted = await attr(a, 'run-end', 'data-outcome');
-	check('Abort ends the run at once', aborted === 'operator_abort', `${aborted}: ${await text(a, 'mmix-end')}`);
+	check('the abort key ends the run at once', aborted === 'operator_abort', `${aborted}: ${await text(a, 'mmix-end')}`);
 	await shot(a, 'aborted');
 	await until(a, 'the second end line', async (p) => /^Recorded in/.test(await text(p, 'record-line')), 30_000);
 	const folder2 = await text(a, 'record-path');

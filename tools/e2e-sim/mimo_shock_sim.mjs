@@ -330,8 +330,8 @@ try {
 	await ackGo.click();
 	await until(a, 'a pulse past the hold', async (p) => (await pulsesFired(p)) >= 1 || (await runState(p)) === 'finished', 120_000);
 	check('past the hold with the operator\'s words, pulses fire', (await pulsesFired(a)) >= 1, `${await pulsesFired(a)} pulses`);
-	await tid(a, 'act-abort').click();
-	await until(a, 'the abort', async (p) => (await runState(p)) === 'finished', 30_000);
+	await a.keyboard.press('Control+Period');
+	await until(a, 'the abort by its key', async (p) => (await runState(p)) === 'finished', 30_000);
 
 	// ---- 7. Scaled abort lines off ----------------------------------------------------------------------
 	await newRun(a);

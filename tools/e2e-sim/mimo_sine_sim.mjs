@@ -4,7 +4,7 @@
 //
 //   npm --prefix tools/e2e-sim ci
 //   node tools/e2e-sim/mimo_sine_sim.mjs [--exe <sds-control>] [--python <python with hertzforge>]
-//                                        [--data <dir>] [--shots <dir>] [--headed]
+//                                        [--data <dir>] [--shots <dir>] [--headed] [--abort-key]
 //
 // Without `--exe` it builds `sds-control` (release) and runs that. It starts the control service
 // (loopback, a free port, its data folder `--data`, else a new temporary folder), the analysis
@@ -46,6 +46,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-mimo-sine-sim'));
 const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-msine-data-'));
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -277,6 +279,13 @@ try {
 	await until(a, 'the frequency moving', async (p) => (await hzNow(p)) !== f0, 30_000);
 	check('the frequency readout moves', true);
 	await shot(a, 'running');
+	if (ABORT_KEY) {
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await runState(p)) === 'finished', 30_000);
+		const by = (await attr(a, 'run-state', 'data-outcome')) ?? (await attr(a, 'run-end', 'data-outcome'));
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	await until(a, 'the sweep past 200 Hz', async (p) => (await hzNow(p)) > 200 || (await runState(p)) === 'finished', 120_000);
 	const bands = await a.locator('[data-testid="msine-page-view"]').innerText();
 	check('each control is drawn with its alarm and abort bands', /Alarm high/.test(bands) && /Abort low/.test(bands));
@@ -314,9 +323,10 @@ try {
 	const missing = OBJECTS.filter((n) => !names.includes(n));
 	check('the finished run opens in the analysis side with what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (page) await shot(page, 'stopped').catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && page) await shot(page, 'stopped').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();
