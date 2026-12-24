@@ -107,6 +107,8 @@
     }
    ]
   },
+  "made_words": "By a survey made for the model, on the simulator",
+  "measured_words": "2026-12-23 04:26 UTC",
   "provenance": {
    "source": "SIM",
    "made_by": "model_finder",

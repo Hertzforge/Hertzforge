@@ -6819,6 +6819,8 @@ def _article_model_summary() -> dict:
         'channels': model['identity']['setup']['channels'],
         'station': model['identity']['setup']['station'],
         'declared': model['identity']['setup']['declared'],
+        'made_words': 'By a survey made for the model, on the simulator',
+        'measured_words': '2026-12-23 04:26 UTC',
         **{key: model[key] for key in ('provenance', 'grid', 'storage', 'level_reference')},
         'levels': [{'level': i, 'kind': level['signal']['kind'],
                     **{key: level[key] for key in ('reached', 'asked_db', 'drive_rms_v',

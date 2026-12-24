@@ -227,7 +227,8 @@ def summary(model: article_model.ArticleModel) -> dict[str, Any]:
     out = {'path': model.folder, 'content_hash': model.content_hash, 'verified': True,
            'ignored': list(model.ignored), 'design': identity['design'],
            'channels': model.channels, 'station': identity['setup']['station'],
-           'provenance': header['provenance'], 'grid': header['grid'],
+           'provenance': header['provenance'], 'made_words': reading.made_words(model),
+           'measured_words': reading.moment(header['provenance']['measured']), 'grid': header['grid'],
            'storage': header['storage'], 'level_reference': header['level_reference'],
            'levels': levels, 'highest_level': model.highest_level(),
            'validity': header['validity']}

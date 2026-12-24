@@ -1,0 +1,110 @@
+/**
+ * The article model page, rendered on the server build from the golden answers: the markup is
+ * what is checked, not the plots' drawing.
+ */
+import { render } from 'svelte/server';
+import { describe, expect, it } from 'vitest';
+import { VERDICT_WORDS } from '$lib/acquire/mimo/mimoModel';
+import type { ArticleModelCheck, ArticleModelTimeline } from '$lib/protocol/articleModel';
+import ArticleModelPage from './ArticleModelPage.svelte';
+import { goldenAnswer, overlay } from './articleModelFixtures';
+import { ArticleModelStore } from './articleModelStore.svelte';
+
+async function page(over: Record<string, unknown> = {}, act: (s: ArticleModelStore) => void = () => {}) {
+	const store = new ArticleModelStore({
+		request: async <R>(method: string) => {
+			const what = method.replace('article_model.', '');
+			return (over[what] ?? (what === 'levels' ? overlay() : goldenAnswer(what))) as R;
+		}
+	});
+	await store.open('Bracket');
+	act(store);
+	const { body } = render(ArticleModelPage, { props: { store, name: 'Bracket' } });
+	return { html: body, text: body.replace(/<!--.*?-->/g, '').replace(/<style.*?<\/style>/gs, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') };
+}
+
+const timeline = goldenAnswer('timeline') as ArticleModelTimeline;
+
+describe('the article model page', () => {
+	it('says what the model is of, and offers its hash to copy', async () => {
+		const { html, text } = await page();
+		expect(text).toContain(goldenAnswer('read').content_hash);
+		expect(html).toContain('data-testid="model-copy-hash"');
+		for (const said of ['Example Bracket, EB-100, revision A', 'Example Plate', 'Four M8, 20 N m, Upright', 'Simulator', 'By a survey made for the model, on the simulator', '2026-12-23 04:26 UTC', 'Model Finder, golden-article-model', '24 to 176 Hz']) expect(text).toContain(said);
+	});
+
+	it('tells the levels apart by line style and label, and says which are off', async () => {
+		const { html, text } = await page({}, (s) => s.toggleLevel(1));
+		const swatches = [...html.matchAll(/stroke-dasharray="([^"]*)"/g)].map((m) => m[1]);
+		expect(new Set(swatches.slice(0, 2)).size).toBe(2);
+		expect(text).toMatch(/Level 0, -13\.7 dB\s+Shown/);
+		expect(text).toMatch(/Level 1, -5\.7 dB\s+Hidden/);
+		expect(text).toContain('Level 1: 20 of 20 lines take a direction from another level.');
+	});
+
+	it('gives each resonance at each level with its change', async () => {
+		const { html, text } = await page();
+		expect(html).toContain('data-testid="model-tracks"');
+		expect(text).toContain('-2.00 Hz (-2.08%)');
+		expect(text).toMatch(/8\.50\s+\+0\.50/);
+	});
+
+	it('says so plainly when the model has no resonance table, and draws no empty plot', async () => {
+		const { html, text } = await page({
+			read: { ...goldenAnswer('read'), provenance: { ...goldenAnswer('read').provenance, made_by: 'stored_from_test' } },
+			resonances: { made: false, levels: [{ level: 0, reached_db: -3, state: 'not_made' }], tracks: [] }
+		});
+		expect(text).toContain('This model has no resonance table. A model stored from a test');
+		expect(html).not.toContain('model-tracks');
+		expect(html).not.toContain('data-testid="model-resonances"');
+	});
+
+	it('tells every verdict by its word and a shape of its own', async () => {
+		const verdicts = Object.keys(VERDICT_WORDS) as ArticleModelCheck['verdict'][];
+		const checks = verdicts.map((verdict, i) => ({ ...timeline.checks[0], seq: i + 1, verdict, verdict_words: VERDICT_WORDS[verdict].word }));
+		const { html, text } = await page({ timeline: { ...timeline, checks } });
+		for (const v of verdicts) expect(text).toContain(VERDICT_WORDS[v].word);
+		const marks = [...html.slice(html.indexOf('model-ledger')).matchAll(/data-mark="(\w+)"/g)].map((m) => m[1]);
+		expect(marks).toEqual(verdicts.map((v) => VERDICT_WORDS[v].mark));
+		expect(new Set(marks).size).toBe(5);
+	});
+
+	it('says a verdict in the words the run screens say it', () => {
+		for (const c of timeline.checks) expect(c.verdict_words).toBe(VERDICT_WORDS[c.verdict].word);
+	});
+
+	it('lists what each check found, and the tests that used the model', async () => {
+		const golden = await page();
+		expect(golden.text).toContain('Resonance 1 went from 96 to 95.4 Hz (-0.62%).');
+		expect(golden.text).toMatch(/Same unit and setup \(001\)\.\s+The model's verdict/);
+		expect(golden.text).toContain('No test has run from this model.');
+		const used = [{ seq: 3, when: '2026-12-24 04:26 UTC', run: { run_uid: 'later', test: 'mimo_random' }, source: 'SIM', person: 'A. Operator' }];
+		expect((await page({ timeline: { ...timeline, used } })).text).toMatch(/MIMO Random, later\s*, let go on by A\. Operator/);
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This model has not been checked.');
+	});
+
+	it('shows a refused model as refused, with the reason and nothing else', async () => {
+		const { html, text } = await page({}, (s) => {
+			s.refused = 'model.json is not what was written';
+		});
+		expect(text).toContain('Refused');
+		expect(text).toContain('model.json is not what was written');
+		expect(text).not.toContain('Example Bracket');
+		expect(text).not.toContain('sha256:');
+		for (const gone of ['model-identity', 'model-plot', 'model-ledger', 'model-verdict']) expect(html).not.toContain(gone);
+	});
+
+	it('says the time driven, and that a time worked out from frames is a lower bound', async () => {
+		expect((await page()).text).toMatch(/Total\s+16\.5 s/);
+		const exposure = { ...goldenAnswer('exposure'), lower_bound: true, total_s: 135 };
+		expect((await page({ exposure })).text).toMatch(/Total\s+at least 2 min 15 s/);
+	});
+
+	it('draws a measured direction, a carried one and an unknown one each its own way', async () => {
+		const level = { level: 1, reached_db: -5.7, lines: 4, strengths: [{ measured: 2, carried: [{ level: 0, lines: 1 }], unknown: 1 }], spans: [{ low_hz: 8, high_hz: 16, sources: [1] }, { low_hz: 24, high_hz: 24, sources: [0] }, { low_hz: 32, high_hz: 32, sources: [-1] }] };
+		const { html, text } = await page({ directions: { levels: [level] } });
+		expect([...html.matchAll(/data-how="(\w+)"/g)].map((m) => m[1])).toEqual(['measured', 'carried', 'unknown']);
+		expect(text).toContain('2 measured, 1 from level 0, 1 unknown');
+		expect((await page({ directions: { levels: [{ ...level, spans: null }] } })).text).toContain('Changes too often to draw');
+	});
+});

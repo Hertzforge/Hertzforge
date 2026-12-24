@@ -1596,9 +1596,9 @@
       "properties": {"path": {"type": "string", "minLength": 1}, "object": {"type": "string", "minLength": 1}}
     },
     "articleModelSummary": {
-      "description": "What an article model holds, its hashes verified. Every member but path or object (whichever the request gave), verified, ignored, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
+      "description": "What an article model holds, its hashes verified. Every member but path or object (whichever the request gave), verified, ignored, made_words, measured_words, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
       "type": "object",
-      "required": ["content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
+      "required": ["content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "made_words", "measured_words", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
       "properties": {
         "path": {"type": "string"},
         "object": {"type": "string"},
@@ -1611,6 +1611,8 @@
         "station": {"type": "object", "required": ["kind", "devices"]},
         "declared": {"type": "object"},
         "provenance": {"type": "object", "required": ["source", "made_by", "measured", "software"]},
+        "made_words": {"description": "How the model was made, and on what, in words.", "type": "string"},
+        "measured_words": {"description": "When it was measured, as the clock read there.", "type": "string"},
         "grid": {"type": "object", "required": ["df_hz", "lines", "band", "sample_rate_hz", "frame_length"]},
         "storage": {"type": "object", "required": ["form", "full_gauges", "diagonal_gauges", "timing_level"]},
         "level_reference": {"type": "object", "required": ["description", "rms"]},
