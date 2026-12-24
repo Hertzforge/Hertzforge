@@ -290,15 +290,15 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Outside that set it fails.** With a resonance that rises more steeply with level, with a quarter of the damping, or with a
   sharp change near the top of the climb, bursts were found at 12.8, 25.3 and 25.7 dB over. The engine has since been changed
   to cut sooner, to enter in finer steps, to come down line by line after a cut, and to end the climb after a cut
-  far over a limit. On 31 such structures used for development the worst burst still replays at 35 dB over, at a mode that is not
+  far over a limit. On 47 such structures used for development the worst burst still replays at 38 dB over, at a mode that is not
   there until the article is driven that hard.
-- **What the protections do hold is time.** On those 31 structures no burst stood 10 dB or more over a limit for longer than
-  4 seconds, two frame lengths, nor 6 dB or more over it for longer than 6. In a burst that stayed under 6 dB over, the worst line's dose was 86
-  equivalent seconds at the full-level limit at exponent 4, and 304 at exponent 8. In one that went further, the dose is set by how far
-  the article goes: at 35 dB over, 4 seconds count as 20 million at exponent 4. These are development figures. The scored
+- **What the protections do hold is time.** On those 47 structures no burst stood 10 dB or more over a limit for longer than
+  4 seconds, two frame lengths, nor 6 dB or more over it for longer than that. In a burst that stayed under 6 dB over, the worst line's dose was 90
+  equivalent seconds at the full-level limit at exponent 4, and 837 at exponent 8. In one that went further, the dose is set by how far
+  the article goes: at 38 dB over, 2 seconds count as 24 million at exponent 4. These are development figures. The scored
   run has not been made, and this is not leave to run on hardware.
 - **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 276 bursts, the worst 3.0 dB
-  over. On built-up structures of the harder kinds the worst was 8.5 dB over, for 6 seconds.
+  over. On built-up structures of the harder kinds the worst was 13 dB over, for 4 seconds.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
   the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
   level that read well for a whole burst is then no promise for the next time the same drive is played.
