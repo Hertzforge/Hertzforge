@@ -846,6 +846,10 @@ impl Service {
             inner.session.require_controller(conn.id)?;
             inner.run_active()?;
         }
+        let clocks = self.opts.mimo_mixed_check_clocks.clone();
+        let tone_call = clocks
+            .is_some()
+            .then_some(hertzforge_mimo_mixed_laws::CHECK_UNHURRIED);
         let (facts, laws) = self
             .with_catalog(move |cat| {
                 let id =
@@ -881,7 +885,7 @@ impl Service {
                 };
                 pick.id = id.clone();
                 pick.params = given;
-                let laws = config::resolve_laws(cat, &cfg, false)
+                let laws = config::resolve_laws_within(cat, &cfg, false, tone_call)
                     .map_err(|e| bad_choice(&id, &e.message))?;
                 Ok((facts, laws))
             })
@@ -889,7 +893,6 @@ impl Service {
         let _slot = CheckSlot::take()?;
         let svc = self.clone();
         let law_id = facts.id.clone();
-        let clocks = self.opts.mimo_mixed_check_clocks.clone();
         let results = tokio::task::spawn_blocking(move || {
             crate::mimo_mixed::law_check::run_check(
                 &law_id,

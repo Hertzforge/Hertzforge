@@ -491,6 +491,8 @@ pub struct MimoMixedService {
     pub(crate) laws: MimoMixedLaws,
     pub(crate) floor_clock: Arc<dyn hertzforge_random::service::law::LawClock>,
     pub(crate) tone_clock: Arc<dyn hertzforge_sine::law::LawClock>,
+    /// A block's compute budget on a simulated station.
+    pub(crate) sim_compute_budget: std::time::Duration,
     pub(crate) real_time: bool,
     pub(crate) block_frames: Option<usize>,
     pub(crate) fill_override: Option<Box<dyn FillRule>>,
@@ -734,6 +736,7 @@ impl MimoMixedService {
             laws,
             floor_clock: Arc::new(hertzforge_random::service::law::MonotonicClock::new()),
             tone_clock: Arc::new(hertzforge_sine::law::MonotonicClock::new()),
+            sim_compute_budget: hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET,
             real_time,
             block_frames: None,
             fill_override: None,
@@ -816,6 +819,14 @@ impl MimoMixedService {
     ) -> Self {
         self.floor_clock = floor;
         self.tone_clock = tones;
+        self
+    }
+
+    /// The time a block's work may take on a simulated station, in place of the usual one: a
+    /// law check has nothing waiting on its output, so a slow computer is no fault of the law.
+    /// A hardware station keeps its own budget.
+    pub fn with_simulated_compute_budget(mut self, budget: std::time::Duration) -> Self {
+        self.sim_compute_budget = budget;
         self
     }
 
@@ -1130,7 +1141,7 @@ impl MimoMixedService {
         let mut ecfg = EngineConfig::with_block(self.n_in, self.n_out, &actual);
         if !self.station.is_hardware() {
             ecfg.jitter_frac = hertzforge_engine::TEST_DISABLE_JITTER_GUARD;
-            ecfg.compute_budget = Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET);
+            ecfg.compute_budget = Some(self.sim_compute_budget);
         }
         self.engine = Some(Engine::new(ecfg, &self.table, self.backend.as_ref()));
         Ok(())

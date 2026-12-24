@@ -449,6 +449,7 @@ hertzforge-backendd     src/sine.rs                            a_ramp_that_outla
 sds-control             src/session.rs                         nobody_claiming_a_live_run_in_time_is_a_safe_stop         dropped-controller  an unclaimed live run takes the safe stop
 sds-control             tests/random_protocol.rs               an_unattended_run_ends_with_the_safe_stop_and_its_ramp    dropped-controller  an unattended Random run takes the safe stop
 sds-control             tests/random_protocol.rs               a_silent_connection_is_gone_after_three_heartbeats        dropped-controller  a silent connection is dropped after three heartbeats
+sds-control             tests/random_protocol.rs               a_held_up_service_drops_nobody_it_did_not_ping            dropped-controller  a service held up itself does not take its controller for gone
 sds-control             tests/mimo_protocol.rs                 an_unattended_mimo_run_takes_the_safe_stop                dropped-controller  an unattended multiple-output run takes the safe stop
 sds-control             tests/mimo_service.rs                  a_lost_controller_during_a_run_ends_in_the_safe_stop      dropped-controller  a lost controller ends a multiple-output run safely
 sds-control             tests/explorer_protocol.rs             explorer_nobody_at_the_controls_ends_in_the_safe_stop     dropped-controller  an unattended Explorer run takes the safe stop

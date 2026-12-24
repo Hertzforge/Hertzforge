@@ -946,6 +946,18 @@ pub fn resolve_laws(
     cfg: &MimoMixedConfig,
     hardware: bool,
 ) -> Result<MimoMixedLaws, MethodError> {
+    resolve_laws_within(cat, cfg, hardware, None)
+}
+
+/// As [`resolve_laws`], each call of a tone law file stopped at `tone_call` when given in
+/// place of its share of the update (a test harness's check, which times no law on the
+/// computer it runs on).
+pub fn resolve_laws_within(
+    cat: &LawCatalog,
+    cfg: &MimoMixedConfig,
+    hardware: bool,
+    tone_call: Option<Duration>,
+) -> Result<MimoMixedLaws, MethodError> {
     let refused = |role: LawRole, words: String| {
         MethodError::named(ErrorCode::Refused, "arm_refused", words)
             .with_detail(json!({"role": role_name(role)}))
@@ -986,10 +998,10 @@ pub fn resolve_laws(
             )
         })?
     };
-    let budget = Duration::from_secs_f64(
+    let budget = tone_call.unwrap_or(Duration::from_secs_f64(
         (hertzforge_mimo_sine::setup::GuardSettings::default().law_budget * cfg.control_tick_s())
             .max(1e-4),
-    );
+    ));
     let tones = crate::mimo_sine::laws::resolve(
         cat,
         &cfg.law.tones.id,

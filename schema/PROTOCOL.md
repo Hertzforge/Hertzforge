@@ -2216,7 +2216,8 @@ a reloaded page.
 
 **Heartbeat.** The service sends a WebSocket ping every `heartbeat_s` (5 s). Any inbound frame
 shows a connection is alive, and browsers answer pings on their own, so a client sends nothing
-for it. After three heartbeats with nothing inbound, the connection is treated as gone.
+for it. After three pings with nothing inbound, a connection is treated as gone at the next
+heartbeat. A service that was itself held up sent no ping, and holds no client silent for it.
 
 **When the controlling client goes.**
 
@@ -3663,7 +3664,8 @@ has `channels: []` and no views.
 event carries `{"run_id","entries":[...]}` as entries are written. An entry is
 `{"seq","at_unix","kind","text"}`, `kind` one of `state`, `feasibility`, `override`, `station`,
 `gate`, `level`, `alarm`, `overload`, `trip`, `note`, `record` (the run's record could not write
-something), and for classical shock also `pulse` (one
+something), `seat` (who holds control changed), `agent_note` (words an agent put in the log),
+`sequence` (a sequence's step), and for classical shock also `pulse` (one
 line per pulse fired) and `law` (the law's calls that were not used). The log starts at configure
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 

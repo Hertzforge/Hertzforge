@@ -3,14 +3,26 @@
 
 use futures_util::{SinkExt, StreamExt};
 use sds_control::codec;
-use sds_control::server::{self, Service};
+use sds_control::server::{self, Service, ServiceOptions};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The service on a data folder of its own: with none named it would open the user's.
+fn service() -> std::sync::Arc<Service> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("sds-control-ws-server-{}-{n}", std::process::id());
+    Service::with_options(ServiceOptions {
+        data_root: std::env::temp_dir().join(name),
+        ..ServiceOptions::default()
+    })
+}
 
 struct Client {
     ws: Ws,
@@ -22,7 +34,7 @@ impl Client {
     async fn connect() -> (Client, Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(server::serve(listener, Service::new()));
+        tokio::spawn(server::serve(listener, service()));
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
             .await
             .expect("connects");
@@ -40,14 +52,21 @@ impl Client {
         )
     }
 
-    /// Read one frame: a text message, or a decoded binary event (recorded).
+    /// Read one frame: a text message, or a decoded binary event (every event recorded).
     async fn read(&mut self) -> Option<Value> {
         let msg = tokio::time::timeout(Duration::from_secs(30), self.ws.next())
             .await
-            .expect("a frame within 30 s")?
+            .expect("a frame within 30 s")
+            .expect("the connection stays open")
             .expect("frame ok");
         match msg {
-            Message::Text(t) => Some(serde_json::from_str(&t).unwrap()),
+            Message::Text(t) => {
+                let m: Value = serde_json::from_str(&t).unwrap();
+                if m["type"] == "event" {
+                    self.events.push(m.clone());
+                }
+                Some(m)
+            }
             Message::Binary(b) => {
                 let decoded = codec::decode(&b).expect("binary frames decode");
                 // Keep the decoded arrays' lengths with the event for structure checks.
@@ -168,13 +187,14 @@ async fn hello_methods_errors_and_a_live_display_stream() {
 
     let r = c.call("sim.stop", json!({})).await;
     assert_eq!(r["result"]["state"], "stopped");
-    // The stream ends with a stopped event that says why.
+    // The stream ends with a stopped event that says why. The answer is sent after the
+    // run's last view is there to be sent, so the event can come before it or after it.
+    let is_stopped = |ev: &Value| ev["data"]["state"] == "stopped";
     let stopped = loop {
-        if let Some(ev) = c.read().await {
-            if ev["type"] == "event" && ev["data"]["state"] == "stopped" {
-                break ev;
-            }
+        if let Some(ev) = c.events.iter().find(|ev| is_stopped(ev)) {
+            break ev.clone();
         }
+        c.read().await;
     };
     assert_eq!(stopped["data"]["outcome"], "operator_stop");
     // The reason names the stop command, not the operator.
