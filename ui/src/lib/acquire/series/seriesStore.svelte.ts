@@ -11,6 +11,7 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesList, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesWhole } from '$lib/protocol/series';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
+import { SeriesPlanDraft } from './seriesPlan.svelte';
 import { obj, str } from './seriesWords';
 
 const PATH_KEY = 'hertzforge.acquire.series.path.v1';
@@ -65,6 +66,8 @@ export class SeriesStore {
 	busy = $state<string | null>(null);
 	refusal = $state.raw<Refusal | null>(null);
 	syncError = $state<string | null>(null);
+	/** The series being put together, kept across workspaces and a reload. */
+	readonly plan: SeriesPlanDraft;
 	private reading: Promise<void> | null = null;
 	private readAgain = false;
 
@@ -79,6 +82,7 @@ export class SeriesStore {
 		} catch {
 			/* storage refused */
 		}
+		this.plan = new SeriesPlanDraft(this.local);
 		this.control.on(SERIES_TOPIC, (d) => this.onStatus(d as unknown as SeriesStatus));
 	}
 
@@ -248,6 +252,26 @@ export class SeriesStore {
 
 	load(path: string = this.path): Promise<boolean> {
 		return this.act('Load', 'series.load', { path: path.trim() });
+	}
+
+	/** Make the series of the plan and load it. It signs nothing. */
+	async build(): Promise<boolean> {
+		if (this.busy !== null) return false;
+		this.busy = 'Build the Series';
+		this.refusal = null;
+		this.note = null;
+		let path: string;
+		try {
+			path = (await this.control.request<{ path: string }>('series.build', { plan: this.plan.wire() })).path;
+		} catch (err) {
+			this.refusal = toRefusal('Build the Series', err);
+			return false;
+		} finally {
+			this.busy = null;
+		}
+		const done = await this.load(path);
+		if (!done) await this.readList();
+		return done;
 	}
 
 	resume(folder: string): Promise<boolean> {

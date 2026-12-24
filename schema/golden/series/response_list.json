@@ -1,6 +1,6 @@
 {
   "type": "response",
-  "id": 12,
+  "id": 13,
   "result": {
     "prepared": [
       {
@@ -23,6 +23,17 @@
         "unit": null,
         "tests": [],
         "problem": "The series has no tests."
+      }
+    ],
+    "models": [
+      {
+        "path": "models/bracket",
+        "content_hash": "0db951a5ebf2",
+        "design": "Bracket",
+        "unit": "SN 7",
+        "source": "SIM",
+        "highest_db": -3.0,
+        "at_unix": 1798020000.0
       }
     ],
     "saved": [

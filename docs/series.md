@@ -17,6 +17,9 @@ control service carries the steps out, on the simulator, for MIMO Random tests, 
 and the event of `schema/PROTOCOL.md` ("Series Run by Rules"). A test of the service runs a signed
 series of two tests from a stored model to its end, and one stopped by a structure changed between them.
 
+A person builds a series on the board from saved setups ("Building a Series"), or another program writes
+its folder.
+
 Not built: Model Finder and the tailoring themselves, which are read from a prepared folder ("What Is
 Prepared"); tests of any other module; and a signature that covers a range of setups rather than the
 exact ones. A series marked `HARDWARE` is refused by name, and so is any series while a
@@ -76,6 +79,7 @@ derivation and a revision are Specify's: they are compared as text and never wor
 | `series.json` | The object above |
 | `model/` | The stored article model, with its ledger beside it (`docs/article-model.md`) |
 | `revisions/1.json`, `2.json` and on | The tailored revision of each test, in the series' order |
+| `plan.json` | For a series built on the board: the plan it was made from |
 | `model_finder.json` | For a series that has the article measured: `{"closing": <verdict>}`, or `{"abrupt": <words>}`. Without a closing verdict there is no closing check |
 
 The folder stands in for two parts that are not built. Nothing is measured and nothing is tailored: a
@@ -89,6 +93,40 @@ interface, `SeriesParts` in `series_parts.rs`, and must give:
   `specification_sha256`, `derivation_sha256`, `model_hash`, `level`, `controls`, `control_law`,
   `changes`, `outside`) with the module's whole `setup`; and the same revision again, as it is then,
   each time it is read before a test.
+
+## Building a Series
+
+A person makes a series on the Series board, under **Build a Series**, with no agent and no file written
+by hand. Building plays nothing and signs nothing: the series is made in a new folder of `prepared/` in
+the service's data folder, loaded, and waits for its first signature like any other.
+
+1. **Name it**, and choose the **article model** it starts from. The board lists the models in the
+   data folder. To make one, run a MIMO Random test on the article and choose Store as a Model while it
+   holds a level. The serial number on the table is the model's own until another is typed. For another unit
+   the checks can only compare, and the board says so.
+2. **Add tests.** A test comes from a MIMO Random setup: one saved in the project, the setup of a run
+   in the project, or the one on the MIMO Random screen. For an issued specification, fill that screen's
+   setup from it with Seed From Project and add the setup; the specification's name and its checksum come with
+   it. Up, Down, Copy and Remove put the list in order. A setup whose levels a person steps, or with no time
+   at full level, is shown as one that cannot be used, and why.
+3. **For each test**, give its specification's revision, how it starts, and what passes it: the share of the
+   lines inside the alarm lines, optionally for what share of the time and for how long at full level, how far
+   over its limit a limit gauge may read, and whether an alarm fails it.
+4. **When something is found**: what a check that reads Drifted or can only compare does, and who gives
+   the second signature.
+5. **Limits**: how near each gauge's limit the predicted response may come and how near each drive's
+   ceiling the predicted drive, and who answers for them.
+
+Every term starts at its cautious value and every pass condition at its strictest. Nothing optional is
+chosen for you, and what only a person can know starts empty. The line beside **Build and Load the Series**
+says the next thing that is wanted.
+
+A series built here is not tailored: its policy allows no change, each test is driven as its setup says,
+and a prediction over a limit stops for a person.
+
+**Save the Plan** writes the whole plan with its setups to a file, and **Load a Plan** reads one back. A
+plan is not a signed series and holds no signature. One with a member the software does not know is refused
+by name. The board keeps the plan while you work elsewhere, and after a reload.
 
 ## The Terms a Person Signs
 
@@ -422,7 +460,7 @@ puts it aside (`put_aside`). A release that takes one names it, and must be the 
 person still gives a reason and a name of their own. A proposal for a release the stop does not offer is
 refused `not_offered`, the same one again `already_proposed`, and a stop takes at most 20.
 
-An agent may never load, sign, decline, start, release or put down a series, or put a proposal aside. Each is refused
+An agent may never build, load, sign, decline, start, release or put down a series, or put a proposal aside. Each is refused
 `person_only`, whatever level it was handed.
 
 ## The Series Board

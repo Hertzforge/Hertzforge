@@ -324,6 +324,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	series_running: 'A Series Has the Station',
 	sequence_running: 'A Sequence Has the Station',
 	bad_series: 'The Series Cannot Be Loaded',
+	bad_plan: 'The Series Cannot Be Built',
 	no_series: 'No Series Is Loaded',
 	not_signed: 'Not Signed',
 	already_started: 'Already Started',

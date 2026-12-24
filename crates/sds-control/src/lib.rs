@@ -85,6 +85,7 @@ pub mod seat_protected;
 pub mod seat_setting;
 pub mod sequence;
 pub mod series;
+pub mod series_build;
 pub mod series_parts;
 pub mod series_predict;
 pub mod series_record;

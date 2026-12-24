@@ -197,6 +197,15 @@ fn bad_series(problems: &[Problem]) -> MethodError {
     .with_detail(json!({"problems": problems.iter().map(Problem::to_json).collect::<Vec<_>>()}))
 }
 
+fn not_built(problems: &[Problem]) -> MethodError {
+    let said: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
+    refused(
+        "bad_plan",
+        format!("The series cannot be built: {}", said.join(" ")),
+    )
+    .with_detail(json!({"problems": problems.iter().map(Problem::to_json).collect::<Vec<_>>()}))
+}
+
 /// Read files on a thread that may wait.
 async fn read<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(f)
@@ -343,7 +352,8 @@ impl Service {
             self.series_parts(),
         );
         read(move || {
-            json!({"prepared": prepared_in(&data, &saved, parts.as_ref()), "saved": saved_in(&saved)})
+            json!({"prepared": prepared_in(&data, &saved, parts.as_ref()), "saved": saved_in(&saved),
+                   "models": crate::series_build::models_in(&data)})
         })
         .await
         .map_err(|e| refused("record_unreadable", e))
@@ -570,6 +580,104 @@ impl Service {
             ));
         }
         Ok(())
+    }
+
+    /// `series.build`: a prepared series made from a person's plan. It signs nothing, loads
+    /// nothing and plays nothing.
+    pub(super) async fn series_build(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        use crate::series_build::{self as build, Model, Plan};
+        MethodError::only_params(params, &["plan"])?;
+        self.series_person(conn, "Building a series").await?;
+        let raw = params.get("plan").cloned().unwrap_or(Value::Null);
+        let one = |step, reason, message: String| {
+            not_built(&[Problem {
+                step,
+                reason,
+                message,
+            }])
+        };
+        let plan: Plan = serde_json::from_value(raw.clone()).map_err(|e| {
+            one(
+                None,
+                "plan_not_read",
+                format!("The plan cannot be read: {e}."),
+            )
+        })?;
+        if plan.format != build::FORMAT {
+            return Err(one(
+                None,
+                "plan_not_read",
+                format!("The plan is not in the format {}.", build::FORMAT),
+            ));
+        }
+        let at = self.opts.data_root.join(&plan.model.path);
+        if !seat_protected::inside_roots(&at, &[self.opts.data_root.clone()]) {
+            return Err(MethodError::bad_params(
+                "plan",
+                "The article model is in a folder of the service's data folder.",
+            ));
+        }
+        let mut problems = build::problems(&plan);
+        let from = at.clone();
+        let model = read(move || {
+            hertzforge_article_model::ArticleModel::read(&at).map_err(|e| e.to_string())
+        })
+        .await
+        .and_then(|r| r)
+        .map_err(|e| {
+            one(
+                None,
+                "model_not_read",
+                format!("The article model cannot be read: {e}."),
+            )
+        })?;
+        if model.content_hash() != plan.model.content_hash {
+            return Err(one(
+                None,
+                "model_not_read",
+                "The article model in that folder is not the one that was chosen.".to_owned(),
+            ));
+        }
+        let mut curves = Vec::new();
+        for (i, t) in plan.tests.iter().enumerate() {
+            let read = match self.series_setup(&build::played(&t.setup)).await {
+                Ok((setup, names)) => read(move || {
+                    crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c))
+                })
+                .await
+                .and_then(|r| r),
+                Err(e) => Err(e),
+            };
+            match read {
+                Ok(c) => curves.push(c),
+                Err(e) => problems.push(Problem {
+                    step: Some(i),
+                    reason: "setup_not_read",
+                    message: format!("{}'s setup cannot be used: {e}.", t.name),
+                }),
+            }
+        }
+        if !problems.is_empty() {
+            return Err(not_built(&problems));
+        }
+        let stamp = crate::random::record::utc_stamp(now_unix());
+        let day = format!("{}-{}-{}", &stamp[..4], &stamp[4..6], &stamp[6..8]);
+        let (series, revisions) = build::compose(&plan, &Model::of(&model), &curves, &day);
+        // What the loader would refuse is refused here, before a file is written.
+        Runner::new(&series).map_err(|p| not_built(&p))?;
+        let data = self.opts.data_root.clone();
+        let path = read(move || {
+            let model = (from.as_path(), &model);
+            build::write(&data, &plan.name, &raw, &series, &revisions, model)
+        })
+        .await
+        .and_then(|r| r)
+        .map_err(not_recorded)?;
+        Ok(json!({"path": path}))
     }
 
     async fn series_new(&self, path: &str) -> Result<Loaded, MethodError> {

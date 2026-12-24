@@ -203,6 +203,53 @@ export interface SeriesSaved {
 export interface SeriesList {
 	prepared: SeriesPrepared[];
 	saved: SeriesSaved[];
+	/** The article models a series can be built on. */
+	models: SeriesModelEntry[];
+}
+
+/** An article model in the service's data folder. */
+export interface SeriesModelEntry {
+	path: string;
+	content_hash: string;
+	design: string | null;
+	unit: string | null;
+	/** `HARDWARE` or `SIM`. */
+	source: string | null;
+	/** The highest level it was measured at. */
+	highest_db: number | null;
+	at_unix: number | null;
+}
+
+/** What passes a run: the parameters of `run.judge`. */
+export interface SeriesPlanConditions {
+	lines_percent?: number;
+	time_percent?: number;
+	full_level_s?: number;
+	limit_over_db?: number;
+	alarms?: 'none' | 'recorded';
+}
+
+export interface SeriesPlanTest {
+	name: string;
+	module: string;
+	specification: { name: string; revision: string; sha256: string | null };
+	setup: Record<string, unknown>;
+	start_mode: 'compare' | 'step' | 'at_level';
+	conditions: SeriesPlanConditions;
+	note: string;
+}
+
+/** What a person chose for a series: what `series.build` takes, and the file the builder saves. */
+export interface SeriesPlan {
+	format: string;
+	name: string;
+	notes: string;
+	model: { path: string; content_hash: string };
+	unit: string | null;
+	policy: { by: string; basis: string; two_people: 'required' | 'not_required'; response_percent: number | null; drive_percent: number | null };
+	on_drifted: 'person' | 'step';
+	on_compared: 'person' | 'step';
+	tests: SeriesPlanTest[];
 }
 
 /** The folder a series was prepared in, or a saved series' folder name. */

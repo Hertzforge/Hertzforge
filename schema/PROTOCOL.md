@@ -2635,6 +2635,7 @@ A series here is a signed list of tests on one article, with a policy for tailor
 
 | Method | Class | Params | Refused |
 |---|---|---|---|
+| `series.build` | person_only | `{"plan"}` | `person_only`, `not_controller`, `bad_plan` with its `problems`, `record_not_written` |
 | `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
 | `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.decline` | person_only | `{"operator", "test", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `no_such_test`, `record_not_written` |
@@ -2650,13 +2651,14 @@ A series here is a signed list of tests on one article, with a policy for tailor
 | `series.put_aside` | person_only | `{"proposal", "operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `not_proposed`, `record_not_written` |
 | `run.judge` | read | `{"folder"}` or `{"module"}`, and `parameters` | `no_run` |
 
-Every method but `series.record`, `series.read`, `series.list` and `run.judge` answers the status, which the event `series.changed` also carries at
+Every method but `series.build`, `series.record`, `series.read`, `series.list` and `run.judge` answers the status, which the event `series.changed` also carries at
 each change.
 
 **A person's alone.** These acts are never an agent's, at any level, nor the service's own; an agent
 is refused each by name, `person_only`, and a person who does not hold the seat `not_controller`:
 
-- loading a series and starting it (`series.load`, `series.start`);
+- building a series from a plan, loading one and starting it (`series.build`, `series.load`,
+  `series.start`);
 - signing, both times (`series.sign`), or not signing (`series.decline`): the first signature declined
   ends the series; the second stops it, whole or for one `test`, which may then be tailored again or
   left out;
@@ -2742,12 +2744,20 @@ that was edited is refused `record_altered`.
   `[dB from full level, seconds]`, the seconds null where a person steps it. `check_s` is about how long
   a low-level check plays.
 
-**The list.** `series.list` answers `{"prepared", "saved"}`, the latest 50 of each. `prepared` are the
+**Building one.** `series.build` makes a prepared series from a person's `plan` (`seriesPlan`,
+`docs/series.md`, "Building a Series") in a new folder of `prepared/` in the service's data folder and
+answers `{"path"}`, what `series.load` takes. A folder that is there is never written over. The plan is
+checked whole before a file is written: a member that is not known, a setup the station cannot read,
+an article model that is not the one named, or anything `series.load` would refuse is `bad_plan`, with
+all of it in `problems`. It signs, loads and plays nothing.
+
+**The list.** `series.list` answers `{"prepared", "saved", "models"}`, the latest 50 of each. `prepared` are the
 folders with a `series.json` in the service's data folder or in one folder of it, each with the
 `path` that `series.load` takes, the `name`, the article's `design` and `unit`, its `tests`, and the
 `problem` when it cannot be read. `saved` are the series loaded before, each with the `folder` that
 `resume` takes and the `state` it was last written in; `running` is one that was interrupted, and `put_down`
-is whether a person put it down there.
+is whether a person put it down there. `models` are the article models in the data folder, one row for
+each content, which `series.build` takes.
 
 **The record.** `series.record` answers `{"entries", "last"}`: each decision after `after`, in order, as
 `docs/series.md` ("What It Records") lists them, and the last number there is.

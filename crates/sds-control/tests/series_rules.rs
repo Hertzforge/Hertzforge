@@ -2644,12 +2644,33 @@ fn the_golden_frames_are_what_the_runner_says() {
     read["path"] = json!("/data/series/20261223T120000Z_Bracket__vertical");
     frames.push(("response_read", answer(&whole, read)));
     frames.push(("request_read", whole));
+    let build = request(
+        "series.build",
+        json!({"plan": {
+            "format": "hertzforge-series-plan/1", "name": "Bracket, Vertical", "notes": "",
+            "model": {"path": "models/bracket", "content_hash": "0db951a5ebf2"}, "unit": "SN 7",
+            "policy": {"by": "A. Engineer", "basis": "Test plan 4", "two_people": "required",
+                       "response_percent": 70, "drive_percent": 80},
+            "on_drifted": "person", "on_compared": "person",
+            "tests": [{"name": "A", "module": "mimo_random", "setup": {},
+                       "specification": {"name": "Bracket Life", "revision": "B", "sha256": null},
+                       "start_mode": "step",
+                       "conditions": {"lines_percent": 90, "alarms": "recorded"}, "note": ""}]}}),
+    );
+    frames.push((
+        "response_build",
+        answer(&build, json!({"path": "prepared/bracket-vertical"})),
+    ));
+    frames.push(("request_build", build));
     let list = request("series.list", json!({}));
     let known = json!({
         "prepared": [{"path": "prepared/bracket", "at_unix": 1_798_027_000.0, "name": "Bracket, Vertical",
                       "design": "Bracket", "unit": "SN 7", "tests": ["A", "B"], "problem": null},
                      {"path": "prepared/old", "at_unix": 1_798_026_000.0, "name": null, "design": null,
                       "unit": null, "tests": [], "problem": "The series has no tests."}],
+        "models": [{"path": "models/bracket", "content_hash": "0db951a5ebf2", "design": "Bracket",
+                    "unit": "SN 7", "source": "SIM", "highest_db": -3.0,
+                    "at_unix": 1_798_020_000.0}],
         "saved": [{"folder": "20261223T120000Z_Bracket__vertical", "name": "Bracket, Vertical",
                    "design": "Bracket", "unit": "SN 7", "state": "running", "put_down": false, "outcome": null,
                    "at_unix": 1_798_027_260.0}]});

@@ -520,6 +520,7 @@ pub const TABLE: &[Method] = &[
     m("sequence.stop", Stop),
     // A test series run by rules: every act that moves it on is a person's. Anybody
     // may read it and ask for a stop.
+    m("series.build", PersonOnly),
     m("series.load", PersonOnly),
     m("series.sign", PersonOnly),
     m("series.decline", PersonOnly),

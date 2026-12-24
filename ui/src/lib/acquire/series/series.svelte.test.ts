@@ -67,7 +67,7 @@ const settled = () => new Promise((r) => setTimeout(r, 0));
 async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; run?: Partial<MimoStatus>; entries?: SeriesDecision[]; list?: SeriesList } = {}) {
 	const control = fakeControl();
 	control.answers['series.record'] = { entries: more.entries ?? [], last: 0 };
-	control.answers['series.list'] = more.list ?? { prepared: [], saved: [] };
+	control.answers['series.list'] = more.list ?? { prepared: [], saved: [], models: [] };
 	const client = Object.assign(control, { status: 'open', isOpen: true, url: 'ws://t/', detail: null });
 	const acq = new AcquireState(client as never, { name: 'Bench', session: null, local: null, drafts: false });
 	acq.session = session;
@@ -75,7 +75,7 @@ async function board(status: SeriesStatus | null, session: SessionState = PERSON
 	const series = new SeriesStore(acq, { local: null });
 	if (status) control.emit('series.changed', status as never);
 	await settled();
-	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? !!more.run, status: more.run ?? null, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
+	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? !!more.run, status: more.run ?? null, refusal: null, wire: null }, tests: { canLeave: true, takeFocus: () => false } };
 	const html = () => render(SeriesScreen, { props: { app: app as never } }).body.replace(/<!--[^]*?-->/g, '');
 	return { control, client, series, app, html };
 }

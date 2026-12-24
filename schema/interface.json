@@ -5847,6 +5847,22 @@
         ]
       },
       {
+        "name": "series.build",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesBuildParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesBuildResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
         "name": "series.load",
         "class": "person_only",
         "min_level": null,

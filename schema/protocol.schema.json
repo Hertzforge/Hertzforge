@@ -1755,7 +1755,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed",
-               "person_only", "no_series", "series_simulator_only", "bad_series", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
+               "person_only", "no_series", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
                "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
                "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
                "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",
@@ -3268,6 +3268,60 @@
         "reason": {"type": "string"}
       }
     },
+    "seriesBuildParams": {
+      "type": "object", "required": ["plan"], "additionalProperties": false,
+      "description": "A person's alone (person_only): a prepared series is made from their plan. It signs nothing, loads nothing and plays nothing.",
+      "properties": {"plan": {"$ref": "#/$defs/seriesPlan"}}
+    },
+    "seriesBuildResult": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1, "description": "What series.load takes."}}
+    },
+    "seriesPlan": {
+      "description": "What a person chose for a series, which is also the file the builder saves (docs/series.md, Building a Series). A term left out is left out of the series, and reads as its cautious value.",
+      "type": "object", "required": ["format", "name", "model", "policy", "tests"], "additionalProperties": false,
+      "properties": {
+        "format": {"const": "hertzforge-series-plan/1"},
+        "name": {"type": "string"},
+        "notes": {"type": "string"},
+        "model": {
+          "type": "object", "required": ["path", "content_hash"], "additionalProperties": false,
+          "properties": {"path": {"type": "string", "description": "Its folder, in the service's data folder."}, "content_hash": {"type": "string"}}
+        },
+        "unit": {"type": ["string", "null"], "description": "The serial number on the table; the model's own when it is not given."},
+        "policy": {
+          "type": "object", "required": ["by"], "additionalProperties": false,
+          "properties": {
+            "by": {"type": "string", "description": "Who answers for the limits."},
+            "basis": {"type": "string"},
+            "two_people": {"enum": ["required", "not_required", null]},
+            "response_percent": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+            "drive_percent": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100}
+          }
+        },
+        "on_drifted": {"enum": ["person", "step", null]},
+        "on_compared": {"enum": ["person", "step", null]},
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "module", "specification", "setup", "conditions"], "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "module": {"type": "string"},
+              "specification": {
+                "type": "object", "required": ["name", "revision"], "additionalProperties": false,
+                "properties": {"name": {"type": "string"}, "revision": {"type": "string"},
+                               "sha256": {"type": ["string", "null"], "description": "Of the object the setup was filled from."}}
+              },
+              "setup": {"type": "object"},
+              "start_mode": {"enum": ["compare", "step", "at_level", null]},
+              "conditions": {"$ref": "#/$defs/runPassConditions"},
+              "note": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
     "seriesUnloadParams": {
       "type": "object", "required": ["operator"], "additionalProperties": false,
       "description": "A person's alone (person_only): they put the loaded series down. It stays saved as it is.",
@@ -3460,7 +3514,7 @@
     },
     "seriesListParams": {"type": "object", "additionalProperties": false},
     "seriesListResult": {
-      "type": "object", "required": ["prepared", "saved"], "additionalProperties": false,
+      "type": "object", "required": ["prepared", "saved", "models"], "additionalProperties": false,
       "properties": {
         "prepared": {
           "description": "The series prepared in the service's data folder, the latest first, no more than 50.",
@@ -3473,6 +3527,21 @@
               "name": {"type": ["string", "null"]}, "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
               "tests": {"type": "array", "items": {"type": "string"}},
               "problem": {"type": ["string", "null"], "description": "Why it cannot be read as a series."}
+            }
+          }
+        },
+        "models": {
+          "description": "The article models in the service's data folder a series can be built on, the latest first, no more than 50. One row for each content.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "content_hash", "design", "unit", "source", "highest_db", "at_unix"], "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "content_hash": {"type": "string"},
+              "design": {"type": ["string", "null"]}, "unit": {"type": ["string", "null"]},
+              "source": {"type": ["string", "null"], "description": "HARDWARE or SIM."},
+              "highest_db": {"type": ["number", "null"], "description": "The highest level it was measured at."},
+              "at_unix": {"type": ["number", "null"]}
             }
           }
         },

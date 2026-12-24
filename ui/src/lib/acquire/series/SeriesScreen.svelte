@@ -18,6 +18,7 @@
 	import Notices from '../Notices.svelte';
 	import StationChip from '../screen/StationChip.svelte';
 	import { clock } from '../words';
+	import SeriesBuild from './SeriesBuild.svelte';
 	import SeriesLoad from './SeriesLoad.svelte';
 	import SeriesMark from './SeriesMark.svelte';
 	import SeriesPutDown from './SeriesPutDown.svelte';
@@ -230,6 +231,7 @@
 						</section>
 						<SeriesReport {app} {series} />
 						<SeriesLoad {series} />
+						<SeriesBuild {app} {series} />
 					{/if}
 					{#if status.same_person}<p class="same" data-testid="series-same-person"><MimoModelMark mark="warn" word="One Signer" /> {status.same_person}</p>{/if}
 					<SeriesModel {series} />
@@ -247,7 +249,10 @@
 			</div>
 		{:else}
 			<div class="first">
-				<SeriesLoad {series} />
+				<div class="start">
+					<SeriesLoad {series} />
+					<SeriesBuild {app} {series} />
+				</div>
 				<section class="aq-panel" aria-labelledby="sw-title">
 					<div class="aq-head"><h2 id="sw-title">What a Series Does</h2></div>
 					<ol class="how">
@@ -532,6 +537,12 @@
 		list-style: none;
 		font-size: var(--text-sm);
 		color: var(--text-2);
+	}
+
+	.start {
+		display: grid;
+		gap: var(--sp-3);
+		min-width: 0;
 	}
 
 	.first {

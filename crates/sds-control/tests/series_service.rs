@@ -1833,3 +1833,112 @@ async fn a_signature_can_be_declined_and_a_series_put_down() {
     assert_eq!(s["to_sign"]["sheet"]["tests"].as_array().unwrap().len(), 1);
     b.assert_events(&c);
 }
+
+/// A plan as the board's builder writes it, every term left at its cautious value.
+fn plan(b: &Bench, hash: &Value) -> Value {
+    let tests = ["Life 1", "Life 2", "Life 3"].map(|n| {
+        json!({"name": n, "module": "mimo_random",
+               "specification": {"name": "Bracket Life", "revision": "B"},
+               "setup": b.setup(false), "start_mode": "step",
+               "conditions": {"lines_percent": 90, "alarms": "recorded"}})
+    });
+    json!({"format": "hertzforge-series-plan/1", "name": "Bracket, by hand",
+           "model": {"path": "prepared/model", "content_hash": hash},
+           "policy": {"by": "A. Engineer", "two_people": "not_required"},
+           "tests": tests})
+}
+
+/// A person makes, signs and runs three tests with no file written by hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_series_built_from_a_plan_is_signed_and_run() {
+    let b = Bench::new("built", &["step"]).await;
+    let (mut c, mut a) = b.service(9).await;
+    let l = c.ok("series.list", json!({})).await;
+    b.schema.assert_valid(&l, Some("seriesListResult"));
+    let model = &l["models"][0];
+    assert_eq!(model["path"], "prepared/model", "{l}");
+    assert_eq!(
+        (&model["design"], &model["unit"]),
+        (&json!("Bracket"), &json!("SN 1"))
+    );
+    let good = plan(&b, &model["content_hash"]);
+
+    let e = a.refused("series.build", json!({"plan": good})).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    let with = |f: &dyn Fn(&mut Value)| {
+        let mut p = good.clone();
+        f(&mut p);
+        json!({ "plan": p })
+    };
+    for (bad, says) in [
+        (with(&|p| p["on_comparred"] = json!("step")), "on_comparred"),
+        (with(&|p| p["policy"]["by"] = json!(" ")), "Nobody is named"),
+        (
+            with(&|p| p["tests"][1]["specification"]["revision"] = json!("")),
+            "Life 2 does not say which revision",
+        ),
+        (
+            with(&|p| p["tests"][2]["name"] = json!("Life 1")),
+            "one name",
+        ),
+        (with(&|p| p["tests"] = json!([])), "at least one test"),
+        (
+            with(&|p| p["tests"][0]["setup"]["schedule"]["full_level_s"] = json!(0)),
+            "Life 1",
+        ),
+        (
+            with(&|p| p["tests"][0]["conditions"]["lines"] = json!(90)),
+            "lines",
+        ),
+        (
+            with(&|p| p["policy"]["drive_percent"] = json!(140)),
+            "at most 100 percent",
+        ),
+        (
+            with(&|p| p["model"]["content_hash"] = json!("another")),
+            "not the one that was chosen",
+        ),
+    ] {
+        let e = c.refused("series.build", bad).await;
+        assert_eq!(e["reason"], "bad_plan", "{e}");
+        let said = e["message"].as_str().unwrap();
+        assert!(said.contains(says), "{says}: {said}");
+    }
+    let e = c
+        .refused(
+            "series.build",
+            with(&|p| p["model"]["path"] = json!("../elsewhere")),
+        )
+        .await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    let kept = || {
+        let all = std::fs::read_dir(b.prepared()).unwrap().flatten();
+        all.filter(|f| f.path().join("series.json").exists())
+            .count()
+    };
+    assert_eq!(kept(), 0, "a refused plan leaves nothing");
+
+    let built = c.ok("series.build", json!({"plan": good})).await;
+    assert_eq!(built["path"], "prepared/bracket-by-hand");
+    // Built again, it is another folder: the first is not written over.
+    let again = c.ok("series.build", json!({"plan": good})).await;
+    assert_eq!(again["path"], "prepared/bracket-by-hand-2");
+    assert_eq!(kept(), 2);
+
+    let s = c.ok("series.load", built).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    assert_eq!(s["runs"], json!({"done": 0, "of": 3}));
+    let terms = s["given"].to_string();
+    for share in ["70 percent", "80 percent"] {
+        assert!(terms.contains(share), "{terms}");
+    }
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(&mut c, &s, untouched).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    assert_eq!(s["runs"], json!({"done": 3, "of": 3}));
+}

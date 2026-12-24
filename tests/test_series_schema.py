@@ -22,12 +22,12 @@ CONTRACT = ((ROOT / 'schema' / 'PROTOCOL.md').read_text(encoding='utf-8')
 FRAMES = {path.stem: json.loads(path.read_text(encoding='utf-8'))
           for path in sorted(GOLDEN.glob('*.json'))}
 #: the definition of each request's params, and of what each response and event carries
-PARAMS = {'series.load': 'seriesLoadParams', 'series.sign': 'seriesSignParams',
+PARAMS = {'series.build': 'seriesBuildParams', 'series.load': 'seriesLoadParams', 'series.sign': 'seriesSignParams',
           'series.decline': 'seriesDeclineParams', 'series.unload': 'seriesUnloadParams',
           'series.release': 'seriesReleaseParams', 'series.record': 'seriesRecordParams',
           'series.read': 'seriesReadParams', 'series.list': 'seriesListParams', 'series.propose': 'seriesProposeParams',
           'series.put_aside': 'seriesPutAsideParams', 'run.judge': 'runJudgeParams'}
-CARRIES = {'response_list': 'seriesListResult', 'response_record': 'seriesRecordResult', 'response_read': 'seriesWhole',
+CARRIES = {'response_build': 'seriesBuildResult', 'response_list': 'seriesListResult', 'response_record': 'seriesRecordResult', 'response_read': 'seriesWhole',
            'response_read_test': 'seriesCurves', 'response_judge': 'runJudgeResult'}
 
 
@@ -39,7 +39,7 @@ def _errors(value: object, name: str) -> list[str]:
 def test_every_method_of_the_contract_has_a_frame():
     methods = set(re.findall(r'^\| `((?:series|run)\.\w+)`', CONTRACT, re.MULTILINE))
     asked = {f['method'] for f in FRAMES.values() if f['type'] == 'request'}
-    assert methods == asked and len(methods) == 14
+    assert methods == asked and len(methods) == 15
 
 
 @pytest.mark.parametrize('name', FRAMES)

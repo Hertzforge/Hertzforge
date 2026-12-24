@@ -124,5 +124,5 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`
-- series: `series.load`, `series.sign`, `series.decline`, `series.unload`, `series.start`, `series.release`, `series.put_aside`
+- series: `series.build`, `series.load`, `series.sign`, `series.decline`, `series.unload`, `series.start`, `series.release`, `series.put_aside`
 - calibrate: `calibrate.acknowledge`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.review`
