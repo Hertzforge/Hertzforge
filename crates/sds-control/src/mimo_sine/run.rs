@@ -1029,6 +1029,10 @@ impl Actor {
         }
         let rep = match r {
             Ok(rep) => rep,
+            Err(ServiceError::Overload(_)) => {
+                self.finish_from_engine();
+                return;
+            }
             Err(e) => {
                 self.fault(&format!("identification failed: {e}"));
                 return;
@@ -2060,6 +2064,8 @@ impl Actor {
                 } else {
                     ("aborted", "aborted")
                 };
+                // An input overload stops the station at once: there is no ramp.
+                let ramp = ramp.filter(|_| !matches!(o, Outcome::InputOverload { .. }));
                 self.end(name, phase, Some(trip), Some(message), ramp);
             }
         }
@@ -2126,6 +2132,17 @@ impl Actor {
                 t["vpk"] = num(sig(vpk));
                 t["abort_vpk"] = num(s.drives.get(d).map_or(f64::NAN, |x| x.abort_vpk));
                 format!("Aborted: drive {ch} reached its abort at {hz} Hz.")
+            }
+            Outcome::InputOverload { channel } => {
+                let o = self.svc.as_ref().and_then(|s| s.input_overload());
+                t["kind"] = json!("input_overload");
+                t["channel"] = json!(channel);
+                t["value"] = o.map_or(Value::Null, |o| num(sig(o.value)));
+                t["limit"] = o.map_or(Value::Null, |o| num(sig(o.limit)));
+                o.map_or_else(
+                    || format!("Aborted: input overload on channel {channel}."),
+                    |o| crate::twr::engine::sentence(&o.to_string()),
+                )
             }
             Outcome::Kinematic { control } => {
                 let c = control as usize;

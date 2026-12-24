@@ -522,3 +522,45 @@ async fn mimo_sine_a_sweep_stopped_part_way_counts_no_sweep_done() {
     assert_eq!(end["end"]["outcome"], "operator_stop", "{}", end["end"]);
     assert_eq!(end["sweeps"], json!({"done": 0, "of": 1}));
 }
+
+/// A run on the four by four whose second control can read no more than `range` g: its end.
+async fn ended_in_range(range: f64) -> (Client, Value) {
+    let mut c = client().await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let mut rows = msine::rows(4, 0, 4);
+    rows[1]["range_max"] = json!(range);
+    let set = json!({"revision": rev, "channels": rows});
+    c.ok("channels.set", set).await;
+    let test = dwell(80.0, 4.0);
+    let cfg = config("sine-linear-4x4", 4, 0, 4, test, "matrix");
+    let end = msine::run_to_end(&mut c, cfg).await;
+    (c, end)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mimo_sine_an_input_overload_ends_the_run_as_a_trip() {
+    // In range at the identification's level, and not at the test's.
+    let (c, state) = ended_in_range(0.95).await;
+    let end = &state["end"];
+    assert_eq!(end["outcome"], "aborted", "{end}");
+    assert_eq!(state["phase"], "aborted");
+    let trip = &end["trip"];
+    assert_eq!(trip["kind"], "input_overload", "{end}");
+    assert_eq!(trip["channel"], 2);
+    assert_eq!(trip["limit"], 0.931);
+    assert!(trip["value"].as_f64().unwrap() >= 0.931, "{end}");
+    assert_eq!(end["ramp_s"], Value::Null, "the station stopped at once");
+    let words = end["message"].as_str().unwrap();
+    assert!(words.contains("channel 2"), "{words}");
+    assert!(state["identification"]["passed"] == true, "{state}");
+    drop(c);
+
+    // The identification reads the same ranges.
+    let (_c, state) = ended_in_range(0.001).await;
+    let end = &state["end"];
+    assert_eq!(end["outcome"], "aborted", "{end}");
+    assert_eq!(end["trip"]["kind"], "input_overload", "{end}");
+    assert_eq!(state["identification"], Value::Null);
+}

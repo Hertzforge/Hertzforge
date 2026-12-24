@@ -74,7 +74,7 @@ would answer now, and changes nothing.
 
 | Mode | What the Test Does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run. One gauge that disagrees by itself does, for a review before the run drives: the identification was measured through it. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run. One gauge that disagrees by itself does, before the run drives: the identification was measured through it. A person goes on with a name and a reason, as past any other hold; an agent's Proceed does not. |
 | Step | Uses the model in place of the identification. The schedule is the test's own. |
 | Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
 
@@ -135,6 +135,11 @@ too. A gauge the model does not hold is not read, and the card and the record sa
 Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
 their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
 refused.
+
+The holds are kept in one register for every kind of test, in `model_holds` under the service's data
+root. A hold raised in MIMO Random on a channel this test uses is met here, and one raised here is met
+there, in Mixed Mode and in TWR. What a hold follows, and when one is not met, is in
+[mimo-random.md](mimo-random.md), "Starting From a Stored Model".
 
 A response limit of the test, or its abort line, ends a burst too. The burst is judged against them
 at the end of each segment, since they are read on a spectrum, and the run holds for a person. A

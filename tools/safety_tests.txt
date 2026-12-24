@@ -388,6 +388,8 @@ sds-control             tests/srs_sim_run.rs                   a_displacement_ce
 sds-control             tests/random_protocol.rs               a_kinematic_abort_trips_during_system_identification      kinematic      the kinematic abort through the protocol
 sds-control             tests/mimo_setup_fields.rs             the_article_and_moving_mass_decide_whether_the_shaker_can_carry_the_test  kinematic  the multiple-output shaker rating check
 hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_control_past_its_shakers_rating_ends_the_run  kinematic  a multiple-drive sine control past its shaker's rating ends the run
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_an_input_at_the_end_of_its_range_ends_the_run_and_names_the_channel  overload  a multiple-drive sine input at the end of its range stops the station at once
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_an_input_overload_ends_the_identification_too  overload  an input at the end of its range ends a multiple-drive sine identification
 
 # ------------------------------------------------------------------ divergence
 hertzforge-dsp          tests/control.rs                       servo_never_diverges_on_noisy_plant                       divergence     the level servo does not diverge on noise
@@ -671,6 +673,7 @@ hertzforge-playback     tests/run.rs                           a_panic_on_the_lo
 sds-control             tests/playback_sim_run.rs              the_service_refuses_what_its_checks_refuse                checked-input  the control service refuses an unchecked, failing or changed drive file before anything is driven
 sds-control             tests/playback_sim_run.rs              a_stop_ramps_and_an_abort_zeroes                          abort-to-zero  a Playback abort through the service zeroes the drive with the emergency stop; a stop ramps
 sds-control             tests/mimo_sine_sim_run.rs             mimo_sine_a_stop_ramps_every_drive_down_and_an_abort_ends_at_once  stop-ramp  a multiple-drive sine stop ramps every drive down through the control service
+sds-control             tests/mimo_sine_sim_run.rs             mimo_sine_an_input_overload_ends_the_run_as_a_trip       overload  a multiple-drive sine input overload is told as the trip that ended the run
 sds-control             tests/mimo_sine_protocol.rs            mimo_sine_the_shutdown_ends_a_driving_run_with_its_ramp   stop-ramp      the shutdown ends a multiple-drive sine run with its ramp
 sds-control             tests/mimo_sine_protocol.rs            mimo_sine_a_run_nobody_holds_control_of_ends_in_the_safe_stop  dropped-controller  a multiple-drive sine run nobody holds ends in the safe stop
 sds-control             tests/mimo_sine_law_check.rs           mimo_sine_an_unchecked_law_file_is_refused_on_hardware_and_taken_on_the_simulator  arm-gate  an unchecked multiple-drive sine law file never arms on hardware

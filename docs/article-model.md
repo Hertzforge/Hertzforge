@@ -729,6 +729,8 @@ writer must refuse to write them.
 A test module that is wired to the model reads it through `hertzforge_article_model::adapt`, on its
 own lines. The modes are those of [mimo-random.md](mimo-random.md) and [random.md](random.md),
 "Starting From a Stored Model". Every module below can also store what it identified as a model.
+They share one set of rules for the check and its holds, and one register of holds, so a hold raised in
+one kind of test is met in the others on the same channels.
 
 | Module | Modes | What the Model Replaces | What It Does Not |
 |---|---|---|---|

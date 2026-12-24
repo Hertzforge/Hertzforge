@@ -144,7 +144,7 @@ simulator: on the screen in the Schedule section, and through the control servic
 messages. On a hardware station a Mixed Mode test can store a model and compare with one, and it
 identifies for itself. Storing, loading, the three modes, the check, its verdicts and what only a
 person may do are Random's: see [random.md](random.md), "Starting From a Stored Model". So are the
-holds, the check after the run, and the one check that serves between two tests of a series. A
+holds, which all these tests keep in one register, the check after the run, and the one check that serves between two tests of a series. A
 person's words are a person's here too, a run plays three check bursts at most, and the check burst
 is the identification's noise alone, with no tone on it, before a run and after it. Its peak is held
 to the floor's at full level, with nothing counted for the tones.

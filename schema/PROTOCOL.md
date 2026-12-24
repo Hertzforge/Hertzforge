@@ -3875,10 +3875,10 @@ what every index on the wire counts.
 | `mimo_random.identification.save` | `{"path"}` | after identification | `{"identification"}` |
 | `mimo_random.identification.load` | `{"path"}` | `configured` | `{"identification"}` |
 | `mimo_random.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured` | `{"model"}` |
+| `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured` | `{"model"}` |
 | `mimo_random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mimo_random.model.check` | `{}` | `review`, `model_check` | status |
-| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` or `earlier_hold` | status |
+| `mimo_random.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` or `earlier_hold` | status |
 | `mimo_random.reference.build_breakpoints` | see "MIMO Random Reference" | any | the reference result |
 | `mimo_random.reference.build_rigid_body` | as there | any | the rigid-body result |
 | `mimo_random.reference.validate` | as there | any | the reference result |
@@ -3904,7 +3904,10 @@ A stored model (`docs/article-model.md`) keeps an identification with the test a
 channels and the station it was measured on. All of these methods but
 `mimo_random.model.preview`, which is open to every connection, need control;
 `mimo_random.model.acknowledge`, and `untouched` in a load or a preview, are a person's
-(`person_only` for an agent).
+(`person_only` for an agent). `operator` is that person's own name, typed for that word: needed by
+`acknowledge`, and by a load with `untouched`. Without a name that can be read the call is refused
+`no_name`, and the seat's name does not do. Every `path` is a full path on the computer that runs the
+test, `bad_params` otherwise.
 
 - **`mimo_random.model.store`** writes the identification this run measured into the new folder
   `path`, as a model of the kind `stored_from_test`. `identity` is what the service cannot know:
@@ -4032,6 +4035,7 @@ each change of it:
 | `check_seconds` | How long the check bursts have driven the test article, s. A burst that a stop, an abort or a limit cut short counts for the time it drove |
 | `acknowledged` | `{"by","seat","at_unix","reason","closes","recorded_in"}` or null. `by` is the name the person typed and `seat` what answered. `closes` names every hold the word closed, the oldest first, each `{"seq","run_uid","folder"}`, with a null `seq` for one in no ledger. `recorded_in` lists the files that have it, the model's ledger when it could be written and the service's register of holds; empty when a person let the run identify in its own way |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
+| `refresh`, `not_checked`, `time`, `burst`, `playing` | As in "Random Stored Models" above. `burst` has besides `drives`, each drive's `{"channel","rms","peak"}`; `drive_v` is the loudest of them, and `seconds` is this station's own once the run is armed |
 
 | `verdict` | What the run does |
 |---|---|
@@ -6336,6 +6340,7 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
 | `limit_channel` | `channel`, `measured`, `limit` |
 | `drive_vpk` | `channel`, `vpk`, `abort_vpk` |
 | `watchdog` | Sine's |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the channel's `range_max`), in its unit: any channel, before any tick is computed from the sample. The station is stopped at once, so `ramp_s` is null |
 | `oscillator_range` | `requested_hz`, `fs_hz` |
 | `divergence` | `capped_s`, `cap` (`step`, `rise` or `rotation`) |
 | `law_fault` | `reason`, `consecutive` |
@@ -6424,8 +6429,8 @@ Event topics:
   this frequency and level (`reference_phase_deg` null without `phase_specified`), `error_db` (`20 log10(amplitude / reference)`, null until both are
   known), `phase_error_deg` (the tracked phase less the reference's, in (-180, 180]; null without
   `phase_specified`), `notch_depth_db` (how far the reference the controls are judged against sits under
-  the reference, dB, 0 when none) and `overload` (false in this version: the module does not read
-  an input's overload).
+  the reference, dB, 0 when none) and `overload` (false: an input that reaches 98 % of its
+  range ends the run, trip `input_overload`).
 - `limits`: every limit channel: its tracked `amplitude` and `phase_deg`, its `bound` here and
   `margin_db` (`20 log10(amplitude / bound)`, negative under it).
 - `drives`: every drive as played: `vpk` its amplitude, `phase_deg` its phase relative to the
