@@ -843,6 +843,49 @@ fn a_mimo_share_of_time_is_counted_loop_by_loop() {
     assert_eq!(result(&v, SHARE), "not_judged", "{v:#}");
 }
 
+/// What one control of two lost is not made up for by the other.
+#[test]
+fn a_control_without_its_readings_leaves_the_run_not_judged() {
+    let m = Made::mimo("lost", 2.0);
+    let two = vec![2, 2];
+    let reference = |low: [f64; 4]| {
+        m.result(
+            "reference",
+            &[("alarm_lower", two.clone()), ("alarm_upper", two.clone())],
+            &[[low.to_vec(), low.map(|v| v * 4.0).to_vec()].concat()],
+        );
+    };
+    let index = json!({"loop_index": 1, "at_full_level": true}).to_string() + "\n";
+    reference([0.5; 4]);
+    std::fs::write(m.at("results/control_spectra.jsonl"), &index).unwrap();
+    std::fs::write(m.at("results/drive_spectra.jsonl"), &index).unwrap();
+    let share = |values: [f64; 4]| {
+        m.result(
+            "control_spectra",
+            &[("values", two.clone())],
+            &[values.to_vec()],
+        );
+        let v = verdict_of(&m.dir, json!({"time_percent": 90}));
+        result(&v, SHARE).to_owned()
+    };
+    assert_eq!(share([1.0; 4]), "pass");
+    assert_eq!(share([1.0, 1.0, 1.0, f64::NAN]), "not_judged");
+    assert_eq!(share([1.0, 1.0, f64::NAN, f64::NAN]), "not_judged");
+    reference([0.5, 0.5, f64::NAN, f64::NAN]);
+    assert_eq!(share([1.0; 4]), "not_judged");
+
+    // A control of the setup that the outcome does not judge.
+    let mut setup: Value =
+        serde_json::from_slice(&std::fs::read(m.at("setup.json")).unwrap()).unwrap();
+    setup["resolved"]["channels"]["controls"] =
+        json!([{"channel": 1, "label": "1Z"}, {"channel": 3, "label": "3Z"}]);
+    put(m.at("setup.json"), &setup);
+    let v = verdict_of(&m.dir, json!({}));
+    assert_eq!(v["verdict"], "not_judged", "{v:#}");
+    let why = v["reasons"].to_string();
+    assert!(why.contains("3Z") && !why.contains("1Z"), "{why}");
+}
+
 /// Random's time in stretches of one control average (100 frames of 128 samples, 12.5 s): a
 /// response 6 dB up in the last quarter is out there and nowhere else.
 #[test]

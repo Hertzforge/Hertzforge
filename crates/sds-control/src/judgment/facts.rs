@@ -79,6 +79,29 @@ pub fn read(folder: &Path, terms: &Terms) -> Result<Facts, String> {
             });
         }
     }
+    // A control the outcome leaves out is one nothing was judged of. Under virtual control the
+    // outcome judges degrees of freedom, not the gauges of the setup.
+    let resolved = &setup["resolved"];
+    if f.module == "mimo_random" && resolved["space"]["kind"] != "virtual" {
+        for c in resolved["channels"]["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let channel = c["channel"].as_u64().map(|c| c as u32);
+            if f.controls.iter().all(|s| s.channel != channel) {
+                f.controls.push(Share {
+                    label: c["label"].as_str().map_or_else(
+                        || format!("channel {}", channel.unwrap_or(0)),
+                        str::to_owned,
+                    ),
+                    channel,
+                    judged: 0,
+                    within: 0,
+                });
+            }
+        }
+    }
     let log = lines_of(&folder.join("log.jsonl"));
     let at_level = log
         .as_ref()
@@ -255,27 +278,40 @@ fn count(array: &Value) -> usize {
         .product()
 }
 
-/// The percent of lines of `m` inside `low` to `high`, of those with a line to judge by.
-fn percent_inside(m: &[f64], low: &[f64], high: &[f64]) -> Option<f64> {
+/// The percent of lines of `m` inside `low` to `high`, of those with a line to judge by. A
+/// line that has one and no reading leaves the whole not judged.
+fn percent_inside(m: &[f64], low: &[f64], high: &[f64]) -> Result<f64, String> {
     let (mut judged, mut within) = (0usize, 0usize);
     for ((m, lo), hi) in m.iter().zip(low).zip(high) {
-        if !m.is_finite() || !(lo.is_finite() || hi.is_finite()) {
+        if !(lo.is_finite() || hi.is_finite()) {
             continue;
+        }
+        if !m.is_finite() {
+            return Err("a line of a control has no reading".into());
         }
         judged += 1;
         within += usize::from(!(*m < *lo || *m > *hi));
     }
-    (judged > 0).then(|| 100.0 * within as f64 / judged as f64)
+    if judged == 0 {
+        return Err("a control has no line with an alarm line".into());
+    }
+    Ok(100.0 * within as f64 / judged as f64)
 }
 
 /// How far `m` goes over `ceiling`, dB, on the worst line.
 fn over_db(m: &[f64], ceiling: impl Iterator<Item = f64>) -> Result<f64, String> {
-    m.iter()
-        .zip(ceiling)
-        .filter(|(m, c)| m.is_finite() && c.is_finite() && *c > 0.0)
-        .map(|(m, c)| 10.0 * (m.max(f64::MIN_POSITIVE) / c).log10())
-        .reduce(f64::max)
-        .ok_or_else(|| "no line of it has a limit and a reading".into())
+    let mut worst: Option<f64> = None;
+    for (m, c) in m.iter().zip(ceiling) {
+        if !(c.is_finite() && c > 0.0) {
+            continue;
+        }
+        if !m.is_finite() {
+            return Err("a line of it has a limit and no reading".into());
+        }
+        let over = 10.0 * (m.max(f64::MIN_POSITIVE) / c).log10();
+        worst = Some(worst.map_or(over, |w| w.max(over)));
+    }
+    worst.ok_or_else(|| "no line of it has a limit and a reading".into())
 }
 
 // ---- MIMO Random -------------------------------------------------------------------------
@@ -313,9 +349,8 @@ fn mimo_stretches(folder: &Path) -> Stretches {
             .chunks(lines)
             .zip(low.chunks(lines))
             .zip(high.chunks(lines))
-            .filter_map(|((m, lo), hi)| percent_inside(m, lo, hi))
-            .reduce(f64::min)
-            .ok_or("no control line has an alarm line")?;
+            .map(|((m, lo), hi)| percent_inside(m, lo, hi))
+            .try_fold(100.0, |least: f64, p| p.map(|p| least.min(p)))?;
         out.push(least);
     }
     Ok(out)
@@ -490,7 +525,7 @@ fn random_stretches(
                     };
                 }
             }
-            out.push(percent_inside(&whole, &low, &high).ok_or("no line has an alarm line")?);
+            out.push(percent_inside(&whole, &low, &high)?);
             // The last stretch ends with full level, so no time is left out.
             at = if at + long < to && at + 2 * long > to {
                 to - long
