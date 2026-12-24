@@ -45,8 +45,10 @@ are on one frame and cover one band.
 
 **The plan.** `plan.rows` is the table of levels in the order they are played, each with its
 response against the highest test, its time and its exposure. `plan.time_s`, `plan.full_level_s` and
-`plan.ceiling_s` are the totals. The noise floor, the added half steps and a level tried again are
-not planned.
+`plan.ceiling_s` are the totals, with one closing survey. `plan.longest_s` is the time with the
+longest wait for the article after the climb, all of it at the survey's low level and inside the
+exposure budget: show both before the run is started. The noise floor, the added half steps and a
+level tried again are not planned.
 
 From the second opening survey on, each level still to come has its prediction in `predicted`: the
 response of every gauge, each drive's rms and share of its ceiling, the shaker ratings, the notches
@@ -60,7 +62,8 @@ is in every state, so it is there at the end when no model was stored.
 **The clock.** `clock.elapsed_s` is the time since the start, holds included. The state goes out a few
 times a second at most and not at all during a hold, so count on from `clock.started_unix` between
 states. `clock.driven_s` is the time the drives were on and `clock.left_s` the drive still to come,
-with the half steps the run has added.
+with the half steps the run has added. Once a closing survey has not matched, `left_s` is the most its
+repeats may still take.
 
 **The burst that is playing.** `playing` has its level, which of its entry levels it is at, the frames
 averaged and to come, the reading nearest to a cut, and its prediction. `level_db` is the level at
@@ -100,15 +103,18 @@ configured it is three times the plan.
 ended it. After an abort `end.stopped_at` says how far into its frame the station was.
 
 **The closing survey.** An article that softens with level can take a while to come back after the
-top level. A closing survey that does not match the opening one is therefore taken again while each
-reads nearer to it, up to six in all and within the exposure budget. `closing.surveys` says how many
-were taken and `closing.after_s` how many seconds after the climb the last one began.
+top level. A closing survey that does not match the opening one is therefore taken again until one
+does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
+A run whose article does not match can thus take five minutes longer. The repeats are at the
+survey's low level, they count toward the exposure budget, and each of them is in the stored model's
+exposure table. `closing.message` says what they came to. `closing.surveys` says how many were taken
+and `closing.after_s` how many seconds after the climb the last one began.
 
 | `closing.verdict` | Label | Meaning |
 |---|---|---|
 | `current` | Unchanged by This Run | The last survey matches the opening one. When it took several, the message says how long the article needed |
-| `coming_back` | Still Coming Back | It does not match yet, and was still getting nearer. Let the article rest and check the model again |
-| `drifted`, `changed` | Drifted, Changed by This Run | It does not match, and has stopped getting nearer |
+| `coming_back` | Not Back Within the Time Allowed | None matched, and the article is not shown to be changed: it moved toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again |
+| `drifted`, `changed` | Drifted, Changed by This Run | None matched in all the time allowed, and the article did not come nearer in it |
 | `not_judged_setup`, `not_judged_burst` | Not Judged | An input or a drive changed, or the averages scatter as much as the difference read |
 
 ## Holds

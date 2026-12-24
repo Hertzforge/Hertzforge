@@ -85,6 +85,8 @@ pub struct Facts {
     pub budget_s: f64,
     /// `(time_s of one survey, time_s of one burst)`, as planned.
     pub planned_s: (f64, f64),
+    /// The most closing surveys the time allowance covers.
+    pub most_closings: usize,
 }
 
 impl Facts {
@@ -113,6 +115,9 @@ impl Facts {
             ceiling_db: c.ceiling_db(),
             ladder_db: c.ladder_db.clone(),
             budget_s: r.plan.budget_s,
+            most_closings: c
+                .survey
+                .most_closings(time(|p| matches!(p, PlanPart::ClosingSurvey))),
             planned_s: (
                 time(|p| !matches!(p, PlanPart::Level(_))),
                 time(|p| matches!(p, PlanPart::Level(_))),
@@ -243,6 +248,7 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
         "budget_from": if c.exposure_budget_s.is_some() { "configuration" } else { "plan" },
         "rows": rows,
         "time_s": num(plan.time_s), "full_level_s": num(plan.full_level_s),
+        "longest_s": num(plan.time_s + plan.closing_extra_s),
         "ceiling_s": num(plan.ceiling_s),
         "monitors_without_limit": plan.monitors_without_limit,
     })
@@ -567,6 +573,15 @@ pub fn highest_db(m: &ModelFinder, f: &Facts) -> Option<f64> {
         .map(|db| db - f.ceiling_db)
 }
 
+/// Seconds of the surveys to come: one closing survey until one did not match, and from
+/// then on the most the wait for the article may still take.
+fn surveys_left_s(m: &ModelFinder, f: &Facts) -> f64 {
+    match m.closings().len() {
+        0 => 3usize.saturating_sub(m.opening().len()) as f64 * f.planned_s.0,
+        n => f.most_closings.saturating_sub(n) as f64 * f.planned_s.0,
+    }
+}
+
 /// The members of the state that are read from the engine.
 pub fn measured_json(
     m: &ModelFinder,
@@ -598,9 +613,8 @@ pub fn measured_json(
     let left = if over {
         0.0
     } else {
-        let surveys_left = 3usize.saturating_sub(surveys.len()) as f64;
         let levels_left = if climbing { to_come.len() } else { 0 } as f64;
-        surveys_left * f.planned_s.0 + levels_left * f.planned_s.1
+        surveys_left_s(m, f) + levels_left * f.planned_s.1
     };
     out.insert(
         "progress".into(),
@@ -615,7 +629,7 @@ pub fn measured_json(
     });
     let surveys_left = match over {
         true => 0.0,
-        false => 3usize.saturating_sub(surveys.len()) as f64 * f.planned_s.0,
+        false => surveys_left_s(m, f),
     };
     out.insert(
         "clock".into(),
@@ -727,17 +741,32 @@ fn closing_json(f: &Facts, c: &Closing) -> Value {
     let after = words::seconds(c.after_s());
     if c.coming_back {
         v["verdict"] = "coming_back".into();
-        v["label"] = "Still Coming Back".into();
+        v["label"] = "Not Back Within the Time Allowed".into();
         v["message"] = format!(
-            "The article had not come back from the climb {after} after it. The \
-                 closing surveys were getting nearer to the opening one and none matched it. \
-                 Check the model again once the article has rested."
+            "The article was not back within the time allowed: no closing survey up to {after} \
+             after the climb matched the opening one. That does not show that the climb changed \
+             it. Let it rest and check the model again."
         )
         .into();
     } else if c.taken.len() > 1 && v["verdict"] == "current" {
         v["message"] = format!(
             "The closing survey taken {after} after the climb matches the opening \
                  one. The article needed that time to come back."
+        )
+        .into();
+    } else if matches!(c.last().1.verdict, Judged::Drifted | Judged::Changed) {
+        let said = v["message"].as_str().unwrap_or_default();
+        v["message"] = format!("{said} It did not come nearer to it in {after}.").into();
+    }
+    if c.taken.len() > 1 {
+        let said = v["message"].as_str().unwrap_or_default();
+        let sum = |of: fn(&SurveyRecord) -> f64| c.taken.iter().map(|(r, _)| of(r)).sum::<f64>();
+        v["message"] = format!(
+            "{said} The {} closing surveys were {:.0} seconds of low-level drive, {:.1} seconds at \
+             the ceiling by power.",
+            c.taken.len(),
+            sum(|r| r.time_s),
+            sum(|r| r.ceiling_s)
         )
         .into();
     }
@@ -1209,6 +1238,7 @@ mod tests {
             ladder_db: Vec::new(),
             budget_s: 1.0,
             planned_s: (0.0, 0.0),
+            most_closings: 3,
         }
     }
 
@@ -1321,11 +1351,20 @@ mod tests {
         };
         let v = said(&[Judged::Changed, Judged::Drifted], true);
         assert_eq!(v["verdict"], "coming_back");
-        assert_eq!(v["label"], "Still Coming Back");
+        assert_eq!(v["label"], "Not Back Within the Time Allowed");
         assert_eq!(v["surveys"], 2);
         assert_eq!(v["after_s"].as_f64(), Some(21.0));
         let v = said(&[Judged::Changed, Judged::Changed], false);
         assert_eq!(v["verdict"], "changed");
+        let message = v["message"].as_str().unwrap();
+        assert!(
+            message.contains("did not come nearer to it in 21"),
+            "{message}"
+        );
+        assert!(
+            message.contains("2 closing surveys were 42 seconds of low-level drive, 0.2 seconds"),
+            "{message}"
+        );
         let v = said(&[Judged::Changed, Judged::Current], false);
         assert_eq!(v["verdict"], "current");
         let message = v["message"].as_str().unwrap();

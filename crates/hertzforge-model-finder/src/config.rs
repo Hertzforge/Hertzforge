@@ -75,8 +75,20 @@ pub struct SurveySettings {
     /// A gauge near its limit may keep the survey this far under its level, dB. Further
     /// under, a control reads low or a limit is wrong, and the search stops.
     pub most_short_db: f64,
-    /// The most closing surveys, one after the other, while the article comes back.
-    pub most_closing: usize,
+    /// How long the closing survey is taken again while it does not match, in seconds of
+    /// drive with the first one counted. Three are taken at least.
+    pub closing_allowance_s: f64,
+}
+
+/// The closing surveys the time allowance covers when each of them is long.
+const LEAST_CLOSINGS: usize = 3;
+
+impl SurveySettings {
+    /// The most closing surveys that are taken when one takes `survey_s` seconds.
+    pub fn most_closings(&self, survey_s: f64) -> usize {
+        let fit = self.closing_allowance_s / survey_s.max(f64::MIN_POSITIVE);
+        (fit as usize).max(LEAST_CLOSINGS)
+    }
 }
 
 /// The limit on the measured response at every line.
@@ -287,7 +299,7 @@ impl FinderConfig {
                 most_step_db: 10.0,
                 most_rise_db: 40.0,
                 most_short_db: 12.0,
-                most_closing: 6,
+                closing_allowance_s: 300.0,
             },
             growth_cap_db: 3.0,
             bands: VerdictBands::default(),
@@ -499,8 +511,8 @@ impl FinderConfig {
             finite(s.start_vrms)
                 && finite(s.tolerance_db)
                 && s.max_steps >= 1
-                && s.most_closing >= 1,
-            "the survey's start level, tolerance and number of steps must be above zero",
+                && finite(s.closing_allowance_s),
+            "the survey's start level, tolerance, number of steps and closing time must be above zero",
         )?;
         need(
             finite(s.most_step_db)
