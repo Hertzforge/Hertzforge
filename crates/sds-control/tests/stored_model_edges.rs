@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use support::stored_model::{
     self, assert_holds, moved, reading, start, start_and_check, wait, with_after, Bench, Kind,
     Seated, BAND, FS, NPTS,
@@ -211,4 +211,43 @@ async fn a_hold_raised_after_the_load_is_met_by_the_check() {
     let m = reading(&mut c).await;
     assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
     assert_holds(&mut c, &m).await;
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+    }
+}
+
+/// Another model in the folder while a run is under way: what the run says of its own model is
+/// not written beside the other, whose ledger and hold stay as they were.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_given_another_model_keeps_that_models_ledger() {
+    let b = Bench::new(&RANDOM, "replaced");
+    let hash = b.store(&b.original()).await;
+    let other = Bench::new(&RANDOM, "replacement");
+    with_an_open_hold(&other).await;
+    let theirs = std::fs::read(other.dir.join("models/bracket.ledger.json")).unwrap();
+    let ledger = b.dir.join("models/bracket.ledger.json");
+
+    let mut c = b.service(&b.original()).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    std::fs::remove_dir_all(b.model()).unwrap();
+    copy_folder(&other.model(), &b.model());
+    std::fs::write(&ledger, &theirs).unwrap();
+    c.done("model.check", json!({})).await;
+    let m = reading(&mut c).await;
+    assert_eq!(m["hold"]["because"], json!(["ledger_unusable"]), "{m}");
+    c.done(
+        "model.acknowledge",
+        json!({"reason": "The structure is the one that was measured"}),
+    )
+    .await;
+    wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    let log = c.done("log", json!({})).await.to_string();
+    end(&mut c, "abort").await;
+    assert!(log.contains("holds another model now"), "{log}");
+    assert_eq!(std::fs::read(&ledger).unwrap(), theirs);
 }

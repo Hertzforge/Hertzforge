@@ -2022,6 +2022,19 @@ pub fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
     }
 }
 
+/// Refuse a folder that was given another model since this one was read from it: the ledger
+/// beside it, and the mark in it, are that model's.
+fn still_holds(dir: &Path, model: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(dir.join(HEADER_FILE)).unwrap_or_default();
+    match hertzforge_article_model::content_hash(&text) {
+        Ok(now) if now != model => Err(format!(
+            "{} holds another model now, {now}, so its ledger is not this model's",
+            dir.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Add an entry to a model's ledger, made when there is none, and count it in the folder's
 /// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
 /// folder could not be marked when it could not.
@@ -2033,6 +2046,7 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
     // later one would write over it. A disk that takes no locks is written all the same.
     let one_at_a_time = std::fs::File::open(dir.join(HEADER_FILE)).ok();
     let _held = one_at_a_time.as_ref().map(std::fs::File::lock);
+    still_holds(dir, model)?;
     let path = ledger_path(dir);
     if read_ledger(dir, model)?.is_none() {
         let new = Ledger::new(model).map_err(|e| e.to_string())?;
@@ -2048,6 +2062,7 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
 /// that the next entry starts a new one. Answers what was wrong with it, and where it is now
 /// when there was a file. `None` when nothing is wrong with it by now.
 pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
+    still_holds(dir, model)?;
     let Err(why) = read_ledger(dir, model) else {
         return Ok(None);
     };
@@ -2116,6 +2131,22 @@ mod tests {
         let kept = read_ledger(&dir, m.content_hash()).unwrap().unwrap();
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(kept.entries.len(), 40);
+    }
+
+    #[test]
+    fn no_ledger_is_begun_for_a_model_that_is_not_in_the_folder() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-other-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        let gone = format!("sha256:{}", "1".repeat(64));
+        let e = append(&dir, &gone, &l.entries[0]).unwrap_err();
+        let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(e.contains("holds another model now"), "{e}");
+        assert!(!begun);
     }
 
     #[test]
