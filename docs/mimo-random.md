@@ -583,6 +583,10 @@ their sensitivities, the transformations and the frequency grid are compared by 
 from a different setup is refused with a message to identify again or restore the setup. These are
 messages of the control service's protocol (`schema/PROTOCOL.md`).
 
+A saved set does not measure the article as it is now. So when a check of a stored model left a hold
+open on this setup, the run holds once the set is loaded, until a person acknowledges it with a reason.
+See "What a hold follows" below. With no hold open nothing changes.
+
 ### Starting From a Stored Model
 
 A stored model is an identification kept with the test article it was measured on: the design and
@@ -668,8 +672,8 @@ bursts at most, repeats included, and shows how many are left. The ledger says a
 change only once the run has taken up the model.
 
 **A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and
-the next run that would use the model holds for a person after its check, whatever the check reads
-and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
+the next run that would use a model on this setup holds for a person after its check, whatever the check
+reads and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
 The preview and the load say that a hold is open before the run starts, and name the unit and the run
 it was raised on, and the folder that run had the model from. Only a person's acknowledgment closes it.
 Compare uses nothing of the model and does not hold. The run says that it is an earlier hold
@@ -678,14 +682,27 @@ gain on the drives for one: the check then reads Current, and a person still ans
 check that was not judged and found nothing to look at, such as a lost gauge, leaves no hold open,
 because the next run plays its own burst and finds it again.
 
-**What a hold follows.** A hold belongs to the measurement and not to the folder. The service keeps it
-in the ledger beside the model and in a register of its own, in `model_holds` under its data root, and
-every folder with the same measurement meets it: an identification stored twice, also with another
-serial number or other words, a copy made before the first check or after it, and a link. A hold raised
-on a copy holds the original too, and stays when the copy is deleted. The words of the hold name the
-folder and the run that raised it, and a person's acknowledgment in any of the folders closes it for
-all. An identification may be stored more than once, and the answer then says where it already is. A
-model measured after the hold is another measurement and does not carry it.
+**What a hold follows.** A hold follows the article on its setup. The setup is the station's channels the
+test uses, its controls, limit channels and drives, and not what the channel table calls them. The
+service keeps the hold in the ledger beside the model and in a register of its own, in `model_holds`
+under its data root. While a hold is open:
+
+| The next run on the setup | What it does |
+|---|---|
+| Starts from a stored model, whichever folder or measurement it is, older or newer | Holds for a person after its check |
+| Loads a saved identification set | Holds for a person before anything is driven at level |
+| Identifies from scratch, or uses Compare | Goes on, since it measures the article as it is, and says that a hold is open and why |
+
+A person's acknowledgment closes it for the setup and for every folder of the measurement. The words of
+the hold name the folder and the run that raised it. A run that identifies closes nothing.
+
+A hold is not met in these cases: the article is taken to other channels and another measurement or a
+saved set is used; the service has a different data root, on another computer or in Simulate mode for
+instance, and so another register; or somebody with access to the disk edits both the ledger and the
+register, which are plain files. A saved set says nothing of the article it was measured on, so it is
+held only by a hold on the channels it is loaded on. The record of the run that raised a hold remains in
+that run's folder. The other way round, another article put on the same channels meets the hold until a
+person answers it.
 
 **A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
 it. The model's folder has a mark, `checked.json`, that it was checked. So the next run that would use
@@ -703,11 +720,9 @@ person's acknowledgment is taken when the register has it, and the run says whic
 in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
 register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
 is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
-could be written nowhere is kept for as long as the service runs. Compare is still offered.
-
-**What the service cannot see.** The ledger, the mark and the register are plain files. Somebody with
-access to the disk who edits both the ledger and the register can remove a hold. The record of the run
-that raised it remains in that run's folder.
+could be written nowhere is kept for as long as the service runs. One that only the ledger took is entered
+in the register at the next load of a stored model on the setup, also after a restart. Compare is still
+offered.
 
 **When no check could be judged.** Once the three bursts are spent without a verdict, a person may
 stop the run, or give a reason and let it identify in its own way. The model is then only compared

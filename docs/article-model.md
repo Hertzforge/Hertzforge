@@ -766,31 +766,48 @@ A run that would use a model whose ledger cannot be used holds for a person. The
 acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
 why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
 
-**The register of holds.** A hold is about what was measured and not about a folder, and a ledger is
-known to one folder only. So the control service also keeps every open hold itself, under its data
-root, in `model_holds/`: one file for each measurement, named by a digest of the run that measured
-it (`provenance.run.run_uid`) and the SHA-256 of `model.bin`. Models with one `content_hash` have
-these in common, and so has the same identification stored with other words about the article. The
-file has each hold with its ledger entry, the folder and the run it was raised on, and each
-acknowledgment with who gave it, the reason, the folder and the run.
+**The register of holds.** A ledger is known to one folder only, and a hold is about the article on its
+setup. So the control service also keeps every open hold itself, under its data root, in `model_holds/`:
+one file for each measurement, named by a digest of the run that measured it (`provenance.run.run_uid`)
+and the SHA-256 of `model.bin`. Models with one `content_hash` have a file in common, and so has the same
+identification stored with other words about the article. The file has each hold with its ledger entry,
+the folder and the run it was raised on and the station's channels that run used, and each
+acknowledgment with who gave it, the reason, the folder and the run. It also has the folders that a run
+was armed with and has not gone on from, so that a hold only the ledger could take is found later.
 
-- A hold is written to the ledger and to the register. Before a run uses a model the service looks in
-  both, so any folder of the measurement meets the hold: one stored a second time, a copy made before
-  the first check or after it, a folder that links to the files. It stays when the folder it was raised
-  on is deleted.
-- A person's acknowledgment in any of these folders closes the hold for all of them. It is taken only
-  when the register has it, and it goes into the ledger of that folder too when that can be written.
-- When the ledger cannot be written, the register alone has the hold. While the register cannot be
-  written, the service starts nothing from any stored model, since it could not keep a hold.
-- A register that cannot be read holds the run for a person, as a ledger that cannot be used does. It
-  is kept under another name when the new one is started.
-- A model measured again is another measurement and has no holds yet.
+**The rule.** A hold follows the article on its setup, and the measurement it was raised for. The setup
+is the station's channels the test uses: its controls, limit channels and drives. What the channel table
+calls them is no part of it, and tests that share a channel are on one setup. While a hold is open:
 
-The register is of one data root. A service with another one, on another computer for instance or in
-Simulate mode, which has its own under `simulate/`, knows only what the ledger beside the folder says. The mark and the register guard against what is lost,
-copied or stored twice. They are plain files: somebody with access to the disk who edits both the
-ledger and the register can remove a hold, and the service cannot see that. The record of the run that
-raised it stays in that run's folder.
+- A run in Step or Start at Level holds for a person after its check, from any folder of the
+  measurement (one stored a second time, a copy made before the first check or after it, a folder that
+  links to the files) and from any other model on the setup, measured before the hold or since.
+- A run with a saved identification set holds for a person before anything is driven at level.
+- A run that identifies from scratch is not held, since it measures the article as it is. Its status says
+  that the hold is open and why. It closes nothing.
+- A person's acknowledgment closes every hold of the measurement and of the setup. It is taken only when
+  the register has it, and it goes into the ledger of the model in use too when that can be written. The
+  hold stays when the folder it was raised on is deleted.
+
+What a hold does not follow:
+
+- An article taken to other channels. The service cannot tell that it is the same one, unless the run
+  uses the same measurement.
+- A loaded identification set while no hold is open on the channels in front. A set says nothing of the
+  article it was measured on, so it is judged by the setup it is loaded on and by nothing else.
+- Another data root. A service with one of its own, on another computer for instance or in Simulate
+  mode, which has its own under `simulate/`, knows only what the ledger beside the folder says.
+- Somebody with access to the disk who edits both the ledger and the register. They are plain files, and
+  the service cannot see that. The record of the run that raised the hold stays in that run's folder.
+
+The other way round, another article put on the same channels meets the hold until a person answers it.
+
+**When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
+the register cannot be written, the ledger alone has it, and the hold is entered in the register at the
+next load of any stored model on that setup, also after a restart. While the register cannot be
+written, the service starts nothing from any stored model, since it could not keep a hold. A register
+that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
+another name when the new one is started.
 
 Each entry:
 
