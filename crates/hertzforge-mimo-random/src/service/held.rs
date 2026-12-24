@@ -17,11 +17,10 @@ pub const CHECK_BURST_FRAMES_PER_DRIVE: usize = 4;
 /// The burst rises to its level in these steps, dB below it, one segment each. The
 /// response is looked at after each step before the next one.
 pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
-/// A response this many dB over what the model predicts at a step, and its own noise floor,
-/// ends the burst. It is asked only of a response the model predicts above that floor, which
-/// is what the channel read over the band with the drives off, right after the run was armed:
-/// under it the channel reads noise and not the test article. Its limit and every other
-/// protection hold either way.
+/// A response this many dB over what the model predicts at a step and its own noise floor
+/// together ends the burst, whichever of the two is larger. The floor is what the channel,
+/// a control or a limit, read over the band with the drives off, right after the run was
+/// armed, so noise by itself does not end one.
 pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
 
 /// The level a start at level begins at, dB.
@@ -54,7 +53,7 @@ fn worst_share(
 /// the band.
 fn over_prediction(measured: f64, predicted: f64, noise: f64) -> bool {
     let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
-    predicted > noise && measured > margin * predicted.hypot(noise)
+    measured > margin * predicted.hypot(noise)
 }
 
 /// What a burst recorded. Responses are the controls, then the limit channels.
@@ -532,14 +531,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_response_under_its_own_noise_floor_does_not_end_the_burst() {
+    fn a_response_far_over_its_prediction_and_its_noise_ends_the_burst() {
         // Ten dB is a factor of 3.16.
         assert!(over_prediction(3.2, 1.0, 0.0));
         assert!(!over_prediction(3.1, 1.0, 0.0));
-        // Where the model predicts under the floor the channel reads noise.
+        // Noise by itself does not end one, however little the model predicts.
         assert!(!over_prediction(1.0, 0.01, 1.0));
-        assert!(!over_prediction(100.0, 0.99, 1.0));
-        // Above it the rule stands, over the two together.
+        assert!(!over_prediction(3.1, 0.01, 1.0));
+        // A prediction under the floor turns nothing off.
+        assert!(over_prediction(3.2, 0.01, 1.0));
+        assert!(over_prediction(100.0, 0.99, 1.0));
+        // The two count together.
         assert!(over_prediction(4.6, 1.01, 1.0));
         assert!(!over_prediction(4.4, 1.01, 1.0));
     }
