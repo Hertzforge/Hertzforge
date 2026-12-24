@@ -262,6 +262,8 @@ export type MimoPhase =
 	| 'model_check'
 	/** The check's low-level burst is playing. */
 	| 'check_burst'
+	/** A saved identification set is loaded while a hold is open on the setup: a person goes on. */
+	| 'earlier_hold'
 	| 'gate_failed'
 	| 'prediction_exceeded'
 	| 'engaged'
@@ -329,6 +331,17 @@ export interface MimoStatus {
 	record?: RunRecordRef | null;
 	/** The stored model, present only when one is loaded. */
 	model?: MimoModelStatus;
+	/** A hold open on the setup of a run that uses no stored model, present only when there is one. */
+	setup_hold?: MimoSetupHold;
+}
+
+/** A hold that no person has answered on the run's setup. The run waits for it only when it was given a saved identification set. */
+export interface MimoSetupHold {
+	open_hold: MimoModelLedger['open_hold'];
+	because: ('earlier_hold' | 'ledger_unusable')[];
+	message: string;
+	waiting: boolean;
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
 }
 
 export interface MimoReport {

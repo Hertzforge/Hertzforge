@@ -49,6 +49,7 @@ import { missingList, summarize } from './summary';
 import { mimoLevelStatus } from './views/words';
 
 const EVENT = (JSON.parse(readFileSync(resolve(process.cwd(), '../schema/golden/event_mimo_random_model.json'), 'utf-8')) as { data: MimoModelEvent }).data;
+const HELD_SETUP = (JSON.parse(readFileSync(resolve(process.cwd(), '../schema/golden/event_mimo_random_setup_hold.json'), 'utf-8')) as { data: MimoStatus }).data;
 const PREVIEW = (JSON.parse(readFileSync(resolve(process.cwd(), '../schema/golden/response_mimo_random_model_preview.json'), 'utf-8')) as { result: { preview: MimoModelPreview } }).result.preview;
 const HASH = EVENT.model.content_hash;
 const PATH = EVENT.model.path;
@@ -385,6 +386,23 @@ describe('the store with a stored model', () => {
 		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'The mass is intended' } });
 	});
 
+	it('goes on past a hold on the setup only with a reason, and only while the run waits for one', async () => {
+		const { mimo, on, sent } = await screen();
+		on({ state: 'running', phase: 'sysid', setup_hold: { ...HELD_SETUP.setup_hold!, waiting: false } });
+		expect(await mimo.acknowledgeSetupHold('It was looked at')).toBe(false);
+		expect(mimo.setupHoldWhy).toMatch(/does not wait/);
+		on({ state: 'review', phase: 'earlier_hold', setup_hold: structuredClone(HELD_SETUP.setup_hold!) });
+		expect(mimo.step).toBe('predict');
+		expect(mimo.actions.proceed).toMatchObject({ visible: true, enabled: false });
+		expect(mimo.actions.proceed.reason).toMatch(/earlier hold is open on this setup/);
+		expect(mimo.setupHoldWhy).toBeNull();
+		expect(await mimo.acknowledgeSetupHold('  ')).toBe(false);
+		expect(sent).toEqual([]);
+		expect(await mimo.acknowledgeSetupHold(' It was looked at ')).toBe(true);
+		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'It was looked at' } });
+		expect(mimoLevelStatus(HELD_SETUP)).toEqual({ mark: 'hold', text: 'Held: an earlier hold on this setup was not acknowledged', tone: 'warn' });
+	});
+
 	it('offers no second check while a person is waited for, and none past the last', async () => {
 		const { mimo, on, sent } = await screen();
 		on({ state: 'review', phase: 'model_check', model: structuredClone(EVENT.model) });
@@ -533,7 +551,7 @@ describe('the words of a stored model', () => {
 
 	it('says which hold is open before a run, why it held and what it does to the next', () => {
 		const h = PREVIEW.ledger.open_hold!;
-		expect(openHoldWords(h)).toBe('A check of the model in /home/operator/hertzforge/models/bracket read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run that uses this measurement, from any folder, holds for a person after its check, whatever that reads and whichever unit is on the station.');
+		expect(openHoldWords(h)).toBe('A check of the model in /home/operator/hertzforge/models/bracket read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run from a stored model on this setup holds for a person after its check, whichever model it uses and whatever that reads.');
 		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^A check of the model in \/home\/operator\/hertzforge\/models\/bracket read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
 	});
 

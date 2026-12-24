@@ -461,6 +461,8 @@ export class MimoState {
 			'engage',
 			s?.phase === 'gate_failed'
 				? 'A gate failed at identification. Engage only through an override, on the Predict page.'
+				: s?.phase === 'earlier_hold'
+					? 'An earlier hold is open on this setup. Acknowledge it on the Predict page, or stop the run.'
 				: s?.phase === 'model_check'
 					? s.model?.waiting === 'acknowledge'
 						? 'The check of the stored model holds the run for a person. Acknowledge it on the Predict page, or stop the run.'
@@ -641,6 +643,20 @@ export class MimoState {
 	get modelAcknowledgeWhy(): string | null {
 		if (this.status?.phase !== 'model_check' || !this.modelNeedsReason) return 'The run does not wait for a reason.';
 		return this.seatWhy('go on past the check');
+	}
+
+	/** Why a hold on the setup cannot be answered here, or null while the run waits for a reason. */
+	get setupHoldWhy(): string | null {
+		if (!this.status?.setup_hold?.waiting) return 'The run does not wait for a reason.';
+		return this.seatWhy('go on past the hold');
+	}
+
+	/** Go on with a loaded identification set past a hold on the setup, with the operator's reason. */
+	async acknowledgeSetupHold(reason: string): Promise<boolean> {
+		if (!reason.trim() || !this.status?.setup_hold?.waiting) return false;
+		const res = await this.act<MimoStatus>('Acknowledge the Hold', 'mimo_random.model.acknowledge', { reason: reason.trim() });
+		if (res) this.onStatus(res);
+		return res !== null;
 	}
 
 	/** The run holds for a person: past a reading, or to identify in its own way. */
