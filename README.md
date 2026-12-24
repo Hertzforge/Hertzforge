@@ -128,6 +128,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 
 | Guide | What it covers |
 |---|---|
+| [`docs/random.md`](docs/random.md) | Random: starting a test on one shaker from a stored model |
 | [`docs/shock.md`](docs/shock.md) | Classical Shock: a compensated pulse on one shaker |
 | [`docs/srs.md`](docs/srs.md) | SRS: a shock response spectrum on one shaker |
 | [`docs/sine.md`](docs/sine.md) | Sine: one tone, its amplitude controlled as it sweeps |
