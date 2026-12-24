@@ -38,6 +38,20 @@ def test_every_script_is_one_that_run_all_runs():
     assert listed == {p.name for p in SCRIPTS.glob('*.mjs')} - {'run_all.mjs'}
 
 
+def leaves_a_browser(text):
+    """Whether a script opens a browser that a failed step would leave open."""
+    return ('chromium.launch' in text
+            and not re.search(r'^} finally \{\n\s+await browser\.close\(\);', text, re.MULTILINE))
+
+
+def test_every_script_closes_its_browser_whatever_fails():
+    scripts = [p for p in SCRIPTS.parent.rglob('*.mjs') if 'node_modules' not in p.parts]
+    opening = [p for p in scripts if 'chromium.launch' in p.read_text('utf-8')]
+    assert len(opening) >= 20
+    assert [p.name for p in opening if leaves_a_browser(p.read_text('utf-8'))] == []
+    assert leaves_a_browser('const browser = await chromium.launch();\nawait browser.close();\n')
+
+
 def test_no_test_starts_a_service_on_the_users_data_folder():
     """`Service::new()` is the service with its default data folder, the user's own."""
     tests = (SCRIPTS.parents[1] / 'crates/sds-control/tests').rglob('*.rs')

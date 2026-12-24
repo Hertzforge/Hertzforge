@@ -685,9 +685,10 @@ try {
 	failed = err;
 	const p = ctx.pages()[0];
 	if (p) await p.screenshot({ path: path.join(SHOTS, `${PREFIX}_failed.png`) }).catch(() => {});
+} finally {
+	await browser.close();
 }
 
-await browser.close();
 stopAll();
 fs.rmSync(DATA_ROOT, { recursive: true, force: true });
 console.log(`${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots in ${SHOTS}`);

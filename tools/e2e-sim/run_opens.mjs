@@ -24,7 +24,7 @@
 // 3. The end line says where the run was recorded and offers its actions. The run folder holds the
 //    operator's words in run.json and is complete.
 // 4. Open in Analysis: the analysis service converts the folder and opens it as the project; the
-//    shell is in the workspace that suits the run, and the project tree lists what the module's
+//    shell is in Analysis, and the project tree lists what the module's
 //    section of docs/run-folder.md says the run saves (screenshot).
 //
 // With `--unwritable` the data folder is made read-only before the service starts: starting (or,
@@ -195,14 +195,13 @@ function writeReference() {
 
 // ---- the modules ------------------------------------------------------------------------------
 // Each: the chooser's id, the folder name's pattern, the section with the Run Record panel, the
-// workspace a finished run opens in, the setup, what ends the run, and the objects the module's
+// setup, what ends the run, and the objects the module's
 // section of docs/run-folder.md says the run saves, as the project tree names them.
 const MODULES = {
 	random: {
 		type: 'random',
 		folder: /^\d{8}-\d{6}_random_/,
 		recordSection: 'test',
-		workspace: 'random',
 		arm: true,
 		async setup(a) {
 			await section(a, 'station');
@@ -236,7 +235,6 @@ const MODULES = {
 		type: 'sine',
 		folder: /^\d{8}-\d{6}_sine_/,
 		recordSection: 'record',
-		workspace: 'sine',
 		async setup(a) {
 			await section(a, 'limits');
 			await fillId(a, 'sine-drive-ceiling', 2);
@@ -264,14 +262,14 @@ const MODULES = {
 		type: 'shock',
 		folder: /^\d{8}-\d{6}_classical_shock_/,
 		recordSection: 'trains',
-		workspace: 'shock',
 		async setup(a) {
 			await section(a, 'pulse');
 			await fillId(a, 'shock-amplitude', 1);
 			await section(a, 'identification');
 			await tid(a, 'shock-id-nfft').selectOption('8192');
 			await section(a, 'limits');
-			await fillId(a, 'shock-drive-ceiling', 2);
+			// 1 g takes the simulator 2.107 V
+			await fillId(a, 'shock-drive-ceiling', 2.5);
 			await fillId(a, 'shock-drive-abort', 3);
 			await section(a, 'pulse');
 			await ready(a, 'shock-ready');
@@ -282,7 +280,6 @@ const MODULES = {
 		type: 'srs',
 		folder: /^\d{8}-\d{6}_srs_/,
 		recordSection: 'record',
-		workspace: 'shock',
 		async setup(a) {
 			await section(a, 'limits');
 			await fillId(a, 'srs-drive-ceiling', 2);
@@ -301,7 +298,6 @@ const MODULES = {
 		type: 'twr',
 		folder: /^\d{8}-\d{6}_twr_/,
 		recordSection: 'record',
-		workspace: 'transient',
 		async setup(a) {
 			const ref = writeReference();
 			await section(a, 'reference');
@@ -321,7 +317,6 @@ const MODULES = {
 		type: 'mixed',
 		folder: /^\d{8}-\d{6}_mixed_/,
 		recordSection: 'record',
-		workspace: 'sine',
 		async setup(a) {
 			await section(a, 'floor');
 			await flatBreakpoints(a, '1e-4');
@@ -354,7 +349,6 @@ const MODULES = {
 		type: 'mimo_random',
 		folder: /^\d{8}-\d{6}_mimo_random_/,
 		recordSection: 'record',
-		workspace: 'random',
 		running: async (a) => ['engaged', 'full_level'].includes(await attr(a, 'mimo-run-view', 'data-phase')),
 		async setup(a) {
 			// Four controls and four drives, the simulator's smallest plant: the service's control and
@@ -399,7 +393,6 @@ const MODULES = {
 		type: 'explorer',
 		folder: /^explorer/,
 		recordSection: 'capture',
-		workspace: 'signals',
 		stops: true,
 		async setup(a) {
 			await section(a, 'test');
@@ -422,7 +415,6 @@ const MODULES = {
 		type: 'recorder',
 		folder: /^recorder/,
 		recordSection: 'capture',
-		workspace: 'signals',
 		stops: true,
 		async setup(a) {
 			await section(a, 'trigger');
@@ -606,14 +598,13 @@ try {
 	// 4. Open in Analysis.
 	await tid(a, 'act-open-analysis').click();
 	try {
-		await until(a, `the ${M.workspace} workspace`, async (p) => (await attr(p, `rail-${M.workspace}`, 'aria-current')) === 'page', 180_000);
+		await until(a, 'the Analysis workspace', async (p) => (await attr(p, 'rail-signals', 'aria-current')) === 'page', 180_000);
 	} catch {
 		const where = await a.locator('[data-testid^="rail-"][aria-current="page"]').evaluateAll((els) => els.map((x) => x.dataset.testid)).catch(() => []);
 		const status = await text(a, 'open-analysis-status').catch(() => '');
 		await shot(a, '04-not-opened');
-		check(`Open in Analysis lands in ${M.workspace}`, false, `on ${where.join(',') || 'nothing'}; ${status}`);
+		check('Open in Analysis lands in Analysis', false, `on ${where.join(',') || 'nothing'}; ${status}`);
 	}
-	report.workspace = M.workspace;
 	await until(a, 'the project tree', async (p) => tid(p, 'project-tree').isVisible(), 30_000);
 	await a.waitForTimeout(800);
 	const objects = await a.locator('[data-testid="project-tree"] [data-testid^="object-"]').evaluateAll((els) => els.map((e) => ({ name: e.dataset.testid.slice('object-'.length), selected: e.getAttribute('aria-selected') === 'true' })));
