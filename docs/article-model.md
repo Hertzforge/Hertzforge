@@ -844,6 +844,44 @@ answers.
 about another unit or another mounting and says nothing of the model's own. With no such entry the
 model has not been checked and has no verdict, which a reader does not take for `current`.
 
+## Reading the Page
+
+Import a model's `model.json` into a project and its ledger comes with it, when it is beside the
+folder as `<folder>.ledger.json`. Pick the model in the project tree and its page opens.
+
+![An article model's page: its identity, its response at two levels and its resonances](screenshots/article-model-light.png)
+
+From the top:
+
+- **The hash and the verdict.** The verdict is the ledger's last one on the model's own unit and
+  setup, told by its word and its shape: a tick for Current, a triangle for Drifted, a cross for
+  Changed. A check made of another unit reads Compared Only and never becomes the model's verdict.
+  Copy Hash copies the whole content hash.
+- **What This Model Is Of** gives the design, the unit, the setup, and how and when it was made.
+  `SIM` beside the name means it was measured on the simulator.
+- **Response at Every Level** draws one gauge's response to one drive with every random level over
+  the others. Each level has its own line style and its name in the legend, and its button takes it
+  off or puts it back. Where the curves lie on each other the article is linear between those
+  levels. Where a peak moves or widens with level it is not. Under the plots are the levels with
+  lines on which a drive direction was carried from another level, and those with lines that have no
+  response.
+- **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
+  found at, in frequency or in damping, and lists each step from one level to the next. A model
+  stored from a test may have no resonance table, and the page says so.
+- **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
+  found, and what was done about it.
+- **Where It Was Used** lists the tests that ran from the model.
+- **Time Driven** is what the measurement cost the article, level by level. A time worked out from
+  the averaged record alone is a lower bound and is marked "at least".
+- **Directions Measured** says which drive directions each level measured and which it carries.
+
+A model whose hashes do not match is refused. The page gives the reason and nothing else, because
+nothing the file says can be trusted. A model is never edited. To correct one, measure again.
+
+In a report, Insert offers **Article Model** once the project holds one. It adds the identity, the
+response at every level for the gauge and the drive picked in the block's pane, the resonances
+against level and the checks.
+
 ## Worked Example
 
 The header of `schema/golden/article_model/`, written by `schema/make_golden_article_model.py`:
