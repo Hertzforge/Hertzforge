@@ -49,6 +49,10 @@ const NOISE_MARGIN: f64 = 1.5;
 const NOISE_MARGIN_DB: f64 = 10.0;
 /// How far the survey is turned down when a short average cuts it, dB.
 const SURVEY_BACK_OFF_DB: f64 = 10.0;
+/// The chance that scatter alone stops the search for the survey's level.
+const SURVEY_FALSE_STOP: f64 = 0.01;
+/// A control this far under the others against its reference has a wrong sensitivity, dB.
+const LOW_CONTROL_DB: f64 = 30.0;
 
 /// Why a call could not do what was asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -322,6 +326,8 @@ pub struct ModelFinder {
     // The survey.
     survey_vrms: Vec<f64>,
     survey_steps: usize,
+    /// How far the search has raised the drives, dB.
+    survey_rise_db: f64,
     survey_set: bool,
     survey_time: (f64, f64),
     opening: Vec<SurveyRecord>,
@@ -395,6 +401,7 @@ impl ModelFinder {
             narrowed: false,
             plays: 0,
             survey_steps: 0,
+            survey_rise_db: 0.0,
             survey_set: false,
             survey_time: (0.0, 0.0),
             opening: Vec::new(),
@@ -1134,10 +1141,40 @@ impl ModelFinder {
         }
         let e = self.player()?.estimate(chunk);
         self.player()?.level_changes();
-        let level = self.overall_db(&e.auto, e.g_rd.rows());
+        let gauges = e.g_rd.rows();
+        let level = self.overall_db(&e.auto, gauges);
         self.survey_steps += 1;
+        // Every gauge with a limit, line by line, on every step. Few frames scatter, so a
+        // reading counts as over only past what scatter makes of a line at its limit.
+        let watched = self.cfg.n_watched();
+        let at = worst_line(&e.auto, gauges, &self.limit, watched, self.band);
+        let looks = ((self.band.1 - self.band.0) * watched * s.max_steps) as f64;
+        let scatter = 10.0 * scatter_ratio(e.frames, SURVEY_FALSE_STOP / looks).log10();
+        if at.over_db > scatter {
+            return self.stop_search(self.over_limit_words(&at, &e.auto, gauges));
+        }
+        if let Some(words) = self.dead_control(&e.auto, gauges, false) {
+            return self.stop_search(words);
+        }
         let short = target - level;
-        if short.abs() <= s.tolerance_db {
+        let room = scatter - s.line_margin_db - at.over_db;
+        let up = short.min(s.most_step_db).min(room);
+        let near = short > s.tolerance_db && up < s.tolerance_db;
+        if near && short > s.most_short_db {
+            return self.stop_search(self.over_limit_words(&at, &e.auto, gauges));
+        }
+        if short.abs() <= s.tolerance_db || near {
+            if let Some(words) = self.dead_control(&e.auto, gauges, true) {
+                return self.stop_search(words);
+            }
+            if near {
+                self.note(format!(
+                    "The survey stays {short:.1} dB under its level: gauge {} is near its limit at \
+                     {:.1} Hz.",
+                    self.cfg.gauges()[at.gauge],
+                    at.line as f64 * self.df_hz
+                ));
+            }
             self.survey_set = true;
             // The delay again, now that the response is well over the noise.
             self.player()?.find_lag();
@@ -1145,22 +1182,101 @@ impl ModelFinder {
             self.playing = Some(p);
             return Ok(());
         }
-        let moved = short.is_finite() && self.turn_survey(short.clamp(-20.0, 20.0));
+        let up = up.max(-20.0);
+        let over = self.survey_rise_db + up > s.most_rise_db;
+        let moved = up.is_finite() && !over && self.turn_survey(up);
         if !moved || self.survey_steps >= s.max_steps {
-            self.stop_drives()?;
-            self.state = FinderState::Done(Ending::Stopped);
-            return Err(FinderError::BadState(format!(
-                "the survey reached {level:.1} dB against the reference after {} steps, not \
-                 {target:.1} dB within {:.1} dB; raise the drives' survey limits or check the \
-                 wiring and the sensitivities",
-                self.survey_steps, s.tolerance_db
-            )));
+            if let Some(words) = self.dead_control(&e.auto, gauges, true) {
+                return self.stop_search(words);
+            }
+            return self.stop_search(format!(
+                "The survey reached {level:.1} dB against the reference after {} steps and a rise \
+                 of {:.0} dB, not {target:.1} dB within {:.1} dB. Raise the level it starts at or \
+                 the drives' survey limits, or check the wiring and the sensitivities.",
+                self.survey_steps, self.survey_rise_db, s.tolerance_db
+            ));
         }
+        self.survey_rise_db += up;
         let drive = self.survey_drive();
         p.factor = self.player()?.factor(&drive).map_err(numbers)?;
         p.drive = drive;
         self.playing = Some(p);
         Ok(())
+    }
+
+    /// The search cannot go on: the drives go to zero and the run ends.
+    fn stop_search(&mut self, words: String) -> Result<(), FinderError> {
+        self.stop_drives()?;
+        self.ending = Some(Ending::Stopped);
+        self.state = FinderState::Done(Ending::Stopped);
+        self.note(words.clone());
+        Err(FinderError::BadState(words))
+    }
+
+    /// Each control's power over the band against its reference, dB.
+    fn control_shares(&self, auto: &[f64], gauges: usize) -> Vec<f64> {
+        let rms = level::rms(auto, gauges, self.band, self.df_hz);
+        let share = rms.iter().zip(&self.reference_ms);
+        share.map(|(r, m)| 10.0 * (r * r / m).log10()).collect()
+    }
+
+    /// A gauge is at its limit while the controls are far under the survey's level.
+    fn over_limit_words(&self, at: &WorstLine, auto: &[f64], gauges: usize) -> String {
+        let shares = self.control_shares(auto, gauges);
+        let low = (0..shares.len()).min_by(|a, b| shares[*a].total_cmp(&shares[*b]));
+        let low = low.expect("a control");
+        let names = self.cfg.gauges();
+        format!(
+            "Control gauge {} reads {:.0} dB against its reference while gauge {} is near its limit \
+             at {:.1} Hz. The survey search stopped. Check the control's sensitivity and wiring, \
+             and the limit.",
+            names[low],
+            shares[low],
+            names[at.gauge],
+            at.line as f64 * self.df_hz
+        )
+    }
+
+    /// A control that does not rise out of its noise floor while the drives rise, or that
+    /// reads far under the others. `at_end` is the last look, when the drives go no higher.
+    fn dead_control(&self, auto: &[f64], gauges: usize, at_end: bool) -> Option<String> {
+        let names = self.cfg.gauges();
+        let noise = self.noise.as_ref().expect("measured before any drive");
+        let power = |of: &[f64], g: usize| -> f64 {
+            (self.band.0..self.band.1).map(|l| of[l * gauges + g]).sum()
+        };
+        let over = |g: usize| power(auto, g) / power(&noise.auto, g).max(f64::MIN_POSITIVE);
+        // Another gauge well out of its noise shows that the drives do drive the article.
+        let answered = (0..self.cfg.n_watched()).any(|g| over(g) > 100.0);
+        let controls = 0..self.cfg.controls.len();
+        if at_end || (answered && self.survey_rise_db >= 2.0 * self.cfg.survey.most_step_db) {
+            if let Some(g) = controls
+                .clone()
+                .find(|g| over(*g).is_nan() || over(*g) < 4.0)
+            {
+                return Some(format!(
+                    "Control gauge {} does not respond to the drives: it reads its noise floor \
+                     after a rise of {:.0} dB. The survey search stopped. Check the gauge, its cable \
+                     and its input.",
+                    names[g], self.survey_rise_db
+                ));
+            }
+        }
+        let shares = self.control_shares(auto, gauges);
+        let mut sorted = shares.clone();
+        sorted.sort_by(f64::total_cmp);
+        let middle = sorted[sorted.len() / 2];
+        let low = controls
+            .into_iter()
+            .find(|g| shares[*g] < middle - LOW_CONTROL_DB);
+        low.filter(|_| at_end).map(|g| {
+            format!(
+                "Control gauge {} reads {:.0} dB under the other controls against its reference. The \
+                 survey search stopped. Check its sensitivity and its input.",
+                names[g],
+                middle - shares[g]
+            )
+        })
     }
 
     /// The delay of a measurement against the first survey's response, as the article

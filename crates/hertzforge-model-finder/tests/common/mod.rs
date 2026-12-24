@@ -19,7 +19,7 @@ use hertzforge_random::LoopConfig;
 use hertzforge_sdm::law::Tolerances;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A small deterministic generator (SplitMix64).
 pub struct Rng(u64);
@@ -616,6 +616,9 @@ pub struct Changing {
     after: Box<dyn Backend>,
     peak_v: f32,
     outputs: usize,
+    inputs: usize,
+    /// The largest reading of each input so far, then the largest drive.
+    pub peaks: Arc<Mutex<Vec<f32>>>,
     /// Set when the change is made. A runner may set it to make the change whatever the
     /// drive.
     pub switch: Arc<AtomicBool>,
@@ -628,6 +631,8 @@ impl Changing {
             after,
             peak_v: peak_v as f32,
             outputs: 1,
+            inputs: 1,
+            peaks: Arc::default(),
             switch: Arc::default(),
         }
     }
@@ -652,6 +657,9 @@ impl Backend for Changing {
     ) -> Result<ConfiguredActual, HalError> {
         let drives = |c: &&Channel| c.enabled && c.role == ChannelRole::Drive;
         self.outputs = table.channels.iter().filter(drives).count().max(1);
+        let enabled = table.channels.iter().filter(|c| c.enabled).count();
+        self.inputs = (enabled - self.outputs).max(1);
+        *self.peaks.lock().unwrap() = vec![0.0; self.inputs + 1];
         self.after.configure(table, acq)?;
         self.before.configure(table, acq)
     }
@@ -679,12 +687,25 @@ impl Backend for Changing {
         if self.switch.load(Ordering::Relaxed) {
             out.copy_from_slice(&other);
         }
+        let mut peaks = self.peaks.lock().unwrap();
+        let heard = match read {
+            InputRead::Frames(n) => n * self.inputs,
+            _ => 0,
+        };
+        for (i, v) in out.iter().take(heard).enumerate() {
+            let most = &mut peaks[i % self.inputs];
+            *most = most.max(v.abs());
+        }
+        drop(peaks);
         Ok(read)
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
         let first = drive.iter().step_by(self.outputs);
         if first.into_iter().any(|v| v.abs() > self.peak_v) {
             self.switch.store(true, Ordering::Relaxed);
+        }
+        if let Some(most) = self.peaks.lock().unwrap().last_mut() {
+            *most = drive.iter().fold(*most, |m, v| m.max(v.abs()));
         }
         self.after.write_drive(drive)?;
         self.before.write_drive(drive)

@@ -855,3 +855,5 @@ hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt
 hertzforge-model-finder  tests/run.rs  there_is_no_last_burst_after_an_abrupt_step  envelope  the last burst is left out after an abrupt step
 hertzforge-model-finder  tests/run.rs  a_last_burst_that_is_cut_leaves_nothing_and_is_not_tried_again  envelope  a last burst that is cut is not tried again
 hertzforge-model-finder  tests/run.rs  the_last_burst_needs_every_protection  envelope  the last burst is refused without every protection
+hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
+hertzforge-model-finder  tests/run.rs  a_control_that_does_not_answer_stops_the_survey_search_by_name  envelope  a dead control stops the survey search

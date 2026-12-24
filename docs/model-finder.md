@@ -18,8 +18,12 @@ goes through these parts in order:
 
 1. **Noise floor.** The drives are off.
 2. **Opening survey, twice.** Independent random on every drive at once, flat over the band, about
-   20 dB under the ceiling. The engine finds the level itself, starting low, and turns the drive
-   down when any line comes within 6 dB of a response limit. The second survey against the first
+   20 dB under the ceiling. The engine finds the level itself, starting low, in steps of at most 10 dB
+   and at most 40 dB in all. After every step each control and limit gauge is compared with its limit on every line, and
+   the drive goes no higher than keeps the worst line 6 dB under it, less the scatter of so short a reading. The search stops, and
+   names the gauge, when a gauge passes its limit, when a control does not rise out of its noise, when a
+   control reads 30 dB under the others, or when a gauge near its limit keeps the survey more than 12 dB under
+   its level. The survey itself is turned down when a line comes within 6 dB of a limit. The second survey against the first
    shows how well this setup repeats, and that sets the gates every later check is judged on. The run
    waits for a person when the two differ by more than the gate and by more than half as much again as
    their averaging alone explains, or when one gauge alone changed. The

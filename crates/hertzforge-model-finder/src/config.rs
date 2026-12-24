@@ -70,6 +70,12 @@ pub struct SurveySettings {
     pub start_vrms: f64,
     pub tolerance_db: f64,
     pub max_steps: usize,
+    /// The most one step of the search raises the drives, and all of them together, dB.
+    pub most_step_db: f64,
+    pub most_rise_db: f64,
+    /// A gauge near its limit may keep the survey this far under its level, dB. Further
+    /// under, a control reads low or a limit is wrong, and the search stops.
+    pub most_short_db: f64,
 }
 
 /// The limit on the measured response at every line.
@@ -263,6 +269,9 @@ impl FinderConfig {
                 start_vrms: 0.01,
                 tolerance_db: 1.0,
                 max_steps: 12,
+                most_step_db: 10.0,
+                most_rise_db: 40.0,
+                most_short_db: 12.0,
             },
             growth_cap_db: 3.0,
             bands: VerdictBands::default(),
@@ -472,6 +481,15 @@ impl FinderConfig {
         need(
             finite(s.start_vrms) && finite(s.tolerance_db) && s.max_steps >= 1,
             "the survey's start level, tolerance and number of steps must be above zero",
+        )?;
+        need(
+            finite(s.most_step_db)
+                && s.most_step_db <= 20.0
+                && finite(s.most_rise_db)
+                && s.most_rise_db <= 60.0
+                && (0.0..=20.0).contains(&s.most_short_db),
+            "the survey's search may rise by at most 20 dB in a step and 60 dB in all, and stay at \
+             most 20 dB under its level",
         )?;
         need(
             s.below_ceiling_db >= 0.0 && s.line_margin_db >= 0.0 && self.growth_cap_db >= 0.0,

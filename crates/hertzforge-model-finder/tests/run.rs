@@ -10,8 +10,8 @@ use hertzforge_article_model::ArticleModel;
 use hertzforge_channel_table::{Channel, ChannelRole};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
-    Burst, BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderState, Hold, ModelFinder,
-    NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Verdict,
+    Burst, BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderError, FinderState, Hold,
+    ModelFinder, NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -904,4 +904,49 @@ fn the_last_burst_needs_every_protection() {
         }
         assert!(cfg.validate(&c.grid.loop_config(), &c.table()).is_err());
     }
+}
+
+/// A run on a structure whose first control reads `gain` of what it should, beside a
+/// healthy limit gauge. Returns the run, what its steps ended with, and the largest
+/// reading of each input and of the drive.
+fn with_a_low_control(gain: f64) -> (ModelFinder, Result<(), FinderError>, Vec<f32>) {
+    let c = Case::new(
+        Recipe {
+            limit_gauge: true,
+            ..recipe(Family::Unchanged)
+        },
+        Grid::quick(),
+    );
+    let mut low = c.structure.clone();
+    low.modes.iter_mut().for_each(|m| m.output_shape[0] *= gain);
+    let backend = Changing::new(c.sim(&low), c.sim(&low), f64::INFINITY);
+    let peaks = backend.peaks.clone();
+    let mut f = c.finder_on(c.config(), Box::new(backend));
+    let ended = f.run(|| 1.7e9).map(|_| ());
+    let peaks = peaks.lock().unwrap().clone();
+    (f, ended, peaks)
+}
+
+#[test]
+fn the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low() {
+    let (_, sound, normal) = with_a_low_control(1.0);
+    assert!(sound.is_ok());
+    let (f, ended, peaks) = with_a_low_control(0.001);
+    let words = ended.expect_err("the search stops").to_string();
+    assert!(words.contains("Control gauge 1"), "{words}");
+    assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+    assert!(f.opening().is_empty(), "no survey is taken");
+    // The whole of a sound run, its climb included, is the most it may read.
+    assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
+    assert!(peaks[2] < normal[2], "{peaks:?} against {normal:?}");
+}
+
+#[test]
+fn a_control_that_does_not_answer_stops_the_survey_search_by_name() {
+    let (f, ended, peaks) = with_a_low_control(0.0);
+    let words = ended.expect_err("the search stops").to_string();
+    assert!(words.contains("Control gauge 1 does not"), "{words}");
+    assert!(f.opening().is_empty());
+    let (_, _, normal) = with_a_low_control(1.0);
+    assert!(peaks[1] < normal[1], "{peaks:?} against {normal:?}");
 }
