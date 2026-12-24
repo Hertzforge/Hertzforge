@@ -278,6 +278,8 @@ impl Seat {
         log: &dyn RunLog,
     ) -> Result<Box<CheckBurst>, MethodError> {
         let m = self.model.as_mut().ok_or_else(no_model)?;
+        let run = self.armed.as_ref();
+        let run = run.ok_or_else(|| MethodError::internal("the run has no station to check on"))?;
         let no = |why: String| {
             refused(
                 "no_recent_check",
@@ -290,7 +292,7 @@ impl Seat {
         let kept = self
             .desk
             .recent(&m.loaded, Instant::now())
-            .and_then(|k| Ok((k.seq, m.rely_on(&k, k.burst.clone())?)));
+            .and_then(|k| Ok((k.seq, m.rely_on(&k, k.burst.clone(), run)?)));
         let (seq, decision) = kept.map_err(no)?;
         let Decision::Take(burst) = decision else {
             return Err(MethodError::internal(
@@ -379,7 +381,7 @@ impl Seat {
                 (Burst::Over(words, exposure), None)
             }
         };
-        match m.over(burst, take) {
+        match m.over(burst, take, run) {
             Decision::Take(b) => Next::Take(b),
             Decision::Repeat(out) => {
                 written(m.write(&out, run), log);

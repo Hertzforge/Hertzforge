@@ -84,8 +84,7 @@ impl Refreshes {
         let shown = json!({"seq": r.named.seq, "content_hash": r.named.content_hash,
                            "verdict": j.verdict, "would_read": would_read, "reading": j.reading,
                            "alarms": alarms_json(j)});
-        let mut since = r.on.reading(&read, None, None);
-        since.earlier_hold = earlier_hold;
+        let since = r.on.reading(&read, None, None, earlier_hold);
         (reading.by_both(Some((&r.named, since))), Some(shown))
     }
 }

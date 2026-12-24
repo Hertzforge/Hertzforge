@@ -8,8 +8,8 @@ mod support;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use support::stored_model::{
-    self, assert_holds, moved, start_and_check, wait, with_after, Bench, Kind, Seated, BAND, FS,
-    NPTS,
+    self, assert_holds, moved, reading, start, start_and_check, wait, with_after, Bench, Kind,
+    Seated, BAND, FS, NPTS,
 };
 
 fn config() -> Value {
@@ -188,4 +188,27 @@ async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
     c.done("model.load", b.load(&hash, "step")).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(m["hold"], Value::Null, "{m}");
+}
+
+/// Two services on one model: the hold that one raises while the other waits for its
+/// check holds the other as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_raised_after_the_load_is_met_by_the_check() {
+    let b = Bench::new(&RANDOM, "two");
+    let original = b.original();
+    let hash = b.store(&original).await;
+    let mut c = b.service(&original).await;
+    c.done("model.load", b.load(&hash, "start_at_level")).await;
+    start(&mut c).await;
+
+    let moved = b.structure("moved", hertzforge_hal_sim::plants::modal_4x4_moved(), 1.0);
+    let mut other = b.service(&moved).await;
+    other.done("model.load", b.load(&hash, "step")).await;
+    start_and_check(&mut other).await;
+    end(&mut other, "stop").await;
+
+    c.done("model.check", json!({})).await;
+    let m = reading(&mut c).await;
+    assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
+    assert_holds(&mut c, &m).await;
 }

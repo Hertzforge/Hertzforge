@@ -363,6 +363,15 @@ fn may_use(mode: Mode, st: &Standing) -> Result<(), MethodError> {
     Ok(())
 }
 
+fn no_ledger(why: &str) -> HoldReason {
+    let words = format!(
+        "the record of the model's earlier checks cannot be used, so a hold that nobody has \
+         acknowledged may be missed ({})",
+        why.trim_end_matches('.')
+    );
+    (NO_LEDGER, words)
+}
+
 impl Loaded {
     /// Read the model a request names onto the test. Nothing is driven.
     pub fn open(request: LoadRequest, test: Arc<Test>) -> Result<Loaded, MethodError> {
@@ -799,31 +808,34 @@ impl Loaded {
 
     /// What earlier runs of this model left for a person, on whatever unit, as a reason of a
     /// hold: one that nobody has answered, or a ledger that cannot say whether there is one.
-    fn earlier_hold(&self) -> Option<HoldReason> {
-        if let Some(why) = self.history["problem"].as_str() {
-            let words = format!(
-                "the record of the model's earlier checks cannot be used, so a hold that nobody \
-                 has acknowledged may be missed ({})",
-                why.trim_end_matches('.')
-            );
-            return Some((NO_LEDGER, words));
-        }
-        let open = &self.history["open_hold"];
-        let seq = open["seq"].as_u64()?;
-        let run = open["run_uid"].as_str().unwrap_or("not named");
-        let unit = open["unit_serial"].as_str().map_or_else(
+    /// The ledger is read again, since another run may have written to it since the load; the
+    /// entries of the run `but` are not earlier ones.
+    fn earlier_hold(&self, but: &str) -> Option<HoldReason> {
+        let l = match read_ledger(&self.request.path, &self.content_hash) {
+            Ok(l) => l?,
+            Err(why) => return Some(no_ledger(&why)),
+        };
+        let e = l.open_holds().find(|e| e.run.run_uid != but)?;
+        let unit = e.checked.unit_serial.as_ref().map_or_else(
             || "a unit whose serial number was not stated".into(),
             |s| format!("serial {s}"),
         );
         let words = format!(
-            "an earlier check of this model on {unit} held its run {run} (entry {seq} of the \
-             ledger), and no person has acknowledged it since"
+            "an earlier check of this model on {unit} held its run {} (entry {} of the ledger), \
+             and no person has acknowledged it since",
+            e.run.run_uid, e.seq
         );
         Some(("earlier_hold", words))
     }
 
     /// A reading as [`Hold`] is asked about it.
-    fn reading(&self, r: &Read, over: Option<String>, failed: Option<String>) -> HoldReading {
+    fn reading(
+        &self,
+        r: &Read,
+        over: Option<String>,
+        failed: Option<String>,
+        earlier_hold: Option<HoldReason>,
+    ) -> HoldReading {
         let short = self.named(&r.judged, |g| g.judged < MIN_JUDGED);
         let j = &r.judged.judgment;
         HoldReading {
@@ -835,7 +847,7 @@ impl Loaded {
             not_judged: failed,
             would_read: r.would_read,
             as_the_model: self.reads_as_the_model(j),
-            earlier_hold: self.earlier_hold(),
+            earlier_hold,
             both: None,
         }
     }
@@ -1054,7 +1066,7 @@ impl<B> ModelRun<B> {
 
     /// What the run does with a burst that is over. `take` is what the module takes the
     /// model by; it is given back in [`Decision::Take`] only.
-    pub fn over(&mut self, burst: Burst, take: Option<B>) -> Decision<B> {
+    pub fn over(&mut self, burst: Burst, take: Option<B>, run: &ArmedRun) -> Decision<B> {
         let after = self.hold.checking_after();
         let mut measured = None;
         let (read, exposure, over, failed) = match burst {
@@ -1072,7 +1084,8 @@ impl<B> ModelRun<B> {
                 (r, exposure, Some(why), None)
             }
         };
-        let reading = self.loaded.reading(&read, over, failed);
+        let earlier = self.loaded.earlier_hold(&run.run_uid);
+        let reading = self.loaded.reading(&read, over, failed, earlier);
         let reading = self.by_both(reading, measured.as_ref());
         self.last = Some((read, exposure));
         if !after {
@@ -1087,7 +1100,7 @@ impl<B> ModelRun<B> {
                                "alarms": alarms_json(j)});
             self.beside.insert("against_before".into(), shown);
         }
-        let since = since.map(|r| self.loaded.reading(&r, None, None));
+        let since = since.map(|r| self.loaded.reading(&r, None, None, None));
         self.hold.judged_after(reading, since)
     }
 
@@ -1105,12 +1118,18 @@ impl<B> ModelRun<B> {
 
     /// Take a check made a moment ago for this run's own, when it goes on by it. `Err` is
     /// why it cannot, and nothing has then changed.
-    pub fn rely_on(&mut self, check: &Kept, take: B) -> Result<Decision<B>, String> {
+    pub fn rely_on(
+        &mut self,
+        check: &Kept,
+        take: B,
+        run: &ArmedRun,
+    ) -> Result<Decision<B>, String> {
         let mut m = Measured::of_burst(&check.burst);
         // That run's entry holds what the burst asked of the test article.
         m.exposure.seconds = 0.0;
         let read = self.loaded.judge(&m)?;
-        let reading = self.loaded.reading(&read, None, None);
+        let earlier = self.loaded.earlier_hold(&run.run_uid);
+        let reading = self.loaded.reading(&read, None, None, earlier);
         let same = reading.verdict == check.verdict;
         let reading = self.by_both(reading, Some(&m));
         if !same || self.hold.goes_on(&reading).is_none() {
@@ -1121,7 +1140,7 @@ impl<B> ModelRun<B> {
             "relied_on".into(),
             json!({"seq": check.seq, "run_uid": check.run_uid, "at_unix": check.at_unix}),
         );
-        Ok(self.over(Burst::Measured(m), Some(take)))
+        Ok(self.over(Burst::Measured(m), Some(take), run))
     }
 
     /// Whether the run took the model it was told to take; what is written of it.
@@ -1182,7 +1201,7 @@ impl<B> ModelRun<B> {
         self.before = measured.as_ref().ok().cloned();
         let read = measured.and_then(|m| {
             let read = self.loaded.judge(&m)?;
-            let reading = self.loaded.reading(&read, None, None);
+            let reading = self.loaded.reading(&read, None, None, None);
             self.by_both(reading, Some(&m));
             Ok((read, m.exposure))
         });
