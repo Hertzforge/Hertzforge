@@ -109,6 +109,7 @@ describe('trace looks', () => {
 		const o = traceOverrides(v, { Reference: { visible: false, width: 2.5, dash: 'dotted', color: '#e69f00' } });
 		expect(o[0]).toBeUndefined();
 		expect(o[1]).toEqual({ visible: false, width: 2.5, dash: DASH_STYLES.dotted.dash, dashName: 'dotted', color: '#e69f00', marker: null });
+		expect(o[1].dash?.length).toBeGreaterThan(0);
 		expect(isShown(o, 0)).toBe(true);
 		expect(isShown(o, 1)).toBe(false);
 	});

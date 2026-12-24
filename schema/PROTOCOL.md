@@ -285,7 +285,8 @@ hidden: a time comparison's traces are titled with the station drawn.
 ```
 
 `role` sets the line style so no meaning rests on color alone: measured solid, reference
-dashed, tolerance dotted, abort dash-dot, limit dash-dot-dot, drive thin solid. `limit` is a
+dashed, tolerance and abort thin solid at the edges of the zones they shade, limit dash-dot-dot,
+drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
 

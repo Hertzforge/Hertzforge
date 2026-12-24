@@ -151,12 +151,15 @@ export function traceColor(hex: string | null | undefined): { id: string; words:
 	return h ? TRACE_COLORS.find((c) => c.hex === h) : undefined;
 }
 
-/** The dash patterns a line may be given, the role patterns' own, with their words. */
+/**
+ * The dash patterns a line may be given, with their words. Dotted and dash-dot are written out
+ * here and not taken from a role: the limits that once drew them are thin solid lines now.
+ */
 export const DASH_STYLES = {
 	solid: { dash: ROLE_STYLES.measured.dash, words: 'solid' },
 	dashed: { dash: ROLE_STYLES.reference.dash, words: 'dashed' },
-	dotted: { dash: ROLE_STYLES.tolerance.dash, words: 'dotted' },
-	dashdot: { dash: ROLE_STYLES.abort.dash, words: 'dash-dot' }
+	dotted: { dash: [1.5, 3], words: 'dotted' },
+	dashdot: { dash: [8, 3, 1.5, 3], words: 'dash-dot' }
 } as const satisfies Record<string, { dash: readonly number[]; words: string }>;
 
 export type MarkerShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';
