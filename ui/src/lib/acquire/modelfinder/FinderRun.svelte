@@ -107,12 +107,12 @@
 								</table>
 							</div>
 							<div class="wide">
-								<table class="aq-table" data-testid="mf-drives">
+								<table class="aq-table next" data-testid="mf-drives">
 									<thead><tr><th>Drive</th><th class="num">V rms</th><th class="num">Of Its Ceiling</th></tr></thead>
 									<tbody>{#each burst.drives as d (d.channel)}<tr><td>{name(d.channel)}</td><td class="num">{fixed(d.rms_v)}</td><td class="num">{fixed(d.ceiling_percent)}%</td></tr>{/each}</tbody>
 								</table>
 							</div>
-							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
+							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small next">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
 						{:else}<p class="say">No burst has ended yet.</p>{/if}
 					</section>
 				</div>
@@ -145,7 +145,7 @@
 							<ul class="room" data-testid="mf-headroom">
 								{#each measured.headroom as h (h.channel)}
 									{@const over = h.headroom_db < 0}
-									<li><span>{name(h.channel)}</span><span class="bar" aria-hidden="true"><i class:over style:width={share(20 - h.headroom_db, 20)}></i></span><span class="num">{over ? `${db(-h.headroom_db)} over` : `${h.headroom_db.toFixed(1)} dB under`} at {fixed(h.hz, 4)} Hz</span></li>
+									<li><span>{name(h.channel)}</span><span class="bar" aria-hidden="true"><i class:over style:width={share(20 - h.headroom_db, 20)}></i></span><span class="num">{over ? `${(-h.headroom_db).toFixed(1)} dB over` : `${h.headroom_db.toFixed(1)} dB under`} at {fixed(h.hz, 4)} Hz</span></li>
 								{/each}
 							</ul>
 							<p class="aq-small aq-muted">Each gauge's worst line against its full-level limit. A full bar is at the limit, an empty one 20 dB under.</p>
@@ -175,7 +175,7 @@
 					{/if}
 
 					<section class="aq-panel" aria-labelledby="mf-rprot-t"><div class="aq-head"><h2 id="mf-rprot-t">Protections</h2></div><FinderProtections {finder} />
-						<p class="aq-small">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}.</p>
+						<p class="aq-small next">Ceiling: {s.ceiling.percent}% of the highest test{s.ceiling.changed ? `, set by ${s.ceiling.changed.by}: ${s.ceiling.changed.reason}` : ''}.</p>
 					</section>
 					{#if finder.record && s.state !== 'finished'}<section class="aq-panel"><RunRecordLine record={finder.record} ended={false} /></section>{/if}
 					{#if finder.log.length}
@@ -188,6 +188,7 @@
 </div>
 
 <style>
+	.next { margin-top: 10px; }
 	.climb {
 		display: flex;
 		flex-direction: column;

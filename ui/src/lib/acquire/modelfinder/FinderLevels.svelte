@@ -15,7 +15,7 @@
 	import { parseLadder, SETUP_CEILING_MAX } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { planView } from './finderViews';
-	import { dateWords, FINDER_PART_WORDS, shortLevel } from './finderWords';
+	import { dateWords, FINDER_PART_WORDS } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -99,19 +99,19 @@
 		<section class="aq-panel" aria-labelledby="mf-does-t">
 			<div class="aq-head"><h2 id="mf-does-t">What the Run Does</h2></div>
 			{#if drawn && plan}
-				<div class="plot" data-testid="mf-plan-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} yFixed={drawn.y} showTitle={false} minHeight={190} /></div>
-				<p class="aq-small aq-muted">The noise floor comes first, with the drives at zero. The climb never enters the shaded region over the ceiling.</p>
-			{:else}<p class="aq-small aq-muted">{finder.checking ? 'Checking the setup.' : 'The plan is shown once the setup has no errors.'}</p>{/if}
+				<div class="plot" data-testid="mf-plan-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} yFixed={drawn.y} showTitle={false} minHeight={210} /></div>
+				<p class="aq-small aq-muted">Against the highest test. The noise floor comes first, with the drives at zero. The climb never enters the shaded region over the ceiling.</p>
+			{:else}<p class="aq-small aq-muted">{finder.checking ? 'Checking the setup.' : finder.acq.tableDirty ? 'The channel table has edits. Apply Setup sends them, and the plan is shown then.' : 'The plan is shown once the setup has no errors.'}</p>{/if}
 		</section>
 		<section class="aq-panel" aria-labelledby="mf-sees-t">
-			<div class="aq-head"><h2 id="mf-sees-t">What the Article Sees</h2><span class="aq-sub">Seconds at the ceiling carry the same power.</span></div>
+			<div class="aq-head"><h2 id="mf-sees-t">What the Article Sees</h2><span class="aq-sub">Response against the highest test, and the seconds at the ceiling that carry the same power.</span></div>
 			{#if plan}
 				<div class="scroll">
 					<table class="aq-table" data-testid="mf-plan">
-						<thead><tr><th>Stage</th><th class="num">Level</th><th class="num">Of the Highest Test</th><th class="num">Controls (rms)</th><th class="num">Time (s)</th><th class="num">At the Ceiling (s)</th></tr></thead>
+						<thead><tr><th>Stage</th><th class="num">Level</th><th class="num">Response</th><th class="num">Control rms</th><th class="num">Time (s)</th><th class="num">At Ceiling (s)</th></tr></thead>
 						<tbody>
 							{#each plan.rows as r, i (i)}
-								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.part === 'level' ? shortLevel(r.level_db) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{rms(r.control_rms)}</td><td class="num">{r.time_s.toFixed(1)}</td><td class="num">{r.ceiling_s.toFixed(2)}</td></tr>
+								<tr><td>{FINDER_PART_WORDS[r.part]}</td><td class="num">{r.part === 'level' ? db(r.level_db ?? 0, 1) : '-'}</td><td class="num">{r.response_percent.toFixed(0)}% ({db(r.response_db)})</td><td class="num">{rms(r.control_rms)}</td><td class="num">{r.time_s.toFixed(1)}</td><td class="num">{r.ceiling_s.toFixed(2)}</td></tr>
 							{/each}
 							<tr class="total"><td colspan="4">Total</td><td class="num" data-testid="mf-plan-time">{plan.time_s.toFixed(1)}</td><td class="num" data-testid="mf-plan-ceiling">{plan.ceiling_s.toFixed(2)}</td></tr>
 						</tbody>
@@ -178,11 +178,15 @@
 	.plot {
 		display: flex;
 		flex-direction: column;
-		height: 260px;
+		height: 300px;
 	}
 
 	.scroll {
 		overflow-x: auto;
+	}
+
+	td.num {
+		white-space: nowrap;
 	}
 
 	.total td {

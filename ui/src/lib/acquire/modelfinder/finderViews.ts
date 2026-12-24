@@ -16,11 +16,13 @@ export function planView(p: FinderPlan): { view: SpectrumView; styles: SeriesOve
 	if (!p.rows.length) return null;
 	const x: number[] = [];
 	const y: number[] = [];
+	const last = p.rows[p.rows.length - 1];
+	const end = last.start_s + last.time_s;
 	for (const r of p.rows) {
-		x.push(r.start_s, r.start_s + r.time_s);
+		// a hair after the row before ends: two values at one time would draw a slope for a step
+		x.push(r.start_s + end * 1e-6, r.start_s + r.time_s);
 		y.push(r.response_db, r.response_db);
 	}
-	const end = x[x.length - 1];
 	const low = Math.min(...y);
 	const top = Math.max(0, p.ceiling_db) + 3;
 	return {
@@ -28,14 +30,14 @@ export function planView(p: FinderPlan): { view: SpectrumView; styles: SeriesOve
 			view: 'spectrum',
 			title: 'Level Against Time',
 			x: { label: 'Time Driven', unit: 's', scale: 'linear' },
-			y: { label: 'Response Against the Highest Test', unit: 'dB', scale: 'linear' },
+			y: { label: 'Response', unit: 'dB', scale: 'linear' },
 			series: [
 				{ name: 'Planned level', role: 'measured', x: f64(x), y: f64(y) },
 				{ name: 'Ceiling', role: 'reference', x: f64([0, end]), y: f64([p.ceiling_db, p.ceiling_db]) },
 				{ name: 'Highest test', role: 'reference', x: f64([0, end]), y: f64([0, 0]) }
 			],
 			// the region the climb never enters
-			bands: [{ kind: 'over', x: [0, end], lower: [p.ceiling_db, p.ceiling_db], upper: [null, null] }]
+			bands: [{ kind: 'over', x: [0, end], lower: [p.ceiling_db, p.ceiling_db], upper: null }]
 		},
 		styles: [
 			{ color: '#3d8fd1', width: 2, dash: [], dashName: 'solid' },

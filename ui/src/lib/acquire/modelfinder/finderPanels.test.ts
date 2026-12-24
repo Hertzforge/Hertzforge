@@ -38,6 +38,7 @@ describe('the panels', () => {
 	it('show a hold with what changed and only the words it lists', () => {
 		const html = render(FinderHoldCard, { props: { finder: finder(HELD) } }).body;
 		expect(words(html)).toContain(HELD.hold!.message);
+		expect(words(html)).toContain('goes on with the climb');
 		for (const r of HELD.hold!.reasons) expect(words(html)).toContain(r);
 		expect(html).toContain('mf-release-continue');
 		expect(html).toContain('mf-release-end_climb');

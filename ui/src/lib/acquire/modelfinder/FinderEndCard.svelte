@@ -34,7 +34,8 @@
 {#if s?.end}
 	<section class="aq-panel end" aria-labelledby="mf-end-t" data-testid="mf-end" data-outcome={s.end.outcome}>
 		<h2 id="mf-end-t">{FINDER_OUTCOME_WORDS[s.end.outcome] ?? s.end.outcome}</h2>
-		<p>{s.end.message}{s.end.by ? ` By ${s.end.by}, ${dateWords(s.end.at_unix)}.` : ''}</p>
+		<p>{s.end.message}</p>
+		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}.</p>
 		{#if s.closing}
 			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict}>
 				<MimoModelMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />

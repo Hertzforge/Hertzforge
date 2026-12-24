@@ -8,6 +8,7 @@ import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory, type MockServer } from '$lib/protocol/mock/socket';
 import { defaultSetup } from './setup';
 import { AcquireState } from './store.svelte';
+import type { FinderState } from '$lib/protocol/modelFinder';
 import type { RandomState } from '$lib/protocol/types';
 import { liveTestOf, TEST_GROUPS, TEST_TYPES, TestTypeView, typesIn, type LiveTest, type TestType } from './testTypes.svelte';
 
@@ -157,6 +158,15 @@ describe('the chooser', () => {
 		expect(view.choose('sine')).toBe(false);
 		expect(view.choose('random')).toBe(true);
 		expect(view.screen).toBe('random');
+	});
+
+	it('names a Model Finder run as the live one through its holds, and waits for its answer', () => {
+		const none = { status: null, syncError: 'refused' };
+		const random = { run: { state: 'configured' } as RandomState, syncError: null };
+		const of = (state: FinderState['state'] | null) => liveTestOf(random, 'open', none, none, none, none, none, none, none, none, none, none, none, none, none, none, { status: state ? { state } : null, syncError: null });
+		for (const s of ['starting', 'armed', 'running', 'held', 'stopping'] as const) expect(of(s)).toBe('model_finder');
+		for (const s of ['none', 'configured', 'finished'] as const) expect(of(s)).toBeNull();
+		expect(of(null)).toBeUndefined();
 	});
 
 	it('reads a live run from the Random store, and nothing live from a service it cannot reach', () => {

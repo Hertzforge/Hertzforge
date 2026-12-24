@@ -146,6 +146,8 @@ describe('words, shapes and lines', () => {
 	it('draws the plan under its ceiling, a burst in four line styles, and a line style to a level', () => {
 		const p = planView(HELD.plan)!;
 		expect(p.view.series[0].x).toHaveLength(2 * HELD.plan.rows.length);
+		// a step, not a slope: no two values at one time
+		expect(Array.from(p.view.series[0].x).every((v, i, x) => i === 0 || v > x[i - 1])).toBe(true);
 		expect(Math.max(...p.view.series[0].y)).toBeLessThanOrEqual(HELD.plan.ceiling_db + 1e-9);
 		expect(new Set(p.styles.map((s) => String(s.dash))).size).toBe(3);
 		const b = burstView(golden('response_model_finder_burst').result as FinderBurstSpectra, '1, Base');

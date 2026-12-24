@@ -149,6 +149,7 @@ describe('the Model Finder store', () => {
 		expect(await mf.setProtection('widened_dips', false, 'why')).toBe(false); // nothing applied
 		await applied(mf);
 		expect(await mf.setProtection('widened_dips', false, ' ')).toBe(false);
+		expect(mf.refusal).toBeNull(); // not sent, so the service had nothing to refuse
 		expect(mf.now?.protections.widened_dips.on).toBe(true);
 		expect(await mf.setProtection('widened_dips', false, 'Its dips are known.')).toBe(true);
 		expect(mf.now?.protections.widened_dips).toMatchObject({ on: false, changed: { reason: 'Its dips are known.' } });

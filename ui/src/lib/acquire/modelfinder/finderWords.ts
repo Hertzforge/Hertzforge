@@ -61,6 +61,16 @@ export const HOLD_WORDS: Record<FinderHoldWhat, string> = {
 	survey_over_limit: 'Held: The Survey Went Over a Limit'
 };
 
+/** What Continue does after each hold, as the service takes it. */
+export const CONTINUE_WORDS: Record<FinderHoldWhat, string> = {
+	abrupt: 'goes on with the climb.',
+	not_repeatable: 'accepts the two surveys as they are and climbs.',
+	not_reached: 'goes to the closing survey.',
+	overloaded: 'plays the part again.',
+	survey_over_limit: 'plays the part again.'
+};
+export const END_CLIMB_WORDS = 'goes straight to the closing survey and stores the model.';
+
 export interface MarkWords {
 	mark: Mark;
 	word: string;
@@ -99,7 +109,7 @@ export const PROTECTION_HELP: Record<FinderProtectionId, string> = {
 export function protectionSettings(id: FinderProtectionId, s: Record<string, number>): string {
 	const n = (v: number | undefined) => (v === undefined ? '-' : String(Number(v.toPrecision(3))));
 	if (id === 'measured_limit') return `Cuts ${n(s.cut_db)} dB over the limit; holds a level predicted ${n(s.hold_db)} dB over it.`;
-	if (id === 'widened_dips') return `Follows a resonance that moves up to ${n(s.shift_percent)}%.`;
+	if (id === 'widened_dips') return `Follows a resonance that moves by up to ${n(s.shift_percent)}%.`;
 	return `Within ${n(s.octaves)} octave, no line more than ${n(s.over_db)} dB over its neighbors.`;
 }
 

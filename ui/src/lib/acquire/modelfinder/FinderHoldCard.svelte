@@ -3,7 +3,7 @@
 	import type { FinderReleaseAction } from '$lib/protocol/modelFinder';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { dateWords, HOLD_WORDS } from './finderWords';
+	import { CONTINUE_WORDS, dateWords, END_CLIMB_WORDS, HOLD_WORDS } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -11,10 +11,7 @@
 	let { finder }: Props = $props();
 	const hold = $derived(finder.now?.state === 'held' ? finder.now.hold : null);
 	let reason = $state('');
-	const WORDS: Record<FinderReleaseAction, { label: string; title: string }> = {
-		continue: { label: 'Continue', title: 'Go on from the hold.' },
-		end_climb: { label: 'End the Climb', title: 'Go straight to the closing survey and store the model.' }
-	};
+	const LABELS: Record<FinderReleaseAction, string> = { continue: 'Continue', end_climb: 'End the Climb' };
 	const why = $derived(hold ? (finder.holdAction(hold.actions[0], reason).reason ?? null) : null);
 	async function release(a: FinderReleaseAction) {
 		if (await finder.releaseHold(a, reason)) reason = '';
@@ -29,12 +26,13 @@
 			{#if hold.reasons.length}<ul data-testid="mf-hold-reasons">{#each hold.reasons as r, i (i)}<li>{r}</li>{/each}</ul>{/if}
 		</div>
 		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here.</p>
+		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? CONTINUE_WORDS[hold.what] : END_CLIMB_WORDS}</li>{/each}</ul>
 		<label for="mf-hold-why">Why go on? Kept in the record with your name.</label>
 		<div class="row">
 			<input id="mf-hold-why" class="field" bind:value={reason} autocomplete="off" disabled={!finder.isController} data-testid="mf-hold-why" />
 			{#each hold.actions as a (a)}
 				{@const gate = finder.holdAction(a, reason)}
-				<button class="btn" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? WORDS[a]?.title} onclick={() => void release(a)} data-testid="mf-release-{a}">{WORDS[a]?.label ?? a}</button>
+				<button class="btn" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? (a === 'continue' ? CONTINUE_WORDS[hold.what] : END_CLIMB_WORDS)} onclick={() => void release(a)} data-testid="mf-release-{a}">{LABELS[a] ?? a}</button>
 			{/each}
 		</div>
 		{#if why}<p class="aq-small" data-testid="mf-hold-wait">{why}</p>{/if}
