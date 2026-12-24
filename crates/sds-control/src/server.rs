@@ -627,6 +627,9 @@ struct Inner {
     table: Table,
     random: Option<Arc<RandomRun>>,
     runs: u64,
+    /// Where Random, Mixed Mode and TWR stored a model since the service started, and what was
+    /// measured for it.
+    stored: Vec<(crate::mimo::holds::Holds, std::path::PathBuf)>,
     /// The MIMO setup and its run, beside `random`: one test at a time across both.
     mimo: Option<Arc<MimoRun>>,
     mimo_runs: u64,
@@ -1369,6 +1372,7 @@ impl Service {
                 table,
                 random: None,
                 runs: 0,
+                stored: Vec::new(),
                 mimo: None,
                 mimo_runs: 0,
                 shock: None,

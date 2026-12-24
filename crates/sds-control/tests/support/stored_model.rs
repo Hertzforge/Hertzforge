@@ -345,8 +345,14 @@ impl Bench {
         wait(&mut c, "a level", |d| d["phase"] == self.kind.at_a_level).await;
         let r = c.done("model.store", params.clone()).await;
         self.schema.assert_valid(&r, Some("mimoModelStoreResult"));
+        assert_eq!(r["model"]["already_stored_at"], json!([]), "{r}");
         let e = c.not_done("model.store", params).await;
         assert_eq!(e["reason"], "model_exists", "{e}");
+        let again = json!({"path": self.dir.join("models/again"), "identity": identity("SN 1")});
+        let second = c.done("model.store", again).await;
+        let at = &second["model"]["already_stored_at"];
+        assert_eq!(at, &json!([self.model()]), "{second}");
+        std::fs::remove_dir_all(self.dir.join("models/again")).unwrap();
         c.done("stop", json!({})).await;
         wait(&mut c, "the end", |d| d["state"] == "finished").await;
         r["model"]["content_hash"].as_str().unwrap().to_owned()

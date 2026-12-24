@@ -163,11 +163,9 @@ async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
         let r = c.done("model.load", b.load(&hash, "step")).await;
         assert!(r["model"]["history"]["problem"].is_string(), "{what}: {r}");
         let m = start_and_check(&mut c).await;
-        assert_eq!(
-            m["hold"]["because"],
-            json!(["ledger_unusable"]),
-            "{what}: {m}"
-        );
+        // The service's register still has the hold that the ledger lost.
+        let because = json!(["ledger_unusable", "earlier_hold"]);
+        assert_eq!(m["hold"]["because"], because, "{what}: {m}");
         assert_holds(&mut c, &m).await;
         b.assert_states(&c);
         end(&mut c, "stop").await;

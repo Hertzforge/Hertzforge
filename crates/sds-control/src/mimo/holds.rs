@@ -147,6 +147,7 @@ impl Holds {
         }
     }
 
+    /// Whether both are the register of one measurement, whatever each run's channels are.
     pub fn same_measurement(&self, other: &Holds) -> bool {
         (&self.root, &self.key) == (&other.root, &other.key)
     }

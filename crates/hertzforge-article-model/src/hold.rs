@@ -1450,6 +1450,39 @@ mod tests {
     }
 
     #[test]
+    fn every_earlier_hold_is_named_beside_the_readings_own() {
+        let earlier = |words: &str| ("earlier_hold", words.to_owned());
+        let mut h = hold(Mode::Step, SetupState::Same);
+        let r = Reading {
+            earlier_hold: vec![earlier("the first"), earlier("the second")],
+            ..read(Verdict::Changed, OVER)
+        };
+        assert!(h.goes_on(&r).is_none());
+        check(&mut h, r);
+        let (because, _) = h.because().unwrap();
+        let both = because.iter().filter(|b| b.0 == "earlier_hold");
+        let both: Vec<&str> = both.map(|b| b.1.as_str()).collect();
+        assert_eq!(both, ["the first", "the second"]);
+        assert!(because.len() > 2, "its own reading too: {because:?}");
+    }
+
+    #[test]
+    fn a_comparison_that_holds_waits_for_a_person_and_keeps_the_identification() {
+        let mut h = hold(Mode::Compare, SetupState::Same);
+        assert_eq!(h.may_acknowledge().unwrap_err().name, "wrong_state");
+        let reading = read(Verdict::Changed, OVER);
+        h.compared(reading.reasons(), "one gauge reads apart".into());
+        assert!(h.waits_compared());
+        assert_eq!(h.waiting(), Some("acknowledge"));
+        assert_eq!(h.may_acknowledge(), Ok(()));
+        assert_eq!(h.acknowledge("Kim", "a new gauge"), Ok(Released::GoOn));
+        assert!(!h.waits_compared());
+        assert_eq!((h.state(), h.because()), (State::Loaded, None));
+        assert_eq!(h.acknowledged(), Some(("Kim", "a new gauge")));
+        assert_eq!(h.mode(), (Mode::Compare, None));
+    }
+
+    #[test]
     fn a_run_whose_bursts_are_spent_may_identify_on_a_persons_word() {
         let mut h: Hold<u8> = Hold::new(Mode::StartAtLevel, SetupState::Same, true);
         for k in 0..3 {

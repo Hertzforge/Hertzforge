@@ -316,7 +316,11 @@ impl Service {
         };
         let by = self.sender(conn).await;
         let stated = Stated::parse(params, own.setup.article())?;
-        let model = off_thread(move || {
+        let (stored, root) = {
+            let inner = self.inner.lock().await;
+            (inner.stored.clone(), self.opts.data_root.clone())
+        };
+        let (model, measured) = off_thread(move || {
             let m = stored_model::store(&path, &own, &stated, None)?;
             run.log().line(
                 "model",
@@ -327,9 +331,15 @@ impl Service {
                 ),
             );
             run.tell();
-            Ok(stored_json(&path, &m, &[]))
+            let measured = Holds::of(&root, &m, Vec::new());
+            let same = stored
+                .iter()
+                .filter(|(h, p)| h.same_measurement(&measured) && p.is_dir());
+            let before: Vec<PathBuf> = same.map(|(_, p)| p.clone()).collect();
+            Ok((stored_json(&path, &m, &before), (measured, path)))
         })
         .await?;
+        self.inner.lock().await.stored.push(measured);
         Ok(json!({ "model": model }))
     }
 
