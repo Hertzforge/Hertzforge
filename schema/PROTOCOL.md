@@ -5152,7 +5152,7 @@ would hold the run `unreachable_target`; the message says why and what to change
 | `operator_stop` | `mimo_shock.stop` |
 | `operator_abort` | `mimo_shock.abort` |
 | `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a station instrument's limit (`instrument_limit`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
-| `aborted` | A protection tripped on what was driven or measured: `drive_abort`, `control_abort_absolute` (a control over its full-level line), `limit_abort`, `kinematics` |
+| `aborted` | A protection tripped on what was driven or measured: `drive_abort`, `control_abort_absolute` (a control over its full-level line), `limit_abort`, `kinematics`, `input_overload` (an input at 98 % of its range or over, in identification or on a pulse; `message` names it) |
 | `not_converged` | `max_pulses_per_level` pulses at one level without a joint pass (`not_converged`) |
 | `held` | Identification held the run before any pulse: `low_coherence` or `reference_out_of_band` |
 | `law_fault` | The law gave no usable drives `law_misses` times in a row, panicked, could not be built, or its seed was refused; `reason` is the last miss's: `error`, `panicked`, `over_budget`, `wrong_length`, `non_finite`, `undeclared_value`, `too_many_values`, `peak_rise`, `bin_rise`, `predicted_peak`, `first_drive`, `target_not_accepted` |

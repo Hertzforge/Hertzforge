@@ -147,6 +147,49 @@ fn mimo_shock_engine_a_limit_over_its_abort_in_identification_ends_the_run() {
     );
 }
 
+/// The 4 x 4 structure with control 2's input range at `range`, identified.
+fn with_an_input_range(range: f64) -> MimoShockEngine {
+    let mut t = table(4, 0, 4);
+    let row = t.channels.iter_mut().find(|c| c.index == 2).unwrap();
+    row.range_max = range;
+    let law = Arc::new(InverseFactory::default());
+    let mut e = MimoShockEngine::new(config(4, 0, 4, LEN_CLASSICAL), law)
+        .unwrap()
+        .with_target_spec(classical(&[20.0, 18.0, 20.0, 18.0]))
+        .with_pacing(false);
+    let backend = station(ShockPlant::Linear4x4, FS, 1);
+    e.arm(backend, t, StationClass::HertzforgeSim).unwrap();
+    e.identify().unwrap();
+    e
+}
+
+#[test]
+fn mimo_shock_engine_an_input_overload_ends_the_run_by_name() {
+    // In identification: no pulse is fired on what it read.
+    let e = with_an_input_range(1e-3);
+    let end = e.end().expect("ended in identification");
+    assert_eq!(
+        (end.outcome, end.reason.as_str()),
+        (EndOutcome::Aborted, "input_overload")
+    );
+    assert!(end.detail.contains("channel 2"), "{end:?}");
+    assert_eq!(e.pulses().len(), 0);
+
+    // On a pulse: the range holds the lower levels and not full level.
+    let mut e = with_an_input_range(17.0);
+    assert!(e.end().is_none(), "{:?}", e.end());
+    e.proceed().unwrap();
+    let end = e.run_to_end(None).unwrap();
+    assert_eq!(
+        (end.outcome, end.reason.as_str()),
+        (EndOutcome::Aborted, "input_overload"),
+        "{end:?}"
+    );
+    assert!(end.detail.contains("channel 2"), "{end:?}");
+    assert!(e.pulses().len() > 1);
+    assert_eq!(e.records().pulses.len(), e.pulses().len());
+}
+
 #[test]
 fn mimo_shock_engine_a_limit_predicted_over_its_abort_fires_nothing() {
     let mut e = six_by_three_with_limits(LIMIT_ABORT);
