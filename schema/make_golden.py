@@ -1024,7 +1024,7 @@ MODEL_LEDGER = {
     'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
              'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
-    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'open_holds': [], 'problem': None,
     'not_recorded': None,
 }
 
@@ -1041,11 +1041,35 @@ MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds unti
                     'acknowledges it with a reason, or stops it. Too few lines could be judged at '
                     'channel 2 (Control Y). Here, the reading is over the upper gate.')
 
+#: What a check costs beside the identification it takes the place of.
+MODEL_TIMES = {
+    'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
+    'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
+               'step takes about 54 s.'}
+
+#: How loud that burst is, beside the test.
+MODEL_BURST = {
+    'seconds': 54, 'at_level_s': 46, 'drive_v': {'rms': 0.0455, 'peak': 0.241},
+    'drives': [{'channel': 5, 'rms': 0.0454, 'peak': 0.238},
+               {'channel': 6, 'rms': 0.0455, 'peak': 0.241}],
+    'capped_by': 'identification',
+    'channels': [
+        {'channel': 1, 'label': 'Control X', 'unit': 'g', 'burst': {'rms': 0.282, 'peak': 1.49},
+         'test': {'rms': 2.82, 'peak': 14.9}, 'rms_db': -20, 'peak_db': -20},
+        {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'burst': {'rms': 0.187, 'peak': 0.99},
+         'test': {'rms': 1.87, 'peak': 9.9}, 'rms_db': -20, 'peak_db': -20}],
+    'plays': None, 'above_test': False,
+    'message': 'The check burst drives the test article with random noise for about 54 s, 46 s of '
+               'it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel '
+               '1 (Control X), the most of any channel against the test: -20.0 dB in rms and '
+               '-20.0 dB in peak against the test at full level.'}
+
 #: A model whose check read changed: the run holds for a person.
 MODEL_LOADED = {
     'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
     'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
-    'history': MODEL_LEDGER,
+    'history': MODEL_LEDGER, 'refresh': {'used': None, 'problem': None}, 'not_checked': [],
+    'time': MODEL_TIMES, 'burst': MODEL_BURST, 'playing': None,
     'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
     'outside': {
@@ -1057,7 +1081,7 @@ MODEL_LOADED = {
     'lines': {'known': 671, 'band': 671},
     'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
     'mode': 'start_at_level', 'held': True, 'check_after': True,
-    'declared_by': {'by': 'Shell (controller)', 'reason': 'Nothing was moved since the survey'},
+    'declared_by': {'by': 'R. Example', 'reason': 'Nothing was moved since the survey'},
     'identity': {
         'setup': 'same',
         'unit': {'part': 'unit', 'name': 'serial', 'outcome': 'same', 'model': 'SN 1',
@@ -1092,48 +1116,34 @@ MODEL_LOADED = {
         'overall_db': -20.05,
         'exposure': {
             'seconds': 54,
-            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282},
-                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187}],
-            'drive_rms_v': [0.0454, 0.0455]},
+            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282,
+                              'peak': 1.31},
+                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187,
+                              'peak': 0.87}],
+            'drive_rms_v': [0.0454, 0.0455], 'drive_peak_v': [0.229, 0.231]},
         'action': {'kind': 'stopped_for_person', 'note': 'the reading is over the upper gate'},
         'ledger_seq': 4}],
     'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
 }
 
-#: What a check costs in a Random test, beside the identification it takes the place of.
-MODEL_TIMES = {
-    'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
-    'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
-               'step takes about 54 s.'}
-
-#: How loud that burst is, beside the test.
-MODEL_BURST = {
-    'seconds': 54, 'at_level_s': 46, 'drive_v': {'rms': 0.0454, 'peak': 0.241},
-    'capped_by': 'identification',
-    'channels': [
-        {'channel': 1, 'label': 'Control X', 'unit': 'g', 'burst': {'rms': 0.282, 'peak': 1.49},
-         'test': {'rms': 2.82, 'peak': 14.9}, 'rms_db': -20, 'peak_db': -20},
-        {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'burst': {'rms': 0.187, 'peak': 0.99},
-         'test': {'rms': 1.87, 'peak': 9.9}, 'rms_db': -20, 'peak_db': -20}],
-    'plays': None, 'above_test': False,
-    'message': 'The check burst drives the test article with random noise for about 54 s, 46 s of '
-               'it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel '
-               '1 (Control X), the most of any channel against the test: -20.0 dB in rms and '
-               '-20.0 dB in peak against the test at full level.'}
-
 #: Two holds that no person has answered.
 MODEL_OPEN_HOLDS = [
     {**MODEL_LEDGER_ENTRY, 'seq': seq, 'at_unix': at, 'verdict': 'changed',
      'worst_third_octave': {'center_hz': 400, 'value': value},
-     'why': 'the reading is over the upper gate', 'run_uid': uid}
+     'why': 'the reading is over the upper gate', 'run_uid': uid,
+     'folder': '/home/operator/hertzforge/models/bracket'}
     for seq, at, value, uid in (
         (4, 1794664800, 0.31, '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04'),
         (5, 1794751200, 0.34, '5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18'))]
 
+#: Both of them, as one person's word closes them.
+MODEL_CLOSED_HOLDS = [{'seq': h['seq'], 'run_uid': h['run_uid'], 'folder': h['folder']}
+                      for h in MODEL_OPEN_HOLDS]
+
 #: A Mixed Mode run whose check is playing, with those two holds open.
 MODEL_PLAYING = {
     **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'checks': [],
-    'mode': 'step', 'mode_in_force': 'step', 'review': None,
+    'mode': 'step', 'mode_in_force': 'step',
     'history': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLDS[1], 'open_holds': MODEL_OPEN_HOLDS},
     'playing': {'after': False, 'part': 2, 'parts': 4, 'level_db': -10, 'seconds': 6.5,
                 'seconds_left': 47.5,
@@ -1143,8 +1153,12 @@ MODEL_PLAYING = {
 #: A TWR run that a person let go on past them, whose own identification is above the test.
 MODEL_ANSWERED = {
     **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'mode': 'step',
-    'mode_in_force': 'step', 'playing': None, 'review': None,
-    'acknowledged': {'by': 'Shell (controller)', 'reason': 'The added mass is intended'},
+    'mode_in_force': 'step',
+    'acknowledged': {
+        'by': 'R. Example', 'seat': 'Shell (controller)', 'at_unix': 1794751300,
+        'reason': 'The added mass is intended', 'closes': MODEL_CLOSED_HOLDS,
+        'recorded_in': ['/home/operator/hertzforge/models/bracket.ledger.json',
+                        '/home/operator/Hertzforge_Data/model_holds/holds.json']},
     'burst': {**MODEL_BURST, 'capped_by': 'test', 'plays': 99, 'identification': {
         'drive_v': {'rms': 0.0967, 'peak': 0.472}, 'rms_db': 15.9, 'peak_db': 10,
         'above_test': True,
@@ -1153,10 +1167,10 @@ MODEL_ANSWERED = {
                    'level, so it drives the test article harder than the test does.'}},
     'checks': [{
         **MODEL_LOADED['checks'][0],
-        'message': 'Shell (controller) went on after this reading: The added mass is intended. '
+        'message': 'R. Example went on after this reading: The added mass is intended. '
                    'This closes every open hold of this model: entries 4, 5 of its ledger.',
-        'closes': [4, 5],
-        'action': {'kind': 'accepted_by_person', 'person': 'Shell (controller)',
+        'closes': MODEL_CLOSED_HOLDS,
+        'action': {'kind': 'accepted_by_person', 'person': 'R. Example',
                    'note': 'The added mass is intended'},
         'ledger_seq': 6}],
 }
@@ -1164,7 +1178,7 @@ MODEL_ANSWERED = {
 #: The same model in a Random run that completed: it took an earlier run's check for its
 #: own, and the check after it renewed the model.
 MODEL_AFTER = {
-    **MODEL_LOADED, 'time': MODEL_TIMES, 'burst': MODEL_BURST, 'mode': 'step', 'mode_in_force': 'step',
+    **MODEL_LOADED, 'mode': 'step', 'mode_in_force': 'step',
     'waiting': None, 'hold': None, 'bursts': {'played': 1, 'left': 2},
     'checks': [
         {**MODEL_LOADED['checks'][0], 'verdict': 'current', 'would_read': None,
@@ -1210,7 +1224,7 @@ MODEL_PREVIEW = {
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
-    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD},
+    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD]},
     'comparison': {
         'run_id': 'm-0003',
         'identity': {
@@ -1386,7 +1400,7 @@ MIMO_TEXT_GOLDENS = {
                    'content_hash': MODEL_HASH, 'mode': 'start_at_level',
                    'level': {'overall_db': -18.5}, 'identity': MODEL_IDENTITY,
                    'untouched': {'reason': 'Nothing was moved since the survey'},
-                   'check_after': True},
+                   'operator': 'R. Example', 'check_after': True},
     },
     # A model looked at before it is loaded: nobody has said the setup is untouched.
     'request_mimo_random_model_preview': {
@@ -1399,7 +1413,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'request_mimo_random_model_acknowledge': {
         'type': 'request', 'id': 45, 'method': 'mimo_random.model.acknowledge',
-        'params': {'reason': 'The added mass is intended'},
+        'params': {'reason': 'The added mass is intended', 'operator': 'R. Example'},
     },
     'event_mimo_random_model': {
         'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
@@ -1410,7 +1424,8 @@ MIMO_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'mimo_random.status', 'seq': 418, 'data': _mimo_state(
             state='review', phase='earlier_hold', elapsed_s=0, gates=MIMO_GATES,
             setup_hold={
-                'open_hold': MODEL_OPEN_HOLD, 'because': ['earlier_hold'],
+                'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD],
+                'because': ['earlier_hold'],
                 'message': 'A loaded identification set does not measure the article as it is now, '
                            'so the run holds until a person acknowledges it with a reason, or '
                            "stops it. Here, an earlier hold still awaits a person's "

@@ -5,7 +5,7 @@
 use super::config::WireTwr;
 use super::reference::Prepared;
 use crate::mimo::model::Stated;
-use crate::stored_model::{self, one_drive, Bursts, ShortStart, Test};
+use crate::stored_model::{self, one_drive, response_of, Bursts, ShortStart, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
@@ -84,7 +84,7 @@ impl stored_model::TestSetup for Setup {
         let identity = stored_model::identity_of(&on.rows, table, station, stated)?;
         let (sysid, fs_hz) = (self.wire.sysid(), self.fs_hz);
         let (full, rms_limit) = (self.full_level(), self.wire.response_rms_limit);
-        let plan = move |m: &_| burst_plan(&sysid, fs_hz, full, rms_limit, m);
+        let plan = move |m: &_| burst_plan(&sysid, fs_hz, full, rms_limit, &response_of(m));
         Ok(Test {
             run_id: run_id.to_owned(),
             module: "twr",
@@ -106,6 +106,7 @@ impl stored_model::TestSetup for Setup {
             bursts: Bursts::new(plan, Some(self.section_s))
                 .beside_own(identification_drive(&self.wire.sysid(), self.fs_hz)),
             identity,
+            physical: true,
         })
     }
 }

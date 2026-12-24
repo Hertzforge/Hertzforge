@@ -1,13 +1,57 @@
 //! How loud a check burst is, said before it is played and weighed against the test.
 
 use super::{Loaded, Measured};
-use hertzforge_dsp::check_burst::{
-    BurstCap, BurstNow, BurstPlan, Loudness, StoredResponse, CHECK_BURST_STEPS_DB,
-};
+use hertzforge_dsp::check_burst::{self, BurstCap, BurstNow, Loudness, CHECK_BURST_STEPS_DB};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-type Plan = dyn Fn(&StoredResponse) -> Result<BurstPlan, String> + Send + Sync;
+/// A check burst before it is played, on any number of drives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstPlan {
+    /// Each drive of the test, V rms, and the peak it is expected to reach.
+    pub drives: Vec<Loudness>,
+    /// Each gauge of the test at the burst's level, by the model; zero where the model has
+    /// none of it.
+    pub burst: Vec<Loudness>,
+    /// The same gauges in the test at full level.
+    pub test: Vec<Loudness>,
+    pub capped_by: BurstCap,
+}
+
+impl BurstPlan {
+    /// The loudest drive.
+    fn loudest(&self) -> Loudness {
+        let most = |of: fn(&Loudness) -> f64| self.drives.iter().map(of).fold(0.0, f64::max);
+        Loudness {
+            rms: most(|d| d.rms),
+            peak: most(|d| d.peak),
+        }
+    }
+}
+
+impl From<check_burst::BurstPlan> for BurstPlan {
+    fn from(p: check_burst::BurstPlan) -> BurstPlan {
+        BurstPlan {
+            drives: vec![p.drive],
+            burst: p.burst,
+            test: p.test,
+            capped_by: p.capped_by,
+        }
+    }
+}
+
+impl From<hertzforge_mimo_random::BurstPlan> for BurstPlan {
+    fn from(p: hertzforge_mimo_random::BurstPlan) -> BurstPlan {
+        BurstPlan {
+            drives: p.drives,
+            burst: p.burst,
+            test: p.test,
+            capped_by: p.capped_by,
+        }
+    }
+}
+
+type Plan = dyn Fn(&Loaded) -> Result<BurstPlan, String> + Send + Sync;
 
 /// How loud a module plays a check burst made from a model's response.
 #[derive(Clone)]
@@ -29,12 +73,13 @@ impl std::fmt::Debug for Bursts {
 }
 
 impl Bursts {
-    pub fn new<E: std::fmt::Display>(
-        plan: impl Fn(&StoredResponse) -> Result<BurstPlan, E> + Send + Sync + 'static,
+    /// `plan` is asked with the model the run starts from ([`Loaded::newest`]).
+    pub fn new<P: Into<BurstPlan>, E: std::fmt::Display>(
+        plan: impl Fn(&Loaded) -> Result<P, E> + Send + Sync + 'static,
         play_s: Option<f64>,
     ) -> Bursts {
         Bursts {
-            plan: Arc::new(move |m| plan(m).map_err(|e| e.to_string())),
+            plan: Arc::new(move |m| plan(m).map(Into::into).map_err(|e| e.to_string())),
             play_s,
             own: None,
         }
@@ -86,7 +131,7 @@ impl Loaded {
         let made = self.burst.get_or_init(|| {
             // A burst is made from every line of the band.
             let whole = self.covered.len() == self.band_lines();
-            whole.then(|| (self.test.bursts.plan)(&super::response_of(self)).ok())?
+            whole.then(|| (self.test.bursts.plan)(self.newest()).ok())?
         });
         made.as_ref()
     }
@@ -159,12 +204,12 @@ impl Loaded {
         else {
             return Value::Null;
         };
-        let own = (self.test.bursts.own.as_ref())
-            .filter(|_| plan.drive.rms > 0.0 && plan.drive.peak > 0.0);
+        let drive = plan.loudest();
+        let own = (self.test.bursts.own.as_ref()).filter(|_| drive.rms > 0.0 && drive.peak > 0.0);
         let own = own.map(|o| {
             // By the model, as the burst is; its crest is taken for the identification's.
-            let rms_db = db(b.rms * o.rms / plan.drive.rms, t.rms);
-            let peak_db = db(b.peak * o.peak / plan.drive.peak, t.peak);
+            let rms_db = db(b.rms * o.rms / drive.rms, t.rms);
+            let peak_db = db(b.peak * o.peak / drive.peak, t.peak);
             let above = rms_db.is_some_and(|d| d > 0.05) || peak_db.is_some_and(|d| d > 0.05);
             let said = |d: Option<f64>| d.map_or("not known".into(), signed);
             let words = format!(
@@ -183,6 +228,9 @@ impl Loaded {
             json!({"drive_v": loudness(o), "rms_db": rms_db, "peak_db": peak_db,
                    "above_test": above, "message": words})
         });
+        let drives: Vec<Value> = (self.test.drives.iter().zip(&plan.drives))
+            .map(|(channel, d)| json!({"channel": channel, "rms": d.rms, "peak": d.peak}))
+            .collect();
         let over = rms_db.is_some_and(|db| db > 0.05);
         // The steps up to the burst's level drive too.
         let below: Vec<f64> = (CHECK_BURST_STEPS_DB.iter())
@@ -231,7 +279,8 @@ impl Loaded {
         json!({
             "seconds": times.burst_s,
             "at_level_s": times.at_level_s,
-            "drive_v": loudness(&plan.drive),
+            "drive_v": loudness(&drive),
+            "drives": drives,
             "capped_by": plan.capped_by.name(),
             "channels": channels,
             "plays": plays,
@@ -242,17 +291,17 @@ impl Loaded {
     }
 }
 
-/// The largest value of the drive, volts, and of each gauge in a burst: put with the rms
+/// The largest value of each drive, volts, and of each gauge in a burst: put with the rms
 /// of a check's exposure, as `drive_peak_v` and each channel's `peak`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Peaks {
-    pub drive: f64,
+    pub drive: Vec<f64>,
     pub response: Vec<f64>,
 }
 
 impl Peaks {
     pub(super) fn beside(&self, shown: &mut Value) {
-        shown["exposure"]["drive_peak_v"] = json!([self.drive]);
+        shown["exposure"]["drive_peak_v"] = json!(self.drive);
         let channels = shown["exposure"]["response_rms"].as_array_mut();
         for (c, peak) in channels.into_iter().flatten().zip(&self.response) {
             c["peak"] = json!(peak.is_finite().then_some(*peak));
@@ -261,7 +310,7 @@ impl Peaks {
 }
 
 impl Measured {
-    pub(super) fn with_peaks(self, drive: f64, response: &[f64]) -> Measured {
+    pub(super) fn with_peaks(self, drive: Vec<f64>, response: &[f64]) -> Measured {
         Measured {
             peaks: Some(Peaks {
                 drive,

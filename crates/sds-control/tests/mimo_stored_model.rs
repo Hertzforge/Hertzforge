@@ -288,7 +288,8 @@ impl Bench {
     fn load(&self, hash: &str, mode: &str) -> Value {
         json!({"path": self.model(), "content_hash": hash, "mode": mode,
                "identity": identity("SN 1"),
-               "untouched": {"reason": "Nothing was moved since the survey"}})
+               "untouched": {"reason": "Nothing was moved since the survey"},
+               "operator": "Bench operator"})
     }
 
     fn assert_statuses(&self, c: &Client) {
@@ -442,7 +443,7 @@ async fn end_by(c: &mut Client, verb: &str) {
 /// A person goes on past the reading, and the run reaches its first level. Answers what the
 /// status then has of it.
 async fn acknowledge(c: &mut Client) -> Value {
-    let why = json!({"reason": "The bracket was looked at"});
+    let why = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
     c.ok("mimo_random.model.acknowledge", why).await;
     let s = wait(c, "the first level", |d| d["phase"] == "engaged").await;
     s["model"]["acknowledged"].clone()
@@ -571,13 +572,16 @@ async fn a_changed_structure_blocks_the_run_until_a_person_acknowledges_it() {
         .iter()
         .any(|e| matches!(e.data()["phase"].as_str(), Some("engaged" | "full_level"))));
     let e = c
-        .refused("mimo_random.model.acknowledge", json!({"reason": " "}))
+        .refused(
+            "mimo_random.model.acknowledge",
+            json!({"operator": "Bench operator", "reason": " "}),
+        )
         .await;
     assert_eq!(e["reason"], "bad_params", "{e}");
 
     c.ok(
         "mimo_random.model.acknowledge",
-        json!({"reason": "The mass was added on purpose"}),
+        json!({"operator": "Bench operator", "reason": "The mass was added on purpose"}),
     )
     .await;
     wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
@@ -640,7 +644,10 @@ async fn a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run() {
     assert_eq!(m["waiting"], "check");
     assert!(check["exposure"]["seconds"].as_f64().unwrap() >= 40.0);
     let e = c
-        .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
+        .refused(
+            "mimo_random.model.acknowledge",
+            json!({"operator": "Bench operator", "reason": "Go on"}),
+        )
         .await;
     assert_eq!(e["reason"], "wrong_state", "{e}");
     c.ok("mimo_random.stop", json!({})).await;
@@ -670,13 +677,13 @@ async fn a_burst_ended_far_over_the_prediction_holds_for_a_person_and_stays_open
     assert_eq!(shown["sorting"][0]["pattern"], "over_prediction", "{shown}");
     assert_eq!(shown["sorting"][0]["gauges"][0]["channel"], 2, "{shown}");
     let words = m["hold"]["message"].as_str().unwrap();
-    assert!(words.contains("A person must look at the setup"), "{words}");
+    assert!(words.contains("Look at that gauge first"), "{words}");
     assert_holds(&mut a, &m).await;
     for (verb, params, reason) in [
         ("model.check", json!({}), "acknowledgment_awaited"),
         (
             "model.acknowledge",
-            json!({"reason": "Go on"}),
+            json!({"operator": "Bench operator", "reason": "Go on"}),
             "person_only",
         ),
     ] {
@@ -701,7 +708,7 @@ async fn a_burst_ended_far_over_the_prediction_holds_for_a_person_and_stays_open
     c.ok("mimo_random.model.load", load.clone()).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(because(&m), ["over_prediction", "earlier_hold"], "{m}");
-    let why = json!({"reason": "The amplifier was set back"});
+    let why = json!({"operator": "Bench operator", "reason": "The amplifier was set back"});
     let s = c.ok("mimo_random.model.acknowledge", why).await;
     let m = &s["model"];
     assert_eq!((&m["waiting"], &m["hold"]), (&json!("check"), &Value::Null));
@@ -850,7 +857,7 @@ async fn a_comparison_sees_a_reversed_polarity_and_holds_for_a_person() {
         }
         let e = a.refused("mimo_random.proceed", json!({})).await;
         assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
-        let word = json!({"reason": "The row was put right"});
+        let word = json!({"operator": "Bench operator", "reason": "The row was put right"});
         let e = a
             .refused("mimo_random.model.acknowledge", word.clone())
             .await;
@@ -937,7 +944,10 @@ async fn a_loaded_model_voids_the_approvals_and_a_persons_words_are_not_an_agent
     assert_eq!(e["reason"], "person_only", "{e}");
     assert_eq!(e["detail"]["param"], "untouched");
     let e = a
-        .refused("mimo_random.model.acknowledge", json!({"reason": "Go on"}))
+        .refused(
+            "mimo_random.model.acknowledge",
+            json!({"operator": "Bench operator", "reason": "Go on"}),
+        )
         .await;
     assert_eq!(e["reason"], "person_only", "{e}");
 
@@ -973,6 +983,7 @@ fn preview_of(load: &Value) -> Value {
     let m = p.as_object_mut().unwrap();
     m.remove("content_hash");
     m.remove("mode");
+    m.remove("operator");
     p
 }
 
@@ -1242,7 +1253,7 @@ async fn a_change_holds_the_run_for_a_person_whatever_the_setup_is_said_to_be() 
             assert_eq!(changed, [2]);
         }
         assert_holds(&mut a, &m).await;
-        let go_on = json!({"reason": "Go on"});
+        let go_on = json!({"operator": "Bench operator", "reason": "Go on"});
         let e = a.refused("mimo_random.model.acknowledge", go_on).await;
         assert_eq!(e["reason"], "person_only", "{e}");
         a.ok("mimo_random.stop", json!({})).await;
@@ -1354,7 +1365,7 @@ async fn no_second_check_takes_the_place_of_a_persons_word() {
     .await;
     c.ok("mimo_random.model.check", json!({})).await;
     // There is no reading to acknowledge while the burst plays.
-    let go_on = json!({"reason": "Go on"});
+    let go_on = json!({"operator": "Bench operator", "reason": "Go on"});
     let e = c
         .refused("mimo_random.model.acknowledge", go_on.clone())
         .await;
@@ -1427,7 +1438,8 @@ async fn a_run_plays_three_check_bursts_and_no_fourth() {
         assert_eq!(none_left, played == 3, "{m}");
         // After each a person has looked at the setup before another is played.
         if played < 3 {
-            let looked = json!({"reason": "The cables were looked at"});
+            let looked =
+                json!({"operator": "Bench operator", "reason": "The cables were looked at"});
             let s = c.ok("mimo_random.model.acknowledge", looked).await;
             assert_eq!(s["model"]["waiting"], "check", "{s}");
         }
@@ -1436,7 +1448,7 @@ async fn a_run_plays_three_check_bursts_and_no_fourth() {
     assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
 
     // Besides stopping, a person may let the run identify in its own way.
-    let go_on = json!({"reason": "The amplifier was turned up"});
+    let go_on = json!({"operator": "Bench operator", "reason": "The amplifier was turned up"});
     let e = a
         .refused("mimo_random.model.acknowledge", go_on.clone())
         .await;
@@ -1547,7 +1559,7 @@ async fn a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads() {
     c.ok("mimo_random.model.load", other.clone()).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(because(&m), ["earlier_hold"], "{m}");
-    let go_on = json!({"reason": "The bracket was looked at"});
+    let go_on = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
     c.ok("mimo_random.model.acknowledge", go_on).await;
     wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
     c.ok("mimo_random.abort", json!({})).await;
@@ -1694,7 +1706,8 @@ async fn a_channel_predicted_under_its_noise_that_reads_far_over_ends_the_burst(
         let seconds = check["exposure"]["seconds"].as_f64().unwrap();
         println!("{times} times over: ended after {seconds} s");
         assert!(seconds <= at_most_s, "{times}: {seconds}");
-        let looked = json!({"reason": "The limit channel was looked at"});
+        let looked =
+            json!({"operator": "Bench operator", "reason": "The limit channel was looked at"});
         c.ok("mimo_random.model.acknowledge", looked).await;
         end_by(&mut c, "stop").await;
     }
@@ -1819,7 +1832,7 @@ async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
         assert!(words.contains(word), "{name}: {words}");
         assert_holds(&mut a, &m).await;
         // The agent cannot answer it, and nothing touched the ledger.
-        let why = json!({"reason": "The bracket was looked at"});
+        let why = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
         let e = a
             .refused("mimo_random.model.acknowledge", why.clone())
             .await;
@@ -1945,7 +1958,7 @@ async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() 
     assert!(words.contains("could not be recorded"), "{words}");
     assert_eq!(m["checks"][0]["ledger_seq"], Value::Null);
     // A person's word is not taken either, since neither could be kept.
-    let why = json!({"reason": "The bracket was looked at"});
+    let why = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
     let e = c.refused("mimo_random.model.acknowledge", why).await;
     assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
     assert_holds(&mut c, &m).await;
@@ -2065,7 +2078,7 @@ async fn a_hold_and_its_answer_are_kept_when_the_models_folder_is_read_only() {
     let m = start_and_check(&mut c).await;
     assert_eq!(because(&m), ["ledger_unusable"], "{m}");
     b.register_writable(false);
-    let why = json!({"reason": "The bracket was looked at"});
+    let why = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
     let e = c.refused("mimo_random.model.acknowledge", why).await;
     assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
     assert_holds(&mut c, &m).await;
@@ -2163,7 +2176,7 @@ async fn a_hold_is_met_in_every_folder_of_the_same_measurement() {
         assert!(words.contains(from.as_str().unwrap()), "{words}");
         assert!(words.contains(raised_on.as_str().unwrap()), "{words}");
         assert_holds(&mut a, &m).await;
-        let go_on = json!({"reason": "Go on"});
+        let go_on = json!({"operator": "Bench operator", "reason": "Go on"});
         let e = a.refused("mimo_random.model.acknowledge", go_on).await;
         assert_eq!(e["reason"], "person_only", "{e}");
         end_by(&mut a, "stop").await;
@@ -2269,7 +2282,7 @@ async fn a_hold_is_met_by_every_measurement_on_the_same_setup() {
         assert_eq!(m["checks"][0]["alarms"]["over_upper_gate"], false, "{m}");
         assert_eq!(because(&m), ["earlier_hold"], "{m}");
         assert_holds(&mut a, &m).await;
-        let go_on = json!({"reason": "Go on"});
+        let go_on = json!({"operator": "Bench operator", "reason": "Go on"});
         let e = a.refused("mimo_random.model.acknowledge", go_on).await;
         assert_eq!(e["reason"], "person_only", "{e}");
         end_by(&mut a, "stop").await;
@@ -2288,7 +2301,10 @@ async fn a_hold_is_met_by_every_measurement_on_the_same_setup() {
     assert!(words.contains("over the upper gate"), "{words}");
     wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
     let e = c
-        .refused("mimo_random.model.acknowledge", json!({"reason": "Seen"}))
+        .refused(
+            "mimo_random.model.acknowledge",
+            json!({"operator": "Bench operator", "reason": "Seen"}),
+        )
         .await;
     assert_eq!(e["reason"], "wrong_state", "{e}");
     // A model measured since is on the same setup.
@@ -2368,7 +2384,7 @@ async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
     assert_eq!(s["setup_hold"]["because"], json!(["earlier_hold"]), "{s}");
     let e = a.refused("mimo_random.proceed", json!({})).await;
     assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
-    let go_on = json!({"reason": "Go on"});
+    let go_on = json!({"operator": "Bench operator", "reason": "Go on"});
     let e = a.refused("mimo_random.model.acknowledge", go_on).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     a.pump(Duration::from_millis(500)).await;
@@ -2384,11 +2400,11 @@ async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
     assert_eq!(s["phase"], "earlier_hold", "{s}");
     let e = c.refused("mimo_random.proceed", json!({})).await;
     assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
-    let why = json!({"reason": "The bracket was looked at"});
+    let why = json!({"operator": "Bench operator", "reason": "The bracket was looked at"});
     c.ok("mimo_random.model.acknowledge", why).await;
     let s = wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
     let word = &s["setup_hold"]["acknowledged"];
-    assert_eq!(word["by"], "Shell (controller)", "{s}");
+    assert_eq!(word["by"], "Bench operator", "{s}");
     assert_eq!(word["reason"], "The bracket was looked at", "{s}");
     assert_eq!(word["recorded_in"], json!(b.registers()), "{s}");
     end_by(&mut c, "stop").await;

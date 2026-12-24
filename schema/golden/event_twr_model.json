@@ -38,9 +38,88 @@
      }
     },
     "open_hold": null,
+    "open_holds": [],
     "problem": null,
     "not_recorded": null
    },
+   "refresh": {
+    "used": null,
+    "problem": null
+   },
+   "not_checked": [],
+   "time": {
+    "identification_s": 102,
+    "check_burst_s": 54,
+    "default_mode": "step",
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s."
+   },
+   "burst": {
+    "seconds": 54,
+    "at_level_s": 46,
+    "drive_v": {
+     "rms": 0.0455,
+     "peak": 0.241
+    },
+    "drives": [
+     {
+      "channel": 5,
+      "rms": 0.0454,
+      "peak": 0.238
+     },
+     {
+      "channel": 6,
+      "rms": 0.0455,
+      "peak": 0.241
+     }
+    ],
+    "capped_by": "test",
+    "channels": [
+     {
+      "channel": 1,
+      "label": "Control X",
+      "unit": "g",
+      "burst": {
+       "rms": 0.282,
+       "peak": 1.49
+      },
+      "test": {
+       "rms": 2.82,
+       "peak": 14.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     },
+     {
+      "channel": 2,
+      "label": "Control Y",
+      "unit": "g",
+      "burst": {
+       "rms": 0.187,
+       "peak": 0.99
+      },
+      "test": {
+       "rms": 1.87,
+       "peak": 9.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     }
+    ],
+    "plays": 99,
+    "above_test": false,
+    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level.",
+    "identification": {
+     "drive_v": {
+      "rms": 0.0967,
+      "peak": 0.472
+     },
+     "rms_db": 15.9,
+     "peak_db": 10,
+     "above_test": true,
+     "message": "The test's own identification plays 0.0967 V rms for about 4 s. By the model that is about +15.9 dB in rms and +10.0 dB in peak against the test at full level, so it drives the test article harder than the test does."
+    }
+   },
+   "playing": null,
    "source": "SIM",
    "design": {
     "name": "Bracket",
@@ -85,7 +164,7 @@
    "held": true,
    "check_after": false,
    "declared_by": {
-    "by": "Shell (controller)",
+    "by": "R. Example",
     "reason": "Nothing was moved since the survey"
    },
    "identity": {
@@ -116,7 +195,7 @@
      "at_unix": 1794750000,
      "verdict": "changed",
      "would_read": null,
-     "message": "Shell (controller) went on after this reading: The added mass is intended. This closes every open hold of this model: entries 4, 5 of its ledger.",
+     "message": "R. Example went on after this reading: The added mass is intended. This closes every open hold of this model: entries 4, 5 of its ledger.",
      "alarms": {
       "over_upper_gate": true,
       "common_gain": false,
@@ -203,94 +282,70 @@
         "channel": 1,
         "label": "Control X",
         "unit": "g",
-        "rms": 0.282
+        "rms": 0.282,
+        "peak": 1.31
        },
        {
         "channel": 2,
         "label": "Control Y",
         "unit": "g",
-        "rms": 0.187
+        "rms": 0.187,
+        "peak": 0.87
        }
       ],
       "drive_rms_v": [
        0.0454,
        0.0455
+      ],
+      "drive_peak_v": [
+       0.229,
+       0.231
       ]
      },
      "action": {
       "kind": "accepted_by_person",
-      "person": "Shell (controller)",
+      "person": "R. Example",
       "note": "The added mass is intended"
      },
      "ledger_seq": 6,
      "closes": [
-      4,
-      5
+      {
+       "seq": 4,
+       "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+       "folder": "/home/operator/hertzforge/models/bracket"
+      },
+      {
+       "seq": 5,
+       "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+       "folder": "/home/operator/hertzforge/models/bracket"
+      }
      ]
     }
    ],
    "check_seconds": 54,
    "acknowledged": {
-    "by": "Shell (controller)",
-    "reason": "The added mass is intended"
-   },
-   "start_checks": [],
-   "playing": null,
-   "review": null,
-   "burst": {
-    "seconds": 54,
-    "at_level_s": 46,
-    "drive_v": {
-     "rms": 0.0454,
-     "peak": 0.241
-    },
-    "capped_by": "test",
-    "channels": [
+    "by": "R. Example",
+    "seat": "Shell (controller)",
+    "at_unix": 1794751300,
+    "reason": "The added mass is intended",
+    "closes": [
      {
-      "channel": 1,
-      "label": "Control X",
-      "unit": "g",
-      "burst": {
-       "rms": 0.282,
-       "peak": 1.49
-      },
-      "test": {
-       "rms": 2.82,
-       "peak": 14.9
-      },
-      "rms_db": -20,
-      "peak_db": -20
+      "seq": 4,
+      "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+      "folder": "/home/operator/hertzforge/models/bracket"
      },
      {
-      "channel": 2,
-      "label": "Control Y",
-      "unit": "g",
-      "burst": {
-       "rms": 0.187,
-       "peak": 0.99
-      },
-      "test": {
-       "rms": 1.87,
-       "peak": 9.9
-      },
-      "rms_db": -20,
-      "peak_db": -20
+      "seq": 5,
+      "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+      "folder": "/home/operator/hertzforge/models/bracket"
      }
     ],
-    "plays": 99,
-    "above_test": false,
-    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level.",
-    "identification": {
-     "drive_v": {
-      "rms": 0.0967,
-      "peak": 0.472
-     },
-     "rms_db": 15.9,
-     "peak_db": 10,
-     "above_test": true,
-     "message": "The test's own identification plays 0.0967 V rms for about 4 s. By the model that is about +15.9 dB in rms and +10.0 dB in peak against the test at full level, so it drives the test article harder than the test does."
-    }
-   }
+    "recorded_in": [
+     "/home/operator/hertzforge/models/bracket.ledger.json",
+     "/home/operator/Hertzforge_Data/model_holds/holds.json"
+    ]
+   },
+   "start_checks": []
   }
  }
 }

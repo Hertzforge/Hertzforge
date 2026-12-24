@@ -9,9 +9,9 @@
 
 use crate::mimo::holds::{Before, Holds};
 use crate::mimo::model::{
-    answered, carried, comparison_json, full_path, ledger_json, ledger_path, read_ledger,
-    real_folder, record, set_aside, standing, turned, waiting_gate, ArmedRun, CheckResult,
-    Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
+    answered, carried, closes_json, comparison_json, full_path, ledger_json, ledger_path,
+    read_ledger, real_folder, record, set_aside, standing, turned, waiting_gate, ArmedRun,
+    CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
 };
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::adapt::{AdaptError, ModuleGrid, WantedLevel};
@@ -31,7 +31,7 @@ use hertzforge_article_model::ledger::{
 };
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
-use hertzforge_dsp::check_burst::{BurstLimit, BurstNow, BurstPlan, CheckTimes};
+use hertzforge_dsp::check_burst::{BurstLimit, BurstNow, CheckTimes};
 use hertzforge_sdm::MatrixStack;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -45,13 +45,16 @@ mod refreshed;
 mod seat;
 mod store;
 
-pub use burst::{Bursts, Peaks};
+pub use burst::{BurstPlan, Bursts, Peaks};
 pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
-    as_model, not_acknowledged, not_begun, not_taken, Armed, GoOn, ModelCmd, ModelSlot, Next,
-    Programmed, RunLog, Seat, Signed, LOAD_NOT_NOW,
+    as_model, no_model, not_acknowledged, not_begun, not_taken, refusal, renewed, Armed, GoOn,
+    ModelCmd, ModelSlot, Next, Programmed, RunLog, Seat, Signed, BEGUN, LOAD_NOT_NOW,
 };
-pub use store::{one_drive, preview, response_of, store, InFront, OneDrive, Own, TestSetup};
+pub use store::{
+    incomplete, not_written, one_drive, preview, response_of, store, InFront, OneDrive, Own,
+    TestSetup,
+};
 
 pub fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
@@ -79,6 +82,9 @@ pub struct Test {
     /// The other enabled monitors: a check reads each one that the model holds.
     pub monitors: Vec<u32>,
     pub drives: Vec<u32>,
+    /// Whether the references are of the controls themselves, and not of what a transformation
+    /// makes of them.
+    pub physical: bool,
     pub grid: ModuleGrid,
     /// Lines of the whole grid, from zero frequency.
     pub lines: usize,
@@ -201,7 +207,7 @@ impl Test {
     }
 }
 
-fn row_of(ch: &Channel, role: Role) -> ChannelRow {
+pub fn row_of(ch: &Channel, role: Role) -> ChannelRow {
     let stated = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
     let a = &ch.analysis;
     let gauge = role != Role::Drive;
@@ -564,17 +570,18 @@ impl Loaded {
                 return Err(refused(reason, e.message).with_detail(detail));
             }
         }
-        may_use(mode, &st)?;
-        if let Some(first) = st.unusable.first().filter(|_| plays) {
-            return Err(unusable(first).with_detail(detail));
-        }
         if replaces && !test.may_play() {
             return Err(refused(
                 "model_hardware_off",
                 "On a hardware station this test identifies for itself: only a run on the \
-                 simulator takes a stored model in its place. Load the model with mode compare.",
+                 simulator takes a stored model in its place, until that has been \
+                 tried on the bench. Load the model with mode compare.",
             )
             .with_detail(detail));
+        }
+        may_use(mode, &st)?;
+        if let Some(first) = st.unusable.first().filter(|_| plays) {
+            return Err(unusable(first).with_detail(detail));
         }
         if let (Mode::StartAtLevel, ShortStart::NothingToShorten(why)) = (mode, &test.short_start) {
             return Err(at_level_refused(why).with_detail(detail));
@@ -668,9 +675,10 @@ impl Loaded {
             let at = model_controls.iter().position(|r| r.channel == c)?;
             h.level_reference.rms.get(at).copied()
         };
-        let control_reference: Option<Vec<f64>> = (h.response_transformation().is_none())
-            .then(|| (0..test.controls.len()).map(own_reference).collect())
-            .flatten();
+        let control_reference: Option<Vec<f64>> = (test.physical
+            && h.response_transformation().is_none())
+        .then(|| (0..test.controls.len()).map(own_reference).collect())
+        .flatten();
         let asked = Request {
             band_hz: Some((f_lo, f_hi)),
             overall_db: control_reference
@@ -678,6 +686,7 @@ impl Loaded {
                 .map(|own| overall_db(&test.reference_rms, own))
                 .filter(|db| db.is_finite()),
             gauges: (0..test.controls.len())
+                .filter(|_| test.physical)
                 .filter_map(|i| Some((gauges[from[i]?].channel, test.reference_rms[i])))
                 .collect(),
         };
@@ -773,7 +782,7 @@ impl Loaded {
 
     /// What a burst that was ended early is written down as: the gauge that read far over
     /// the model's prediction, and by how much.
-    fn ended_by(&self, channel: u32, measured_rms: f64, predicted_rms: f64) -> Finding {
+    pub fn ended_by(&self, channel: u32, measured_rms: f64, predicted_rms: f64) -> Finding {
         let (name, unit) = self.gauge_words(channel);
         let gain = 20.0 * (measured_rms / predicted_rms).log10();
         Finding {
@@ -809,7 +818,7 @@ impl Loaded {
     }
 
     /// The finding of a burst that a limit of the test ended.
-    fn limited_by(&self, by: &BurstLimit) -> Finding {
+    pub fn limited_by(&self, by: &BurstLimit) -> Finding {
         let (measured, limit) = (by.measured, by.limit);
         let note = match (by.channel_index, by.freq_hz) {
             (Some(channel), Some(hz)) => {
@@ -827,6 +836,10 @@ impl Loaded {
                      {limit:.4}, so the burst was cut there"
                 )
             }
+            (None, Some(hz)) if !self.test.physical => format!(
+                "a controlled quantity or a virtual limit reached the test's limit at {hz:.1} Hz, \
+                 {measured:.3e} against {limit:.3e}, so the burst was cut there"
+            ),
             (None, _) => format!(
                 "the control response reached the test's abort line at {:.1} Hz, {measured:.3e} \
                  against {limit:.3e}, so the burst was cut there",
@@ -1281,11 +1294,6 @@ impl Answered {
         let all: Vec<String> = self.closes.iter().map(named).collect();
         all.join(", and ")
     }
-
-    fn closes_json(&self) -> Value {
-        let named = |h: &Held| json!({"seq": h.seq, "run_uid": h.run_uid(), "folder": h.folder});
-        self.closes.iter().map(named).collect()
-    }
 }
 
 impl<B> ModelRun<B> {
@@ -1409,7 +1417,7 @@ impl<B> ModelRun<B> {
     }
 
     /// What is shown of the burst that is playing, and none is once the run is not.
-    fn plays(&mut self, now: Option<&BurstNow>) {
+    pub fn plays(&mut self, now: Option<&BurstNow>) {
         self.playing = now.map_or(Value::Null, |now| {
             self.loaded.playing_json(now, self.hold.checking_after())
         });
@@ -1537,7 +1545,7 @@ impl<B> ModelRun<B> {
                         a.names()
                     );
                 }
-                self.beside.insert("closes".into(), a.closes_json());
+                self.beside.insert("closes".into(), closes_json(&a.closes));
                 if let Some(why) = a.before.as_ref().and_then(Before::lost) {
                     let reason = out.action.note.unwrap_or_default();
                     out.action.note = Some(format!("{reason} ({why})"));
@@ -1577,6 +1585,11 @@ impl<B> ModelRun<B> {
         }
         written.problem = written.problem.or(left);
         Some(written)
+    }
+
+    /// Whether the run's own identification is still to be compared with the model.
+    pub fn compares(&self) -> bool {
+        self.hold.mode().0 == Mode::Compare && !self.compared
     }
 
     /// Compare the test's own identification with the model, once, in a run that uses
@@ -1718,14 +1731,14 @@ impl<B> ModelRun<B> {
     }
 
     /// The burst that is playing, if one is, was cut short after `driven_s` seconds.
-    fn cut_short(&mut self, driven_s: f64) {
+    pub fn cut_short(&mut self, driven_s: f64) {
         if self.hold.state() == State::Checking {
             self.cut_short_s += driven_s;
         }
     }
 
     /// Show `value` beside the check that is written next.
-    fn show_beside(&mut self, name: &str, value: Value) {
+    pub fn show_beside(&mut self, name: &str, value: Value) {
         self.beside.insert(name.to_owned(), value);
     }
 
@@ -1773,7 +1786,7 @@ impl<B> ModelRun<B> {
         let by = self.hold.acknowledged().zip(self.signed.as_ref());
         v["acknowledged"] = json!(by.map(|((_, reason), by)| json!({
             "by": by.name, "seat": by.seat, "at_unix": by.at_unix, "reason": reason,
-            "closes": self.answer.as_ref().map_or(json!([]), Answered::closes_json),
+            "closes": self.answer.as_ref().map_or(json!([]), |a| closes_json(&a.closes)),
             "recorded_in": self.answer.as_ref().map_or(&[][..], |a| &a.recorded_in)})));
         v["start_checks"] = Value::from(self.starts.clone());
         v
@@ -1940,4 +1953,125 @@ fn now_unix() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mimo::model::Mode as Asked;
+    use std::path::Path;
+
+    #[test]
+    fn half_overlapped_hann_frames_are_worth_a_little_less_than_one_each() {
+        let hann = frame_worth(Window::Hann, 0.5);
+        assert!((hann - 0.947).abs() < 0.002, "{hann}");
+        assert_eq!(frame_worth(Window::Boxcar, 0.0), 1.0);
+        assert!(frame_worth(Window::Hann, 0.75) < 0.6);
+    }
+
+    /// The stored example's own setup as a test, on a station of `kind`, that may play what is
+    /// made from a model on the simulator only.
+    fn own_test(m: &ArticleModel, kind: &str) -> Test {
+        let mut identity = m.identity_record().unwrap();
+        identity.identity.setup.station.kind = kind.into();
+        Test {
+            run_id: "t-1".into(),
+            module: "mimo_random",
+            controls: vec![1],
+            limits: vec![2],
+            monitors: vec![3],
+            drives: vec![4, 5],
+            physical: true,
+            grid: ModuleGrid {
+                df_hz: 8.0,
+                band: (3, 23),
+            },
+            lines: 65,
+            reference_rms: vec![1.0],
+            window: Window::Hann,
+            overlap: 0.5,
+            short_start: ShortStart::Offered,
+            on_hardware: false,
+            times: CheckTimes {
+                identification_s: 10.0,
+                burst_s: 5.0,
+                at_level_s: 4.0,
+            },
+            bursts: Bursts::new(|_| Err::<BurstPlan, _>("not planned here"), None),
+            identity,
+        }
+    }
+
+    /// A model loaded while the station was the simulator is asked again when the run is
+    /// armed, on the station it is armed on.
+    #[test]
+    fn a_model_that_would_be_played_is_refused_when_hardware_is_armed() {
+        let root = std::env::temp_dir().join(format!("hf-at-arm-{}", std::process::id()));
+        let golden =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/article_model");
+        let hash_of_nothing = format!("sha256:{}", "0".repeat(64));
+        // Refused by the name that a load on that station has for it.
+        for (name, made_by, source, reason) in [
+            ("simulated", "model_finder", "SIM", "model_simulated"),
+            ("computed", "computed", "SIM", "model_computed"),
+            ("measured", "model_finder", "HARDWARE", "model_hardware_off"),
+        ] {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(golden.join("model.bin"), dir.join("model.bin")).unwrap();
+            let text = std::fs::read_to_string(golden.join("model.json")).unwrap();
+            let mut h: Value = serde_json::from_str(&text).unwrap();
+            h["provenance"]["made_by"] = json!(made_by);
+            h["provenance"]["source"] = json!(source);
+            if made_by == "computed" {
+                h["provenance"]["converted_from"] =
+                    json!({"format": "analysis", "sha256": hash_of_nothing});
+            }
+            let hash = hertzforge_article_model::content_hash(&h.to_string()).unwrap();
+            h["content_hash"] = json!(hash);
+            std::fs::write(dir.join("model.json"), h.to_string()).unwrap();
+            let m = ArticleModel::read(&dir).unwrap();
+            let own = m.identity_record().unwrap();
+            let open = |mode, check_after| {
+                let request = LoadRequest {
+                    path: dir.clone(),
+                    content_hash: hash.clone(),
+                    mode,
+                    level_db: None,
+                    stated: Stated {
+                        design: own.identity.design.clone(),
+                        unit: own.identity.unit.clone(),
+                        declared: None,
+                    },
+                    untouched: Some("Nothing was moved".into()),
+                    check_after,
+                    by: "Operator".into(),
+                };
+                let place = Holds::on(&root, Vec::new());
+                let sim = Arc::new(own_test(&m, "sim"));
+                Loaded::open(request, sim, &place).unwrap()
+            };
+            for (mode, after) in [
+                (Asked::Step, false),
+                (Asked::StartAtLevel, false),
+                (Asked::Compare, true),
+            ] {
+                let on = open(mode, after);
+                assert!(
+                    on.at_arm(own_test(&m, "sim"), Vec::new()).is_ok(),
+                    "{mode:?}"
+                );
+                let e = on.at_arm(own_test(&m, "ni"), Vec::new()).err().unwrap();
+                let reason = match mode {
+                    Asked::Compare => "model_hardware_off",
+                    _ => reason,
+                };
+                assert_eq!(e.reason, Some(reason), "{name}, {mode:?}");
+            }
+            let compared = open(Asked::Compare, false);
+            let ni = compared.at_arm(own_test(&m, "ni"), Vec::new());
+            assert!(ni.is_ok(), "compared, it drives nothing");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

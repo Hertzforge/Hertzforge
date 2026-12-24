@@ -11,11 +11,11 @@ use crate::protocol::MethodError;
 use hertzforge_article_model::header::{Software, Source, Station};
 use hertzforge_article_model::hold::{Decision, Mode, Outcome, Refusal, Released};
 use hertzforge_article_model::ledger::ActionKind;
-use hertzforge_article_model::refresh;
+use hertzforge_article_model::{refresh, ArticleModel};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{BurstEnd, BurstNow, CheckBurst, Identified, StoredResponse};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::oneshot;
@@ -47,7 +47,8 @@ pub enum ModelCmd {
     },
 }
 
-const BEGUN: BurstNow = BurstNow {
+/// A burst that has just begun.
+pub const BEGUN: BurstNow = BurstNow {
     part: 0,
     seconds: 0.0,
     response_rms: Vec::new(),
@@ -171,14 +172,14 @@ pub fn as_model(member: &Value) -> Result<Station, String> {
     station_of(member)
 }
 
-fn no_model() -> MethodError {
+pub fn no_model() -> MethodError {
     refused(
         "no_model",
         "This run was given no stored model; load one before it is armed.",
     )
 }
 
-fn refusal(r: Refusal) -> MethodError {
+pub fn refusal(r: Refusal) -> MethodError {
     refused(r.name, r.message)
 }
 
@@ -440,7 +441,7 @@ impl Seat {
                     response_rms,
                 };
                 let peaks = Peaks {
-                    drive: drive_peak,
+                    drive: vec![drive_peak],
                     response: response_peak,
                 };
                 (
@@ -466,7 +467,7 @@ impl Seat {
                     response_rms,
                 };
                 let peaks = Peaks {
-                    drive: drive_peak,
+                    drive: vec![drive_peak],
                     response: response_peak,
                 };
                 (Burst::Over(finding, exposure, peaks), None)
@@ -492,7 +493,14 @@ impl Seat {
                         fs_hz: g.fs_hz,
                         nfft: g.nfft,
                     });
-                    renew(m, own, &mut out);
+                    let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
+                    let l = m.loaded.clone();
+                    let stored = stored.and_then(|own| {
+                        let path = refresh::folder(&real_folder(&l.request.path), &own.run.run_uid);
+                        let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
+                        model.map(|m| (path, m)).map_err(|e| e.message)
+                    });
+                    renewed(m, stored, &mut out);
                 }
                 let shown = m.write(&out, run);
                 let seq = shown.as_ref().and_then(|w| w.shown["ledger_seq"].as_u64());
@@ -648,17 +656,14 @@ impl Seat {
     }
 }
 
-/// Keep the burst after a run beside the model that drifted, as its refresh, and name it
-/// in what is written. The model is never changed. A refresh that could not be stored is
-/// said, and the check is then only recorded.
-fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome) {
-    let l = m.loaded.clone();
-    let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
-    let stored = stored.and_then(|own| {
-        let path = refresh::folder(&real_folder(&l.request.path), &own.run.run_uid);
-        let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
-        model.map(|m| (path, m)).map_err(|e| e.message)
-    });
+/// Name the refresh that was `stored` of the burst after a run in what is written. The model
+/// is never changed. A refresh that could not be stored is said, and the check is then only
+/// recorded.
+pub fn renewed<B>(
+    m: &mut ModelRun<B>,
+    stored: Result<(PathBuf, ArticleModel), String>,
+    out: &mut Outcome,
+) {
     match stored {
         Ok((path, model)) => {
             let hash = model.content_hash().to_owned();

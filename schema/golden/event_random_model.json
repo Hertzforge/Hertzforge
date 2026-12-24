@@ -38,9 +38,78 @@
      }
     },
     "open_hold": null,
+    "open_holds": [],
     "problem": null,
     "not_recorded": null
    },
+   "refresh": {
+    "used": null,
+    "problem": null
+   },
+   "not_checked": [],
+   "time": {
+    "identification_s": 102,
+    "check_burst_s": 54,
+    "default_mode": "step",
+    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s."
+   },
+   "burst": {
+    "seconds": 54,
+    "at_level_s": 46,
+    "drive_v": {
+     "rms": 0.0455,
+     "peak": 0.241
+    },
+    "drives": [
+     {
+      "channel": 5,
+      "rms": 0.0454,
+      "peak": 0.238
+     },
+     {
+      "channel": 6,
+      "rms": 0.0455,
+      "peak": 0.241
+     }
+    ],
+    "capped_by": "identification",
+    "channels": [
+     {
+      "channel": 1,
+      "label": "Control X",
+      "unit": "g",
+      "burst": {
+       "rms": 0.282,
+       "peak": 1.49
+      },
+      "test": {
+       "rms": 2.82,
+       "peak": 14.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     },
+     {
+      "channel": 2,
+      "label": "Control Y",
+      "unit": "g",
+      "burst": {
+       "rms": 0.187,
+       "peak": 0.99
+      },
+      "test": {
+       "rms": 1.87,
+       "peak": 9.9
+      },
+      "rms_db": -20,
+      "peak_db": -20
+     }
+    ],
+    "plays": null,
+    "above_test": false,
+    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level."
+   },
+   "playing": null,
    "source": "SIM",
    "design": {
     "name": "Bracket",
@@ -85,7 +154,7 @@
    "held": true,
    "check_after": true,
    "declared_by": {
-    "by": "Shell (controller)",
+    "by": "R. Example",
     "reason": "Nothing was moved since the survey"
    },
    "identity": {
@@ -203,18 +272,24 @@
         "channel": 1,
         "label": "Control X",
         "unit": "g",
-        "rms": 0.282
+        "rms": 0.282,
+        "peak": 1.31
        },
        {
         "channel": 2,
         "label": "Control Y",
         "unit": "g",
-        "rms": 0.187
+        "rms": 0.187,
+        "peak": 0.87
        }
       ],
       "drive_rms_v": [
        0.0454,
        0.0455
+      ],
+      "drive_peak_v": [
+       0.229,
+       0.231
       ]
      },
      "action": {
@@ -373,57 +448,7 @@
    ],
    "check_seconds": 54,
    "acknowledged": null,
-   "start_checks": [],
-   "time": {
-    "identification_s": 102,
-    "check_burst_s": 54,
-    "default_mode": "step",
-    "message": "This test identifies in about 102 s, and the check burst that takes its place in step takes about 54 s."
-   },
-   "burst": {
-    "seconds": 54,
-    "at_level_s": 46,
-    "drive_v": {
-     "rms": 0.0454,
-     "peak": 0.241
-    },
-    "capped_by": "identification",
-    "channels": [
-     {
-      "channel": 1,
-      "label": "Control X",
-      "unit": "g",
-      "burst": {
-       "rms": 0.282,
-       "peak": 1.49
-      },
-      "test": {
-       "rms": 2.82,
-       "peak": 14.9
-      },
-      "rms_db": -20,
-      "peak_db": -20
-     },
-     {
-      "channel": 2,
-      "label": "Control Y",
-      "unit": "g",
-      "burst": {
-       "rms": 0.187,
-       "peak": 0.99
-      },
-      "test": {
-       "rms": 1.87,
-       "peak": 9.9
-      },
-      "rms_db": -20,
-      "peak_db": -20
-     }
-    ],
-    "plays": null,
-    "above_test": false,
-    "message": "The check burst drives the test article with random noise for about 54 s, 46 s of it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel 1 (Control X), the most of any channel against the test: -20.0 dB in rms and -20.0 dB in peak against the test at full level."
-   }
+   "start_checks": []
   }
  }
 }

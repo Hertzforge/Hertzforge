@@ -4,7 +4,7 @@
 
 use crate::mimo::model::Stated;
 use crate::random::model::short_start;
-use crate::stored_model::{self, one_drive, Bursts, Test};
+use crate::stored_model::{self, one_drive, response_of, Bursts, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
@@ -66,8 +66,9 @@ impl stored_model::TestSetup for Setup {
             short_start: short_start(cfg.schedule.mode, full_db),
             on_hardware: ON_HARDWARE,
             times: check_times(cfg, self.fs_hz),
-            bursts: Bursts::new(move |m| burst_plan(&core, fs_hz, m), None),
+            bursts: Bursts::new(move |m| burst_plan(&core, fs_hz, &response_of(m)), None),
             identity,
+            physical: true,
         })
     }
 }

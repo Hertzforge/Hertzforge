@@ -4419,6 +4419,7 @@
         "identity": {"$ref": "#/$defs/mimoModelIdentity"},
         "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
                       "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "operator": {"description": "The person's own name, typed for this load. Needed with untouched.", "type": "string", "minLength": 1, "maxLength": 200},
         "check_after": {"type": "boolean"},
         "refresh": {"description": "Refused refresh_not_built when given."}
       }
@@ -4428,8 +4429,11 @@
       "properties": {"refresh": {"description": "Refused refresh_not_built when given."}}
     },
     "mimoModelAcknowledgeParams": {
-      "type": "object", "required": ["reason"], "additionalProperties": false,
-      "properties": {"reason": {"type": "string", "minLength": 1}}
+      "type": "object", "required": ["reason", "operator"], "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "operator": {"description": "The person's own name, typed for this word.", "type": "string", "minLength": 1, "maxLength": 200}
+      }
     },
     "mimoModelComparisonItem": {
       "type": "object", "required": ["part", "name", "outcome", "model", "test"], "additionalProperties": false,
@@ -4633,10 +4637,13 @@
     "modelBurst": {
       "description": "How loud the check burst made from this model is on this test, said before it is played; null when none can be made from it.",
       "type": ["object", "null"],
-      "required": ["seconds", "at_level_s", "drive_v", "capped_by", "channels", "plays", "above_test", "message"], "additionalProperties": false,
+      "required": ["seconds", "at_level_s", "drive_v", "drives", "capped_by", "channels", "plays", "above_test", "message"], "additionalProperties": false,
       "properties": {
         "seconds": {"type": "number", "exclusiveMinimum": 0}, "at_level_s": {"type": "number", "exclusiveMinimum": 0},
-        "drive_v": {"$ref": "#/$defs/modelLoudness"},
+        "drive_v": {"description": "The loudest drive.", "$ref": "#/$defs/modelLoudness"},
+        "drives": {"description": "Each drive of the test, V.", "type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["channel", "rms", "peak"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "rms": {"type": "number", "minimum": 0}, "peak": {"type": "number", "minimum": 0}}}},
         "capped_by": {"enum": ["model", "identification", "drive_limit", "test"]},
         "channels": {"type": "array", "minItems": 1, "items": {
           "type": "object", "required": ["channel", "label", "unit", "burst", "test", "rms_db", "peak_db"], "additionalProperties": false,
@@ -4656,8 +4663,8 @@
     },
     "mimoModel": {
       "type": "object",
-      "required": ["path", "content_hash", "ledger", "history", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
-                   "check_after", "declared_by", "identity", "mode_in_force", "mode_reason", "waiting", "hold", "bursts", "checks", "check_seconds",
+      "required": ["path", "content_hash", "ledger", "history", "refresh", "not_checked", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
+                   "check_after", "time", "burst", "playing", "declared_by", "identity", "mode_in_force", "mode_reason", "waiting", "hold", "bursts", "checks", "check_seconds",
                    "acknowledged", "start_checks"],
       "additionalProperties": false,
       "properties": {
@@ -4735,7 +4742,7 @@
                    "properties": {"played": {"type": "integer", "minimum": 0}, "left": {"type": "integer", "minimum": 0}}},
         "checks": {"type": "array", "items": {"$ref": "#/$defs/mimoModelCheck"}},
         "check_seconds": {"type": "number", "minimum": 0},
-        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "seat", "at_unix", "reason", "closes", "recorded_in"], "additionalProperties": false,
                          "properties": {"by": {"type": "string"}, "seat": {"type": "string"}, "at_unix": {"type": "number"}, "reason": {"type": "string", "minLength": 1},
                                         "closes": {"$ref": "#/$defs/modelClosedHolds"},
                                         "recorded_in": {"description": "The files that have it: the model's ledger, when it could be written, and the service's register of holds. None when a person let the run identify in its own way.", "type": "array", "items": {"type": "string", "minLength": 1}}}},
@@ -4855,8 +4862,9 @@
         "because": {"type": "array", "minItems": 1, "items": {"enum": ["ledger_unusable", "earlier_hold"]}},
         "message": {"type": "string", "minLength": 1},
         "waiting": {"type": "boolean"},
-        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason", "recorded_in"], "additionalProperties": false,
-                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "seat", "at_unix", "reason", "closes", "recorded_in"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "seat": {"type": "string"}, "at_unix": {"type": "number"}, "reason": {"type": "string", "minLength": 1},
+                                        "closes": {"$ref": "#/$defs/modelClosedHolds"},
                                         "recorded_in": {"type": "array", "items": {"type": "string", "minLength": 1}}}}
       }
     },

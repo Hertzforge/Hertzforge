@@ -156,7 +156,7 @@ impl Measured {
             response_rms: b.response_rms.clone(),
         };
         measured(&b.spectra, b.overloaded.clone(), exposure)
-            .with_peaks(b.drive_peak, &b.response_peak)
+            .with_peaks(vec![b.drive_peak], &b.response_peak)
     }
 
     /// The test's own identification. It is no check of its own, so it states no time.
@@ -209,11 +209,28 @@ pub struct Own {
     pub nfft: usize,
 }
 
-fn incomplete(why: impl std::fmt::Display) -> MethodError {
+pub fn incomplete(why: impl std::fmt::Display) -> MethodError {
     refused(
         "model_incomplete",
         format!("The model was not stored: {why}."),
     )
+}
+
+/// Why a model could not be written.
+pub fn not_written(e: ModelError) -> MethodError {
+    match e {
+        ModelError::Exists(_) => refused(
+            "model_exists",
+            format!(
+                "The model was not stored: {e}. A stored model is never changed; choose a new \
+                 folder."
+            ),
+        ),
+        ModelError::File(_) => {
+            MethodError::bad_params("path", format!("The model was not stored: {e}."))
+        }
+        e => incomplete(e),
+    }
 }
 
 /// Write what a run measured in `dir`: its identification as a model of its own, or its
@@ -398,17 +415,5 @@ pub fn store(
         },
         identity: test.identity.identity,
     };
-    hertzforge_article_model::write(dir, header, blocks).map_err(|e| match e {
-        ModelError::Exists(_) => refused(
-            "model_exists",
-            format!(
-                "The model was not stored: {e}. A stored model is never changed; choose a new \
-                 folder."
-            ),
-        ),
-        ModelError::File(_) => {
-            MethodError::bad_params("path", format!("The model was not stored: {e}."))
-        }
-        e => incomplete(e),
-    })
+    hertzforge_article_model::write(dir, header, blocks).map_err(not_written)
 }

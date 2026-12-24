@@ -1146,7 +1146,7 @@ mod tests {
     /// The run-level and person-only methods that start no drive and raise none, each
     /// with why. A method of those classes is here, in [`crate::server::DRIVE_METHODS`],
     /// or refused by name as not built.
-    const DRIVES_NOTHING: [(&str, &str); 27] = [
+    const DRIVES_NOTHING: [(&str, &str); 28] = [
         ("station.select", "names the station; nothing plays"),
         ("channels.apply", "sets the channel table while idle"),
         ("mimo_random.iterate_prediction", "computes at a hold"),
@@ -1174,6 +1174,7 @@ mod tests {
         ),
         ("laws.import", "reads a file"),
         ("sim.stop", "stops"),
+        ("station.addresses", "says where to look for modules"),
         ("seat.request", "asks a person"),
         (
             "sequence.start",

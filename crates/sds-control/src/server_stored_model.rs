@@ -7,7 +7,7 @@ use super::{Conn, Inner, Service};
 use crate::mimo::holds::{channels_of, Holds};
 use crate::mimo::model::{
     by_age, full_path, open_hold_json, refuse_refresh, station_of, stored_json, LoadRequest,
-    Stated, PREVIEW_PARAMS,
+    Stated, LOAD_PARAMS, PREVIEW_PARAMS,
 };
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::stored_model::{
@@ -52,20 +52,6 @@ pub(crate) fn setup_channels(
     channels_of(kind, devices, used, table)
 }
 
-/// What `<module>.model.load` takes. `mode` left out is chosen by the
-/// test ([`stored_model::Test::default_mode`]).
-const LOAD: &[&str] = &[
-    "path",
-    "content_hash",
-    "mode",
-    "level",
-    "identity",
-    "untouched",
-    "operator",
-    "check_after",
-    "refresh",
-];
-
 /// The modules whose verbs these are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Module {
@@ -97,7 +83,7 @@ fn is_a_name(name: &str) -> bool {
 
 /// The person who gives their word: the name they typed for it (`operator`), beside the name of
 /// their `seat`, which does not do alone.
-fn signed(params: &Map<String, Value>, seat: String) -> Result<Signed, MethodError> {
+pub(super) fn signed(params: &Map<String, Value>, seat: String) -> Result<Signed, MethodError> {
     let name = protocol::named_str(params, "operator")?.map(str::trim);
     match name {
         Some(name) if name.chars().count() > 200 => Err(MethodError::bad_params(
@@ -191,7 +177,7 @@ impl Service {
                 self.model_store(conn, module, params).await
             }
             Some("load") => {
-                only(LOAD)?;
+                only(LOAD_PARAMS)?;
                 self.model_load(conn, module, params).await
             }
             Some("preview") => {

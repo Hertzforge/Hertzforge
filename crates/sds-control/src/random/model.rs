@@ -4,7 +4,7 @@
 use super::config::WireConfig;
 use super::view::lines_on;
 use crate::mimo::model::Stated;
-use crate::stored_model::{self, one_drive, Bursts, ShortStart, Test};
+use crate::stored_model::{self, one_drive, response_of, Bursts, ShortStart, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
@@ -85,8 +85,9 @@ impl stored_model::TestSetup for Setup {
             short_start: short_start(cfg.mode, cfg.levels.last().map_or(0.0, |l| l.0)),
             on_hardware: ON_HARDWARE,
             times: check_times(lc, true, cfg.control.pretest_averages.max(1) as usize),
-            bursts: Bursts::new(move |m| burst_plan(&built, &on_grid, m), None),
+            bursts: Bursts::new(move |m| burst_plan(&built, &on_grid, &response_of(m)), None),
             identity,
+            physical: true,
         })
     }
 }

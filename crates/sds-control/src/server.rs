@@ -2965,7 +2965,7 @@ impl Service {
                 self.mimo_model_check(conn, params).await
             }
             "mimo_random.model.acknowledge" => {
-                MethodError::only_params(params, &["reason"])?;
+                MethodError::only_params(params, &["reason", "operator"])?;
                 self.mimo_model_acknowledge(conn, params).await
             }
             "shock.arm" => self.shock_arm(conn, params, false).await,

@@ -529,7 +529,8 @@ impl<B> Hold<B> {
         let not_judged = !r.judged();
         let own = !reasons.is_empty();
         let both = r.both.as_ref().map(|b| b.words.clone());
-        if !not_judged {
+        let ended_early = r.over_prediction.is_some() || r.limit_reached.is_some();
+        if !not_judged || ended_early {
             reasons.extend(r.earlier_hold.iter().cloned());
         }
         let no_ledger = r.earlier_hold.iter().any(|e| e.0 == NO_LEDGER);
@@ -570,7 +571,6 @@ impl<B> Hold<B> {
             (_, burst) => burst,
         };
         let left = self.bursts < MOST_BURSTS;
-        let ended_early = r.over_prediction.is_some() || r.limit_reached.is_some();
         let mut kind = ActionKind::StoppedForPerson;
         let mut again = false;
         let message = match r.verdict {
@@ -659,6 +659,14 @@ impl<B> Hold<B> {
             note.push_str(&format!("; {b}"));
         }
         self.spent = not_judged && !again && !ended_early && (!left || r.too_quiet);
+        if ended_early {
+            message.push_str(if left {
+                " After that the check can be played again."
+            } else {
+                " No check burst is left in this run, so after that the run identifies in its own \
+                 way, and the model is only compared."
+            });
+        }
         if self.spent && r.too_quiet {
             message.push_str(
                 " A person may let the run identify in its own way, with a reason; the model is \
