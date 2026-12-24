@@ -20,8 +20,8 @@ const STEP_BLOCKS: usize = 16;
 /// A burst in progress.
 pub(super) struct BurstRun {
     vrms: f64,
-    /// The control's rms over the band at the burst's level, by the model.
-    predicted: f64,
+    /// Each channel's rms over the band at the burst's level, by the model.
+    predicted: Vec<f64>,
     step: usize,
     /// The response the drive did not explain at the first step.
     noise: Vec<f64>,
@@ -98,13 +98,25 @@ impl<P: ReferencePlayer> TwrService<P> {
             .ok_or_else(|| blocked("the station names no control channel"))
     }
 
+    /// The channels a stored model answers for: the control, then the monitors.
+    fn model_channels(&self) -> Result<Vec<u32>, TwrError> {
+        let mut all = vec![self.control_channel()?];
+        if let Some(table) = self.player.channel_table() {
+            all.extend(table.monitors_beyond(&all));
+        }
+        Ok(all)
+    }
+
     /// The spectra of an identification's or a burst's record.
-    pub(super) fn spectra_of(&self, drive: &[f64], response: Vec<f64>) -> Option<Identified> {
+    pub(super) fn spectra_of(&self, drive: &[f64], responses: &[Vec<f64>]) -> Option<Identified> {
+        // A player that reads the control alone has no record of a monitor.
+        let mut channels = self.model_channels().ok()?;
+        channels.truncate(responses.len());
         Some(Identified {
             spectra: Spectra::of(
                 drive,
-                &[response],
-                &[self.control_channel().ok()?],
+                responses,
+                &channels,
                 1,
                 self.player.fs_hz(),
                 self.config.sysid.nfft,
@@ -114,9 +126,9 @@ impl<P: ReferencePlayer> TwrService<P> {
     }
 
     fn fits(&self, m: &StoredResponse) -> Result<(), TwrError> {
-        let channel = self.control_channel()?;
+        let channels = self.model_channels()?;
         let lines = self.config.sysid.nfft / 2 + 1;
-        if m.fits(&[channel], lines, self.identification_band()) {
+        if m.fits(&channels, lines, self.identification_band()) {
             Ok(())
         } else {
             Err(blocked(
@@ -143,8 +155,9 @@ impl<P: ReferencePlayer> TwrService<P> {
         let df = self.player.fs_hz() / sysid.nfft as f64;
         let shape = vec![1.0 / ((band.1 - band.0) as f64 * df); sysid.nfft / 2 + 1];
         let vrms = m.drive_vrms.min(sysid.drive_rms);
-        let predicted = predicted_rms(&m.h[0], &shape, vrms, band, df);
-        if !(vrms > 0.0 && predicted.is_finite() && predicted > 0.0) {
+        let of = |(i, h)| m.predicts(i, predicted_rms(h, &shape, vrms, band, df));
+        let predicted: Vec<f64> = m.h.iter().map(Vec::as_slice).enumerate().map(of).collect();
+        if !(vrms > 0.0 && predicted[0].is_finite() && predicted[0] > 0.0) {
             return Err(blocked(
                 "the model predicts no response to its own drive, so no check burst can be made \
                  from it",
@@ -199,7 +212,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         let cut = match &played {
             Err(TwrError::Aborted(_)) => self.player.take_watch_trip().and_then(|t| t.rms),
             // A station that does not watch its plays is read once they are over.
-            Ok(Some(y)) => Some(record_rms(y)).filter(|rms| limit.is_some_and(|l| *rms > l)),
+            Ok(Some(y)) => Some(record_rms(&y[0])).filter(|rms| limit.is_some_and(|l| *rms > l)),
             _ => None,
         };
         if let Some((measured, limit)) = cut.zip(limit) {
@@ -217,11 +230,14 @@ impl<P: ReferencePlayer> TwrService<P> {
                     limit,
                 },
                 drive_rms,
-                response_rms: vec![measured],
+                // The gauges beside it were not read to the end of a play that was cut.
+                response_rms: std::iter::once(measured)
+                    .chain(std::iter::repeat_n(f64::NAN, run.predicted.len() - 1))
+                    .collect(),
                 seconds: run.seconds,
             }));
         }
-        let Some(response) = played? else {
+        let Some(responses) = played? else {
             return Ok(None);
         };
         run.seconds += drive.len() as f64 / fs;
@@ -229,9 +245,14 @@ impl<P: ReferencePlayer> TwrService<P> {
         if step_db.is_none() {
             self.lag_is_known()?;
         }
-        let Some(found) = self.spectra_of(&drive, response) else {
+        let Some(found) = self.spectra_of(&drive, &responses) else {
             return Err(blocked("the station names no control channel"));
         };
+        if found.spectra.channels.len() != run.predicted.len() {
+            return Err(blocked(
+                "the station did not record every gauge the model is read on",
+            ));
+        }
         let (band, spectra) = (self.identification_band(), found.spectra);
         let Some(step_db) = step_db else {
             let drive_rms = spectra.drive_rms(band);
@@ -247,7 +268,8 @@ impl<P: ReferencePlayer> TwrService<P> {
                 spectra,
             }))));
         };
-        let read = read_step(&spectra, band, &[run.predicted * gain], &run.noise);
+        let predicted: Vec<f64> = run.predicted.iter().map(|p| p * gain).collect();
+        let read = read_step(&spectra, band, &predicted, &run.noise);
         if let Some((i, measured_rms, predicted_rms)) = read.over {
             return Ok(Some(BurstEnd::OverPrediction {
                 channel_index: spectra.channels[i],

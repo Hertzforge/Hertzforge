@@ -168,6 +168,15 @@ pub trait ReferencePlayer {
     /// wrong speed with nothing refusing.
     fn set_reference_rate_hz(&mut self, _hz: f64) {}
 
+    /// Keep each enabled monitor's record of the next play too, for [`Self::take_monitors`].
+    fn keep_monitors(&mut self) {}
+
+    /// The monitors' records of the play they were asked for, in table order and in step with
+    /// its response. None from a player that reads the control alone.
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        Vec::new()
+    }
+
     /// The channel table the player plays and acquires with, for the run's
     /// records. `None`: this player holds no table.
     fn channel_table(&self) -> Option<&ChannelTable> {
@@ -383,6 +392,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     station: hertzforge_module_abi::StationClass,
     /// Interleaved input frame width: enabled non-Drive channels, table order.
     n_inputs: usize,
+    /// The slots of the enabled monitors, and their records while they are asked for.
+    monitor_slots: Vec<usize>,
+    monitors: Option<Vec<Vec<f64>>>,
     /// Slot (within the input frame) of the first enabled Control channel.
     control_slot: usize,
     /// Quiet ring-down frames appended after each record.
@@ -537,6 +549,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let mut n_inputs = 0usize;
         let mut n_drive = 0usize;
         let mut control_slot = None;
+        let mut monitor_slots = Vec::new();
         for ch in table.channels.iter().filter(|c| c.enabled) {
             if ch.role == ChannelRole::Drive {
                 n_drive += 1;
@@ -544,6 +557,9 @@ impl<B: Backend> BackendReferencePlayer<B> {
             }
             if ch.role == ChannelRole::Control && control_slot.is_none() {
                 control_slot = Some(n_inputs);
+            }
+            if ch.role == ChannelRole::Monitor {
+                monitor_slots.push(n_inputs);
             }
             n_inputs += 1;
         }
@@ -565,6 +581,8 @@ impl<B: Backend> BackendReferencePlayer<B> {
             table,
             station,
             n_inputs,
+            monitor_slots,
+            monitors: None,
             control_slot: control_slot.unwrap_or(0),
             quiet_frames: DEFAULT_QUIET_FRAMES,
             n_drive,
@@ -986,6 +1004,11 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         let play = hertzforge_hal::BlockPlay::new(self.block_frames);
         let mut raw: Vec<f64> = Vec::with_capacity(total);
+        let monitor_slots = &self.monitor_slots;
+        let mut monitors = self
+            .monitors
+            .as_ref()
+            .map(|_| vec![Vec::with_capacity(total); monitor_slots.len()]);
         // The tap and the observer are CLONED HANDLES, not moved fields: both
         // are shared with a host that may be reading them on another thread
         // while this play runs. The clones are two `Arc` bumps per play.
@@ -1016,6 +1039,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 let first = raw.len();
                 for f in 0..frames {
                     raw.push(block[f * n_inputs + control_slot] as f64);
+                }
+                for (rec, slot) in monitors.iter_mut().flatten().zip(monitor_slots) {
+                    let of = |f: usize| f64::from(block[f * n_inputs + slot]);
+                    rec.extend((0..frames).map(of));
                 }
                 if overload.is_none() {
                     overload = ranges.in_block(&block[..frames * n_inputs]).map(|o| {
@@ -1091,6 +1118,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         // What the station clocked, on every path: the frames read back.
         self.last_played = raw.len();
+        self.monitors = monitors;
 
         // PARK, on every path including cancel. A cancelled play must not leave
         // a started task behind it, and on the cancel path this call IS the
@@ -1171,8 +1199,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
             )));
         }
         let mut response = raw;
-        response.drain(..lag);
-        response.truncate(drive.len());
+        for rec in self.monitors.iter_mut().flatten().chain([&mut response]) {
+            rec.drain(..lag);
+            rec.truncate(drive.len());
+        }
         Ok(Some(response))
     }
 }
@@ -1352,6 +1382,14 @@ fn measure_lag_xcorr(drive: &[f64], raw: &[f64], max_lag: usize) -> Option<(usiz
 impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
     fn path(&self) -> TwrPath {
         TwrPath::HostBackend
+    }
+
+    fn keep_monitors(&mut self) {
+        self.monitors = Some(Vec::new());
+    }
+
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        self.monitors.take().unwrap_or_default()
     }
 
     fn channel_table(&self) -> Option<&ChannelTable> {

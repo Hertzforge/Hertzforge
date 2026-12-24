@@ -385,7 +385,17 @@ async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_small_drifts_add_up_to_a_change() {
-    stored_model::many_small_drifts_add_up_to_a_change(&TWR, auto).await;
+    // One gauge: with two, the first to pass the lower gate by itself holds as a change at that
+    // gauge, which comes before the drifts have added up.
+    let kind = Box::leak(Box::new(Kind {
+        rows: || {
+            let mut rows = rows();
+            rows[1]["enabled"] = json!(false);
+            rows
+        },
+        ..TWR
+    }));
+    stored_model::many_small_drifts_add_up_to_a_change(kind, auto).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -444,4 +454,14 @@ async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_protection_in_a_burst_holds_the_next_run() {
     stored_model::a_protection_in_a_burst_holds_the_next_run(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_that_changed_is_named_and_holds() {
+    stored_model::a_monitor_that_changed_is_named_and_holds(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked() {
+    stored_model::a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(&TWR).await;
 }

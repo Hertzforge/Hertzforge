@@ -4445,6 +4445,12 @@
         "ledger": {"type": "string", "minLength": 1},
         "history": {"$ref": "#/$defs/mimoModelLedger"},
         "refresh": {"$ref": "#/$defs/modelRefresh"},
+        "not_checked": {
+          "description": "Gauges of the test that no check reads, since the model does not hold them.",
+          "type": "array",
+          "items": {"type": "object", "required": ["channel", "label"], "additionalProperties": false,
+                    "properties": {"channel": {"type": "integer", "minimum": 1}, "label": {"type": "string"}}}
+        },
         "source": {"$ref": "#/$defs/source"},
         "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
         "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},

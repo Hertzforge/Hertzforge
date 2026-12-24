@@ -313,7 +313,12 @@ impl Bench {
 
     /// Identify, store at the first level and stop. Answers the model's hash.
     pub async fn store(&self, structure: &(String, String)) -> String {
-        let mut c = self.service(structure).await;
+        let c = self.service(structure).await;
+        self.store_from(c).await
+    }
+
+    /// The same from a service that is set up.
+    async fn store_from(&self, mut c: Seated) -> String {
         let params = json!({"path": self.model(), "identity": identity("SN 1")});
         let e = c.not_done("model.store", params.clone()).await;
         assert_eq!(e["reason"], "wrong_state", "nothing is measured yet: {e}");
@@ -1288,4 +1293,79 @@ pub fn rows_with_a_monitor() -> Value {
 pub fn flat_limit(channel: u32, ceiling: f64) -> Value {
     json!([{"channel": channel, "kind": "response",
             "rows": [{"freq_hz": BAND.0, "ceiling": ceiling}, {"freq_hz": BAND.1, "ceiling": ceiling}]}])
+}
+
+/// The structure with what the second gauge answers times `k`.
+fn second_gauge(b: &Bench, name: &str, k: f64) -> (String, String) {
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    p.residual.iter_mut().for_each(|r| *r = 0.0);
+    p.feedthrough = 0.0;
+    for m in &mut p.modes {
+        m.output_shape[1] *= k;
+    }
+    structure_file(&b.dir, name, &p)
+}
+
+/// The check reads a monitor too: one that went dead, was turned round or reads far off is
+/// named and holds the run, whatever the control reads. `kind` has the second gauge as a
+/// monitor that nothing is controlled or limited on.
+pub async fn a_monitor_that_changed_is_named_and_holds(kind: &'static Kind) {
+    for (name, k, pattern) in [
+        ("dead", 0.0, "coherence_lost"),
+        ("turned", -1.0, "one_gauge"),
+        ("half", 0.5, "one_gauge"),
+    ] {
+        let b = Bench::new(kind, name);
+        let hash = b.store(&second_gauge(&b, "whole", 1.0)).await;
+        let mut c = b.service(&second_gauge(&b, name, k)).await;
+        c.done("model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        let sorted = check["sorting"].as_array().unwrap();
+        let found = sorted.iter().find(|f| f["pattern"] == pattern);
+        let found = found.unwrap_or_else(|| panic!("{name}: {} {}", m["hold"], m["checks"][0]));
+        assert_eq!(found["gauges"][0]["channel"], 2, "{name}: {found}");
+        assert_eq!(found["gauges"].as_array().unwrap().len(), 1, "{found}");
+        assert_ne!(check["verdict"], "current", "{name}: {m}");
+        // A gauge that could not be used is put right and checked again.
+        let waits = if k == 0.0 { "check" } else { "acknowledge" };
+        assert_eq!(m["waiting"], waits, "{name}: {m}");
+        let said = m["hold"]["message"].as_str().unwrap();
+        assert!(said.contains("channel 2"), "{name}: {said}");
+        c.done("stop", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
+}
+
+/// A monitor that the model does not hold makes no other setup of the test, and the state,
+/// the check and the ledger all say that it was not checked.
+pub async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(kind: &'static Kind) {
+    let b = Bench::new(kind, "unchecked");
+    let mut without = (kind.rows)();
+    without[1]["enabled"] = json!(false);
+    let own = second_gauge(&b, "whole", 1.0);
+    let mut c = b.service(&own).await;
+    set_rows(&mut c, without).await;
+    c.configure((kind.config)()).await;
+    let hash = b.store_from(c).await;
+    let mut c = b.service(&own).await;
+    let s = c.done("model.load", b.load(&hash, "step")).await;
+    let unchecked = &s["model"]["not_checked"];
+    assert_eq!(unchecked[0]["channel"], 2, "{s}");
+    assert_eq!(unchecked.as_array().unwrap().len(), 1, "{s}");
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "current", "{m}");
+    assert_eq!(check["sorting"][0]["pattern"], "gauge_not_judged", "{m}");
+    let said = check["message"].as_str().unwrap();
+    assert!(
+        said.contains("not checked, since the model does not hold it: channel 2"),
+        "{said}"
+    );
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let entry = b.ledger().remove(0);
+    let note = entry["sorting"][0]["note"].as_str().unwrap();
+    assert!(note.contains("channel 2"), "{entry}");
 }

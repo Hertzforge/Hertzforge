@@ -109,8 +109,15 @@ impl RandomService {
         self.burst_s
     }
 
+    /// The channels a stored model answers for: the identified ones, then the monitors.
+    pub(super) fn model_channels(&self) -> Vec<u32> {
+        let mut all = self.identified_channels();
+        all.extend(self.table.monitors_beyond(&all));
+        all
+    }
+
     fn fits(&self, m: &StoredResponse) -> Result<(), ServiceError> {
-        let channels = self.identified_channels();
+        let channels = self.model_channels();
         if !m.fits(&channels, self.loop_cfg.nbins(), self.band) {
             return Err(blocked(
                 "the model does not fit this test's lines or channels",
@@ -176,7 +183,8 @@ impl RandomService {
         }
         let predicted = density(vrms)
             .iter()
-            .map(|p| Self::inband_rms(p, self.band, self.df_hz))
+            .enumerate()
+            .map(|(i, p)| m.predicts(i, Self::inband_rms(p, self.band, self.df_hz)))
             .collect();
         self.schedule_level_db = self
             .cfg
@@ -233,7 +241,7 @@ impl RandomService {
         run.segments += 1;
         run.seconds += self.loop_cfg.segment_seconds();
         let slots: Vec<usize> = self
-            .identified_channels()
+            .model_channels()
             .iter()
             .map(|&i| self.slot_of(i).unwrap_or(0))
             .collect();
@@ -300,7 +308,7 @@ impl RandomService {
             return None;
         }
         let watch = &run.watch;
-        let channels = self.identified_channels();
+        let channels = self.model_channels();
         let at = |(l, measured, limit): (usize, f64, f64), channel_index| BurstLimit {
             channel_index,
             freq_hz: Some(l as f64 * self.df_hz),
@@ -379,7 +387,7 @@ impl RandomService {
         responses: &[Vec<f64>],
         from: usize,
     ) -> (Spectra, usize) {
-        let channels = self.identified_channels();
+        let channels = self.model_channels();
         let controls = self.cfg.control.channels.len();
         let mean: Vec<f64> = (0..drive.len())
             .map(|k| responses[..controls].iter().map(|r| r[k]).sum::<f64>() / controls as f64)

@@ -41,6 +41,8 @@ impl Refreshes {
                     let on = read(&m, &named);
                     if let Some(mut on) = on.ok().filter(|on| on.covers(of)) {
                         (on.gates, on.standing) = (of.gates, of.standing.clone());
+                        // What the model does not hold is not checked, whatever a refresh has.
+                        on.left_out.clone_from(&of.left_out);
                         found.used = Some(Arc::new(Refresh { named, on }));
                         break;
                     }

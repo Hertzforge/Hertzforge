@@ -201,11 +201,23 @@ pub struct StoredResponse {
     pub coherence: Vec<Option<Vec<f64>>>,
     /// What the drive played over the band when the model was measured, V rms.
     pub drive_vrms: f64,
+    /// Whether the model holds each channel. One it does not has a response of zero here and
+    /// ends no burst.
+    pub known: Vec<bool>,
 }
 
 impl StoredResponse {
     /// Whether this is of `channels` on `lines` lines, with a number on every line of
     /// `band`.
+    /// Whether the model holds channel `i`: one it does not predicts nothing, NaN.
+    pub fn predicts(&self, i: usize, rms: f64) -> f64 {
+        if self.known.get(i).copied().unwrap_or(false) {
+            rms
+        } else {
+            f64::NAN
+        }
+    }
+
     pub fn fits(&self, channels: &[u32], lines: usize, band: (usize, usize)) -> bool {
         let n = channels.len();
         let whole = |h: &Vec<(f64, f64)>| {
@@ -216,6 +228,7 @@ impl StoredResponse {
         };
         self.channels == channels
             && self.h.len() == n
+            && self.known.len() == n
             && self.coherence.len() == n
             && self.h.iter().all(whole)
             && self.coherence.iter().flatten().all(|c| c.len() == lines)
@@ -415,7 +428,8 @@ pub struct StepReading {
 /// Look at a step: what the drive explains of each response against `predicted`, the
 /// model's rms at this step, and what it does not explain against that prediction and
 /// `noise`, what was there at the first step (empty at the first). A channel the model
-/// predicts under its own noise is held to that noise: it does not end a burst below it.
+/// predicts under its own noise is held to that noise: it does not end a burst below it. One
+/// whose prediction is NaN, which the model does not hold, ends none.
 pub fn read_step(
     spectra: &Spectra,
     band: (usize, usize),

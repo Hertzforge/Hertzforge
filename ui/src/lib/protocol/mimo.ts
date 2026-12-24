@@ -561,6 +561,8 @@ export type MimoModelPattern =
 	| 'gauge_saturated'
 	| 'coherence_lost'
 	| 'gauge_not_judged'
+	| 'over_prediction'
+	| 'limit_reached'
 	| 'unsorted';
 
 export interface MimoModelGauge {
@@ -654,7 +656,7 @@ export interface MimoModelCheck {
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
 
 /** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
-export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
+export type RandomModelHoldReason = MimoModelHoldReason | 'limit_reached' | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
 
 /** The `model` of a Random, Mixed Mode or TWR state. */
 export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
@@ -664,6 +666,8 @@ export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
 		problem: string | null;
 	};
 	hold: { because: RandomModelHoldReason[]; message: string } | null;
+	/** The test's gauges that no check reads, since the model does not hold them. */
+	not_checked: { channel: number; label: string }[];
 }
 
 /** The status's `model`, and the `mimo_random.model` event's. */

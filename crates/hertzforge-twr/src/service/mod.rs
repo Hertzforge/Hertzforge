@@ -578,7 +578,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.arm_player()?;
         let fs = self.player.fs_hz();
         let mut excitation = self.config.sysid.build_excitation(fs);
-        let Some(response) = self.play_excitation(&mut excitation, None)? else {
+        let Some(responses) = self.play_excitation(&mut excitation, None)? else {
             return Ok(Advanced::Terminal(self.state));
         };
 
@@ -589,14 +589,14 @@ impl<P: ReferencePlayer> TwrService<P> {
         // (the 2026-07-30 collapse shape, this time with a green light on it).
         self.lag_is_known()?;
 
-        let mut sysid = match self.config.sysid.estimate(&excitation, &response, fs) {
+        let mut sysid = match self.config.sysid.estimate(&excitation, &responses[0], fs) {
             Ok(s) => s,
             // COHERENCE HOLD. The state goes up BEFORE the return: leaving
             // it `Configured` is what let the next `advance()` re-drive the
             // shaker with nothing announcing a barrier.
             Err(e) => return Err(self.hold_for_coherence(e)),
         };
-        self.identified = self.spectra_of(&excitation, response).map(Arc::new);
+        self.identified = self.spectra_of(&excitation, &responses).map(Arc::new);
         if let Some(k) = self.identification_scale {
             for c in sysid.h.iter_mut() {
                 c.0 *= k;
@@ -616,13 +616,13 @@ impl<P: ReferencePlayer> TwrService<P> {
     }
 
     /// Play an identification's or a check burst's excitation once, held to the drive
-    /// clip and both drive ceilings. The response, or `None` when a protection ended
+    /// clip and both drive ceilings. The control's response, then each monitor's, or `None` when a protection ended
     /// the run (the state then says so).
     fn play_excitation(
         &mut self,
         excitation: &mut [f64],
         watch: Option<&PlayWatch<'_>>,
-    ) -> Result<Option<Vec<f64>>, TwrError> {
+    ) -> Result<Option<Vec<Vec<f64>>>, TwrError> {
         // The drive clip protects the sysid pass too.
         let clipped = self.config.limits.apply_drive_clip(excitation);
         self.last_clipped_frac = if excitation.is_empty() {
@@ -640,7 +640,10 @@ impl<P: ReferencePlayer> TwrService<P> {
             self.trip_with(t, None)?;
             return Ok(None);
         }
-        let played = match self.play_through(excitation, watch) {
+        self.player.keep_monitors();
+        let played = self.play_through(excitation, watch);
+        let monitors = self.player.take_monitors();
+        let played = match played {
             Err(TwrError::Aborted(message)) => {
                 let Some(t) = self.overload_trip() else {
                     return Err(TwrError::Aborted(message));
@@ -661,7 +664,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             return Ok(None);
         };
         self.run_clock_s += excitation.len() as f64 / self.player.fs_hz();
-        Ok(Some(response))
+        Ok(Some([vec![response], monitors].concat()))
     }
 
     /// Hold the run when the last play's lag was not measured.

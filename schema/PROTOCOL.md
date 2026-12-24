@@ -3389,6 +3389,10 @@ plain words. The holds are those of MIMO Random with these besides, on every set
 - A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
   since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
   beside it (`docs/article-model.md`, "The Check Ledger").
+- A check reads the controls, the limit channels and every enabled monitor that the model holds. The
+  model's `not_checked` has the others, `[{"channel","label"}]`: a model without them is still of the
+  same setup, and each check names them with a `gauge_not_judged` finding and in its message. A
+  stored model holds each monitor that has a node and direction of its own and that answered.
 - A response limit or the abort line of the test that is reached during a check burst cuts the
   burst, `limit_reached`: Mixed Mode and TWR while it plays, Random at the end of the segment. TWR
   has the response limit on the rms and no abort line for a burst. The check has what was driven

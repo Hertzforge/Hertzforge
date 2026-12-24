@@ -1235,7 +1235,9 @@ impl RandomService {
         let mut all_resp: Vec<f64> = Vec::new();
         // Each control's and each limit channel's own response record, so the
         // identification has every one's own transfer function from the drive.
-        let ident_channels = self.identified_channels();
+        let ident_channels = self.model_channels();
+        // The monitors are measured for a stored model alone.
+        let identified = self.identified_channels().len();
         let mut all_chan: Vec<Vec<f64>> = vec![Vec::new(); ident_channels.len()];
         let segs = pretest_segments.max(1);
         // Record floor: one second of lag headroom plus eight estimation
@@ -1490,7 +1492,7 @@ impl RandomService {
         // would seed the drive that much low wherever the response SNR is poor
         // (the bottom of a shaker's band). The drive is the commanded signal, so
         // there is no input noise to bias H1 low.
-        let per_channel: Vec<ChannelEstimate> = all_chan
+        let per_channel: Vec<ChannelEstimate> = all_chan[..identified]
             .iter()
             .map(|rec| {
                 hertzforge_dsp::frf::h_estimate_h1_with_coherence(
@@ -1512,7 +1514,7 @@ impl RandomService {
             ),
             lag_frames: lag,
         }));
-        self.install_identification(&ident_channels, &per_channel)
+        self.install_identification(&ident_channels[..identified], &per_channel)
     }
 
     /// Take these responses to the drive, one per identified channel, as the run's

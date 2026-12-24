@@ -172,7 +172,7 @@ impl Compared {
 
 impl Runtime {
     /// The spectra of what was played from frame `from` on, the responses taken `lag`
-    /// frames later: the controls, then each limit channel that is not one.
+    /// frames later: the controls, then each limit channel that is not one, then the monitors.
     pub(super) fn spectra_of(&self, played: &Played, from: usize, lag: usize) -> Identified {
         let mut channels = self.controls.clone();
         let late = |y: &Vec<f64>| y[from + lag..].to_vec();
@@ -183,6 +183,8 @@ impl Runtime {
                 responses.push(late(y));
             }
         }
+        channels.extend(self.table.monitors_beyond(&channels));
+        responses.extend(played.monitors.iter().map(late));
         Identified {
             spectra: Spectra::of(
                 &played.drive[from..played.drive.len() - lag],
@@ -196,7 +198,6 @@ impl Runtime {
         }
     }
 
-    /// The channels a stored model answers for, in order.
     /// What a burst is watched by: every limited channel's ceiling and the floor's abort line.
     fn burst_watch(&self, cfg: &MixedConfig) -> LimitWatch {
         let of = |l: &LimitCtl| (l.channel_index, l.ceiling.clone());
@@ -219,6 +220,7 @@ impl Runtime {
         }
     }
 
+    /// The channels a stored model answers for, in order.
     fn model_channels(&self) -> Vec<u32> {
         let mut all = self.controls.clone();
         for l in &self.limits {
@@ -226,6 +228,7 @@ impl Runtime {
                 all.push(l.channel_index);
             }
         }
+        all.extend(self.table.monitors_beyond(&all));
         all
     }
 
@@ -347,7 +350,9 @@ impl MixedService {
         self.burst_s = 0.0;
         self.burst = Some(BurstRun {
             vrms,
-            predicted: unit.iter().map(|u| u * vrms).collect(),
+            predicted: (unit.iter().enumerate())
+                .map(|(i, u)| m.predicts(i, u * vrms))
+                .collect(),
             step: 0,
             noise: Vec::new(),
             seconds: 0.0,
@@ -414,8 +419,10 @@ impl MixedService {
         let rt = self.rt.as_mut().ok_or_else(|| blocked("not armed"))?;
         if let Some(limit) = watch.reached {
             let channels = rt.model_channels();
-            let of = |c: &u32| match rt.controls.iter().position(|k| k == c) {
+            let monitors = channels.len() - played.monitors.len();
+            let of = |(k, c): (usize, &u32)| match rt.controls.iter().position(|k| k == c) {
                 Some(i) => record_rms(&played.controls[i]),
+                None if k >= monitors => record_rms(&played.monitors[k - monitors]),
                 None => {
                     let i = rt.limits.iter().position(|l| l.channel_index == *c);
                     i.map_or(0.0, |i| record_rms(&played.limits[i]))
@@ -424,7 +431,7 @@ impl MixedService {
             return Ok(Some(BurstEnd::LimitReached {
                 limit,
                 drive_rms: record_rms(&played.drive),
-                response_rms: channels.iter().map(of).collect(),
+                response_rms: channels.iter().enumerate().map(of).collect(),
                 seconds: run.seconds,
             }));
         }

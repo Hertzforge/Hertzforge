@@ -35,6 +35,8 @@ pub trait TestSetup: Send + Sync + std::fmt::Debug {
 /// controls, and the drive; and the identity's rows for them.
 #[derive(Debug, Clone)]
 pub struct OneDrive {
+    /// The enabled monitors that are neither controls nor limits.
+    pub monitors: Vec<u32>,
     pub limits: Vec<u32>,
     pub drives: Vec<u32>,
     pub rows: Vec<(u32, Role)>,
@@ -64,11 +66,14 @@ pub fn one_drive(
                 .into(),
         );
     }
+    let monitors = table.monitors_beyond(&[controls, &limits].concat());
     let rows = (controls.iter().map(|&c| (c, Role::Control)))
         .chain(limits.iter().map(|&c| (c, Role::Limit)))
+        .chain(monitors.iter().map(|&c| (c, Role::Monitor)))
         .chain(drives.iter().map(|&c| (c, Role::Drive)))
         .collect();
     Ok(OneDrive {
+        monitors,
         limits,
         drives,
         rows,
@@ -168,13 +173,8 @@ pub fn response_of(m: &Loaded) -> StoredResponse {
     let (lines, n, _) = m.frf.dims();
     let of = |i: usize| (0..lines).map(move |l| (l, i));
     StoredResponse {
-        channels: m
-            .test
-            .controls
-            .iter()
-            .chain(&m.test.limits)
-            .copied()
-            .collect(),
+        channels: m.test.gauges(),
+        known: m.left_out.iter().map(|out| !out).collect(),
         h: (0..n)
             .map(|i| {
                 let h = of(i).map(|(l, i)| m.frf.get(l, i, 0));
@@ -224,16 +224,20 @@ pub fn store(
     let station = run.station.clone().map_err(incomplete)?;
     let test = own.setup.test(&run.run_uid, &run.table, station, stated);
     let test = test.map_err(incomplete)?;
-    if let Some(words) = no_place(&test.identity.identity.setup.channels) {
-        return Err(incomplete(words));
-    }
-    let gauges: Vec<u32> = test.controls.iter().chain(&test.limits).copied().collect();
-    if gauges != s.channels {
+    if test.gauges() != s.channels {
         return Err(MethodError::internal(
             "the identification is of other channels than the setup",
         ));
     }
-    let (band, n, nc) = (test.grid.band, s.channels.len(), s.controls);
+    // A monitor that a model has no place for, or that read nothing, is left out of it.
+    let heard = s.response_rms(test.grid.band);
+    let kept = test.places(|i, _| heard[i] > 0.0 && heard[i].is_finite());
+    let test = test.of_gauges(&kept);
+    if let Some(words) = no_place(&test.identity.identity.setup.channels) {
+        return Err(incomplete(words));
+    }
+    let kept: Vec<usize> = (0..kept.len()).filter(|&i| kept[i]).collect();
+    let (band, all, n, nc) = (test.grid.band, s.channels.len(), kept.len(), s.controls);
     let lines = band.1 - band.0;
     let mut g_cc = HermitianStack::zeros(lines, nc);
     let mut g_dd = HermitianStack::zeros(lines, 1);
@@ -249,11 +253,11 @@ pub fn store(
             }
         }
         g_dd.set(k, 0, 0, C64::new(s.g_dd[l], 0.0));
-        for i in 0..n {
-            let g = s.g_rd[l * n + i];
+        for (i, from) in kept.iter().enumerate() {
+            let g = s.g_rd[l * all + from];
             g_rd.set(k, i, 0, C64::new(g.0, g.1));
         }
-        limits.extend_from_slice(&s.auto[l * n + nc..(l + 1) * n]);
+        limits.extend(kept[nc..].iter().map(|from| s.auto[l * all + from]));
     }
     let still = (band.0..band.1).filter(|&l| s.g_dd[l] <= 0.0).count();
     if still > 0 {
@@ -262,7 +266,7 @@ pub fn store(
              not known there"
         )));
     }
-    let rms = s.response_rms(band);
+    let rms: Vec<f64> = kept.iter().map(|&i| heard[i]).collect();
     let overall = overall_db(&rms[..nc], &test.reference_rms);
     let reached: Vec<Option<f64>> = rms.iter().copied().map(Some).collect();
     let mut blocks = Blocks::new();
@@ -317,13 +321,13 @@ pub fn store(
             frame_length: own.nfft,
         },
         storage: Storage {
-            form: if test.limits.is_empty() {
+            form: if n == nc {
                 StorageForm::Full
             } else {
                 StorageForm::Partial
             },
             full_gauges: test.controls.clone(),
-            diagonal_gauges: test.limits.clone(),
+            diagonal_gauges: test.gauges().split_off(nc),
             timing_level: 0,
         },
         level_reference: LevelReference {

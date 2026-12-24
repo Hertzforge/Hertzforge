@@ -139,10 +139,11 @@ station, so each measures the output lag again. A TWR drive has to be right in t
 the delay of the day it was measured: the delay between the model and the burst is fitted, and the
 model's phase is turned by it.
 
-**The check reads the control channel alone**, as the test does. A dead, reversed or miscalibrated
-monitor does not change its verdict, and a model that "still describes the test article" says
-nothing about the other gauges. With one gauge to read, a wrong gain on the control cannot be told
-from a wrong gain on the drive: both ask for the setup to be corrected and checked again.
+**The check reads the control and every monitor the model holds.** A dead, reversed or miscalibrated
+one is named, and the run holds for a person. A monitor goes into the model when it has a node and
+direction of its own and answered. A monitor the model does not hold is not read, and the card and
+the record say which. With the control as the only gauge, a wrong gain on it cannot be told from a
+wrong gain on the drive: both ask for the setup to be corrected and checked again.
 
 **The response limit** holds for the burst too. The burst is cut as soon as the control's rms must go
 over it, and the run holds for a person. A play's abort band follows the target, so a burst has none.

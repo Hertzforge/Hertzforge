@@ -904,7 +904,11 @@ fn resonance() -> HoldReason {
 /// Why a reading was not judged, when it names no reason of its own.
 fn unjudged(r: &Reading) -> HoldReason {
     if r.verdict == Verdict::NotJudgedSetup {
-        return ("setup_fault", "a gauge could not be used".into());
+        let words = r.not_judged.clone();
+        return (
+            "setup_fault",
+            words.unwrap_or_else(|| "a gauge could not be used".into()),
+        );
     }
     let words = r.not_judged.clone();
     (

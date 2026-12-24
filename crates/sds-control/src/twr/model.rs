@@ -73,6 +73,7 @@ impl stored_model::TestSetup for Setup {
             module: "twr",
             controls,
             limits: on.limits,
+            monitors: on.monitors,
             drives: on.drives,
             grid: ModuleGrid {
                 df_hz: self.fs_hz / self.nfft() as f64,

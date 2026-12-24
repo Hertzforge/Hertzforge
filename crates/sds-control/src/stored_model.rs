@@ -17,6 +17,7 @@ use hertzforge_article_model::check::{
     check, gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition,
     GaugeReading, Resonance, Uncertainty, MIN_JUDGED,
 };
+use hertzforge_article_model::compare::compare;
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::hold::{
     Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, State, NO_LEDGER,
@@ -70,6 +71,8 @@ pub struct Test {
     pub controls: Vec<u32>,
     /// The limit channels that are not controls.
     pub limits: Vec<u32>,
+    /// The other enabled monitors: a check reads each one that the model holds.
+    pub monitors: Vec<u32>,
     pub drives: Vec<u32>,
     pub grid: ModuleGrid,
     /// Lines of the whole grid, from zero frequency.
@@ -98,7 +101,43 @@ pub enum ShortStart {
 
 impl Test {
     fn gauges(&self) -> Vec<u32> {
-        self.controls.iter().chain(&self.limits).copied().collect()
+        [&self.controls[..], &self.limits, &self.monitors].concat()
+    }
+
+    /// Whether each gauge can be one of a model's: a control and a limit always, and a monitor
+    /// that has a place no gauge before it has and that `keep` takes.
+    fn places(&self, keep: impl Fn(usize, u32) -> bool) -> Vec<bool> {
+        let rows = &self.identity.identity.setup.channels;
+        let first = self.controls.len() + self.limits.len();
+        (0..first + self.monitors.len())
+            .map(|i| {
+                let place = rows[i].place();
+                let own = place.is_some() && rows[..i].iter().all(|r| r.place() != place);
+                i < first || (own && keep(i, rows[i].channel))
+            })
+            .collect()
+    }
+
+    /// The same test with the monitors that `kept` has, by the place of each gauge.
+    fn of_gauges(&self, kept: &[bool]) -> Test {
+        let mut test = self.clone();
+        let mut at = kept.iter();
+        let mut stays = || *at.next().unwrap_or(&true);
+        test.identity.identity.setup.channels.retain(|_| stays());
+        let first = self.controls.len() + self.limits.len();
+        let mut at = kept[first..].iter();
+        test.monitors.retain(|_| *at.next().unwrap_or(&true));
+        test
+    }
+
+    /// How this test's setup stands to the model `own` is of. A monitor the model does not
+    /// hold does not make it another setup: the check leaves it out and says so.
+    fn standing(&self, own: &IdentityRecord, untouched: bool) -> Result<Standing, ModelError> {
+        let placed = self.of_gauges(&self.places(|_, _| true));
+        let unknown = compare(own, &placed.identity).only_in_other;
+        let known = |_, channel| unknown.iter().all(|r| r.channel != channel);
+        let on = self.of_gauges(&self.places(known));
+        standing(own, &on.identity, untouched)
     }
 
     /// Whether the station may play what is made from a model.
@@ -449,7 +488,9 @@ impl Loaded {
         }
         let mode = mode_of(request.mode);
         let own = m.identity_record().map_err(unreadable)?;
-        let st = standing(&own, &test.identity, request.untouched.is_some()).map_err(unreadable)?;
+        let st = test
+            .standing(&own, request.untouched.is_some())
+            .map_err(unreadable)?;
         let detail = json!({"identity": comparison_json(&st)});
         let replaces = mode != Mode::Compare;
         // The run itself, or the check burst after it.
@@ -644,7 +685,8 @@ impl Loaded {
 
     /// Whether this is known on every line and gauge that `other` is.
     fn covers(&self, other: &Loaded) -> bool {
-        self.covered == other.covered && self.left_out == other.left_out
+        let mut gauges = self.left_out.iter().zip(&other.left_out);
+        self.covered == other.covered && gauges.all(|(here, there)| !here || *there)
     }
 
     pub fn level(&self) -> usize {
@@ -661,6 +703,29 @@ impl Loaded {
         rows.filter(|r| r.role != Role::Drive)
             .map(|r| (r.channel, r.label.clone(), r.units.clone()))
             .collect()
+    }
+
+    /// The test's gauges that no check reads, since the model does not hold them.
+    fn not_checked(&self) -> Vec<(u32, String, String)> {
+        let left_out = self.test_gauges().into_iter().zip(&self.left_out);
+        left_out.filter(|(_, out)| **out).map(|(g, _)| g).collect()
+    }
+
+    /// The same as a finding of a check, whatever else it found.
+    fn unread(&self) -> Option<Finding> {
+        let gauges = self.not_checked();
+        let names: Vec<String> = gauges.iter().map(|g| self.gauge_words(g.0).0).collect();
+        (!gauges.is_empty()).then(|| Finding {
+            pattern: Pattern::GaugeNotJudged,
+            gauges: gauges.iter().map(|g| self.gauge_of(g.0)).collect(),
+            modes: None,
+            gain_change_db: None,
+            delay_change_s: None,
+            note: Some(format!(
+                "not checked, since the model does not hold it: {}",
+                names.join(", ")
+            )),
+        })
     }
 
     /// What a burst that was ended early is written down as: the gauge that read far over
@@ -923,12 +988,33 @@ impl Loaded {
             gauges_short: (!short.is_empty()).then_some(short),
             over_prediction,
             limit_reached,
-            not_judged: failed,
+            not_judged: failed.or_else(|| self.faults(j)),
             would_read: r.would_read,
             as_the_model: self.reads_as_the_model(j),
             earlier_hold,
             both: None,
         }
+    }
+
+    /// The gauges that could not be used, each with what is wrong with it.
+    fn faults(&self, j: &Judgment) -> Option<String> {
+        let gauges = self.test.gauges();
+        let words = j.sorting.iter().filter_map(|f| {
+            let what = match f.pattern {
+                Pattern::GaugeMissing => "read nothing",
+                Pattern::GaugeSaturated => "clipped",
+                Pattern::CoherenceLost => "did not follow the drive",
+                _ => return None,
+            };
+            let of = |g: &Gauge| {
+                let at = self.gauge_rows.iter().position(|r| r.channel == g.channel);
+                at.map(|i| format!("{} {what}", self.gauge_words(gauges[i]).0))
+            };
+            let each: Vec<String> = f.gauges.iter().flatten().filter_map(of).collect();
+            (!each.is_empty()).then(|| each.join(", "))
+        });
+        let words: Vec<String> = words.collect();
+        (!words.is_empty()).then(|| words.join(", "))
     }
 
     fn band_lines(&self) -> usize {
@@ -980,7 +1066,7 @@ impl Loaded {
             reading: j.reading,
             gates: j.gates,
             verdict: j.verdict,
-            sorting: j.sorting,
+            sorting: j.sorting.into_iter().chain(self.unread()).collect(),
             extent: j.extent,
             worst_band_noise: j.worst_band_noise,
             action: out.action.clone(),
@@ -1001,6 +1087,8 @@ impl Loaded {
     /// The loaded model as the wire and the record show it.
     pub fn json(&self) -> Value {
         let d = &self.own.identity;
+        let of = |(channel, label, _)| json!({"channel": channel, "label": label});
+        let not_checked: Vec<Value> = self.not_checked().into_iter().map(of).collect();
         json!({
             "path": self.request.path.display().to_string(),
             "content_hash": self.content_hash,
@@ -1014,6 +1102,7 @@ impl Loaded {
                       "chosen": if self.request.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.request.level_db},
             "outside": self.outside,
+            "not_checked": not_checked,
             "lines": {"known": self.covered.len(), "band": self.band_lines()},
             "gates": self.gates,
             "mode": self.request.mode.name(),
@@ -1365,7 +1454,10 @@ impl<B> ModelRun<B> {
             by_gauge: judged.gauges,
             band_lines: self.loaded.band_lines(),
             repeat: out.repeat,
-            message: out.message.clone(),
+            message: match self.loaded.unread().and_then(|f| f.note) {
+                Some(note) => format!("{} Of this test's gauges, {note}.", out.message),
+                None => out.message.clone(),
+            },
             gauges: self.loaded.test_gauges(),
             response_rms: exposure.response_rms.clone(),
         };
@@ -1532,8 +1624,9 @@ impl Previewed {
         let comparison = match (&front, &self.asked) {
             (Ok(f), Ok(asked)) => {
                 let own = m.identity_record().map_err(unreadable)?;
-                let st =
-                    standing(&own, &f.identity, asked.untouched.is_some()).map_err(unreadable)?;
+                let st = f
+                    .standing(&own, asked.untouched.is_some())
+                    .map_err(unreadable)?;
                 json!({
                     "run_id": f.run_id,
                     "identity": comparison_json(&st),
