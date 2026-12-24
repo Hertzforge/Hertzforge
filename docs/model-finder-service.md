@@ -100,15 +100,16 @@ configured it is three times the plan.
 ended it. After an abort `end.stopped_at` says how far into its frame the station was.
 
 **The closing survey.** An article that softens with level can take a while to come back after the
-top level. A closing survey that does not match the opening one is therefore taken again while each
-reads nearer to it, up to six in all and within the exposure budget. `closing.surveys` says how many
+top level. A closing survey that does not match the opening one is therefore taken again until one
+does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
+A run whose article does not match can thus take five minutes longer. `closing.surveys` says how many
 were taken and `closing.after_s` how many seconds after the climb the last one began.
 
 | `closing.verdict` | Label | Meaning |
 |---|---|---|
 | `current` | Unchanged by This Run | The last survey matches the opening one. When it took several, the message says how long the article needed |
-| `coming_back` | Still Coming Back | It does not match yet, and was still getting nearer. Let the article rest and check the model again |
-| `drifted`, `changed` | Drifted, Changed by This Run | It does not match, and has stopped getting nearer |
+| `coming_back` | Not Back Within the Time Allowed | None matched, and the article is not shown to be changed: it moved toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again |
+| `drifted`, `changed` | Drifted, Changed by This Run | None matched in all the time allowed, and the article did not come nearer in it |
 | `not_judged_setup`, `not_judged_burst` | Not Judged | An input or a drive changed, or the averages scatter as much as the difference read |
 
 ## Holds

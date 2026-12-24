@@ -35,10 +35,11 @@ goes through these parts in order:
    measured with what was predicted.
 4. **Closing survey.** The survey again, judged against the opening one on the gates set before
    the climb. It shows whether the climb changed the article. An article that softens with level can
-   take a while to come back, so a survey that does not match is taken again while each one reads
-   nearer to the opening one than one of the two before it did, up to six in all and within the
-   exposure budget. An article still getting nearer at the last one is said to be on its way back, and
-   not changed.
+   take a while to come back, so a survey that does not match is taken again until one does, for up to
+   300 seconds of drive in all (three surveys at least) and within the run's exposure budget. When none
+   matches, the result depends on what the article did in that time. One that moved toward what it was,
+   or whose wait the exposure budget cut short, is said to be not back within the time allowed. One
+   that never came nearer is said to be changed. A person has to look at both.
 
 The drives are at zero whenever the engine works out a burst or waits for a person.
 
@@ -269,7 +270,7 @@ A host reads the engine between two steps, and reading changes nothing in the ru
 | `running_spectrum()` | The averages so far at the present level, and the line nearest to its limit |
 | `next_burst()` | Between two bursts: the next one's predicted response, its drives, their share of the ceilings, the share of each shaker rating, and its notches with what made each |
 | `outlook()` | Between two bursts: the same for every burst still to come, each worked out as if those before it go as predicted |
-| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, and whether the article was still coming back |
+| `closing()` | After the run: every closing survey with its check, how long after the climb the last began, and whether the article was not back within the time allowed |
 | `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
 | `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
 | `stopped_at()` | After an abort: how many samples of its frame the station had returned |
@@ -321,6 +322,10 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
   been made.
+- **The closing survey can not tell an article that comes back very slowly from one that was changed.** It waits 300 seconds of
+  drive at most. An article that has not begun to come nearer by then reads Changed, whatever it does later. One that was changed for
+  good and also came back part of the way reads as not back within the time allowed, so a person has to look at that result too.
+  With short surveys there are many of them in that time, and a small lasting change near the gate can then pass one of them by its scatter.
 - **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.

@@ -665,10 +665,10 @@ fn a_step_that_comes_to_a_hold_is_ended_there() {
 }
 
 /// The structure of [`plant`] with its first mode falling by up to `fraction` as it
-/// responds, and coming back over some seconds.
-fn softening(fraction: f64) -> Value {
+/// responds, and coming back over some seconds. Half of it is there at `reference_rms`.
+fn softening(fraction: f64, reference_rms: f64) -> Value {
     let mut p = plant();
-    p["softening"] = json!({"modes": [0], "reference_rms": [1e-6], "fraction": fraction});
+    p["softening"] = json!({"modes": [0], "reference_rms": [reference_rms], "fraction": fraction});
     p
 }
 
@@ -680,7 +680,7 @@ fn a_structure_that_softens_and_comes_back_is_not_called_changed() {
         let b = Bench::new(&format!("softens-{fraction}"), configuration(), |_| {
             Box::new(|_, _| {})
         });
-        let ctx = b.arm_context_on(&softening(fraction));
+        let ctx = b.arm_context_on(&softening(fraction, 1e-6));
         let found = find_model(&b.run, ctx, "Test", &CallerStop::default());
         assert!(
             matches!(
@@ -699,5 +699,39 @@ fn a_structure_that_softens_and_comes_back_is_not_called_changed() {
         let closing = &v["closing"];
         assert_eq!(closing["verdict"], "current", "{fraction}: {closing}");
         assert_eq!(closing["surveys"].as_u64().unwrap() > 1, again, "{closing}");
+    }
+}
+
+/// Half softened at a tenth of that amplitude, the structure reads 0.9 of its first
+/// closing survey at the second, and the survey itself keeps it a little soft.
+#[test]
+fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
+    for fraction in [0.04, 0.05, 0.06, 0.08, 0.1] {
+        let b = Bench::new(&format!("early-{fraction}"), configuration(), |_| {
+            Box::new(|_, _| {})
+        });
+        b.run
+            .arm(b.arm_context_on(&softening(fraction, 1e-7)))
+            .unwrap();
+        b.run.start("Test".into()).unwrap();
+        let end = Instant::now() + Duration::from_secs(120);
+        while b.run.view().state != "finished" {
+            assert!(Instant::now() < end);
+            if b.run.view().state == "held" {
+                // It may have been released between the two looks.
+                let _ = b.run.release(Release::Continue, "Go on".into(), "A".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let v = b.until("finished");
+        let closing = &v["closing"];
+        let back = closing["verdict"] == "current";
+        assert!(
+            back || closing["verdict"] == "coming_back",
+            "{fraction}: {closing}"
+        );
+        assert!(back || fraction > 0.06, "{fraction}: {closing}");
+        assert!(closing["surveys"].as_u64().unwrap() > 2, "{closing}");
+        assert!(closing["after_s"].as_f64().unwrap() < 300.0, "{closing}");
     }
 }

@@ -727,11 +727,11 @@ fn closing_json(f: &Facts, c: &Closing) -> Value {
     let after = words::seconds(c.after_s());
     if c.coming_back {
         v["verdict"] = "coming_back".into();
-        v["label"] = "Still Coming Back".into();
+        v["label"] = "Not Back Within the Time Allowed".into();
         v["message"] = format!(
-            "The article had not come back from the climb {after} after it. The \
-                 closing surveys were getting nearer to the opening one and none matched it. \
-                 Check the model again once the article has rested."
+            "The article was not back within the time allowed: no closing survey up to {after} \
+             after the climb matched the opening one. That does not show that the climb changed \
+             it. Let it rest and check the model again."
         )
         .into();
     } else if c.taken.len() > 1 && v["verdict"] == "current" {
@@ -740,6 +740,9 @@ fn closing_json(f: &Facts, c: &Closing) -> Value {
                  one. The article needed that time to come back."
         )
         .into();
+    } else if matches!(c.last().1.verdict, Judged::Drifted | Judged::Changed) {
+        let said = v["message"].as_str().unwrap_or_default();
+        v["message"] = format!("{said} It did not come nearer to it in {after}.").into();
     }
     v["surveys"] = c.taken.len().into();
     v["after_s"] = num(c.after_s());
@@ -1321,11 +1324,16 @@ mod tests {
         };
         let v = said(&[Judged::Changed, Judged::Drifted], true);
         assert_eq!(v["verdict"], "coming_back");
-        assert_eq!(v["label"], "Still Coming Back");
+        assert_eq!(v["label"], "Not Back Within the Time Allowed");
         assert_eq!(v["surveys"], 2);
         assert_eq!(v["after_s"].as_f64(), Some(21.0));
         let v = said(&[Judged::Changed, Judged::Changed], false);
         assert_eq!(v["verdict"], "changed");
+        let message = v["message"].as_str().unwrap();
+        assert!(
+            message.contains("did not come nearer to it in 21"),
+            "{message}"
+        );
         let v = said(&[Judged::Changed, Judged::Current], false);
         assert_eq!(v["verdict"], "current");
         let message = v["message"].as_str().unwrap();

@@ -753,9 +753,10 @@ pub fn run(f: &mut ModelFinder) {
 }
 
 /// A station with the modes of `case` that soften with level by up to `drop`, and that take
-/// a time to come back: the memory of their amplitude falls to a third in `memory_s`. The
+/// a time to come back: the memory of their amplitude falls to a third in `memory_s`. Half
+/// the softening is there at `from` times the full level's amplitude. The
 /// reference, the limits and the noise of `case` are made to fit it.
-pub fn with_memory(case: &mut Case, drop: f64, memory_s: f64) -> Box<dyn Backend> {
+pub fn with_memory(case: &mut Case, drop: f64, memory_s: f64, from: f64) -> Box<dyn Backend> {
     let grid = case.grid;
     let (lo, hi) = grid.band_hz;
     let outputs = case.controls + case.limits.len();
@@ -775,7 +776,7 @@ pub fn with_memory(case: &mut Case, drop: f64, memory_s: f64) -> Box<dyn Backend
     let reference_rms = modes.iter().map(|m| {
         let shape: f64 = m.input_shape.iter().map(|s| s * s).sum();
         let w = std::f64::consts::TAU * m.f_hz;
-        (psd * shape * m.q * std::f64::consts::PI * m.f_hz / (2.0 * w.powi(4))).sqrt()
+        from * (psd * shape * m.q * std::f64::consts::PI * m.f_hz / (2.0 * w.powi(4))).sqrt()
     });
     let reference_rms = reference_rms.collect();
     let mut p = ModalPlant::new(outputs, case.drives, modes);

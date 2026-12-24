@@ -242,13 +242,8 @@ const LEAST_WIDTH_LINES: f64 = 2.0;
 /// The closing surveys the budget is kept for: the one that is planned, and one more to
 /// see whether an article that does not match is on its way back.
 const KEPT_CLOSINGS: f64 = 2.0;
-/// A closing survey that reads less than this share of either of the two before it shows an
-/// article on its way back.
-const STILL_FALLING: f64 = 0.9;
-
-fn matched(c: &Check) -> bool {
-    c.verdict == CheckVerdict::Current
-}
+/// The closing surveys the time allowance covers when each of them is long.
+const LEAST_CLOSINGS: usize = 3;
 
 /// A survey as the run counted it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -258,14 +253,15 @@ pub struct SurveyRecord {
     pub ceiling_s: f64,
 }
 
-/// The closing survey, taken again while the article is still on its way back from the
-/// climb.
+/// The closing survey, taken again until the article matches what it was or the time or
+/// the exposure allowed for it is spent.
 #[derive(Debug, Clone)]
 pub struct Closing {
     /// Every survey taken, each judged against the first of the run on the opening's
     /// gates. The last one is the result.
     pub taken: Vec<(SurveyRecord, Check)>,
-    /// The article was still moving toward what it was when the last one was taken.
+    /// None matched, and the article is not known to be changed: it moved toward what it
+    /// was, or the exposure budget ended the wait before the time allowed was over.
     pub coming_back: bool,
 }
 
@@ -279,6 +275,16 @@ impl Closing {
         let before = &self.taken[..self.taken.len() - 1];
         before.iter().fold(0.0, |sum, (s, _)| sum + s.time_s)
     }
+}
+
+/// What follows a closing survey.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wait {
+    Again,
+    /// It matched, or it could not be judged.
+    Over,
+    OutOfTime,
+    OutOfExposure,
 }
 
 /// What a level of drive is being played for.
@@ -411,6 +417,8 @@ pub struct ModelFinder {
     gates: Gates,
     /// The closing surveys taken so far, and what they came to.
     closings: Vec<(SurveyRecord, Check)>,
+    /// What the first closing survey measured.
+    first_closing: Option<InHand>,
     closing: Option<Closing>,
     // The climb.
     rungs: Vec<Rung>,
@@ -489,6 +497,7 @@ impl ModelFinder {
             repeat_noise: 0.0,
             gates: Gates::default(),
             closings: Vec::new(),
+            first_closing: None,
             closing: None,
             tries: 0,
             last: None,
@@ -1493,24 +1502,30 @@ impl ModelFinder {
         } else {
             let c = self.against(&stored, &again, self.gates)?;
             self.closings.push((record, c));
-            let (falling, more) = self.on_its_way_back();
-            if more {
-                self.note(
-                    "The closing survey does not match the opening one yet. It is taken again, \
-                     since the article may still be coming back from the climb.",
-                );
+            let wait = self.wait_for_article();
+            if wait == Wait::Again {
+                if self.closings.len() == 1 {
+                    self.note(
+                        "The closing survey does not match the opening one yet. It is taken \
+                         again, since the article may still be coming back from the climb.",
+                    );
+                    self.first_closing = Some(again);
+                }
                 return Ok(());
             }
+            let coming_back = match wait {
+                Wait::OutOfExposure => true,
+                Wait::OutOfTime => self.came_nearer(&again)?,
+                _ => false,
+            };
             self.closing_survey = closing;
             let taken = std::mem::take(&mut self.closings);
-            let c = Closing {
-                coming_back: falling && !matched(&taken[taken.len() - 1].1),
-                taken,
-            };
+            let c = Closing { coming_back, taken };
             match c.last().1.verdict {
                 _ if c.coming_back => self.note(format!(
-                    "The article had not come back from the climb after {:.0} s: the closing \
-                     surveys were getting nearer to the opening one and none matched it.",
+                    "The article was not back within the time allowed: no closing survey up to \
+                     {:.0} s after the climb matched the opening one. That does not show that the \
+                     climb changed it.",
                     c.after_s()
                 )),
                 CheckVerdict::Current if c.taken.len() > 1 => self.note(format!(
@@ -1525,10 +1540,11 @@ impl ModelFinder {
                     "The closing survey could not be judged against the opening one: see its \
                      reading.",
                 ),
-                _ => self.note(
-                    "The closing survey does not match the opening one: the climb changed the \
-                     article or its setup.",
-                ),
+                _ => self.note(format!(
+                    "The closing survey does not match the opening one and did not come nearer to \
+                     it in {:.0} s: the climb changed the article or its setup.",
+                    c.after_s()
+                )),
             }
             self.closing = Some(c);
             let ending = self.ending.clone().unwrap_or(Ending::Completed);
@@ -1733,32 +1749,42 @@ impl ModelFinder {
 
     // ---- the climb ----------------------------------------------------------------------
 
-    /// Whether the closing surveys are getting nearer to the opening one, and whether to
-    /// take one more: a single one tells an article that was changed from one that needs
-    /// time to come back no better than the climb's own end does. One that reads no more
-    /// than its own scatter gains nothing from another.
-    fn on_its_way_back(&self) -> (bool, bool) {
-        let judged = |c: &Check| match c.verdict {
-            CheckVerdict::Drifted | CheckVerdict::Changed => {
-                c.reading.as_ref().map(|r| r.worst_third_octave.value)
-            }
-            _ => None,
+    /// Whether to take the closing survey again. How fast an article comes back is not
+    /// known, and one that softened far reads the same for a while before it moves, so one
+    /// that does not match is given all the time allowed.
+    fn wait_for_article(&self) -> Wait {
+        let away = |(_, c): &(SurveyRecord, Check)| {
+            matches!(c.verdict, CheckVerdict::Drifted | CheckVerdict::Changed)
         };
-        let read: Option<Vec<f64>> = self.closings.iter().map(|(_, c)| judged(c)).collect();
-        let Some(read) = read else {
-            return (false, false);
+        if !self.closings.last().is_some_and(away) {
+            return Wait::Over;
+        }
+        let longest = self.closings.iter().map(|(s, _)| s.time_s);
+        let longest = longest.fold(f64::MIN_POSITIVE, f64::max);
+        let most = (self.cfg.survey.closing_allowance_s / longest) as usize;
+        if self.closings.len() >= most.max(LEAST_CLOSINGS) {
+            Wait::OutOfTime
+        } else if self.exposure_s + self.closing_s() > self.budget_s() {
+            Wait::OutOfExposure
+        } else {
+            Wait::Again
+        }
+    }
+
+    /// Whether the article moved toward what it was from the first closing survey to the
+    /// last: the two differ by more than the gates and the last reads less. An article that
+    /// was changed for good reads the same in both.
+    fn came_nearer(&self, last: &InHand) -> Result<bool, FinderError> {
+        let Some(first) = &self.first_closing else {
+            return Ok(false);
         };
-        // Against either of the two before it, since each reading has its own scatter.
-        let falling = match read.split_last() {
-            Some((last, before)) if !before.is_empty() => {
-                let mut near = before.iter().rev().take(2);
-                near.any(|b| *last < STILL_FALLING * b)
-            }
-            _ => true,
+        let moved = self.against(first, last, self.gates)?.verdict;
+        let read = |at: Option<&(SurveyRecord, Check)>| {
+            let r = at.and_then(|(_, c)| c.reading.as_ref());
+            r.map_or(0.0, |r| r.worst_third_octave.value)
         };
-        let room = self.exposure_s + self.closing_s() <= self.budget_s();
-        let more = falling && room && read.len() < self.cfg.survey.most_closing;
-        (falling && read.len() > 1, more)
+        let nearer = read(self.closings.last()) < read(self.closings.first());
+        Ok(nearer && matches!(moved, CheckVerdict::Drifted | CheckVerdict::Changed))
     }
 
     /// Seconds at the ceiling the closing survey is expected to take.

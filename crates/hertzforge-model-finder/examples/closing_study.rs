@@ -3,9 +3,12 @@
 //!
 //!     closing_study <set> <file> [threads]
 //!
-//! `<set>` is `development` or `check`. `<file>` receives a row for each run: the verdict of the
-//! first closing survey, which is all there was before surveys were taken again, and that of the
-//! last. The same set gives the same file.
+//! `<set>` is `development` or `check`, or `early_development` or `early_check` for structures
+//! that soften at a tenth of the amplitude, so that the survey itself softens them. `short` has
+//! both kinds on a grid whose surveys take half as long, and `long` memories of 300 and 1,000 s.
+//! `<file>` receives a row for each run: the verdict of the first closing survey, which is all
+//! there was before surveys were taken again, and that of the last. The same set gives the same
+//! file.
 //!
 //! The structures are the generated ones, and modal ones that soften with a memory: they
 //! come back to what they were, in a time of their own.
@@ -29,8 +32,12 @@ const SETUPS: [(usize, usize, bool, Target, usize); 4] = [
 
 /// Seconds in which a structure's memory falls to a third.
 const MEMORY_S: [f64; 5] = [1.0, 3.0, 10.0, 30.0, 100.0];
+/// The same, longer than the closing surveys go on.
+const LONG_S: [f64; 2] = [300.0, 1000.0];
 /// The largest share a resonance falls by with level.
 const DROPS: [f64; 2] = [0.03, 0.08];
+/// The amplitude of an early softening, against the full level's.
+const EARLY: f64 = 0.1;
 /// Permanent drops of the first resonance as the climb ends, percent.
 const GOOD: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
@@ -38,8 +45,9 @@ const GOOD: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 enum What {
     /// As generated.
     Family,
-    /// Softens by the share, with a memory of so many seconds.
-    Memory(f64, f64),
+    /// Softens by the share, with a memory of so many seconds, half of it at so many times
+    /// the full level's amplitude.
+    Memory(f64, f64, f64),
     /// Falls by the percentage for good at the first burst.
     ForGood(f64),
 }
@@ -60,14 +68,15 @@ fn stepped(f: &mut ModelFinder, mut each: impl FnMut(&ModelFinder)) {
     }
 }
 
-fn scored(recipe: Recipe, what: What) -> String {
-    let mut case = Case::new(recipe, Grid::study());
+fn scored(recipe: Recipe, what: What, grid: Grid) -> String {
+    let mut case = Case::new(recipe, grid);
     let mut good = case.family == Family::BreakIn;
     let (name, backend): (String, Box<dyn Backend>) = match what {
         What::Family => (case.family.name().into(), case.backend()),
-        What::Memory(drop, s) => {
-            let backend = with_memory(&mut case, drop, s);
-            (format!("memory_{s}s_drop_{}", 100.0 * drop), backend)
+        What::Memory(drop, s, from) => {
+            let backend = with_memory(&mut case, drop, s, from);
+            let early = if from < 1.0 { "early_" } else { "" };
+            (format!("{early}memory_{s}s_drop_{}", 100.0 * drop), backend)
         }
         What::ForGood(percent) => {
             good = true;
@@ -127,15 +136,34 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (set, file) = (args[0].as_str(), &args[1]);
     let threads: usize = args.get(2).map_or(4, |n| n.parse().expect("a number"));
-    let (first, rounds) = match set {
-        "development" => (13000, 1),
-        "check" => (14000, 3),
-        _ => panic!("the set is development or check"),
+    let (first, rounds, from) = match set {
+        "development" => (13000, 1, &[1.0][..]),
+        "check" => (14000, 3, &[1.0][..]),
+        "early_development" => (19000, 1, &[EARLY][..]),
+        "early_check" => (20000, 2, &[EARLY][..]),
+        "short" => (17000, 1, &[1.0, EARLY][..]),
+        "long" => (18000, 1, &[1.0, EARLY][..]),
+        _ => panic!("the set is not known"),
     };
     let mut kinds: Vec<(Family, What)> = Family::ALL.map(|f| (f, What::Family)).to_vec();
-    for s in MEMORY_S {
-        kinds.extend(DROPS.map(|d| (Family::Unchanged, What::Memory(d, s))));
+    if from.contains(&EARLY) {
+        kinds.clear();
     }
+    let memories = if set == "long" {
+        &LONG_S[..]
+    } else {
+        &MEMORY_S[..]
+    };
+    for &from in from {
+        for &s in memories {
+            kinds.extend(DROPS.map(|d| (Family::Unchanged, What::Memory(d, s, from))));
+        }
+    }
+    let grid = if set == "short" {
+        Grid::quick()
+    } else {
+        Grid::study()
+    };
     kinds.extend(GOOD.map(|p| (Family::Unchanged, What::ForGood(p))));
     let mut tasks = Vec::new();
     for _ in 0..rounds {
@@ -168,7 +196,7 @@ fn main() {
                 let Some(&(recipe, what)) = tasks.get(i) else {
                     break;
                 };
-                let row = scored(recipe, what);
+                let row = scored(recipe, what, grid);
                 eprint!("{} of {}: {row}", i + 1, tasks.len());
                 rows.lock().unwrap()[i] = row;
             });

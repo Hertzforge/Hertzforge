@@ -1394,7 +1394,7 @@ fn a_delay_too_long_to_find_stops_the_run_before_the_climb() {
 }
 
 /// A structure that softens and comes back in `memory_s`, climbed to the end.
-fn that_comes_back(memory_s: f64, most_closing: usize) -> ModelFinder {
+fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
     let recipe = Recipe {
         family: Family::Unchanged,
         target: Target::Own,
@@ -1405,9 +1405,9 @@ fn that_comes_back(memory_s: f64, most_closing: usize) -> ModelFinder {
         seed: 21,
     };
     let mut c = Case::new(recipe, Grid::quick());
-    let backend = with_memory(&mut c, 0.08, memory_s);
+    let backend = with_memory(&mut c, 0.08, memory_s, from);
     let mut cfg = c.config();
-    cfg.survey.most_closing = most_closing;
+    cfg.survey.closing_allowance_s = allowance_s;
     let mut f = c.finder_on(cfg, backend);
     run(&mut f);
     f
@@ -1415,7 +1415,7 @@ fn that_comes_back(memory_s: f64, most_closing: usize) -> ModelFinder {
 
 #[test]
 fn a_structure_that_takes_time_to_come_back_is_not_called_changed() {
-    let f = that_comes_back(5.0, 6);
+    let f = that_comes_back(5.0, 1.0, 300.0);
     done(&f);
     let c = f.closing().expect("surveyed");
     let verdicts: Vec<_> = c.taken.iter().map(|(_, c)| c.verdict).collect();
@@ -1441,13 +1441,84 @@ fn a_structure_that_takes_time_to_come_back_is_not_called_changed() {
 
 #[test]
 fn a_structure_still_on_its_way_back_is_said_to_be() {
-    let f = that_comes_back(40.0, 3);
+    let f = that_comes_back(40.0, 1.0, 1.0);
     done(&f);
     let c = f.closing().expect("surveyed");
     assert_ne!(c.last().1.verdict, CheckVerdict::Current);
-    assert_eq!(c.taken.len(), 3);
+    assert_eq!(c.taken.len(), 3, "however short the time");
     assert!(c.coming_back);
-    assert!(f.notes().iter().any(|n| n.contains("had not come back")));
+    let said = |f: &ModelFinder| {
+        let has = |n: &&String| n.contains("not back within the time allowed");
+        f.notes().iter().filter(has).count()
+    };
+    assert_eq!(said(&f), 1);
+}
+
+/// Softened far past where its frequency still moves with level, it reads about the same
+/// at first, and the survey itself keeps it a little soft.
+#[test]
+fn a_structure_that_starts_back_late_is_waited_for_and_not_called_changed() {
+    let f = that_comes_back(60.0, 0.1, 300.0);
+    done(&f);
+    let c = f.closing().expect("surveyed");
+    let read = |i: usize| c.taken[i].1.reading.as_ref().unwrap();
+    let share = read(1).worst_third_octave.value / read(0).worst_third_octave.value;
+    assert!(share > 0.9, "the second is hardly nearer: {share}");
+    let back = c.last().1.verdict == CheckVerdict::Current;
+    assert!(c.taken.len() > 2 && (back || c.coming_back));
+    let driven: f64 = c.taken.iter().map(|(s, _)| s.time_s).sum();
+    assert!(driven <= 300.0, "{driven}");
+    let again = f.notes().iter().filter(|n| n.contains("It is taken again"));
+    assert_eq!(again.count(), 1, "said once");
+}
+
+/// Each closing survey of a structure whose first resonance falls by 4 percent at the top
+/// of the climb and stays there.
+fn changed_for_good(budget: Option<f64>, allowance_s: f64) -> ModelFinder {
+    let c = case(Family::Unchanged);
+    let after = changed(&c.structure, 0.04, 0.0);
+    let both = Changing::new(c.sim(&c.structure), c.sim(&after), 1e9);
+    let switch = both.switch.clone();
+    let mut cfg = c.config();
+    cfg.exposure_budget_s = budget;
+    cfg.survey.closing_allowance_s = allowance_s;
+    let mut f = c.finder_on(cfg, Box::new(both));
+    let mut t = 1.7e9;
+    while !matches!(f.state(), FinderState::Done(_)) {
+        if matches!(f.state(), FinderState::ClosingSurvey) {
+            switch.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        t += 1.0;
+        f.step(t).unwrap();
+    }
+    f
+}
+
+#[test]
+fn a_structure_changed_for_good_is_called_changed_when_the_time_allowed_is_over() {
+    let f = changed_for_good(None, 300.0);
+    let c = f.closing().expect("surveyed");
+    assert_eq!(c.last().1.verdict, CheckVerdict::Changed);
+    assert!(!c.coming_back, "it never moved");
+    let one = c.taken[0].0.time_s;
+    let driven = c.after_s() + c.last().0.time_s;
+    assert!(driven <= 300.0 && driven + one > 300.0, "{driven}");
+    let notes = f.notes().join(" ");
+    assert!(notes.contains("the climb changed the article"), "{notes}");
+}
+
+#[test]
+fn the_wait_for_an_article_stays_inside_the_exposure_budget() {
+    let short = changed_for_good(None, 1.0);
+    let each = short.closing().unwrap().last().0.ceiling_s;
+    let budget = short.exposure_s() + 10.0 * each;
+    let f = changed_for_good(Some(budget), 1e6);
+    let c = f.closing().unwrap();
+    assert!(c.taken.len() > 3);
+    let (spent, more) = (f.exposure_s(), 2.0 * each);
+    assert!(spent <= budget && spent + more > budget, "{spent} {budget}");
+    assert_ne!(c.last().1.verdict, CheckVerdict::Current);
+    assert!(c.coming_back, "not waited for long enough to say changed");
 }
 
 /// A softening structure's climb, read at every step as a screen reads it.

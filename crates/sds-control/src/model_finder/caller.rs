@@ -71,8 +71,8 @@ pub enum Found {
     Model {
         stored: Stored,
         closing: Option<Verdict>,
-        /// The article was still on its way back from the climb when the last closing
-        /// survey was taken: `closing` is not Current, and may be after a rest.
+        /// The article was not back from the climb within the time allowed: `closing` is
+        /// not Current, and may be after a rest.
         coming_back: bool,
         /// The climb ended before its top level, and why, by the name `end.reason` has.
         short: Option<&'static str>,
