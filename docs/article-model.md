@@ -783,8 +783,10 @@ calls them is no part of it, and tests that share a channel are on one setup. Wh
   measurement (one stored a second time, a copy made before the first check or after it, a folder that
   links to the files) and from any other model on the setup, measured before the hold or since.
 - A run with a saved identification set holds for a person before anything is driven at level.
-- A run that identifies from scratch is not held, since it measures the article as it is. Its status says
-  that the hold is open and why. It closes nothing.
+- A run that identifies from scratch is not held for it, since it measures the article as it is. Its
+  status says that the hold is open and why. It closes nothing. When it compares that identification with
+  a model (Compare) and finds the change at one gauge, or at a channel whose row states the other
+  polarity, it holds for that: it was measured through the same gauge.
 - A person's acknowledgment closes every hold of the measurement and of the setup. It is taken only when
   the register has it, and it goes into the ledger of the model in use too when that can be written. The
   hold stays when the folder it was raised on is deleted.
@@ -867,11 +869,12 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
+| `over_prediction` | That gauge or its setup: it read far over what the model predicts, so the check's signal was ended early. There is no reading, the verdict is `not_judged_setup`, `gain_change_db` is how far over it read and `note` has the figures |
 
-Four findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
+Five findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
 `worst_gauge.value` is above `changed_above`, a resonance appeared or went, `sorting` has a
-`common_gain`, or `sorting` has a `one_gauge`. A reading that would be `changed` on the model's own
+`common_gain`, a `one_gauge` or an `over_prediction`. A reading that would be `changed` on the model's own
 setup always has one of the first two.
 
 `extent` has a `kind`, the narrowest of these that holds all of the change:
@@ -901,7 +904,7 @@ A `stopped_for_person` entry says in `note` why the run stopped. The entry is wr
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
 answers.
 
-**An open hold** is a `stopped_for_person` entry with one of those four findings, and no later
+**An open hold** is a `stopped_for_person` entry with one of those five findings, and no later
 `accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
 over it and the next under it. It counts on any unit, because a serial number is only what somebody
 stated. The next test that would use the model holds for a person too.

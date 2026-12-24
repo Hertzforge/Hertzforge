@@ -609,7 +609,7 @@ showed, in one of three modes. A folder that has changed since the preview is re
 
 | Mode | What the test does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest. |
 | Step | Uses the model in place of the identification. The schedule is the setup's own. |
 | Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
 
@@ -657,30 +657,39 @@ stored from a test has none.
 | Current | The response is the model's | Goes on in the mode asked for |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
 | Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
-| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
+| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
 | Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
-the reading is over the upper gate, when a resonance came or went, when one gain on the drives
-explains the change, or when one gauge changed by more than noise. So a reading that would be Changed
-on the model's own setup always holds. The verdict stays Compared Only, and beside it the check says
-what it would have read. The status, the event and the ledger say why the run held. A person goes on
-with a reason, in Step, or stops the run; an agent cannot. No other check is taken while the run
-waits for a person, so a second reading never takes the place of the first. A run plays three check
-bursts at most, repeats included, and shows how many are left. The ledger says a person accepted a
-change only once the run has taken up the model.
+the reading is over the upper gate, when a resonance came or went, when one gain on the drives explains
+the change, when one gauge changed by more than noise, or when a response far over the prediction ended
+the burst early. That last one is Not Judged, since there is no reading, and it holds like the others:
+with a person's reason the check can be played again, or, once no burst is left, the run identifies in
+its own way. So a reading that would be Changed on the model's own setup always holds. The verdict stays
+Compared Only, and beside it the check says what it would have read. The status, the event and the
+ledger say why the run held. A person goes on with a reason, in Step, or stops the run; an agent cannot.
+No other check is taken while the run waits for a person, so a second reading never takes the place of
+the first. A run plays three check bursts at most, repeats included, and shows how many are left. The
+ledger says a person accepted a change only once the run has taken up the model.
 
-**A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and
-the next run that would use a model on this setup holds for a person after its check, whatever the check
-reads and whatever serial number is stated. Near a gate one burst reads over it and the next under it, so trying again is no answer.
-The preview and the load say that a hold is open before the run starts, and name the unit and the run
-it was raised on, and the folder that run had the model from. Only a person's acknowledgment closes it.
-Compare uses nothing of the model and does not hold. The run says that it is an earlier hold
-that awaits a person, and what it was for. That stays so when the cause has been put right since, a
-gain on the drives for one: the check then reads Current, and a person still answers the hold. A
-check that was not judged and found nothing to look at, such as a lost gauge, leaves no hold open,
-because the next run plays its own burst and finds it again.
+**What holds in Compare.** In Compare the run uses nothing of the model, so it is not held for an
+earlier hold or for a changed article, which it measures as it is. It holds for one finding of its own:
+the change is at one gauge, or at a channel whose row in the channel table states the other polarity
+than the model's. Polarity is not applied to the samples, so the comparison turns such a channel and
+names it. That gauge measured the run's own identification too. A person goes on with a reason, or stops
+the run.
+
+**A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and the
+next run that would use a model on this setup holds for a person after its check, whatever the check
+reads and whatever serial number is stated. Near a gate one burst reads over it and the next under it,
+so trying again is no answer. The preview and the load say that a hold is open before the run starts,
+and name the unit and the run it was raised on, and the folder that run had the model from. Only a
+person's acknowledgment closes it. The run says that it is an earlier hold that awaits a person, and
+what it was for. That stays so when the cause has been put right since, a gain on the drives for one:
+the check then reads Current, and a person still answers the hold. A check that was not judged and found
+nothing to look at, such as a lost gauge, leaves no hold open, because the next run plays its own burst
+and finds it again.
 
 **What a hold follows.** A hold follows the article on its setup. The setup is the station's channels the
 test uses, its controls, limit channels and drives, and not what the channel table calls them. The
@@ -691,7 +700,7 @@ under its data root. While a hold is open:
 |---|---|
 | Starts from a stored model, whichever folder or measurement it is, older or newer | Holds for a person after its check |
 | Loads a saved identification set | Holds for a person before anything is driven at level |
-| Identifies from scratch, or uses Compare | Goes on, since it measures the article as it is, and says that a hold is open and why |
+| Identifies from scratch, or uses Compare | Goes on past that hold, since it measures the article as it is, and says that a hold is open and why |
 
 A person's acknowledgment closes it for the setup and for every folder of the measurement. The words of
 the hold name the folder and the run that raised it. A run that identifies closes nothing.
