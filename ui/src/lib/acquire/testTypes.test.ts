@@ -31,7 +31,7 @@ describe('the test types', () => {
 		expect(TEST_GROUPS.map((g) => g.title)).toEqual(['Single Output', 'MIMO', 'Specialized']);
 		expect(typesIn('single').map((t) => t.title)).toEqual(['Random', 'Sine', 'Mixed Mode', 'Classical Shock', 'SRS', 'TWR']);
 		expect(typesIn('mimo').map((t) => t.title)).toEqual(['MIMO Random', 'MIMO Shock', 'MIMO Sine', 'MIMO Mixed Mode', 'MIMO TWR']);
-		expect(typesIn('specialized').map((t) => t.title)).toEqual(['Recorder', 'Explorer', 'Playback', 'Modal Test']);
+		expect(typesIn('specialized').map((t) => t.title)).toEqual(['Recorder', 'Explorer', 'Playback', 'Modal Test', 'Model Finder']);
 		// Every test type is in exactly one section, and the keyboard order is the sections' order.
 		expect(TEST_GROUPS.flatMap((g) => typesIn(g.id))).toEqual([...TEST_TYPES]);
 		// Every MIMO test type is offered.
@@ -40,20 +40,20 @@ describe('the test types', () => {
 		expect(typesIn('specialized')[2].summary).toMatch(/open loop/);
 	});
 
-	it('gives each of the fifteen test types one plain line, and only Random, Sine, Mixed Mode, Classical Shock, SRS, TWR, MIMO Random, MIMO Shock, MIMO Sine, MIMO Mixed Mode, MIMO TWR, Recorder, Explorer, Playback and Modal Test can be chosen', () => {
-		expect(TEST_TYPES).toHaveLength(15);
+	it('gives each of the sixteen test types one plain line, and only Random, Sine, Mixed Mode, Classical Shock, SRS, TWR, MIMO Random, MIMO Shock, MIMO Sine, MIMO Mixed Mode, MIMO TWR, Recorder, Explorer, Playback, Modal Test and Model Finder can be chosen', () => {
+		expect(TEST_TYPES).toHaveLength(16);
 		// Mixed Mode is listed in Single Output, after Sine, and can be chosen.
 		expect(TEST_TYPES.find((t) => t.id === 'mixed')).toMatchObject({ group: 'single', title: 'Mixed Mode', ready: true });
 		// MIMO Mixed Mode is listed in MIMO, after MIMO Sine, and can be chosen.
 		expect(TEST_TYPES.find((t) => t.id === 'mimo_mixed')).toMatchObject({ group: 'mimo', title: 'MIMO Mixed Mode', summary: 'Sine tones and narrowband random on a random floor, on several shakers controlled together.', ready: true });
-		expect(TEST_TYPES.filter((t) => t.ready).map((t) => t.id)).toEqual(['random', 'sine', 'mixed', 'shock', 'srs', 'twr', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_mixed', 'mimo_twr', 'recorder', 'explorer', 'playback', 'modal_test']);
+		expect(TEST_TYPES.filter((t) => t.ready).map((t) => t.id)).toEqual(['random', 'sine', 'mixed', 'shock', 'srs', 'twr', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_mixed', 'mimo_twr', 'recorder', 'explorer', 'playback', 'modal_test', 'model_finder']);
 		for (const t of TEST_TYPES) {
 			expect(t.summary).toMatch(/^[A-Z][^\n]{20,100}\.$/);
 			// What the test is, never a note to developers.
 			expect(t.summary).not.toMatch(/\b[QM]\d+\b|#\d+|todo|tbd|port|issue|milestone/i);
 		}
 		const { view } = viewOf(null);
-		expect(TEST_TYPES.filter((t) => view.canChoose(t.id)).map((t) => t.id)).toEqual(['random', 'sine', 'mixed', 'shock', 'srs', 'twr', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_mixed', 'mimo_twr', 'recorder', 'explorer', 'playback', 'modal_test']);
+		expect(TEST_TYPES.filter((t) => view.canChoose(t.id)).map((t) => t.id)).toEqual(['random', 'sine', 'mixed', 'shock', 'srs', 'twr', 'mimo_random', 'mimo_shock', 'mimo_sine', 'mimo_mixed', 'mimo_twr', 'recorder', 'explorer', 'playback', 'modal_test', 'model_finder']);
 		expect(TEST_TYPES.filter((t) => !t.ready).every((t) => view.whyNot(t.id) === 'Coming')).toBe(true);
 	});
 });

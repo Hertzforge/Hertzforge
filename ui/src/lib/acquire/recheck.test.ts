@@ -16,6 +16,7 @@ import { MimoSineStore } from './mimosine/msineStore.svelte';
 import { MimoTwrStore } from './mimotwr/mtwrStore.svelte';
 import { MixedStore } from './mixed/mixedStore.svelte';
 import { ModalTestStore } from './modal_test/modalTestStore.svelte';
+import { ModelFinderStore } from './modelfinder/finderStore.svelte';
 import { PlaybackStore } from './playback/playbackStore.svelte';
 import { RecorderStore } from './recorder/recorderStore.svelte';
 import { ShockStore } from './shock/shockStore.svelte';
@@ -98,6 +99,13 @@ describe('the check of a setup follows the channel table and the station', () =>
 		'mimo_twr.configure': (a: AcquireState) => new MimoTwrStore(a, quiet),
 		'mixed.configure': (a: AcquireState) => new MixedStore(a, quiet),
 		'modal_test.configure': (a: AcquireState) => new ModalTestStore(a, quiet),
+		// Its reference comes made, as above.
+		'model_finder.configure': (a: AcquireState) => {
+			const mf = new ModelFinderStore(a, { ...quiet, mimoReference: () => ({ kind: 'inline', freqs_hz: [20, 40], n: 1, re: [0.001, 0.001], im: [0, 0] }) });
+			mf.setup.tests[0].source = 'held';
+			mf.takeMimoReference(0);
+			return mf;
+		},
 		'playback.configure': (a: AcquireState) => new PlaybackStore(a, quiet),
 		'random.configure': (a: AcquireState) => a,
 		'recorder.configure': (a: AcquireState) => new RecorderStore(a, quiet),

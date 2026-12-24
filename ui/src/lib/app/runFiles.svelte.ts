@@ -84,7 +84,8 @@ export const MODULE_STATES: readonly (readonly [string, readonly string[], strin
 	['playback.state', ['starting', 'running', 'stopping'], 'a Playback run'],
 	['explorer.state', ['starting', 'running', 'stopping'], 'an Explorer run'],
 	['recorder.state', ['starting', 'running', 'stopping'], 'a Recorder run'],
-	['modal_test.state', ['starting', 'idle', 'armed', 'captured', 'measuring', 'stopping', 'point_done'], 'a Modal Test']
+	['modal_test.state', ['starting', 'idle', 'armed', 'captured', 'measuring', 'stopping', 'point_done'], 'a Modal Test'],
+	['model_finder.status', ['starting', 'armed', 'running', 'held', 'stopping'], 'a Model Finder run']
 ];
 
 /** A run the control service reports as live, and the folder it records into (null when it has not said). */

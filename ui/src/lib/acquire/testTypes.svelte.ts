@@ -38,6 +38,8 @@ import { RECORDER_LIVE_STATES } from './recorder/recorderVerbs';
 import { PLAYBACK_LIVE_STATES } from './playback/playbackVerbs';
 import type { ModalRunState } from '$lib/protocol/modal_test';
 import { MODAL_LIVE_STATES } from './modal_test/modalTestVerbs';
+import type { FinderState } from '$lib/protocol/modelFinder';
+import { FINDER_LIVE_STATES } from './modelfinder/finderVerbs';
 
 export type TestTypeId =
 	| 'random'
@@ -50,6 +52,7 @@ export type TestTypeId =
 	| 'explorer'
 	| 'playback'
 	| 'modal_test'
+	| 'model_finder'
 	| 'mimo_random'
 	| 'mimo_shock'
 	| 'mimo_sine'
@@ -96,7 +99,8 @@ export const TEST_TYPES: readonly TestType[] = [
 	{ id: 'recorder', group: 'specialized', title: 'Recorder', summary: 'Records the inputs with no drive, continuously or from a level trigger.', ready: true },
 	{ id: 'explorer', group: 'specialized', title: 'Explorer', summary: 'A sine you steer live by hand, to find resonances and watch the response.', ready: true },
 	{ id: 'playback', group: 'specialized', title: 'Playback', summary: 'Plays a drive file you made on every drive, open loop, and records every input.', ready: true },
-	{ id: 'modal_test', group: 'specialized', title: 'Modal Test', summary: 'Measures FRFs at every point by hammer or by shakers, for the modal fit.', ready: true }
+	{ id: 'modal_test', group: 'specialized', title: 'Modal Test', summary: 'Measures FRFs at every point by hammer or by shakers, for the modal fit.', ready: true },
+	{ id: 'model_finder', group: 'specialized', title: 'Model Finder', summary: 'Measures how the article responds at rising levels, and stores it as an article model.', ready: true }
 ];
 
 /** The test types under each section of the chooser, in order. */
@@ -113,7 +117,7 @@ export type LiveTest = TestTypeId | null | undefined;
 
 /**
  * Which test type holds a live run, from the Random, MIMO Random, classical shock, SRS shock, Sine,
- * TWR, Explorer, Recorder, MIMO Shock, Playback, MIMO Sine, Modal Test and MIMO Mixed Mode stores and their connection. Before the first read the answer is not known yet; a service that
+ * TWR, Explorer, Recorder, MIMO Shock, Playback, MIMO Sine, Modal Test, MIMO Mixed Mode, MIMO TWR and Model Finder stores and their connection. Before the first read the answer is not known yet; a service that
  * cannot be reached, or that refused the read, has nothing live to show.
  */
 export function liveTestOf(
@@ -132,7 +136,8 @@ export function liveTestOf(
 	mimoSine?: { status: { state: MimoSineRunState } | null; syncError: string | null },
 	modalTest?: { status: { state: ModalRunState } | null; syncError: string | null },
 	mimoMixed?: { status: { state: MimoMixedRunState } | null; syncError: string | null },
-	mimoTwr?: { status: { state: MimoTwrRunState } | null; syncError: string | null }
+	mimoTwr?: { status: { state: MimoTwrRunState } | null; syncError: string | null },
+	modelFinder?: { status: { state: FinderState['state'] } | null; syncError: string | null }
 ): LiveTest {
 	if (acq.run !== null && isLive(acq.run)) return 'random';
 	if (mimo?.status && LIVE_STATES.includes(mimo.status.state)) return 'mimo_random';
@@ -149,9 +154,10 @@ export function liveTestOf(
 	if (modalTest?.status && MODAL_LIVE_STATES.includes(modalTest.status.state)) return 'modal_test';
 	if (mimoMixed?.status && LIVE_STATES.includes(mimoMixed.status.state)) return 'mimo_mixed';
 	if (mimoTwr?.status && MTWR_LIVE_STATES.includes(mimoTwr.status.state)) return 'mimo_twr';
+	if (modelFinder?.status && FINDER_LIVE_STATES.includes(modelFinder.status.state)) return 'model_finder';
 	// Every run read has answered (or one could not be read): nothing is live.
 	const answered = (s?: { status: unknown; syncError: string | null }) => !s || s.status !== null || s.syncError !== null;
-	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed) && answered(mimoTwr)) return null;
+	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed) && answered(mimoTwr) && answered(modelFinder)) return null;
 	const waiting = status === 'offline' || status === 'connecting' || status === 'open';
 	return waiting && acq.syncError === null ? undefined : null;
 }

@@ -29,6 +29,8 @@
 	import RecorderScreen from '$lib/acquire/recorder/RecorderScreen.svelte';
 	import PlaybackScreen from '$lib/acquire/playback/PlaybackScreen.svelte';
 	import ModalTestScreen from '$lib/acquire/modal_test/ModalTestScreen.svelte';
+	import ModelFinderScreen from '$lib/acquire/modelfinder/ModelFinderScreen.svelte';
+	import { chipState as finderChipState, FINDER_CHIP_WORDS } from '$lib/acquire/modelfinder/finderWords';
 	import { MODAL_CHIP_WORDS, chipState } from '$lib/acquire/modal_test/modalTestWords';
 	import { RECORDER_STATE_WORDS } from '$lib/acquire/recorder/recorderWords';
 	import TestTypeChooser from '$lib/acquire/TestTypeChooser.svelte';
@@ -106,7 +108,9 @@
 														? MMIX_STATE_WORDS[app.mimoMixed.status.state]
 														: app.mimoTwr.isLive && app.mimoTwr.status
 															? MTWR_STATE_WORDS[app.mimoTwr.status.state]
-															: null
+															: app.modelFinder.isLive && app.modelFinder.now
+																? FINDER_CHIP_WORDS[finderChipState(app.modelFinder.now.state)]
+																: null
 	);
 </script>
 
@@ -146,6 +150,8 @@
 	<PlaybackScreen {app} />
 {:else if tests.screen === 'modal_test'}
 	<ModalTestScreen {app} />
+{:else if tests.screen === 'model_finder'}
+	<ModelFinderScreen {app} />
 {:else}
 	<TestTypeChooser {tests} {liveWord} />
 {/if}{#if paneShown}<AgentGate seat={app.acquire.agentSeat}><ActivityPane feed={app.acquire.agent} connected={app.acquire.connected} /></AgentGate>{/if}

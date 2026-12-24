@@ -28,7 +28,7 @@
 		isLive: boolean;
 		name?: string;
 	}
-	const stores = $derived<Abortable[]>([acq, app.mimo, app.shock, app.srs, app.sine, app.mixed, app.twr, app.explorer, app.recorder, app.mimoShock, app.mimoSine, app.mimoMixed, app.mimoTwr, app.modalTest, app.playback]);
+	const stores = $derived<Abortable[]>([acq, app.mimo, app.shock, app.srs, app.sine, app.mixed, app.twr, app.explorer, app.recorder, app.mimoShock, app.mimoSine, app.mimoMixed, app.mimoTwr, app.modalTest, app.playback, app.modelFinder]);
 	const live = $derived(stores.find((s) => s.actions.abort.enabled) ?? null);
 	const runWords = $derived(app.tests.live ? `A ${app.tests.type(app.tests.live)?.title ?? ''} run is live.` : null);
 	const refusal = $derived(feed.refusal && feed.busy === null ? `${feed.refusal.title}: ${feed.refusal.message}` : null);
