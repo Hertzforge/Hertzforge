@@ -382,6 +382,41 @@ async fn an_abort_on_the_ladder_takes_the_drive_down_at_once() {
     assert_every_status_valid(&schema, &c);
 }
 
+/// The time a run waited at its review is not caught up: the simulator goes on at its
+/// speed, or the first level would be over in an instant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_does_not_catch_up_the_time_it_held() {
+    const SPEED: f64 = 2.0;
+    let hold = Duration::from_secs(3);
+    let addr = serve(Service::with_options(real_options(
+        SPEED,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let setup = setup(json!([{"db": 0}]), 600.0, true);
+    c.ok("mimo_random.setup", json!({"setup": setup})).await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the review", |d| d["phase"] == "awaiting_review").await;
+    tokio::time::sleep(hold).await;
+    let since = Instant::now();
+    c.ok("mimo_random.proceed", json!({})).await;
+    c.pump(Duration::from_secs(2)).await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    let most = since.elapsed().as_secs_f64() * SPEED;
+    let loop_s = s["grid"]["loop_s"].as_f64().unwrap();
+    let went = s["loop"].as_f64().unwrap_or(0.0) * loop_s;
+    assert!(
+        went <= most + loop_s,
+        "{went} simulated seconds after the review, of {most:.1} at {SPEED} times real time"
+    );
+    // It did go on.
+    wait_mimo(&mut c, "a loop", |d| d["loop"].as_u64().unwrap_or(0) >= 1).await;
+    c.ok("mimo_random.abort", json!({})).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_controller_during_a_run_ends_in_the_safe_stop() {
     // The service's own heartbeat. The controller here is lost by its socket closing,

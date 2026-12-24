@@ -43,6 +43,7 @@ use crate::random::record as rrec;
 use crate::random::view::{End, RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::sim_pace::Pace;
 use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
 use crate::stored_model::{self, Loaded, Signed, TestSetup};
@@ -659,16 +660,16 @@ pub fn sim_size_words(inputs: usize, drives: usize) -> String {
 /// the service dropping the run). Every call is forwarded explicitly.
 struct RunStation {
     inner: Box<dyn Backend>,
-    /// `(fs_hz, speed, started, frames)` when the simulator is paced.
-    pace: Option<(f64, f64, Instant, Arc<AtomicU64>)>,
+    /// `(fs_hz, frames, pace)` on the simulator.
+    pace: Option<(f64, u64, Arc<Mutex<Pace>>)>,
     zeroed: bool,
 }
 
 impl RunStation {
-    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, f64)>) -> Box<dyn Backend> {
+    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, Arc<Mutex<Pace>>)>) -> Box<dyn Backend> {
         Box::new(RunStation {
             inner,
-            pace: pace.map(|(fs, s)| (fs, s, Instant::now(), Arc::new(AtomicU64::new(0)))),
+            pace: pace.map(|(fs, p)| (fs, 0, p)),
             zeroed: false,
         })
     }
@@ -714,14 +715,10 @@ impl Backend for RunStation {
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out);
-        if let (Ok(InputRead::Frames(n)), Some((fs, speed, t0, frames))) = (&r, &self.pace) {
-            let total = frames.fetch_add(*n as u64, Ordering::Relaxed) + *n as u64;
-            if *speed > 0.0 {
-                let ahead = total as f64 / fs / speed - t0.elapsed().as_secs_f64();
-                if ahead > 0.005 {
-                    std::thread::sleep(Duration::from_secs_f64(ahead.min(0.25)));
-                }
-            }
+        if let (Ok(InputRead::Frames(n)), Some((fs, frames, pace))) = (&r, &mut self.pace) {
+            *frames += *n as u64;
+            let wait = lock(pace).wait(*frames as f64 / *fs, Instant::now());
+            std::thread::sleep(wait);
         }
         r
     }
@@ -1399,6 +1396,7 @@ impl MimoRunDriver for ServiceDriver {
             checked_after: false,
             setup_hold: None,
             kept: None,
+            pace: Arc::new(Mutex::new(Pace::new(0.0))),
             keep: None,
         };
         std::thread::Builder::new()
@@ -2270,6 +2268,8 @@ struct Actor {
     /// The setup's control positions the run still controls, after some were
     /// excluded at the gate (`None`: every one).
     kept: Option<Vec<usize>>,
+    /// The simulator's clock against the one on the wall.
+    pace: Arc<Mutex<Pace>>,
     /// The run's record, from arm until the run ends.
     keep: Option<Keeping>,
 }
@@ -2338,8 +2338,10 @@ impl Actor {
                     self.publish();
                 }
             } else {
+                let since = Instant::now();
                 match rx.recv() {
                     Ok(cmd) => {
+                        lock(&self.pace).held(since.elapsed());
                         self.handle(cmd);
                         self.record_tick();
                     }
@@ -2740,7 +2742,12 @@ impl Actor {
             self.finish_now(r.outcome, request_words(&r), None);
             return Ok(());
         }
-        let pace = (!hardware && self.opts.sim_speed > 0.0).then_some((fs, self.opts.sim_speed));
+        let pace = (!hardware).then(|| {
+            let mut pace = Pace::new(self.opts.sim_speed);
+            pace.wait(0.0, Instant::now());
+            *lock(&self.pace) = pace;
+            (fs, self.pace.clone())
+        });
         // The streams are taken where the station's blocks pass (record::tap): every
         // enabled input as read and every drive as the device accepted it, the noise
         // floor and the identification included. Their buffers are made here, before
