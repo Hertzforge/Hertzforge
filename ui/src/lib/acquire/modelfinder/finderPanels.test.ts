@@ -7,6 +7,7 @@ import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderRun, FinderState } from '$lib/protocol/modelFinder';
 import FinderAhead from './FinderAhead.svelte';
+import FinderBefore from './FinderBefore.svelte';
 import FinderEndCard from './FinderEndCard.svelte';
 import FinderHere from './FinderHere.svelte';
 import FinderHoldCard from './FinderHoldCard.svelte';
@@ -31,7 +32,7 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
 
 describe('the panels', () => {
@@ -40,6 +41,18 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Simulator Only');
 		expect(words(html)).toContain(SIM_ONLY);
 		expect(render(FinderHere, { props: { finder: finder(null) } }).body).not.toContain('mf-simulator-only');
+	});
+
+	it('say before Start how high the run goes, how long, what ends it, what is off, and what Stop leaves out', () => {
+		const at = (over: Partial<FinderRun>) => words(render(FinderBefore, { props: { finder: finder({ ...HELD, state: 'configured', ...over }) } }).body);
+		const said = at({});
+		const top = Math.max(...HELD.plan.rows.filter((r) => r.part === 'level').map((r) => r.response_percent));
+		expect(said).toContain(`up to ${Number(top.toPrecision(2))}% of the highest test`);
+		expect(said).toContain('if the article is slow to come back');
+		expect(said).toContain('leave out the closing survey');
+		expect(said).not.toContain('Protection Is Off');
+		expect(at({ protections: { ...HELD.protections, measured_limit: { ...HELD.protections.measured_limit, on: false } } })).toMatch(/A Protection Is Off .*measured/i);
+		expect(render(FinderBefore, { props: { finder: finder(PLAYING) } }).body).not.toContain('mf-before');
 	});
 
 	it('show a hold with what changed and only the words it lists', () => {
@@ -85,7 +98,7 @@ describe('the panels', () => {
 		expect(html).toContain('mf-live-plot');
 		expect(words(html)).toContain('Burst 2. Playing -4.5 dB, half step: stage 3 of 4, frame 5 of 8.');
 		expect(words(html)).toContain('Nearest to a limit now: Channel 1, 7.5 dB under at 143 Hz.');
-		expect(words(html)).toContain('Nearest to a cut in this burst: Channel 1,');
+		expect(words(html)).toContain('Nearest to a cut while it played: Channel 1,');
 		expect(words(html)).toContain('21.9%');
 		const next = render(FinderPlaying, { props: { finder: finder(NEXT), name } }).body;
 		expect(words(next)).toContain('About to play -4.5 dB, half step.');
@@ -137,11 +150,11 @@ describe('the panels', () => {
 
 	it('say an article still on its way back by a shape and words of its own, with how long it had', () => {
 		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
-		const card = (verdict: 'coming_back' | 'changed', label: string) => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, label, surveys: 6, after_s: 40 } }), opener, modelOpener: opener } }).body;
-		const back = card('coming_back', 'Still Coming Back');
+		const card = (verdict: 'coming_back' | 'changed', label: string) => render(FinderEndCard, { props: { finder: finder({ ...DONE, closing: { ...DONE.closing!, verdict, label, surveys: 12, after_s: 250 } }), opener, modelOpener: opener } }).body;
+		const back = card('coming_back', 'Not Back Within the Time Allowed');
 		expect(back).toContain('data-mark="returning"');
-		expect(words(back)).toMatch(/Still Coming Back .*This is not an alarm/);
-		expect(words(back)).toContain('6 closing surveys were taken. The last began 40 s after the climb.');
+		expect(words(back)).toMatch(/Not Back Within the Time Allowed .*This does not show that the article is changed/);
+		expect(words(back)).toContain('12 closing surveys were taken. The last began 4 min 10 s after the climb.');
 		expect(card('changed', 'Changed by This Run')).toContain('data-mark="fail"');
 	});
 
@@ -155,8 +168,39 @@ describe('the panels', () => {
 		expect(failed).toContain('The run ended before a burst was measured.');
 		expect(failed).not.toMatch(/Not yet|once the first survey ends|has ended yet|once a burst ends/);
 		const live = page({ ...PLAYING, clock: { ...PLAYING.clock, driven_s: 27.8 }, exposure: { ...PLAYING.exposure, driven_s: 22.8 } });
-		expect(words(live)).toContain('Not yet');
+		expect(words(live)).toContain('To come');
 		expect(words(live)).not.toContain('22.8 s');
+	});
+
+	const card = (now: FinderRun) => { const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never; return words(render(FinderEndCard, { props: { finder: finder(now), opener, modelOpener: opener } }).body); };
+	const clean: FinderRun = { ...DONE, released: [], end: { ...DONE.end!, outcome: 'completed', reason: null, message: 'Every level was measured.' }, closing: { ...DONE.closing!, verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.' } };
+
+	it('never end a run let past an abrupt step as a plain Completed: each release, by whom, why and what it means', () => {
+		const release = { hold: 'abrupt' as const, asked_db: -6, action: 'continue' as const, reason: 'Go on', by: 'A. Operator', at_unix: 1 };
+		const one = card({ ...clean, released: [release] });
+		expect(one).toContain('Completed, After 1 Hold Was Released');
+		expect(one).toContain('At -6 dB the run held because the step was abrupt. A. Operator let it go on: Go on.');
+		expect(one).toContain('Do not rely on the model near or above the level where it jumped');
+		expect(one).toContain('find out what changed, before you use the model');
+		expect(card({ ...clean, released: [release, release, release] })).toContain('After 3 Holds Were Released');
+		expect(card(clean)).not.toContain('Released');
+	});
+
+	it('give the highest level reached, and what was asked beside it only when they differ', () => {
+		expect(card({ ...clean, model: { ...DONE.model!, highest_db: -2.5, reached_db: -11.1 } })).toContain('The highest reached -11.1 dB against the highest test (asked -2.5 dB)');
+		expect(card({ ...clean, model: { ...DONE.model!, highest_db: -2.5, reached_db: -2.52 } })).not.toContain('(asked');
+	});
+
+	it('name a limit that was passed, by the whole burst or its running average, on the end card', () => {
+		const b = DONE.bursts[1];
+		const over = card({ ...clean, bursts: [{ ...b, headroom: [{ channel: 3, headroom_db: 0.4, hz: 150 }], highest: { ...b.highest!, channel: 3, over_db: 1, hz: 114 } }] });
+		expect(over).toMatch(/A Limit Was Passed .*1\.0 dB over its limit at 114 Hz, in burst 2\./);
+		expect(card(clean)).not.toContain('Limit Was Passed');
+	});
+
+	it('say how far the resonances moved with level, and whether they came back', () => {
+		expect(card(clean)).toContain('Resonance 1 fell 6.3% with level, from 143 Hz in the survey to 134 Hz at -3 dB. The closing survey found it back where it was.');
+		expect(card(DONE)).not.toContain('back where it was');
 	});
 
 	it('end a run whose survey could not be used by name, with what to do and whose article it was', () => {

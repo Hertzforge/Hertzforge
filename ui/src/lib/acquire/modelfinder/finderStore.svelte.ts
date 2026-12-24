@@ -41,7 +41,7 @@ import { regresses } from '../runOrder';
 import { errorCount, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
-import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
+import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
 import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
@@ -49,6 +49,8 @@ const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
 const HELD_KEY = 'hertzforge.acquire.model_finder.held.v1';
 const LOG_LIMIT = 500;
+
+const isSurvey = (part: string | null): boolean => !!part && part.endsWith('_survey') || !!part?.startsWith('opening_survey');
 
 function browserStorage(): Storage | null {
 	try {
@@ -255,6 +257,7 @@ export class ModelFinderStore {
 	get fieldWarnings(): FieldErrors {
 		const out: FieldErrors = {};
 		for (const w of this.current?.warnings ?? []) (out[this.keyFor(w)] ??= []).push(w.message);
+		for (const [k, v] of Object.entries(localWarnings(this.setup, this.rows, this.current?.plan ?? null))) (out[k] ??= []).push(...v);
 		return out;
 	}
 
@@ -357,6 +360,20 @@ export class ModelFinderStore {
 		if (!n || this.zeroMs === null) return null;
 		return n.state === 'finished' ? n.clock.elapsed_s : Math.max(n.clock.elapsed_s, (this.tick - this.zeroMs) / 1000);
 	}
+	/** Seconds driven and still to drive. A survey is counted by its frames, since the service sends no state while one plays. */
+	get driven(): { driven_s: number; left_s: number; frame: number | null; frames: number | null } {
+		const n = this.now;
+		if (!n) return { driven_s: 0, left_s: 0, frame: null, frames: null };
+		const { driven_s, left_s } = n.clock;
+		const live = this.live;
+		if (n.state !== 'running' || !isSurvey(n.part) || live?.what !== 'survey' || live.run_id !== n.run_id || live.part !== n.part) return { driven_s, left_s, frame: null, frames: null };
+		const whole = n.plan.rows.find((r) => r.part === n.part)?.time_s ?? 0;
+		const played = Math.min(whole, live.frames * n.plan.grid.frame_s);
+		// what the clock says already of this survey is not counted twice
+		const before = n.surveys.reduce((s, x) => s + x.time_s, 0) + n.bursts.reduce((s, b) => s + b.time_s, 0);
+		const more = Math.max(0, before + played - driven_s);
+		return { driven_s: driven_s + more, left_s: Math.max(0, left_s - more), frame: live.frames, frames: Math.max(live.frames, Math.floor(whole / n.plan.grid.frame_s)) };
+	}
 	readonly outcomeWords = FINDER_OUTCOME_WORDS;
 	readonly stateWords = FINDER_CHIP_WORDS;
 	readonly phaseWords = FINDER_PHASE_WORDS;
@@ -408,6 +425,11 @@ export class ModelFinderStore {
 
 	watch(): () => void {
 		return $effect.root(() => {
+			// a refusal is about the setup as it was: an edit makes it old
+			$effect(() => {
+				void this.key;
+				untrack(() => (this.#refusal = null));
+			});
 			$effect(() => {
 				const d = $state.snapshot(this.setup);
 				untrack(() => this.write(SETUP_KEY, d));
@@ -424,6 +446,13 @@ export class ModelFinderStore {
 				const gauge = this.gauge?.channel;
 				const plays = n?.state === 'running' && n.part !== 'noise' && this.step === 'run' && gauge !== undefined;
 				untrack(() => (plays ? void this.loadLive() : (this.live = null)));
+			});
+			// a survey sends no state while it plays, so its frames are asked for
+			$effect(() => {
+				const n = this.now;
+				if (n?.state !== 'running' || !isSurvey(n.part) || this.step !== 'run') return;
+				const timer = setInterval(() => void this.loadLive(), 1000);
+				return () => clearInterval(timer);
 			});
 			// the frequency responses gain a level with each survey and each burst that ends
 			$effect(() => {
@@ -724,7 +753,7 @@ export class ModelFinderStore {
 		this.setHeld({ runId: res.state.run_id, key });
 		this.served = { run_id: res.state.run_id, config, check: res.check };
 		this.onStatus(res.state);
-		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
+		this.acq.fleetingNote({ tone: 'pass', text: 'Setup applied. Nothing has been driven.' });
 		return true;
 	}
 

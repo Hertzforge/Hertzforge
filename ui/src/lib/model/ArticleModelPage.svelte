@@ -10,6 +10,8 @@
 	import { VERDICT_WORDS } from '$lib/acquire/mimo/mimoModel';
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
+	import { markerSvgPath } from '$lib/viz/paneDraw';
+	import type { MarkerShape } from '$lib/viz/roles';
 	import type { SpectrumView } from '$lib/protocol/types';
 	import type { ArticleModelStore } from './articleModelStore.svelte';
 	import ModelDirections from './ModelDirections.svelte';
@@ -23,8 +25,10 @@
 		/** Changes when the project does, so the page reads the model again. */
 		revision?: unknown;
 		onclose?: () => void;
+		/** Make the model's report, to print or save. */
+		onreport?: () => void;
 	}
-	let { store, name, revision = null, onclose }: Props = $props();
+	let { store, name, revision = null, onclose, onreport }: Props = $props();
 
 	$effect(() => {
 		void revision;
@@ -69,11 +73,13 @@
 			...(provenance.parent_model ? [['Made From', provenance.parent_model] as [string, string]] : [])
 		];
 	});
-	const SURVEYS = { opening: 'Opening survey, repeated', closing: 'Closing survey' } as const;
+	const SURVEYS = { opening: 'Opening survey, repeated', burst: 'Burst cut or not kept', closing: 'Closing survey' } as const;
+	const climb = $derived(summary?.climb);
+	const missingAt = (levels: number[]) => parts?.resonances.levels.filter((l) => levels.includes(l.level)) ?? [];
 </script>
 
-{#snippet swatch(look: { dash: number[]; color: string })}
-	<svg class="swatch" viewBox="0 0 28 8" width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke={look.color} stroke-width="2" stroke-dasharray={look.dash.join(' ')} /></svg>
+{#snippet swatch(look: { dash: number[]; color: string; marker?: MarkerShape | null })}
+	<svg class="swatch" viewBox="0 0 28 8" width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke={look.color} stroke-width="2" stroke-dasharray={look.dash.join(' ')} />{#if look.marker}<path d={markerSvgPath(look.marker, 14, 4, 3.4)} fill={look.color} stroke={look.color} />{/if}</svg>
 {/snippet}
 
 <section class="model" data-testid="model-page" aria-label="Article model" aria-busy={store.loading}>
@@ -84,12 +90,14 @@
 				{#if summary.provenance.source === 'SIM'}<span class="tag">SIM</span>{/if}
 				{#if parts?.timeline?.verdict}<span data-testid="model-verdict"><MimoModelMark mark={VERDICT_WORDS[parts.timeline.verdict]?.mark ?? 'unknown'} word={parts.timeline.verdict_words ?? ''} /></span>{/if}
 			{/if}
+			{#if summary && onreport}<button class="btn sm close" data-testid="model-report" title="Make this model's report, to print or save" onclick={onreport}>Report</button>{/if}
 			{#if onclose}<button class="btn ghost icon sm close" data-testid="selection-clear" onclick={onclose} aria-label="Clear the selection" title="Clear the selection"><Icon name="close" size={14} /></button>{/if}
 		</div>
 		{#if summary}
 			<p class="hash">
 				<span class="mono" data-testid="model-hash">{summary.content_hash}</span>
 				<button class="btn sm" data-testid="model-copy-hash" onclick={() => void store.copyHash()}>Copy Hash</button>
+				<span class="sub">The hash names exactly this model; a test that uses it records it.</span>
 				<span class="sub" role="status">{store.copied ? (store.copied.ok ? 'Copied.' : 'Could not copy. Select the hash and copy it.') : ''}</span>
 			</p>
 		{/if}
@@ -110,6 +118,22 @@
 			<h4>What This Model Is Of</h4>
 			<dl data-testid="model-identity">{#each identity as [term, said] (term)}<div><dt>{term}</dt><dd>{said}</dd></div>{/each}</dl>
 		</section>
+		{#if climb}
+			<section class="card" class:warned={climb.abrupt.length > 0} aria-label="How the climb went" data-testid="model-climb" data-abrupt={climb.abrupt.length}>
+				<h4>How the Climb Went</h4>
+				{#if climb.abrupt.length}
+					<MimoModelMark mark="fail" word={climb.abrupt.length === 1 ? 'The Response Jumped at One Level' : `The Response Jumped at ${climb.abrupt.length} Levels`} />
+					<p class="say strong">{climb.abrupt_words}</p>
+				{/if}
+				<p class="say">{climb.ended_words}</p>
+				{#if climb.abrupt.length || climb.notes.length}
+					<ul class="said">
+						{#each climb.abrupt as b, i (i)}<li>{b.level === null ? 'A burst no level holds' : `Level ${b.level}`}, asked {dbWords(b.asked_db)}: {b.reasons.length ? b.reasons.join(' ') : 'the step was abrupt.'}</li>{/each}
+						{#each climb.notes as note, i (i)}<li>{note}</li>{/each}
+					</ul>
+				{/if}
+			</section>
+		{/if}
 		<div class="cols">
 			<div class="col">
 				<section class="card" aria-label="Response at every level">
@@ -126,9 +150,10 @@
 							{/each}
 							{#if store.hidden.length}<button class="btn ghost sm" data-testid="model-levels-all" onclick={() => store.showAll()}>Show All</button>{/if}
 						</div>
+						<p class="sub" data-testid="model-levels-note">Level 0 is the survey. Each level is named by the response it reached against the highest test; the run screen names the same levels by what was asked, in dB from the run's ceiling.</p>
 						{#if store.overlayError}<p class="say" role="alert">{store.overlayError}</p>{/if}
 						{#each plots as view, i (i)}
-							<div class="plot" class:first={i === 0} data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" scope="article_model" /></div>
+							<div class="plot" class:first={i === 0} style:height="{(i === 0 ? 330 : 230) + 20 * Math.max(0, Math.ceil(overlay.levels.length / 3) - 2)}px" data-testid="model-plot">{#if i === 0}<h5>{view.title}</h5>{/if}<SpectrumPane {view} styles={looks} showTitle={i > 0} minHeight={i === 0 ? 220 : 130} scaleToggle={i === 0} scaleOf="article_model" wheelNeedsKey scope="article_model" /></div>
 						{/each}
 						<ul class="notes">
 							{#if plots.length < 3}<li>This gauge has no stored autospectrum, so its coherence is not known.</li>{/if}
@@ -156,7 +181,7 @@
 						<p class="say" data-testid="model-none-found">No resonance was found at any level that was searched.</p>
 					{:else}
 						{#if tracks}
-							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={padded(tracks.series.map((t) => t.y))} minHeight={170} scope="article_model" /></div>
+							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={padded(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
 							<p class="sub">Each line is one resonance, its change from the quietest level it was found at. The markers are the levels.</p>
 						{:else}<p class="say">No resonance was found at two levels, so there is no change to draw.</p>{/if}
 						<div class="scroll">
@@ -166,8 +191,9 @@
 									{#each parts.resonances.tracks as t (t.mode)}
 										{#each t.points as p, i (p.level)}
 											{@const c = changeWords(p.change)}
-											<tr>{#if i === 0}<td rowspan={t.points.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td><td class="r">{c.z}</td></tr>
+											<tr>{#if i === 0}<td rowspan={t.points.length + t.missing.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td><td class="r">{c.z}</td></tr>
 										{/each}
+										{#each missingAt(t.missing) as l (l.level)}<tr data-testid="model-mode-missing"><td>{l.level}</td><td>{dbWords(l.reached_db)}</td><td colspan="4">Not found at this level</td></tr>{/each}
 									{/each}
 								</tbody>
 							</table>
@@ -198,7 +224,7 @@
 							<thead><tr><th>Level</th><th>Asked</th><th>Reached</th><th>Drives (V rms)</th><th class="r">Time</th></tr></thead>
 							<tbody>
 								{#each parts.exposure.rows as r, i (i)}
-									<tr><td>{r.what === 'level' ? `${r.level}, ${levelKind(r.kind ?? '')}` : SURVEYS[r.what]}</td><td>{r.what === 'level' && typeof r.asked_db === 'number' ? dbWords(r.asked_db) : ''}</td><td>{r.what === 'level' ? dbWords(r.reached_db) : ''}</td><td>{r.drive_rms_v?.map((v) => Number(v.toPrecision(3))).join(', ') ?? ''}</td><td class="r">{timeWords(r.time_at_level_s, r.lower_bound)}</td></tr>
+									<tr><td>{r.what === 'level' ? `${r.level}, ${levelKind(r.kind ?? '')}` : SURVEYS[r.what]}</td><td>{typeof r.asked_db === 'number' ? dbWords(r.asked_db) : ''}</td><td>{r.what === 'level' ? dbWords(r.reached_db) : ''}</td><td>{r.drive_rms_v?.map((v) => Number(v.toPrecision(3))).join(', ') ?? ''}</td><td class="r">{timeWords(r.time_at_level_s, r.lower_bound)}</td></tr>
 								{/each}
 							</tbody>
 							<tfoot><tr><th colspan="4">Total</th><td class="r">{timeWords(parts.exposure.total_s, parts.exposure.lower_bound)}</td></tr></tfoot>
@@ -207,6 +233,7 @@
 				</section>
 				<section class="card" aria-label="Directions measured">
 					<h4>Directions Measured</h4>
+					<p class="sub">At each frequency the drives push the article in as many independent ways as there are drives. The strongest moves it most. One too weak to measure is taken from another level.</p>
 					<ModelDirections directions={parts.directions} />
 				</section>
 			</div>
@@ -293,6 +320,21 @@
 		align-items: flex-start;
 		border-color: var(--amber-line);
 		overflow-wrap: anywhere;
+	}
+
+	.warned {
+		border-color: var(--amber-line);
+	}
+
+	.strong {
+		color: var(--text-1);
+	}
+
+	.said {
+		margin: 0;
+		padding-left: var(--sp-4);
+		font-size: var(--text-sm);
+		color: var(--text-1);
 	}
 
 	h4 {

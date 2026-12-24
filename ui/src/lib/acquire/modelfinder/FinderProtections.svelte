@@ -47,7 +47,7 @@
 			{#if p?.changed}<p class="who">Turned {on ? 'on' : 'off'} by {p.changed.by}, {dateWords(p.changed.at_unix)}: {p.changed.reason}</p>{/if}
 			{#if edit && asking === id}
 				<form class="ask" onsubmit={(e) => { e.preventDefault(); void change(id, !on); }}>
-					<label for="mf-why-{id}">Why turn it {on ? 'off' : 'on'}? Kept in the record with your name.</label>
+					<label for="mf-why-{id}">Why turn it {on ? 'off' : 'on'}? Kept in the record, with the name of this seat. Give your own name here if others use it.</label>
 					<div class="row">
 						<!-- svelte-ignore a11y_autofocus -->
 						<input id="mf-why-{id}" class="field" bind:value={reason} autocomplete="off" autofocus data-testid="mf-why-{id}" />

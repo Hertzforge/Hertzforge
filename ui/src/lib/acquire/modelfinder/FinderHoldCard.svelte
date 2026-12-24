@@ -27,7 +27,7 @@
 		</div>
 		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here.</p>
 		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? CONTINUE_WORDS[hold.what] : END_CLIMB_WORDS}</li>{/each}</ul>
-		<label for="mf-hold-why">Why go on? Kept in the record with your name.</label>
+		<label for="mf-hold-why">Why go on? Kept in the record, with the name of this seat. Give your own name here if others use it.</label>
 		<div class="row">
 			<input id="mf-hold-why" class="field" bind:value={reason} autocomplete="off" disabled={!finder.isController} data-testid="mf-hold-why" />
 			{#each hold.actions as a (a)}

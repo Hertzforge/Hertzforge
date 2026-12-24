@@ -59,6 +59,22 @@ describe('the article model page', () => {
 		expect(html).not.toContain('data-testid="model-resonances"');
 	});
 
+	it('names a level a resonance was not found at, in place of a value', async () => {
+		const r = goldenAnswer('resonances');
+		const { html, text } = await page({ resonances: { ...r, tracks: [{ ...r.tracks[0], points: r.tracks[0].points.slice(0, 1), missing: [1], whole: null }] } });
+		expect(html.match(/model-mode-missing/g)).toHaveLength(1);
+		expect(text).toMatch(/1\s+-5\.7 dB\s+Not found at this level/);
+	});
+
+	it('says that the response jumped in the climb, what that means and who let the run go on', async () => {
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', notes: ['Continued after a hold: go on (by A. Operator)'] };
+		const jumped = await page({ read: { ...goldenAnswer('read'), climb } });
+		expect(jumped.html).toMatch(/data-testid="model-climb" data-abrupt="1"/);
+		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
+		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, abrupt: [], abrupt_words: null } } })).text).not.toContain('Jumped');
+		expect((await page()).html).not.toContain('model-climb');
+	});
+
 	it('tells every verdict by its word and a shape of its own', async () => {
 		const verdicts = Object.keys(VERDICT_WORDS) as ArticleModelCheck['verdict'][];
 		const checks = verdicts.map((verdict, i) => ({ ...timeline.checks[0], seq: i + 1, verdict, verdict_words: VERDICT_WORDS[verdict].word }));
@@ -80,7 +96,7 @@ describe('the article model page', () => {
 		expect(golden.text).toContain('No test has run from this model.');
 		const used = [{ seq: 3, when: '2026-12-24 04:26 UTC', run: { run_uid: 'later', test: 'mimo_random' }, source: 'SIM', person: 'A. Operator' }];
 		expect((await page({ timeline: { ...timeline, used } })).text).toMatch(/MIMO Random, later\s*, let go on by A\. Operator/);
-		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This model has not been checked.');
+		expect((await page({ timeline: { ...timeline, verdict: null, own: null, checks: [], used: [] } })).text).toContain('This model has not been checked since it was made.');
 	});
 
 	it('shows a refused model as refused, with the reason and nothing else', async () => {

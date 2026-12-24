@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FINDER_END_REASONS, type FinderBurstSpectra, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun } from '$lib/protocol/modelFinder';
+import { FINDER_END_REASONS, type FinderPlan, type FinderBurstSpectra, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun } from '$lib/protocol/modelFinder';
 import type { ChannelRow } from '$lib/protocol/types';
 import { newBreakpoint } from '../setup';
-import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, localErrors, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
+import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
 import { BURST_OUTCOME_WORDS, closingHelp, closingMark, closingTaken, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
@@ -67,6 +67,56 @@ describe('the Model Finder setup', () => {
 		expect(Object.keys(e).sort()).toEqual(['drive.5.ceiling_vrms', 'drive.5.shaker', 'identity.design.name', 'levels.burst_frames', 'levels.ladder_db', 'series.1.name', 'series.1.reference', 'title']);
 		expect(Object.keys(e).map(finderSectionOf).sort()).toEqual(['article', 'article', 'channels', 'channels', 'levels', 'levels', 'tests', 'tests']);
 		expect(localErrors(d, [row(1, 'monitor')]).channels).toHaveLength(2);
+	});
+
+	it('says what a number may be in plain words, on its own field, before anything is sent', () => {
+		const d = defaultFinderSetup();
+		// the setup a person starts from asks for one thing, whose name the model carries
+		expect(Object.keys(localErrors(d, ROWS))).toEqual(['identity.design.name']);
+		d.identity.design = 'Bracket';
+		d.limits['4'] = 0;
+		d.estimation = { fs_hz: 100, n_pts: 3000 };
+		d.levels = { ...d.levels, ceiling_percent: 90, burst_frames: 4, growth_cap_db: 30, exposure_budget_s: 0, ladder_db: [-6, -12] };
+		d.drives['5'] = { ceiling_vrms: 0, peak_v: 6, abort_vrms: null, shaker_text: '', moving_mass_lb: 0 };
+		d.tests[0].tables = { all: [newBreakpoint(500, 'psd', 0), newBreakpoint(20, 'psd', 0.001)] };
+		const e = localErrors(d, ROWS);
+		expect(Object.keys(e).sort()).toEqual(['drive.5.ceiling_vrms', 'estimation.fs_hz', 'estimation.n_pts', 'levels.burst_frames', 'levels.ceiling_percent', 'levels.exposure_budget_s', 'levels.growth_cap_db', 'levels.ladder_db', 'limit.4.ceiling', 'series.0.table.all.profile.breakpoints.0.value', 'series.0.table.all.profile.breakpoints.1.freq_hz']);
+		// counted on the tab that has the field, in the screen's words and with rows counted as the screen does
+		expect(finderSectionOf('estimation.fs_hz')).toBe('tests');
+		expect(e['series.0.table.all.profile.breakpoints.1.freq_hz'][0]).toBe("Row 2: the frequency is above row 1's, 500 Hz.");
+		expect(JSON.stringify(e)).not.toMatch(/model_finder\.|config\.|fs_hz is|n_pts is|anchor/);
+		// what the service says of the frame lands on the same fields
+		for (const field of ['fs_hz', 'n_pts', 'grid.fs_hz', 'config.grid.n_pts']) expect(keyOf({ field } as never, ROWS, d)).toBe(`estimation.${field.split('.').at(-1)}`);
+	});
+
+	it('warns of a band cut by the sample rate, a climb under the survey and a limit under the noise', () => {
+		const d = defaultFinderSetup();
+		expect(localWarnings(d, ROWS, null)['estimation.fs_hz']).toBeUndefined();
+		d.tests[0].tables = { all: [newBreakpoint(20, 'psd', 0.001), newBreakpoint(2000, 'psd', 0.001)] };
+		expect(localWarnings(d, ROWS, null)['estimation.fs_hz'][0]).toBe('A test goes to 2000 Hz and this sample rate measures only to 1600 Hz, so the part above it is left out. Use 5120 Hz or more to keep it.');
+		const line = (part: string, response_percent: number) => ({ part, response_percent }) as FinderPlan['rows'][number];
+		const plan = (top: number) => ({ rows: [line('opening_survey_1', 8), line('level', top)], grid: { band_hz: [20, 1020] }, series: [{ control_rms: [{ channel: 1, rms: 1 }] }] }) as unknown as FinderPlan;
+		expect(localWarnings(d, ROWS, plan(2))['levels.ladder_db'][0]).toContain('2% of the highest test, no higher than the surveys at 8%');
+		expect(localWarnings(d, ROWS, plan(75))['levels.ladder_db']).toBeUndefined();
+		d.limits['4'] = 1e-12;
+		expect(localWarnings(d, ROWS, plan(75))['limit.4.ceiling'][0]).toContain("This limit is 90 dB under the highest test's average");
+		d.limits['4'] = 0.01;
+		expect(localWarnings(d, ROWS, plan(75))['limit.4.ceiling']).toBeUndefined();
+	});
+
+	it('marks the values it filled in as examples until a person edits them or says they are theirs', () => {
+		const d = defaultFinderSetup();
+		const said = () => Object.keys(localWarnings(d, ROWS, null)).filter((k) => k.endsWith('example'));
+		expect(said()).toEqual(['series.0.example', 'drive.5.example']);
+		expect(isExample(d.tests[0])).toBe(true);
+		d.tests[0].tables.all[0].psd_g2_hz = 0.002;
+		expect(isExample(d.tests[0])).toBe(false);
+		d.drives['5'] = { ceiling_vrms: 2, peak_v: 6, abort_vrms: null, shaker_text: '', moving_mass_lb: 0 };
+		expect(driveIsExample(d, 5)).toBe(false);
+		expect(said()).toEqual([]);
+		const mine = defaultFinderSetup();
+		mine.tests[0].example = false;
+		expect(isExample(mine.tests[0])).toBe(false);
 	});
 
 	it("puts the service's findings on the fields they are about", () => {
@@ -148,8 +198,8 @@ describe('words, shapes and lines', () => {
 		expect(playingNow({ ...PLAYING, part: 'noise', playing: null })?.line).toContain('drives at zero');
 		expect([overWords(-7.5), overWords(1.25)]).toEqual(['7.5 dB under', '1.3 dB over']);
 		// not called the highest: a reading over fewer frames may be higher and further from a cut
-		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`)).toBe('Nearest to a cut in this burst: 1, Base, 8.0 dB under its limit at 92 Hz, over 5 frames.');
-		expect(nearestCut({ over_db: 2, channel: 1, hz: 92 }, () => 'Base')).toBe('Nearest to a cut in this burst: Base, 2.0 dB over its limit at 92 Hz.');
+		expect(nearestCut({ over_db: -8, channel: 1, hz: 92, frames: 5 }, (c) => `${c}, Base`)).toBe('Nearest to a cut while it played: 1, Base, 8.0 dB under its limit at 92 Hz, averaged over 5 frames so far.');
+		expect(nearestCut({ over_db: 2, channel: 1, hz: 92 }, () => 'Base')).toBe('Nearest to a cut while it played: Base, 2.0 dB over its limit at 92 Hz.');
 	});
 
 	it('ends every run in plain words with what to do next, a named end in its own', () => {
@@ -203,11 +253,11 @@ describe('words, shapes and lines', () => {
 		expect(sv.styles[0]).toEqual(sv.styles[1]);
 	});
 
-	it('says an article on its way back is no alarm, and when it could not be known', () => {
-		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toMatch(/not an alarm/);
-		expect(closingHelp({ verdict: 'changed', surveys: 3 })).toMatch(/stopped getting nearer/);
-		expect(closingHelp({ verdict: 'drifted', surveys: 1 })).toMatch(/no room for a second/);
-		expect(closingHelp({ verdict: 'current', surveys: 2 })).toBeNull();
+	it('says an article on its way back is not shown to be changed, and that unchanged is not linear', () => {
+		expect(closingHelp({ verdict: 'coming_back', surveys: 6 })).toMatch(/does not show that the article is changed/);
+		expect(closingHelp({ verdict: 'changed', surveys: 3 })).toMatch(/in all the time allowed/);
+		expect(closingHelp({ verdict: 'not_judged_setup', surveys: 1 })).toBeNull();
+		expect(closingHelp({ verdict: 'current', surveys: 2 })).toMatch(/not say that it responds alike/);
 		expect(closingTaken({ surveys: 3, after_s: 22 })).toBe('3 closing surveys were taken. The last began 22 s after the climb.');
 	});
 

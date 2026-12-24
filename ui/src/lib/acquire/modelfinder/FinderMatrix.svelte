@@ -36,7 +36,7 @@
 
 <div class="top">
 	<div class="aq-seg sm" role="radiogroup" aria-label="Levels drawn"><button role="radio" aria-checked={!all} onclick={() => (all = false)} data-testid="mf-pairs-two">Survey and Highest</button><button role="radio" aria-checked={all} onclick={() => (all = true)} data-testid="mf-pairs-all">Every Level</button></div>
-	{#if grid}<span class="key" data-testid="mf-pairs-key">{#each grid.looks as l (l.level)}<span><svg width="30" height="8" aria-hidden="true"><path d="M0 4H30" stroke={l.look.color} stroke-width="2" stroke-dasharray={l.look.dash.join(' ')} /></svg>{shortLevel(l.level_db)}</span>{/each}</span>{/if}
+	{#if grid}<span class="key" data-testid="mf-pairs-key">{#each grid.looks as l (l.level)}<span><svg width="30" height="8" aria-hidden="true"><path d="M0 4H30" stroke={l.look.color} stroke-width={l.look.marker ? 4 : 2} stroke-dasharray={l.look.dash.join(' ')} /></svg>Level {l.level}, {shortLevel(l.level_db)}{l.look.marker ? ' (thick)' : ''}</span>{/each}</span>{/if}
 </div>
 {#if m && grid}
 	<div class="scroll">
@@ -49,7 +49,7 @@
 						<svg viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true">
 							{#each grid.ticks as t (t.hz)}<path class="line" d="M{t.x} 0V60" vector-effect="non-scaling-stroke" />{/each}
 							{#each grid.rows[r].decades as y (y)}<path class="line" d="M0 {y}H100" vector-effect="non-scaling-stroke" />{/each}
-							{#each grid.rows[r].cells[c] as path, k (k)}<path d={path} fill="none" stroke={grid.looks[k].look.color} stroke-width="1.6" stroke-dasharray={grid.looks[k].look.dash.join(' ')} vector-effect="non-scaling-stroke" />{/each}
+							{#each grid.rows[r].cells[c] as path, k (k)}<path d={path} fill="none" stroke={grid.looks[k].look.color} stroke-width={grid.looks[k].look.marker ? 3.4 : 1.6} stroke-dasharray={grid.looks[k].look.dash.join(' ')} vector-effect="non-scaling-stroke" />{/each}
 						</svg>
 					</button>
 				{/each}

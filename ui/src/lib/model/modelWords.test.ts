@@ -16,8 +16,8 @@ describe('the curves of a model', () => {
 			made: true,
 			levels: [],
 			tracks: [
-				{ mode: 1, points: [point(1, -12, 100, 0.01), point(0, -6, 98, 0.015), point(2, null, 97, 0.02)], whole: null },
-				{ mode: 2, points: [point(1, -12, 300, 0.01)], whole: null }
+				{ mode: 1, points: [point(1, -12, 100, 0.01), point(0, -6, 98, 0.015), point(2, null, 97, 0.02)], missing: [], whole: null },
+				{ mode: 2, points: [point(1, -12, 300, 0.01)], missing: [], whole: null }
 			]
 		};
 		const f = trackView(r, 'frequency');

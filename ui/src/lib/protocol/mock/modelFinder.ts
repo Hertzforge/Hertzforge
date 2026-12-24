@@ -135,6 +135,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			budget_from: c.levels?.exposure_budget_s == null ? 'plan' : 'configuration',
 			rows: list,
 			time_s: sum('time_s'),
+			longest_s: sum('time_s') + 300,
 			full_level_s: sum('full_level_s'),
 			ceiling_s: sum('ceiling_s'),
 			monitors_without_limit: others.map((x) => x.index)
@@ -189,6 +190,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			resonances: [],
 			exposure: { driven_s: 0, ceiling_s: 0, budget_s: plan.budget_s, left_s: plan.budget_s, highest: [] },
 			hold: null,
+			released: [],
 			closing: null,
 			model: null,
 			model_problem: null,
@@ -238,7 +240,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			next: null,
 			upcoming: [],
 			progress: { ...run.progress, left_s: 0 },
-			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
+			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, reached_db: round((run.bursts.at(-1)?.response_db ?? -20) - 0.8), band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
 			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : outcome === 'failed' ? 'A run that failed stores no model.' : 'The opening surveys were not both measured.',
 			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null }
 		});
@@ -302,7 +304,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			}
 			queue = [more === null ? 'closing_survey' : 'climb'];
 		} else if (part !== 'noise') {
-			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: host.comingBack ? { verdict: 'coming_back', label: 'Still Coming Back', message: 'The article does not match its opening survey yet, and was still getting nearer to it. Let it rest and check the model again.', reading: 7.5, current_below: 5, changed_above: 10, surveys: 6, after_s: 5 * PART_S } : { verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.', reading: 1.6, current_below: 5, changed_above: 10, surveys: 1, after_s: 0 } } : {}) };
+			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: host.comingBack ? { verdict: 'coming_back', label: 'Not Back Within the Time Allowed', message: 'The article was not back within the time allowed.', reading: 7.5, current_below: 5, changed_above: 10, surveys: 12, after_s: 11 * PART_S } : { verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.', reading: 1.6, current_below: 5, changed_above: 10, surveys: 1, after_s: 0 } } : {}) };
 		}
 		if (part === 'opening_survey_1' && host.failsAs) return finish('failed', 'The run could not go on: The gauges do not follow the drives.', null, true, host.failsAs);
 		if (!queue.length) return finish(outcome, outcome === 'completed' ? 'The climb reached its ceiling.' : 'The climb was ended at a hold.', null, false, outcome === 'completed' ? null : endedBy);
@@ -416,7 +418,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				say('operator', `released with ${action}: ${reason}`);
 				clock = 0;
 				const on = { ...(run as FinderRun), state: 'running' as const, part: queue[0] };
-				update({ state: 'running', hold: null, part: queue[0], playing: playingOf(on), upcoming: queue[0] === 'climb' ? upcoming(on.plan, on.bursts.length + 1) : [] });
+				const released = [...r.released, { hold: r.hold.what, asked_db: r.bursts.at(-1)?.asked_db ?? null, action, reason, by: host.clientName(conn), at_unix: Date.now() / 1000 }];
+				update({ state: 'running', hold: null, released, part: queue[0], playing: playingOf(on), upcoming: queue[0] === 'climb' ? upcoming(on.plan, on.bursts.length + 1) : [] });
 				play();
 				return run;
 			},

@@ -7,7 +7,7 @@
 	import { timeWords } from '$lib/model/modelWords';
 	import { FINDER_PROTECTIONS } from '$lib/protocol/modelFinder';
 	import FinderHere from './FinderHere.svelte';
-	import { FINDER_SECTIONS, type FinderSection } from './finderSetup';
+	import { FINDER_SECTIONS, percentWords, type FinderSection } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
@@ -20,6 +20,7 @@
 	const d = $derived(finder.setup);
 	const plan = $derived(finder.plan);
 	const check = $derived(finder.current);
+	const levels = $derived(plan?.rows.filter((r) => r.part === 'level') ?? []);
 	const ch = $derived(finder.channels);
 	const todo = $derived(FINDER_SECTIONS.filter((s) => finder.counts[s.id].errors > 0));
 	const off = $derived(finder.setupStatus === 'applied' && finder.now ? FINDER_PROTECTIONS.filter((p) => !finder.now?.protections[p].on).map((p) => finder.now?.protections[p].label) : []);
@@ -40,15 +41,13 @@
 	{#if plan}
 		<h3>From the Control Service</h3>
 		<dl data-testid="mf-summary-plan">
-			<div><dt>Climb</dt><dd class="num">{count(plan.rows.filter((r) => r.part === 'level').length, 'level')} up to {plan.ceiling_percent}% of the highest test</dd></div>
-			<div><dt>Time driven</dt><dd class="num">{timeWords(plan.time_s)}</dd></div>
+			<div><dt>Climb</dt><dd class="num">{count(levels.length, 'level')} up to {percentWords(Math.max(...levels.map((r) => r.response_percent)))} of the highest test</dd></div>
+			<div><dt>Time driven</dt><dd class="num" data-testid="mf-summary-time">{timeWords(plan.time_s)}, up to {timeWords(plan.longest_s)} if the article is slow to come back</dd></div>
 			<div><dt>At the ceiling</dt><dd class="num">{timeWords(plan.ceiling_s)} of {timeWords(plan.budget_s)}{plan.budget_from === 'plan' ? ', three times the plan' : ''}</dd></div>
-			<div><dt>Lines</dt><dd class="num">{plan.grid.band_hz[0]} to {plan.grid.band_hz[1]} Hz, every {Number(plan.grid.df_hz.toPrecision(4))} Hz</dd></div>
+			<div><dt>Band and Line Spacing</dt><dd class="num">{Number(plan.grid.band_hz[0].toPrecision(4))} to {Number(plan.grid.band_hz[1].toPrecision(4))} Hz, every {Number(plan.grid.df_hz.toPrecision(4))} Hz</dd></div>
 		</dl>
 	{:else if finder.checking}
 		<p class="aq-muted aq-small">Checking the setup.</p>
-	{:else if finder.acq.tableDirty}
-		<p class="aq-muted aq-small">The table has edits: the service checks the setup once it is applied. Apply Setup sends both.</p>
 	{/if}
 
 	{#if refused.length || check?.warnings.length}
@@ -71,7 +70,8 @@
 			<ul>
 				{#each todo as s (s.id)}<li><button class="btn ghost sm" onclick={() => onopen(s.id)} data-testid="mf-todo-{s.id}">{s.label}: {count(finder.counts[s.id].errors, 'error')}</button></li>{/each}
 			</ul>
-		{:else if check?.ok}<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>{/if}
+		{:else if check?.ok}<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
+		{:else if !finder.checking}<p class="aq-small" data-testid="mf-unchecked"><strong>Not checked yet.</strong> {finder.acq.tableDirty ? 'The channel table has edits that are not applied. Apply Setup sends them and checks everything.' : 'The control service has not checked the setup as it stands.'}</p>{/if}
 	</div>
 </aside>
 

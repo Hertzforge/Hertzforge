@@ -8,10 +8,11 @@
 	 */
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { timeWords } from '$lib/model/modelWords';
-	import RunBar from '../RunBar.svelte';
+	import RunVerbs from '../RunVerbs.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
 	import { db } from '../words';
+	import FinderBefore from './FinderBefore.svelte';
 	import FinderAhead from './FinderAhead.svelte';
 	import FinderEndCard from './FinderEndCard.svelte';
 	import FinderHere from './FinderHere.svelte';
@@ -57,11 +58,20 @@
 	const surveyed = (part: string) => s?.surveys.find((x) => x.part === part);
 	/** A run that is over promises nothing more. */
 	const ended = $derived(s?.state === 'finished');
-	const notMeasured = $derived(ended ? 'Not measured' : 'Not yet');
+	const notMeasured = $derived(ended ? 'Not measured' : 'To come');
+	/** The survey's own frame, which the service's state does not carry. */
+	const surveyFrame = $derived(finder.driven.frame ? ` Frame ${finder.driven.frame} of ${finder.driven.frames}.` : '');
 	/** The latest finished burst that left a level: what the headroom shown is of. */
 	const measured = $derived(s?.bursts.findLast((b) => b.headroom.length > 0) ?? null);
+	const unitOf = (channel: number) => plan?.gauges.find((g) => g.channel === channel)?.unit ?? '';
 	const share = (part: number, whole: number) => `${Math.max(0, Math.min(100, (100 * part) / whole))}%`;
+	/** A change in percent, never "-0.00". */
+	const percentChange = (v: number) => { const t = Math.abs(v).toFixed(2); return `${Number(t) === 0 ? '' : v > 0 ? '+' : '-'}${t}%`; };
+	/** Damping in the survey and now, once when the two read alike. */
+	const damping = (from: number, to: number) => (fixed(from) === fixed(to) ? fixed(to) : `${fixed(from)} to ${fixed(to)}`);
 	const fixed = (v: number | null | undefined, n = 3) => (v === null || v === undefined ? '-' : String(Number(v.toPrecision(n))));
+	/** A remark on two opening surveys that differ by more than averaging explains and yet not enough to hold the run. */
+	const apart = (r: { reading: number; noise: number }): string => (r.reading > 2 * r.noise ? ' That is more than averaging explains: the article or its mounting is not quite steady even at a low level.' : '');
 	const LOWERED = [
 		['response_limits', 'the response limits'],
 		['widened_dips', 'widened dips'],
@@ -73,14 +83,19 @@
 {#snippet nums()}
 	<div><dt>Part</dt><dd data-testid="run-part">{s?.part ? FINDER_PART_WORDS[s.part] : '-'}</dd></div>
 	<div><dt>Levels</dt><dd class="num" data-testid="run-levels">{s ? `${s.progress.levels_done} of ${s.progress.levels_planned}` : '-'}</dd></div>
-	<div><dt>Driven</dt><dd class="num" data-testid="run-driven">{s ? timeWords(s.clock.driven_s) : '-'}</dd></div>
-	<div><dt>Still to Drive</dt><dd class="num" data-testid="run-left">{s ? timeWords(s.clock.left_s) : '-'}</dd></div>
+	<div><dt>Driven</dt><dd class="num" data-testid="run-driven">{s ? timeWords(finder.driven.driven_s) : '-'}</dd></div>
+	<div><dt>Still to Drive</dt><dd class="num" data-testid="run-left">{s ? timeWords(finder.driven.left_s) : '-'}</dd></div>
 {/snippet}
 
 <div class="climb" data-testid="mf-run" data-state={s?.state ?? 'none'} data-part={s?.part ?? ''}>
-	<RunBar acq={finder} onoverride={() => {}} {abortKeys} {nums} />
+	<!-- The state, the clock and who holds control are in the header line above; only the climb's own numbers are here. -->
+	<section class="bar" aria-label="Run control" data-testid="run-bar">
+		<dl class="nums">{@render nums()}</dl>
+		<RunVerbs acq={finder} onoverride={() => {}} {abortKeys} />
+	</section>
 	<div class="scroll">
 		<FinderHere {finder} />
+		<FinderBefore {finder} />
 		<FinderHoldCard {finder} />
 		<FinderEndCard {finder} {opener} {modelOpener} />
 		{#if !s}
@@ -102,8 +117,8 @@
 						{#if pairs}
 							<FinderMatrix {finder} {name} onpick={(gauge, drive) => { finder.shown.gauge = gauge; finder.shown.drive = drive; over = 'levels'; what = 'magnitude'; pairs = false; }} />
 						{:else if frf}
-							<div class="plot" data-testid="mf-frf" data-levels={measuredFrf?.levels.length} data-surveys={(measuredFrf?.surveys.length ?? 0) + 1}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} scaleToggle scaleOf="model_finder_frf" /></div>
-							{#if over === 'surveys'}<p class="aq-small aq-muted" data-testid="mf-surveys-said">{s.repeat ? `The two opening surveys differ by ${fixed(s.repeat.reading)}%; averaging alone gives ${fixed(s.repeat.noise)}%. The run holds for a person when they differ by more than ${fixed(s.repeat.changed_above)}% and averaging does not explain it.` : 'The repeat is drawn over the first survey when it ends.'}</p>{/if}
+							<div class="plot" style:height="{290 + 20 * Math.max(0, Math.ceil((frf.view.series.length - 4) / 4))}px" data-testid="mf-frf" data-levels={measuredFrf?.levels.length} data-surveys={(measuredFrf?.surveys.length ?? 0) + 1}><SpectrumPane view={frf.view} styles={frf.styles} showTitle={false} minHeight={190} wheelNeedsKey scaleToggle scaleOf="model_finder_frf" /></div>
+							{#if over === 'surveys'}<p class="aq-small aq-muted" data-testid="mf-surveys-said">{s.repeat ? `The two opening surveys differ by ${fixed(s.repeat.reading)}%; averaging alone gives ${fixed(s.repeat.noise)}%.${apart(s.repeat)} The run holds for a person when they differ by more than ${fixed(s.repeat.changed_above)}% and averaging does not explain it.` : 'The repeat is drawn over the first survey when it ends.'}</p>{/if}
 							{#if what === 'singular'}<p class="aq-small aq-muted">The response from all drives to all controls, one line to a drive direction.</p>{/if}
 						{:else}<p class="say">{finder.frfError ?? (ended ? 'The run ended before its first survey was measured.' : 'The response is shown once the first survey ends.')}</p>{/if}
 					</section>
@@ -115,14 +130,15 @@
 						</div>
 						{#if burst}
 							{#if drawn}
-								<div class="plot" data-testid="mf-burst-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} showTitle minHeight={190} scaleToggle scaleOf="model_finder_burst" /></div>
+								<div class="plot" data-testid="mf-burst-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} showTitle minHeight={190} wheelNeedsKey scaleToggle scaleOf="model_finder_burst" /></div>
 							{:else if finder.spectraError}<p class="say" role="alert">{finder.spectraError}</p>{/if}
 							<div class="wide">
 								<table class="aq-table" data-testid="mf-controls">
-									<thead><tr><th>Control</th><th class="num">Asked (rms)</th><th class="num">Predicted</th><th class="num">Measured</th><th class="num">In Band</th><th class="num">Largest Line</th></tr></thead>
-									<tbody>{#each burst.controls as c (c.channel)}<tr><td>{name(c.channel)}</td><td class="num">{fixed(c.asked_rms)}</td><td class="num">{fixed(c.predicted_rms)}</td><td class="num">{fixed(c.measured_rms)}</td><td class="num">{db(c.error_rms_db)}</td><td class="num">{c.largest_error_db === null ? '-' : `${db(c.largest_error_db)} at ${fixed(c.largest_error_hz, 4)} Hz`}</td></tr>{/each}</tbody>
+									<thead><tr><th>Control</th><th class="num">Asked (rms)</th><th class="num">Predicted (rms)</th><th class="num">Measured (rms)</th><th class="num" title="The difference between measured and predicted at each frequency, as an rms average over the band. It can be large where the overall rms agrees.">Off Prediction, Line by Line</th><th class="num">Largest at One Line</th></tr></thead>
+									<tbody>{#each burst.controls as c (c.channel)}<tr><td>{name(c.channel)} ({unitOf(c.channel)})</td><td class="num">{fixed(c.asked_rms)}</td><td class="num">{fixed(c.predicted_rms)}</td><td class="num">{fixed(c.measured_rms)}</td><td class="num">{db(c.error_rms_db)}</td><td class="num">{c.largest_error_db === null ? '-' : `${db(c.largest_error_db)} at ${fixed(c.largest_error_hz, 4)} Hz`}</td></tr>{/each}</tbody>
 								</table>
 							</div>
+							<p class="aq-small aq-muted">"Line by line" averages the difference from the prediction at each frequency, so it can be large where the overall rms agrees.</p>
 							<div class="wide">
 								<table class="aq-table next" data-testid="mf-drives">
 									<thead><tr><th>Drive</th><th class="num">V rms</th><th class="num">Of Its Ceiling</th></tr></thead>
@@ -140,7 +156,7 @@
 						<div class="aq-head"><h2 id="mf-steps-t">Steps</h2></div>
 						<ol data-testid="mf-steps">
 							{#each ['opening_survey_1', 'opening_survey_2'] as const as part (part)}
-								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? `The two differ by ${fixed(s.repeat.reading)}% (${fixed(s.repeat.noise)}% from averaging alone).` : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? `The two differ by ${fixed(s.repeat.reading)}% (${fixed(s.repeat.noise)}% from averaging alone).` : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{#if part === 'opening_survey_2' && s.repeat && apart(s.repeat)}<span class="said" data-testid="mf-repeat-apart">{apart(s.repeat)}</span>{/if}{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 							{/each}
 							{#each s.bursts as b (b.n)}
 								{@const v = verdictMark(b)}
@@ -153,7 +169,7 @@
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playing.title}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="marks"><FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if s.closing}<span class="marks"><FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 						</ol>
 					</section>
 
@@ -170,14 +186,14 @@
 									<li><span>{name(h.channel)}</span><span class="bar" aria-hidden="true"><i class:over style:width={share(20 - h.headroom_db, 20)}></i></span><span class="num">{over ? `${(-h.headroom_db).toFixed(1)} dB over` : `${h.headroom_db.toFixed(1)} dB under`} at {fixed(h.hz, 4)} Hz</span></li>
 								{/each}
 							</ul>
-							<p class="aq-small aq-muted">Each gauge's worst line against its full-level limit. A full bar is at the limit, an empty one 20 dB under.</p>
+							<p class="aq-small aq-muted">Averaged over the whole burst: each gauge's worst line against its full-level limit. The reading nearest to a cut, beside the burst, is over fewer frames and scatters more, so the two differ. A full bar is at the limit, an empty one 20 dB under.</p>
 						{:else}<p class="say">{ended ? 'No burst was measured.' : 'Shown once a burst ends.'}</p>{/if}
 					</section>
 
 					<section class="aq-panel" aria-labelledby="mf-seen-t">
 						<div class="aq-head"><h2 id="mf-seen-t">What the Article Has Seen</h2></div>
 						<dl class="seen">
-							<div><dt>Time driven</dt><dd class="num" data-testid="mf-driven">{timeWords(s.clock.driven_s)}</dd></div>
+							<div><dt>Time driven</dt><dd class="num" data-testid="mf-driven">{timeWords(finder.driven.driven_s)}</dd></div>
 							<div><dt>At the ceiling</dt><dd class="num" data-testid="mf-exposure">{budgetWords(s.exposure)}</dd></div>
 							{#each s.exposure.highest as h (h.channel)}<div><dt>Highest, {name(h.channel)}</dt><dd class="num">{fixed(h.rms)} {plan?.gauges.find((g) => g.channel === h.channel)?.unit ?? ''} rms</dd></div>{/each}
 						</dl>
@@ -191,7 +207,7 @@
 							<div class="wide">
 								<table class="aq-table" data-testid="mf-resonances">
 									<thead><tr><th class="num">Survey (Hz)</th><th class="num">Now (Hz)</th><th class="num">Change</th><th class="num">Damping (%)</th><th>At</th></tr></thead>
-									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.change_percent > 0 ? '+' : ''}{r.change_percent.toFixed(2)}%</td><td class="num">{fixed(r.survey_damping_percent)} to {fixed(r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
+									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{percentChange(r.change_percent)}</td><td class="num">{damping(r.survey_damping_percent, r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
 								</table>
 							</div>
 						</section>
@@ -211,6 +227,40 @@
 </div>
 
 <style>
+	.bar {
+		--abort-ink: var(--status-fail-text);
+		display: flex;
+		flex-direction: column;
+		background: var(--bg-1);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-lg);
+	}
+
+	.bar .nums {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-1) var(--sp-5);
+		margin: 0;
+		padding: var(--sp-2) var(--sp-4);
+		border-bottom: 1px solid var(--line-1);
+	}
+
+	.bar .nums div {
+		display: flex;
+		gap: var(--sp-2);
+		align-items: baseline;
+	}
+
+	.bar .nums dt {
+		font-size: var(--text-xs);
+		color: var(--text-3);
+	}
+
+	.bar .nums dd {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+
 	.next { margin-top: 10px; }
 	.climb {
 		display: flex;

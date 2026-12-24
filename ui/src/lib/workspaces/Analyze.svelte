@@ -287,7 +287,7 @@
 				{/if}
 			</section>
 		{:else if articleModel !== null}
-			<ArticleModelPage store={articleModels} name={articleModel} revision={app.project.summary} onclose={() => app.project.clearSelection()} />
+			<ArticleModelPage store={articleModels} name={articleModel} revision={app.project.summary} onclose={() => app.project.clearSelection()} onreport={() => { app.go('report'); void app.report.generate('article_model'); }} />
 		{:else if a.shown || a.showError}
 			<section class="selected" data-testid="selection-view" aria-label="What the selection shows">
 				<header>

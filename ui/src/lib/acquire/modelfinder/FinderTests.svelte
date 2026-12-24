@@ -10,7 +10,7 @@
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import { under, type ProfileHost } from '../setup';
 	import { db } from '../words';
-	import { newTest, tableKey, tableOf, within, type FinderTestDraft } from './finderSetup';
+	import { isExample, newTest, tableKey, tableOf, within, type FinderTestDraft } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
@@ -45,7 +45,7 @@
 	$effect(() => {
 		if (t && !t.same && !t.tables[key]) t.tables[key] = $state.snapshot(tableOf(t, 'all')) as never;
 	});
-	const said = $derived([...under(E, `series.${k}.reference`).map((message) => ({ level: 'error' as const, message })), ...under(W, `series.${k}`).map((message) => ({ level: 'warning' as const, message }))]);
+	const said = $derived([...under(E, `series.${k}.reference`).map((message) => ({ level: 'error' as const, message })), ...under(W, `series.${k}`).filter((m) => !(W[`series.${k}.example`] ?? []).includes(m)).map((message) => ({ level: 'warning' as const, message }))]);
 	const general = $derived((E.series ?? []).map((message) => ({ level: 'error' as const, message })));
 
 	function ownTables(test: FinderTestDraft, same: boolean) {
@@ -66,7 +66,7 @@
 	<section class="aq-panel" aria-labelledby="mf-frame-t">
 		<div class="aq-head"><h2 id="mf-frame-t">Frame</h2><span class="aq-sub">Every reference and response is on these lines.</span></div>
 		<div class="aq-fields">
-			<NumberField id="mf-fs" label="Sample rate" unit="Hz" bind:value={d.estimation.fs_hz} errors={under(E, 'estimation.fs_hz')} disabled={locked} testid="mf-fs" />
+			<NumberField id="mf-fs" label="Sample rate" unit="Hz" bind:value={d.estimation.fs_hz} errors={under(E, 'estimation.fs_hz')} warnings={under(W, 'estimation.fs_hz')} disabled={locked} testid="mf-fs" />
 			<NumberField id="mf-npts" label="Frame" unit="samples" integer bind:value={d.estimation.n_pts} errors={under(E, 'estimation.n_pts')} disabled={locked} testid="mf-npts" />
 		</div>
 	</section>
@@ -81,7 +81,7 @@
 						{@const p = planned?.[i]}
 						<tr class:on={i === k}>
 							<td><button class="btn ghost sm" aria-pressed={i === k} onclick={() => (picked = i)} data-testid="mf-test-{i}">{x.name || `Test ${i + 1}`}</button></td>
-							<td>{x.source === 'profile' ? 'Breakpoints' : (x.held?.from ?? 'Not chosen')}</td>
+							<td>{x.source === 'profile' ? (isExample(x) ? 'Example, Not Yet Set' : 'Breakpoints') : (x.held?.from ?? 'Not chosen')}</td>
 							<td class="num">{p ? db(p.below_highest_db === 0 ? 0 : -p.below_highest_db) : '-'}</td>
 							<td>{p?.shaped_to ? 'Shaped to this test' : ''}</td>
 						</tr>
@@ -112,6 +112,9 @@
 					</div>
 				</div>
 			</div>
+			{#if isExample(t)}
+				<div class="aq-notice warn example" data-testid="mf-example"><strong>Example, Not Yet Set.</strong> <span>These values were filled in by the screen. They set how hard the article is shaken: enter your test's own.</span><button class="btn sm" disabled={locked} onclick={() => (t.example = false)} data-testid="mf-example-mine">These Are My Values</button></div>
+			{/if}
 			<Findings items={said} testid="mf-reference-said" />
 			{#if t.source === 'held'}
 				<p class="aq-small" data-testid="mf-held">{t.held?.from ?? 'No reference is chosen.'}</p>
@@ -174,6 +177,18 @@
 		flex-direction: column;
 		gap: 4px;
 		min-width: 0;
+	}
+
+	.example {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+		align-items: center;
+		margin-top: var(--sp-2);
+	}
+
+	.example span {
+		flex: 1 1 240px;
 	}
 
 	.file {

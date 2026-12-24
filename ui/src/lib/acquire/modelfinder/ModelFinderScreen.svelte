@@ -6,7 +6,6 @@
 	 * service's own words when another station is selected.
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
-	import { timeWords } from '$lib/model/modelWords';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import RunRecordEditor from '../RunRecordEditor.svelte';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
@@ -36,8 +35,7 @@
 </script>
 
 {#snippet nums()}
-	<div><dt>Levels</dt><dd class="num">{now ? `${now.progress.levels_done} of ${now.progress.levels_planned}` : '-'}</dd></div>
-	<div><dt>Still to Drive</dt><dd class="num">{now ? timeWords(now.clock.left_s) : '-'}</dd></div>
+	{#if now?.run_id}<div><dt>Run</dt><dd class="num" title={now.title}>{now.run_id}</dd></div>{/if}
 {/snippet}
 
 {#snippet setup(section: string)}
@@ -76,6 +74,7 @@
 	takeFocus={() => app.tests.takeFocus()}
 	proceedTitle="Apply the setup, which the control service checks and plans, and show the climb: start from there."
 	{abortKeys}
+	clearNotices
 />
 
 <style>

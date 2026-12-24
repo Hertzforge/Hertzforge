@@ -17,7 +17,7 @@ const readJson = (name: string) => JSON.parse(readFileSync(`${DIR}${name}`, 'utf
 const keys = (o: object) => Object.keys(o).sort();
 
 /** Every member a state carries, as the shell's type names them. */
-const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
+const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'released', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
 const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'lowered_lines', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
 
 const row = (index: number, role: ChannelRow['role']) => ({ index, role, enabled: true, description: `${role} ${index}` }) as unknown as ChannelRow;

@@ -75,6 +75,23 @@ describe('the Model Finder store', () => {
 		expect(mf.fieldErrors['levels.ceiling_percent'][0]).toMatch(/person/);
 	});
 
+	it('counts the time driven on through a survey, with its frame', async () => {
+		const { mf } = await screen();
+		await applied(mf);
+		const now = mf.now!;
+		const part = 'opening_survey_1';
+		const whole = now.plan.rows.find((r) => r.part === part)!.time_s;
+		mf.status = { ...now, state: 'running', part, surveys: [], bursts: [], clock: { ...now.clock, driven_s: 0, left_s: 100 } };
+		expect(mf.driven).toEqual({ driven_s: 0, left_s: 100, frame: null, frames: null });
+		mf.live = { run_id: now.run_id, what: 'survey', part, frames: 5 } as never;
+		const played = Math.min(whole, 5 * now.plan.grid.frame_s);
+		expect(mf.driven.driven_s).toBeCloseTo(played);
+		expect(mf.driven.left_s).toBeCloseTo(100 - played);
+		expect(mf.driven.frame).toBe(5);
+		mf.status = { ...mf.now!, part: 'climb' };
+		expect(mf.driven.frame).toBeNull();
+	});
+
 	it('climbs to its ceiling, each burst with a verdict, and names the model it stored', async () => {
 		const { mf } = await screen();
 		await applied(mf);
@@ -263,7 +280,7 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		await mf.start();
 		await until(() => mf.now?.state === 'finished');
-		expect(mf.now?.closing).toMatchObject({ verdict: 'coming_back', surveys: 6 });
+		expect(mf.now?.closing).toMatchObject({ verdict: 'coming_back', surveys: 12 });
 		expect(mf.now?.end?.reason).toBeNull();
 	});
 });

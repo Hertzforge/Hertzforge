@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosingVerdict, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -113,10 +113,55 @@ export const NEXT_WORDS: Record<FinderOutcome, string> = {
 	failed: 'Read the message above, put right what it names, and start a new run.'
 };
 
-/** How a run ended and what to do next, in plain words. */
-export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>): { title: string; next: string } {
+/** How a run ended and what to do next, in plain words. A run that a person let past a hold is never a plain "Completed". */
+export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = []): { title: string; next: string } {
 	const named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
-	return named ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
+	const said = named ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
+	const past = released.filter((r) => r.action === 'continue');
+	if (end.outcome !== 'completed' || !past.length) return said;
+	return {
+		title: `${said.title}, After ${past.length} ${past.length === 1 ? 'Hold Was' : 'Holds Were'} Released`,
+		next: past.some((r) => r.hold === 'abrupt') ? 'Look at the article and its mounting, and find out what changed, before you use the model.' : said.next
+	};
+}
+
+const HELD_FOR: Record<FinderHoldWhat, string> = {
+	abrupt: 'the step was abrupt',
+	not_judged: 'the step could not be judged',
+	far_over: 'the burst read far over a limit',
+	not_repeatable: 'the opening surveys differed',
+	not_reached: 'the level was not reached',
+	overloaded: 'an input overloaded',
+	survey_over_limit: 'the survey went over a limit'
+};
+
+/** One hold that a person released: at which level and why the run held, who let it go on and the reason given. */
+export const releasedWords = (r: FinderRelease): string => `At ${r.asked_db === null ? 'the survey' : shortLevel(r.asked_db)} the run held because ${HELD_FOR[r.hold] ?? r.hold}. ${r.by} ${r.action === 'continue' ? 'let it go on' : 'ended the climb'}: ${r.reason.trim().replace(/\.$/, '')}.`;
+
+/** What a release means for using the model; null when none was for an abrupt step. */
+export const releasedMeans = (released: Pick<FinderRelease, 'hold'>[]): string | null =>
+	released.some((r) => r.hold === 'abrupt') ? 'The response jumped between levels. Do not rely on the model near or above the level where it jumped until you know what changed.' : null;
+
+/** The worst passing of its limit by each gauge in the bursts played, over a whole burst or its running average; none when every gauge stayed under. */
+export function limitsPassed(bursts: Pick<FinderBurst, 'n' | 'headroom' | 'highest'>[]): { channel: number; over_db: number; hz: number; n: number }[] {
+	const worst = new Map<number, { channel: number; over_db: number; hz: number; n: number }>();
+	for (const b of bursts) {
+		const read = b.headroom.map((h) => ({ channel: h.channel, over_db: -h.headroom_db, hz: h.hz, n: b.n }));
+		if (b.highest) read.push({ channel: b.highest.channel, over_db: b.highest.over_db, hz: b.highest.hz, n: b.n });
+		for (const r of read) if (r.over_db >= 0.05 && r.over_db > (worst.get(r.channel)?.over_db ?? 0)) worst.set(r.channel, r);
+	}
+	return [...worst.values()].sort((a, b) => b.over_db - a.over_db);
+}
+
+/** How far the article's resonances depend on level, in a sentence; null when none was followed. */
+export function dependsWords(resonances: FinderResonance[], closing: Pick<Closing, 'verdict'> | null): string | null {
+	const moved = resonances.filter((r) => r.by_level.length > 1).sort((a, b) => Math.abs(b.change_percent) - Math.abs(a.change_percent));
+	if (!moved.length) return null;
+	const back = closing?.verdict === 'current' ? ' The closing survey found it back where it was.' : '';
+	const top = moved[0];
+	if (Math.abs(top.change_percent) < 1) return 'No resonance moved by as much as 1% from the survey to the highest level it was found at.';
+	const more = moved.filter((r) => Math.abs(r.change_percent) >= 1).length - 1;
+	return `Resonance ${top.mode} ${top.change_percent < 0 ? 'fell' : 'rose'} ${Math.abs(top.change_percent).toFixed(1)}% with level, from ${Number(top.survey_hz.toPrecision(4))} Hz in the survey to ${Number(top.hz.toPrecision(4))} Hz at ${shortLevel(top.level_db)}${more ? `, the most of ${more + 1} that moved` : ''}.${back}`;
 }
 
 /** Where in its frame the drives stopped, or null when the run does not say. */
@@ -156,15 +201,20 @@ type Closing = NonNullable<FinderRun['closing']>;
 
 /** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
 export function closingHelp(c: Pick<Closing, 'verdict' | 'surveys'>): string | null {
-	if (c.verdict === 'coming_back') return 'This is not an alarm. An article that softens with level can take a while to recover, and the closing surveys were still getting nearer to the opening one. It is not yet known whether it comes back all the way.';
+	if (c.verdict === 'current') return 'The article came back from the climb. This does not say that it responds alike at every level.';
+	if (c.verdict === 'coming_back') return 'This does not show that the article is changed. It was still moving toward what it was, or the exposure budget ended the wait early. Let it rest and check the model again.';
 	if (c.verdict !== 'drifted' && c.verdict !== 'changed') return null;
-	// a single one that does not match is taken again unless the budget has no room for it
-	if (c.surveys === 1) return 'The exposure budget had no room for a second closing survey, so it is not known whether the article was still coming back. Let it rest and check the model again.';
-	return 'The closing surveys had stopped getting nearer to the opening one. Look at the article and its mounting. One that is slow to recover can read this way too, so let it rest and check the model again before you take it to be damaged.';
+	return 'The closing surveys did not come nearer to the opening one in all the time allowed. Look at the article and its mounting before it is driven again.';
 }
 
 /** How many closing surveys were taken and when the last one began. */
 export const closingTaken = (c: Pick<Closing, 'surveys' | 'after_s'>): string => (c.surveys === 1 ? 'One closing survey was taken.' : `${c.surveys} closing surveys were taken. The last began ${timeWords(c.after_s)} after the climb.`);
+
+/** A stored model's levels: how many, and the highest response measured, with what was asked beside it when they differ. */
+export function levelsWords(m: Pick<NonNullable<FinderRun['model']>, 'levels' | 'highest_db' | 'reached_db'>): string {
+	const asked = m.highest_db !== null && Math.abs(m.highest_db - m.reached_db) >= 0.05 ? ` (asked ${db(m.highest_db)})` : '';
+	return `${m.levels}, the survey among them. The highest reached ${db(m.reached_db)} against the highest test${asked}`;
+}
 
 /** What lowered the drive, in words. Each has a color and a hatch of its own where it is drawn. */
 export const LOWERED_WORDS: Record<keyof FinderLowered, string> = {
@@ -176,9 +226,9 @@ export const LOWERED_WORDS: Record<keyof FinderLowered, string> = {
 
 /** What each protection does, in one line. */
 export const PROTECTION_HELP: Record<FinderProtectionId, string> = {
-	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when it passes the full-level limit.',
-	widened_dips: 'Widens each dip the drive has at a resonance, so a resonance that moves stays in it.',
-	neighbor_bound: 'Bounds each line of the drive against its neighbors, so a deep anti-resonance calls for no spike.'
+	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when a reading is 2 dB over its full-level limit. A short average scatters, so a smaller passing is not cut; it is named when the run ends.',
+	widened_dips: 'Widens each dip the drive has at a resonance, so a resonance that moves with level stays inside the dip and is not driven at full drive.',
+	neighbor_bound: 'Bounds each line of the drive against its neighbors, so a frequency where the article barely responds is not driven with a spike.'
 };
 
 /** A protection's settings as it runs with them. */
@@ -202,7 +252,7 @@ export interface Playing {
 export function playingNow(r: Pick<FinderRun, 'state' | 'part' | 'playing' | 'next' | 'bursts'>): Playing | null {
 	if (r.state !== 'running' || !r.part) return null;
 	if (r.part === 'noise') return { title: FINDER_PART_WORDS.noise, line: 'Measuring with the drives at zero.' };
-	if (r.part !== 'climb') return { title: FINDER_PART_WORDS[r.part], line: 'Playing at a low level.' };
+	if (r.part !== 'climb') return { title: FINDER_PART_WORDS[r.part], line: r.part === 'closing_survey' ? 'Playing at a low level, again until the article is back or its time is up.' : 'Playing at a low level.' };
 	const title = `Burst ${r.bursts.length + 1}`;
 	const at = (b: { asked_db: number; kind: FinderBurst['kind'] }) => [shortLevel(b.asked_db), BURST_KIND_WORDS[b.kind].toLowerCase()].filter(Boolean).join(', ');
 	const p = r.playing;
@@ -219,7 +269,7 @@ export const overWords = (over_db: number): string => (over_db > 0 ? `${over_db.
 /** The reading of a burst that came nearest to a cut. Fewer frames scatter more, which the service
  * allows for, so it need not be the highest reading. */
 export const nearestCut = (w: FinderWorst, name: (channel: number) => string): string =>
-	`Nearest to a cut in this burst: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, over ${w.frames} frame${w.frames === 1 ? '' : 's'}` : ''}.`;
+	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'} so far` : ''}.`;
 
 /** What the exposure stands at against its budget. */
 export const budgetWords = (e: { ceiling_s: number; budget_s: number }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;

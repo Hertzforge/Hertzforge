@@ -15,7 +15,7 @@
 {#if error}
 	<p class="say" role="alert" data-testid="model-ledger-refused">The check ledger cannot be shown. {error}</p>
 {:else if timeline && !timeline.checks.length}
-	<p class="say" data-testid="model-ledger-none">This model has not been checked.</p>
+	<p class="say" data-testid="model-ledger-none">This model has not been checked since it was made.</p>
 {:else if timeline}
 	<ol data-testid="model-ledger">
 		{#each timeline.checks as c (c.seq)}

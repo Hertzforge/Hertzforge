@@ -3,10 +3,9 @@
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
-	import { db } from '../words';
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { closingHelp, closingMark, closingTaken, dateWords, endWords, stoppedWords } from './finderWords';
+	import { closingHelp, closingMark, closingTaken, dateWords, dependsWords, endWords, levelsWords, limitsPassed, releasedMeans, releasedWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -21,8 +20,12 @@
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
-	const said = $derived(s?.end ? endWords(s.end) : null);
+	const said = $derived(s?.end ? endWords(s.end, s.released) : null);
+	const passed = $derived(limitsPassed(s?.bursts ?? []));
+	const depends = $derived(s ? dependsWords(s.resonances, s.closing) : null);
+	const label = (channel: number) => { const g = s?.plan.gauges.find((x) => x.channel === channel)?.label; return g ? `${channel}, ${g}` : `Channel ${channel}`; };
 	const opening = $derived(m ? modelOpener.at(m.folder) : 'idle');
+	const cutDb = $derived(Number((s?.protections.measured_limit.settings.cut_db ?? 2).toPrecision(3)));
 	let copied = $state<string | null>(null);
 	async function copy(text: string) {
 		try {
@@ -47,6 +50,21 @@
 		<p>{s.end.message}</p>
 		<p data-testid="mf-end-next"><strong>What to do next.</strong> {said.next}</p>
 		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}{s.end.by ? ` by ${s.end.by}` : ''}. {stoppedWords(s.end.stopped_at) ?? ''}</p>
+		{#if s.released.length}
+			<div class="closing" data-testid="mf-end-released">
+				<FinderMark mark="warn" word={s.released.length === 1 ? 'A Hold Was Released' : `${s.released.length} Holds Were Released`} />
+				<ul>{#each s.released as r, i (i)}<li>{releasedWords(r)}</li>{/each}</ul>
+				{#if releasedMeans(s.released)}<p><strong>{releasedMeans(s.released)}</strong></p>{/if}
+			</div>
+		{/if}
+		{#if passed.length}
+			<div class="closing" data-testid="mf-end-passed">
+				<FinderMark mark="warn" word={passed.length === 1 ? 'A Limit Was Passed' : 'Limits Were Passed'} />
+				<ul>{#each passed as p (p.channel)}<li>{label(p.channel)}: {p.over_db.toFixed(1)} dB over its limit at {p.hz.toFixed(0)} Hz, in burst {p.n}.</li>{/each}</ul>
+				<p class="aq-small aq-muted">A burst is cut only when a reading is {cutDb} dB over its limit, since a short average scatters.</p>
+			</div>
+		{/if}
+		{#if depends}<p data-testid="mf-end-depends"><strong>How it depends on level.</strong> {depends}</p>{/if}
 		{#if s.closing}
 			<div class="closing" data-testid="mf-closing" data-verdict={s.closing.verdict}>
 				<FinderMark mark={closingMark(s.closing.verdict)} word={s.closing.label} />
@@ -60,10 +78,11 @@
 				<h3>Stored Model</h3>
 				<dl>
 					{@render who()}
-					<div><dt>Levels</dt><dd class="num">{m.levels}{m.highest_db === null ? '' : `, the highest ${db(m.highest_db)} against the highest test`}</dd></div>
-					<div><dt>Band</dt><dd class="num">{m.band_hz[0]} to {m.band_hz[1]} Hz, every {Number(m.df_hz.toPrecision(4))} Hz</dd></div>
+					<div><dt>Levels</dt><dd class="num" data-testid="mf-model-levels">{levelsWords(m)}</dd></div>
+					<div><dt>Band</dt><dd class="num">{Number(m.band_hz[0].toPrecision(5))} to {Number(m.band_hz[1].toPrecision(5))} Hz, every {Number(m.df_hz.toPrecision(4))} Hz</dd></div>
 				</dl>
 				<p class="hash mono" title={m.content_hash} data-testid="mf-model-hash">{m.content_hash}</p>
+				<p class="aq-small aq-muted">The hash names exactly this model. A test that uses it records it, so you can tell later which model it was.</p>
 				<p class="path mono" data-testid="mf-model-folder">{m.folder}</p>
 				<div class="row">
 					<button class="btn primary" data-testid="mf-open-model" data-status={opening} aria-busy={opening === 'working'} disabled={opening === 'working'} onclick={() => void modelOpener.open(m.folder)}>{opening === 'working' ? 'Opening the Model' : opening === 'done' ? 'Show the Model' : 'Open the Model'}</button>
@@ -98,6 +117,12 @@
 	h3 {
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
+	}
+
+	ul {
+		margin: 0;
+		padding-left: var(--sp-4);
+		font-size: var(--text-sm);
 	}
 
 	p {

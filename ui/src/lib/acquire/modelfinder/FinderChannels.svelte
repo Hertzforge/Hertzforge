@@ -8,7 +8,8 @@
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
 	import { under } from '../setup';
-	import { driveOf } from './finderSetup';
+	import { driveIsExample, driveOf } from './finderSetup';
+	import { percentWords } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
@@ -27,7 +28,7 @@
 	/** What a drive's fields do not show themselves. */
 	const rest = (i: number) => {
 		const shown = new Set(FIELDS.flatMap((f) => at(`drive.${i}.${f}`)));
-		return said(`drive.${i}`).filter((f) => !shown.has(f.message));
+		return said(`drive.${i}`).filter((f) => !shown.has(f.message) && !(W[`drive.${i}.example`] ?? []).includes(f.message));
 	};
 	const general = $derived([...at('channels'), ...at('setup')].map((message) => ({ level: 'error' as const, message })));
 	const inputs = $derived(finder.rows.filter((r) => r.enabled && r.role === 'monitor'));
@@ -37,12 +38,14 @@
 		d.drives[String(channel)] = { ...driveOf(d, channel), ...patch };
 	}
 	function limit(channel: number, on: boolean) {
-		if (on) d.limits[String(channel)] = 0.1;
+		// no value of its own is offered: a limit protects the article, so a person gives it
+		if (on) d.limits[String(channel)] = NaN;
 		else delete d.limits[String(channel)];
 	}
 </script>
 
 <div class="stack" data-testid="mf-channels">
+	<p class="does" data-testid="mf-does"><strong>The Model Finder shakes the article.</strong> It plays two quiet surveys, then short random bursts that rise step by step toward {percentWords(d.levels.ceiling_percent)} of the highest test you enter. From them it stores a model of how the article responds at each level.</p>
 	<p class="aq-small aq-muted aq-lead">Every enabled control row is a control gauge and every enabled drive row a drive. An enabled monitor row is measured, and watched against a limit when it has one.</p>
 	<Findings items={general} />
 	<ChannelTable acq={finder.acq} />
@@ -52,12 +55,13 @@
 		{#each ch.drives as r (r.index)}
 			{@const s = driveOf(d, r.index)}
 			<div class="aq-group">
-				<h3>{r.index}, {rowName(r)}</h3>
+				<h3>{r.index}, {rowName(r)}{#if driveIsExample(d, r.index)} <span class="example" data-testid="mf-drive-{r.index}-example">Example, Not Yet Set</span>{/if}</h3>
+				{#if driveIsExample(d, r.index)}<p class="aq-small">Set these for your amplifier and shaker. <button class="btn sm" disabled={locked} onclick={() => set(r.index, {})}>These Are My Values</button></p>{/if}
 				<div class="aq-fields">
 					<NumberField id="mf-d{r.index}-c" label="Ceiling" unit="V rms" value={s.ceiling_vrms} onchange={(v) => set(r.index, { ceiling_vrms: v })} errors={at(`drive.${r.index}.ceiling_vrms`)} disabled={locked} testid="mf-drive-{r.index}-ceiling" />
 					<NumberField id="mf-d{r.index}-p" label="Peak" unit="V" value={s.peak_v} onchange={(v) => set(r.index, { peak_v: v })} errors={at(`drive.${r.index}.peak_v`)} disabled={locked} />
 					<NumberField id="mf-d{r.index}-a" label="Abort" unit="V rms" value={s.abort_vrms} nullable="No abort" fallback={2 * s.ceiling_vrms} onchange={(v) => set(r.index, { abort_vrms: v })} errors={at(`drive.${r.index}.abort_vrms`)} disabled={locked} />
-					<NumberField id="mf-d{r.index}-m" label="Moving mass" unit="lb" value={s.moving_mass_lb} onchange={(v) => set(r.index, { moving_mass_lb: v })} errors={at(`drive.${r.index}.moving_mass_lb`)} disabled={locked} />
+					<NumberField id="mf-d{r.index}-m"  label="Moving mass" unit="lb" help={s.moving_mass_lb ? undefined : '0 is not stated.'} value={s.moving_mass_lb} onchange={(v) => set(r.index, { moving_mass_lb: v })} errors={at(`drive.${r.index}.moving_mass_lb`)} disabled={locked} />
 				</div>
 				<details>
 					<summary>Shaker Record{s.shaker_text.trim() ? '' : ': None, So Force, Velocity and Stroke Are Not Checked'}</summary>
@@ -66,7 +70,7 @@
 				<Findings items={rest(r.index)} />
 			</div>
 		{:else}<p class="aq-small aq-muted">No drive row is on.</p>{/each}
-		<div class="aq-fields mass"><NumberField id="mf-mass" label="Test article mass" unit="lb" bind:value={d.article_mass_lb} errors={at('channels.article_mass_lb')} disabled={locked} help="Shared across the shakers for their ratings." /></div>
+		<div class="aq-fields mass"><NumberField id="mf-mass" label="Test article mass" unit="lb" bind:value={d.article_mass_lb} errors={at('channels.article_mass_lb')} disabled={locked} help={d.article_mass_lb ? 'Shared across the shakers for their ratings.' : '0 is not stated. Shared across the shakers for their ratings.'} /></div>
 	</section>
 
 	<section class="aq-panel" aria-labelledby="mf-limits-t" data-testid="mf-limits">
@@ -80,7 +84,7 @@
 					<span>{r.index}, {rowName(r)}</span>
 					<span class="word">{on ? 'Limited' : 'Measured Only'}</span>
 				</label>
-				{#if on}<NumberField id="mf-l{r.index}" label="Ceiling" unit="{r.units}²/Hz" bind:value={d.limits[String(r.index)]} errors={at(`limit.${r.index}.ceiling`)} disabled={locked} testid="mf-limit-{r.index}" />{/if}
+				{#if on}<NumberField id="mf-l{r.index}" label="Ceiling" unit="{r.units}²/Hz" bind:value={d.limits[String(r.index)]} errors={at(`limit.${r.index}.ceiling`)} warnings={under(W, `limit.${r.index}.ceiling`)} disabled={locked} testid="mf-limit-{r.index}" />{/if}
 			</div>
 		{:else}<p class="aq-small aq-muted">No monitor row is on.</p>{/each}
 	</section>
@@ -96,6 +100,23 @@
 
 	p {
 		margin: 0;
+	}
+
+	.does {
+		padding: var(--sp-2) var(--sp-3);
+		font-size: var(--text-sm);
+		color: var(--text-1);
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+	}
+
+	.example {
+		padding: 1px 6px;
+		font-size: var(--text-2xs);
+		color: var(--text-1);
+		border: 1px dashed var(--line-3);
+		border-radius: var(--radius-sm);
 	}
 
 	details {

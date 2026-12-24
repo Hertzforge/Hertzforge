@@ -97,7 +97,7 @@ export function frfView(f: FinderFrf, what: FrfShown, over: FrfOver = 'levels'):
 	const x = f64(f.frequency_hz);
 	const series: Series[] = [];
 	const styles: SeriesOverride[] = [];
-	const curves = over === 'levels' ? f.levels.map((l) => ({ ...l, name: shortLevel(l.level_db) })) : [...f.levels.slice(0, 1).map((l) => ({ ...l, name: FINDER_PART_WORDS.opening_survey_1 })), ...f.surveys.map((s) => ({ ...s, name: FINDER_PART_WORDS[s.part] }))];
+	const curves = over === 'levels' ? f.levels.map((l) => ({ ...l, name: l.level_db === null ? `Level ${l.level}, Survey` : `Level ${l.level}, ${shortLevel(l.level_db)}` })) : [...f.levels.slice(0, 1).map((l) => ({ ...l, name: FINDER_PART_WORDS.opening_survey_1 })), ...f.surveys.map((s) => ({ ...s, name: FINDER_PART_WORDS[s.part] }))];
 	curves.forEach((l, i) => {
 		const lists = what === 'magnitude' ? [l.magnitude] : what === 'phase' ? [l.phase_deg] : what === 'coherence' ? [l.coherence] : l.singular_values;
 		lists.forEach((y, k) => {
@@ -179,5 +179,5 @@ export function matrixCells(m: FinderMatrix): { rows: MatrixRow[]; ticks: { hz: 
 		for (let d = Math.ceil(Math.log10(low)); d <= Math.floor(Math.log10(high)); d++) decades.push(y(10 ** d));
 		return { low, high, decades, cells: m.drives.map((_, d) => m.levels.map((l) => l.magnitude[g][d].map((v, i) => `${i ? 'L' : 'M'}${xs[i]} ${y(v)}`).join(''))) };
 	});
-	return { rows, ticks: hzTicks(band).map((hz) => ({ hz, x: hzPlace(hz, band) })), looks: m.levels.map((l) => ({ level: l.level, level_db: l.level_db, look: curveLook(l.level) })) };
+	return { rows, ticks: hzTicks(band).map((hz) => ({ hz, x: hzPlace(hz, band) })), looks: m.levels.map((l, i) => ({ level: l.level, level_db: l.level_db, look: curveLook(i) })) };
 }
