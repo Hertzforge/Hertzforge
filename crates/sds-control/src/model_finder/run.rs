@@ -167,6 +167,9 @@ pub struct FinderRun {
     /// run reads and watch what it drives.
     #[cfg(test)]
     pub(super) around: Mutex<Option<Around>>,
+    /// Called as the run's ending begins.
+    #[cfg(test)]
+    pub(super) ending: Mutex<Option<fn()>>,
 }
 
 #[cfg(test)]
@@ -247,6 +250,8 @@ impl FinderRun {
             publishing: Mutex::new(()),
             #[cfg(test)]
             around: Mutex::new(None),
+            #[cfg(test)]
+            ending: Mutex::new(None),
         }
     }
 
@@ -450,7 +455,48 @@ impl FinderRun {
         };
         *lock(&self.cmds) = None;
         drop(cmds);
-        self.finish(live, end);
+        let asked = end.clone();
+        if let Err(why) = guarded(|| self.finish(live, end)) {
+            self.broke_down(asked, &why);
+        }
+    }
+
+    /// The end of a run whose ending itself broke down: the engine and the station went
+    /// with it, and the state says so instead of staying where it was.
+    fn broke_down(&self, mut end: End, why: &str) {
+        lock(&self.spectra).live = None;
+        let mut v = (*self.view()).clone();
+        if v.state == "finished" {
+            return;
+        }
+        end.message = format!(
+            "{} Its ending broke down ({why}), so its record is not complete.",
+            end.message
+        );
+        end.outcome = "failed";
+        end.at_unix = now_unix();
+        let problem = "The run's ending broke down, so no model was stored.";
+        self.shared.add_log(
+            "outcome",
+            format!("ended ({}): {}", end.outcome, end.message),
+        );
+        self.shared.detach_record();
+        v.set("finished");
+        for key in ["part", "next", "hold", "model"] {
+            v.json[key] = Value::Null;
+        }
+        v.json["model_problem"] = problem.into();
+        v.json["end"] = end.to_json();
+        self.publish(v);
+        *lock(&self.over) = Some(Over {
+            outcome: end.outcome,
+            reason: end.reason,
+            message: end.message,
+            by: end.by,
+            model: Err(problem.into()),
+            closing: None,
+            coming_back: false,
+        });
     }
 
     /// The station, the engine and the record, armed. Nothing is driven.
@@ -1065,8 +1111,16 @@ impl FinderRun {
 
     /// Store the model, close the record and publish the end.
     fn finish(&self, mut live: Live, mut end: End) {
+        #[cfg(test)]
+        if let Some(act) = lock(&self.ending).take() {
+            act();
+        }
         if !live.finder.idle() {
-            live.finder.abort("the run ended");
+            // The record is finished whatever the station does.
+            if let Err(why) = guarded(|| live.finder.abort("the run ended")) {
+                end.message = format!("{} The stop broke down: {why}.", end.message);
+                end.outcome = "failed";
+            }
         }
         end.stopped_at = live.finder.stopped_at();
         lock(&self.spectra).live = None;
@@ -1129,7 +1183,11 @@ impl FinderRun {
         let map = records::end_map(&live.run_uid, &v.json, Some(self.frame()));
         // The engine goes first: the station is stopped and the taps are closed.
         let Live { finder, record, .. } = live;
-        drop(finder);
+        if let Err(why) = guarded(|| drop(finder)) {
+            let words = format!("{} The station's stop broke down: {why}.", end.message);
+            self.shared.add_log("note", words.clone());
+            v.json["end"]["message"] = Value::from(words);
+        }
         record.finish(map);
         self.publish(v);
         *lock(&self.over) = Some(over);

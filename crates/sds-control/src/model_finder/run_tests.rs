@@ -15,7 +15,7 @@ use hertzforge_hal::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -86,6 +86,8 @@ struct Seen {
     /// The rms of the block the mark was set in, and of each one written after it.
     before: Mutex<f32>,
     after: Mutex<Vec<f32>>,
+    /// The station's own stop breaks down.
+    broken: AtomicBool,
 }
 
 /// Looks at each read as it comes back, before the run does.
@@ -163,6 +165,8 @@ impl Backend for Watched {
         self.inner.poll_status()
     }
     fn emergency_stop(&mut self) -> Result<(), HalError> {
+        let broken = self.seen.broken.swap(false, Ordering::SeqCst);
+        assert!(!broken, "the station's stop broke down");
         self.inner.emergency_stop()
     }
     fn take_stop_drive(&mut self) -> Vec<f32> {
@@ -754,4 +758,55 @@ fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
         most_left > 10.0 * one,
         "the wait is on the clock: {most_left}"
     );
+}
+
+/// The state of a run over, however its record was left.
+fn ended(run: &FinderRun) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    while run.view().state != "finished" {
+        assert!(Instant::now() < end, "{:#}", run.view().json);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    run.view().json.clone()
+}
+
+/// A station whose stop breaks down kept the record open and the run running for good.
+#[test]
+fn a_station_whose_stop_breaks_down_still_closes_the_record() {
+    let b = Bench::started("broken-stop", configuration(), |_| {
+        Box::new(|seen, _| {
+            if seen.read.load(Ordering::SeqCst) > 40 * N_PTS {
+                seen.broken.store(true, Ordering::SeqCst);
+                panic!("a fault of the test's own");
+            }
+        })
+    });
+    let s = ended(&b.run);
+    closed(&s);
+    assert_eq!(s["end"]["outcome"], "failed", "{s:#}");
+    let said = s["end"]["message"].as_str().unwrap();
+    for words in ["a fault of the test's own", "the station's stop broke down"] {
+        assert!(said.contains(words), "{said}");
+    }
+    assert!(
+        s["exposure"]["driven_s"].as_f64().unwrap() > 0.0,
+        "{:#}",
+        s["exposure"]
+    );
+}
+
+/// A run whose ending breaks down was left as running for good: no other run could be
+/// armed until the service was restarted.
+#[test]
+fn a_run_whose_ending_breaks_down_still_ends() {
+    let b = Bench::new("broken-end", configuration(), |_| Box::new(|_, _| {}));
+    *b.run.ending.lock().unwrap() = Some(|| panic!("a fault of the test's own"));
+    b.run.arm(b.arm_context()).unwrap();
+    b.run.start("Test".into()).unwrap();
+    let s = ended(&b.run);
+    assert_eq!(s["end"]["outcome"], "failed", "{s:#}");
+    let said = s["end"]["message"].as_str().unwrap();
+    assert!(said.contains("its record is not complete"), "{said}");
+    assert!(s["model"].is_null() && s["model_problem"].is_string());
+    assert!(b.run.over().is_some());
 }
