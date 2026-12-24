@@ -47,10 +47,15 @@ fn end(s: &mut Svc) -> (u32, f64, usize) {
 
 #[test]
 fn an_input_overload_while_identifying_ends_the_run_and_is_named() {
+    let mut whole = service(1e6);
+    whole.advance().unwrap();
     let mut s = service(1e-3);
     let control = table().channels[0].index;
     let (channel, _, plays) = end(&mut s);
     assert_eq!((channel, plays), (control, 0));
+    // Cut at once: the rest of the excitation is not played.
+    let (cut, whole) = (s.station_frames(), whole.station_frames());
+    assert!(cut > 0 && cut < whole / 2, "{cut} of {whole} frames");
 }
 
 #[test]

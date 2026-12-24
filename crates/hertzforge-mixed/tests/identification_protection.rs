@@ -33,7 +33,7 @@ fn assert_ended(s: &mut MixedService, r: Result<(), MixedError>) {
 #[test]
 fn an_input_overload_ends_the_identification_and_is_named() {
     let mut t = table();
-    t.channels[0].range_max = 0.5;
+    t.channels[0].range_max = 0.1;
     let (mut s, r) = identify(t);
     assert!(
         matches!(
@@ -44,6 +44,9 @@ fn an_input_overload_ends_the_identification_and_is_named() {
         s.trip(),
         s.state()
     );
+    // The noise ends with the trip: played on, this identification takes 6.2 s.
+    let at = s.trip().unwrap().t_s;
+    assert!(at < 5.0, "ended {at} s into the identification");
     assert_ended(&mut s, r);
 }
 
