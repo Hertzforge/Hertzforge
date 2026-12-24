@@ -139,12 +139,23 @@ impl fmt::Display for AdaptError {
                 measured,
                 unknown,
                 lines,
-            } => write!(
-                f,
-                "the model does not know the response on {unknown} of the test's {lines} lines; \
-                 its band is {:.1} to {:.1} Hz and the test's is {:.1} to {:.1} Hz",
-                measured.0, measured.1, asked.0, asked.1
-            ),
+            } => {
+                write!(
+                    f,
+                    "the model does not know the response on {unknown} of the test's {lines} \
+                     lines; its band is {:.1} to {:.1} Hz and the test's is {:.1} to {:.1} Hz",
+                    measured.0, measured.1, asked.0, asked.1
+                )?;
+                // The bands alone would then not show what is missing.
+                if measured.0 <= asked.0 && asked.1 <= measured.1 {
+                    f.write_str(
+                        "; at another line spacing a line is made from the model's lines on both \
+                         sides of it, and there are none past the ends of its band: narrow the \
+                         test's band a little, or use the model's spacing",
+                    )?;
+                }
+                Ok(())
+            }
             AdaptError::Resolution {
                 asked_df_hz,
                 df_hz,

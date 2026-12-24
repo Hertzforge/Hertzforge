@@ -247,7 +247,12 @@ fn a_band_the_model_does_not_cover_is_refused_by_name() {
         let e = a.whole(&m).unwrap_err();
         assert_eq!(e.name(), "model_incomplete_lines");
         assert!(e.to_string().contains("100.0 to 900.0 Hz"), "{e}");
+        assert!(!e.to_string().contains("past the ends"), "{e}");
     }
+    // The model's own band on wider lines: the ends are what is missing, and are named.
+    let a = m.adapted(WantedLevel::Highest, grid(4.0, 100.0, 900.0));
+    let e = a.unwrap().whole(&m).unwrap_err().to_string();
+    assert!(e.contains("none past the ends of its band"), "{e}");
     // None of it.
     for df in [2.0, 0.5, 4.0, 3000.0] {
         let e = m
