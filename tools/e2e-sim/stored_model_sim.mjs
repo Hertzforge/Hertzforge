@@ -380,9 +380,12 @@ async function leave(p) {
 
 async function goOn(p, reason) {
 	await tid(p, 'model-acknowledge').click();
-	check('going on takes a reason', !(await tid(p, 'override-arm').isEnabled()));
-	await tid(p, 'override-text').fill(reason);
-	await tid(p, 'override-arm').click();
+	check('going on takes a name and a reason', !(await tid(p, 'model-reason-go').isEnabled()));
+	check('the dialog says that the drive starts', /drive starts as soon as you confirm/i.test(await text(p, 'model-reason')), await text(p, 'model-reason-then'));
+	await tid(p, 'model-reason-name').fill('Bench Script');
+	await tid(p, 'model-reason-text').fill(reason);
+	await shot(p, 'reason');
+	await tid(p, 'model-reason-go').click();
 	await until(p, 'the run going on', goesOn, 60_000);
 }
 
@@ -446,7 +449,10 @@ try {
 	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
 	check('the model is picked from the recent ones and previewed', (await text(a, 'model-hash')) === hash && /Stored from a test, on the simulator/.test(await text(a, 'model-made')), await text(a, 'model-made'));
 	check('Start at Level is there only where the test type has it', (await tid(a, 'model-mode-start_at_level').isVisible()) === T.startsAtLevel);
+	check('Compare is chosen until a person chooses otherwise', (await attr(a, 'model-mode-compare', 'aria-checked')) === 'true');
+	check('the cost of the burst stands above the modes', (await tid(a, 'model-source-burst').boundingBox()).y < (await tid(a, 'model-mode-step').boundingBox()).y, await text(a, 'model-source-burst'));
 	await tid(a, 'model-mode-step').click();
+	check('the setup lists the model as missing until it is loaded', /load the stored model/i.test(await text(a, 'flow-check')), await text(a, 'flow-check'));
 	check('the card says what the start costs, with a burst and without', /\d/.test(await text(a, 'model-time-model')) && /\d/.test(await text(a, 'model-time-identify')), `${await text(a, 'model-time-identify')}; ${await text(a, 'model-time-model')}`);
 	await top(a, 'model-card');
 	await shot(a, 'card_model');
@@ -465,9 +471,11 @@ try {
 	await startToCheck(a);
 	check('Proceed waits for the check', !(await tid(a, 'act-proceed').isEnabled()));
 	check('no other line of the page calls it a review', !(await tid(a, 'review-proceed').isVisible()));
-	check('the state says what the run holds for', /Holding for the Stored Model/.test(await text(a, 'run-state')), await text(a, 'run-state'));
+	check('the state says what the run holds for', /Holding for the Model Check/.test(await text(a, 'run-state')), await text(a, 'run-state'));
 	await shot(a, 'check_hold');
 	await tid(a, 'model-check-go').click();
+	await until(a, 'the burst playing', () => tid(a, 'model-check-playing').isVisible(), 30_000);
+	await shot(a, 'check_playing');
 	await until(a, 'the run going on', goesOn, 180_000);
 	check('the plots come back as the run goes on', !(await tid(a, 'model-page').isVisible()), await text(a, 'model-run'));
 	await shot(a, 'run_held');
@@ -513,14 +521,17 @@ try {
 	await shot(a, 'check_changed');
 	await tid(a, 'model-acknowledge').click();
 	await shot(a, 'acknowledge');
-	await tid(a, 'override-text').press('Escape');
-	check('Escape leaves the dialog, and the run still waits', !(await tid(a, 'override-text').isVisible()) && (await waiting(a)) === 'acknowledge');
+	await tid(a, 'model-reason-text').press('Escape');
+	check('Escape leaves the dialog, and the run still waits', !(await tid(a, 'model-reason-text').isVisible()) && (await waiting(a)) === 'acknowledge');
 	await stop(a);
 	await leave(a);
 
 	// ---- 5: nobody answered that hold, and the structure is as it was ---------------------------------
 	await station(servicePort, structure('bracket-again', 420));
 	a = await openScreen(ctx, URL_);
+	await toRun(a);
+	check('a hold is said beside Start before a run is started', /Open Hold/.test(await text(a, 'model-beside-start')), await text(a, 'model-beside-start'));
+	await shot(a, 'beside_start');
 	await card(a);
 	await preview(a);
 	check('the preview says a hold is still open, by word and shape', /Open Hold/.test(await text(a, 'model-preview-open-hold')) && (await tid(a, 'model-preview-open-hold').locator('[data-mark="fail"]').isVisible()), await text(a, 'model-preview-open-hold'));

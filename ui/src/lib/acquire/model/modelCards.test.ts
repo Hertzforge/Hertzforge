@@ -18,6 +18,7 @@ import TwrIdentification from '../twr/TwrIdentification.svelte';
 import { twrLevelStatus } from '../twr/twrWords';
 import { modelRunNow, readyNote } from '../words';
 import StateChip from '../StateChip.svelte';
+import LevelCard from '../display/LevelCard.svelte';
 import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
@@ -194,5 +195,13 @@ describe('the words of a reading', () => {
 		expect(plainWords('/x: Not a directory (os error 20)')).toBe('/x: that is a file or runs through one, not a folder');
 		expect(plainWords('The disk failed (os error 5).')).toBe('The disk failed.');
 		expect(plainWords(`hash sha256:${'a'.repeat(64)}`)).toBe('hash sha256:aaaaaaaaaaaa...');
+	});
+});
+
+describe('the level while the check plays', () => {
+	it('never says that nothing drives', () => {
+		const at = (phase: string) => text(render(LevelCard, { props: { run: screen({ state: 'running', phase, model: copy() }).run as never, frame: null } }).body);
+		expect(at('check_burst')).toMatch(/Playing the check of the stored model.*Not at test level/);
+		expect(at('check_burst')).not.toMatch(/Not driving/);
 	});
 });

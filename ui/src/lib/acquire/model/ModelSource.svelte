@@ -210,7 +210,7 @@
 							</tbody>
 						</table>
 						<p class="aq-small" data-testid="model-time-message">{time.message}</p>
-						{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It must have read Current. You ask for it when the run holds.</p>{/if}
+						{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It is read again for this run, and must read Current. You ask for it when the run holds.</p>{/if}
 					{/if}
 				</section>
 			{/if}
@@ -312,7 +312,6 @@
 		margin-top: var(--sp-3);
 	}
 
-	.model p,
 	h4 {
 		margin: 0;
 		font-size: var(--text-sm);

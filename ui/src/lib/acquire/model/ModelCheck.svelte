@@ -292,7 +292,7 @@
 					<div><dt>On the model's own setup it would read</dt><dd data-testid="model-would-read" data-verdict={c.would_read}><ModelMark mark={VERDICT_WORDS[c.would_read].mark} word={VERDICT_WORDS[c.would_read].word} /></dd></div>
 				{/if}
 				<div><dt>Exposure</dt><dd class="num">{c.exposure.seconds > 0 ? `${formatNumber(c.exposure.seconds, 3)} s${c.overall_db !== null ? ` at ${signed(c.overall_db, 1)} dB from the reference` : ''}` : 'No burst was played'}</dd></div>
-				{#if c.relied_on}<div><dt>Taken from</dt><dd data-testid="model-relied-on">The check after the last test, ledger entry {c.relied_on.seq}, {when(c.relied_on.at_unix)}</dd></div>{/if}
+				{#if c.relied_on}<div><dt>Taken from</dt><dd data-testid="model-relied-on">The check after the last test, ledger entry {c.relied_on.seq}, {when(c.relied_on.at_unix)}. No burst was played.</dd></div>{/if}
 				{#if c.renewed}<div><dt>Refresh kept</dt><dd class="mono path" data-testid="model-renewed">{c.renewed.path}</dd></div>{/if}
 				<div><dt>Ledger entry</dt><dd class="num" title={m.ledger}>{c.ledger_seq ?? 'Not written'}</dd></div>
 			</dl>
