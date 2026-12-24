@@ -187,13 +187,23 @@ async fn configure(c: &mut Client, cfg: Value) -> Value {
     c.ok("mimo_twr.configure", json!({"config": cfg})).await["state"]["run_id"].clone()
 }
 
+/// The run's state once it is `state`. A finished run reaches no other state,
+/// so one that ended first fails here with its end, not after the whole wait.
 async fn wait_state(c: &mut Client, id: &Value, state: &str) -> Value {
     let i = c
         .wait_for(&format!("mimo_twr.state {state}"), LONG, |e| {
-            e.topic() == "mimo_twr.state" && &e.data()["run_id"] == id && e.data()["state"] == state
+            e.topic() == "mimo_twr.state"
+                && &e.data()["run_id"] == id
+                && (e.data()["state"] == state || e.data()["state"] == "finished")
         })
         .await;
-    c.events[i].data().clone()
+    let d = c.events[i].data().clone();
+    assert_eq!(
+        d["state"], state,
+        "the run ended before it was {state}: {}",
+        d["end"]
+    );
+    d
 }
 
 async fn plays(c: &mut Client) -> Vec<Value> {

@@ -475,6 +475,8 @@ hertzforge-random       tests/scheduling_fault_rule.rs         a_hardware_statio
 hertzforge-random       tests/scheduling_fault_rule.rs         the_plant_loop_carries_the_station_it_armed_against       late-tick      the scheduling rule follows the station armed against
 hertzforge-sine         tests/rate_honesty.rs                  a_control_tick_longer_than_a_batch_refuses_arm            late-tick      a Sine control tick longer than a batch is refused
 hertzforge-explorer-host tests/arm_gate_consulted.rs           a_hardware_station_with_no_abort_latency_bound_is_refused  late-tick     a hardware station with no abort latency bound is refused
+hertzforge-shock-host   src/service/firer.rs                   mimo_twr_a_watched_play_arms_nothing_until_its_watch_is_running  late-tick  a watched play arms nothing until its watch's thread is running
+hertzforge-shock-host   src/service/firer.rs                   mimo_twr_a_play_whose_watch_never_starts_is_refused_with_nothing_armed  late-tick  a play whose watch never starts is refused with nothing armed
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget  late-tick  a slow watch ends the play late, holding the output no longer than its budget
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_out  late-tick  a watch late after the record is reported, not waited out
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_late_watch_is_not_called_again_once_the_fire_has_returned  late-tick  a late watch is not called after the fire returns
