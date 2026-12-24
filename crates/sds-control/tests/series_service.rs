@@ -1058,6 +1058,23 @@ async fn a_stop_asked_while_a_release_is_carried_out_wins() {
     assert_eq!(e["reason"], "not_running", "{e}");
 }
 
+/// The refusal sent a person to `series.stop`, which a series already stopped refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_load_refused_by_a_series_stopped_with_a_run_held_says_what_ends_it() {
+    let (b, mut c, _a) = held_at_a_change("held").await;
+    let load = json!({"path": b.prepared()});
+    let e = c.refused("series.load", load.clone()).await;
+    assert_eq!(e["reason"], "series_running", "{e}");
+    let said = e["message"].as_str().unwrap();
+    assert!(
+        said.contains("series.release") && !said.contains("series.stop"),
+        "{said}"
+    );
+    let end = json!({"choice": "end", "reason": "Not today", "operator": PERSON});
+    c.ok("series.release", end).await;
+    c.ok("series.load", load).await;
+}
+
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for f in std::fs::read_dir(from).unwrap() {

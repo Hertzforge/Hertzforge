@@ -391,16 +391,15 @@ impl Service {
         let by = self.series_person(conn, "Loading a series").await?;
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
-        if self
-            .series_slot()
-            .loaded
-            .as_ref()
-            .is_some_and(Loaded::guards)
-        {
-            return Err(refused(
-                "series_running",
-                "A series is under way; stop it (series.stop) before loading another.",
-            ));
+        if let Some(l) = self.series_slot().loaded.as_ref().filter(|l| l.guards()) {
+            // One stopped at a check keeps its run held, and a stop is refused to it.
+            let message = if l.runner.stopped().is_some() {
+                "A series is stopped with its test's run held. Release it (series.release), for \
+                 example with \"end\", before loading another."
+            } else {
+                "A series is under way; stop it (series.stop) before loading another."
+            };
+            return Err(refused("series_running", message));
         }
         self.series_may_run().await?;
         let path = protocol::named_str(params, "path")?.map(str::to_owned);
