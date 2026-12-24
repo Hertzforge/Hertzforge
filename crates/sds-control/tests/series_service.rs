@@ -532,13 +532,23 @@ impl Drop for Bench {
 async fn select(c: &mut Client, structure: &(String, String)) {
     let to = json!({"kind": "sim", "simulator": {"plant": {"path": structure.0,
                                                             "sha256": structure.1}}});
+    once_free(c, "station.select", to).await;
+}
+
+async fn set_rows(c: &mut Client, rows: Value) {
+    let table = c.ok("channels.get", json!({})).await;
+    let to = json!({"revision": table["revision"], "channels": rows});
+    once_free(c, "channels.set", to).await;
+}
+
+async fn once_free(c: &mut Client, method: &str, to: Value) {
     // A series that has just stopped keeps the station until what it did has wound up.
     let start = std::time::Instant::now();
     loop {
-        let r = c.call("station.select", to.clone()).await;
+        let r = c.call(method, to.clone()).await;
         let Some(e) = r.get("error") else { return };
         let winding_up = e["reason"] == "series_running" && start.elapsed().as_secs() < 10;
-        assert!(winding_up, "station.select failed: {e}");
+        assert!(winding_up, "{method} failed: {e}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -810,9 +820,7 @@ async fn a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed(
         }
         r
     };
-    let table = c.ok("channels.get", json!({})).await;
-    let over = json!({"revision": table["revision"], "channels": set(true)});
-    c.ok("channels.set", over).await;
+    set_rows(&mut c, set(true)).await;
     let go = json!({"choice": "go_on", "reason": "The gauge was read again", "operator": PERSON});
     c.ok("series.release", go).await;
     let s = rests(&mut c).await;
@@ -824,9 +832,7 @@ async fn a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed(
         "{why}"
     );
     let ran = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
-    let table = c.ok("channels.get", json!({})).await;
-    let back = json!({"revision": table["revision"], "channels": set(false)});
-    c.ok("channels.set", back).await;
+    set_rows(&mut c, set(false)).await;
     let again = json!({"choice": "again", "reason": "The table was put back", "operator": PERSON});
     c.ok("series.release", again).await;
     let s = rests(&mut c).await;

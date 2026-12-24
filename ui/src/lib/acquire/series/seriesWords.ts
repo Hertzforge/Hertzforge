@@ -85,7 +85,7 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	tailored_refused: 'The Tailored Revision Is Not Allowed',
 	not_tailored: 'No Tailored Revision',
 	revision_as_signed: 'The Revision Is as Signed',
-	revision_changed: 'The Revision Changed After Signing',
+	revision_changed: 'The Test Is Not as It Was Signed',
 	before_current: 'The Check Before Read Current',
 	before_drifted_step: 'Drifted Before the Test, Signed to Go On',
 	before_drifted: 'The Check Before Read Drifted',

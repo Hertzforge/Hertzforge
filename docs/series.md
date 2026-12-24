@@ -100,9 +100,11 @@ A person makes a series on the Series board, under **Build a Series**, with no a
 by hand. Building plays nothing and signs nothing: the series is made in a new folder of `prepared/` in
 the service's data folder, loaded, and waits for its first signature like any other.
 
+![A series being built](screenshots/series-builder-light.png)
+
 1. **Name it**, and choose the **article model** it starts from. The board lists the models in the
    data folder. To make one, run a MIMO Random test on the article and choose Store as a Model while it
-   holds a level, with a new folder inside the data folder, whose path the board gives. The serial number on the table is the model's own until another is typed. For another unit
+   holds a level or once it has ended, with a new folder inside the data folder, whose path the board gives. The serial number on the table is the model's own until another is typed. For another unit
    the checks can only compare, and the board says so.
 2. **Add tests.** A test comes from a MIMO Random setup: one saved in the project, the setup of a run
    in the project, or the one on the MIMO Random screen. For an issued specification, fill that screen's
