@@ -70,6 +70,14 @@ fn line_through(points: &[(f64, f64)]) -> Option<(f64, f64)> {
     Some((slope, y - slope * x))
 }
 
+/// Half the width of a dip whose track was `carried` so far on, as a fraction of the
+/// frequency. A resonance without a track that can be carried on keeps its wide dip.
+fn half_width(carried: Option<f64>, set: NarrowDips, widest: f64) -> f64 {
+    carried.map_or(widest, |c| {
+        (set.carried_share * c).max(set.least_shift).min(widest)
+    })
+}
+
 /// Each resonance of the newest level at the amplitude `target` asks for. `widest` is
 /// the dips' own width, which no dip passes.
 pub fn placed(
@@ -106,21 +114,20 @@ pub fn placed(
             p.split_off(p.len().saturating_sub(3))
         };
         let mut to = r.f_hz;
-        if let Some((slope, _)) = line_through(&upper) {
+        let track = line_through(&upper);
+        if let Some((slope, _)) = track {
             for _ in 0..4 {
                 let asked = amplitude(target, r, to, band, df_hz);
                 let moved = slope * (asked - last) / r.f_hz;
                 to = r.f_hz * (1.0 + moved.clamp(-widest, widest));
             }
         }
-        let carried = (to / r.f_hz - 1.0).abs();
+        let carried = track.map(|_| (to / r.f_hz - 1.0).abs());
         out.push(Placed {
             mode: r.mode,
             from_hz: r.f_hz,
             to_hz: to,
-            shift: (set.carried_share * carried)
-                .max(set.least_shift)
-                .min(widest),
+            shift: half_width(carried, set, widest),
         });
     }
     out
@@ -211,6 +218,20 @@ mod tests {
         assert!((slope + 1.0).abs() < 1e-9 && (at_zero - 100.0).abs() < 1e-9);
         assert!(line_through(&[(1.0, 99.0)]).is_none());
         assert!(line_through(&[(1.0, 99.0), (1.01, 90.0)]).is_none());
+    }
+
+    #[test]
+    fn a_dip_is_narrowed_only_as_far_as_its_track_supports() {
+        let set = NarrowDips {
+            least_shift: 0.01,
+            carried_share: 1.0,
+            growth_cap_db: 12.0,
+        };
+        let of = |carried| half_width(carried, set, 0.04);
+        assert_eq!(of(None), 0.04);
+        assert_eq!(of(Some(0.001)), 0.01);
+        assert_eq!(of(Some(0.025)), 0.025);
+        assert_eq!(of(Some(0.09)), 0.04);
     }
 
     #[test]
