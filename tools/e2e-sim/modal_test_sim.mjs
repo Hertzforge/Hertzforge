@@ -757,12 +757,7 @@ async function shaker(theme, full) {
 	if (ABORT_KEY) return abortByKey(a, 'the shakers driving');
 	check('the averages build from the service, mid-average', /^\d+ of 12$/.test(await text(a, 'mt-count')), await text(a, 'mt-count'));
 	check('the drive phase is in words', /Drive:/.test(await text(a, 'mt-drive-phase')), await text(a, 'mt-drive-phase'));
-	const ls = await legends(a);
-	const entries = (re) => ls.find((l) => re.test(l.title))?.entries ?? [];
-	check(`every reference, response and drive has its trace and legend entry (${theme})`, entries(/^Force$/).length === 2 && entries(/^Drive$/).length === 2 && entries(/^Reference Autospectra$/).length === 2, legendWords(ls));
-	check(`every legend is whole at 1440 by 900 (shaker, ${theme})`, ls.every((l) => !l.cut), legendWords(ls));
-	await shot(a, theme === 'dark' ? 'dark_measure_shaker' : 'measure_shaker');
-	// Stop Driving first, before the frames run out: the small window is checked with the drive stopped
+	// Stopped before the plots are looked at: a slow computer takes longer over them than the frames do.
 	let stopped = false;
 	const n = await count(a);
 	if (full && (await measureState(a)) === 'measuring') {
@@ -773,6 +768,11 @@ async function shaker(theme, full) {
 	} else if (full && !MOCK) {
 		check('Stop Driving is reached while the shakers drive', false, await measureState(a));
 	}
+	const ls = await legends(a);
+	const entries = (re) => ls.find((l) => re.test(l.title))?.entries ?? [];
+	check(`every reference, response and drive has its trace and legend entry (${theme})`, entries(/^Force$/).length === 2 && entries(/^Drive$/).length === 2 && entries(/^Reference Autospectra$/).length === 2, legendWords(ls));
+	check(`every legend is whole at 1440 by 900 (shaker, ${theme})`, ls.every((l) => !l.cut), legendWords(ls));
+	await shot(a, theme === 'dark' ? 'dark_measure_shaker' : 'measure_shaker');
 	// the time plots draw the latest whole frame, from its start, with the burst's end marked
 	// (checked once the drive is stopped in the light run, so the point does not fill meanwhile)
 	const tp = await timePlots(a);
@@ -797,6 +797,16 @@ async function shaker(theme, full) {
 	check(`no plot title is cut short at 1280 by 800 (shaker, ${theme})`, tcs.length === 0, tcs.join(', '));
 	const ls800 = await legends(a);
 	check(`every legend is whole at 1280 by 800 (shaker, ${theme})`, ls800.every((l) => !l.cut), legendWords(ls800));
+	const fit = await a.evaluate(() => {
+		const box = (q) => document.querySelector(q)?.getBoundingClientRect();
+		const hint = document.querySelector('[data-testid="act-abort"] kbd');
+		return {
+			notes: [...document.querySelectorAll('.plots [role="note"]')].every((n) => n.scrollWidth <= n.clientWidth + 1),
+			brand: box('.topbar .brand .name').right <= box('.topbar .trigger').left,
+			hint: !!hint && getComputedStyle(hint).color === getComputedStyle(hint.closest('button')).color
+		};
+	});
+	check(`the plots' notes fit their boxes, the search is clear of the name, and the abort key reads as its button does (${theme})`, fit.notes && fit.brand && fit.hint, JSON.stringify(fit));
 	const e800 = await endOnScreen(a);
 	check(`End Test is on screen at 1280 by 800 (shaker, ${theme})`, e800.seen, e800.at);
 	const tp800 = await timePlots(a);

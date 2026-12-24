@@ -222,8 +222,12 @@ try {
 	await until(a, 'the table applied', async (p) => !(await tid(p, 'table-edited').isVisible().catch(() => false)), 20_000);
 	const rowsWords = await text(a, 'recorder-run-channels');
 	check('the run names its recorded rows and the drive row it leaves alone', /channels 1, 3, 4, 5/.test(rowsWords) && /Drive row 2 is not opened and not recorded/.test(rowsWords), rowsWords);
+	await tid(a, 'configure-open').click();
+	await until(a, 'the Configure screen', async (p) => tid(p, 'recorder-sim-source').isVisible());
 	const source = await text(a, 'recorder-sim-source');
 	check("the simulator's stated source is named, row by row", /Row 1: markers/.test(source) && /Row 3: 250 Hz/.test(source) && /Row 5: 1000 Hz/.test(source), source.slice(0, 160));
+	await tid(a, 'configure-back').click();
+	await until(a, 'the setup again', async (p) => tid(p, 'recorder-run-channels').isVisible());
 	await shot(a, 'station');
 
 	// ---- Rate & Trigger: a level trigger on the markers --------------------------------------------

@@ -208,6 +208,8 @@ let failed = null;
 let page = null;
 try {
 	const a = (page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage());
+	let bandsSent = false; // each control's bands, as the service sent them to this page
+	a.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => (bandsSent ||= /"Alarm high"/.test(String(payload)) && /"Abort low"/.test(String(payload)))));
 	// ---- 1. the setup ------------------------------------------------------------------------------
 	await a.goto(URL_);
 	await until(a, 'the chooser', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
@@ -293,8 +295,8 @@ try {
 		throw null;
 	}
 	await until(a, 'the sweep past 200 Hz', async (p) => (await hzNow(p)) > 200 || (await runState(p)) === 'finished', 120_000);
-	const bands = await a.locator('[data-testid="msine-page-view"]').innerText();
-	check('each control is drawn with its alarm and abort bands', /Alarm high/.test(bands) && /Abort low/.test(bands));
+	// The plots shade the bands as zones, which the legend does not list.
+	check('each control is drawn with its alarm and abort bands', bandsSent && (await a.locator('[data-testid="msine-page-view"] canvas').count()) > 0);
 	await shot(a, 'running_controls');
 	// The article's limit channels take the notch in near its 230 Hz resonance.
 	let notch = '';

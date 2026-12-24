@@ -366,11 +366,12 @@ try {
 
 	// A page added and removed during the run.
 	await tid(a, 'mimo-page-add').selectOption('heatmap');
-	await waitFor('the added page subscribed', async () => (await accepted(a)).some((s) => /^mp-5:heat=/.test(s)), 10_000);
+	const added = await tid(a, 'mimo-page-select').inputValue();
+	await waitFor('the added page subscribed', async () => (await accepted(a)).some((s) => s.startsWith(`${added}:heat=`)), 10_000);
 	check('a page added during the run is subscribed', true);
 	await tid(a, 'mimo-page-remove').click();
 	await tid(a, 'mimo-page-remove-yes').click();
-	await waitFor('the removed page let go', async () => !(await accepted(a)).some((s) => s.startsWith('mp-5:')), 10_000);
+	await waitFor('the removed page let go', async () => !(await accepted(a)).some((s) => s.startsWith(`${added}:`)), 10_000);
 	check('a page removed during the run is let go', true, (await accepted(a)).join() || 'nothing');
 	check('the run went on untouched', ctl.status.last?.phase === 'full_level', ctl.status.last?.phase);
 	await ctxA.close();

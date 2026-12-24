@@ -255,7 +255,7 @@ try {
 	await tid(a, 'act-start').click();
 	await until(a, 'the tone at 0 V', async (p) => (await runState(p)) === 'running' && (await runPhase(p)) === 'quiet', 30_000);
 	check('Start runs the tone at 0 V', (await text(a, 'explorer-level-status')) === 'Quiet: the tone is at 0 V' && (await num(a, 'data-vpk')) === 0, await text(a, 'explorer-level-status'));
-	check('a dB step waits for a level to step from', (await attr(a, 'explorer-level-fine-up', 'aria-disabled')) === 'true');
+	check('a dB step is offered from 0 V, where it brings the level up', (await attr(a, 'explorer-level-fine-up', 'aria-disabled')) !== 'true');
 	await neverLive(a, 'quiet');
 
 	// ---- The level, in volts, answered by the service -------------------------------------------
@@ -347,7 +347,7 @@ try {
 	const w0 = await num(win, 'data-t');
 	await until(win, 'the window to follow the run', async (p) => (await num(p, 'data-t')) > w0 + 1, 30_000);
 	check('a page opened in a window of its own follows the run', true, `station time ${w0} then ${await num(win, 'data-t')} s`);
-	check('the window has no steering panel', (await tid(win, 'explorer-steer').count()) === 0);
+	check('the window has no steering panel, and says where the tone is steered', (await tid(win, 'explorer-steer').count()) === 0 && /main screen/.test(await text(win, 'explorer-steer-elsewhere')));
 	await win.close();
 
 	// ---- An observer aborts; the controlling tab is closed -----------------------------------------

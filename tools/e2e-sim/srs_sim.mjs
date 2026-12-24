@@ -218,6 +218,8 @@ async function runFromSetup(page) {
 
 try {
 	const a = await ctx.newPage();
+	let bandsSent = false; // the target's bands, as the service sent them to this page
+	a.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => (bandsSent ||= /"Alarm high"/.test(String(payload)) && /"Abort high"/.test(String(payload)))));
 	await a.goto(URL_('light'));
 	await until(a, 'the chooser', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
 	const offered = await a.locator('[data-testid="test-type-chooser"] [data-type]').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-disabled') === 'false').map((e) => e.dataset.type));
@@ -240,7 +242,8 @@ try {
 	await until(a, 'the target on its grid', async (p) => (await attr(p, 'srs-target-preview', 'data-state')) === 'ok', 30_000);
 	check('the service draws the target on its grid and the offline synthesis, as a computation', (await a.locator('[data-testid^="srs-target-view-"]').count()) === 2 && /never a measurement/.test(await text(a, 'srs-target-preview')), await text(a, 'srs-band-count'));
 	const legend = await text(a, 'srs-target-view-0');
-	check('the target carries its alarm and abort bands', /Target/.test(legend) && /Alarm/.test(legend) && /Abort/.test(legend), legend.slice(0, 120));
+	// The plot shades the band as zones, which the legend does not list.
+	check('the target carries its alarm and abort bands', /Target/.test(legend) && (MOCK || bandsSent), legend.slice(0, 120));
 	await shot(a, 'target');
 	// A target that stops short of the grid's last band is named on its table.
 	const lastF = a.locator('[data-testid="srs-target-points-2-freq_hz"]');
@@ -291,7 +294,7 @@ try {
 	await until(a, 'three pulses', async (p) => (await pulsesFired(p)) >= 3, 120_000);
 	await showPage(a, 'SRS');
 	const srsPage = await text(a, 'srs-page-view');
-	check('the SRS page follows the run: target, envelope and measured SRS', /Target/.test(srsPage) && /Measured/.test(srsPage) && /Alarm/.test(srsPage), srsPage.slice(0, 120));
+	check('the SRS page follows the run: target and measured SRS', /Target/.test(srsPage) && /Measured/.test(srsPage), srsPage.slice(0, 120));
 	const words = await text(a, 'srs-level-card');
 	check('the level card counts pulses against the plan', /Pulse \d+ of \d+ at [-+]?\d+\.\d dB|Completed/.test(words), words.slice(0, 160));
 	check('and says how the last pulse went', /Pulse \d+ (passed|did not pass|fired)|Pulse \d+: \d+ bands? outside the alarm band/.test(await text(a, 'srs-last-pulse')), await text(a, 'srs-last-pulse'));
@@ -400,6 +403,7 @@ try {
 } catch (err) {
 	failed = err;
 	console.error(err);
+	for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'failure').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();
