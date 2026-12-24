@@ -285,6 +285,9 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	no_dt9837_devices: 'No DT9837A Found',
 	device_not_chosen: 'Choose a Device',
 	unsupported_product: 'Not a DT9837A',
+	no_lanxi_addresses: 'No LAN-XI Module Added',
+	lanxi_no_answer: 'No LAN-XI Module Answered',
+	lanxi_hardware_off: 'This Build Runs No LAN-XI Module',
 	experimental_not_acknowledged: 'Confirm the Experimental Station',
 	scan_failed: 'The Device Scan Failed',
 	devices_absent: 'Devices Not Found',
@@ -509,6 +512,10 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
 			return { text: 'DT9837A emulator', sim: true };
 		case 'dt9837_real':
 			return { text: 'DT9837A hardware, experimental', sim: false };
+		case 'lanxi_emulated':
+			return { text: 'LAN-XI emulator', sim: true };
+		case 'lanxi_real':
+			return { text: 'LAN-XI hardware, experimental', sim: false };
 	}
 }
 

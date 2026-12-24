@@ -105,6 +105,7 @@ impl Service {
             Selection::Sim => RecorderStation::Sim,
             Selection::Ni { .. } => RecorderStation::Ni,
             Selection::Dt9837 { .. } => RecorderStation::Dt9837,
+            Selection::Lanxi { .. } => RecorderStation::Lanxi,
         };
         let r = StationRef {
             kind: selected.kind(),
@@ -316,7 +317,9 @@ impl Service {
                     inner.stations.no_given_plant("Recorder")?;
                     StationPlan::sim(fs_hz)
                 }
-                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+                selected @ (Selection::Ni { .. }
+                | Selection::Dt9837 { .. }
+                | Selection::Lanxi { .. }) => {
                     // Capture only: no output is opened.
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?.without_outputs()
                 }

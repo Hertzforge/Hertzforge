@@ -369,6 +369,13 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
                 text.strip_prefix("verb:").is_some_and(name)
             }
         }
+        "^[0-9]{1,3}([.][0-9]{1,3}){3}(:[0-9]{1,5})?$" => {
+            let digits = |p: &str, most: usize| {
+                (1..=most).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit())
+            };
+            let (ip, port) = text.split_once(':').unwrap_or((text, "0"));
+            ip.split('.').count() == 4 && ip.split('.').all(|p| digits(p, 3)) && digits(port, 5)
+        }
         other => panic!("the schema checker does not implement the pattern {other}"),
     }
 }

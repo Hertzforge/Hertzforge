@@ -114,7 +114,10 @@ pub fn run(kind: BackendKind, ni_devices: &[String]) -> Preflight {
         BackendKind::Ni => {}
         // The simulator holds nothing to reserve. The DT9837A station is reserved
         // when a module builds it, and a refusal there is typed to the operator.
-        BackendKind::Sim | BackendKind::Dt9837 => return Preflight::NotApplicable,
+        // The daemon's configuration refuses a LAN-XI station.
+        BackendKind::Sim | BackendKind::Dt9837 | BackendKind::Lanxi => {
+            return Preflight::NotApplicable
+        }
     }
 
     // ENUMERATE. A driver that is not installed is a distinct answer from a scan that

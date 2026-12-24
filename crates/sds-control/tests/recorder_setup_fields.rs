@@ -407,6 +407,12 @@ fn recorder_derived_values_are_protocols_example_on_ni_at_12800_hz() {
         dt9837.grid_json().get("group_delay_frames"),
         Some(&serde_json::Value::Null)
     );
+    let lanxi = at(16_384.0, RecorderStation::Lanxi);
+    assert_eq!(lanxi.group_delay_frames, None);
+    assert_eq!(
+        lanxi.grid_json().get("group_delay_frames"),
+        Some(&serde_json::Value::Null)
+    );
     let dec4 = parse(&with(example(), "analysis.decimation", json!(4)))
         .unwrap()
         .derive(&t, RecorderStation::Ni, 12_800.0, None);

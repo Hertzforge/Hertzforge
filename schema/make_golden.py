@@ -500,6 +500,22 @@ TEXT_GOLDENS = {
                       'outputs': [{'id': 'DT9837A-1/ao0', 'label': 'ao0'}],
                       'experimental': True},
                  ]},
+                {'kind': 'lanxi', 'title': 'LAN-XI', 'experimental': True, 'available': True,
+                 'unavailable': None, 'scanned_unix': 1793577600,
+                 'addresses': ['192.168.1.20', '192.168.1.21'],
+                 'devices': [
+                     {'id': '192.168.1.20', 'product': '3050-B-040', 'serial': '100123',
+                      'simulated': False, 'parent': None, 'slot': None, 'timing_family': None,
+                      'inputs': [{'id': f'192.168.1.20/ai{k}', 'label': f'ai{k}'}
+                                 for k in range(1, 5)],
+                      'outputs': [], 'experimental': True, 'firmware': '2.10.0.344',
+                      'sample_rates_hz': [131072, 65536, 32768, 16384], 'in_use': None},
+                 ],
+                 'unanswered': [
+                     {'address': '192.168.1.21',
+                      'message': 'no LAN-XI module answers at 192.168.1.21: the connection timed '
+                                 'out. Check that the module is on, and that this computer is on '
+                                 'its network.'}]},
             ],
             'selected': {'kind': 'ni', 'devices': ['cDAQ1Mod1', 'cDAQ1Mod2'],
                          'class': 'ni_real', 'source': 'HARDWARE', 'inputs': 4, 'outputs': 4,

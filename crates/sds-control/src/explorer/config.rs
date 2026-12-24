@@ -51,6 +51,8 @@ pub enum StationFigures {
     Ni,
     /// A DT9837A: the same lookahead, and no group delay stated.
     Dt9837,
+    /// A LAN-XI module: the same, though it has no outputs and a run on one is refused.
+    Lanxi,
 }
 
 impl StationFigures {
@@ -64,13 +66,15 @@ impl StationFigures {
     pub fn lookahead_frames(&self, block_frames: usize) -> u32 {
         match self {
             StationFigures::Sim { lookahead_frames } => *lookahead_frames,
-            StationFigures::Ni | StationFigures::Dt9837 => LOOKAHEAD_BLOCKS * block_frames as u32,
+            StationFigures::Ni | StationFigures::Dt9837 | StationFigures::Lanxi => {
+                LOOKAHEAD_BLOCKS * block_frames as u32
+            }
         }
     }
 
     pub fn group_delay_frames(&self, fs_hz: f64) -> Option<u32> {
         match self {
-            StationFigures::Sim { .. } | StationFigures::Dt9837 => None,
+            StationFigures::Sim { .. } | StationFigures::Dt9837 | StationFigures::Lanxi => None,
             StationFigures::Ni => {
                 Some((NI_GROUP_DELAY_SAMPLES + NI_GROUP_DELAY_FIXED_S * fs_hz).ceil() as u32)
             }

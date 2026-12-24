@@ -19,6 +19,8 @@
 crates/hertzforge-hal               the backend trait every output is written through, its stop and emergency stop
 crates/hertzforge-hal-ni            the hardware backend: output tasks, the stop taper and the zero write
 crates/hertzforge-hal-dt9837        the DT9837A backend: its output ring, the stop taper and the zero write
+crates/hertzforge-lanxi-proto       the LAN-XI wire protocol: what a sample from the module is worth to the loop and the limits, and the commands that set its inputs and stop them
+crates/hertzforge-hal-lanxi         the LAN-XI backend, inputs only: what the loop reads and when a run hears that it stopped being true
 crates/hertzforge-hal-sim           the simulator every drive-path change is proven on before hardware
 crates/hertzforge-station           builds the station a run drives, and refuses mixed or unproven ones
 

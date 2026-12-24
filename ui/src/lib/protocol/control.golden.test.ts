@@ -26,7 +26,7 @@ import type {
 	RandomLogEvent,
 	SessionChanged
 } from './types';
-import { dt9837StationOf, niStationOf } from './types';
+import { dt9837StationOf, lanxiStationOf, niStationOf } from './types';
 
 const golden = (name: string) => fileURLToPath(new URL(`../../../../schema/golden/${name}`, import.meta.url));
 const readBin = (name: string) => new Uint8Array(readFileSync(golden(name)));
@@ -270,10 +270,13 @@ describe('control text goldens', () => {
 
 	it('the station list, channel table and session change match their types', () => {
 		const stations = (readJson('response_station_list.json') as ResponseOk<StationList>).result;
-		expect(stations.stations.map((s) => s.kind)).toEqual(['sim', 'ni', 'dt9837']);
+		expect(stations.stations.map((s) => s.kind)).toEqual(['sim', 'ni', 'dt9837', 'lanxi']);
 		const ni = niStationOf(stations)!;
 		const dt = dt9837StationOf(stations)!;
 		expect(dt.devices.map((d) => [d.id, d.product, d.simulated, d.experimental])).toEqual([['DT9837A-1', 'DT9837A', false, true]]);
+		const lx = lanxiStationOf(stations)!;
+		expect(lx.devices.map((d) => [d.id, d.experimental, d.firmware, d.in_use])).toEqual([['192.168.1.20', true, '2.10.0.344', null]]);
+		expect(lx.unanswered.map((a) => a.address)).toEqual(['192.168.1.21']);
 		expect(ni.devices.map((d) => [d.id, d.parent, d.timing_family])).toEqual([
 			['cDAQ1', null, 'cDAQ1'],
 			['cDAQ1Mod1', 'cDAQ1', 'cDAQ1'],

@@ -171,6 +171,8 @@ pub const TABLE: &[Method] = &[
     m("session.claim", Seat),
     m("session.release", Seat),
     m("station.list", Read),
+    // Which machines on the network the service talks to is a person's choice.
+    m("station.addresses", PersonOnly),
     // Moving between the simulator and hardware is a person's choice.
     m("station.select", PersonOnly),
     m("channels.get", Read),
