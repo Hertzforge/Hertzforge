@@ -1,0 +1,10 @@
+{
+ "type": "request",
+ "id": 223,
+ "method": "model_finder.set_protection",
+ "params": {
+  "protection": "widened_dips",
+  "on": false,
+  "reason": "This article is linear by an earlier model."
+ }
+}

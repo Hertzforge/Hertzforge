@@ -1,0 +1,9 @@
+{
+ "type": "request",
+ "id": 228,
+ "method": "model_finder.frf",
+ "params": {
+  "gauge": 1,
+  "drive": 4
+ }
+}

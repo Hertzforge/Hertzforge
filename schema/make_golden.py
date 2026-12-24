@@ -7043,6 +7043,246 @@ MODAL_TEXT_GOLDENS = {
 }
 
 
+# ---- Model Finder -----------------------------------------------------------------
+
+_MF_FREQS = [30.0, 60.0, 100.0, 150.0, 250.0, 350.0, 450.0, 600.0]
+
+
+def _mf_reference(psd: float) -> dict:
+    """Two controls at one flat PSD, uncorrelated: the packed upper triangle per line."""
+    return {'kind': 'inline', 'freqs_hz': _MF_FREQS, 'n': 2,
+            're': [psd, 0.0, psd] * len(_MF_FREQS), 'im': [0.0] * (3 * len(_MF_FREQS))}
+
+
+MODEL_FINDER_CONFIG = {
+    'title': 'Bracket Model', 'operator': 'A. Operator', 'article': 'Bracket, SN 0007',
+    'channels': {'controls': [{'channel': 1}, {'channel': 2}],
+                 'drives': [{'channel': 4, 'ceiling_vrms': 2.0}, {'channel': 5, 'ceiling_vrms': 2.0}],
+                 'limits': [{'channel': 3, 'ceiling': 0.02}]},
+    'estimation': {'fs_hz': 2048, 'n_pts': 2048},
+    'series': [{'name': 'Acceptance', 'reference': _mf_reference(0.0005)},
+               {'name': 'Qualification', 'reference': _mf_reference(0.002)}],
+    'levels': {'ceiling_percent': 75, 'ladder_db': [-6, -3, 0], 'exposure_budget_s': 120},
+    'identity': {'design': {'name': 'Bracket', 'revision': 'B'}, 'unit': {'serial': '0007'}},
+}
+
+_MF_CEILING_DB = -2.5
+_MF_FULL_RMS = 1.0625
+_MF_START = 1700000000.0
+
+
+def _mf_rms(value: float) -> list[dict]:
+    return [{'channel': c, 'rms': value} for c in (1, 2)]
+
+
+def _mf_row(part: str, level_db: float | None, response_db: float, percent: float,
+            start_s: float, time_s: float, full_s: float, ceiling_s: float) -> dict:
+    return {'part': part, 'level_db': level_db, 'response_db': response_db,
+            'response_percent': percent, 'control_rms': _mf_rms(_MF_FULL_RMS * percent / 100),
+            'start_s': start_s, 'time_s': time_s, 'full_level_s': full_s, 'ceiling_s': ceiling_s}
+
+
+_MF_ROWS = [
+    _mf_row('opening_survey_1', None, -22.5, 7.5, 0.0, 22.0, 0.125, 0.25),
+    _mf_row('opening_survey_2', None, -22.5, 7.5, 22.0, 22.0, 0.125, 0.25),
+    _mf_row('level', -6.0, -8.5, 37.5, 44.0, 37.0, 3.25, 5.75),
+    _mf_row('level', -3.0, -5.5, 53.125, 81.0, 37.0, 6.5, 11.5),
+    _mf_row('level', 0.0, -2.5, 75.0, 118.0, 37.0, 12.875, 23.0),
+    _mf_row('closing_survey', None, -22.5, 7.5, 155.0, 22.0, 0.125, 0.25),
+]
+
+MODEL_FINDER_PLAN = {
+    'grid': {'fs_hz': 2048.0, 'n_pts': 2048, 'df_hz': 1.0, 'band_hz': [30.0, 600.0], 'frame_s': 1.0},
+    'gauges': [{'channel': 1, 'label': 'Base X', 'unit': 'g', 'role': 'control'},
+               {'channel': 2, 'label': 'Base Y', 'unit': 'g', 'role': 'control'},
+               {'channel': 3, 'label': 'Tip', 'unit': 'g', 'role': 'limit'}],
+    'drives': [{'channel': 4, 'label': 'Shaker X', 'ceiling_vrms': 2.0, 'peak_v': 6.0},
+               {'channel': 5, 'label': 'Shaker Y', 'ceiling_vrms': 2.0, 'peak_v': 6.0}],
+    'series': [{'name': 'Acceptance', 'below_highest_db': 6.0, 'control_rms': _mf_rms(0.53125),
+                'shaped_to': False},
+               {'name': 'Qualification', 'below_highest_db': 0.0,
+                'control_rms': _mf_rms(_MF_FULL_RMS), 'shaped_to': True}],
+    'ceiling_percent': 75.0, 'ceiling_db': _MF_CEILING_DB,
+    'burst': {'frames': 32, 'time_s': 37.0, 'entry_db': [-12.0, -6.0, -3.0]},
+    'growth_cap_db': 3.0, 'budget_s': 120.0, 'rows': _MF_ROWS,
+    'time_s': sum(r['time_s'] for r in _MF_ROWS),
+    'full_level_s': sum(r['full_level_s'] for r in _MF_ROWS),
+    'ceiling_s': sum(r['ceiling_s'] for r in _MF_ROWS),
+    'monitors_without_limit': [],
+}
+
+MODEL_FINDER_CHECK = {
+    'ok': True, 'errors': [],
+    'warnings': [{'reason': 'plan_note',
+                  'message': 'A drive has no shaker record: its force, velocity and stroke are '
+                             'not checked.'}],
+    'runs_here': {'allowed': True, 'reason': None, 'message': None}, 'plan': MODEL_FINDER_PLAN,
+}
+
+
+def _mf_protections(dips: dict | None = None) -> dict:
+    return {
+        'measured_limit': {'on': True, 'label': 'Limit on the Measured Response',
+                           'settings': {'cut_db': 2.0, 'hold_db': 1.0, 'early_db': 2.5,
+                                        'false_cut_percent': 1.0}, 'changed': None},
+        'widened_dips': {'on': dips is None, 'label': 'Widened Dips',
+                         'settings': {'shift_percent': 4.0, 'slack_db': 3.0}, 'changed': dips},
+        'neighbor_bound': {'on': True, 'label': 'Bound Against Neighboring Lines',
+                           'settings': {'octaves': 0.375, 'over_db': 10.0}, 'changed': None},
+    }
+
+
+def _mf_burst(n: int, asked_db: float, share: float, verdict: dict, over_db: float) -> dict:
+    at = _MF_FULL_RMS * share
+    return {
+        'n': n, 'asked_db': asked_db, 'response_db': _MF_CEILING_DB + asked_db, 'kind': 'ladder',
+        'outcome': {'what': 'completed', 'message': 'Played to its level.', 'worst': None},
+        'reached_db': asked_db, 'stages_db': [-12.0, -6.0, -3.0, 0.0], 'time_s': 37.0,
+        'ceiling_s': 5.75 * n,
+        'controls': [{'channel': c, 'asked_rms': at, 'predicted_rms': at, 'measured_rms': at * 1.0625,
+                      'error_rms_db': 0.75, 'largest_error_db': -2.5, 'largest_error_hz': 143.0}
+                     for c in (1, 2)],
+        'drives': [{'channel': c, 'rms_v': share, 'ceiling_percent': share * 50} for c in (4, 5)],
+        'headroom': [{'channel': c, 'headroom_db': -over_db, 'hz': 143.0} for c in (1, 2, 3)],
+        'worst_measured': {'over_db': over_db + 1.5, 'channel': 1, 'hz': 143.0, 'frames': 32,
+                           'stage_db': 0.0},
+        'worst_expected': {'over_db': over_db, 'channel': 1, 'hz': 143.0},
+        'lowered_lines': {'neighbor_bound': 4, 'widened_dips': 12, 'growth_cap': 0,
+                          'response_limits': 0},
+        'verdict': verdict,
+    }
+
+
+_MF_SMOOTH = {'what': 'level_dependent', 'label': 'Level Dependent and Smooth',
+              'message': 'The response changed with level, smoothly and within its bounds.',
+              'reasons': ['A resonance moved from 143.0 Hz to 141.0 Hz.'],
+              'error_rms_db': [0.75, 0.75], 'away_rms_db': [0.25, 0.25], 'share_of_bound': 0.5,
+              'half_step': False}
+_MF_ABRUPT = {**_MF_SMOOTH, 'what': 'abrupt', 'label': 'Abrupt',
+              'message': 'The response changed by more than a smooth change with level explains.',
+              'reasons': ['A resonance moved from 141.0 Hz to 134.0 Hz.'], 'share_of_bound': 1.75}
+
+#: `model_finder.status` while an abrupt step holds the run.
+MODEL_FINDER_HELD = {
+    'run_id': 'model-finder-0001', 'title': 'Bracket Model', 'source': 'SIM',
+    'station_class': 'sim', 'state': 'held', 'part': 'climb', 'plan': MODEL_FINDER_PLAN,
+    'ceiling': {'percent': 75.0, 'changed': None}, 'protections': _mf_protections(),
+    'progress': {'next_db': 0.0, 'levels_done': 2, 'levels_planned': 3, 'driven_s': 118.0,
+                 'left_s': 59.0},
+    'surveys': [{'part': 'opening_survey_1', 'started_unix': _MF_START, 'time_s': 22.0, 'ceiling_s': 0.25},
+                {'part': 'opening_survey_2', 'started_unix': _MF_START + 24, 'time_s': 22.0,
+                 'ceiling_s': 0.25}],
+    'repeat': {'reading': 1.5, 'noise': 1.25, 'current_below': 5.0, 'changed_above': 10.0},
+    'bursts': [_mf_burst(1, -6.0, 0.375, _MF_SMOOTH, -6.5), _mf_burst(2, -3.0, 0.53125, _MF_ABRUPT, -3.5)],
+    'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 134.0, 'level_db': -3.0,
+                    'change_percent': -6.25, 'survey_damping_percent': 1.25, 'damping_percent': 2.0,
+                    'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
+                                 {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5},
+                                 {'level_db': -3.0, 'hz': 134.0, 'damping_percent': 2.0}]}],
+    'exposure': {'driven_s': 118.0, 'ceiling_s': 17.75, 'budget_s': 120.0, 'left_s': 102.25,
+                 'highest': [{'channel': 1, 'rms': 0.625}, {'channel': 2, 'rms': 0.625},
+                             {'channel': 3, 'rms': 0.875}]},
+    'hold': {'what': 'abrupt',
+             'message': 'The last step was abrupt. The drives are at zero until a person releases '
+                        'the run.',
+             'reasons': _MF_ABRUPT['reasons'], 'part': 'climb', 'since_unix': _MF_START + 130,
+             'actions': ['continue', 'end_climb']},
+    'closing': None, 'model': None, 'model_problem': None,
+    'record': {'folder': '/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001',
+               'streams': True, 'problem': None},
+    'end': None,
+}
+
+#: The same run finished after a person ended the climb, its model stored.
+MODEL_FINDER_FINISHED = {
+    **MODEL_FINDER_HELD, 'state': 'finished', 'part': None, 'hold': None,
+    'progress': {**MODEL_FINDER_HELD['progress'], 'driven_s': 140.0, 'left_s': 0.0},
+    'surveys': [*MODEL_FINDER_HELD['surveys'],
+                {'part': 'closing_survey', 'started_unix': _MF_START + 200, 'time_s': 22.0,
+                 'ceiling_s': 0.25}],
+    'exposure': {**MODEL_FINDER_HELD['exposure'], 'driven_s': 140.0, 'ceiling_s': 18.0, 'left_s': 102.0},
+    'closing': {'verdict': 'changed', 'label': 'Changed by This Run',
+                'message': 'The closing survey does not match the opening one: the climb changed '
+                           'the article or its setup.',
+                'reading': 24.0, 'current_below': 5.0, 'changed_above': 10.0},
+    'model': {'folder': '/home/operator/Hertzforge_Data/'
+                        '20231114-221320_model_finder_model-finder-0001/model',
+              'content_hash': 'sha256:' + '0f' * 32, 'made_by': 'model_finder',
+              'design': {'name': 'Bracket', 'revision': 'B'}, 'unit': {'serial': '0007'},
+              'levels': 3, 'highest_db': -5.5, 'band_hz': [30.0, 600.0], 'df_hz': 1.0,
+              'stored_unix': _MF_START + 225},
+    'end': {'outcome': 'climb_ended', 'message': 'The climb was ended at a hold.',
+            'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224},
+}
+
+_MF_LINES = [100.0, 143.0, 200.0]
+
+MODEL_FINDER_TEXT_GOLDENS = {
+    'request_model_finder_configure': {
+        'type': 'request', 'id': 220, 'method': 'model_finder.configure',
+        'params': {'config': MODEL_FINDER_CONFIG},
+    },
+    'response_model_finder_validate': {
+        'type': 'response', 'id': 221, 'result': {'check': MODEL_FINDER_CHECK},
+    },
+    'request_model_finder_set_ceiling': {
+        'type': 'request', 'id': 222, 'method': 'model_finder.set_ceiling',
+        'params': {'ceiling_percent': 90, 'reason': 'The qualification level is the one in doubt.'},
+    },
+    'request_model_finder_set_protection': {
+        'type': 'request', 'id': 223, 'method': 'model_finder.set_protection',
+        'params': {'protection': 'widened_dips', 'on': False,
+                   'reason': 'This article is linear by an earlier model.'},
+    },
+    'request_model_finder_arm': {
+        'type': 'request', 'id': 224, 'method': 'model_finder.arm', 'params': {},
+    },
+    'request_model_finder_start': {
+        'type': 'request', 'id': 225, 'method': 'model_finder.start', 'params': {},
+    },
+    'request_model_finder_release': {
+        'type': 'request', 'id': 226, 'method': 'model_finder.release',
+        'params': {'action': 'end_climb', 'reason': 'The joint is to be looked at first.'},
+    },
+    'request_model_finder_stop': {
+        'type': 'request', 'id': 227, 'method': 'model_finder.stop', 'params': {},
+    },
+    'request_model_finder_frf': {
+        'type': 'request', 'id': 228, 'method': 'model_finder.frf', 'params': {'gauge': 1, 'drive': 4},
+    },
+    'response_model_finder_frf': {
+        'type': 'response', 'id': 228,
+        'result': {'run_id': 'model-finder-0001', 'gauge': 1, 'drive': 4, 'unit': 'g/V',
+                   'frequency_hz': _MF_LINES,
+                   'levels': [{'level': k, 'level_db': db, 'magnitude': [0.5, peak, 0.25],
+                               'phase_deg': [0.0, 90.0, 180.0], 'coherence': [1.0, 0.875, 1.0],
+                               'singular_values': [[0.75, peak, 0.5], [0.25, 0.25, 0.125]]}
+                              for k, db, peak in [(0, None, 4.0), (1, -6.0, 3.5), (2, -3.0, 2.0)]]}},
+    'request_model_finder_burst': {
+        'type': 'request', 'id': 229, 'method': 'model_finder.burst', 'params': {'burst': 2, 'gauge': 1},
+    },
+    'response_model_finder_burst': {
+        'type': 'response', 'id': 229,
+        'result': {'run_id': 'model-finder-0001', 'burst': 2, 'gauge': 1, 'unit': 'g²/Hz',
+                   'frequency_hz': _MF_LINES, 'asked': [0.0005] * 3,
+                   'predicted': [0.0005, 0.00025, 0.0005], 'measured': [0.0005, 0.000125, 0.0005],
+                   'limit': [0.002] * 3,
+                   'drives': [{'channel': c, 'psd': [0.001, 0.0001, 0.001]} for c in (4, 5)]}},
+    'event_model_finder_status': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 420, 'data': MODEL_FINDER_HELD,
+    },
+    'event_model_finder_finished': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 431, 'data': MODEL_FINDER_FINISHED,
+    },
+    'response_error_model_finder_simulator_only': {
+        'type': 'response', 'id': 230,
+        'error': {'code': 'refused', 'reason': 'simulator_only',
+                  'message': 'The Model Finder runs only on the simulator. Select the simulator to '
+                             'run it.'},
+    },
+}
+
+
 def _rotation(a: float, b: float, c: float) -> list[list[float]]:
     """Rz(a) Ry(b) Rx(c), a rotation that puts no principal axis along a coordinate axis."""
     ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
@@ -7527,7 +7767,8 @@ def main() -> None:
                           **RECORDER_TEXT_GOLDENS, **MSHOCK_TEXT_GOLDENS, **MSINE_TEXT_GOLDENS,
                           **PLAYBACK_TEXT_GOLDENS, **DRIVE_TEXT_GOLDENS,
                           **ARTICLE_MODEL_TEXT_GOLDENS,
-                          **MODAL_TEXT_GOLDENS, **MTWR_TEXT_GOLDENS}.items():
+                          **MODAL_TEXT_GOLDENS, **MODEL_FINDER_TEXT_GOLDENS,
+                          **MTWR_TEXT_GOLDENS}.items():
         (HERE / f'{name}.json').write_text(
             json.dumps(message, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 
