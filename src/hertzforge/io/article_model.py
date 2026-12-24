@@ -872,6 +872,31 @@ def read(folder: str | os.PathLike) -> ArticleModel:
     return _checked(folder, header, data)
 
 
+def from_parts(header: Mapping[str, Any], data: bytes, folder: str = '') -> ArticleModel:
+    """A model from its two parts, checked as `read` checks a folder's.
+
+    Parameters
+    ----------
+    header : mapping
+        The header, as `model.json` holds it.
+    data : bytes
+        The arrays, as `model.bin` holds them.
+    folder : str, optional
+        Where they are from, which the model then says.
+
+    Returns
+    -------
+    ArticleModel
+        The model, its hashes verified.
+
+    Raises
+    ------
+    ArticleModelError
+        When the format does not let a reader take it, naming what failed.
+    """
+    return _checked(folder, dict(header), bytes(data))
+
+
 def _checked(folder: str, header: dict[str, Any], data: bytes) -> ArticleModel:
     """The model, once every rule of "Reading a Model" holds."""
     if header.get('format') != FORMAT:
@@ -1445,6 +1470,40 @@ def read_ledger(path: str | os.PathLike) -> dict[str, Any]:
         ledger = _parse(f.read(), os.path.basename(path))
     _check_ledger(ledger, os.path.basename(path))
     return ledger
+
+
+def ledger_path(folder: str | os.PathLike) -> str:
+    """Where a model's check ledger is kept: beside the model's folder, under
+    its name."""
+    return os.path.abspath(os.fspath(folder)) + '.ledger.json'
+
+
+def ledger_of(ledger: Mapping[str, Any], model: str) -> dict[str, Any]:
+    """A ledger already parsed, checked as `read_ledger` checks a file's and
+    found to be of `model`, a content hash.
+
+    Parameters
+    ----------
+    ledger : mapping
+        The ledger.
+    model : str
+        The content hash of the model it should belong to.
+
+    Returns
+    -------
+    dict
+        The ledger.
+
+    Raises
+    ------
+    ArticleModelError
+        When it is not a check ledger, or is another model's.
+    """
+    held = dict(ledger)
+    _check_ledger(held, 'the check ledger')
+    _need(held['model'] == model,
+          f'the check ledger is of {held["model"]}, and the model is {model}')
+    return held
 
 
 def _check_ledger(ledger: dict[str, Any], what: str) -> None:

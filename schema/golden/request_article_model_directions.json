@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 74,
+ "method": "article_model.directions",
+ "params": {
+  "object": "Article Model"
+ }
+}

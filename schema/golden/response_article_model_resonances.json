@@ -1,0 +1,51 @@
+{
+ "type": "response",
+ "id": 72,
+ "result": {
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
+  "source": "SIM",
+  "made": true,
+  "levels": [
+   {
+    "level": 0,
+    "reached_db": -13.7457,
+    "state": "found"
+   },
+   {
+    "level": 1,
+    "reached_db": -5.70802,
+    "state": "found"
+   }
+  ],
+  "tracks": [
+   {
+    "mode": 1,
+    "points": [
+     {
+      "level": 0,
+      "reached_db": -13.7457,
+      "f_hz": 96.0,
+      "damping_ratio": 0.08,
+      "change": null
+     },
+     {
+      "level": 1,
+      "reached_db": -5.70802,
+      "f_hz": 94.0,
+      "damping_ratio": 0.085,
+      "change": {
+       "f_hz": -2.0,
+       "f_percent": -2.083333333333337,
+       "damping_ratio": 0.0050000000000000044
+      }
+     }
+    ],
+    "whole": {
+     "f_hz": -2.0,
+     "f_percent": -2.083333333333337,
+     "damping_ratio": 0.0050000000000000044
+    }
+   }
+  ]
+ }
+}

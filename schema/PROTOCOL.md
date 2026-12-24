@@ -1002,12 +1002,17 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` | `{"path","content_hash","verified","ignored","design","unit"?,"channels","station","provenance","grid","storage","level_reference","levels","highest_level","validity"}` |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity"}` |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
 | `article_model.ledger` | `{"path","model"?}` | `{"path","model","newer","verdict","own","entries"}` |
 | `article_model.verdict` | `{"path","model"?}` | `{"path","model","newer","verdict","entry","checks"}` |
+| `article_model.levels` | `{"path"` or `"object","gauge"?,"drive"?}` | `{"content_hash","source","gauge","drive","levels","others","valid_hz","views"}` (binary) |
+| `article_model.resonances` | `{"path"}` or `{"object"}` | `{"content_hash","source","made","levels","tracks"}` |
+| `article_model.exposure` | `{"path"}` or `{"object"}` | `{"content_hash","source","rows","total_s","lower_bound","level_reference"}` |
+| `article_model.directions` | `{"path"}` or `{"object"}` | `{"content_hash","source","levels"}` |
+| `article_model.timeline` | `{"path","ledger"?}` or `{"object"}` | `{"content_hash","source","newer","verdict","verdict_words","own","checks","used"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
@@ -2010,10 +2015,41 @@ its entries may hold members this service does not know. `article_model.verdict`
 `verdict` with that one `entry`, null when there is none, and `checks`, how many entries the ledger
 holds. Neither changes a ledger.
 
-Each refusal is `refused` with its reason; `not_found` is a file or folder that is not there;
-`bad_request` is params of the wrong shape. Golden frames: `request_article_model_*`,
-`response_article_model_read`, `response_article_model_ledger`, `response_article_model_verdict`
-and `response_error_article_model_refused`.
+**Reading a model as its page does.** A model is also an object of a project, of kind
+`article_model` (`docs/hforge-format.md`), which holds its ledger with it. `article_model.read` and
+the five requests here take `object`, its name in the open project, in place of `path`. Each checks
+the model's hashes first, and one that does not match answers nothing but the refusal. Each answers
+the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
+
+- `article_model.levels` draws one `gauge`'s response to one `drive` (channel numbers; the first
+  control and the first drive when left out) at every random level over each other: `views` are the
+  magnitude, the phase and the gauge's multiple coherence, one curve a level, the quietest first,
+  each named as in `levels`. A row of `levels` has the `lines` of the band, how many are
+  `not_formed` (left out of the curves) and on how many a direction is `carried` from an earlier
+  level. `others` are the levels with no spectral matrices, and `valid_hz` is the band the model may
+  be read on.
+- `article_model.resonances` follows each resonance over the levels, by the response reached:
+  `tracks`, each `mode` with its `points` and each point's `change` from the one before (`f_hz`,
+  `f_percent`, `damping_ratio`), and `whole`, from the first to the last. A level's `state` is
+  `found`, `none_found` when its table is empty or `not_made` when it has none; `made` is false when
+  no level has a table, which a client says in place of an empty plot.
+- `article_model.exposure` is the time the article was driven: `rows` for each level and for each
+  survey no level holds (`what` is `opening` or `closing`, at the response of `level`), and
+  `total_s`. `lower_bound` marks a time known only from the averaged record.
+- `article_model.directions` says, for each random level, which drive directions it measured:
+  `strengths`, a row a direction, the strongest first, with the lines it was `measured` on,
+  `carried` on (from which level) and `unknown` on; and `spans`, the runs of lines with one set of
+  `sources` (-1 where not known), null when there are more than 400.
+- `article_model.timeline` is the ledger as a timeline, in words: `checks`, oldest first, each with
+  `when`, `kind_words`, `setup_words`, `verdict_words`, `action_words` and `found`, a sentence for
+  each thing the check found; `verdict` and `own` as `article_model.ledger` has them; and `used`,
+  the tests that took the model up. `ledger` is the ledger's file for a model in a folder, the one
+  beside the folder (`<folder>.ledger.json`) when left out; with none there the model has not been
+  checked.
+
+Each refusal is `refused` with its reason; `not_found` is a file, folder or object that is not
+there; `bad_request` is params of the wrong shape. Golden frames: `request_article_model_*`,
+`response_article_model_*` and `response_error_article_model_refused`.
 
 **Control service**
 

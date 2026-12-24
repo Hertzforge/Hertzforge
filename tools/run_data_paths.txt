@@ -112,6 +112,8 @@ src/hertzforge/io/tables.py                channel and breakpoint tables as file
 src/hertzforge/io/reference_convert.py     writes the controller's reference file from a specification
 src/hertzforge/io/drive_convert.py         writes Playback's drive file from any form the analysis side reads
 src/hertzforge/io/article_model.py         reads and writes an article model and its check ledger
+src/hertzforge/core/article_model.py       an article model and its check ledger, as a project holds them
+src/hertzforge/io/article_model_files.py   brings an article model's folder and its check ledger into a project
 src/hertzforge/io/article_model_convert.py makes an article model of a saved MIMO Random identification and its run's folder
 src/hertzforge/io/setup_convert.py         the one mapping between each control table kind and its analysis object
 src/hertzforge/io/seeds.py                 what an analysis object fills of a test's setup, and its origin
@@ -121,4 +123,5 @@ docs/run-folder.md                         the run folder: what a control run le
 docs/drive-file.md                         the drive file Playback plays: its layout and its provenance
 docs/hforge-format.md#breakpoint_table     how a profile's breakpoint table is stored in a project
 docs/hforge-format.md#test_setup           how a test's setup is stored in a project
+docs/hforge-format.md#article_model        how an article model and its ledger are stored in a project
 docs/hforge-format.md#mimo-random-runs   how a MIMO Random run reaches a project

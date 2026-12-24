@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 
+from .core.article_model import ArticleModel
 from .core.calibration import CalibrationCheck
 from .core.channel_table import ChannelTable
 from .core.data import (
@@ -89,7 +90,7 @@ ObjectGroup = dict[str, Any]
 TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spectrum, Psd,
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
-              RunLogExtract, RunRecord, TestSetup, Report)
+              RunLogExtract, RunRecord, TestSetup, ArticleModel, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -145,7 +146,7 @@ def describe(obj: Any) -> str:
         count = len(obj.entries)
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
-    elif isinstance(obj, (RunRecord, TestSetup)):
+    elif isinstance(obj, (RunRecord, TestSetup, ArticleModel)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -333,6 +334,7 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('run_log_extract', 'run_log_extracts', RunLogExtract),
     ('run_record', 'run_records', RunRecord),
     ('test_setup', 'test_setups', TestSetup),
+    ('article_model', 'article_models', ArticleModel),
     ('report', 'reports', Report),
 )
 
@@ -422,6 +424,8 @@ class Selection:
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 
@@ -605,6 +609,8 @@ class Project(dict):
         run_records: list[RunRecord]
         test_setup: TestSetup
         test_setups: list[TestSetup]
+        article_model: ArticleModel
+        article_models: list[ArticleModel]
         report: Report
         reports: list[Report]
 

@@ -6818,6 +6818,7 @@ def _article_model_summary() -> dict:
         'ignored': [], 'design': model['identity']['design'], 'unit': model['identity']['unit'],
         'channels': model['identity']['setup']['channels'],
         'station': model['identity']['setup']['station'],
+        'declared': model['identity']['setup']['declared'],
         **{key: model[key] for key in ('provenance', 'grid', 'storage', 'level_reference')},
         'levels': [{'level': i, 'kind': level['signal']['kind'],
                     **{key: level[key] for key in ('reached', 'asked_db', 'drive_rms_v',
@@ -6833,6 +6834,96 @@ _MODEL_LEDGER = '/Users/someone/tests/bracket/checks.json'
 def _model_ledger() -> dict:
     """The golden check ledger, written as the golden model is."""
     return json.loads((HERE / 'model_ledger.json').read_text(encoding='utf-8'))
+
+
+_MODEL_HEAD = {'content_hash': _model_ledger()['model'], 'source': 'SIM'}
+
+
+def _article_model_resonances() -> dict:
+    """The golden model's one resonance, 96 Hz at the first level and 94 Hz at the second."""
+    levels = json.loads((HERE / 'article_model' / 'model.json').read_text(
+        encoding='utf-8'))['levels']
+    reached = [level['reached']['overall_db'] for level in levels]
+    change = {'f_hz': -2.0, 'f_percent': 100.0 * (94.0 / 96.0 - 1.0),
+              'damping_ratio': 0.085 - 0.08}
+    return {**_MODEL_HEAD, 'made': True,
+            'levels': [{'level': i, 'reached_db': db, 'state': 'found'}
+                       for i, db in enumerate(reached)],
+            'tracks': [{'mode': 1, 'points': [
+                {'level': 0, 'reached_db': reached[0], 'f_hz': 96.0, 'damping_ratio': 0.08,
+                 'change': None},
+                {'level': 1, 'reached_db': reached[1], 'f_hz': 94.0, 'damping_ratio': 0.085,
+                 'change': change}], 'whole': change}]}
+
+
+def _article_model_exposure() -> dict:
+    """The golden model's two levels, its second opening survey and its closing one, which no
+    level holds: 4.125 s each."""
+    model = json.loads((HERE / 'article_model' / 'model.json').read_text(encoding='utf-8'))
+    rows = [{'what': 'level', 'level': i, 'time_at_level_s': 4.125, 'lower_bound': False,
+             'kind': level['signal']['kind'], 'asked_db': level.get('asked_db'),
+             'reached_db': level['reached']['overall_db'], 'statistic': 'band_rms',
+             'gauges': level['reached']['gauges'], 'drive_rms_v': level['drive_rms_v']}
+            for i, level in enumerate(model['levels'])]
+    rows += [{'what': what, 'level': 0, 'time_at_level_s': 4.125, 'lower_bound': False}
+             for what in ('opening', 'closing')]
+    return {**_MODEL_HEAD, 'rows': rows, 'total_s': 16.5, 'lower_bound': False,
+            'level_reference': model['level_reference']}
+
+
+def _article_model_directions() -> dict:
+    """The golden model's 20 lines, 24 to 176 Hz: level 0 drives both directions, level 1 one."""
+    model = json.loads((HERE / 'article_model' / 'model.json').read_text(encoding='utf-8'))
+    measured = {'measured': 20, 'carried': [], 'unknown': 0}
+    carried = {'measured': 0, 'carried': [{'level': 0, 'lines': 20}], 'unknown': 0}
+    return {**_MODEL_HEAD, 'levels': [
+        {'level': i, 'reached_db': level['reached']['overall_db'], 'lines': 20,
+         'strengths': [measured, (measured, carried)[i]],
+         'spans': [{'low_hz': 24.0, 'high_hz': 176.0, 'sources': [i, 0]}]}
+        for i, level in enumerate(model['levels'])]}
+
+
+def _article_model_timeline() -> dict:
+    """The golden ledger's four checks in words."""
+    said = [
+        ('2026-12-23 04:26 UTC', 'Opening Survey, Repeated', 'Same unit and setup', 'Current',
+         'Recorded', ['The worst third-octave band reads 0.021, at 100 Hz.',
+                      'The gates are 0.063 and 0.147.']),
+        ('2026-12-23 04:27 UTC', 'Closing Survey', 'Same unit and setup', 'Current',
+         'Recorded', ['The worst third-octave band reads 0.025, at 100 Hz.',
+                      'The gates are 0.063 and 0.147.']),
+        ('2026-12-24 04:26 UTC', 'Before a Test', 'Same unit and setup', 'Drifted',
+         'The test ran its own level ladder', [
+             'The worst third-octave band reads 0.090, at 100 Hz.',
+             'The worst gauge by itself, channel 3, reads 0.120, at 100 Hz.',
+             'The gates are 0.063 and 0.147.',
+             'Resonance 1 went from 96 to 95.4 Hz (-0.62%).',
+             ('A resonance moved: the article or its fixture (channel 1 at 201Z+, channel 3 at '
+              '103Y+; resonance 1).'),
+             'A gauge could be judged on too few lines (channel 2 at 102X+).',
+             'The change is in one third-octave band, at 100 Hz.']),
+        ('2026-12-25 04:26 UTC', 'Before a Test', 'Another unit', 'Compared Only',
+         'The test ran its own level ladder', [
+             'The worst third-octave band reads 0.190, at 100 Hz.',
+             'The gates are 0.063 and 0.147.', 'A resonance appeared at 150 Hz.',
+             'A resonance appeared: the article or its fixture.'])]
+    checks = []
+    for entry, (when, kind, setup, verdict, action, found) in zip(
+            _model_ledger()['entries'], said, strict=True):
+        reading = entry['reading']
+        checks.append({
+            'seq': entry['seq'], 'time': entry['time'], 'when': when, 'kind': entry['kind'],
+            'kind_words': kind, 'source': 'SIM', 'run': entry['run'], 'setup': entry['setup'],
+            'setup_words': setup, 'unit_serial': entry['checked']['unit_serial'],
+            'declared_by': None, 'verdict': entry['verdict'], 'verdict_words': verdict,
+            'found': found, 'action': entry['action']['kind'], 'action_words': action,
+            'child_model': entry['action'].get('child_model'), 'person': None, 'note': None,
+            'reading': {'worst_third_octave': reading['worst_third_octave'],
+                        'worst_gauge': reading.get('worst_gauge'),
+                        'whole_band_median': reading['whole_band_median'],
+                        'current_below': 0.063, 'changed_above': 0.147}})
+    return {**_MODEL_HEAD, 'newer': False, 'verdict': 'drifted', 'verdict_words': 'Drifted',
+            'own': 3, 'checks': checks, 'used': []}
 
 
 ARTICLE_MODEL_TEXT_GOLDENS = {
@@ -6877,6 +6968,38 @@ ARTICLE_MODEL_TEXT_GOLDENS = {
         'type': 'response', 'id': 70,
         'result': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model'], 'newer': False,
                    'verdict': 'drifted', 'entry': _model_ledger()['entries'][2], 'checks': 4},
+    },
+    'request_article_model_levels': {
+        'type': 'request', 'id': 71, 'method': 'article_model.levels',
+        'params': {'object': 'Article Model', 'gauge': 3, 'drive': 4},
+    },
+    'request_article_model_resonances': {
+        'type': 'request', 'id': 72, 'method': 'article_model.resonances',
+        'params': {'object': 'Article Model'},
+    },
+    'response_article_model_resonances': {
+        'type': 'response', 'id': 72, 'result': _article_model_resonances(),
+    },
+    'request_article_model_exposure': {
+        'type': 'request', 'id': 73, 'method': 'article_model.exposure',
+        'params': {'object': 'Article Model'},
+    },
+    'response_article_model_exposure': {
+        'type': 'response', 'id': 73, 'result': _article_model_exposure(),
+    },
+    'request_article_model_directions': {
+        'type': 'request', 'id': 74, 'method': 'article_model.directions',
+        'params': {'object': 'Article Model'},
+    },
+    'response_article_model_directions': {
+        'type': 'response', 'id': 74, 'result': _article_model_directions(),
+    },
+    'request_article_model_timeline': {
+        'type': 'request', 'id': 75, 'method': 'article_model.timeline',
+        'params': {'path': _MODEL_FOLDER, 'ledger': _MODEL_LEDGER},
+    },
+    'response_article_model_timeline': {
+        'type': 'response', 'id': 75, 'result': _article_model_timeline(),
     },
     'response_error_article_model_refused': {
         'type': 'response', 'id': 67,

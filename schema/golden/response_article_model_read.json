@@ -87,6 +87,26 @@
    "kind": "sim",
    "devices": []
   },
+  "declared": {
+   "fixture": {
+    "name": "Example Plate"
+   },
+   "mounting": {
+    "fasteners": "Four M8",
+    "torque": "20 N m",
+    "orientation": "Upright"
+   },
+   "amplifier_gains": [
+    {
+     "channel": 4,
+     "setting": "20 dB"
+    },
+    {
+     "channel": 5,
+     "setting": "20 dB"
+    }
+   ]
+  },
   "provenance": {
    "source": "SIM",
    "made_by": "model_finder",

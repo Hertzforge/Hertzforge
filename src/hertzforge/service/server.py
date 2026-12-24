@@ -1138,8 +1138,15 @@ class Connection:
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
             elif method in article_models.ARTICLE_MODEL_METHODS:
-                # a model by its path needs nothing of the connection
-                result = await self.service.in_worker(article_models.request, method, params)
+                # a model by its path needs nothing of the connection; one in the
+                # open project is read under its lock
+                if article_models.needs_project(params):
+                    async with self.project_lock:
+                        project = self.project.project if self.project is not None else None
+                        result = await self.service.in_worker(article_models.request, method,
+                                                              params, project)
+                else:
+                    result = await self.service.in_worker(article_models.request, method, params)
                 frame = await self.service.in_worker(
                     frames.pack, {'type': 'response', 'id': ident, 'result': result})
             elif method in fitting.FIT_METHODS:

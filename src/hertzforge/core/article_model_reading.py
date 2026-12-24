@@ -1,0 +1,350 @@
+"""What an article model says, worked out for a reader: how each resonance
+moved with level, what the measurement cost the article, which drive
+directions each level measured, and the checks made of it as a timeline.
+
+The analysis service's `article_model.*` answers and the report's sections are
+both made from these, so the page and the report say the same thing in the
+same words. Everything here is read from the model and its ledger; nothing is
+judged again. A verdict is the ledger's own.
+"""
+
+from __future__ import annotations
+
+import datetime
+import itertools
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from ..io.article_model import ArticleModel
+
+#: each verdict in words, as the run screens say it
+VERDICTS = {'current': 'Current', 'drifted': 'Drifted', 'changed': 'Changed',
+            'not_judged_setup': 'Not Judged (Setup)', 'not_judged_burst': 'Not Judged (Burst)',
+            'compared_only': 'Compared Only'}
+
+#: when a check was made
+KINDS = {'opening_repeat': 'Opening Survey, Repeated', 'before_test': 'Before a Test',
+         'after_test': 'After a Test', 'closing': 'Closing Survey'}
+
+#: the unit and setup that was checked, against the model's
+SETUPS = {'same': 'Same unit and setup', 'remounted': 'Same unit, re-mounted',
+          'other_unit': 'Another unit', 'partial': 'Only part of the setup matches'}
+
+#: what was done about a check
+ACTIONS = {'recorded': 'Recorded', 'model_used': 'The test used the model',
+           'ladder_run': 'The test ran its own level ladder',
+           'burst_refresh': 'One louder burst was measured in place of the model',
+           'burst_repeated': 'The check was run again', 'stopped_for_person':
+           'The run stopped for a person', 'accepted_by_person': 'A person let the run go on'}
+
+#: what a change looks like, as the run screens say it
+PATTERNS = {
+    'resonance_moved': 'A resonance moved: the article or its fixture',
+    'resonance_appeared': 'A resonance appeared: the article or its fixture',
+    'resonance_gone': 'A resonance is gone: the article or its fixture',
+    'damping_changed': 'A resonance kept its frequency and its damping changed: the article or '
+                       'its fixture',
+    'common_gain': 'One gain explains the change: the input, not the article',
+    'one_gauge': 'One gauge disagrees with the rest: that sensor, its cable or its mounting',
+    'low_frequency_disagreement': 'The low frequencies disagree: a sensor or the mounting',
+    'delay_changed': 'The delay changed: the front end or its configuration',
+    'gauge_missing': 'A gauge is missing', 'gauge_saturated': 'A gauge clipped',
+    'coherence_lost': 'Coherence was lost',
+    'gauge_not_judged': 'A gauge could be judged on too few lines',
+    'unsorted': 'The change fits none of the known patterns'}
+
+#: how a model was made
+MADE = {'model_finder': 'By a survey made for the model',
+        'stored_from_test': 'Stored from a test',
+        'converted': 'Converted from a saved identification',
+        'computed': "Worked out from a structure's definition, not measured"}
+
+#: the actions of a test that took the model up
+USED = ('model_used', 'accepted_by_person')
+
+
+def _words(table: Mapping[str, str], key: Any) -> str:
+    """A code's words; a code of a later version reads as itself."""
+    return table.get(key, str(key).replace('_', ' ').capitalize())
+
+
+def moment(time: Mapping[str, Any]) -> str:
+    """A stored time as the clock read where it was written, with its offset;
+    in UTC when the offset is not stored."""
+    offset = time.get('utc_offset_s')
+    zone = datetime.timezone(datetime.timedelta(seconds=offset or 0))
+    return datetime.datetime.fromtimestamp(time['unix'], zone).strftime(
+        '%Y-%m-%d %H:%M ' + ('UTC' if not offset else 'UTC%z'))
+
+
+def made_words(model: ArticleModel) -> str:
+    """How the model was made, and on what."""
+    held = model.header['provenance']
+    on = ('' if held['made_by'] == 'computed' else
+          ', on the simulator' if held['source'] == 'SIM' else ', on hardware')
+    return _words(MADE, held['made_by']) + on
+
+
+# --- resonances against level -----------------------------------------------------
+
+
+def resonance_tracks(model: ArticleModel) -> dict[str, Any]:
+    """Each resonance's frequency and damping at each level it was found at,
+    the quietest level first, and its change from the level before.
+
+    Levels are taken in the order of the response they reached, not of
+    measurement. A level with no overall response (sine and pulse) comes after
+    the ones that have one. `state` tells the two ways a level can have no
+    resonances apart: `not_made` when no table was made there, `none_found`
+    when one was and it is empty.
+
+    Parameters
+    ----------
+    model : hertzforge.io.article_model.ArticleModel
+        The model.
+
+    Returns
+    -------
+    dict
+        `made`, whether any level has a table; `levels`, each with its
+        `level`, `reached_db` and `state`; and `tracks`, by mode, each with its
+        `mode`, `points` and `whole`, the change from its first point to its
+        last (None for a single point).
+    """
+    levels = [{'level': i, 'reached_db': level['reached'].get('overall_db'),
+               'state': ('not_made' if 'resonances' not in level else
+                         'found' if level['resonances'] else 'none_found')}
+              for i, level in enumerate(model.levels)]
+    levels.sort(key=lambda row: (row['reached_db'] is None, row['reached_db'] or 0.0,
+                                 row['level']))
+    points: dict[int, list[dict[str, Any]]] = {}
+    for row in levels:
+        for found in model.levels[row['level']].get('resonances', ()):
+            held = points.setdefault(int(found['mode']), [])
+            held.append({'level': row['level'], 'reached_db': row['reached_db'],
+                         'f_hz': found['f_hz'], 'damping_ratio': found['damping_ratio'],
+                         'change': _change(held[-1], found) if held else None})
+    tracks = [{'mode': mode, 'points': held,
+               'whole': _change(held[0], held[-1]) if len(held) > 1 else None}
+              for mode, held in points.items()]
+    tracks.sort(key=lambda track: (track['points'][0]['f_hz'], track['mode']))
+    return {'made': any(row['state'] != 'not_made' for row in levels), 'levels': levels,
+            'tracks': tracks}
+
+
+def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, float]:
+    return {'f_hz': now['f_hz'] - before['f_hz'],
+            'f_percent': 100.0 * (now['f_hz'] / before['f_hz'] - 1.0),
+            'damping_ratio': now['damping_ratio'] - before['damping_ratio']}
+
+
+# --- what the measurement cost ----------------------------------------------------
+
+
+def exposure(model: ArticleModel) -> dict[str, Any]:
+    """The time the article was driven to make the model, a row for each level
+    and for each survey no level holds.
+
+    A survey kept as a level is that level's time and is not counted twice. A
+    time worked out from the averaged record alone is a lower bound, and so is
+    the total it goes into.
+
+    Parameters
+    ----------
+    model : hertzforge.io.article_model.ArticleModel
+        The model.
+
+    Returns
+    -------
+    dict
+        `rows`, `total_s` and `lower_bound`. A row has `what` (`level`,
+        `opening` or `closing`), `level` (for a survey, the level at whose
+        response it ran), `time_at_level_s`, `lower_bound`, and for a level its
+        `kind`, `asked_db`, `reached_db`, `statistic`, `gauges` and
+        `drive_rms_v`.
+    """
+    rows: list[dict[str, Any]] = []
+    for i, level in enumerate(model.levels):
+        reached = level['reached']
+        rows.append({'what': 'level', 'level': i, 'time_at_level_s': level['time_at_level_s'],
+                     'lower_bound': level['time_basis'] != 'measured',
+                     'kind': level['signal']['kind'], 'asked_db': level.get('asked_db'),
+                     'reached_db': reached.get('overall_db'), 'statistic': reached['statistic'],
+                     'gauges': reached['gauges'], 'drive_rms_v': level['drive_rms_v']})
+    surveys = model.header.get('surveys', {})
+    held = [('opening', survey) for survey in surveys.get('opening', ())]
+    held += [('closing', surveys['closing'])] if 'closing' in surveys else []
+    rows += [{'what': what, 'level': surveys['reference_level'],
+              'time_at_level_s': survey['time_at_level_s'], 'lower_bound': False}
+             for what, survey in held if 'level' not in survey]
+    return {'rows': rows, 'total_s': float(sum(row['time_at_level_s'] for row in rows)),
+            'lower_bound': any(row['lower_bound'] for row in rows)}
+
+
+# --- which directions were measured -----------------------------------------------
+
+#: the most spans of lines a level's record is given in
+SPANS = 400
+
+
+def directions(model: ArticleModel) -> list[dict[str, Any]]:
+    """For each random level, which drive directions it measured, line by line.
+
+    Parameters
+    ----------
+    model : hertzforge.io.article_model.ArticleModel
+        The model.
+
+    Returns
+    -------
+    list of dict
+        A row for each random level, its `level`, `reached_db`, and by
+        direction, the strongest first, `strengths`: how many lines it was
+        `measured` on, how many it is `carried` on (by the level it is from)
+        and how many it is `unknown` on. `spans` are the runs of lines on which
+        every direction has one source: `low_hz`, `high_hz` and `sources`, the
+        level each direction is from, -1 where it is not known. `spans` is None
+        past `SPANS` of them, where a list would say nothing.
+    """
+    out = []
+    for level in model.random_levels:
+        source = model.response(level).source
+        x = model.frequency
+        cuts = [0, *(np.flatnonzero(np.any(np.diff(source, axis=0) != 0, axis=1)) + 1),
+                len(source)]
+        spans = [{'low_hz': float(x[a]), 'high_hz': float(x[b - 1]),
+                  'sources': [int(s) for s in source[a]]}
+                 for a, b in itertools.pairwise(cuts)]
+        strengths = []
+        for j in range(source.shape[1]):
+            column = source[:, j]
+            others = [int(s) for s in np.unique(column) if s >= 0 and s != level]
+            strengths.append({'measured': int(np.count_nonzero(column == level)),
+                              'carried': [{'level': s, 'lines': int(np.count_nonzero(column == s))}
+                                          for s in others],
+                              'unknown': int(np.count_nonzero(column < 0))})
+        out.append({'level': level, 'reached_db': model.overall_db(level), 'lines': len(source),
+                    'strengths': strengths, 'spans': spans if len(spans) <= SPANS else None})
+    return out
+
+
+# --- the checks, as a timeline ----------------------------------------------------
+
+
+def timeline(ledger: Mapping[str, Any]) -> dict[str, Any]:
+    """The checks made of a model, oldest first, each in words.
+
+    Parameters
+    ----------
+    ledger : mapping
+        The model's check ledger, checked.
+
+    Returns
+    -------
+    dict
+        `verdict` and `verdict_words`, the model's last own verdict (None when
+        it has not been checked on its own unit and setup); `own`, that
+        entry's `seq`; `checks`; and `used`, the tests that took the model up.
+    """
+    from ..io.article_model import last_own
+
+    last = last_own(ledger)
+    checks = [_check(entry) for entry in ledger['entries']]
+    used = [{'seq': entry['seq'], 'time': entry['time'], 'when': moment(entry['time']),
+             'run': entry['run'], 'source': entry['source'],
+             'person': entry['action'].get('person')}
+            for entry in ledger['entries'] if entry['action']['kind'] in USED]
+    return {'verdict': None if last is None else last['verdict'],
+            'verdict_words': None if last is None else _words(VERDICTS, last['verdict']),
+            'own': None if last is None else last['seq'], 'checks': checks, 'used': used}
+
+
+def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
+    action = entry['action']
+    out = {'seq': entry['seq'], 'time': entry['time'], 'when': moment(entry['time']),
+           'kind': entry['kind'], 'kind_words': _words(KINDS, entry['kind']),
+           'source': entry['source'], 'run': entry['run'], 'setup': entry['setup'],
+           'setup_words': _words(SETUPS, entry['setup']),
+           'unit_serial': entry.get('checked', {}).get('unit_serial'),
+           'declared_by': entry.get('declared_by'), 'verdict': entry['verdict'],
+           'verdict_words': _words(VERDICTS, entry['verdict']), 'found': found(entry),
+           'action': action['kind'], 'action_words': _words(ACTIONS, action['kind']),
+           'child_model': action.get('child_model'), 'person': action.get('person'),
+           'note': action.get('note'), 'reading': None}
+    if 'reading' in entry:
+        reading = entry['reading']
+        out['reading'] = {'worst_third_octave': reading['worst_third_octave'],
+                          'worst_gauge': reading.get('worst_gauge'),
+                          'whole_band_median': reading['whole_band_median'],
+                          'current_below': entry['gates']['current_below'],
+                          'changed_above': entry['gates']['changed_above']}
+    return out
+
+
+def found(entry: Mapping[str, Any]) -> list[str]:
+    """What a check found, a sentence for each thing: how far off it read,
+    what the change looks like and how far it reaches."""
+    said: list[str] = []
+    reading = entry.get('reading')
+    if reading is not None:
+        worst, gauge = reading['worst_third_octave'], reading.get('worst_gauge')
+        gates = entry['gates']
+        said.append(f'The worst third-octave band reads {worst["value"]:.3f}, at '
+                    f'{worst["center_hz"]:g} Hz.')
+        if gauge is not None:
+            said.append(f'The worst gauge by itself, channel {gauge["channel"]}, reads '
+                        f'{gauge["value"]:.3f}, at {gauge["center_hz"]:g} Hz.')
+        said.append(f'The gates are {gates["current_below"]:g} and {gates["changed_above"]:g}.')
+        said += [f'Resonance {row["mode"]} went from {row["f_before_hz"]:.5g} to '
+                 f'{row["f_after_hz"]:.5g} Hz ({row["shift_percent"]:+.2f}%).'
+                 for row in reading['resonance_shifts'] if row.get('moved')]
+        said += [f'A resonance appeared at {row["f_hz"]:.5g} Hz.'
+                 for row in reading['resonances_appeared']]
+        said += [f'Resonance {row["mode"]}, at {row["f_hz"]:.5g} Hz, is gone.'
+                 for row in reading['resonances_gone']]
+    said += [_pattern(row) for row in entry['sorting']]
+    reach = _extent(entry.get('extent'))
+    return [*said, reach] if reach else said
+
+
+def _gauge(gauge: Mapping[str, Any]) -> str:
+    at = f' at {gauge["node"]}{gauge["direction"]}' if 'node' in gauge else ''
+    return f'channel {gauge["channel"]}{at}'
+
+
+def _pattern(row: Mapping[str, Any]) -> str:
+    more = []
+    if row.get('gauges'):
+        more.append(', '.join(_gauge(gauge) for gauge in row['gauges']))
+    if row.get('modes'):
+        modes: Sequence[int] = row['modes']
+        more.append(f'resonance{"s" * (len(modes) != 1)} {", ".join(map(str, modes))}')
+    if 'gain_change_db' in row:
+        more.append(f'{row["gain_change_db"]:+.2f} dB')
+    if 'delay_change_s' in row:
+        more.append(f'{row["delay_change_s"] * 1e6:.3g} microseconds')
+    if row.get('note'):
+        more.append(row['note'])
+    return _words(PATTERNS, row['pattern']) + (f' ({"; ".join(more)})' if more else '') + '.'
+
+
+def _extent(extent: Mapping[str, Any] | None) -> str | None:
+    kind = (extent or {}).get('kind')
+    if extent is None or kind is None:
+        return None
+    if kind == 'nowhere':
+        return 'The change is under the lower gate everywhere, or no more than noise.'
+    if kind == 'one_gauge':
+        return f'The change is on one gauge: {_gauge(extent["gauge"])}.'
+    if kind == 'one_drive':
+        return f'The change is from one drive: channel {extent["drive"]}.'
+    if kind == 'one_band':
+        low, high = extent['first_center_hz'], extent['last_center_hz']
+        return (f'The change is in one third-octave band, at {low:g} Hz.' if low == high else
+                f'The change is in one part of the band, {low:g} to {high:g} Hz.')
+    if kind == 'everywhere':
+        return 'The change is wider than one gauge, one drive or one part of the band.'
+    return None

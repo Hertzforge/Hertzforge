@@ -28,6 +28,15 @@ GOLDENS = {'request_article_model_read': ('params', 'articleModelReadParams'),
            'response_article_model_ledger': ('result', 'articleModelLedger'),
            'request_article_model_verdict': ('params', 'articleModelLedgerParams'),
            'response_article_model_verdict': ('result', 'articleModelVerdict'),
+           'request_article_model_levels': ('params', 'articleModelLevelsParams'),
+           'request_article_model_resonances': ('params', 'articleModelReadParams'),
+           'response_article_model_resonances': ('result', 'articleModelResonances'),
+           'request_article_model_exposure': ('params', 'articleModelReadParams'),
+           'response_article_model_exposure': ('result', 'articleModelExposure'),
+           'request_article_model_directions': ('params', 'articleModelReadParams'),
+           'response_article_model_directions': ('result', 'articleModelDirections'),
+           'request_article_model_timeline': ('params', 'articleModelTimelineParams'),
+           'response_article_model_timeline': ('result', 'articleModelTimeline'),
            'response_error_article_model_refused': (None, None)}
 LEDGER = str(GOLDEN / 'model_ledger.json')
 MODEL = str(GOLDEN / 'article_model')
@@ -173,7 +182,120 @@ def test_a_spoiled_model_is_refused(tmp_path):
     assert said['error']['code'] == 'refused' and 'model.bin' in said['error']['message']
 
 
+def _project(**changed):
+    """A project holding the golden model as `Article Model`."""
+    from hertzforge import Project
+    from hertzforge.core.article_model import ArticleModel
+
+    project = Project('Bracket')
+    held = {'header': json.loads((GOLDEN / 'article_model' / 'model.json').read_text()),
+            'block': (GOLDEN / 'article_model' / 'model.bin').read_bytes(),
+            'ledger': json.loads((GOLDEN / 'model_ledger.json').read_text()), **changed}
+    project.add('Article Model', ArticleModel(**held))
+    return project
+
+
+@pytest.mark.parametrize('name', ['resonances', 'exposure', 'directions', 'timeline'])
+def test_what_the_page_reads_is_as_the_goldens_say(name, validate):
+    whole = _golden(f'response_article_model_{name}')['result']
+    by_path = {'path': MODEL, **({'ledger': LEDGER} if name == 'timeline' else {})}
+    (said,) = _ask((f'article_model.{name}', by_path))
+    validate(said['result'], _article_schema(name))
+    assert said['result'] == whole
+    # and the same of the one the project holds, whose ledger is with it
+    assert request(f'article_model.{name}', {'object': 'Article Model'}, _project()) == whole
+
+
+def _article_schema(name):
+    return f'articleModel{name.capitalize()}'
+
+
+def test_the_models_of_the_open_project_are_read_over_the_socket(tmp_path, validate):
+    path = _project().save(tmp_path / 'bracket.hforge')
+    opened, shown, read, drawn = _ask(
+        ('project.open', {'path': str(path)}), ('project.show', {'objects': ['Article Model']}),
+        ('article_model.read', {'object': 'Article Model'}),
+        ('article_model.levels', _golden('request_article_model_levels')['params']))
+    (entry,) = opened['result']['objects']
+    assert (entry['kind'], entry['holds']) == (
+        'article_model', 'Example Bracket, 3 gauges, 2 drives, 2 levels')
+    rows = {row['label']: row['value'] for row in shown['result']['views'][0]['rows']}
+    assert rows['Last Check'] == 'Drifted' and rows['Unit'] == '001'
+    validate(read['result'], 'articleModelSummary')
+    assert read['result']['object'] == 'Article Model' and 'path' not in read['result']
+    result = drawn['result']
+    validate({**result, 'views': []}, 'articleModelLevels')
+    assert (result['gauge'], result['drive'], result['valid_hz']) == (3, 4, [24.0, 176.0])
+    model = article_model.read(MODEL)
+    size, phase, coherence = result['views']
+    assert [s['name'] for s in size['series']] == [row['name'] for row in result['levels']] == [
+        'Level 0, -13.7 dB', 'Level 1, -5.7 dB']
+    assert [row['carried'] for row in result['levels']] == [0, 20]
+    for level in (0, 1):
+        frf = model.response(level).frf[:, 2, 0]
+        assert np.allclose(size['series'][level]['y'], np.abs(frf))
+        assert np.allclose(phase['series'][level]['y'], np.degrees(np.angle(frf)))
+        assert np.allclose(coherence['series'][level]['y'],
+                           model.multiple_coherence(level)[:, 2])
+
+
+def test_levels_with_no_matrices_and_a_gauge_with_no_autospectrum_are_told():
+    path = str(GOLDEN / 'article_model_partial')
+    model = article_model.read(path)
+    said = request('article_model.levels', {'path': path})
+    assert [row['kind'] for row in said['others']] == ['sine_detail', 'pulse']
+    assert {row['level']: row['not_formed'] for row in said['levels']} == {
+        i: int((~model.response(i).complete).sum()) for i in model.random_levels}
+    assert any(row['not_formed'] for row in said['levels'])
+    # quietest first
+    reached = [row['reached_db'] for row in said['levels']]
+    assert reached == sorted(reached)
+    blind = [row['channel'] for k, row in enumerate(model.gauges)
+             if not any(np.isfinite(model.multiple_coherence(i)[:, k]).any()
+                        for i in model.random_levels)]
+    assert blind
+    alone = request('article_model.levels', {'path': path, 'gauge': blind[0]})
+    assert [view['title'].split(',')[0] for view in alone['views']] == ['Frequency Response',
+                                                                      'Phase']
+
+
+def test_an_altered_model_in_the_project_answers_nothing_but_the_refusal():
+    block = bytearray((GOLDEN / 'article_model' / 'model.bin').read_bytes())
+    block[100] ^= 1
+    project = _project(block=bytes(block))
+    for name in ('read', 'levels', 'resonances', 'exposure', 'directions', 'timeline'):
+        with pytest.raises(ProtocolError) as said:
+            request(f'article_model.{name}', {'object': 'Article Model'}, project)
+        assert said.value.code == 'refused' and 'is not what was written' in said.value.message
+
+
+def test_a_model_in_a_folder_with_no_ledger_has_not_been_checked(tmp_path):
+    folder = shutil.copytree(MODEL, tmp_path / 'model')
+    assert request('article_model.timeline', {'path': str(folder)})['checks'] == []
+    shutil.copy(LEDGER, article_model.ledger_path(folder))
+    assert request('article_model.timeline', {'path': str(folder)})['own'] == 3
+
+
+@pytest.mark.parametrize('params, project, code, message', [
+    ({'object': 'Article Model'}, False, 'refused', 'no project is open'),
+    ({'object': 'Nothing'}, True, 'not_found', "no object 'Nothing'"),
+    ({'object': 'Plate'}, True, 'refused', 'Plate is not an article model'),
+    ({'object': 'Article Model', 'path': MODEL}, True, 'bad_request', 'not both'),
+    ({'object': 'Article Model', 'ledger': LEDGER}, True, 'bad_request', 'keeps its own'),
+])
+def test_what_a_client_asking_of_the_project_is_refused(params, project, code, message):
+    from hertzforge.core.report import Report
+
+    held = _project() if project else None
+    if held is not None:
+        held.add('Plate', Report('Plate'))
+    with pytest.raises(ProtocolError) as said:
+        request('article_model.timeline', params, held)
+    assert said.value.code == code and message in said.value.message
+
+
 @pytest.mark.parametrize('method, params, code, message', [
+    ('article_model.levels', {'path': MODEL, 'gauge': 4}, 'refused', 'no gauge on channel 4'),
     ('article_model.read', None, 'bad_request', 'must be an object'),
     ('article_model.read', {}, 'bad_request', 'needs "path"'),
     ('article_model.read', {'path': 3}, 'bad_request', '"path" is text'),

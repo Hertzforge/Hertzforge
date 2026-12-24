@@ -48,6 +48,7 @@ from ..project import Project
 if TYPE_CHECKING:                                    # pragma: no cover
     import h5py
 
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray
     from ..core.data_index import Reference
@@ -72,11 +73,12 @@ STAMP = 'hertzforge_schema'
 #: (`MEASURED_POINT`), and for a few days a `scan/` group, which is
 #: still read (as a geometry) and no longer written; schema 6 adds the
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
-#: an element shape set's elasticity in place of its stress. The schema
+#: an element shape set's elasticity in place of its stress; schema 9
+#: adds the article model. The schema
 #: grows by addition, and a file is stamped with the earliest version that
 #: holds everything in it, so an older build opens every file that does not
 #: need a later one.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -116,6 +118,10 @@ TIME_COMPARISON_SCHEMA = 7
 #: and each stress point's elasticity stored instead: a build that reads
 #: only up to schema 7 looks for the stress, and is told to update
 STRAIN_SHAPES_SCHEMA = 8
+
+#: the stamp of a file holding an article model (`core.article_model`), a
+#: test article's measured response at rising levels
+ARTICLE_MODEL_SCHEMA = 9
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -1616,6 +1622,48 @@ def load_test_setup(group: h5py.Group) -> TestSetup:
                      origin=json.loads(held_origin) if held_origin else None)
 
 
+def save_article_model(model: ArticleModel, group: h5py.Group) -> None:
+    """Write an `ArticleModel` into `group`: its header and the ledger of its
+    checks each as one UTF-8 JSON string dataset, and its arrays as the one
+    block of bytes the header's hash covers."""
+    import h5py
+
+    def text(name: str, value: Any) -> None:
+        group.create_dataset(name, data=_json_text(value), dtype=h5py.string_dtype('utf-8'))
+
+    text('header', model.header)
+    group.create_dataset('block', data=np.frombuffer(model.block, np.uint8))
+    text('ledger', model.ledger)
+    if model.imported_by is not None:
+        text('imported_by', model.imported_by)
+
+
+def load_article_model(group: h5py.Group) -> ArticleModel:
+    """Read an `ArticleModel` written by `save_article_model`. Nothing is
+    checked here, so a project with a model that was altered still opens and
+    says so where the model is read."""
+    import json
+
+    from ..core.article_model import ArticleModel
+
+    def held(name: str) -> Any:
+        if name not in group:
+            return None
+        raw = group[name][()]
+        return json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+
+    model = ArticleModel(held('header'), group['block'][()].tobytes(), held('ledger'))
+    model.imported_by = held('imported_by')
+    return model
+
+
+def _json_text(value: Any) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                      separators=(',', ':'))
+
+
 def load_scan(group: h5py.Group) -> Geometry:
     """Read a `scan/` group as a geometry. Schema 5 stored measured points
     as an object of their own for a few days in November 2026; they are a
@@ -1635,6 +1683,7 @@ def load_scan(group: h5py.Group) -> Geometry:
 
 
 def _savers():
+    from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.data import DataArray, TimeComparison
     from ..core.element_shapes import ElementShapeSet
@@ -1653,6 +1702,7 @@ def _savers():
             (StreamedHistory, 'data', save_streamed_history),
             (RunRecord, 'run_record', save_run_record),
             (TestSetup, 'test_setup', save_test_setup),
+            (ArticleModel, 'article_model', save_article_model),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -1683,7 +1733,8 @@ _LOADERS = {'geometry': load_geometry,
             'predictions': load_predictions,
             'run_log_extract': load_run_log_extract,
             'run_record': load_run_record,
-            'test_setup': load_test_setup}
+            'test_setup': load_test_setup,
+            'article_model': load_article_model}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -1722,6 +1773,7 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
+        `ARTICLE_MODEL_SCHEMA` when any is an article model, otherwise
         `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
         `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
@@ -1731,6 +1783,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if 'article_model' in kinds:
+        return ARTICLE_MODEL_SCHEMA
     if 'element_shapes' in kinds:
         return STRAIN_SHAPES_SCHEMA
     if 'time_comparison' in kinds:

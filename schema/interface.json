@@ -9777,11 +9777,27 @@
         "min_level": 2
       },
       {
+        "name": "article_model.directions",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.exposure",
+        "min_level": 0
+      },
+      {
         "name": "article_model.ledger",
         "min_level": 0
       },
       {
+        "name": "article_model.levels",
+        "min_level": 0
+      },
+      {
         "name": "article_model.read",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.resonances",
         "min_level": 0
       },
       {
@@ -9791,6 +9807,10 @@
       {
         "name": "article_model.simulate",
         "min_level": 2
+      },
+      {
+        "name": "article_model.timeline",
+        "min_level": 0
       },
       {
         "name": "article_model.verdict",
