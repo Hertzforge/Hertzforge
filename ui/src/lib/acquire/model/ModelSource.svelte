@@ -13,7 +13,7 @@
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, type ModelLedger } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, type ModelLedger, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -44,6 +44,7 @@
 	const burst = $derived((model.stale ? null : loaded?.burst) ?? p?.burst ?? null);
 	const time = $derived((model.stale ? null : loaded?.time) ?? p?.time ?? null);
 	const refreshed = $derived(refreshWords(loaded?.refresh));
+	const unread = $derived(notCheckedWords(loaded));
 	const FEW = 6;
 	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 	const loading = $derived(model.host.busy === MODEL_VERBS.load);
@@ -172,6 +173,10 @@
 						<label class="lbl" for="mm-untouched-why">How you know</label>
 						<input id="mm-untouched-why" class="field" bind:value={model.untouched} disabled={locked} placeholder="For example: the article has not left the fixture since the survey." autocomplete="off" data-testid="model-untouched-why" />
 					</div>
+					<div class="tf">
+						<label class="lbl" for="mm-untouched-name">Your name</label>
+						<input id="mm-untouched-name" class="field" bind:value={model.vouchedBy} disabled={locked} autocomplete="name" data-testid="model-untouched-name" />
+					</div>
 				{/if}
 			</div>
 
@@ -274,6 +279,7 @@
 					{#if model.stale}<p class="aq-notice warn aq-small" data-testid="model-stale">What is entered has changed since this model was loaded. Load it again.</p>{/if}
 					<p class="aq-small">{setup.text}</p>
 					{#if refreshed}<p class="aq-small" data-testid="model-refresh" data-used={loaded.refresh?.used?.seq ?? ''}>{refreshed}</p>{/if}
+					{#if unread}<p class="aq-small" data-testid="model-loaded-not-checked">{unread}</p>{/if}
 					<dl>
 						<div><dt>Measured on</dt><dd>{loaded.source === 'SIM' ? 'The simulator' : 'Hardware'}</dd></div>
 						<div><dt>Level read</dt><dd>{levelWords(loaded)}</dd></div>

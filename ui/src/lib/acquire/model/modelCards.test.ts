@@ -23,7 +23,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, deciding, defaultModelDraft, hz, movedTo, nextWords, openHolds, oneGaugeWords, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { answerOf, bannerWords, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -99,6 +99,28 @@ describe('answering a hold', () => {
 		expect(answerOf(m, next).then).toMatch(/^Nothing is driven/);
 		m.bursts = { ...m.bursts, left: 0 };
 		expect(answerOf(m, next).then).toMatch(/drive starts as soon as you confirm: the run plays its own identification/);
+	});
+
+	it('treats a burst cut at a limit of the test as one that judged nothing', () => {
+		const m = copy({ waiting: 'acknowledge', hold: { ...MODEL.hold!, because: ['limit_reached'] } as never });
+		m.bursts = { ...m.bursts, left: 1 };
+		expect(answerOf(m, next)).toMatchObject({ confirm: 'Allow Another Check' });
+		const acq = screen({ state: 'running', phase: 'model_check', model: m });
+		expect(text(render(ModelCheck, { props: { model: acq.model } }).body)).toMatch(/a response reached one of the test's limits.*Look at that gauge, the setup and the limit/);
+	});
+
+	it('names the gauges no check reads, where the model is loaded and beside the reading', () => {
+		const m = copy({ not_checked: [{ channel: 4, label: '4X+' }] });
+		const acq = screen({ state: 'running', phase: 'model_check', model: m });
+		expect(text(render(ModelCheck, { props: { model: acq.model } }).body)).toMatch(/Not checked, since the model does not hold it: channel 4 \(4X\+\)/);
+		expect(notCheckedWords(MODEL)).toBeNull();
+	});
+
+	it('asks who says that nothing was touched before it loads', () => {
+		const d = { ...defaultModelDraft(), path: '/m', hash: 'x' };
+		expect(loadWhy(d, 'Not moved since', ' ', 'Bracket', 'below')).toMatch(/name of the person/);
+		expect(loadWhy(d, 'Not moved since', 'Robin Person', 'Bracket', 'below')).toBeNull();
+		expect(loadWhy(d, null, '', 'Bracket', 'below')).toBeNull();
 	});
 
 	it('takes neither an empty name nor a reason of a word', () => {

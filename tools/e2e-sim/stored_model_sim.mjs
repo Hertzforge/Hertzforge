@@ -309,6 +309,7 @@ async function preview(p) {
 async function untouched(p) {
 	await tid(p, 'model-untouched').check({ force: true });
 	await fill(tid(p, 'model-untouched-why'), 'Nothing was moved since the last run');
+	await fill(tid(p, 'model-untouched-name'), 'Bench Script');
 }
 
 /** Load what is entered, and wait for the service's report of it in `mode`. */
@@ -385,8 +386,14 @@ async function goOn(p, reason) {
 	await tid(p, 'model-acknowledge').click();
 	check('going on takes a name and a reason', !(await tid(p, 'model-reason-go').isEnabled()));
 	check('the dialog says that the drive starts', /drive starts as soon as you confirm/i.test(await text(p, 'model-reason')), await text(p, 'model-reason-then'));
-	await tid(p, 'model-reason-name').fill('Bench Script');
 	await tid(p, 'model-reason-text').fill(reason);
+	check('a reason nobody has put a name to is not sent', !(await tid(p, 'model-reason-go').isEnabled()) && /Give your name/.test(await text(p, 'model-reason-why')));
+	await tid(p, 'model-reason-name').fill('...');
+	await tid(p, 'model-reason-go').click();
+	await until(p, 'the refusal', async () => /type your own name/.test(await text(p, 'model-reason')), 10_000);
+	check('a name that cannot be read is refused in plain words, and the run still waits', (await waiting(p)) === 'acknowledge' && !/operator|no_name/.test(await text(p, 'model-reason')), await text(p, 'model-reason'));
+	await shot(p, 'no_name');
+	await tid(p, 'model-reason-name').fill('Bench Script');
 	await shot(p, 'reason');
 	await tid(p, 'model-reason-go').click();
 	await until(p, 'the run going on', goesOn, 60_000);

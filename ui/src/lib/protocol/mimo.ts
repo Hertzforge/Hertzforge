@@ -404,6 +404,8 @@ export interface MimoModelLoadParams {
 	identity?: MimoModelIdentity;
 	/** A person's word that the unit and the setup were not touched since the model was measured. */
 	untouched?: { reason: string };
+	/** The name of the person who says so, typed for it: Random, Mixed Mode and TWR need it with `untouched`. */
+	operator?: string;
 	/** Play the check once more after a run that completed. */
 	check_after?: boolean;
 }
@@ -475,12 +477,12 @@ export interface MimoModelAcknowledgeParams {
 	reason: string;
 }
 
-/** A load's members that say which model and what is on the station; nothing is loaded. */
 /** The same for Random, Mixed Mode and TWR: `operator` is the person's own name, typed for this word. */
 export interface RandomModelAcknowledgeParams extends MimoModelAcknowledgeParams {
 	operator: string;
 }
 
+/** A load's members that say which model and what is on the station; nothing is loaded. */
 export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
 
 /** One check in a model's ledger. */
@@ -616,9 +618,10 @@ export type MimoModelPattern =
 	| 'gauge_saturated'
 	| 'coherence_lost'
 	| 'gauge_not_judged'
-	| 'over_prediction'
-	| 'limit_reached'
 	| 'unsorted';
+
+/** What a burst that ended early is sorted as, in a Random, Mixed Mode or TWR check's `sorting`. */
+export type ModelBurstPattern = 'over_prediction' | 'limit_reached';
 
 export interface MimoModelGauge {
 	channel: number;

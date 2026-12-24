@@ -43,7 +43,9 @@
 		sortingWords,
 		verdictWords,
 		when,
-		worstGauge
+		worstGauge,
+		endedEarly,
+		notCheckedWords
 	} from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
@@ -67,7 +69,8 @@
 	const earlierOnly = $derived(onlyEarlierHold(m));
 	/** One gauge stands apart and nothing else moved with it. */
 	const apart = $derived(!!m?.hold?.because.includes('one_gauge') && !!c && oneGaugeWords(c) === PATTERN_WORDS.one_gauge);
-	const loud = $derived(!!m?.hold?.because.includes('over_prediction'));
+	const early = $derived(endedEarly(m));
+	const unread = $derived(notCheckedWords(m));
 	const setupFault = $derived(c?.verdict === 'not_judged_setup');
 	const holds = $derived(openHolds(m));
 	const problem = $derived(m?.history.problem ?? null);
@@ -96,12 +99,12 @@
 	const others = $derived(c ? otherReadings(c, m?.refresh?.used) : []);
 	const answer = $derived(m ? answerOf(m, model.next) : null);
 	const about = $derived.by(() => {
-		if (loud) return m?.hold?.message ?? because;
+		if (early) return m?.hold?.message ?? because;
 		if (spent || !by || !c) return sentence(because || 'No check could be judged');
 		return `${earlierOnly ? '' : `${sentence(because)} `}This check differs from ${by.of} by ${change(by.value)} in its worst third-octave band, at ${hz(by.center_hz)} Hz; ${gateValue(c.gates.current_below)} reads Current, over ${gateValue(c.gates.changed_above)} reads Changed.`;
 	});
 	/** An answer that only allows another check, or lets the run identify, closes no hold. */
-	const closes = $derived(answer && !loud && !spent ? holds : []);
+	const closes = $derived(answer && !early && !spent ? holds : []);
 
 	// The service says where the burst is now and then; the seconds between are this screen's.
 	let clock = $state(performance.now());
@@ -171,7 +174,7 @@
 		{#if spent}
 			<div class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><p><strong data-testid="model-hold">No check burst is left: {because}.</strong> Stop the run and find out why the check gives no verdict, or let the run identify as it always does: the model is then only compared with what it finds.</p></div>
 		{:else if blocked}
-			<div class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><p><strong data-testid="model-hold">The run is held: {because}.</strong> {loud ? 'Check the sensitivity in the channel table first, then the cable and the mounting of that gauge.' : earlierOnly ? 'Find out what the earlier holds were about before this run goes on.' : apart ? 'Look at that gauge first: its cable, its mounting and which way round it is.' : 'Look at the article, its fixture and the gauges first.'} Nothing is driven while the run holds.</p></div>
+			<div class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><p><strong data-testid="model-hold">The run is held: {because}.</strong> {early === 'limit_reached' ? 'Look at that gauge, the setup and the limit before another burst.' : early ? 'Check the sensitivity in the channel table first, then the cable and the mounting of that gauge.' : earlierOnly ? 'Find out what the earlier holds were about before this run goes on.' : apart ? 'Look at that gauge first: its cable, its mounting and which way round it is.' : 'Look at the article, its fixture and the gauges first.'} Nothing is driven while the run holds.</p></div>
 		{:else if holding && setupFault}
 			<p class="aq-notice warn aq-small" data-testid="model-fault"><span>Correct the input or the setup, then check again.</span></p>
 		{/if}
@@ -180,7 +183,7 @@
 			<div class="aq-actions" data-testid="model-actions">
 				{#if blocked}
 					<button class="btn" onclick={() => model.host.stop()} data-testid="model-stop">Stop the Run</button>
-					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : loud && m.bursts.left > 0 ? 'Give a Reason to Check Again' : 'Go On With a Reason'}</button>
+					<button class="btn" disabled={ackWhy !== null} title={ackWhy ?? undefined} onclick={() => (ackOpen = true)} data-testid="model-acknowledge">{spent ? 'Identify Instead' : early && m.bursts.left > 0 ? 'Give a Reason to Check Again' : 'Go On With a Reason'}</button>
 					{#if ackWhy}<span class="aq-small" data-testid="model-ack-why">{ackWhy}</span>{/if}
 				{:else}
 					<button class="btn primary" disabled={why !== null} title={why ?? undefined} onclick={() => run(() => model.check())} data-testid="model-check-go">{c ? 'Check Again' : 'Run the Check'}</button>
@@ -264,6 +267,8 @@
 					</details>
 				{/if}
 
+				{#if unread}<p class="aq-small" data-testid="model-not-checked">{unread}</p>{/if}
+
 				{#if resonances}
 					<h3>Resonances</h3>
 					<table class="aq-table" data-testid="model-resonances">
@@ -345,13 +350,12 @@
 	{#if answer}
 		<ModelReason
 			bind:open={ackOpen}
-			bind:name={model.draft.signed}
 			{answer}
 			{about}
 			{closes}
 			refusal={refusal && ACK_VERBS.includes(refusal.verb) ? `${refusal.title}: ${refusal.message}` : null}
 			busy={model.host.busy !== null}
-			send={(text) => model.acknowledge(text)}
+			send={(name, text) => model.acknowledge(name, text)}
 			stop={() => model.host.stop()}
 		/>
 	{/if}

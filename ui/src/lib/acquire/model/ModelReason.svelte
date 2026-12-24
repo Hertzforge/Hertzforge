@@ -15,16 +15,16 @@
 		about: string;
 		/** The holds the reason closes, the oldest first. */
 		closes: ModelHoldEntry[];
-		/** Whose reason it is; kept for the next one. */
-		name: string;
 		refusal: string | null;
 		busy: boolean;
-		send: (text: string) => Promise<boolean>;
+		send: (name: string, text: string) => Promise<boolean>;
 		/** The controlled stop, or null when it cannot be asked for. */
 		stop: () => Promise<boolean>;
 	}
-	let { open = $bindable(), answer, about, closes, name = $bindable(), refusal, busy, send, stop }: Props = $props();
+	let { open = $bindable(), answer, about, closes, refusal, busy, send, stop }: Props = $props();
 
+	/** Whose reason it is: asked for every time, and never filled in from the last one. */
+	let name = $state('');
 	let text = $state('');
 	let box = $state<HTMLElement | null>(null);
 	let restore: HTMLElement | null = null;
@@ -43,8 +43,8 @@
 
 	async function confirm() {
 		if (why || busy) return;
-		// The record names the program that sent the reason; the person signs in the reason itself.
-		if (await send(`${name.trim()}: ${text.trim()}`)) {
+		if (await send(name, text)) {
+			name = '';
 			text = '';
 			close();
 		}
@@ -87,7 +87,7 @@
 		<input id="mr-name" class="field" bind:value={name} autocomplete="name" data-testid="model-reason-name" />
 		<label for="mr-text" class="lbl">Reason, in at least {REASON_LEAST} characters</label>
 		<textarea id="mr-text" class="field" rows="3" bind:value={text} data-testid="model-reason-text" placeholder="For example: the 2 kg mass was added on purpose for this test; fixture bolts checked."></textarea>
-		<p class="help">Kept with the run and in the model's ledger, as written.</p>
+		<p class="help">Both are kept with the run and in the model's ledger, as written.</p>
 		{#if refusal}<p class="err" role="alert">{refusal}</p>{/if}
 		<div class="row">
 			<button class="btn" onclick={close} data-testid="model-reason-keep">Keep Holding</button>

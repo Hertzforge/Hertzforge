@@ -151,6 +151,8 @@ export class StoredModel {
 	 * nobody has said so. Never kept: it is said again for every run.
 	 */
 	untouched = $state<string | null>(null);
+	/** Who says so: typed for that statement, and never kept either. */
+	vouchedBy = $state('');
 	/** The model this screen loaded: the run it is on, and what was sent, as a key. */
 	private loaded = $state.raw<{ runId: string | null; key: string; hash: string; mode: ModelStatus['mode'] } | null>(null);
 	/** What the service said of the model in the folder entered, and what it was asked with. */
@@ -236,6 +238,7 @@ export class StoredModel {
 	/** This screen started the run: the next one's setup is another moment's, and is said again. */
 	started() {
 		this.untouched = null;
+		this.vouchedBy = '';
 		this.said = null;
 		this.previewed = null;
 		this.levelRefused = null;
@@ -288,7 +291,7 @@ export class StoredModel {
 	}
 
 	private get load_() {
-		return loadParams(this.draft, this.untouched, this.driveChannels, this.host.afterInCompare);
+		return loadParams(this.draft, this.untouched, this.vouchedBy, this.driveChannels, this.host.afterInCompare);
 	}
 
 	/** The service holds a model for the next run and the operator chose to identify. */
@@ -388,7 +391,7 @@ export class StoredModel {
 
 	get loadWhy(): string | null {
 		if (this.host.locked) return 'A model is loaded before the run starts.';
-		const own = this.seatWhy('load a model') ?? loadWhy(this.draft, this.untouched, this.host.article, this.host.places.article);
+		const own = this.seatWhy('load a model') ?? loadWhy(this.draft, this.untouched, this.vouchedBy, this.host.article, this.host.places.article);
 		if (own) return own;
 		if (this.draft.mode === 'start_at_level' && this.startAtLevelWhy) return this.startAtLevelWhy;
 		if (this.refusedWhy) return this.refusedWhy;
@@ -500,10 +503,10 @@ export class StoredModel {
 		return this.seatWhy('go on past the check');
 	}
 
-	/** Go on after a check that holds the run for a person, with the operator's reason. */
-	async acknowledge(reason: string): Promise<boolean> {
-		if (!reason.trim() || this.acknowledgeWhy) return false;
-		const res = await this.act<unknown>(this.model?.waiting === 'identify' ? MODEL_VERBS.identify : MODEL_VERBS.acknowledge, 'acknowledge', { reason: reason.trim() });
+	/** Go on after a check that holds the run for a person, with a person's reason under the name typed for it. */
+	async acknowledge(name: string, reason: string): Promise<boolean> {
+		if (!name.trim() || !reason.trim() || this.acknowledgeWhy) return false;
+		const res = await this.act<unknown>(this.model?.waiting === 'identify' ? MODEL_VERBS.identify : MODEL_VERBS.acknowledge, 'acknowledge', { reason: reason.trim(), operator: name.trim() });
 		if (res) this.host.take(res);
 		return res !== null;
 	}

@@ -110,17 +110,18 @@ describe('choosing and loading', () => {
 	it('asks for the check after the run only when it is ticked, in Compare too', () => {
 		const d = { ...defaultModelDraft(), path: '/m', hash: MODEL.content_hash, mode: 'compare' as const };
 		expect(d.check_after).toBe(false);
-		expect(loadParams(d, null, [1], true)).not.toMatchObject({ check_after: true });
-		expect(loadParams({ ...d, check_after: true }, null, [1], true)).toMatchObject({ check_after: true });
-		expect(loadParams({ ...d, check_after: true }, null, [1], false)).not.toMatchObject({ check_after: true });
+		expect(loadParams(d, null, '', [1], true)).not.toMatchObject({ check_after: true });
+		expect(loadParams({ ...d, check_after: true }, null, '', [1], true)).toMatchObject({ check_after: true });
+		expect(loadParams({ ...d, check_after: true }, null, '', [1], false)).not.toMatchObject({ check_after: true });
 	});
 
 	it('says again for every run that nothing was touched', async () => {
 		const { model } = await screen();
 		model.untouched = 'Nothing was moved';
+		model.vouchedBy = 'Robin Person';
 		model.draft.mode = 'start_at_level';
 		model.started();
-		expect([model.untouched, model.draft.mode]).toEqual([null, 'compare']);
+		expect([model.untouched, model.vouchedBy, model.draft.mode]).toEqual([null, '', 'compare']);
 	});
 });
 
@@ -142,10 +143,11 @@ describe('the check and a hold', () => {
 		on(held({ waiting: 'acknowledge' }));
 		expect(model.checkWhy).toMatch(/does not take the place/);
 		expect(await model.check()).toBe(false);
-		expect(await model.acknowledge('  ')).toBe(false);
+		expect(await model.acknowledge('Robin Person', '  ')).toBe(false);
+		expect(await model.acknowledge(' ', 'The mass is meant')).toBe(false);
 		expect(sent).toEqual([]);
-		expect(await model.acknowledge(' The mass is meant ')).toBe(true);
-		expect(sent[0]).toEqual({ method: 'random.model.acknowledge', params: { reason: 'The mass is meant' } });
+		expect(await model.acknowledge(' Robin Person ', ' The mass is meant ')).toBe(true);
+		expect(sent[0]).toEqual({ method: 'random.model.acknowledge', params: { reason: 'The mass is meant', operator: 'Robin Person' } });
 	});
 
 	it('takes the last check in place of a burst, and asks once when it is refused', async () => {

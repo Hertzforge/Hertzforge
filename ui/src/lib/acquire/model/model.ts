@@ -25,6 +25,7 @@ import type {
 	MimoModelStoreParams,
 	MimoModelVerdict,
 	ModelBurst,
+	ModelBurstPattern,
 	ModelHoldEntry,
 	ModelOpenHold,
 	ModelPlaying,
@@ -35,8 +36,8 @@ import type {
 import { formatNumber } from '$lib/viz/format';
 import { canonical } from '../mimo/mimoSetup';
 
-/** Why a run holds. `ledger_unusable` is MIMO Random's; the single-shaker tests hold with the rest. */
-export type HoldReason = RandomModelHoldReason | 'ledger_unusable';
+/** Why a run holds. */
+export type HoldReason = RandomModelHoldReason;
 
 /** A model's ledger as the cards read it: `not_recorded` is said by the services that write it. */
 export type ModelLedger = MimoModelLedger & { not_recorded?: string | null };
@@ -46,6 +47,7 @@ export interface ModelStatus extends Omit<MimoModelStatus, 'hold' | 'history'> {
 	history: ModelLedger;
 	hold: { because: HoldReason[]; message: string; recorded?: boolean } | null;
 	refresh?: RandomModelStatus['refresh'];
+	not_checked?: RandomModelStatus['not_checked'];
 }
 
 /** What the cards read of a run's state. */
@@ -89,8 +91,6 @@ export interface ModelDraft {
 	check_after: boolean;
 	store_path: string;
 	identity: IdentityDraft;
-	/** Who gave the last reason: a name, put before the reason and offered again. */
-	signed: string;
 }
 
 export interface RecentModel {
@@ -110,8 +110,7 @@ export function defaultModelDraft(): ModelDraft {
 		level_db: null,
 		check_after: false,
 		store_path: '',
-		identity: { design: '', part_number: '', revision: '', serial: '', fixture: '', fixture_part: '', fixture_serial: '', fasteners: '', torque: '', orientation: '', notes: '', gains: {} },
-		signed: ''
+		identity: { design: '', part_number: '', revision: '', serial: '', fixture: '', fixture_part: '', fixture_serial: '', fasteners: '', torque: '', orientation: '', notes: '', gains: {} }
 	};
 }
 
@@ -127,7 +126,7 @@ export function readModelDraft(raw: string | null): ModelDraft {
 		delete (out as { recent?: unknown }).recent;
 		if (out.source !== 'model') out.source = 'identify';
 		if (out.mode !== 'step') out.mode = 'compare';
-		if (typeof out.signed !== 'string') out.signed = '';
+		delete (out as { signed?: unknown }).signed;
 		out.hash = '';
 		return out;
 	} catch {
@@ -183,15 +182,15 @@ export function storeParams(d: ModelDraft, drives: number[]): MimoModelStorePara
 	return { path: d.store_path.trim(), identity: identityParams(d.identity, drives) };
 }
 
-/** `untouched` is the reason given, or null when nobody declared the setup untouched. */
-export function loadParams(d: ModelDraft, untouched: string | null, drives: number[], afterInCompare = false): MimoModelLoadParams {
+/** `untouched` is the reason given, or null when nobody declared the setup untouched, and `name` who says so. */
+export function loadParams(d: ModelDraft, untouched: string | null, name: string, drives: number[], afterInCompare = false): MimoModelLoadParams {
 	return {
 		path: d.path.trim(),
 		content_hash: d.hash.trim(),
 		mode: d.mode,
 		...(d.level_db !== null ? { level: { overall_db: d.level_db } } : {}),
 		identity: identityParams(d.identity, drives),
-		...(untouched !== null ? { untouched: { reason: untouched.trim() } } : {}),
+		...(untouched !== null ? { untouched: { reason: untouched.trim() }, operator: name.trim() } : {}),
 		// In Compare only a test type whose card offers it asks for the check after the run.
 		check_after: (afterInCompare || d.mode !== 'compare') && d.check_after
 	};
@@ -199,7 +198,7 @@ export function loadParams(d: ModelDraft, untouched: string | null, drives: numb
 
 /** What a preview is asked with: a load's members that say which model, and what is on the station. */
 export function previewParams(d: ModelDraft, untouched: string | null, drives: number[]): MimoModelPreviewParams {
-	const { path, level, identity, untouched: said } = loadParams(d, untouched, drives);
+	const { path, level, identity, untouched: said } = loadParams(d, untouched, '', drives);
 	return { path, ...(level ? { level } : {}), identity, ...(said ? { untouched: said } : {}) };
 }
 
@@ -225,9 +224,10 @@ export function previewWhy(d: ModelDraft, untouched: string | null): string | nu
 	return null;
 }
 
-export function loadWhy(d: ModelDraft, untouched: string | null, article: string, articleAt: string): string | null {
+export function loadWhy(d: ModelDraft, untouched: string | null, name: string, article: string, articleAt: string): string | null {
 	const own = previewWhy(d, untouched);
 	if (own) return own;
+	if (untouched !== null && !name.trim()) return 'Give the name of the person who says that nothing was touched.';
 	if (!d.hash) return 'Preview the model first: a load takes the model you have seen.';
 	return identityWhy(d.identity, article, articleAt);
 }
@@ -347,7 +347,7 @@ export function ledgerWords(e: MimoModelLedgerEntry): string {
 	return [e.worst_third_octave ? `${change(e.worst_third_octave.value)} off in the band at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
 }
 
-export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | 'over_prediction', string> = {
+export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | ModelBurstPattern, string> = {
 	resonance_moved: 'A resonance moved: the article or its fixture',
 	resonance_appeared: 'A resonance appeared: the article or its fixture',
 	resonance_gone: 'A resonance is gone: the article or its fixture',
@@ -361,6 +361,7 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | 'over_predictio
 	coherence_lost: 'Coherence was lost',
 	gauge_not_judged: 'A gauge could be judged on too few lines',
 	over_prediction: 'A gauge read far over what the model predicts: check its sensitivity in the channel table, then its cable and its mounting',
+	limit_reached: 'A response reached a limit of the test: that gauge, the setup or the limit',
 	unsorted: 'The change fits none of the known patterns'
 };
 
@@ -371,6 +372,7 @@ export const HOLD_WORDS: Record<HoldReason, string> = {
 	one_gauge: 'one gauge reads apart from the rest',
 	resonance: 'a resonance came or went',
 	over_prediction: 'a gauge read far over the prediction',
+	limit_reached: "a response reached one of the test's limits",
 	changed_in_run: 'the response changed during the last run',
 	added_up: 'small changes have added up since the measurement',
 	setup_fault: 'a gauge could not be used',
@@ -657,10 +659,23 @@ export interface Answer {
 	then: string;
 }
 
+/** What ended the burst before it was over, or null. An answer to it judges nothing: it allows another check. */
+export function endedEarly(m: ModelStatus | null | undefined): ModelBurstPattern | null {
+	const because = m?.hold?.because ?? [];
+	return because.includes('limit_reached') ? 'limit_reached' : because.includes('over_prediction') ? 'over_prediction' : null;
+}
+
+/** The gauges of the test that no check reads, or null. */
+export function notCheckedWords(m: ModelStatus | null | undefined): string | null {
+	const g = m?.not_checked ?? [];
+	return g.length ? `Not checked, since the model does not hold ${g.length === 1 ? 'it' : 'them'}: ${g.map((x) => `channel ${x.channel} (${x.label})`).join(', ')}.` : null;
+}
+
 export function answerOf(m: ModelStatus, n: WhatNext): Answer {
 	const because = m.hold?.because ?? [];
-	if (because.includes('over_prediction') && m.bursts.left > 0) return { confirm: 'Allow Another Check', title: 'Allow Another Check', then: 'Nothing is driven when you confirm. The run waits, and you may run the check again.' };
-	if (m.waiting === 'identify' || because.includes('over_prediction')) return { confirm: 'Identify With This Reason', title: 'Let the Run Identify Instead', then: "The drive starts as soon as you confirm: the run plays its own identification, and the model is only compared with what it finds. " + sentence(`after that, ${nextWords(n)}`) };
+	const early = endedEarly(m) !== null;
+	if (early && m.bursts.left > 0) return { confirm: 'Allow Another Check', title: 'Allow Another Check', then: 'Nothing is driven when you confirm. The run waits, and you may run the check again.' };
+	if (m.waiting === 'identify' || early) return { confirm: 'Identify With This Reason', title: 'Let the Run Identify Instead', then: "The drive starts as soon as you confirm: the run plays its own identification, and the model is only compared with what it finds. " + sentence(`after that, ${nextWords(n)}`) };
 	const title = onlyEarlierHold(m) ? (because.includes('ledger_unusable') ? 'Go On With a New Ledger' : 'Go On After an Earlier Hold') : 'Go On With This Reading';
 	const step = m.mode === 'start_at_level' ? " Start at Level becomes Step: the run keeps the setup's own schedule." : '';
 	return n.review
