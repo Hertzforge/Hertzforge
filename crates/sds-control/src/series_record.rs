@@ -278,6 +278,13 @@ impl SeriesRecord {
             return Err(altered(format!("{} was changed.", file.display())));
         }
         let state: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
+        let given = folder.join(GIVEN);
+        if read_json(&given).ok().as_ref() != Some(&state["given"]) {
+            return Err(altered(format!(
+                "{} is not the series the record is of.",
+                given.display()
+            )));
+        }
         record.state = Some(file);
         Ok(Opened {
             record,

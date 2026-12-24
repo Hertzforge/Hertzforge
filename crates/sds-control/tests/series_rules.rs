@@ -2489,6 +2489,24 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// The series beside its record is what a person opens to see what was signed.
+#[test]
+fn a_series_file_that_is_not_the_records_is_found_when_it_is_taken_up() {
+    let dir = scratch("other-series-file");
+    let r = Runner::new(&series(&["A"])).unwrap();
+    let record = SeriesRecord::create(&dir, &r, &dir, 1.0).unwrap();
+    let folder = record.folder().to_path_buf();
+    assert!(SeriesRecord::open(&folder).is_ok());
+    let mut other = series(&["A"]);
+    other["on_drifted"] = json!("person");
+    std::fs::write(folder.join("series.json"), other.to_string()).unwrap();
+    let e = SeriesRecord::open(&folder).err().unwrap();
+    assert_eq!(e.reason, "record_altered", "{}", e.message);
+    std::fs::remove_file(folder.join("series.json")).unwrap();
+    assert!(SeriesRecord::open(&folder).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A record changed under a loaded series takes no more lines: one more would have made it look
 /// whole, over a file that is not.
 #[test]
