@@ -1301,10 +1301,6 @@ fn unix_ms() -> u128 {
 }
 
 impl Service {
-    pub fn new() -> Arc<Service> {
-        Service::with_options(ServiceOptions::default())
-    }
-
     /// The table the service starts with: the one it kept, restored and waiting to
     /// be applied, when it keeps one and the file passes the service's checks;
     /// otherwise the starting table, with the reason the file was not used.
