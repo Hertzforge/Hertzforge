@@ -423,6 +423,16 @@ async fn start(c: &mut Client) {
     assert_eq!(held["model"]["waiting"], "check");
 }
 
+/// Start on a loaded identification set, until the run holds for the setup or drives at level.
+async fn start_on_a_set(c: &mut Client) -> Value {
+    c.ok("mimo_random.start", json!({})).await;
+    let there = ["earlier_hold", "awaiting_review", "engaged"];
+    wait(c, "the hold or a level", |d| {
+        there.contains(&d["phase"].as_str().unwrap())
+    })
+    .await
+}
+
 /// End the run by `verb`, and wait for that.
 async fn end_by(c: &mut Client, verb: &str) {
     c.ok(&format!("mimo_random.{verb}"), json!({})).await;
@@ -2191,8 +2201,8 @@ async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
     let r = a.ok("seat.request", ask).await;
     p.ok("seat.setup_ready", json!({})).await;
     p.ok("seat.approve", json!({"id": r["id"]})).await;
-    a.ok("mimo_random.start", json!({})).await;
-    let s = wait(&mut a, "the hold", |d| d["phase"] == "earlier_hold").await;
+    let s = start_on_a_set(&mut a).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
     assert_eq!(s["state"], "review", "{s}");
     assert_eq!(s["setup_hold"]["waiting"], true, "{s}");
     assert_eq!(s["setup_hold"]["because"], json!(["earlier_hold"]), "{s}");
@@ -2210,8 +2220,8 @@ async fn a_loaded_identification_set_does_not_go_past_an_open_hold() {
     // A person is not taken past it by going on either, but by a reason.
     let (mut c, _) = b.service_and_agent(&near, rows()).await;
     c.ok("mimo_random.identification.load", set.clone()).await;
-    c.ok("mimo_random.start", json!({})).await;
-    wait(&mut c, "the hold", |d| d["phase"] == "earlier_hold").await;
+    let s = start_on_a_set(&mut c).await;
+    assert_eq!(s["phase"], "earlier_hold", "{s}");
     let e = c.refused("mimo_random.proceed", json!({})).await;
     assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
     let why = json!({"reason": "The bracket was looked at"});
