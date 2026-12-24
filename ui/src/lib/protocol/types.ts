@@ -124,6 +124,9 @@ export interface Series {
 	color?: string;
 	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
 	autoscale?: false;
+	/** A line pattern of the curve's own, lengths on and off in pixels (empty for solid), in place of its role's; `dash_name` says it in the legend. */
+	dash?: number[];
+	dash_name?: string;
 }
 
 /** One width of octave bands a run's spectrum is sent on. */

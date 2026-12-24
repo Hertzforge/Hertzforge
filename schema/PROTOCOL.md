@@ -277,7 +277,7 @@ hidden: a time comparison's traces are titled with the station drawn.
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
             "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
-            "autoscale":false}],
+            "autoscale":false, "dash":[7,4], "dash_name":"dashed"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
@@ -359,6 +359,10 @@ held by hand is not affected.
 line style; a color the user gives the line in the legend still wins. A time comparison sends the
 test's trace and the model's of one station in two colors far apart on the viridis scale, both
 solid, so the two differ in lightness as well as hue and read apart with any color vision.
+
+`dash` (optional, lengths on and off in pixels, empty for solid) draws a curve in that pattern
+instead of its role's, and `dash_name` says the pattern in words for the legend. An article model's
+levels in a report are sent this way, one pattern a level, so they are told apart without color.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:

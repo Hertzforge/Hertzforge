@@ -123,7 +123,8 @@
 						</div>
 					{:else}
 					{#each block.views ?? [] as view, i (i)}
-						<div class="view" style:height={height(block) ? `${height(block)}px` : undefined}>
+						<!-- a spectrum is as tall as its plot, its readout and its legend together: held to the plot's height, the plot ran over its legend and its caption -->
+						<div class="view" style:height={height(block) && view.view !== 'spectrum' ? `${height(block)}px` : undefined}>
 							<ViewRenderer {view} showTitle={false} minHeight={height(block) || 160} whole />
 						</div>
 						{@render zoneKey(view)}

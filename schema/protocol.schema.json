@@ -95,7 +95,9 @@
         "octave": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/arrayRef"}},
         "follows": {"type": "integer", "minimum": 0},
         "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
-        "autoscale": {"const": false}
+        "autoscale": {"const": false},
+        "dash": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}},
+        "dash_name": {"type": "string"}
       },
       "if": {"required": ["shape"], "properties": {"shape": {"const": "steps"}}},
       "then": {"required": ["edges"]}

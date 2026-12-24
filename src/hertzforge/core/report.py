@@ -27,7 +27,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 BLOCK_KINDS = ('text', 'plot', 'scene', 'table', 'photo', 'pairs',
-               'overlay', 'bars', 'verdict', 'prediction')
+               'overlay', 'bars', 'verdict', 'prediction',
+               'article_model')
 
 
 class Report:
@@ -116,6 +117,15 @@ class Report:
         a figure per channel and a table of peaks; drawn only while the
         report feature `prediction` is on:
         `hertzforge.report.prediction`)
+      {'kind': 'article_model', 'source': ArticleModel-name,
+                                'gauge': str, 'drive': str,
+                                'caption': str}
+        (what an article model is of, one gauge's response to one drive
+        at every level, the resonances against level and the checks made
+        of it; 'gauge' and 'drive' are channel numbers, the first
+        control gauge and the first drive when empty; a model whose
+        hashes do not match shows only why it is refused:
+        `hertzforge.report.article_model`)
       {'kind': 'text', 'text': '', 'requirement': dict,
                        'source': Specification-name, 'measured': Psd-name,
                        'duration_run': float, 'caption': str}
@@ -315,6 +325,9 @@ def _wanted_classes(block):
     if kind == 'prediction':
         from .prediction import Predictions
         return Predictions
+    if kind == 'article_model':
+        from .article_model import ArticleModel
+        return ArticleModel
     return None
 
 
@@ -366,6 +379,7 @@ def is_banded(obj: Any) -> bool:
 
 def binding_types() -> dict[str, type]:
     """The types a symbolic binding can name, as {token: class}."""
+    from .article_model import ArticleModel
     from .channel_table import ChannelTable
     from .data import (
         Frf,
@@ -399,7 +413,8 @@ def binding_types() -> dict[str, type]:
             'Coherence': _CoherenceBase,
             'MultipleCoherence': MultipleCoherence,
             'ShapeSet': ShapeSet, 'MatchedModes': MatchedModes,
-            'Predictions': Predictions, 'RunRecord': RunRecord}
+            'Predictions': Predictions, 'RunRecord': RunRecord,
+            'ArticleModel': ArticleModel}
 
 
 def resolve_binding(value: str | None, objects: Mapping[str, Any],
@@ -712,13 +727,22 @@ def insert_options(objects: Mapping[str, Any]) -> list[tuple[str, str]]:
             # read only by the report feature `prediction`, and only
             # once the project holds predictions to read against
             + ([('prediction', 'Responses Against Prediction')]
-               if _holds_predictions(objects) else []))
+               if _holds_predictions(objects) else [])
+            # only once the project holds one
+            + ([('article_model', 'Article Model')]
+               if _holds_article_model(objects) else []))
 
 
 def _holds_predictions(objects: Mapping[str, Any]) -> bool:
     from .prediction import Predictions
 
     return any(isinstance(obj, Predictions) for obj in objects.values())
+
+
+def _holds_article_model(objects: Mapping[str, Any]) -> bool:
+    from .article_model import ArticleModel
+
+    return any(isinstance(obj, ArticleModel) for obj in objects.values())
 
 
 def measured_options(objects: Mapping[str, Any]) -> list[str]:

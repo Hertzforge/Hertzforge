@@ -324,23 +324,17 @@ def levels(model: article_model.ArticleModel, given: Mapping[str, Any]) -> dict[
     """One gauge's response to one drive at every level, over each other: the
     magnitude, the phase and the gauge's multiple coherence, a curve a level,
     the quietest first."""
-    gauges = [row for row in model.gauges if row['role'] == 'control'] or model.gauges
-    gauge = given.get('gauge', gauges[0]['channel'])
-    drive = given.get('drive', model.drives[0]['channel'])
+    first = reading.path_channels(model)
+    gauge, drive = given.get('gauge', first[0]), given.get('drive', first[1])
     (g,), (d,) = (_chosen(model.gauges, [gauge], 'gauge'), _chosen(model.drives, [drive], 'drive'))
     x = model.frequency
     rows, size, angle, coherence = [], [], [], []
-    for level in sorted(model.random_levels, key=lambda i: (model.overall_db(i), i)):
-        formed = model.response(level)
-        frf, name = formed.frf[:, g, d], f'Level {level}, {model.overall_db(level):+.1f} dB'
-        carried = ~formed.measured & (formed.source >= 0)
-        rows.append({'level': level, 'name': name, 'reached_db': model.overall_db(level),
-                     'asked_db': model.levels[level].get('asked_db'), 'lines': len(x),
-                     'not_formed': int(np.count_nonzero(~formed.complete)),
-                     'carried': int(np.count_nonzero(carried.any(axis=1)))})
+    for row in reading.path_at_levels(model, g, d):
+        frf, seen, name = row.pop('frf'), row.pop('coherence'), row['name']
+        rows.append(row)
         size.append(v.drawable(name, 'measured', x, np.abs(frf), positive=True))
         angle.append(v.drawable(name, 'measured', x, np.degrees(np.angle(frf))))
-        coherence.append(v.drawable(name, 'measured', x, model.multiple_coherence(level)[:, g]))
+        coherence.append(v.drawable(name, 'measured', x, seen))
     at, by = model.gauges[g], model.drives[d]
     hz = v.axis('Frequency', 'Hz', 'log' if x[0] > 0 else 'linear')
     pair = f'{at["label"]} / {by["label"]}'

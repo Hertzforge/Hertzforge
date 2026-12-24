@@ -88,6 +88,50 @@ def made_words(model: ArticleModel) -> str:
     return _words(MADE, held['made_by']) + on
 
 
+# --- one path at every level --------------------------------------------------------
+
+
+def path_channels(model: ArticleModel) -> tuple[int, int]:
+    """The gauge and the drive shown when none is chosen: the first control
+    gauge, or the first gauge when none is a control, and the first drive."""
+    gauges = [row for row in model.gauges if row['role'] == 'control'] or model.gauges
+    return gauges[0]['channel'], model.drives[0]['channel']
+
+
+def path_at_levels(model: ArticleModel, gauge: int, drive: int) -> list[dict[str, Any]]:
+    """One gauge's response to one drive at every random level, the quietest
+    level first.
+
+    Parameters
+    ----------
+    model : hertzforge.io.article_model.ArticleModel
+        The model.
+    gauge, drive : int
+        The places of the two among `model.gauges` and `model.drives`.
+
+    Returns
+    -------
+    list of dict
+        A row a level: its `level`, `name`, `reached_db` and `asked_db`; how
+        many `lines` it has, how many are `not_formed`, and on how many a
+        direction is `carried` from another level; and `frf` and `coherence`
+        by line, the coherence not a number where the gauge has none.
+    """
+    rows = []
+    for level in sorted(model.random_levels, key=lambda i: (model.overall_db(i), i)):
+        formed = model.response(level)
+        carried = ~formed.measured & (formed.source >= 0)
+        rows.append({'level': level, 'name': f'Level {level}, {model.overall_db(level):+.1f} dB',
+                     'reached_db': model.overall_db(level),
+                     'asked_db': model.levels[level].get('asked_db'),
+                     'lines': len(model.frequency),
+                     'not_formed': int(np.count_nonzero(~formed.complete)),
+                     'carried': int(np.count_nonzero(carried.any(axis=1))),
+                     'frf': formed.frf[:, gauge, drive],
+                     'coherence': model.multiple_coherence(level)[:, gauge]})
+    return rows
+
+
 # --- resonances against level -----------------------------------------------------
 
 

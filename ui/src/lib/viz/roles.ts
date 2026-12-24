@@ -95,9 +95,10 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * follower (`follows`, an earlier series that is not itself a follower) takes its measurement's
  * color dashed and draws just above it. A plot of two lines alone, one following the other, is
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
- * `follows` that names no such series is ignored. A `color` the service sends replaces the role's.
+ * `follows` that names no such series is ignored. A `color` the service sends replaces the role's,
+ * and a `dash` its line style.
  */
-export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color'> & { name?: string })[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color' | 'dash' | 'dash_name'> & { name?: string })[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
@@ -121,7 +122,9 @@ export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color'> 
 		}
 		const nth = (counts[s.role] = (counts[s.role] ?? -1) + 1);
 		const color = s.color ?? (spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined);
-		looks.push({ style: ROLE_STYLES[s.role] ?? ROLE_STYLES.other, colorVar: limitColorVar(s, nth), color, follows: false });
+		const own = ROLE_STYLES[s.role] ?? ROLE_STYLES.other;
+		const style = s.dash ? { ...own, dash: s.dash, styleName: s.dash_name ?? 'dashed' } : own;
+		looks.push({ style, colorVar: limitColorVar(s, nth), color, follows: false });
 	});
 	return looks;
 }
