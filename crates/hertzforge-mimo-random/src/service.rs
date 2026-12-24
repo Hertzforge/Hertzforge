@@ -285,6 +285,9 @@ pub struct MimoRandomService {
     ident_loaded: bool,
     noise: Option<HermitianStack>,
     noise_acc: Option<Estimate>,
+    /// Each response's rms over the band with the drives off, its own units: the controls,
+    /// then the limit channels. Measured with `noise`.
+    noise_rms: Vec<f64>,
     ident_run: Option<IdentRun>,
     live: LiveIdent,
     /// Physical FRF of the controls and of the limit channels.
@@ -571,6 +574,7 @@ impl MimoRandomService {
             ident_loaded: false,
             noise: None,
             noise_acc: None,
+            noise_rms: Vec::new(),
             ident_run: None,
             live: LiveIdent::default(),
             frf_c: None,
@@ -1543,6 +1547,7 @@ impl MimoRandomService {
         }
         let e = self.noise_acc.take().expect("at least one segment");
         self.noise = Some(e.g_cc.clone());
+        self.noise_rms = self.band_rms(&e.auto, self.n_c + self.n_l);
         self.note(format!("Noise floor measured over {} frames.", e.frames));
         self.transition(MimoState::SysId);
         Ok(())

@@ -17,7 +17,11 @@ pub const CHECK_BURST_FRAMES_PER_DRIVE: usize = 4;
 /// The burst rises to its level in these steps, dB below it, one segment each. The
 /// response is looked at after each step before the next one.
 pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
-/// A response this many dB over what the model predicts at a step ends the burst.
+/// A response this many dB over what the model predicts at a step, and its own noise floor,
+/// ends the burst. It is asked only of a response the model predicts above that floor, which
+/// is what the channel read over the band with the drives off, right after the run was armed:
+/// under it the channel reads noise and not the test article. Its limit and every other
+/// protection hold either way.
 pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
 
 /// The level a start at level begins at, dB.
@@ -44,6 +48,13 @@ fn worst_share(
         }
     }
     (worst.0 as f64 / (band.1 - band.0).max(1) as f64, worst.1)
+}
+
+/// Whether a response ends the burst: see [`CHECK_BURST_MARGIN_DB`]. All three are rms over
+/// the band.
+fn over_prediction(measured: f64, predicted: f64, noise: f64) -> bool {
+    let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
+    predicted > noise && measured > margin * predicted.hypot(noise)
 }
 
 /// What a burst recorded. Responses are the controls, then the limit channels.
@@ -216,7 +227,7 @@ impl MimoRandomService {
     }
 
     /// Each column's rms over the band, from line-major spectral densities.
-    fn band_rms(&self, auto: &[f64], n: usize) -> Vec<f64> {
+    pub(super) fn band_rms(&self, auto: &[f64], n: usize) -> Vec<f64> {
         (0..n)
             .map(|i| {
                 let p: f64 = (self.band.0..self.band.1)
@@ -264,14 +275,9 @@ impl MimoRandomService {
         if let Some(step_db) = step_db {
             run.step += 1;
             let measured = self.band_rms(&e.auto, n);
-            let floor = match &self.noise {
-                Some(g) => self.band_rms(&hertzforge_sdm::linalg::diagonals(g), self.n_c),
-                None => Vec::new(),
-            };
-            let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
             let over = (0..n).find(|&i| {
-                let noise = floor.get(i).copied().unwrap_or(0.0);
-                measured[i] > margin * (run.predicted[i] * gain).hypot(noise)
+                let noise = self.noise_rms.get(i).copied().unwrap_or(0.0);
+                over_prediction(measured[i], run.predicted[i] * gain, noise)
             });
             // A step's response still holds the step before it, so the record starts
             // with the segment after the last one.
@@ -524,6 +530,19 @@ impl MimoRandomService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_response_under_its_own_noise_floor_does_not_end_the_burst() {
+        // Ten dB is a factor of 3.16.
+        assert!(over_prediction(3.2, 1.0, 0.0));
+        assert!(!over_prediction(3.1, 1.0, 0.0));
+        // Where the model predicts under the floor the channel reads noise.
+        assert!(!over_prediction(1.0, 0.01, 1.0));
+        assert!(!over_prediction(100.0, 0.99, 1.0));
+        // Above it the rule stands, over the two together.
+        assert!(over_prediction(4.6, 1.01, 1.0));
+        assert!(!over_prediction(4.4, 1.01, 1.0));
+    }
 
     #[test]
     fn one_control_wrong_among_twelve_is_not_averaged_away() {
