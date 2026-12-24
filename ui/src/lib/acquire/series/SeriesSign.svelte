@@ -8,6 +8,8 @@
 	import type { SeriesToSign } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import OperatorField from './OperatorField.svelte';
+	import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesMark from './SeriesMark.svelte';
 	import SeriesPolicy from './SeriesPolicy.svelte';
 	import SeriesTerms from './SeriesTerms.svelte';
@@ -22,7 +24,6 @@
 
 	const first = $derived(toSign.phase === 'series');
 	const shown = $derived(toSign.shown);
-	const who = $derived(series.isController ? (series.acq.session?.controller?.name ?? null) : null);
 	let read = $state(false);
 	let untouched = $state<string | null>(null);
 	// What was read is this digest: another one to sign is read again.
@@ -30,7 +31,7 @@
 		void toSign.digest;
 		read = false;
 	});
-	const why = $derived(series.whyNot ?? (!read ? 'Say that you have read what is shown.' : untouched !== null && !untouched.trim() ? 'Say how you know nobody has touched the setup, or turn that statement off.' : null));
+	const why = $derived(series.whyNot ?? (!read ? 'Say that you have read what is shown.' : !series.operator.trim() ? 'Give your name: the signature is kept in it.' : untouched !== null && !untouched.trim() ? 'Say how you know nobody has touched the setup, or turn that statement off.' : null));
 
 	async function sign() {
 		if (why) return;
@@ -95,6 +96,7 @@
 						<div><dt>Model</dt><dd class="hash">{str(t.model)}, level {str(t.level)}</dd></div>
 					</dl>
 				</div>
+				<SeriesCurves {series} test={str(t.test)} revision={str(t.revision)} />
 			</article>
 		{/each}
 		<details>
@@ -112,9 +114,10 @@
 		<p class="digest">What is signed, by its digest <span class="hash" data-testid="sign-digest">{toSign.digest}</span></p>
 		<UntouchedField bind:value={untouched} id="sign" />
 		<label class="read"><input type="checkbox" bind:checked={read} data-testid="sign-read" /> I have read {first ? 'the series, its policy and its terms' : 'each tailored revision and what it changes'}</label>
+		<OperatorField {series} id="sign" />
 		<div class="aq-actions">
 			<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="sg-why" data-testid="sign-act" onclick={sign}>{first ? 'Sign the Series' : 'Sign These Revisions'}</button>
-			<span id="sg-why" class="aq-small" data-testid="sign-why" aria-live="polite">{why ?? `Signs as ${who ?? 'the person in control'}, the name this screen holds the station under.`}</span>
+			<span id="sg-why" class="aq-small" data-testid="sign-why" aria-live="polite">{why ?? `Signs as ${series.operator.trim()}. The station's name for this screen is kept beside it.`}</span>
 		</div>
 		<p class="aq-small agent" data-testid="sign-no-agent">{NO_AGENT_SIGNS}</p>
 	</div>

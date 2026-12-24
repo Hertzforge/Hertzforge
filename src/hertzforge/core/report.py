@@ -54,6 +54,9 @@ class Report:
         The deviations section's block may also carry 'findings', the
         findings register, drawn only while the report feature
         `findings` is on: `hertzforge.report.findings`)
+        (a text block with 'tables' true has its pipe tables drawn
+        without that feature, as a series' report does:
+        `hertzforge.report.series`)
       {'kind': 'plot',  'source': name,
                         'mode': curves|cmif|mac|map|stage|scalogram|
                                 pair|ratio|overlay,

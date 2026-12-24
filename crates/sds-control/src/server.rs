@@ -329,9 +329,10 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
-    run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
+    run.judge, run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
     sequence.stop, series.load, series.sign, series.start, series.status, series.stop, \
-    series.release, series.record, instrument.list, instrument.read, instrument.action, calibrate.plan, \
+    series.release, series.record, series.read, series.propose, series.put_aside, \
+    instrument.list, instrument.read, instrument.action, calibrate.plan, \
     calibrate.configure, calibrate.start, calibrate.acknowledge, calibrate.confirm, \
     calibrate.limits, calibrate.review, calibrate.stop, calibrate.abort, calibrate.state, \
     calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, \
@@ -2801,6 +2802,7 @@ impl Service {
             }
             "seat.answer" => self.seat_answer(conn, params).await,
             "run.outcome" => self.run_outcome(conn, params).await,
+            "run.judge" => self.run_judge(conn, params).await,
             "run.note" => self.run_note(conn, params).await,
             "sequence.load" => self.sequence_load(conn, params).await,
             "sequence.validate" => self.sequence_validate(conn, params).await,
@@ -2814,6 +2816,9 @@ impl Service {
             "series.stop" => self.series_stop(conn).await,
             "series.release" => self.series_release(conn, params).await,
             "series.record" => self.series_record(params),
+            "series.read" => self.series_read(params),
+            "series.propose" => self.series_propose(conn, params).await,
+            "series.put_aside" => self.series_put_aside(conn, params).await,
             "instrument.list" => Ok(self.instrument_list()),
             "instrument.read" => self.instrument_read(params),
             "instrument.action" => self.instrument_action(conn, params).await,

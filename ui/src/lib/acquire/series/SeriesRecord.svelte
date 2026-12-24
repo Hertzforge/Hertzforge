@@ -2,15 +2,20 @@
 	/** Every decision, the newest first: its number and time, the rule that made it, who acted, what was done and why. */
 	import type { SeriesDecision } from '$lib/protocol/series';
 	import { sentence } from '../mimo/mimoModel';
+	import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesFound from './SeriesFound.svelte';
+	import type { SeriesStore } from './seriesStore.svelte';
 	import { actorWords, decisionTitle, hasFound, STEP_WORDS } from './seriesWords';
 
 	interface Props {
+		series: SeriesStore;
 		entries: SeriesDecision[];
 		folder: string | null;
 	}
-	let { entries, folder }: Props = $props();
+	let { series, entries, folder }: Props = $props();
 
+	/** The entry that last kept each test's revision: the curves the service holds are that one's. */
+	const kept = $derived(new Map(entries.filter((e) => e.kind === 'tailor' && e.test !== null && (e.rule === 'tailored_inside' || e.rule === 'tailored_for_person')).map((e) => [e.test, e.seq])));
 	const newest = $derived([...entries].reverse());
 	const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString();
 </script>
@@ -31,11 +36,12 @@
 							<td class="time">{time(e.at_unix)}</td>
 							<td>{e.kind ? (STEP_WORDS[e.kind as keyof typeof STEP_WORDS] ?? e.kind) : 'Series'}{#if e.test}<div class="aq-small">{e.test}</div>{/if}</td>
 							<td>{decisionTitle(e.rule)}<div class="rule">{e.rule}</div></td>
-							<td>{actorWords(e.by)}</td>
+							<td>{actorWords(e.by)}{#if e.seat && e.seat !== actorWords(e.by)}<div class="aq-small">At {e.seat}</div>{/if}</td>
 							<td class="did">
 								{sentence(e.did)}
 								{#if e.reason}<div class="aq-small">Reason given: {e.reason}</div>{/if}
 								{#if hasFound(e.saw)}<details><summary>What it saw</summary><SeriesFound saw={e.saw} /></details>{/if}
+								{#if e.test !== null && kept.get(e.test) === e.seq}<SeriesCurves {series} test={e.test} revision={String(e.seq)} open={false} />{/if}
 							</td>
 						</tr>
 					{/each}

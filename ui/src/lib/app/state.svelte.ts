@@ -1751,6 +1751,19 @@ export class ReportState {
 		});
 	}
 
+	/** A test series' report, made from its folder `path` into the project; why it was not, or null. */
+	async ofSeries(path: string): Promise<string | null> {
+		await this.act('Generating the report', async () => {
+			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path } });
+			if (!res.project) return;
+			this.app.project.apply(res.project);
+			const made = res.project.objects.find((o) => !before.has(o.name));
+			if (made) await this.load(made.name);
+		});
+		return this.error;
+	}
+
 	/** Show the report `name`. */
 	async show(name: string): Promise<void> {
 		await this.act(`Opening ${name}`, () => this.load(name));

@@ -328,10 +328,15 @@ pub fn judge_recipe_verdict(step: &ConfirmStep, v: &Value) -> Result<String, Str
                         .filter(|c| c["result"] == "fail")
                         .take(3)
                         .map(|c| {
+                            // A check of the whole run is on no channel.
+                            let on = match (c["label"].as_str(), &c["channel"]) {
+                                (Some(l), _) => format!(" on {l}"),
+                                (None, Value::Null) => String::new(),
+                                (None, ch) => format!(" on channel {ch}"),
+                            };
                             format!(
-                                "{} on channel {} ({} {} {}, measured {})",
+                                "{}{on} ({} {} {}, measured {})",
                                 c["criterion"].as_str().unwrap_or("?"),
-                                c["channel"],
                                 c["measure"].as_str().unwrap_or("?"),
                                 c["test"].as_str().unwrap_or("?"),
                                 c["limit"],

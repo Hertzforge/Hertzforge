@@ -658,6 +658,25 @@ class Client:
         the station."""
         return await self.call('run.outcome', {'module': module})
 
+    async def run_judge(self, *, module: str | None = None, folder: str | None = None,
+                        parameters: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """`run.judge` (any level): one finished run, the last of `module` or the one in
+        `folder`, judged against the pass conditions `parameters` name (docs/series.md,
+        "Judging a Run"): the `verdict`, every check with what was measured, and what could not
+        be judged."""
+        given = {'module': module, 'folder': folder, 'parameters': dict(parameters or {})}
+        return await self.call('run.judge', {k: v for k, v in given.items() if v is not None})
+
+    async def series_read(self, test: str | None = None) -> dict[str, Any]:
+        """`series.read` (any level): the test series run by rules, whole, with every stop and
+        how it was released; or one `test`'s reference as issued and as tailored."""
+        return await self.call('series.read', {} if test is None else {'test': test})
+
+    async def series_propose(self, choice: str, reason: str) -> dict[str, Any]:
+        """`series.propose` (an agent only): propose how to release the stop a series waits
+        at, with the reason. It releases nothing: a person takes it or puts it aside."""
+        return await self.call('series.propose', {'choice': choice, 'reason': reason})
+
     # -- the analysis service --------------------------------------------------------------
 
     async def catalog(self) -> list[dict[str, Any]]:

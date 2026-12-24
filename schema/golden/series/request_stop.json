@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 5,
+  "id": 7,
   "method": "series.stop",
   "params": {}
 }

@@ -127,6 +127,9 @@ claims the seat itself. The methods are the protocol description's "Agent Seat" 
 | `seat_answer(request_id, text)` | the agent | `seat.answer` |
 | `seat_setup_ready(ready=True)` | a person: Gate 2, "Setup is ready" | `seat.setup_ready` |
 | `run_outcome(module)` | anyone: the module's last run, as the station reads its record | `run.outcome` |
+| `run_judge(module=, folder=, parameters=)` | anyone: one finished run against its pass conditions (`docs/series.md`, "Judging a Run") | `run.judge` |
+| `series_read(test=None)` | anyone: the test series run by rules, whole, or one test's curves | `series.read` |
+| `series_propose(choice, reason)` | the agent: how it would release the stop; a person decides | `series.propose` |
 
 An agent's start needs a person's approval of that run, on the setup the person saw: the agent
 asks (`seat_request`), a person sets Gate 2 and approves, and the agent then runs, for example

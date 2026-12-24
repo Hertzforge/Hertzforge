@@ -29,6 +29,8 @@ use tokio::net::TcpListener;
 
 const LONG: Duration = Duration::from_secs(600);
 const AGENT: &str = "Bench agent";
+/// Who signs and releases, at the seat claimed as "R. Person".
+const PERSON: &str = "Robin Person";
 const FS: f64 = 4096.0;
 const NPTS: usize = 2048;
 const BAND: (f64, f64) = (160.0, 1500.0);
@@ -557,7 +559,7 @@ async fn rests(c: &mut Client) -> Value {
 }
 
 async fn sign(c: &mut Client, status: &Value, more: Value) {
-    let mut p = json!({"digest": status["to_sign"]["digest"]});
+    let mut p = json!({"digest": status["to_sign"]["digest"], "operator": PERSON});
     if let Some(m) = more.as_object() {
         p.as_object_mut().unwrap().extend(m.clone());
     }
@@ -727,7 +729,7 @@ async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
     select(&mut c, &moved).await;
     c.ok(
         "series.release",
-        json!({"choice": "go_on", "reason": "The gauge was read again",
+        json!({"choice": "go_on", "reason": "The gauge was read again", "operator": PERSON,
                "untouched": {"reason": "Nothing was moved"}}),
     )
     .await;
@@ -748,7 +750,8 @@ async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
         .refused("mimo_random.model.acknowledge", json!({"reason": "x"}))
         .await;
     assert_eq!(e["reason"], "series_running", "{e}");
-    let go = json!({"choice": "go_on", "reason": "The mode moved as expected"});
+    let go = json!({"choice": "go_on", "reason": "The mode moved as expected",
+                    "operator": PERSON});
     c.ok("series.release", go).await;
     let s = rests(&mut c).await;
     assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
@@ -779,11 +782,15 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     let digest = &s["to_sign"]["digest"];
     let persons = [
         ("series.load", json!({"path": b.prepared()})),
-        ("series.sign", json!({"digest": digest})),
+        ("series.sign", json!({"digest": digest, "operator": PERSON})),
         ("series.start", json!({})),
         (
             "series.release",
-            json!({"choice": "go_on", "reason": "It looks right"}),
+            json!({"choice": "go_on", "reason": "It looks right", "operator": PERSON}),
+        ),
+        (
+            "series.put_aside",
+            json!({"proposal": 1, "operator": PERSON}),
         ),
     ];
     for (method, params) in persons {
@@ -792,6 +799,25 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     }
     let e = c.refused("series.start", json!({})).await;
     assert_eq!(e["reason"], "not_signed", "{e}");
+    // A signature without the person's own name is none.
+    for name in [json!({}), json!({"operator": "  "})] {
+        let mut p = json!({"digest": digest});
+        p.as_object_mut()
+            .unwrap()
+            .extend(name.as_object().unwrap().clone());
+        let e = c.refused("series.sign", p).await;
+        assert_eq!(e["reason"], "no_name", "{name}: {e}");
+    }
+    // Everything there is to read is read by an agent too.
+    let whole = a.ok("series.read", json!({})).await;
+    b.schema.assert_valid(&whole, Some("seriesWhole"));
+    assert_eq!(whole["given"], b.given());
+    assert_eq!(whole["signatures"], json!([]));
+    let e = a.refused("series.read", json!({"test": "Life 9"})).await;
+    assert_eq!(e["reason"], "no_such_test", "{e}");
+    let propose = json!({"choice": "again", "reason": "Only the stop itself ended it"});
+    let e = a.refused("series.propose", propose.clone()).await;
+    assert_eq!(e["reason"], "not_stopped", "{e}");
     let e = a.refused("series.stop", json!({})).await;
     assert_eq!(e["reason"], "not_running", "{e}");
 
@@ -806,10 +832,57 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["end"]["outcome"], "operator_stop", "{run}");
+    // At the stop an agent proposes, and that is all it does there.
+    let e = c.refused("series.propose", propose.clone()).await;
+    assert_eq!(e["reason"], "agent_only", "{e}");
     let e = a
-        .refused("series.release", json!({"choice": "again", "reason": "x"}))
+        .refused(
+            "series.propose",
+            json!({"choice": "leave_out", "reason": "x"}),
+        )
         .await;
-    assert_eq!(e["reason"], "person_only", "{e}");
+    assert_eq!(e["reason"], "not_offered", "{e}");
+    let hasty = json!({"choice": "go_on", "reason": "Close enough"});
+    let s = a.ok("series.propose", hasty).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    assert_eq!(s["state"], "stopped", "a proposal releases nothing: {s}");
+    let first = s["stop"]["proposals"][0].clone();
+    assert_eq!(first["by"], AGENT, "{s}");
+    for (method, params) in [
+        (
+            "series.release",
+            json!({"choice": "go_on", "reason": "x", "operator": PERSON,
+                   "proposal": first["seq"]}),
+        ),
+        (
+            "series.put_aside",
+            json!({"proposal": first["seq"], "operator": PERSON}),
+        ),
+    ] {
+        let e = a.refused(method, params).await;
+        assert_eq!(e["reason"], "person_only", "{method}: {e}");
+    }
+    let no = json!({"proposal": first["seq"], "operator": PERSON});
+    let s = c.ok("series.put_aside", no.clone()).await;
+    assert_eq!(s["stop"]["proposals"], json!([]), "{s}");
+    let e = c.refused("series.put_aside", no).await;
+    assert_eq!(e["reason"], "not_proposed", "{e}");
+    let s = a.ok("series.propose", propose).await;
+    let proposed = s["stop"]["proposals"][0]["seq"].clone();
+    // The curves, issued and as the service read them out of the tailored setup.
+    let curves = a.ok("series.read", json!({"test": "Life 1"})).await;
+    b.schema.assert_valid(&curves, Some("seriesCurves"));
+    let g = &curves["gauges"][0];
+    for (k, f) in g["frequency_hz"].as_array().unwrap().iter().enumerate() {
+        let (f, of) = (f.as_f64().unwrap(), |n: &str| g[n][k].as_f64().unwrap());
+        let db = 10.0 * (of("tailored") / of("issued")).log10();
+        let asked = if (400.0..=430.0).contains(&f) {
+            -2.0
+        } else {
+            0.0
+        };
+        assert!((db - asked).abs() < 1e-6, "{f} Hz: {db} dB");
+    }
     let asked = entries(&mut a).await;
     let asked = asked.iter().find(|e| e["rule"] == "stop_asked").unwrap();
     assert_eq!(asked["by"], json!({"agent": AGENT}));
@@ -878,11 +951,37 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     // And the one that was stopped goes on where a person says, to its end.
     let s = c.ok("series.load", json!({"resume": name})).await;
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
-    let again = json!({"choice": "again", "reason": "An agent stopped it",
+    // What was proposed still stands, and is taken only as it was proposed.
+    assert_eq!(s["stop"]["proposals"][0]["seq"], proposed, "{s}");
+    let other = json!({"choice": "end", "reason": "x", "operator": PERSON, "proposal": proposed});
+    let e = c.refused("series.release", other).await;
+    assert_eq!(e["reason"], "not_proposed", "{e}");
+    let e = c
+        .refused(
+            "series.release",
+            json!({"choice": "again", "reason": "No name"}),
+        )
+        .await;
+    assert_eq!(e["reason"], "no_name", "{e}");
+    let again = json!({"choice": "again", "reason": "An agent stopped it", "operator": PERSON,
+                       "proposal": proposed,
                        "untouched": {"reason": "Nobody was at the article"}});
     c.ok("series.release", again).await;
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");
+    let whole = a.ok("series.read", json!({})).await;
+    b.schema.assert_valid(&whole, Some("seriesWhole"));
+    assert_eq!(whole["path"], json!(folder), "{whole}");
+    for signed in whole["signatures"].as_array().unwrap() {
+        assert_eq!(
+            (&signed["by"], &signed["seat"]),
+            (&json!(PERSON), &json!("R. Person"))
+        );
+    }
+    let stop = &whole["stops"][0];
+    assert_eq!(stop["proposals"][0]["put_aside_by"], PERSON, "{stop}");
+    assert_eq!(stop["release"]["proposal"], proposed, "{stop}");
+    assert_eq!(stop["release"]["by"], PERSON, "{stop}");
     let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
     assert_eq!(text.matches("\"kind\":\"resumed\"").count(), 1);
     written(&folder).await;
@@ -964,17 +1063,20 @@ async fn a_series_the_service_cannot_vouch_for_is_refused_by_name() {
     assert_eq!(s["stop"]["rule"], "tailored_refused", "{s}");
 
     // Only who holds the seat acts, and a word of the setup has one shape.
-    let bad = json!({"choice": "again", "reason": "x", "untouched": "yes"});
+    let bad = json!({"choice": "again", "reason": "x", "operator": PERSON, "untouched": "yes"});
     let e = c.refused("series.release", bad).await;
     assert_eq!(e["reason"], "bad_params", "{e}");
     let at = b.at.lock().unwrap().unwrap();
     let mut other = Client::connect(at).await;
-    let end = json!({"choice": "end", "reason": "x"});
+    let end = json!({"choice": "end", "reason": "x", "operator": PERSON});
     let e = other.refused("series.release", end).await;
     assert_eq!(e["reason"], "not_controller", "{e}");
     c.ok("session.release", json!({})).await;
     let e = c
-        .refused("series.release", json!({"choice": "end", "reason": "x"}))
+        .refused(
+            "series.release",
+            json!({"choice": "end", "reason": "x", "operator": PERSON}),
+        )
         .await;
     assert_eq!(e["reason"], "not_controller", "{e}");
 }
@@ -1031,7 +1133,10 @@ async fn a_series_is_never_carried_out_on_a_hardware_station() {
     .await;
     for (method, params) in [
         ("series.load", json!({"path": b.prepared()})),
-        ("series.sign", json!({"digest": s["to_sign"]["digest"]})),
+        (
+            "series.sign",
+            json!({"digest": s["to_sign"]["digest"], "operator": PERSON}),
+        ),
         ("series.start", json!({})),
     ] {
         let e = c.refused(method, params).await;
@@ -1063,4 +1168,63 @@ async fn a_setup_whose_pre_run_checks_warn_starts_nothing() {
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["state"], "configured", "nothing started: {run}");
     assert!(!b.prepared().join("model.ledger.json").exists());
+}
+
+/// Every module's own judgment of a run, in a series and out of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_is_judged_by_the_pass_conditions_the_series_was_signed_with() {
+    let b = Bench::new("judged", &["step"]).await;
+    let mut series = b.given();
+    let asked = json!({"lines_percent": 90, "alarms": "recorded"});
+    series["tests"][0]["recipes"] =
+        json!([{"name": "run.pass_conditions", "version": 1, "parameters": asked}]);
+    b.write("series.json", &series);
+    // The other judge fails every run it is asked about, and is not asked.
+    let (mut c, mut a) = b.service(0).await;
+    let e = a
+        .refused("run.judge", json!({"module": "mimo_random"}))
+        .await;
+    assert_eq!(e["reason"], "no_run", "{e}");
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    let record = entries(&mut c).await;
+    let ran = record
+        .iter()
+        .find(|e| e["rule"] == "run_completed")
+        .unwrap();
+    let verdict = &ran["saw"]["verdicts"][0];
+    assert_eq!(verdict["verdict"], "pass", "{verdict}");
+    assert_eq!(verdict["judged_by"], "control service", "{verdict}");
+    let folder = ran["saw"]["folder"].clone();
+
+    // The same run again, by anybody who may read, by its folder and by its module.
+    for which in [json!({"folder": folder}), json!({"module": "mimo_random"})] {
+        let mut p = which.clone();
+        p["parameters"] = asked.clone();
+        let v = a.ok("run.judge", p).await;
+        b.schema.assert_valid(&v, Some("runJudgeResult"));
+        assert_eq!(v["seal"], verdict["seal"], "{which}: {v}");
+        let longer = json!({"full_level_s": 1000});
+        let mut p = which;
+        p["parameters"] = longer;
+        let v = a.ok("run.judge", p).await;
+        assert_eq!(v["verdict"], "fail", "{v}");
+    }
+    for p in [
+        json!({}),
+        json!({"folder": folder, "module": "mimo_random"}),
+        json!({"folder": folder, "parameters": {"lines_percent": 0}}),
+        json!({"folder": folder, "parameters": {"within_db": 3}}),
+    ] {
+        let e = a.refused("run.judge", p.clone()).await;
+        assert_eq!(e["reason"], "bad_params", "{p}: {e}");
+    }
+    let e = a.refused("run.judge", json!({"module": "random"})).await;
+    assert_eq!(e["reason"], "no_run", "{e}");
+    // A folder that is no run's, and for an agent one outside the data folder.
+    let e = c.refused("run.judge", json!({"folder": "/"})).await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    let e = a.refused("run.judge", json!({"folder": "/"})).await;
+    assert_eq!(e["reason"], "path_outside_data_root", "{e}");
 }

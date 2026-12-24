@@ -2,7 +2,7 @@
  * A test series run by rules, on the wire (schema/PROTOCOL.md, "Series Run by Rules"; the rules are
  * in docs/series.md). The control service decides and carries out; a client shows, and sends what a
  * person does. Loading, signing, starting and releasing are a person's: an agent is refused each by
- * name (`person_only`).
+ * name (`person_only`). An agent may read, ask for a stop, and propose a release to the person.
  */
 
 /** Carries a `SeriesStatus` at each change. */
@@ -13,14 +13,14 @@ export const SERIES_RULES = [
 	'tailored_inside', 'tailored_for_person', 'tailored_refused', 'not_tailored', 'revision_as_signed', 'revision_changed',
 	'before_current', 'before_drifted_step', 'before_drifted', 'before_compared_step', 'before_compared', 'before_alarm',
 	'before_changed', 'before_setup_fault', 'before_burst_again', 'before_burst', 'before_not_this', 'run_completed',
-	'run_recipe', 'run_not_started', 'run_held', 'run_ended', 'run_above', 'after_current', 'after_drifted_step',
+	'run_recipe', 'run_not_judged', 'run_not_started', 'run_held', 'run_ended', 'run_above', 'after_current', 'after_drifted_step',
 	'after_drifted', 'after_compared_step', 'after_compared', 'after_alarm', 'after_changed', 'after_setup_fault',
 	'after_burst_again', 'after_burst', 'after_not_this', 'step_failed', 'person_stopped'
 ] as const;
 export type SeriesRule = (typeof SERIES_RULES)[number];
 
-/** What a person may release a stop with; a stop lists those it takes. */
-export const SERIES_CHOICES = ['again', 'go_on', 'tailor_again', 'leave_out', 'resume', 'end'] as const;
+/** What a person may release a stop with, the most cautious first; a stop lists those it takes, in this order. */
+export const SERIES_CHOICES = ['end', 'leave_out', 'tailor_again', 'again', 'resume', 'go_on'] as const;
 export type SeriesChoice = (typeof SERIES_CHOICES)[number];
 
 export type SeriesState = 'none' | 'unsigned' | 'ready' | 'running' | 'waiting_for_signature' | 'stopped' | 'completed' | 'ended';
@@ -48,7 +48,29 @@ export interface SeriesStop {
 	why: string[];
 	/** The step's answer, whole, its kind in `outcome`; null when nothing answered. */
 	saw: ({ outcome?: string } & Record<string, unknown>) | null;
+	/** The most cautious first. */
 	choices: SeriesChoice[];
+	/** What agents propose, the last of each. None of it is a release. */
+	proposals: SeriesProposal[];
+}
+
+export interface SeriesProposal {
+	/** Its entry in the record. */
+	seq: number;
+	/** The agent. */
+	by: string;
+	at_unix: number;
+	choice: SeriesChoice;
+	reason: string;
+}
+
+/** `by` is the person's own name, and `seat` the station's name for the seat they held. */
+export interface SeriesSignature {
+	phase: SeriesPhase;
+	by: string;
+	seat: string | null;
+	at_unix: number;
+	digest: string;
 }
 
 /** One thing being signed: `words` is shown as it is, and a client writes none of its own. */
@@ -88,7 +110,7 @@ export interface SeriesStatus {
 	given: { design: string; unit: string; policy: Record<string, unknown>; terms: SeriesTerm[] } | null;
 	started_unix: number | null;
 	started_by: SeriesActor | null;
-	signatures: { phase: SeriesPhase; by: string; at_unix: number; digest: string }[];
+	signatures: SeriesSignature[];
 	/** Its own folder, in `series/` of the service's data folder. */
 	folder: string | null;
 	/** While none is loaded, the saved ones `series.load` may resume, the latest first. */
@@ -100,6 +122,8 @@ export type SeriesLoadParams = { path: string } | { resume: string };
 
 export interface SeriesSignParams {
 	digest: string;
+	/** The person's own name. */
+	operator: string;
 	untouched?: { reason: string };
 }
 
@@ -107,7 +131,77 @@ export interface SeriesReleaseParams {
 	choice: SeriesChoice;
 	/** Needed for every choice but `resume`. */
 	reason?: string;
+	/** The person's own name; needed as the reason is. */
+	operator?: string;
+	/** The agent's proposal taken, by its entry. */
+	proposal?: number;
 	untouched?: { reason: string };
+}
+
+/** An agent's. The shell never sends it. */
+export interface SeriesProposeParams {
+	choice: SeriesChoice;
+	reason: string;
+}
+
+export interface SeriesPutAsideParams {
+	proposal: number;
+	operator: string;
+	reason?: string;
+}
+
+/** Without `test` the answer is the series whole, with it that test's curves. */
+export interface SeriesReadParams {
+	test?: string;
+}
+
+/** A tailoring's change, as the revision declares it. */
+export type SeriesChange = Record<string, unknown>;
+
+export interface SeriesPastStop {
+	seq: number;
+	at_unix: number;
+	rule: SeriesRule;
+	step: number | null;
+	kind: string | null;
+	test: string | null;
+	did: string;
+	saw: Record<string, unknown> | null;
+	choices: SeriesChoice[];
+	proposals: (SeriesProposal & { put_aside_by: string | null })[];
+	release: { seq: number; at_unix: number; choice: SeriesChoice; by: string; seat: string | null; reason: string | null; proposal: number | null } | null;
+}
+
+export interface SeriesWhole {
+	digest: string;
+	given: Record<string, unknown>;
+	terms: SeriesTerm[];
+	signatures: SeriesSignature[];
+	model: Record<string, unknown> | null;
+	tests: {
+		name: string;
+		module: string;
+		start_mode: 'compare' | 'step' | 'at_level';
+		/** From here on null until the test is tailored. */
+		revision: string | null;
+		model: string | null;
+		level: number | null;
+		changes: SeriesChange[] | null;
+		outside: string[] | null;
+		accepted_by: string | null;
+	}[];
+	stops: SeriesPastStop[];
+	folder: string;
+	/** The whole path of it, on the control service's machine. */
+	path: string;
+}
+
+/** A test's reference at full level, gauge by gauge: spectral densities on `frequency_hz`. */
+export interface SeriesCurves {
+	test: string;
+	revision: string | null;
+	changes: SeriesChange[] | null;
+	gauges: { gauge: string; frequency_hz: number[]; issued: number[]; tailored: number[] | null }[];
 }
 
 export interface SeriesRecordParams {
@@ -122,8 +216,10 @@ export interface SeriesDecision {
 	step: number | null;
 	kind: string | null;
 	test: string | null;
-	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'declared_untouched' | 'series_completed';
+	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'declared_untouched' | 'proposed' | 'put_aside' | 'series_completed';
 	by: SeriesActor;
+	/** The seat a person who signed or released held. */
+	seat: string | null;
 	saw: Record<string, unknown> | null;
 	did: string;
 	reason: string | null;

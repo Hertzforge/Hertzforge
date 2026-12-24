@@ -245,6 +245,20 @@ class SyncClient:
         """`run.outcome` (`Client.run_outcome`)."""
         return self._run(self.client.run_outcome(module))
 
+    def run_judge(self, *, module: str | None = None, folder: str | None = None,
+                  parameters: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """`run.judge` (`Client.run_judge`)."""
+        return self._run(self.client.run_judge(module=module, folder=folder,
+                                               parameters=parameters))
+
+    def series_read(self, test: str | None = None) -> dict[str, Any]:
+        """`series.read` (`Client.series_read`)."""
+        return self._run(self.client.series_read(test))
+
+    def series_propose(self, choice: str, reason: str) -> dict[str, Any]:
+        """`series.propose` (`Client.series_propose`)."""
+        return self._run(self.client.series_propose(choice, reason))
+
     def catalog(self) -> list[dict[str, Any]]:
         """`catalog.list` on the analysis service (`Client.catalog`)."""
         return self._run(self.client.catalog())

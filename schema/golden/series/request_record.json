@@ -1,6 +1,6 @@
 {
   "type": "request",
-  "id": 6,
+  "id": 8,
   "method": "series.record",
   "params": {
     "after": 6

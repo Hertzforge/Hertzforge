@@ -2635,14 +2635,18 @@ A series here is a signed list of tests on one article, with a policy for tailor
 | Method | Class | Params | Refused |
 |---|---|---|---|
 | `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
-| `series.sign` | person_only | `{"digest", "untouched"}` | `person_only`, `not_controller`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
-| `series.release` | person_only | `{"choice", "reason", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `run_held`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
+| `series.read` | read | `{"test"}`, or `{}` for the series whole | `no_series`, `no_such_test` |
+| `series.propose` | note | `{"choice", "reason"}` | `agent_only`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `reason_too_long`, `already_proposed`, `proposal_limit`, `record_not_written` |
+| `series.put_aside` | person_only | `{"proposal", "operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `not_proposed`, `record_not_written` |
+| `run.judge` | read | `{"folder"}` or `{"module"}`, and `parameters` | `no_run` |
 
-Every method but `series.record` answers the status, which the event `series.changed` also carries at
+Every method but `series.record`, `series.read` and `run.judge` answers the status, which the event `series.changed` also carries at
 each change.
 
 **A person's alone.** These acts are never an agent's, at any level, nor the service's own; an agent
@@ -2650,14 +2654,28 @@ is refused each by name, `person_only`, and a person who does not hold the seat 
 
 - loading a series and starting it (`series.load`, `series.start`);
 - signing, both times (`series.sign`);
-- releasing a stop, every one of them (`series.release`);
+- releasing a stop, every one of them (`series.release`), and putting an agent's proposal aside
+  (`series.put_aside`);
 - accepting a Changed check, which is `series.release` with `go_on` at a stop whose `rule` is
   `before_changed` or `after_changed`. It has no other form in a series: the run's own
   `mimo_random.model.acknowledge` is refused while one is under way, and the service passes the
   release on to the run.
 
 `series.stop` may be anybody's and is refused only when nothing runs; a test under way gets its
-controlled stop. A client never says who it is: the name in a signature or a release is the seat's.
+controlled stop.
+
+**Who signs.** `operator` is the person's own name, as they type it. It is required to sign, to put a
+proposal aside and to release a stop, but for `resume`, which then carries the seat's name
+(`no_name`). The record keeps it as `by`, and the service adds `seat`, the station's name for the seat
+the person holds: a client cannot say that one. The service cannot know that the name typed is the
+person's.
+
+**An agent's part.** An agent client at any level may read the status, the record and the series whole,
+judge a finished run, ask for a stop, and propose a release with its reason (`series.propose`, at most
+2000 characters, one standing proposal for each agent and 20 at one stop). A proposal is an entry of
+the record and is shown beside the stop. It releases nothing: a person takes it with their own
+`series.release`, naming it as `proposal`, or puts it aside. Where the signed terms leave a decision to
+a rule, the rules make it and nobody is asked.
 `untouched`, `{"reason"}`, is that person's word that nobody has touched the setup since the model was
 measured; a signature or a release without it takes back the one given before.
 
@@ -2679,8 +2697,8 @@ that was edited is refused `record_altered`.
 
 - `state`: `none` (no series is loaded: every other member null, empty or 0), `unsigned`, `ready`,
   `running`, `waiting_for_signature`, `stopped`, `completed` or `ended`.
-- `name`; `digest`, what the first signature signs; `signatures`, each `{"phase", "by", "at_unix",
-  "digest"}`, `phase` `series` or `setups`.
+- `name`; `digest`, what the first signature signs; `signatures`, each `{"phase", "by", "seat",
+  "at_unix", "digest"}`, `phase` `series` or `setups`.
 - `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
@@ -2693,9 +2711,10 @@ that was edited is refused `record_altered`.
   test at its start, `{"term", "value", "test", "words"}`, `test` null for a term of the whole series.
   `words` are the ones being signed: a client shows them as they are and writes none of its own.
   `series.sign` sends the `digest` back.
-- `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices"}`. `rule` is a rule of
-  `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, and `choices` the
-  releases that may be sent.
+- `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices", "proposals"}`. `rule` is a rule of
+  `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, `choices` the releases
+  that may be sent, the most cautious first, and `proposals` what agents propose, `{"seq", "by",
+  "at_unix", "choice", "reason"}`.
 - `given`, what the first signature covers, in short: `{"design", "unit", "policy", "terms"}`, the
   `terms` as in `to_sign`.
 - `started_unix` and `started_by`, null before the start.
@@ -2704,6 +2723,18 @@ that was edited is refused `record_altered`.
 
 **The record.** `series.record` answers `{"entries", "last"}`: each decision after `after`, in order, as
 `docs/series.md` ("What It Records") lists them, and the last number there is.
+
+**The series whole.** `series.read` answers what was signed (`given`, `terms`, `signatures`), the
+`model`, each of the `tests` as its revision is kept, and every one of the `stops` with its
+`proposals` and its `release`. With `test` it answers that test's reference at full level at each
+control gauge, `issued` and `tailored` (null until the setup is tailored and predicted): the tailored
+one is what the control service read out of the setup, the one the rules judged.
+
+**Judging a run.** `run.judge` answers whether a finished run met its pass conditions, by the rule of
+`docs/series.md` ("Judging a Run"), for a run in a series or not. `folder` is a run's folder in the
+station's records, `module` takes that module's last run. The answer is a recipe's verdict: `pass`,
+`fail`, or `not_judged` with its `reasons`, which is also the answer for a run of a module that has no
+judgment yet. It changes nothing.
 
 ### Instruments
 

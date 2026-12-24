@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { decodeFrame, encodeFrame } from './codec';
 import type { Event, Request, ResponseErr, ResponseOk } from './types';
-import { SERIES_CHOICES, SERIES_RULES, SERIES_TOPIC, type SeriesLoadParams, type SeriesRecord, type SeriesReleaseParams, type SeriesSignParams, type SeriesStatus } from './series';
+import { SERIES_CHOICES, SERIES_RULES, SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesPastStop, type SeriesProposal, type SeriesWhole, type SeriesLoadParams, type SeriesRecord, type SeriesReleaseParams, type SeriesSignParams, type SeriesStatus } from './series';
 
 const DIR = fileURLToPath(new URL('../../../../schema/golden/', import.meta.url));
 const text = (name: string) => readFileSync(`${DIR}${name}`, 'utf-8');
@@ -53,6 +53,7 @@ describe('Series goldens', () => {
 		for (const t of loaded.to_sign?.terms ?? []) expect(t.words.length).toBeGreaterThan(40);
 		const sign = frame<Request<SeriesSignParams>>('request_sign').params;
 		expect(sign.digest).toBe(loaded.to_sign?.digest);
+		expect(sign.operator).toBeTruthy();
 	});
 
 	it('stop with a rule and releases the types know, and release with one of them', () => {
@@ -62,6 +63,30 @@ describe('Series goldens', () => {
 		const release = frame<Request<SeriesReleaseParams>>('request_release').params;
 		expect(stop?.choices).toContain(release.choice);
 		expect(release.reason).toBeTruthy();
+		expect(release.operator).toBeTruthy();
+	});
+
+	it('list the releases from the most cautious to the least, in the order of the type', () => {
+		const rules = JSON.parse(text('series_rules.json')) as { rule: string; choices: SeriesChoice[] }[];
+		for (const { rule, choices } of rules) {
+			const places = choices.map((c) => SERIES_CHOICES.indexOf(c));
+			expect(places, rule).toEqual([...places].sort((a, b) => a - b));
+		}
+	});
+
+	it('hold an agent\u2019s proposal, the series whole and both curves with the members of their types', () => {
+		const proposed = frame<ResponseOk<SeriesStatus>>('response_propose').result.stop?.proposals ?? [];
+		expect(Object.keys(proposed[0]).sort()).toEqual(keysOf<SeriesProposal>({ seq: true, by: true, at_unix: true, choice: true, reason: true }));
+		const whole = frame<ResponseOk<SeriesWhole>>('response_read').result;
+		expect(Object.keys(whole).sort()).toEqual(keysOf<SeriesWhole>({ digest: true, given: true, terms: true, signatures: true, model: true, tests: true, stops: true, folder: true, path: true }));
+		expect(Object.keys(whole.stops[0]).sort()).toEqual(
+			keysOf<SeriesPastStop>({ seq: true, at_unix: true, rule: true, step: true, kind: true, test: true, did: true, saw: true, choices: true, proposals: true, release: true })
+		);
+		expect(whole.stops[0].proposals.map((p) => p.put_aside_by)).toEqual(['A. Engineer', null]);
+		expect(whole.stops[0].release).toMatchObject({ by: 'A. Engineer', seat: 'Station 1', proposal: whole.stops[0].proposals[1].seq });
+		const curves = frame<ResponseOk<SeriesCurves>>('response_read_test').result;
+		expect(Object.keys(curves).sort()).toEqual(keysOf<SeriesCurves>({ test: true, revision: true, changes: true, gauges: true }));
+		for (const g of curves.gauges) expect([g.issued.length, g.tailored?.length]).toEqual([g.frequency_hz.length, g.frequency_hz.length]);
 	});
 
 	it('name every rule and release the runner has, in its order', () => {

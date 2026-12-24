@@ -507,6 +507,8 @@ pub const TABLE: &[Method] = &[
     person_seat("seat.setup_ready"),
     // A run's end and folder, for an agent on another computer.
     m("run.outcome", Read),
+    // Whether a finished run met its pass conditions: read from its record.
+    m("run.judge", Read),
     // An agent's note in a run's log or its folder's: at any level.
     m("run.note", Note),
     // Sequences: loading one queues a series for approval; checking one changes
@@ -525,6 +527,11 @@ pub const TABLE: &[Method] = &[
     m("series.stop", Stop),
     m("series.release", PersonOnly),
     m("series.record", Read),
+    m("series.read", Read),
+    // An agent's proposal at a stop is words for the person who decides, so any agent may
+    // make one at any level. Accepting it is the person's release.
+    m("series.propose", Note),
+    m("series.put_aside", PersonOnly),
     // The station's instruments: reading them is observing; a command to one acts
     // on the test, so it is run level (and a person's needs the seat).
     m("instrument.list", Read),

@@ -2,25 +2,31 @@
 // Series board, driven through the installed Chrome, every check made on what the screen shows.
 //
 //   npm --prefix tools/e2e-sim ci
-//   node tools/e2e-sim/series_sim.mjs [--shots <dir>] [--headed]
+//   node tools/e2e-sim/series_sim.mjs [--python <python with hertzforge>] [--shots <dir>] [--headed]
 //
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
-// of its own) and the shell's dev server (a free port), and stops both. The simulator plays a
-// structure of two gauges and two drives from a plant file, in real time; the whole takes a few
-// minutes. Not part of `npm test`. No hardware: the one screen of a hardware station is the
-// service's station list rewritten on its way to the page, and nothing is started on it.
+// of its own), the analysis service (a free port) for the report, and the shell's dev server (a free
+// port), and stops them. The simulator plays a structure of two gauges and two drives from a plant
+// file, in real time; the whole takes some fifteen minutes. Not part of `npm test`. No hardware: the
+// last parts run on `series_test_service`, an example of the `sds-control` package for tests only,
+// whose hardware station is made up and whose agent connects without a certificate.
 //
 // First, on a connection of its own, it identifies the structure, stores the article model and
-// writes the folders of three prepared series.
+// writes the folders of the prepared series.
 //
 // 1. Two tests, the first signed to start at level: both signatures, each on what is shown; then to
-//    the end with no person. The run is watched on its own screen and the top bar comes back.
+//    the end with no person, each run judged by its pass conditions. The run is watched on its own
+//    screen and the top bar comes back. The analysis service makes the report.
 // 2. A pass condition nothing can judge stops the series after its first test. The structure then
 //    changes, a person goes on, and the check before the second test reads Changed and stops it: the
 //    board shows the reading, its gates and only the releases that rule allows. A person goes on.
 // 3. A stop asked for during a test ramps it down and waits for a person, who runs it again; the
 //    service is then restarted in the middle of it, and the board opens the saved series, says that
 //    a restart stopped it, and a person takes it to the end.
+// 4. The abort key ends the test from the board, and again from the test's own screen. At the stop an
+//    agent proposes: the board shows it as an agent's, a person puts one proposal aside and takes the
+//    other.
+// 5. With the made-up hardware station selected the board says Simulator Only.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>-<theme>.png` (prefix `series`), each in both themes.
 
@@ -40,6 +46,7 @@ const flag = (name) => {
 	return i >= 0 ? args[i + 1] : undefined;
 };
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-series'));
+const PYTHON = flag('--python') ?? process.env.HERTZFORGE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 const HEADED = args.includes('--headed');
 const PREFIX = flag('--prefix') ?? 'series';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -170,7 +177,7 @@ const ROWS = [row(1, 'control', 1, 'X+'), row(2, 'control', 2, 'X+'), row(3, 'dr
 
 /** A connection of its own to the service: `call`, and `until` a topic's data is as wanted. */
 async function connect(port) {
-	const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+	const ws = new WebSocket(typeof port === 'string' ? port : `ws://127.0.0.1:${port}/`);
 	const pending = new Map();
 	const seen = new Map();
 	let id = 0;
@@ -184,7 +191,7 @@ async function connect(port) {
 			else if (v.type === 'response') {
 				const p = pending.get(v.id);
 				pending.delete(v.id);
-				if (v.error) p?.reject(new Error(`${p.method}: ${v.error.message} ${JSON.stringify(v.error.detail ?? '')}`));
+				if (v.error) p?.reject(Object.assign(new Error(`${p.method}: ${v.error.message} ${JSON.stringify(v.error.detail ?? '')}`), { reason: v.error.reason }));
 				else p?.resolve(v.result);
 			}
 		};
@@ -347,8 +354,11 @@ async function sign(p, phase, untouched) {
 		await fill(tid(p, 'sign-untouched-reason'), untouched);
 	}
 	await tid(p, 'sign-read').check();
+	await tid(p, 'sign-operator').fill(PERSON);
 	await tid(p, 'sign-act').click();
 }
+/** Who signs and releases here. */
+const PERSON = 'Robin Person';
 
 async function release(p, choice, reason, untouched) {
 	const stops = await text(p, 'series-stops');
@@ -358,6 +368,7 @@ async function release(p, choice, reason, untouched) {
 		await fill(tid(p, 'release-untouched-reason'), untouched);
 	}
 	await tid(p, 'release-reason').fill(reason);
+	await tid(p, 'release-operator').fill(PERSON);
 	await tid(p, 'release-act').click();
 	// Until the service answers, the board still shows the stop being released.
 	await until(p, 'the release to be taken', async () => (await stateOf(p)) !== 'stopped' || (await text(p, 'series-stops')) !== stops);
@@ -374,23 +385,29 @@ async function begin(p, dir) {
 	await reached(p, 'running');
 }
 const releases = async (p) => p.locator('[data-testid="series-stop"] input[name="release"]').evaluateAll((all) => all.map((i) => i.value).join(' '));
+const chosen = (p) => p.locator('[data-testid="series-stop"] input[name="release"]:checked').count();
 const testRuns = (p) => until(p, 'the test playing', async () => (await tid(p, 'series-abort').isVisible()) && /Now ?Run/.test(await text(p, 'series-bar')), 120_000);
 
 // ---- the run ----------------------------------------------------------------------------------
 console.log('building the control service (release)');
-execFileSync('cargo', ['build', '--release', '-q', '-p', 'sds-control', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('cargo', ['build', '--release', '-q', '-p', 'sds-control', '--bin', 'sds-control', '--example', 'series_test_service', '--locked'], { cwd: ROOT, stdio: 'inherit' });
 const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-const serve = () => start('sds-control', exe, ['--simulate', '--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
+// No recipe of the analysis service answers here: a pass condition only it could judge is Not Judged.
+const nobody = await freePort();
+const serve = () => start('sds-control', exe, ['--simulate', '--port', String(servicePort), '--analysis', `ws://127.0.0.1:${nobody}/`], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 let service = serve();
 const up = () => waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 await up();
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
 });
-const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&theme=light#acquire`;
+const analysisPort = await freePort();
+start('analysis', PYTHON, ['-m', 'hertzforge', 'serve', '--port', String(analysisPort)]);
+const urlOf = (control) => `http://127.0.0.1:${shellPort}/?control=${control}&analysis=ws://127.0.0.1:${analysisPort}/&theme=light#acquire`;
+const URL_ = urlOf(`ws://127.0.0.1:${servicePort}/`);
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
 const BRACKET = structure('bracket', 420);
 const MOVED = structure('bracket-moved', 445);
@@ -420,7 +437,8 @@ let hash;
 	c.close();
 }
 console.log(`article model ${hash}`);
-const whole = prepare('whole', 'Bracket, Vertical', ['at_level', 'step'], hash);
+const whole = prepare('whole', 'Bracket, Vertical', ['at_level', 'step'], hash, [{ name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, limit_over_db: 0, alarms: 'recorded' } }]);
+const proposed = prepare('proposed', 'Bracket, Proposed', ['step'], hash);
 const moved = prepare('moved', 'Bracket, Changed', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
 const stopped = prepare('stopped', 'Bracket, Stopped', ['step'], hash);
 
@@ -440,6 +458,8 @@ try {
 	const terms = await text(a, 'series-sign');
 	check('the first signature shows the series, its model, policy and each start mode', terms.includes(hash) && /Notches/.test(terms) && /Start at Level/.test(terms) && /Step/.test(terms));
 	check('it says why no agent signs, and waits until it is read', /person_only/.test(await text(a, 'sign-no-agent')) && (await attr(a, 'sign-act', 'aria-disabled')) === 'true');
+	await tid(a, 'sign-read').check();
+	check('a signature waits for a name', (await attr(a, 'sign-act', 'aria-disabled')) === 'true' && /name/.test(await text(a, 'sign-why')), await text(a, 'sign-why'));
 	await shot(a, '02_first_signature');
 	await sign(a, 'series');
 	await reached(a, 'ready');
@@ -448,7 +468,12 @@ try {
 	await until(a, 'the second signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'setups', 60_000);
 	const exact = await text(a, 'series-sign');
 	check('the second shows both exact revisions, by hash, what changed, and nothing outside', [1, 2].every((n) => exact.includes(sha(`Life ${n} B-t1`))) && /Notch, 399 to 431 Hz, 2 dB deep/.test(exact) && /Nothing/.test(await text(a, 'sign-outside')));
+	check('it fills the name from the first signature', (await tid(a, 'sign-operator').inputValue()) === PERSON);
+	await until(a, 'the curves', async (p) => /largest change is -2 dB/.test(await text(p, 'curves-words')), 10_000);
+	check('it draws the issued reference and the tailored one, and says where they differ the most', (await tid(a, 'curves-Life 1').locator('canvas, svg').count()) > 0, await text(a, 'curves-words'));
 	await shot(a, '04_second_signature');
+	await tid(a, 'curves-words').scrollIntoViewIfNeeded();
+	await shot(a, '04b_curves');
 	await sign(a, 'setups', 'Nothing was moved since the model was measured');
 	await reached(a, 'running');
 	check('while it runs Stop is in reach, and says what it does', (await attr(a, 'series-stop-act', 'aria-disabled')) === 'false' && /controlled stop/.test(await text(a, 'series-stop-words')));
@@ -465,14 +490,34 @@ try {
 	const record = await text(a, 'series-record');
 	check('the record names the rule of each decision', ['signed_series', 'signed_setups', 'before_current', 'run_completed', 'after_current', 'series_completed'].every((r) => record.includes(r)));
 	check('the first test started at level, as signed and only after a Current check', /at level/i.test(record));
+	check('each run was judged by the pass conditions that were signed', (record.match(/run\.pass_conditions passed/g) ?? []).length === 2);
+	check('the record names who signed, and their seat', record.includes(PERSON) && /At \S/.test(record));
 	await shot(a, '07_completed');
 	await tid(a, 'series-record').scrollIntoViewIfNeeded();
 	await shot(a, '08_record');
+	const kept = tid(a, 'series-record').locator('[data-testid="curves-Life 1"]');
+	await kept.locator('summary').click();
+	await until(a, "the record's curves", () => kept.locator('[data-testid="curves-words"]').isVisible(), 10_000);
+	check('the record has the curves of each revision kept', /largest change is -2 dB/.test((await kept.textContent()) ?? ''));
+
+	// The report, by the analysis service from the series' folder.
+	await until(a, 'the report offered', async (p) => (await attr(p, 'series-report-act', 'aria-disabled')) === 'false', 60_000);
+	await tid(a, 'series-report-act').click();
+	await until(a, 'the Report workspace', async (p) => (await attr(p, 'rail-report', 'aria-current')) === 'page', 60_000).catch(async (err) => {
+		throw new Error(`${err.message}: ${await text(a, 'series-report-why')}`);
+	});
+	await until(a, 'the report drawn', async (p) => (await p.locator('[data-block] table').count()) >= 7, 30_000);
+	const report = ((await a.locator('[data-block]').allTextContents()) ?? []).join(' ');
+	check('the report says what was signed and by whom, each step and check, and the model', [PERSON, hash, 'before_current', 'run.pass_conditions: Pass', 'It never stopped for a person.'].every((w) => report.includes(w)));
+	await shot(a, '08b_report');
+	await tid(a, 'rail-acquire').click();
+	await until(a, 'the board again', (p) => tid(p, 'series-screen').isVisible());
 
 	// ---- 2: the structure changes between the tests ------------------------------------------------
 	await begin(a, moved);
-	await stoppedBy(a, 'run_recipe');
+	await stoppedBy(a, 'run_not_judged');
 	check('a pass condition nothing judges is not a pass: the series stops', /Not Judged/.test(await text(a, 'found-run')), await text(a, 'stop-why'));
+	check('no release is chosen for the person', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /Choose what to do/.test(await text(a, 'release-why')));
 	await shot(a, '09_stopped_pass_condition');
 	await tid(a, 'release').click();
 	await until(a, 'the seat let go', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller');
@@ -481,12 +526,16 @@ try {
 	await release(a, 'go_on', 'The levels were read by hand', 'Believed untouched');
 	await stoppedBy(a, 'before_changed');
 	check('the check before the second test reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /Gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
-	check('only the releases of that rule are offered', (await releases(a)) === 'go_on again leave_out end', await releases(a));
+	check('only the releases of that rule are offered', (await releases(a)) === 'end leave_out again go_on', await releases(a));
+	check('and none is chosen, the most cautious first', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true');
+	await shot(a, '10_stopped_changed');
 	await tid(a, 'release-go_on').click();
 	check('a release waits for a reason', (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /reason/.test(await text(a, 'release-why')));
-	await shot(a, '10_stopped_changed');
+	await tid(a, 'release-reason').fill('x');
+	await tid(a, 'release-operator').fill('');
+	check('and for a name', (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /name/.test(await text(a, 'release-why')), await text(a, 'release-why'));
 	await release(a, 'go_on', 'The added stiffness is intended');
-	await stoppedBy(a, 'run_recipe');
+	await stoppedBy(a, 'run_not_judged');
 	await release(a, 'go_on', 'The levels were read by hand');
 	await stoppedBy(a, 'after_changed');
 	await shot(a, '11_stopped_changed_after');
@@ -532,27 +581,82 @@ try {
 	check('a person takes it to the end after the restart', (await text(a, 'series-runs')) === '1 of 1');
 	await tid(a, 'release').click();
 	await a.close();
+	service.child.kill('SIGTERM');
 
-	// ---- 4: a hardware station -----------------------------------------------------------------------
-	const hw = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-	const h = await hw.newPage();
-	await h.routeWebSocket(new RegExp(`:${servicePort}`), (page) => {
-		const server = page.connectToServer();
-		server.onMessage((m) => {
-			if (typeof m !== 'string' || !m.includes('"selected"')) return page.send(m);
-			const v = JSON.parse(m);
-			const list = v.result?.selected ? v.result : v.data?.selected ? v.data : null;
-			if (list) Object.assign(list.selected, { source: 'HARDWARE', class: 'hardware' });
-			page.send(JSON.stringify(v));
-		});
-	});
-	await h.goto(URL_);
-	await until(h, 'the chooser', (p) => tid(p, 'test-type-chooser').isVisible());
-	await tid(h, 'test-type-series').click();
+	// ---- 4: the abort key, and an agent's proposals ----------------------------------------------------
+	const made = start('series_test_service', path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'series_test_service.exe' : 'series_test_service'), [SERVICE_ROOT], { stdio: ['pipe', 'pipe', 'pipe'] });
+	await waitFor('the test service', () => made.log.join('').includes('\n'), 30_000);
+	const at = JSON.parse(made.log.join('').split('\n')[0]);
+	{
+		const c = await connect(at.people);
+		await c.call('session.claim', { name: 'Station setup' });
+		await station(c, BRACKET);
+		await c.call('session.release');
+		c.close();
+	}
+	const agent = await connect(at.agents);
+	const refusedAs = async (method, params) => agent.call(method, params).then(() => 'taken', (err) => err.reason ?? err.message);
+	a = await openBoard(ctx, urlOf(at.people));
+	await takeControl(a);
+	await begin(a, proposed);
+	await testRuns(a);
+	const keys = await attr(a, 'series-abort', 'aria-keyshortcuts');
+	await a.keyboard.press('Control+Period');
+	await stoppedBy(a, 'run_ended', 15_000);
+	check('the abort key ends the test from the board', /abort/i.test(await text(a, 'stop-why')), `${keys}: ${await text(a, 'stop-why')}`);
+
+	await agent.call('series.propose', { choice: 'go_on', reason: 'The response was inside its bands to the end' });
+	await agent.call('series.propose', { choice: 'again', reason: 'The abort was a key press, and no gauge was over its limit' });
+	const proposals = a.locator('[data-testid^="proposal-"][data-taken]');
+	await until(a, 'the proposals', async () => (await proposals.count()) === (await agent.call('series.status')).stop.proposals.length, 10_000);
+	const standing = (await agent.call('series.status')).stop.proposals;
+	check("an agent's proposal is shown as an agent's, by word and by mark", (await proposals.count()) === standing.length && /An Agent Proposes/.test((await proposals.last().textContent()) ?? '') && (await proposals.last().locator('[data-mark="agent"]').count()) === 1, `${standing.length} standing`);
+	check('it releases nothing and chooses nothing', (await stateOf(a)) === 'stopped' && (await chosen(a)) === 0);
+	check('the agent cannot release the stop, nor put a proposal aside', (await refusedAs('series.release', { choice: 'again', reason: 'x', operator: 'x' })) === 'person_only' && (await refusedAs('series.put_aside', { proposal: standing.at(-1).seq, operator: 'x' })) === 'person_only');
+	await shot(a, '17_agent_proposes');
+	const again = standing.find((p) => p.choice === 'again');
+	for (const other of standing.filter((p) => p !== again)) {
+		await tid(a, `proposal-aside-${other.seq}`).click();
+		await until(a, 'the proposal put aside', async (p) => !(await tid(p, `proposal-${other.seq}`).isVisible()), 10_000);
+	}
+	check('a proposal put aside goes, and the stop stays', (await stateOf(a)) === 'stopped' && (await text(a, 'series-record')).includes('put_aside'));
+	await tid(a, `proposal-take-${again.seq}`).click();
+	check('taking one chooses its release, and still waits for the person\'s own reason', (await tid(a, 'release-again').locator('input').isChecked()) && (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /reason/.test(await text(a, 'release-why')));
+	await tid(a, 'release-reason').fill('Agreed, the key was pressed on purpose');
+	await tid(a, 'release-act').click();
+	await reached(a, 'running');
+	check('the record says whose proposal was taken, and who released', (await agent.call('series.read')).stops.at(-1).release.proposal === again.seq && (await agent.call('series.read')).stops.at(-1).release.by === PERSON);
+	await testRuns(a);
+	await tid(a, 'series-watch').click();
+	await until(a, "the run's own screen", (p) => tid(p, 'mimo-screen').isVisible());
+	await a.keyboard.press('Control+Period');
+	await until(a, 'the abort by its key', async () => (await agent.call('series.status')).state === 'stopped', 15_000);
+	check("the abort key ends the test from the test's own screen", /abort/i.test((await agent.call('series.status')).stop.why.join(' ')));
+	await tid(a, 'series-pill-go').click();
+	await until(a, 'the board', (p) => tid(p, 'series-screen').isVisible());
+	await release(a, 'end', 'The check of the key is done');
+	await reached(a, 'ended');
+	await tid(a, 'release').click();
+	await a.close();
+	agent.close();
+
+	// ---- 5: a hardware station -------------------------------------------------------------------------
+	{
+		const c = await connect(at.people);
+		await c.call('session.claim', { name: 'Station setup' });
+		await c.call('station.select', { kind: 'ni', devices: at.devices });
+		await c.call('session.release');
+		c.close();
+	}
+	const h = await openBoard(ctx, urlOf(at.people));
 	await until(h, 'the notice', (p) => tid(p, 'series-simulator-only').isVisible());
-	check("on a hardware station the board says Simulator Only, in the service's words", (await text(h, 'series-simulator-only')).includes('A series runs on the simulator only, and a hardware station is selected.'));
-	await shot(h, '17_simulator_only');
-	await hw.close();
+	check("with a hardware station the board says Simulator Only, in the service's words", (await text(h, 'series-simulator-only')).includes('A series runs on the simulator only, and a hardware station is selected.'));
+	await takeControl(h);
+	await tid(h, 'series-path').fill(whole);
+	await tid(h, 'series-load-act').click({ force: true });
+	await h.waitForTimeout(1000);
+	check('and no series is loaded on it', (await stateOf(h)) === 'none');
+	await shot(h, '18_simulator_only');
 } catch (err) {
 	failed = err;
 	const p = ctx.pages()[0];

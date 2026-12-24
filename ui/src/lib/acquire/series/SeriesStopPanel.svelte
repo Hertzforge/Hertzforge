@@ -1,13 +1,17 @@
 <script lang="ts">
 	/**
 	 * The series is stopped for a person: the rule that stopped it, what was measured or found, and
-	 * the releases that rule allows and no others, each with what it will do.
+	 * the releases that rule allows and no others, the most cautious first, each with what it will
+	 * do. None is chosen until the person chooses one. An agent's proposals stand under the reasons,
+	 * marked as an agent's, for the person to take or put aside.
 	 */
 	import type { SeriesChoice, SeriesStatus, SeriesStop } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
 	import { sentence } from '../mimo/mimoModel';
+	import OperatorField from './OperatorField.svelte';
 	import SeriesFound from './SeriesFound.svelte';
 	import SeriesMark from './SeriesMark.svelte';
+	import SeriesProposals from './SeriesProposals.svelte';
 	import UntouchedField from './UntouchedField.svelte';
 	import { afterRestart, hasFound, releaseWords, RULE_WORDS, stepTitle } from './seriesWords';
 
@@ -23,6 +27,9 @@
 	let choice = $state<SeriesChoice | null>(null);
 	let reason = $state('');
 	let untouched = $state<string | null>(null);
+	/** The proposal being taken. A choice made by hand lets it go. */
+	let taking = $state<number | null>(null);
+	const taken = $derived(stop.proposals.find((p) => p.seq === taking) ?? null);
 	const need = $derived(choice !== null && choice !== 'resume');
 	const why = $derived(
 		series.whyNot ??
@@ -30,14 +37,16 @@
 				? 'Choose what to do.'
 				: need && !reason.trim()
 					? 'Give the reason: it is kept in the record.'
-					: untouched !== null && !untouched.trim()
-						? 'Say how you know nobody has touched the setup, or turn that statement off.'
-						: null)
+					: need && !series.operator.trim()
+						? 'Give your name: the release is kept in it.'
+						: untouched !== null && !untouched.trim()
+							? 'Say how you know nobody has touched the setup, or turn that statement off.'
+							: null)
 	);
 
 	async function release() {
 		if (why || choice === null) return;
-		await series.release(choice, reason, untouched);
+		await series.release(choice, reason, untouched, taken?.seq ?? null);
 	}
 </script>
 
@@ -54,22 +63,26 @@
 		<SeriesFound saw={stop.saw} />
 	{/if}
 
+	<SeriesProposals {series} {stop} step={step?.step ?? 'run'} taking={taken?.seq ?? null} ontake={(p) => { choice = p.choice; taking = p.seq; }} />
+
 	<h3 id="st-do">What May Be Done</h3>
+	<p class="aq-small order">The most cautious first. Nothing is chosen for you.</p>
 	<div class="choices" role="radiogroup" aria-labelledby="st-do">
 		{#each stop.choices as c (c)}
 			{@const w = releaseWords(c, stop.rule, step?.step ?? 'run')}
 			<label class:on={choice === c} data-testid="release-{c}">
-				<input type="radio" name="release" value={c} bind:group={choice} />
+				<input type="radio" name="release" value={c} bind:group={choice} onchange={() => (taking = null)} />
 				<span><strong>{w.label}</strong><small>{w.does}</small></span>
 			</label>
 		{/each}
 	</div>
 	<label class="lbl" for="st-reason">Reason{choice === 'resume' ? ', if you want one kept' : ''}</label>
 	<textarea id="st-reason" class="field" rows="2" bind:value={reason} data-testid="release-reason" placeholder="In your own words. It is kept in the record as written."></textarea>
+	<OperatorField {series} id="release" optional={choice === 'resume'} />
 	{#if choice !== null && choice !== 'end'}<UntouchedField bind:value={untouched} id="release" />{/if}
 	<div class="aq-actions">
 		<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="st-why" data-testid="release-act" onclick={release}>{choice === null ? 'Release the Stop' : releaseWords(choice, stop.rule, step?.step ?? 'run').label}</button>
-		<span id="st-why" class="aq-small" data-testid="release-why" aria-live="polite">{why ?? 'Released in your name.'}</span>
+		<span id="st-why" class="aq-small" data-testid="release-why" aria-live="polite">{why ?? `Released as ${series.operator.trim() || 'the person in control'}${taken ? `, taking the proposal of ${taken.by}` : ''}.`}</span>
 	</div>
 	<p class="aq-small agent">Only a person releases a stop: an agent is refused (person_only).</p>
 </section>
@@ -157,6 +170,11 @@
 	.btn.off {
 		opacity: 0.55;
 		cursor: default;
+	}
+
+	.order {
+		margin: 0 0 var(--sp-2);
+		color: var(--text-2);
 	}
 
 	.agent {

@@ -283,6 +283,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.export_report_template': PREPARE,
     'project.generate_from_template': PLAN,
     'project.reports_from_runs': PREPARE,
+    'project.series_report': PLAN,
     'project.attach_run_log': PLAN,
     'project.refresh_run_log': PLAN,
     'project.detach_run_log': PLAN,

@@ -106,7 +106,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'accept_chronology': 'Accept Chronology', 'report_flash': 'Flash Report',
     'index_file': 'Attach File', 'unindex_file': 'Unindex File', 'verify_data_index': 'Verify Index',
     'export_report_template': 'Save Template', 'generate_from_template': 'From Template',
-    'reports_from_runs': 'From Runs', 'attach_run_log': 'Attach Log', 'refresh_run_log': 'Refresh Log',
+    'reports_from_runs': 'From Runs', 'series_report': 'From Series', 'attach_run_log': 'Attach Log', 'refresh_run_log': 'Refresh Log',
     'detach_run_log': 'Detach Log', 'index_run_log_files': 'Index Log', 'report_identity': 'Identity',
     'amend_report': 'Amend', 'new_channel_table': 'New Table', 'add_channels': 'Add Channel',
     'set_sensor_model': 'Sensor Model', 'calibration_check': 'Calibration',

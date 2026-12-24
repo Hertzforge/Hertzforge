@@ -40,6 +40,29 @@ impl Actor {
     }
 }
 
+/// Who signs or releases: the person by their own name, and the name the station has for
+/// the seat they hold. A caller that knows no seat leaves it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signer {
+    pub who: Actor,
+    pub seat: Option<String>,
+}
+
+impl From<&Actor> for Signer {
+    fn from(who: &Actor) -> Signer {
+        Signer {
+            who: who.clone(),
+            seat: None,
+        }
+    }
+}
+
+impl From<&Signer> for Signer {
+    fn from(s: &Signer) -> Signer {
+        s.clone()
+    }
+}
+
 /// A call refused: nothing changed. `reason` is for a program, `message` for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
@@ -71,7 +94,11 @@ pub enum Phase {
 #[serde(deny_unknown_fields)]
 pub struct Signature {
     pub phase: Phase,
+    /// The person's own name.
     pub by: String,
+    /// The seat they held.
+    #[serde(default)]
+    pub seat: Option<String>,
     pub at_unix: f64,
     pub digest: String,
     #[serde(default)]

@@ -5709,6 +5709,24 @@
         ]
       },
       {
+        "name": "run.judge",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runJudgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runJudgeResult"
+        },
+        "agent_refusals": [
+          "no_run",
+          "path_outside_data_root",
+          "seat_folder"
+        ]
+      },
+      {
         "name": "run.note",
         "class": "note",
         "min_level": 0,
@@ -5938,6 +5956,64 @@
         "agent_refusals": [
           "no_series",
           "seat_folder"
+        ]
+      },
+      {
+        "name": "series.read",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesReadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesReadResult"
+        },
+        "agent_refusals": [
+          "no_series",
+          "no_such_test",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "series.propose",
+        "class": "note",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesProposeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "already_proposed",
+          "no_reason",
+          "no_series",
+          "not_offered",
+          "not_stopped",
+          "proposal_limit",
+          "reason_too_long",
+          "record_not_written",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "series.put_aside",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesPutAsideParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
         ]
       },
       {
@@ -8694,6 +8770,15 @@
         "workspace": "report",
         "params": [
           "template",
+          "name"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.series_report",
+        "workspace": "report",
+        "params": [
+          "path",
           "name"
         ],
         "min_level": 1

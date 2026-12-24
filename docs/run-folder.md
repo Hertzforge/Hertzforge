@@ -236,7 +236,9 @@ against its hash; an edited one is refused `record_altered`. A last line cut sho
 end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
 out every hash again, or puts back a whole earlier copy of the folder, is not found out.
 
-Rule 15: the analysis side does not convert this folder into a project. It is the index from a series to
+Rule 15: the analysis side makes the report of a series from this folder (`project.series_report`,
+`hertzforge.report.series`, `docs/series.md`), after the same checks of every line and of the state,
+and converts nothing else of it into a project. It is the index from a series to
 its runs: the `run_completed` and `run_recipe` decisions hold each run's `folder` and `run_uid`, and each
 run's own `log.jsonl` has the decisions made while it was the module's run (kind `sequence`,
 `data.action` `series`), which the analysis side reads with the run record.

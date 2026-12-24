@@ -1,0 +1,104 @@
+{
+  "type": "response",
+  "id": 11,
+  "result": {
+    "recipe": {
+      "id": "run.pass_conditions",
+      "version": 1,
+      "digest": "a76d6c6298a678b75e58a2995909ee3b26dd678704ce8fd7a08a182248bf2d80"
+    },
+    "judged_by": "control service",
+    "run": {
+      "module": "random",
+      "run_uid": "golden-random"
+    },
+    "verdict": "pass",
+    "counts": {
+      "passed": 5,
+      "failed": 0,
+      "not_judged": 0
+    },
+    "checks": [
+      {
+        "criterion": "run completed",
+        "channel": null,
+        "label": null,
+        "measure": "end",
+        "test": "is",
+        "limit": "completed",
+        "measured": "completed",
+        "result": "pass",
+        "why": null
+      },
+      {
+        "criterion": "time at full level",
+        "channel": null,
+        "label": null,
+        "measure": "seconds",
+        "test": "at least",
+        "limit": 0.5,
+        "measured": 0.5,
+        "result": "pass",
+        "why": null
+      },
+      {
+        "criterion": "control inside tolerance",
+        "channel": null,
+        "label": "control estimate",
+        "measure": "percent of lines",
+        "test": "at least",
+        "limit": 95.0,
+        "measured": 100.0,
+        "result": "pass",
+        "why": null
+      },
+      {
+        "criterion": "limit gauge inside its limit",
+        "channel": 2,
+        "label": "channel 2",
+        "measure": "dB over",
+        "test": "at most",
+        "limit": 0.0,
+        "measured": -12.55,
+        "result": "pass",
+        "why": null
+      },
+      {
+        "criterion": "no alarm at full level",
+        "channel": null,
+        "label": null,
+        "measure": "alarms",
+        "test": "at most",
+        "limit": 0,
+        "measured": 0,
+        "result": "pass",
+        "why": null
+      }
+    ],
+    "reasons": [],
+    "not_asked": [
+      "the share of time inside tolerance"
+    ],
+    "limits": "as_recipe",
+    "departures": [
+      {
+        "name": "lines_percent",
+        "kind": "changed",
+        "value": 95
+      },
+      {
+        "name": "alarms",
+        "kind": "changed",
+        "value": "none"
+      }
+    ],
+    "seal": "sha256:377d6079f5a8898e9a7b405e4f5762cebfad7a7146bba5410b64c7372fa9f109",
+    "judged_on": "the spectra kept at full level, loop 9, record 1 of control_psd",
+    "stretch": "",
+    "alarms": {
+      "at_level": 0,
+      "before": 0
+    },
+    "folder": "/data/runs/random/20261223T120500Z_Golden_Random"
+  }
+}

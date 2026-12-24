@@ -8,12 +8,13 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import { SERIES_TOPIC, type SeriesChoice, type SeriesDecision, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign } from '$lib/protocol/series';
+import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesWhole } from '$lib/protocol/series';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { obj, str } from './seriesWords';
 
 const PATH_KEY = 'hertzforge.acquire.series.path.v1';
+const OPERATOR_KEY = 'hertzforge.acquire.series.operator.v1';
 
 export interface SeriesOptions {
 	local?: Storage | null;
@@ -40,6 +41,8 @@ export class SeriesStore {
 	entries = $state.raw<SeriesDecision[]>([]);
 	/** The folder a prepared series is loaded from, as typed. */
 	path = $state('');
+	/** The person's own name, as last signed with on this computer: it fills the field, and they may change it. */
+	operator = $state('');
 	busy = $state<string | null>(null);
 	refusal = $state.raw<Refusal | null>(null);
 	syncError = $state<string | null>(null);
@@ -54,6 +57,7 @@ export class SeriesStore {
 		this.local = options.drafts === false ? null : options.local === undefined ? localStorageOf() : options.local;
 		try {
 			this.path = this.local?.getItem(PATH_KEY) ?? '';
+			this.operator = this.local?.getItem(OPERATOR_KEY) ?? '';
 		} catch {
 			/* storage refused */
 		}
@@ -100,6 +104,11 @@ export class SeriesStore {
 	/** A hardware station is selected, on which the service refuses to run a series. */
 	get hardware(): boolean {
 		return this.acq.selected?.source === 'HARDWARE';
+	}
+
+	/** The unit of a gauge named as the series names it (`1X+`), from its row of the station's table; null with no such row. */
+	unitOf(gauge: string): string | null {
+		return this.acq.rows.find((r) => `${r.node}${r.direction}` === gauge)?.units ?? null;
 	}
 
 	/** What the record says of the model in use: whose it is and where it was measured. */
@@ -169,12 +178,40 @@ export class SeriesStore {
 		} while (this.readAgain);
 	}
 
+	/** A test's reference as issued and as tailored, or a refusal's words. */
+	async curves(test: string): Promise<SeriesCurves | string> {
+		try {
+			return await this.control.request<SeriesCurves>('series.read', { test });
+		} catch (err) {
+			return toRefusal('Read the Curves', err).message;
+		}
+	}
+
+	/** The loaded series whole, for its folder's place; null when it cannot be read. */
+	async whole(): Promise<SeriesWhole | null> {
+		try {
+			return await this.control.request<SeriesWhole>('series.read');
+		} catch (err) {
+			this.refusal = toRefusal('Read the Series', err);
+			return null;
+		}
+	}
+
 	// --- what a person does -------------------------------------------------------------------
 
 	setPath(path: string): void {
 		this.path = path;
 		try {
 			this.local?.setItem(PATH_KEY, path);
+		} catch {
+			/* storage refused */
+		}
+	}
+
+	setOperator(name: string): void {
+		this.operator = name;
+		try {
+			this.local?.setItem(OPERATOR_KEY, name);
 		} catch {
 			/* storage refused */
 		}
@@ -190,16 +227,23 @@ export class SeriesStore {
 
 	/** Sign what `shown` holds: its digest, whatever has come to be signed since. */
 	sign(shown: SeriesToSign, untouched: string | null): Promise<boolean> {
-		return this.act('Sign', 'series.sign', { digest: shown.digest, ...said(untouched) });
+		return this.act('Sign', 'series.sign', { digest: shown.digest, operator: this.operator.trim(), ...said(untouched) });
 	}
 
 	start(): Promise<boolean> {
 		return this.act('Start the Series', 'series.start');
 	}
 
-	release(choice: SeriesChoice, reason: string, untouched: string | null): Promise<boolean> {
+	/** `proposal` is the agent's proposal the person takes, by its entry. */
+	release(choice: SeriesChoice, reason: string, untouched: string | null, proposal: number | null = null): Promise<boolean> {
 		const why = reason.trim();
-		return this.act('Release the Stop', 'series.release', { choice, ...(why ? { reason: why } : {}), ...said(untouched) });
+		const operator = this.operator.trim();
+		return this.act('Release the Stop', 'series.release', { choice, ...(why ? { reason: why } : {}), ...(operator ? { operator } : {}), ...(proposal === null ? {} : { proposal }), ...said(untouched) });
+	}
+
+	putAside(proposal: number, reason: string): Promise<boolean> {
+		const why = reason.trim();
+		return this.act('Put the Proposal Aside', 'series.put_aside', { proposal, operator: this.operator.trim(), ...(why ? { reason: why } : {}) });
 	}
 
 	/** Anybody's, at any time: it waits for no other act. */

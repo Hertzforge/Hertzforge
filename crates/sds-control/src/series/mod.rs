@@ -15,6 +15,7 @@
 //! socket, no thread and no control service (`tests/series_rules.rs` holds it to that).
 
 pub mod given;
+pub mod reading;
 pub mod rules;
 pub mod runner;
 pub mod signing;
@@ -25,5 +26,5 @@ pub use rules::{Choice, Rule};
 pub use runner::{
     drive, Act, Decision, Next, Outcome, Runner, State, Station, Stop, StopAnswer, When,
 };
-pub use signing::{Actor, Phase, Refused, Signature};
+pub use signing::{Actor, Phase, Refused, Signature, Signer};
 pub use tailored::{Change, Curve, Prediction, Tailored};

@@ -4,7 +4,7 @@
 
 use super::given::{Given, ModelFrom, OnFinding, Start};
 use super::rules::{Choice, Rule};
-use super::signing::{self, Actor, Kept, Phase, Refused, Signature};
+use super::signing::{self, Actor, Kept, Phase, Refused, Signature, Signer};
 use super::tailored::{self, Prediction, Tailored};
 use crate::sequence::Problem;
 use hertzforge_article_model::check::Alarms;
@@ -12,6 +12,11 @@ use hertzforge_article_model::header::Source;
 use hertzforge_article_model::ledger::{CheckKind, Entry, SetupState, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+/// The most proposals agents may make at one stop, those replaced or put aside included.
+pub const PROPOSALS: usize = 20;
+/// The longest reason of a proposal, characters.
+pub const PROPOSAL_WORDS: usize = 2000;
 
 /// The state's own format, for [`Runner::save`].
 pub const STATE_FORMAT: &str = "hertzforge-series-state/1";
@@ -277,6 +282,20 @@ pub struct Stop {
     /// What the step answered.
     pub saw: Value,
     pub choices: Vec<Choice>,
+    /// What agents propose, one of each agent: none of it is a release.
+    #[serde(default)]
+    pub proposals: Vec<Proposal>,
+}
+
+/// An agent's proposal at a stop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    /// Its entry in the record.
+    pub seq: u64,
+    pub by: String,
+    pub at_unix: f64,
+    pub choice: Choice,
+    pub reason: String,
 }
 
 /// One entry of the record.
@@ -290,9 +309,12 @@ pub struct Decision {
     pub kind: Option<String>,
     pub test: Option<String>,
     /// A rule's name, or `signed_series`, `signed_setups`, `started`, `stop_asked`,
-    /// `released`, `declared_untouched`, `series_completed`.
+    /// `released`, `declared_untouched`, `proposed`, `put_aside`, `series_completed`.
     pub rule: String,
     pub by: Actor,
+    /// The seat a person who signed or released held, as the station names it.
+    #[serde(default)]
+    pub seat: Option<String>,
     pub saw: Value,
     pub did: String,
     pub reason: Option<String>,
@@ -428,6 +450,19 @@ impl Runner {
 
     pub fn stopped(&self) -> Option<&Stop> {
         self.m.stop.as_ref()
+    }
+
+    pub fn signatures(&self) -> &[Signature] {
+        &self.m.signatures
+    }
+
+    /// The revision kept of test `i`.
+    pub fn kept(&self, i: usize) -> Option<&Kept> {
+        self.m.kept.get(i)?.as_ref()
+    }
+
+    pub fn model_report(&self) -> Option<&ModelReport> {
+        self.m.model.as_ref()
     }
 
     // ---- where it is -----------------------------------------------------------------
@@ -967,17 +1002,28 @@ impl Runner {
         let recipes = &self.given.tests[i].recipes;
         let mut passed = Vec::new();
         let mut failed = Vec::new();
+        let mut open = Vec::new();
         for (n, recipe) in recipes.iter().enumerate() {
             match r.verdicts.get(n) {
-                None => failed.push(format!("{} gave no verdict", recipe.name)),
+                None => open.push(format!("{} gave no verdict", recipe.name)),
+                Some(v) if v["not_judged"].is_string() => open.push(format!(
+                    "{}: {}",
+                    recipe.name,
+                    v["not_judged"].as_str().unwrap_or("?")
+                )),
                 Some(v) => match crate::sequence::judge_recipe_verdict(&recipe.step(), v) {
                     Ok(words) => passed.push(words),
+                    Err(words) if v["verdict"] == "not_judged" => open.push(words),
                     Err(words) => failed.push(words),
                 },
             }
         }
         if !failed.is_empty() {
+            failed.extend(open);
             return Does::Stops(Rule::RunRecipe, failed);
+        }
+        if !open.is_empty() {
+            return Does::Stops(Rule::RunNotJudged, open);
         }
         let judged = if passed.is_empty() {
             "no recipe judges it".to_owned()
@@ -1065,6 +1111,7 @@ impl Runner {
             why,
             saw,
             choices: rule.choices().to_vec(),
+            proposals: Vec::new(),
         });
     }
 
@@ -1101,10 +1148,18 @@ impl Runner {
                 .map(|i| self.given.tests[i].name.clone()),
             rule: rule.to_owned(),
             by,
+            seat: None,
             saw,
             did,
             reason,
         });
+    }
+
+    /// Name the seat of the person who made the last entry.
+    fn seat_of_last(&mut self, seat: &Option<String>) {
+        if let Some(d) = self.m.decisions.last_mut() {
+            d.seat.clone_from(seat);
+        }
     }
 
     // ---- people ----------------------------------------------------------------------
@@ -1139,8 +1194,14 @@ impl Runner {
     }
 
     /// A person's signature on `digest`, which must be what is to be signed now.
-    pub fn sign(&mut self, by: &Actor, digest: &str, at_unix: f64) -> Result<(), Refused> {
-        let person = by.person("Signing a series")?.to_owned();
+    pub fn sign(
+        &mut self,
+        by: impl Into<Signer>,
+        digest: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
+        let person = by.person("Signing a series")?.trim().to_owned();
         let (phase, wanted, covered) = match self.state() {
             State::Unsigned => (
                 Phase::Series,
@@ -1170,6 +1231,7 @@ impl Runner {
         self.m.signatures.push(Signature {
             phase,
             by: person,
+            seat: seat.clone(),
             at_unix,
             digest: wanted.clone(),
             covered,
@@ -1188,6 +1250,7 @@ impl Runner {
             did.clone(),
             None,
         );
+        self.seat_of_last(&seat);
         if let Some(at) = step {
             self.finish(at, did);
         }
@@ -1198,10 +1261,11 @@ impl Runner {
     /// measured. It is given with a signature or a release and stands until the next one.
     pub fn declare_untouched(
         &mut self,
-        by: &Actor,
+        by: impl Into<Signer>,
         reason: &str,
         at_unix: f64,
     ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
         let by_name = by.person("Saying that the setup is untouched")?.to_owned();
         let reason = reason.trim();
         if reason.is_empty() {
@@ -1223,6 +1287,7 @@ impl Runner {
             "Says the setup is as the model was measured on it".to_owned(),
             Some(reason.to_owned()),
         );
+        self.seat_of_last(&seat);
         Ok(())
     }
 
@@ -1283,28 +1348,43 @@ impl Runner {
     /// Release a stop: a person's act, with a reason for all but `resume`.
     pub fn release(
         &mut self,
-        by: &Actor,
+        by: impl Into<Signer>,
         choice: Choice,
         reason: &str,
         at_unix: f64,
     ) -> Result<(), Refused> {
-        let person = by.person("Releasing a stop")?.to_owned();
+        self.release_with(by, choice, reason, None, at_unix)
+    }
+
+    /// [`Runner::release`], saying which agent's proposal (its entry in the record) the
+    /// person took. The person's reason is their own either way.
+    pub fn release_with(
+        &mut self,
+        by: impl Into<Signer>,
+        choice: Choice,
+        reason: &str,
+        proposal: Option<u64>,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
+        let person = by.person("Releasing a stop")?.trim().to_owned();
         let Some(stop) = self.m.stop.clone().filter(|_| !self.m.ended) else {
             return Err(Refused::new("not_stopped", "The series is not stopped."));
         };
         if !stop.choices.contains(&choice) {
-            return Err(Refused::new(
-                "not_offered",
-                format!(
-                    "\"{}\" is not offered at this stop. It offers {}.",
-                    choice.name(),
-                    stop.choices
-                        .iter()
-                        .map(|c| c.name())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ));
+            return Err(not_offered(choice, &stop));
+        }
+        if let Some(seq) = proposal {
+            let made = stop.proposals.iter().find(|p| p.seq == seq);
+            if made.is_none_or(|p| p.choice != choice) {
+                return Err(Refused::new(
+                    "not_proposed",
+                    format!(
+                        "No proposal {seq} to \"{}\" stands at this stop.",
+                        choice.name()
+                    ),
+                ));
+            }
         }
         let reason = reason.trim();
         if reason.is_empty() && choice != Choice::Resume {
@@ -1318,10 +1398,11 @@ impl Runner {
             Some(stop.step),
             "released",
             by.clone(),
-            json!({"rule": stop.rule.name(), "choice": choice.name()}),
+            json!({"rule": stop.rule.name(), "choice": choice.name(), "proposal": proposal}),
             format!("Releases the stop: {}", choice.name()),
             (!reason.is_empty()).then(|| reason.to_owned()),
         );
+        self.seat_of_last(&seat);
         self.m.stop = None;
         self.m.untouched = None;
         let step = self.m.steps[stop.step].at;
@@ -1378,6 +1459,128 @@ impl Runner {
         }
         if choice != Choice::End {
             self.complete_if_done(at_unix);
+        }
+        Ok(())
+    }
+
+    /// An agent's proposal at a stop, with its reason: a person reads it and decides. It
+    /// takes the place of the same agent's last one, and changes nothing else.
+    pub fn propose(
+        &mut self,
+        by: &Actor,
+        choice: Choice,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Actor::Agent(name) = by else {
+            return Err(Refused::new(
+                "agent_only",
+                "A proposal is an agent's. A person releases the stop.",
+            ));
+        };
+        let at = self.m.decisions.len() as u64;
+        let Some(stop) = self.m.stop.as_ref().filter(|_| !self.m.ended) else {
+            return Err(Refused::new("not_stopped", "The series is not stopped."));
+        };
+        if !stop.choices.contains(&choice) {
+            return Err(not_offered(choice, stop));
+        }
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(Refused::new(
+                "no_reason",
+                "A proposal is given with its reason.",
+            ));
+        }
+        if reason.chars().count() > PROPOSAL_WORDS {
+            return Err(Refused::new(
+                "reason_too_long",
+                format!("A proposal's reason is at most {PROPOSAL_WORDS} characters."),
+            ));
+        }
+        if stop
+            .proposals
+            .iter()
+            .any(|p| p.by == *name && p.choice == choice && p.reason == reason)
+        {
+            return Err(Refused::new(
+                "already_proposed",
+                "That proposal already stands at this stop.",
+            ));
+        }
+        let made = self
+            .m
+            .decisions
+            .iter()
+            .rev()
+            .take_while(|d| d.rule != stop.rule.name())
+            .filter(|d| d.rule == "proposed")
+            .count();
+        if made >= PROPOSALS {
+            return Err(Refused::new(
+                "proposal_limit",
+                format!("Agents have made {PROPOSALS} proposals at this stop. A person decides."),
+            ));
+        }
+        let (rule, step) = (stop.rule, stop.step);
+        self.record(
+            at_unix,
+            Some(step),
+            "proposed",
+            by.clone(),
+            json!({"rule": rule.name(), "choice": choice.name()}),
+            format!("Proposes to release the stop: {}", choice.name()),
+            Some(reason.to_owned()),
+        );
+        if let Some(stop) = &mut self.m.stop {
+            stop.proposals.retain(|p| p.by != *name);
+            stop.proposals.push(Proposal {
+                seq: at + 1,
+                by: name.clone(),
+                at_unix,
+                choice,
+                reason: reason.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A person puts an agent's proposal aside. The stop stays.
+    pub fn put_aside(
+        &mut self,
+        by: impl Into<Signer>,
+        proposal: u64,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
+        by.person("Putting a proposal aside")?;
+        let stop = self.m.stop.as_ref().filter(|_| !self.m.ended);
+        let made = stop.and_then(|s| {
+            s.proposals
+                .iter()
+                .find(|p| p.seq == proposal)
+                .map(|p| (s.step, s.rule, p.clone()))
+        });
+        let Some((step, rule, made)) = made else {
+            return Err(Refused::new(
+                "not_proposed",
+                format!("No proposal {proposal} stands at this stop."),
+            ));
+        };
+        let reason = reason.trim();
+        self.record(
+            at_unix,
+            Some(step),
+            "put_aside",
+            by,
+            json!({"rule": rule.name(), "choice": made.choice.name(), "proposal": proposal}),
+            format!("Puts aside the proposal of {}", made.by),
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        );
+        self.seat_of_last(&seat);
+        if let Some(stop) = &mut self.m.stop {
+            stop.proposals.retain(|p| p.seq != proposal);
         }
         Ok(())
     }
@@ -1503,11 +1706,26 @@ impl Runner {
             "started_by": self.m.decisions.iter()
                 .find(|d| d.rule == "started").map(|d| &d.by),
             "signatures": self.m.signatures.iter()
-                .map(|s| json!({"phase": s.phase, "by": s.by, "at_unix": s.at_unix,
+                .map(|s| json!({"phase": s.phase, "by": s.by, "seat": s.seat, "at_unix": s.at_unix,
                                 "digest": s.digest}))
                 .collect::<Vec<_>>(),
         })
     }
+}
+
+fn not_offered(choice: Choice, stop: &Stop) -> Refused {
+    Refused::new(
+        "not_offered",
+        format!(
+            "\"{}\" is not offered at this stop. It offers {}.",
+            choice.name(),
+            stop.choices
+                .iter()
+                .map(|c| c.name())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )
 }
 
 fn words(v: Verdict) -> &'static str {

@@ -4,6 +4,7 @@
 //! (`hertzforge-tailoring-policy/2`). Whatever changes in them changes here.
 
 use super::tailored::Curve;
+use crate::judgment;
 use crate::mimo::model::Mode;
 use crate::sequence::{ConfirmStep, Problem};
 use serde::{Deserialize, Serialize};
@@ -626,6 +627,22 @@ impl Given {
                         t.name
                     ),
                 ));
+            }
+            for r in t.recipes.iter().filter(|r| r.name == judgment::RECIPE) {
+                let bad = if r.version != judgment::VERSION {
+                    Some(format!(
+                        "{} is version {} here, and {} names version {}.",
+                        r.name,
+                        judgment::VERSION,
+                        t.name,
+                        r.version
+                    ))
+                } else {
+                    judgment::Terms::read(&r.parameters).err()
+                };
+                if let Some(why) = bad {
+                    out.push(problem(Some(i), "bad_pass_conditions", why));
+                }
             }
             if t.issued.is_empty() || t.issued.iter().any(|c| !c.is_sound()) {
                 out.push(problem(

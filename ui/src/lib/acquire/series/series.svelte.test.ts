@@ -9,13 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { SERIES_CHOICES, SERIES_RULES, type SeriesDecision, type SeriesStatus, type SeriesStop } from '$lib/protocol/series';
+import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesProposal, type SeriesStatus, type SeriesStop } from '$lib/protocol/series';
 import { AGENT_HOLDS, PERSON_HOLDS, fakeControl } from '$lib/agent/fixtures/seatData';
 import type { SessionState } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
+import SeriesCurves from './SeriesCurves.svelte';
 import SeriesMark from './SeriesMark.svelte';
 import SeriesRecord from './SeriesRecord.svelte';
+import SeriesReport from './SeriesReport.svelte';
 import SeriesScreen from './SeriesScreen.svelte';
+import SeriesStopPanel from './SeriesStopPanel.svelte';
+import { curvesView, largestChange } from './seriesCurves';
 import { SeriesStore } from './seriesStore.svelte';
 import { afterRestart, NO_AGENT_SIGNS, policyRows, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
 
@@ -30,7 +34,14 @@ function stopped(over: Partial<SeriesStop> = {}): SeriesStatus {
 	const s = second();
 	const saw = record().find((e) => e.rule === 'before_changed')!.saw;
 	const steps = s.steps.map((x) => ({ ...x, state: x.index < 3 ? ('done' as const) : x.index === 3 ? ('stopped' as const) : ('pending' as const) }));
-	return { ...s, state: 'stopped', step: 3, steps, stops: 1, to_sign: null, stop: { step: 3, test: 'A', rule: 'before_changed', why: ['The check read Changed (0.300).'], choices: ['again', 'go_on', 'tailor_again', 'end'], saw, ...over } as SeriesStop };
+	return { ...s, state: 'stopped', step: 3, steps, stops: 1, to_sign: null, stop: { step: 3, test: 'A', rule: 'before_changed', why: ['The check read Changed (0.300).'], choices: ['end', 'leave_out', 'again', 'go_on'], proposals: [], saw, ...over } as SeriesStop };
+}
+
+const PROPOSED: SeriesProposal = { seq: 9, by: 'Bench agent', at_unix: 27, choice: 'go_on', reason: 'The response is the same on a second look' };
+/** What `localStorage` is to the store, for the name it keeps. */
+function kept(): Storage {
+	const m = new Map<string, string>();
+	return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) } as Storage;
 }
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
@@ -79,18 +90,35 @@ describe('the store', () => {
 		const shown = first().to_sign!;
 		control.emit('series.changed', second() as never);
 		control.refuse['series.sign'] = new RequestError('refused', 'Not that one.', { reason: 'not_what_is_signed' } as never);
+		series.setOperator(' Robin Person ');
 		expect(await series.sign(shown, null)).toBe(false);
-		expect(control.sent.at(-1)).toEqual({ method: 'series.sign', params: { digest: shown.digest } });
+		expect(control.sent.at(-1)).toEqual({ method: 'series.sign', params: { digest: shown.digest, operator: 'Robin Person' } });
 		expect(second().to_sign!.digest).not.toBe(shown.digest);
 	});
 
-	it('sends a release with its choice, the reason and the untouched word only where they are given', async () => {
+	it('sends a release with its choice, the name, and the reason, the untouched word and the proposal only where they are given', async () => {
 		const { control, series } = await board(stopped());
 		control.answers['series.release'] = second();
-		await series.release('again', '  Tightened  ', ' Locked room ');
-		expect(control.sent.filter((s) => s.method === 'series.release').at(-1)!.params).toEqual({ choice: 'again', reason: 'Tightened', untouched: { reason: 'Locked room' } });
-		await series.release('resume', ' ', null);
-		expect(control.sent.filter((s) => s.method === 'series.release').at(-1)!.params).toEqual({ choice: 'resume' });
+		const sent = () => control.sent.filter((s) => s.method === 'series.release').at(-1)!.params;
+		await series.release('resume', ' ', null, null);
+		expect(sent()).toEqual({ choice: 'resume' });
+		series.setOperator('Robin Person');
+		await series.release('again', '  Tightened  ', ' Locked room ', null);
+		expect(sent()).toEqual({ choice: 'again', reason: 'Tightened', operator: 'Robin Person', untouched: { reason: 'Locked room' } });
+		await series.release('go_on', 'Agreed', null, 9);
+		expect(sent()).toEqual({ choice: 'go_on', reason: 'Agreed', operator: 'Robin Person', proposal: 9 });
+		control.answers['series.put_aside'] = second();
+		await series.putAside(9, ' ');
+		expect(control.sent.filter((s) => s.method === 'series.put_aside').at(-1)!.params).toEqual({ proposal: 9, operator: 'Robin Person' });
+	});
+
+	it('fills the name from the last one signed with on this computer', async () => {
+		const local = kept();
+		const { series } = await board(null);
+		const one = new SeriesStore(series.acq, { local });
+		expect(one.operator).toBe('');
+		one.setOperator('Robin Person');
+		expect(new SeriesStore(series.acq, { local }).operator).toBe('Robin Person');
 	});
 
 	it('sends a stop while another act waits for its answer', async () => {
@@ -169,6 +197,7 @@ describe('the first signature', () => {
 		expect(words(part(html, 'sign-no-agent'))).toContain(NO_AGENT_SIGNS);
 		expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
 		expect(words(part(html, 'sign-why'))).toContain('Say that you have read');
+		expect(html).toMatch(/<input[^>]*data-testid="sign-operator"/);
 	});
 
 	it('waits for control from whoever does not hold the station', async () => {
@@ -209,9 +238,40 @@ describe('a stop', () => {
 		expect(words(part(stop, 'stop-why'))).toContain('The check read Changed (0.300).');
 		expect(words(part(stop, 'found-check'))).toMatch(/Changed.*30.*400 Hz/);
 		expect(stop.match(/data-testid="release-(again|go_on|tailor_again|leave_out|resume|end)"/g)).toHaveLength(4);
-		expect(stop).not.toContain('release-leave_out');
+		expect(stop).not.toContain('release-tailor_again');
+		const order = ['end', 'leave_out', 'again', 'go_on'].map((c) => stop.indexOf(`data-testid="release-${c}"`));
+		expect(order).toEqual([...order].sort((a, b) => a - b));
 		expect(words(part(stop, 'release-go_on'))).toContain('never starts at level');
 		expect(part(html, 'series-step-3')).toContain('Stopped for a Person');
+	});
+
+	it('chooses no release for the person, and holds the button until one is chosen', async () => {
+		for (const s of [stopped(), stopped({ choices: ['end', 'resume'] }), stopped({ proposals: [PROPOSED] })]) {
+			const { series } = await board(s);
+			series.setOperator('Robin Person');
+			const html = render(SeriesStopPanel, { props: { series, status: s, stop: s.stop! } }).body;
+			expect(html).toContain('type="radio"');
+			expect(html).not.toMatch(/type="radio"[^>]*checked/);
+			expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="release-act"/);
+			expect(words(part(html, 'release-why'))).toContain('Choose what to do.');
+		}
+	});
+
+	it("shows an agent's proposal beside the reasons, as an agent's by word and by shape, and lets a person put it aside", async () => {
+		expect((await board(stopped())).html()).not.toContain('data-testid="proposal-');
+		const { series, html } = await board(stopped({ proposals: [PROPOSED] }));
+		const shown = part(html(), 'proposal-9');
+		expect(words(shown)).toContain('An Agent Proposes: Go On');
+		expect(words(shown)).toContain('Bench agent (agent)');
+		expect(words(shown)).toContain(PROPOSED.reason);
+		expect(shown).toContain('data-mark="agent"');
+		expect(words(shown)).toContain('A proposal releases nothing');
+		expect(shown).toMatch(/aria-disabled="true"[^>]*title="Give your name below first/);
+		series.setOperator('Robin Person');
+		expect(part(html(), 'proposal-9')).toMatch(/aria-disabled="false"[^>]*data-testid="proposal-aside-9"/);
+		const watching = await board(stopped({ proposals: [PROPOSED] }), AGENT_HOLDS);
+		watching.series.setOperator('Robin Person');
+		expect(part(watching.html(), 'proposal-9')).toMatch(/aria-disabled="true"[^>]*data-testid="proposal-aside-9"/);
 	});
 
 	it('says that a restart made it, and that nothing was carried on by itself', async () => {
@@ -261,12 +321,49 @@ describe('the bar', () => {
 });
 
 describe('the record', () => {
-	it('names the rule that made each decision, who acted, and the reason a person gave', () => {
-		const html = render(SeriesRecord, { props: { entries: record(), folder: 'x' } }).body.replace(/<!--[^]*?-->/g, '');
+	it('names the rule that made each decision, who acted, and the reason a person gave', async () => {
+		const { series } = await board(null);
+		const html = render(SeriesRecord, { props: { series, entries: record(), folder: 'x' } }).body.replace(/<!--[^]*?-->/g, '');
 		for (const e of record()) expect(words(part(html, `record-${e.seq}`)), e.rule).toContain(e.rule);
 		const released = record().find((e) => e.rule === 'released')!;
-		expect(words(part(html, `record-${released.seq}`))).toMatch(/A\. Engineer.*Reason given: A bolt was tightened/);
+		expect(words(part(html, `record-${released.seq}`))).toMatch(/A\. Engineer.*At Station 1.*Reason given: A bolt was tightened/);
 		expect(words(part(html, `record-${record()[0].seq}`))).toContain('The rules');
 		expect(html.indexOf(`record-${record().at(-1)!.seq}`)).toBeLessThan(html.indexOf(`record-${record()[0].seq}`));
+	});
+});
+
+describe('the curves', () => {
+	const curves = () => golden<Curves>('response_read_test');
+
+	it('draws the issued reference dashed and the tailored one solid, so they are told apart without color', () => {
+		const v = curvesView(curves(), 0, 'g');
+		expect(v.series.map((s) => [s.name, s.role])).toEqual([['Issued', 'reference'], ['Tailored, revision B-t1', 'measured']]);
+		expect(Array.from(v.series[0].y)).toEqual(curves().gauges[0].issued);
+		expect(Array.from(v.series[1].y)).toEqual(curves().gauges[0].tailored);
+		expect(v.y.unit).toBe('g\u00b2/Hz');
+		expect(curvesView(curves(), 0, null).y.unit).toBeNull();
+	});
+
+	it('says the largest change and where, and that there is none before a prediction', async () => {
+		const c = curves();
+		const g = c.gauges[0];
+		c.gauges[0] = { ...g, tailored: g.issued.map((v, i) => (i === 2 ? v / 2 : v)) };
+		expect(largestChange(c, 0)!.db).toBeCloseTo(-3.0103, 3);
+		expect(largestChange(c, 0)!.hz).toBe(400);
+		const { series } = await board(null);
+		const html = (given: Curves) => words(part(render(SeriesCurves, { props: { series, test: 'A', revision: 'B-t1', given } }).body, 'curves-words'));
+		expect(html(c)).toContain('-3.01 dB, at 400 Hz');
+		expect(html({ ...c, gauges: [{ ...g, tailored: g.issued }] })).toContain('the same at every line');
+		expect(html({ ...c, gauges: [{ ...g, tailored: null }] })).toContain('not predicted yet');
+	});
+});
+
+describe('the report', () => {
+	it('is offered at the end of a series, and says why it cannot be made without the analysis service', async () => {
+		const { series } = await board({ ...second(), state: 'completed', to_sign: null });
+		const html = (open: boolean) => render(SeriesReport, { props: { app: { analysis: { isOpen: open } } as never, series } }).body.replace(/<!--[^]*?-->/g, '');
+		expect(html(true)).toMatch(/aria-disabled="false"[^>]*data-testid="series-report-act"/);
+		expect(html(false)).toMatch(/aria-disabled="true"[^>]*data-testid="series-report-act"/);
+		expect(words(html(false))).toContain('The analysis service makes the report, and it is not connected.');
 	});
 });

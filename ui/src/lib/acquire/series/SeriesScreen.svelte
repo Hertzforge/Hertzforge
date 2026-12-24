@@ -20,6 +20,7 @@
 	import { clock } from '../words';
 	import SeriesLoad from './SeriesLoad.svelte';
 	import SeriesMark from './SeriesMark.svelte';
+	import SeriesReport from './SeriesReport.svelte';
 	import SeriesModel from './SeriesModel.svelte';
 	import SeriesPolicy from './SeriesPolicy.svelte';
 	import SeriesRecord from './SeriesRecord.svelte';
@@ -98,14 +99,7 @@
 		dismissNote: () => acq.dismissNote()
 	};
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key !== '.' || !(isMac ? e.metaKey : e.ctrlKey) || !mimo.isLive) return;
-		e.preventDefault();
-		void mimo.abort();
-	}
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 <div class="acquire" data-testid="series-screen" data-state={series.state}>
 	<div class="top">
@@ -204,10 +198,11 @@
 							<div class="aq-head"><SeriesMark mark={mark.mark} /><h2>{mark.word}</h2></div>
 							<p class="aq-small">{status.runs.done} of {status.runs.of} tests ran, with {status.stops} {status.stops === 1 ? 'stop' : 'stops'} for a person. The record below is closed and sealed.</p>
 						</section>
+						<SeriesReport {app} {series} />
 						<SeriesLoad {series} />
 					{/if}
 					<SeriesModel {series} />
-					<SeriesRecord entries={series.entries} folder={status.folder} />
+					<SeriesRecord {series} entries={series.entries} folder={status.folder} />
 					{#if status.given && !status.to_sign}
 						<section class="aq-panel" aria-labelledby="sp-title" data-testid="series-signed">
 							<div class="aq-head"><h2 id="sp-title">Signed Policy and Terms</h2><span class="aq-sub">{status.given.design}, serial {status.given.unit}</span></div>

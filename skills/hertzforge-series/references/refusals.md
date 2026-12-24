@@ -7,29 +7,38 @@ A refusal answers `{"code","reason","message","detail","method"}`. Branch on `re
 | Reason | What it means | What you do | Methods |
 |---|---|---|---|
 | `agent_cannot_claim` | An agent client never claims the seat. | Never call `session.claim`. Wait for a person to hand you the seat. | `session.claim` |
+| `already_proposed` | That proposal already stands at this stop, yours or another agent's. | Do not send it again. Wait for the person: read `series.status`. | `series.propose` |
 | `approval_void` | The approval stopped standing while the start waited for the station (a take-back, a change of setup, table or station). Nothing was driven. | Do not start again. Tell the person. Ask again only if the person says so. | 29 methods |
 | `bad_sequence` | The sequence cannot be read as a sequence at all; `problems` says why. | Report the problems to the person. Change the file only if the person asks. | `sequence.load` |
 | `hold_change` | You tried to go on from a hold with changed terms. | Go on only with the terms as they stand, or stop the run and ask the person. | `mimo_random.iterate_prediction`, `mimo_shock.proceed`, `mimo_sine.proceed` |
 | `level_too_low` | The method needs a higher seat level than you hold; `detail.needs` names it. | Do not reach the same end by another method. Tell the person the level the task needs and wait. | 183 methods |
 | `no_live_run` | Your note named a module with no live run, or there is no live run to take it. | Keep the note for your report to the person. | `run.note` |
+| `no_reason` | What you sent needs a reason, and it had none. | Send it again with the reason, in one or two plain sentences. | `series.propose` |
+| `no_run` | The module has no finished run on this station. | Read `run.outcome` for the module. Judge a run only after it has ended. | `run.judge` |
 | `no_run_folder` | There is no closed run folder to take your note. | Keep the note for your report to the person. | `run.note` |
 | `no_sequence` | No sequence is loaded. | Load the sequence you were given (`sequence.load`, Prepare level), or ask the person. | `seat.request`, `sequence.start`, `sequence.validate` |
-| `no_series` | No test series is loaded, so there is nothing to stop and no record. | Read `series.status`. Loading, signing and starting a series are a person's. | `series.record`, `series.stop` |
+| `no_series` | No test series is loaded, so there is nothing to stop and no record. | Read `series.status`. Loading, signing and starting a series are a person's. | `series.propose`, `series.read`, `series.record`, `series.stop` |
 | `no_such_request` | That request is gone: used, declined or voided. | Read `session.state` for the requests that stand. Do not answer a gone request. | `seat.answer` |
+| `no_such_test` | The series has no test of that name. | Read the tests' names in `series.status`, and use one as it is written there. | `series.read` |
 | `not_approved` | No approved request covers this start, or the setup configured now is not the one approved, or the run in force is no longer under an approval. | Do not start. Ask with `seat.request` and wait for the approval. Never change the setup to fit an approval. | 90 methods |
 | `not_configured` | You asked for a run of a module that has no setup configured. | Configure the setup first, then ask. | `seat.request` |
 | `not_controller` | You do not hold the seat. | Wait for a person to hand it to you (`session.changed`). Never claim it. | 221 methods |
+| `not_offered` | The stop does not offer that release; the message names the ones it does. | Propose one of `stop.choices` in `series.status`, or propose nothing. | `series.propose` |
 | `not_participant` | You took no part in that run, so you may not note it. | Do not note it. Tell the person what you wanted to record. | `run.note` |
 | `not_running` | No series is under way, so there is nothing to stop. | Read `sequence.status` or `series.status`. Nothing more is needed. | `sequence.stop`, `series.stop` |
+| `not_stopped` | The series is not stopped, so there is nothing to propose. | Read `series.status`. Propose only while `state` is `stopped`. | `series.propose` |
 | `not_your_request` | That request is another agent's. | Leave it alone. | `seat.answer` |
 | `note_limit` | The run already holds 200 notes. | Write no more notes for this run. Put the rest in your report. | `run.note` |
 | `note_too_large` | The note's data is over 8192 bytes. | Write a shorter note. | `run.note` |
-| `path_outside_data_root` | A path you sent is not absolute, has `..`, or resolves outside the station's data or records folder; `detail.param` names it. | Use an absolute path inside the data folder. Never reach outside it by a link or another spelling. | 19 methods |
+| `path_outside_data_root` | A path you sent is not absolute, has `..`, or resolves outside the station's data or records folder; `detail.param` names it. | Use an absolute path inside the data folder. Never reach outside it by a link or another spelling. | 20 methods |
 | `person_absent` | A series hand-off needs a person at the station, and none has been connected for 30 s. | Do not start. Write a note and wait for a person. | 29 methods |
-| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 29 methods |
+| `person_only` | The method, or this form of it, is a person's alone. | Never call it. If it is needed, ask the person to do it. | 30 methods |
+| `proposal_limit` | Agents have made as many proposals at this stop as it takes. | Propose nothing more at this stop. A person decides. | `series.propose` |
 | `protected_setting` | The call would change a limit or a protection (an abort limit, a drive ceiling, clipping, a monitor, a review hold, a protected channel-table column); `detail.fields` names each one. | Never change a limit. Send the setup with those fields as they were, or stop and ask the person. Never split the change or send it another way. | 16 methods |
+| `reason_too_long` | The reason is longer than the record keeps. | Say it shorter, with what you saw and why it bears on the release. | `series.propose` |
+| `record_not_written` | The series' record could not be written, so nothing was done. | Do not send it again. Tell the person: the station's disk needs them. | `series.propose` |
 | `record_open` | The run folder's record has not ended yet. | Wait for the run to end (`run.outcome` shows `complete` true), then write the note. | `run.note` |
-| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 155 methods |
+| `seat_folder` | A text you sent reaches the station's seat setting folder. | Never name that folder or a path into it. Stop and tell the person. | 158 methods |
 | `sequence_bound` | The approval is bound to a sequence: only the series may use it. | Do not start runs yourself. The series starts them (`sequence.start`). | 89 methods |
 | `sequence_invalid` | The loaded sequence cannot run on this station; `problems` says why. | Do not start it. Report the problems to the person. | `seat.request`, `sequence.start` |
 | `sequence_running` | A series is under way. | Wait for it to end. Stop it (`sequence.stop`) only if it must stop. | `sequence.load`, `sequence.start` |

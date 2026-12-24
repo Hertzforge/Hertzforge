@@ -14,6 +14,7 @@
 
 use super::seat_methods::sequence_note_module;
 use super::{Conn, Service};
+use crate::judgment;
 use crate::mimo::setup::{self, MimoSetup, SetupContext};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::seat::{self, Class};
@@ -22,7 +23,7 @@ use crate::sequence::Problem;
 use crate::series::given::Start;
 use crate::series::runner::{RunReport, Word};
 use crate::series::{
-    Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, State, StopAnswer, When,
+    Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, Signer, State, StopAnswer, When,
 };
 use crate::series_parts::SeriesParts;
 use crate::series_record::{settled, SeriesRecord};
@@ -159,6 +160,30 @@ async fn read<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Resu
         .map_err(|e| format!("a read failed: {e}"))
 }
 
+/// The person's own name (`operator`), as they typed it; the seat's name is kept beside it.
+/// `required` is whether the act is refused without one.
+fn signer(
+    params: &Map<String, Value>,
+    seat: Signer,
+    required: bool,
+) -> Result<Signer, MethodError> {
+    match protocol::named_str(params, "operator")?.map(str::trim) {
+        Some(name) if name.chars().count() > 200 => Err(MethodError::bad_params(
+            "operator",
+            "A name is at most 200 characters.",
+        )),
+        Some(name) if !name.is_empty() => Ok(Signer {
+            who: Actor::Person(name.to_owned()),
+            ..seat
+        }),
+        _ if required => Err(refused(
+            "no_name",
+            "Say who you are: type your own name (\"operator\").",
+        )),
+        _ => Ok(seat),
+    }
+}
+
 /// What a person said of the setup: `untouched`, `{"reason"}`.
 fn untouched_of(params: &Map<String, Value>) -> Result<Option<String>, MethodError> {
     match params.get("untouched") {
@@ -286,7 +311,7 @@ impl Service {
     }
 
     /// The person at the seat, by the seat's name for them. Nobody else acts on a series.
-    async fn series_person(&self, conn: &Conn, what: &str) -> Result<Actor, MethodError> {
+    async fn series_person(&self, conn: &Conn, what: &str) -> Result<Signer, MethodError> {
         if let Some(c) = &conn.agent {
             return Err(refused(
                 "person_only",
@@ -296,9 +321,10 @@ impl Service {
         let inner = self.inner.lock().await;
         let s = &inner.session;
         match s.holder() {
-            Some(name) if s.is_controller(conn.id) && s.agent_seat().is_none() => {
-                Ok(Actor::Person(name.to_owned()))
-            }
+            Some(name) if s.is_controller(conn.id) && s.agent_seat().is_none() => Ok(Signer {
+                who: Actor::Person(name.to_owned()),
+                seat: Some(name.to_owned()),
+            }),
             _ => Err(refused(
                 "not_controller",
                 format!("{what} takes the seat: claim it first (session.claim)."),
@@ -355,7 +381,7 @@ impl Service {
         let resume = protocol::named_str(params, "resume")?.map(str::to_owned);
         let loaded = match (path, resume) {
             (Some(path), None) => self.series_new(&path).await?,
-            (None, Some(name)) => self.series_resumed(&name, &by).await?,
+            (None, Some(name)) => self.series_resumed(&name, &by.who).await?,
             _ => {
                 return Err(MethodError::bad_params(
                     "path",
@@ -600,8 +626,9 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        MethodError::only_params(params, &["digest", "untouched"])?;
-        let by = self.series_person(conn, "Signing a series").await?;
+        MethodError::only_params(params, &["digest", "operator", "untouched"])?;
+        let seat = self.series_person(conn, "Signing a series").await?;
+        let by = signer(params, seat, true)?;
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
         let digest = protocol::named_str(params, "digest")?.ok_or_else(|| {
@@ -624,8 +651,154 @@ impl Service {
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
         self.series_may_run().await?;
-        self.series_act(conn, |r, now| r.start(&by, now))?;
+        self.series_act(conn, |r, now| r.start(&by.who, now))?;
         Ok(self.series_status())
+    }
+
+    /// `series.read`: the loaded series whole, with every stop it made; with `test`, that
+    /// test's issued and tailored references.
+    pub(super) fn series_read(&self, params: &Map<String, Value>) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["test"])?;
+        let test = protocol::named_str(params, "test")?;
+        let slot = self.series_slot();
+        let l = slot.loaded.as_ref().ok_or_else(no_series)?;
+        match test {
+            None => {
+                let mut v = l.runner.read_whole();
+                v["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
+                v["path"] = json!(l.record.folder().to_string_lossy());
+                Ok(v)
+            }
+            Some(t) => l.runner.curves(t).ok_or_else(|| {
+                refused("no_such_test", format!("The series has no test named {t}."))
+            }),
+        }
+    }
+
+    /// `series.propose`: an agent's proposal at a stop. A person decides on it.
+    pub(super) async fn series_propose(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["choice", "reason"])?;
+        let by = match &conn.agent {
+            Some(c) => Actor::Agent(c.name.clone()),
+            None => Actor::Person(
+                self.inner
+                    .lock()
+                    .await
+                    .session
+                    .client_name(conn.id, &conn.peer),
+            ),
+        };
+        let choice = protocol::named_str(params, "choice")?
+            .and_then(Choice::from_name)
+            .ok_or_else(|| {
+                MethodError::bad_params("choice", "Name one of the stop's releases (\"choice\").")
+            })?;
+        let reason = protocol::named_str(params, "reason")?.unwrap_or("");
+        let _one = self.series_acts.lock().await;
+        self.series_note(|r, now| r.propose(&by, choice, reason, now))
+    }
+
+    /// `series.put_aside`: a person's no to a proposal. The stop stays.
+    pub(super) async fn series_put_aside(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["proposal", "reason", "operator"])?;
+        let seat = self.series_person(conn, "Putting a proposal aside").await?;
+        let by = signer(params, seat, true)?;
+        let proposal = seq_of(params, "proposal")?.ok_or_else(|| {
+            MethodError::bad_params("proposal", "Name the proposal by its entry (\"proposal\").")
+        })?;
+        let reason = protocol::named_str(params, "reason")?.unwrap_or("");
+        let _one = self.series_acts.lock().await;
+        self.series_note(|r, now| r.put_aside(&by, proposal, reason, now))
+    }
+
+    /// Write something into the record that carries nothing on.
+    fn series_note(
+        &self,
+        act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
+    ) -> Result<Value, MethodError> {
+        {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            let now = now_unix();
+            let mut after = l.runner.clone();
+            act(&mut after, now).map_err(by_rule)?;
+            l.record.save(&after, now).map_err(not_recorded)?;
+            l.runner = after;
+        }
+        self.series_changed();
+        Ok(self.series_status())
+    }
+
+    /// `run.judge`: whether a finished run met its pass conditions, in a series or not. The
+    /// run is `folder`, or the last one of `module`.
+    pub(super) async fn run_judge(
+        self: &Arc<Self>,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["folder", "module", "parameters"])?;
+        let asked = match params.get("parameters") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(p)) => p.clone(),
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "parameters",
+                    "\"parameters\" is an object: the pass conditions.",
+                ))
+            }
+        };
+        judgment::Terms::read(&asked).map_err(|e| MethodError::bad_params("parameters", e))?;
+        let folder = match (
+            protocol::named_str(params, "folder")?,
+            protocol::named_str(params, "module")?,
+        ) {
+            (Some(f), None) => {
+                let at = self.opts.records_root().join(f);
+                let roots = [self.opts.data_root.clone(), self.opts.records_root()];
+                if !seat_protected::inside_roots(&at, &roots) {
+                    return Err(MethodError::bad_params(
+                        "folder",
+                        "A run's folder is one of the station's records.",
+                    ));
+                }
+                at
+            }
+            (None, Some(m)) => {
+                let last = self
+                    .run_outcome(conn, &self::params([("module", json!(m))]))
+                    .await?;
+                match last["folder"].as_str() {
+                    Some(f) => PathBuf::from(f),
+                    None => {
+                        return Err(refused(
+                            "no_run",
+                            format!("{m} has no recorded run to judge."),
+                        ))
+                    }
+                }
+            }
+            _ => {
+                return Err(MethodError::bad_params(
+                    "folder",
+                    "Name the run's folder (\"folder\") or the module whose last run it is \
+                     (\"module\"), one of them.",
+                ))
+            }
+        };
+        let at = folder.clone();
+        let mut v = read(move || judged(&at, &asked))
+            .await
+            .map_err(|e| MethodError::new(ErrorCode::Internal, e))?;
+        v["folder"] = json!(folder.display().to_string());
+        Ok(v)
     }
 
     /// `series.stop`: anybody's, at any time. A run under way gets its controlled stop.
@@ -666,8 +839,11 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        MethodError::only_params(params, &["choice", "reason", "untouched"])?;
-        let by = self.series_person(conn, "Releasing a stop").await?;
+        MethodError::only_params(
+            params,
+            &["choice", "reason", "operator", "proposal", "untouched"],
+        )?;
+        let seat = self.series_person(conn, "Releasing a stop").await?;
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
         let choice = protocol::named_str(params, "choice")?
@@ -678,12 +854,15 @@ impl Service {
         let reason = protocol::named_str(params, "reason")?
             .unwrap_or("")
             .to_owned();
+        // Going on after a stop somebody asked for needs no reason, and no name.
+        let by = signer(params, seat, choice != Choice::Resume)?;
+        let proposal = seq_of(params, "proposal")?;
         let untouched = untouched_of(params)?;
         if choice != Choice::End {
             self.series_may_run().await?;
         }
         let act = |r: &mut Runner, now: f64| {
-            r.release(&by, choice, &reason, now)?;
+            r.release_with(&by, choice, &reason, proposal, now)?;
             untouched
                 .iter()
                 .try_for_each(|why| r.declare_untouched(&by, why, now))
@@ -1383,7 +1562,7 @@ impl Service {
             }
             tokio::time::sleep(LOOK).await;
         }
-        let manifest = Path::new(&folder).join("manifest.json");
+        let manifest = Path::new(&folder).join("run.json");
         let run_uid = read(move || crate::series_record::read_json(&manifest))
             .await
             .and_then(|r| r)
@@ -1394,6 +1573,12 @@ impl Service {
         let mut verdicts = Vec::new();
         for r in &test.recipes {
             let step = r.step();
+            if r.name == judgment::RECIPE {
+                let (at, asked) = (PathBuf::from(&folder), r.parameters.clone());
+                let v = read(move || judged(&at, &asked)).await;
+                verdicts.push(v.unwrap_or_else(|e| json!({"not_judged": e})));
+                continue;
+            }
             verdicts.push(match &provider {
                 Some(p) if p.knows(&step.name) => {
                     match p.confirm(&step, Some(&folder), &Map::new()).await {
@@ -1411,6 +1596,27 @@ impl Service {
             child_model: None,
             verdicts,
         })
+    }
+}
+
+/// The verdict on the run in `folder` ([`judgment`]). A record that cannot be read leaves
+/// the run Not Judged and says why.
+fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
+    let read = judgment::Terms::read(asked)
+        .and_then(|t| judgment::facts::read(folder, &t).map(|f| (t, f)));
+    match read {
+        Ok((terms, facts)) => judgment::judge(&facts, &terms, asked),
+        Err(why) => judgment::not_judged(&why, asked),
+    }
+}
+
+/// The number of an entry in the record.
+fn seq_of(params: &Map<String, Value>, name: &'static str) -> Result<Option<u64>, MethodError> {
+    match params.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().map(Some).ok_or_else(|| {
+            MethodError::bad_params(name, format!("\"{name}\" is the number of an entry."))
+        }),
     }
 }
 

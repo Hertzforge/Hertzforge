@@ -257,6 +257,27 @@
 		outline-color: var(--accent);
 	}
 
+	/* a text block's own tables, as a series report has them: a wide one scrolls in its place */
+	.text :global(.tablewrap) {
+		overflow-x: auto;
+	}
+
+	.text :global(table) {
+		border-collapse: collapse;
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.text :global(th),
+	.text :global(td) {
+		max-width: 42ch;
+		padding: 3px var(--sp-3) 3px 0;
+		border-bottom: 1px solid var(--line-2);
+		text-align: left;
+		vertical-align: top;
+		overflow-wrap: anywhere;
+	}
+
 	.text :global(h2),
 	.text :global(h3),
 	.text :global(h4) {

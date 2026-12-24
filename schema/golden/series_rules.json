@@ -13,33 +13,33 @@
     "rule": "model_closing",
     "step": "model",
     "choices": [
+      "end",
       "again",
-      "go_on",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "model_abrupt",
     "step": "model",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
     "rule": "model_not_the_one",
     "step": "model",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
     "rule": "model_ended",
     "step": "model",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
@@ -51,28 +51,28 @@
     "rule": "tailored_for_person",
     "step": "tailor",
     "choices": [
-      "go_on",
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again",
+      "go_on"
     ]
   },
   {
     "rule": "tailored_refused",
     "step": "tailor",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
     "rule": "not_tailored",
     "step": "tailor",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
@@ -84,10 +84,10 @@
     "rule": "revision_changed",
     "step": "check_before",
     "choices": [
-      "again",
-      "tailor_again",
+      "end",
       "leave_out",
-      "end"
+      "tailor_again",
+      "again"
     ]
   },
   {
@@ -104,10 +104,10 @@
     "rule": "before_drifted",
     "step": "check_before",
     "choices": [
-      "go_on",
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again",
+      "go_on"
     ]
   },
   {
@@ -119,39 +119,39 @@
     "rule": "before_compared",
     "step": "check_before",
     "choices": [
-      "go_on",
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again",
+      "go_on"
     ]
   },
   {
     "rule": "before_alarm",
     "step": "check_before",
     "choices": [
-      "go_on",
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again",
+      "go_on"
     ]
   },
   {
     "rule": "before_changed",
     "step": "check_before",
     "choices": [
-      "go_on",
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again",
+      "go_on"
     ]
   },
   {
     "rule": "before_setup_fault",
     "step": "check_before",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
@@ -163,18 +163,18 @@
     "rule": "before_burst",
     "step": "check_before",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
     "rule": "before_not_this",
     "step": "check_before",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
@@ -186,44 +186,53 @@
     "rule": "run_recipe",
     "step": "run",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
+    ]
+  },
+  {
+    "rule": "run_not_judged",
+    "step": "run",
+    "choices": [
+      "end",
+      "again",
+      "go_on"
     ]
   },
   {
     "rule": "run_not_started",
     "step": "run",
     "choices": [
-      "again",
+      "end",
       "leave_out",
-      "end"
+      "again"
     ]
   },
   {
     "rule": "run_held",
     "step": "run",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "run_ended",
     "step": "run",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "run_above",
     "step": "run",
     "choices": [
-      "go_on",
-      "end"
+      "end",
+      "go_on"
     ]
   },
   {
@@ -240,9 +249,9 @@
     "rule": "after_drifted",
     "step": "check_after",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
@@ -254,35 +263,35 @@
     "rule": "after_compared",
     "step": "check_after",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "after_alarm",
     "step": "check_after",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "after_changed",
     "step": "check_after",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "after_setup_fault",
     "step": "check_after",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
@@ -294,33 +303,33 @@
     "rule": "after_burst",
     "step": "check_after",
     "choices": [
-      "go_on",
+      "end",
       "again",
-      "end"
+      "go_on"
     ]
   },
   {
     "rule": "after_not_this",
     "step": "check_after",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
     "rule": "step_failed",
     "step": "any but run",
     "choices": [
-      "again",
-      "end"
+      "end",
+      "again"
     ]
   },
   {
     "rule": "person_stopped",
     "step": "any",
     "choices": [
-      "resume",
-      "end"
+      "end",
+      "resume"
     ]
   }
 ]

@@ -1757,7 +1757,15 @@
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed",
                "person_only", "no_series", "series_simulator_only", "bad_series", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_stopped", "not_offered", "no_reason", "not_running", "run_held", "record_altered", "record_not_written", "record_unreadable",
                "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
-               "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder"]
+               "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
+               "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",
+               "agent_cannot_claim", "agent_holds", "agent_not_connected", "no_agent_holds", "simulate_only", "simulator_speed",
+               "above_client_ceiling", "above_site_ceiling", "amplifier_before_gate_2", "approval_void", "calibration_policy", "choice_not_offered", "hold_change",
+               "instrument_limit", "instrument_limits_not_live", "level_under_output_step", "no_bound_rows", "no_channel", "no_due_date", "no_live_run", "no_meter",
+               "no_outputs", "no_run_folder", "no_such_request", "not_a_meter", "not_accepted", "not_acknowledged", "not_participant", "not_pending", "not_your_request",
+               "note_limit", "note_too_large", "out_of_range", "person_absent", "plan_refused", "protected_setting", "record_open", "record_unknown", "reference_unwritable",
+               "run_refused", "setup_not_ready", "sha256_invalid", "spec_unknown", "stack_refused", "start_refused", "unclassified", "unit_unknown", "unknown_instrument",
+               "unknown_key", "unseen_guard_off", "walk_away_lapsed", "walk_away_same_computer", "wrong_length", "wrong_step"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -2122,6 +2130,80 @@
         "title": {"type": "string"},
         "channel": {"type": ["string", "null"]},
         "why": {"type": "string", "minLength": 1}
+      }
+    },
+    "runPassConditions": {
+      "description": "The parameters of the recipe run.pass_conditions (docs/series.md, Judging a Run).",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "lines_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The share of each control's lines inside its alarm lines. Left out: 100."},
+        "time_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The share of the time at full level with that share of lines inside. Left out: not judged for."},
+        "full_level_s": {"type": "number", "exclusiveMinimum": 0, "description": "Left out: what the run's own schedule asks."},
+        "limit_over_db": {"type": "number", "minimum": 0, "maximum": 6, "description": "Left out: 0."},
+        "alarms": {"enum": ["recorded", "none"], "description": "none: an alarm at full level fails the run. Left out: recorded, counted and shown."}
+      }
+    },
+    "runJudgeParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "folder": {"type": "string", "minLength": 1, "description": "A run's folder in the station's records."},
+        "module": {"type": "string", "minLength": 1, "description": "The module whose last run it is."},
+        "parameters": {"$ref": "#/$defs/runPassConditions"}
+      },
+      "oneOf": [{"required": ["folder"]}, {"required": ["module"]}]
+    },
+    "runJudgeResult": {
+      "description": "Whether a finished run met its pass conditions, in the shape of a recipe's verdict. The seal is a digest of the verdict before `folder` was added, and no signature.",
+      "type": "object",
+      "required": ["recipe", "judged_by", "run", "verdict", "counts", "checks", "reasons", "not_asked", "limits", "departures", "seal", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "recipe": {
+          "type": "object", "required": ["id", "version", "digest"], "additionalProperties": false,
+          "properties": {"id": {"const": "run.pass_conditions"}, "version": {"const": 1}, "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+        },
+        "judged_by": {"const": "control service"},
+        "run": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["module", "run_uid"], "additionalProperties": false,
+             "properties": {"module": {"type": "string"}, "run_uid": {"type": "string"}}}
+          ]
+        },
+        "verdict": {"enum": ["pass", "fail", "not_judged"]},
+        "counts": {
+          "type": "object", "required": ["passed", "failed", "not_judged"], "additionalProperties": false,
+          "properties": {"passed": {"type": "integer", "minimum": 0}, "failed": {"type": "integer", "minimum": 0}, "not_judged": {"type": "integer", "minimum": 0}}
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["criterion", "channel", "label", "measure", "test", "limit", "measured", "result", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "criterion": {"type": "string", "minLength": 1}, "channel": {"type": ["integer", "null"], "minimum": 0},
+              "label": {"type": ["string", "null"]}, "measure": {"type": "string"}, "test": {"type": "string"},
+              "limit": {"type": ["number", "string", "null"]}, "measured": {"type": ["number", "string", "null"]},
+              "result": {"enum": ["pass", "fail", "not_judged"]},
+              "why": {"type": ["string", "null"], "description": "Why it could not be judged."}
+            }
+          }
+        },
+        "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "not_asked": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "What the parameters do not ask for, so nobody takes it as passed."},
+        "limits": {"const": "as_recipe"},
+        "departures": {"type": "array", "items": {"type": "object"}, "description": "The parameters that were stated."},
+        "judged_on": {"type": "string"}, "stretch": {"type": "string", "description": "How long one stretch of time_percent is, in words."},
+        "alarms": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["at_level", "before"], "additionalProperties": false,
+             "properties": {"at_level": {"type": "integer", "minimum": 0}, "before": {"type": "integer", "minimum": 0}}}
+          ]
+        },
+        "seal": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "folder": {"type": "string"}
       }
     },
     "runOutcomeParams": {
@@ -3088,7 +3170,7 @@
         "revision_as_signed", "revision_changed", "before_current", "before_drifted_step",
         "before_drifted", "before_compared_step", "before_compared", "before_alarm", "before_changed",
         "before_setup_fault", "before_burst_again", "before_burst", "before_not_this", "run_completed",
-        "run_recipe", "run_not_started", "run_held", "run_ended", "run_above", "after_current",
+        "run_recipe", "run_not_judged", "run_not_started", "run_held", "run_ended", "run_above", "after_current",
         "after_drifted_step", "after_drifted", "after_compared_step", "after_compared", "after_alarm",
         "after_changed", "after_setup_fault", "after_burst_again", "after_burst", "after_not_this",
         "step_failed", "person_stopped"
@@ -3096,7 +3178,7 @@
     },
     "seriesChoice": {
       "description": "What a person may release a stop of a series with.",
-      "enum": ["again", "go_on", "tailor_again", "leave_out", "resume", "end"]
+      "enum": ["end", "leave_out", "tailor_again", "again", "resume", "go_on"]
     },
     "seriesPhase": {
       "description": "The signature before the article is measured, or the one on the exact tailored setups.",
@@ -3138,15 +3220,20 @@
       },
       "oneOf": [{"required": ["path"]}, {"required": ["resume"]}]
     },
+    "seriesOperator": {
+      "description": "The person's own name, as they type it (no_name). The seat's name for them is kept beside it.",
+      "type": "string", "pattern": "\\S", "maxLength": 200
+    },
     "seriesUntouched": {
       "type": "object", "required": ["reason"], "additionalProperties": false,
       "description": "The person's word that nobody has touched the setup since the model was measured. Left out: the word given before no longer stands.",
       "properties": {"reason": {"type": "string", "minLength": 1}}
     },
     "seriesSignParams": {
-      "type": "object", "required": ["digest"], "additionalProperties": false,
+      "type": "object", "required": ["digest", "operator"], "additionalProperties": false,
       "description": "A person's alone (person_only): the digest of the status's to_sign, as it was shown.",
       "properties": {
+        "operator": {"$ref": "#/$defs/seriesOperator"},
         "digest": {"$ref": "#/$defs/seriesDigest"},
         "untouched": {"$ref": "#/$defs/seriesUntouched"}
       }
@@ -3157,7 +3244,141 @@
       "properties": {
         "choice": {"$ref": "#/$defs/seriesChoice"},
         "reason": {"type": "string", "description": "Required for every choice but resume (no_reason)."},
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "proposal": {"type": "integer", "minimum": 1, "description": "The agent's proposal the person takes, by its entry; its choice is the one sent (not_proposed)."},
         "untouched": {"$ref": "#/$defs/seriesUntouched"}
+      },
+      "if": {"properties": {"choice": {"const": "resume"}}},
+      "else": {"required": ["reason", "operator"]}
+    },
+    "seriesProposeParams": {
+      "type": "object", "required": ["choice", "reason"], "additionalProperties": false,
+      "description": "An agent's alone (agent_only): what it would release the stop with, for a person to read. It releases nothing.",
+      "properties": {
+        "choice": {"$ref": "#/$defs/seriesChoice"},
+        "reason": {"type": "string", "pattern": "\\S", "maxLength": 2000}
+      }
+    },
+    "seriesPutAsideParams": {
+      "type": "object", "required": ["proposal", "operator"], "additionalProperties": false,
+      "description": "A person's alone (person_only): their no to an agent's proposal. The stop stays.",
+      "properties": {
+        "proposal": {"type": "integer", "minimum": 1},
+        "operator": {"$ref": "#/$defs/seriesOperator"},
+        "reason": {"type": "string"}
+      }
+    },
+    "seriesReadParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"test": {"type": "string", "minLength": 1, "description": "Answers that test's curves (seriesCurves) instead of the series whole."}}
+    },
+    "seriesReadResult": {
+      "oneOf": [{"$ref": "#/$defs/seriesWhole"}, {"$ref": "#/$defs/seriesCurves"}]
+    },
+    "seriesSignature": {
+      "type": "object", "required": ["phase", "by", "seat", "at_unix", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "phase": {"$ref": "#/$defs/seriesPhase"},
+        "by": {"type": "string", "minLength": 1, "description": "The person's own name."},
+        "seat": {"type": ["string", "null"], "description": "The station's name for the seat they held; null in a series signed before it was kept."},
+        "at_unix": {"type": "number"},
+        "digest": {"$ref": "#/$defs/seriesDigest"}
+      }
+    },
+    "seriesWhole": {
+      "description": "The loaded series whole: what was signed and by whom, each test as it is kept, and every stop with what was proposed and how it was released.",
+      "type": "object",
+      "required": ["digest", "given", "terms", "signatures", "model", "tests", "stops", "folder", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "digest": {"$ref": "#/$defs/seriesDigest"},
+        "given": {"$ref": "#/$defs/seriesRun"},
+        "terms": {"$ref": "#/$defs/seriesTerms"},
+        "signatures": {"type": "array", "items": {"$ref": "#/$defs/seriesSignature"}},
+        "model": {"type": ["object", "null"], "description": "The article model in use, as the model step gave it."},
+        "folder": {"type": "string", "minLength": 1, "description": "Its folder's name."},
+        "path": {"type": "string", "minLength": 1, "description": "The whole path of it, on the control service's machine."},
+        "tests": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "module", "start_mode", "revision", "model", "level", "changes", "outside", "accepted_by"],
+            "additionalProperties": false,
+            "description": "A test; the members from revision on are null until it is tailored.",
+            "properties": {
+              "name": {"type": "string", "minLength": 1}, "module": {"type": "string", "minLength": 1},
+              "start_mode": {"enum": ["compare", "step", "at_level"]},
+              "revision": {"type": ["string", "null"]}, "model": {"type": ["string", "null"]},
+              "level": {"type": ["integer", "null"], "minimum": 0},
+              "changes": {"type": ["array", "null"], "items": {"type": "object"}},
+              "outside": {"type": ["array", "null"], "items": {"type": "string"}},
+              "accepted_by": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "stops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["seq", "at_unix", "rule", "step", "kind", "test", "did", "saw", "choices", "proposals", "release"],
+            "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1}, "at_unix": {"type": "number"},
+              "rule": {"$ref": "#/$defs/seriesRule"}, "step": {"type": ["integer", "null"], "minimum": 0},
+              "kind": {"type": ["string", "null"]}, "test": {"type": ["string", "null"]},
+              "did": {"type": "string", "minLength": 1}, "saw": {"type": ["object", "null"]},
+              "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}},
+              "proposals": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["seq", "by", "at_unix", "choice", "reason", "put_aside_by"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "seq": {"type": "integer", "minimum": 1}, "by": {"type": "string", "minLength": 1, "description": "An agent."},
+                    "at_unix": {"type": "number"}, "choice": {"$ref": "#/$defs/seriesChoice"},
+                    "reason": {"type": "string", "minLength": 1}, "put_aside_by": {"type": ["string", "null"]}
+                  }
+                }
+              },
+              "release": {
+                "oneOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object", "required": ["seq", "at_unix", "choice", "by", "seat", "reason", "proposal"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "seq": {"type": "integer", "minimum": 1}, "at_unix": {"type": "number"},
+                      "choice": {"$ref": "#/$defs/seriesChoice"}, "by": {"type": "string", "minLength": 1},
+                      "seat": {"type": ["string", "null"]}, "reason": {"type": ["string", "null"]},
+                      "proposal": {"type": ["integer", "null"], "minimum": 1}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "seriesCurves": {
+      "description": "A test's reference at full level, gauge by gauge: as issued, and as the control service read it out of the tailored setup (null before that).",
+      "type": "object", "required": ["test", "revision", "changes", "gauges"], "additionalProperties": false,
+      "properties": {
+        "test": {"type": "string", "minLength": 1}, "revision": {"type": ["string", "null"]},
+        "changes": {"type": ["array", "null"], "items": {"type": "object"}},
+        "gauges": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["gauge", "frequency_hz", "issued", "tailored"], "additionalProperties": false,
+            "properties": {
+              "gauge": {"type": "string", "minLength": 1},
+              "frequency_hz": {"type": "array", "items": {"type": "number"}},
+              "issued": {"type": "array", "items": {"type": "number", "minimum": 0}},
+              "tailored": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}}
+            }
+          }
+        }
       }
     },
     "seriesRecordParams": {
@@ -3245,16 +3466,7 @@
         "started_by": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesActor"}]},
         "signatures": {
           "type": "array",
-          "items": {
-            "type": "object", "required": ["phase", "by", "at_unix", "digest"],
-            "additionalProperties": false,
-            "properties": {
-              "phase": {"$ref": "#/$defs/seriesPhase"},
-              "by": {"type": "string", "minLength": 1, "description": "A person's name."},
-              "at_unix": {"type": "number"},
-              "digest": {"$ref": "#/$defs/seriesDigest"}
-            }
-          }
+          "items": {"$ref": "#/$defs/seriesSignature"}
         }
       }
     },
@@ -3272,7 +3484,7 @@
       }
     },
     "seriesStop": {
-      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices"],
+      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices", "proposals"],
       "additionalProperties": false,
       "properties": {
         "rule": {"$ref": "#/$defs/seriesRule"},
@@ -3283,7 +3495,21 @@
           "description": "The step's answer, whole, its kind in `outcome`; null when nothing answered.",
           "type": ["object", "null"]
         },
-        "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}}
+        "choices": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/seriesChoice"}, "description": "The most cautious first."},
+        "proposals": {
+          "description": "What agents propose, the last of each; none of it is a release.",
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["seq", "by", "at_unix", "choice", "reason"], "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1, "description": "Its entry in the record; series.release and series.put_aside name it by this."},
+              "by": {"type": "string", "minLength": 1, "description": "The agent's name."},
+              "at_unix": {"type": "number"},
+              "choice": {"$ref": "#/$defs/seriesChoice"},
+              "reason": {"type": "string", "minLength": 1}
+            }
+          }
+        }
       }
     },
     "seriesRecordResult": {
@@ -3295,9 +3521,10 @@
     },
     "seriesDecision": {
       "type": "object",
-      "required": ["seq", "at_unix", "step", "kind", "test", "rule", "by", "saw", "did", "reason"],
+      "required": ["seq", "at_unix", "step", "kind", "test", "rule", "by", "seat", "saw", "did", "reason"],
       "additionalProperties": false,
       "properties": {
+        "seat": {"type": ["string", "null"], "description": "The seat held by a person who signed, released or put a proposal aside."},
         "seq": {"type": "integer", "minimum": 1},
         "at_unix": {"type": "number"},
         "step": {"type": ["integer", "null"], "minimum": 0},
@@ -3307,7 +3534,7 @@
           "oneOf": [
             {"$ref": "#/$defs/seriesRule"},
             {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
-                      "declared_untouched", "series_completed"]}
+                      "declared_untouched", "proposed", "put_aside", "series_completed"]}
           ]
         },
         "by": {"$ref": "#/$defs/seriesActor"},

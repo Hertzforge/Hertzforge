@@ -95,7 +95,8 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	before_burst: 'The Check Before Could Not Be Judged',
 	before_not_this: 'The Check Before Is Not of This Test',
 	run_completed: 'The Test Completed',
-	run_recipe: 'A Pass Condition Was Not Met or Not Judged',
+	run_recipe: 'A Pass Condition Was Not Met',
+	run_not_judged: 'A Pass Condition Was Not Judged',
 	run_not_started: 'The Test Did Not Start',
 	run_held: 'The Test Is Held',
 	run_ended: 'The Test Ended Early',
@@ -122,6 +123,8 @@ const ACT_WORDS: Record<Exclude<SeriesDecision['rule'], SeriesRule>, string> = {
 	stop_asked: 'Stop Asked For',
 	released: 'Stop Released',
 	declared_untouched: 'Setup Declared Untouched',
+	proposed: 'Proposed by an Agent',
+	put_aside: 'Proposal Put Aside',
 	series_completed: 'Series Completed'
 };
 
@@ -309,7 +312,7 @@ export function modelFromWords(shown: Obj): string {
 	return `Stored model ${str(obj(m.stored).content_hash)}`;
 }
 
-/** A recipe's verdict on a run: the analysis service's sealed answer, or why there is none. */
+/** A recipe's verdict on a run, sealed by the service that judged it, or why there is none. */
 export function verdictWords(v: unknown): { name: string; mark: Mark; word: string; why: string } {
 	const o = obj(v);
 	const name = str(obj(o.recipe).id);

@@ -61,7 +61,8 @@ macro_rules! rules {
                 match self { $(Rule::$rule => $name,)* }
             }
 
-            /// The releases a person may choose from at its stop; empty when it does not stop.
+            /// The releases a person may choose from at its stop, the most cautious first;
+            /// empty when it does not stop.
             pub fn choices(self) -> &'static [Choice] {
                 match self { $(Rule::$rule => &[$(Choice::$choice,)*],)* }
             }
@@ -72,44 +73,45 @@ macro_rules! rules {
 rules! {
     ModelCurrent "model_current" [];
     ModelOtherUnit "model_other_unit" [];
-    ModelClosing "model_closing" [Again, GoOn, End];
-    ModelAbrupt "model_abrupt" [Again, End];
-    ModelNotTheOne "model_not_the_one" [Again, End];
-    ModelEnded "model_ended" [Again, End];
+    ModelClosing "model_closing" [End, Again, GoOn];
+    ModelAbrupt "model_abrupt" [End, Again];
+    ModelNotTheOne "model_not_the_one" [End, Again];
+    ModelEnded "model_ended" [End, Again];
     TailoredInside "tailored_inside" [];
-    TailoredForPerson "tailored_for_person" [GoOn, Again, LeaveOut, End];
-    TailoredRefused "tailored_refused" [Again, LeaveOut, End];
-    NotTailored "not_tailored" [Again, LeaveOut, End];
+    TailoredForPerson "tailored_for_person" [End, LeaveOut, Again, GoOn];
+    TailoredRefused "tailored_refused" [End, LeaveOut, Again];
+    NotTailored "not_tailored" [End, LeaveOut, Again];
     RevisionAsSigned "revision_as_signed" [];
-    RevisionChanged "revision_changed" [Again, TailorAgain, LeaveOut, End];
+    RevisionChanged "revision_changed" [End, LeaveOut, TailorAgain, Again];
     BeforeCurrent "before_current" [];
     BeforeDriftedStep "before_drifted_step" [];
-    BeforeDrifted "before_drifted" [GoOn, Again, LeaveOut, End];
+    BeforeDrifted "before_drifted" [End, LeaveOut, Again, GoOn];
     BeforeComparedStep "before_compared_step" [];
-    BeforeCompared "before_compared" [GoOn, Again, LeaveOut, End];
-    BeforeAlarm "before_alarm" [GoOn, Again, LeaveOut, End];
-    BeforeChanged "before_changed" [GoOn, Again, LeaveOut, End];
-    BeforeSetupFault "before_setup_fault" [Again, LeaveOut, End];
+    BeforeCompared "before_compared" [End, LeaveOut, Again, GoOn];
+    BeforeAlarm "before_alarm" [End, LeaveOut, Again, GoOn];
+    BeforeChanged "before_changed" [End, LeaveOut, Again, GoOn];
+    BeforeSetupFault "before_setup_fault" [End, LeaveOut, Again];
     BeforeBurstAgain "before_burst_again" [];
-    BeforeBurst "before_burst" [Again, LeaveOut, End];
-    BeforeNotThis "before_not_this" [Again, LeaveOut, End];
+    BeforeBurst "before_burst" [End, LeaveOut, Again];
+    BeforeNotThis "before_not_this" [End, LeaveOut, Again];
     RunCompleted "run_completed" [];
-    RunRecipe "run_recipe" [GoOn, Again, End];
-    RunNotStarted "run_not_started" [Again, LeaveOut, End];
-    RunHeld "run_held" [GoOn, Again, End];
-    RunEnded "run_ended" [GoOn, Again, End];
-    RunAbove "run_above" [GoOn, End];
+    RunRecipe "run_recipe" [End, Again, GoOn];
+    RunNotJudged "run_not_judged" [End, Again, GoOn];
+    RunNotStarted "run_not_started" [End, LeaveOut, Again];
+    RunHeld "run_held" [End, Again, GoOn];
+    RunEnded "run_ended" [End, Again, GoOn];
+    RunAbove "run_above" [End, GoOn];
     AfterCurrent "after_current" [];
     AfterDriftedStep "after_drifted_step" [];
-    AfterDrifted "after_drifted" [GoOn, Again, End];
+    AfterDrifted "after_drifted" [End, Again, GoOn];
     AfterComparedStep "after_compared_step" [];
-    AfterCompared "after_compared" [GoOn, Again, End];
-    AfterAlarm "after_alarm" [GoOn, Again, End];
-    AfterChanged "after_changed" [GoOn, Again, End];
-    AfterSetupFault "after_setup_fault" [Again, End];
+    AfterCompared "after_compared" [End, Again, GoOn];
+    AfterAlarm "after_alarm" [End, Again, GoOn];
+    AfterChanged "after_changed" [End, Again, GoOn];
+    AfterSetupFault "after_setup_fault" [End, Again];
     AfterBurstAgain "after_burst_again" [];
-    AfterBurst "after_burst" [GoOn, Again, End];
-    AfterNotThis "after_not_this" [Again, End];
-    StepFailed "step_failed" [Again, End];
-    PersonStopped "person_stopped" [Resume, End];
+    AfterBurst "after_burst" [End, Again, GoOn];
+    AfterNotThis "after_not_this" [End, Again];
+    StepFailed "step_failed" [End, Again];
+    PersonStopped "person_stopped" [End, Resume];
 }

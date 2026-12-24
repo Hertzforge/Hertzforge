@@ -5,6 +5,8 @@ src/hertzforge/report/viewer.html -text
 # value by value: never converted on checkout
 schema/golden/runs/**/*.f32 binary
 schema/golden/runs/**/*.bin binary
+# a series' folder is checked by the hash of each line and of its state: never converted on checkout
+schema/golden/series_folder/* -text
 # the TWR recorded traces are compared byte for byte on the platform that recorded them: never
 # converted to CRLF on checkout
 crates/hertzforge-twr/tests/data/twr_trace*.txt -text

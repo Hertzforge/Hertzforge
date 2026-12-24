@@ -701,6 +701,22 @@ def generate_from_template(project: Any, params: dict[str, Any]) -> list[dict]:
     return [v.reading(f'Generated from {params["template"]}', rows)]
 
 
+def series_report(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.series_report`: the report of a test series run by rules, from the
+    folder the control service keeps the series in (`report.series`). A folder that
+    was edited is refused."""
+    from hertzforge.report import series
+
+    path = os.path.expanduser(_words(params['path']))
+    if not path:
+        raise refused("name the series by its folder")
+    report = refusing(lambda: series.build(series.read(path)))
+    made = project.add(_words(params['name']) or report.title.replace(':', ','), report)
+    return [v.reading(f'Report of {report.title}', [
+        v.row('Report', made, None, 'pass'),
+        v.row('Blocks', float(report.num_blocks), None, 'info')])]
+
+
 # ---- reports from runs -------------------------------------------------------------
 
 RUN_KINDS = (Option('auto', 'As the file records'), Option('random', 'Random Vibration'),
@@ -1079,6 +1095,14 @@ OPERATIONS = (
         params=(Param('template', 'Template', 'string', default=''),
                 Param('name', 'Name', 'string', default='Report')),
         outputs=('reading',), run=generate_from_template),
+    Operation(
+        id='project.series_report', title='Report of a Test Series', workspace='report',
+        summary='The report of a test series run by rules, from the folder the control service '
+                'keeps the series in: signatures, steps, checks, runs and stops. A folder that '
+                'was edited is refused.',
+        params=(Param('path', 'Series folder', 'string', default=''),
+                Param('name', 'Name', 'string', default='')),
+        outputs=('reading',), run=series_report),
     Operation(
         id='project.reports_from_runs', title='Reports from Runs', workspace='report',
         summary='Write the report each controller run\'s type calls for, beside the run or '

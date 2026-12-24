@@ -46,7 +46,8 @@ The runner takes one JSON object, `hertzforge-series-run/1`:
 | `tests` | One for each test of `series`, in its order: `name`, `module`, `setup` (untailored), `start_mode` (`compare`, `step` or `at_level`), `issued` (the reference at each control gauge, as issued) and `recipes` (those that judge the run, each `name`, `version`, `digest` and its `parameters`) |
 
 A test whose series states pass conditions and that names no recipe is refused: nothing would judge
-them. Only a MIMO Random setup may be changed by tailoring. A test of any other module runs on its
+them. The conditions in the test series are words for a person; the recipe's parameters are the same
+conditions for the rule ("Judging a Run"), and both are under the first signature. Only a MIMO Random setup may be changed by tailoring. A test of any other module runs on its
 setup exactly as signed.
 
 A MIMO Random setup must hold for review (`identification.review`, which is on unless a setup turns
@@ -161,6 +162,9 @@ specification and derivation, the model and the level read, the controls, the st
 exact setup. It also covers the digest of the sequence those setups make.
 
 A signature names a digest. The person signs the digest that was shown, and another one is refused.
+It also names the person: their own name, typed at signing, is kept with the seat the station knew them
+by and the time. A signature without a name is refused `no_name`. The service checks that a person holds
+the seat; the name itself is that person's word, as it is on paper.
 Only a person signs; an agent and the runner itself are refused `person_only`. Whether a signature
 stands is worked out from what the runner holds each time it is needed and is never stored as an
 answer. A test tailored again after the second signature is not covered by it, and the series waits
@@ -175,46 +179,47 @@ running a series may do. "A person may" lists the releases offered at a stop.
 |---|---|---|---|---|
 | `model_current` | model | Model Finder finished and its closing check is Current, or the stored model is the signed one of this unit | Uses the model | |
 | `model_other_unit` | model | The same, but the model is of another unit of the design, or a unit is not stated | Uses the model. No test starts at level | |
-| `model_closing` | model | Model Finder finished and its closing check is not Current, or there is none | Stops | `again`, `go_on`, `end` |
-| `model_abrupt` | model | A step of the climb was abrupt | Stops | `again`, `end` |
-| `model_not_the_one` | model | The model is of another design, is not the one signed, or its source is not the series' | Stops | `again`, `end` |
-| `model_ended` | model | Model Finder ended before its end | Stops | `again`, `end` |
+| `model_closing` | model | Model Finder finished and its closing check is not Current, or there is none | Stops | `end`, `again`, `go_on` |
+| `model_abrupt` | model | A step of the climb was abrupt | Stops | `end`, `again` |
+| `model_not_the_one` | model | The model is of another design, is not the one signed, or its source is not the series' | Stops | `end`, `again` |
+| `model_ended` | model | Model Finder ended before its end | Stops | `end`, `again` |
 | `tailored_inside` | tailor | Every change is of a class allowed without a person and inside its bounds, and the prediction is inside the policy's shares | Keeps the revision for the second signature | |
-| `tailored_for_person` | tailor | A change is of a class that takes a person, or is outside its bounds, or the prediction is over a share but not over a limit | Stops | `go_on`, `again`, `leave_out`, `end` |
-| `tailored_refused` | tailor | The revision does what no acceptance allows (below) | Stops | `again`, `leave_out`, `end` |
-| `not_tailored` | tailor | Specify gave no revision | Stops | `again`, `leave_out`, `end` |
+| `tailored_for_person` | tailor | A change is of a class that takes a person, or is outside its bounds, or the prediction is over a share but not over a limit | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `tailored_refused` | tailor | The revision does what no acceptance allows (below) | Stops | `end`, `leave_out`, `again` |
+| `not_tailored` | tailor | Specify gave no revision | Stops | `end`, `leave_out`, `again` |
 | `revision_as_signed` | check_before | The revision read now is the signed one | Goes on to the check | |
-| `revision_changed` | check_before | It is not, or it cannot be read | Stops | `again`, `tailor_again`, `leave_out`, `end` |
+| `revision_changed` | check_before | It is not, or it cannot be read | Stops | `end`, `leave_out`, `tailor_again`, `again` |
 | `before_current` | check_before | Current | Runs the test in its signed start mode, or in Step where a rule above or after the last test says so | |
 | `before_drifted_step` | check_before | Drifted, and the series says `step` | Runs the test in Step | |
-| `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `go_on`, `again`, `leave_out`, `end` |
+| `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_compared_step` | check_before | Compared Only on another unit or a re-mounted setup, and the series says `step` | Runs the test in Step | |
-| `before_compared` | check_before | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `go_on`, `again`, `leave_out`, `end` |
-| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, or the change is at one gauge | Stops | `go_on`, `again`, `leave_out`, `end` |
-| `before_changed` | check_before | Changed | Stops | `go_on`, `again`, `leave_out`, `end` |
-| `before_setup_fault` | check_before | Not Judged (Setup) | Stops | `again`, `leave_out`, `end` |
+| `before_compared` | check_before | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, or the change is at one gauge | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `before_changed` | check_before | Changed | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `before_setup_fault` | check_before | Not Judged (Setup) | Stops | `end`, `leave_out`, `again` |
 | `before_burst_again` | check_before | Not Judged (Burst), the first time | Has the check repeated, once | |
-| `before_burst` | check_before | Not Judged (Burst), again | Stops | `again`, `leave_out`, `end` |
-| `before_not_this` | check_before | The entry is of another model, unit, source or kind of check, or is not newer than the last one | Stops | `again`, `leave_out`, `end` |
+| `before_burst` | check_before | Not Judged (Burst), again | Stops | `end`, `leave_out`, `again` |
+| `before_not_this` | check_before | The entry is of another model, unit, source or kind of check, or is not newer than the last one | Stops | `end`, `leave_out`, `again` |
 | `run_completed` | run | The run completed and every recipe passed | Goes on to the check after | |
-| `run_recipe` | run | The run completed and a recipe failed, was not judged or gave no verdict | Stops | `go_on`, `again`, `end` |
-| `run_not_started` | run | The checks before the run warned, or the start was refused | Stops | `again`, `leave_out`, `end` |
-| `run_held` | run | The checks at a review hold warned. The run is left at its hold | Stops | `go_on`, `again`, `end` |
-| `run_ended` | run | The run ended other than completed, or its end is not known | Stops | `go_on`, `again`, `end` |
-| `run_above` | run | The run started in a higher mode than it was given | Stops | `go_on`, `end` |
+| `run_recipe` | run | The run completed and a pass condition was not met | Stops | `end`, `again`, `go_on` |
+| `run_not_judged` | run | The run completed, no pass condition is known to have failed, and one could not be judged: its record does not settle it, no judgment exists yet for the module, or a recipe gave no verdict | Stops | `end`, `again`, `go_on` |
+| `run_not_started` | run | The checks before the run warned, or the start was refused | Stops | `end`, `leave_out`, `again` |
+| `run_held` | run | The checks at a review hold warned. The run is left at its hold | Stops | `end`, `again`, `go_on` |
+| `run_ended` | run | The run ended other than completed, or its end is not known | Stops | `end`, `again`, `go_on` |
+| `run_above` | run | The run started in a higher mode than it was given | Stops | `end`, `go_on` |
 | `after_current` | check_after | Current | Goes on to the next test | |
 | `after_drifted_step` | check_after | Drifted, and the series says `step` | Records it. The next test runs in Step | |
-| `after_drifted` | check_after | Drifted, and the series says `person` | Stops | `go_on`, `again`, `end` |
+| `after_drifted` | check_after | Drifted, and the series says `person` | Stops | `end`, `again`, `go_on` |
 | `after_compared_step` | check_after | Compared Only on another unit or a re-mounted setup, and the series says `step` | Records it. The next test runs in Step | |
-| `after_compared` | check_after | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `go_on`, `again`, `end` |
-| `after_alarm` | check_after | As `before_alarm` | Stops | `go_on`, `again`, `end` |
-| `after_changed` | check_after | Changed | Stops | `go_on`, `again`, `end` |
-| `after_setup_fault` | check_after | Not Judged (Setup) | Stops | `again`, `end` |
+| `after_compared` | check_after | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `end`, `again`, `go_on` |
+| `after_alarm` | check_after | As `before_alarm` | Stops | `end`, `again`, `go_on` |
+| `after_changed` | check_after | Changed | Stops | `end`, `again`, `go_on` |
+| `after_setup_fault` | check_after | Not Judged (Setup) | Stops | `end`, `again` |
 | `after_burst_again` | check_after | Not Judged (Burst), the first time | Has the check repeated, once | |
-| `after_burst` | check_after | Not Judged (Burst), again | Stops | `go_on`, `again`, `end` |
-| `after_not_this` | check_after | As `before_not_this` | Stops | `again`, `end` |
-| `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `again`, `end` |
-| `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `resume`, `end` |
+| `after_burst` | check_after | Not Judged (Burst), again | Stops | `end`, `again`, `go_on` |
+| `after_not_this` | check_after | As `before_not_this` | Stops | `end`, `again` |
+| `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `end`, `again` |
+| `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `end`, `resume` |
 
 What no acceptance allows, `tailored_refused`:
 
@@ -231,6 +236,41 @@ What no acceptance allows, `tailored_refused`:
 The reference compared is the one the control service reads out of the setup it was asked to
 predict, not the one Specify says it wrote. The issued one is the one under the first signature.
 
+## Judging a Run
+
+The recipe `run.pass_conditions`, version 1, judges one finished run by a rule of the control service.
+Every number is read from the run's own record. A condition the record cannot settle is Not Judged,
+never passed.
+
+| Condition | Parameter | Passes when | Not judged when |
+|---|---|---|---|
+| Run completed | always | The run ended `completed` | |
+| Time at full level | `full_level_s`, or the run's own schedule | The time at full level is at least that | Neither states a time |
+| Control inside tolerance, each control | `lines_percent`, 100 when it is left out | At least that percent of the lines are inside the alarm lines | No line of it was judged |
+| Control inside tolerance over time | `time_percent` | For at least that percent of the time at full level, every control has `lines_percent` of its lines inside | The record does not hold the spectra or the inputs |
+| Limit gauge inside its limit, each gauge | `limit_over_db`, 0 when it is left out, at most 6 | No line is over the limit by more | The inputs of a MIMO run were not recorded, or the gauge has no reading |
+| No alarm at full level | `alarms` `none` | No alarm began at full level | The log cannot be read, or an alarm of a Random run began before full level, whose log does not say when it ended |
+
+`time_percent` left out is not judged for, and alarms left out or `recorded` are counted and shown and
+do not fail a run. The verdict names both under `not_asked`. One failed condition fails the run. With
+none failed and one not judged, the run is Not Judged.
+
+| Verdict | In a series |
+|---|---|
+| Pass | `run_completed`: goes on |
+| Fail | `run_recipe`: stops for a person |
+| Not Judged | `run_not_judged`: stops for a person |
+
+**Random and MIMO Random have this judgment.** No judgment exists yet for Shock, SRS, Sine, Mixed, TWR,
+Modal Test, Playback, or the other MIMO modules: a run of one is Not Judged, the reason names the module,
+and a series stops for a person to read the run. Only MIMO Random tests are carried out in a series.
+
+A MIMO limit gauge is judged on the spectral density of its recorded input over the time at full level,
+and a Random run's on what the module itself kept.
+
+`run.judge` gives the same verdict for any finished run, in a series or out of one, to anybody who may
+read. A verdict carries a digest of itself, so a later edit shows. It is no signature.
+
 ## Where It Stops and What a Person Is Shown
 
 Every stop shows the rule, the step, the reasons in words, what the step answered, and the releases
@@ -246,8 +286,10 @@ outside the policy and who accepted that, the start mode and the setup's digest.
 | `resume` | The series goes on. A test that had been checked and not started is checked again first |
 | `end` | The series ends |
 
-Only a person releases a stop. Every release but `resume` needs a reason. A release that is not
-offered at that stop is refused.
+Only a person releases a stop. Every release but `resume` needs a reason and the person's name, kept as
+a signature's is. A release that is not offered at that stop is refused. The releases of a stop are
+always listed from the most cautious to the least: `end`, `leave_out`, `tailor_again`, `again`, `resume`,
+`go_on`.
 
 **Stopping.** Anybody may ask for a stop, an agent included, at any time. With nothing under way the
 series stops at once. Otherwise no further step begins, and the service gives a test under way its
@@ -265,6 +307,25 @@ which its ledger records.
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
 stops as well, and a test that had been checked and not started is checked again.
+
+## What an Agent May Do
+
+| An agent may, at any level | Method |
+|---|---|
+| Read where the series is, its record, and what is waiting for a person | `series.status`, `series.record` |
+| Read the series whole, every stop with how it was released, and a test's reference as issued and as tailored | `series.read` |
+| Judge a finished run by its pass conditions | `run.judge` |
+| Ask for a stop | `series.stop` |
+| Propose one of a stop's releases, with its reason | `series.propose` |
+
+Where a rule of the table goes on by itself, nothing is asked of an agent. A **proposal** releases
+nothing: it is an entry of the record (`proposed`), it stands beside the stop, and the person takes it or
+puts it aside (`put_aside`). A release that takes one names it, and must be the release proposed. The
+person still gives a reason and a name of their own. A proposal for a release the stop does not offer is
+refused `not_offered`, the same one again `already_proposed`, and a stop takes at most 20.
+
+An agent may never load, sign, start or release a series, or put a proposal aside. Each is refused
+`person_only`, whatever level it was handed.
 
 ## The Series Board
 
@@ -293,15 +354,26 @@ Waiting for a Signature), what it came to, and who acts in it.
 
 Each form opens out to everything the signature covers, as the service sends it, and shows the digest
 that is signed. The digest sent is the one on the screen, so a series that changed meanwhile is refused
-(`not_what_is_signed`). A person signs in the name they hold the station under. The form says why an
-agent cannot sign: the service refuses it (`person_only`).
+(`not_what_is_signed`). A person types their name to sign. The field fills with the last name given on
+that computer: the shell has no name of its own for who is at it, only one on each screen that asks. The
+form says why an agent cannot sign: the service refuses it (`person_only`).
+
+The second form draws, for each test, the reference as issued and as tailored on one plot, the issued one
+dashed and the tailored one solid, one control gauge at a time, and says in words where they differ the
+most. The tailored curve is the one the control service read out of the setup, which is the one the rules
+judged. The record has the same plot under the entry that kept the revision.
 
 ![The second signature](screenshots/series-second-signature-light.png)
 
 **A stop** brings forward the rule that made it, its reasons, what the step found (a check's reading
 beside its gates, a test's pass conditions, a prediction's shares), and the releases that rule offers,
-each with what it will do. A release waits for its reason, except `resume`. A stop made by a restart of
-the control service says so.
+the most cautious first and each with what it will do. None is chosen until the person chooses one, and
+the button waits for that, for the reason and for the name (`resume` needs neither). A stop made by a
+restart of the control service says so.
+
+An agent's proposal stands under the reasons in a dashed frame with a mark of its own and the words "An
+Agent Proposes". Choose This Release picks the same release below, for the person to give their reason
+and name and release; Put Aside records their no.
 
 ![A stop at a check that read Changed](screenshots/series-stopped-dark.png)
 
@@ -309,18 +381,35 @@ the control service says so.
 **The record** lists every decision, the newest first, with its rule, who acted, what was done and the
 reason a person gave; what the step answered opens under the entry.
 
+**The report.** When a series is over, Make the Report has the analysis service make its report into the
+open project and shows it in Report ("The Report of a Series").
+
 **On a hardware station** the board says Simulator Only with the service's reason, and does not offer
 to start.
 
 Not shown: a choice between rules and an agent, since only the rules run a series; the range a tailored
-setup may lie in, since the second signature covers exact setups; a plot of the issued level beside the
-tailored one, which the service does not send; and a report of the series, which is not built. After a
-stop at the tailoring, what the revision changes is shown with the second signature, not at the stop.
+setup may lie in, since the second signature covers exact setups. After a stop at the tailoring, what the
+revision changes is shown with the second signature, not at the stop.
 
 `tools/e2e-sim/series_sim.mjs` runs the board against the control service on the simulator: a series of
 two tests to its end, one stopped by a structure changed between its tests and released, and one
-stopped, run again and resumed after a restart of the service. The hardware station it shows is the
-service's answer rewritten on its way to the page.
+stopped, run again and resumed after a restart of the service. Its last parts, an agent's proposals and
+the notice on a hardware station, run on a service for tests only (`series_test_service`), whose hardware
+station is a made-up list of modules. What the board shows with a real station selected has not been seen.
+
+## The Report of a Series
+
+`project.series_report` (analysis service) makes a report from the series' own folder: what was signed, by
+whom, at which seat and when; each step with its rule and outcome; each check's verdict against the model,
+by its hash; each run and how it was judged; each stop with what was proposed, its release, reason and
+name; and every decision with its time. It judges nothing itself.
+
+It first checks every line of the record against its hash and the one before it, the state against the
+hash the record names, and `series.json` against the state. A folder that was edited gets no report.
+
+It is not one of the report templates: a template is built from the objects of a project, and a series is
+a folder of the control service. The report it makes is an ordinary one, and can be edited, given to a
+template of the lab's and exported as any other.
 
 ## What Is Never Raised
 
@@ -335,13 +424,14 @@ One entry for each decision, in order and never changed: its number, the time, t
 the rule, who acted (`the rules`, or a person or an agent by name), what the step answered, what was
 done, and the reason a person gave. Signatures, starts, stops, releases and the end are entries too.
 Their names, beside the rules above, are `signed_series`, `signed_setups`, `started`,
-`stop_asked`, `released`, `declared_untouched` and `series_completed`.
+`stop_asked`, `released`, `declared_untouched`, `proposed`, `put_aside` and `series_completed`. An entry
+of a person who signed, released or put a proposal aside has their name and their seat.
 
 What each step answered is kept in the entry whole, so a reader needs nothing else to see why the
 series did what it did. The service writes them to the series' folder in the data folder, each before
 the next step begins, with the state it resumes from (`docs/run-folder.md`, "Series records"), and
-notes those made while a run is the module's in that run's own log. The analysis side does not read the
-folder.
+notes those made while a run is the module's in that run's own log. The analysis side reads the folder for
+the report of the series and for nothing else.
 
 ## What the Service Checks
 

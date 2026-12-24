@@ -8,8 +8,10 @@ use sds_control::approvals::digest;
 use sds_control::series::given::{policy_sha256, Start};
 use sds_control::series::runner::{ModelReport, RunReport};
 use sds_control::series::{
-    drive, Act, Actor, Choice, Next, Outcome, Phase, Rule, Runner, State, Station, StopAnswer, When,
+    drive, Act, Actor, Choice, Next, Outcome, Phase, Rule, Runner, Signer, State, Station,
+    StopAnswer, When,
 };
+use sds_control::series_record::SeriesRecord;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -292,6 +294,14 @@ fn person() -> Actor {
     Actor::Person("A. Engineer".into())
 }
 
+/// The same person by name, with the seat they hold.
+fn at_the_seat() -> Signer {
+    Signer {
+        who: person(),
+        seat: Some("Station 1".into()),
+    }
+}
+
 fn sign(r: &mut Runner, wanted: Phase) {
     let Next::Sign { phase, digest, .. } = r.begin() else {
         panic!("the series waits for no signature: {:?}", r.state());
@@ -356,6 +366,38 @@ fn golden(name: &str, value: &Value) {
     }
     let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(held, *value, "{name}");
+}
+
+/// Hold a series' folder to `schema/golden/<name>`, byte for byte: the report of a series
+/// reads it (tests/test_report_series.py).
+fn golden_folder(name: &str, folder: &std::path::Path) {
+    let held = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schema/golden")
+        .join(name);
+    let files = |dir: &std::path::Path| -> std::collections::BTreeMap<String, String> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap())
+            .map(|e| {
+                (
+                    e.file_name().into_string().unwrap(),
+                    std::fs::read_to_string(e.path()).unwrap(),
+                )
+            })
+            .collect()
+    };
+    let now = files(folder);
+    if std::env::var_os("HERTZFORGE_WRITE_SERIES_GOLDEN").is_some() {
+        std::fs::create_dir_all(&held).unwrap();
+        for old in files(&held).keys().filter(|f| !now.contains_key(*f)) {
+            std::fs::remove_file(held.join(old)).unwrap();
+        }
+        for (file, text) in &now {
+            std::fs::write(held.join(file), text).unwrap();
+        }
+    }
+    assert_eq!(files(&held), now, "{name}");
 }
 
 /// One script for each rule of the table, and the series it is played on.
@@ -450,7 +492,8 @@ fn script_for(rule: Rule) -> (Value, Script) {
                 .with("before A", burst(Before)),
         ),
         Rule::BeforeNotThis => (one, s().with("before A", check(After, "current"))),
-        Rule::RunRecipe => (
+        Rule::RunRecipe => (one, s().with("run A", completed(Start::AtLevel, "fail"))),
+        Rule::RunNotJudged => (
             one,
             s().with("run A", completed(Start::AtLevel, "not_judged")),
         ),
@@ -1663,6 +1706,17 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
         ("/tests", json!([]), "no_tests"),
         ("/tests/0/name", json!("Z"), "other_tests"),
         ("/tests/0/recipes", json!([]), "pass_condition_not_judged"),
+        (
+            "/tests/0/recipes/0",
+            json!({"name": "run.pass_conditions", "version": 2}),
+            "bad_pass_conditions",
+        ),
+        (
+            "/tests/0/recipes/0",
+            json!({"name": "run.pass_conditions", "version": 1,
+                   "parameters": {"lines_percent": 101}}),
+            "bad_pass_conditions",
+        ),
         ("/tests/0/issued", json!([]), "no_issued_reference"),
         ("/tests/0/module", json!("model_finder"), "not_a_sequence"),
         ("/tests/0/setup", json!(3), "not_a_sequence"),
@@ -1741,7 +1795,7 @@ fn the_rules_reach_nothing_outside_themselves() {
             assert!(!text.contains(word), "{}: {word}", path.display());
         }
     }
-    assert_eq!(read, 6);
+    assert_eq!(read, 7);
 }
 
 // ---- the protocol's examples --------------------------------------------------------------
@@ -1771,13 +1825,16 @@ fn the_golden_frames_are_what_the_runner_says() {
         s["saved"] = json!([]);
         s
     };
+    let kept = std::env::temp_dir().join(format!("sds-control-folder-{}", std::process::id()));
+    let mut file =
+        SeriesRecord::create(&kept, &r, std::path::Path::new("bracket"), 1_798_027_200.0).unwrap();
     let load = request("series.load", json!({"path": "bracket/vertical"}));
     frames.push(("response_load", answer(&load, status_of(&r))));
     frames.push(("request_load", load));
     let digest = r.status()["to_sign"]["digest"].clone();
     let sign_it = request(
         "series.sign",
-        json!({"digest": digest,
+        json!({"digest": digest, "operator": "A. Engineer",
         "untouched": {"reason": "Nothing was moved since the survey"}}),
     );
     let refused = r
@@ -1793,9 +1850,11 @@ fn the_golden_frames_are_what_the_runner_says() {
                "error": {"code": "refused", "reason": refused.reason, "message": refused.message}}),
     ));
     frames.push(("request_sign", sign_it));
-    sign(&mut r, Phase::Series);
+    r.sign(at_the_seat(), digest.as_str().unwrap(), 10.0)
+        .unwrap();
     r.start(&person(), 11.0).unwrap();
     frames.push(("request_start", request("series.start", json!({}))));
+    file.save(&r, 1_798_027_260.0).unwrap();
 
     let mut s = Script::default().with("before A", check(When::Before, "changed"));
     drive(&mut r, &mut s).unwrap();
@@ -1807,12 +1866,36 @@ fn the_golden_frames_are_what_the_runner_says() {
         "event_changed",
         json!({"type": "event", "topic": "series.changed", "seq": 1, "data": status_of(&r)}),
     ));
-    let choice = json!({"choice": "go_on", "reason": "A bolt was tightened"});
+    let why = "The band at 400 Hz moved down, as after a loose bolt";
+    let agent = Actor::Agent("Bench agent".into());
+    let propose = request("series.propose", json!({"choice": "again", "reason": why}));
+    r.propose(&agent, Choice::Again, why, 27.0).unwrap();
+    frames.push(("response_propose", answer(&propose, status_of(&r))));
+    frames.push(("request_propose", propose));
+    let made = r.stopped().unwrap().proposals[0].seq;
+    let no = "The bolt is tight";
+    frames.push((
+        "request_put_aside",
+        request(
+            "series.put_aside",
+            json!({"proposal": made, "reason": no, "operator": "A. Engineer"}),
+        ),
+    ));
+    r.put_aside(at_the_seat(), made, no, 28.0).unwrap();
+    let why = "The response is the same on a second look";
+    r.propose(&agent, Choice::GoOn, why, 29.0).unwrap();
+    let made = r.stopped().unwrap().proposals[0].seq;
+    let choice = json!({"choice": "go_on", "reason": "A bolt was tightened",
+                        "operator": "A. Engineer", "proposal": made});
     frames.push(("request_release", request("series.release", choice)));
-    r.release(&person(), Choice::GoOn, "A bolt was tightened", 30.0)
+    let why = "A bolt was tightened";
+    r.release_with(at_the_seat(), Choice::GoOn, why, Some(made), 30.0)
         .unwrap();
     frames.push(("request_stop", request("series.stop", json!({}))));
     go(&mut r, &mut s);
+    file.save(&r, 1_798_030_800.0).unwrap();
+    golden_folder("series_folder", file.folder());
+    std::fs::remove_dir_all(&kept).unwrap();
     let record = request("series.record", json!({"after": 6}));
     let last = r.decisions().len();
     let after: Vec<_> = r.decisions().iter().filter(|d| d.seq > 6).collect();
@@ -1821,10 +1904,259 @@ fn the_golden_frames_are_what_the_runner_says() {
         answer(&record, json!({"entries": after, "last": last})),
     ));
     frames.push(("request_record", record));
+    let whole = request("series.read", json!({}));
+    let mut read = r.read_whole();
+    read["folder"] = status_of(&r)["folder"].clone();
+    read["path"] = json!("/data/series/20261223T120000Z_Bracket__vertical");
+    frames.push(("response_read", answer(&whole, read)));
+    frames.push(("request_read", whole));
+    let curves = request("series.read", json!({"test": "A"}));
+    frames.push((
+        "response_read_test",
+        answer(&curves, r.curves("A").unwrap()),
+    ));
+    frames.push(("request_read_test", curves));
+    let asked = json!({"lines_percent": 95, "alarms": "none"});
+    let run = "runs/random/20261223T120500Z_Golden_Random";
+    let judge = request("run.judge", json!({"folder": run, "parameters": asked}));
+    let folder =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/runs/random");
+    let terms = sds_control::judgment::Terms::read(asked.as_object().unwrap()).unwrap();
+    let facts = sds_control::judgment::facts::read(&folder, &terms).unwrap();
+    let mut verdict = sds_control::judgment::judge(&facts, &terms, asked.as_object().unwrap());
+    verdict["folder"] = json!(format!("/data/{run}"));
+    frames.push(("response_judge", answer(&judge, verdict)));
+    frames.push(("request_judge", judge));
 
     for (name, frame) in &frames {
         golden(&format!("series/{name}.json"), frame);
     }
+}
+
+// ---- who signs, and an agent's proposals --------------------------------------------------
+
+/// A series stopped at a Changed check.
+fn stopped_at_a_change() -> (Runner, Script) {
+    let s = Script::default().with("before A", check(When::Before, "changed"));
+    let (r, s, _) = run(&series(&["A"]), s);
+    assert_eq!(stopped_by(&r), Rule::BeforeChanged);
+    (r, s)
+}
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(name.into())
+}
+
+#[test]
+fn a_signature_and_a_release_keep_the_persons_name_and_their_seat() {
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    let Next::Sign { digest, .. } = r.begin() else {
+        panic!()
+    };
+    r.sign(at_the_seat(), &digest, 1.0).unwrap();
+    r.declare_untouched(at_the_seat(), "Nothing moved", 1.0)
+        .unwrap();
+    let signed = &r.status()["signatures"][0];
+    assert_eq!(signed["by"], "A. Engineer");
+    assert_eq!(signed["seat"], "Station 1");
+    for d in r.decisions() {
+        assert_eq!(
+            (&d.by, d.seat.as_deref()),
+            (&person(), Some("Station 1")),
+            "{}",
+            d.rule
+        );
+    }
+    // A state saved before the seat was kept still opens.
+    let mut old = r.save();
+    let text = old.to_string().replace(",\"seat\":\"Station 1\"", "");
+    assert!(!text.contains("Station 1"), "{text}");
+    old = serde_json::from_str(&text).unwrap();
+    let back = Runner::restore(&old, 2.0).unwrap();
+    assert_eq!(back.status()["signatures"][0]["seat"], Value::Null);
+    assert_eq!(back.state(), State::Ready);
+
+    let (mut r, _) = stopped_at_a_change();
+    let nobody = Signer {
+        who: Actor::Person("  ".into()),
+        seat: Some("Station 1".into()),
+    };
+    let refused = r.release(&nobody, Choice::End, "seen", 3.0).unwrap_err();
+    assert_eq!(refused.reason, "no_name");
+    r.release(at_the_seat(), Choice::End, "seen", 3.0).unwrap();
+    let d = r.decisions().last().unwrap();
+    assert_eq!(
+        (d.by.name(), d.seat.as_deref()),
+        ("A. Engineer", Some("Station 1"))
+    );
+}
+
+/// A person reads the most cautious release first, at every stop.
+#[test]
+fn the_releases_of_a_stop_go_from_the_most_cautious_to_the_least() {
+    let order = [
+        Choice::End,
+        Choice::LeaveOut,
+        Choice::TailorAgain,
+        Choice::Again,
+        Choice::Resume,
+        Choice::GoOn,
+    ];
+    let place = |c: &Choice| order.iter().position(|o| o == c).unwrap();
+    for rule in Rule::ALL {
+        let c = rule.choices();
+        assert!(
+            c.windows(2).all(|w| place(&w[0]) < place(&w[1])),
+            "{rule:?}"
+        );
+        assert!(c.is_empty() || c[0] == Choice::End, "{rule:?}");
+    }
+}
+
+#[test]
+fn an_agents_proposal_stands_beside_the_stop_and_releases_nothing() {
+    let (mut r, mut s) = stopped_at_a_change();
+    let acts = s.acts.len();
+    r.propose(&agent("Bench agent"), Choice::GoOn, " Looks the same ", 5.0)
+        .unwrap();
+    assert_eq!(stopped_by(&r), Rule::BeforeChanged);
+    assert!(matches!(go(&mut r, &mut s), Next::Stopped(_)));
+    assert_eq!(s.acts.len(), acts, "a proposal carries nothing out");
+    let shown = &r.status()["stop"]["proposals"][0];
+    assert_eq!(shown["by"], "Bench agent");
+    assert_eq!(shown["choice"], "go_on");
+    assert_eq!(shown["reason"], "Looks the same");
+    assert_eq!(shown["seq"], r.decisions().last().unwrap().seq);
+
+    // Accepting is the person's own release, with their own reason.
+    let seq = shown["seq"].as_u64();
+    let by_agent = r.release_with(&agent("Bench agent"), Choice::GoOn, "x", seq, 6.0);
+    assert_eq!(by_agent.unwrap_err().reason, "person_only");
+    let bare = r.release_with(&person(), Choice::GoOn, " ", seq, 6.0);
+    assert_eq!(bare.unwrap_err().reason, "no_reason");
+    let other = r.release_with(&person(), Choice::End, "x", seq, 6.0);
+    assert_eq!(other.unwrap_err().reason, "not_proposed");
+    r.release_with(&person(), Choice::GoOn, "I looked too", seq, 6.0)
+        .unwrap();
+    let d = r.decisions().last().unwrap();
+    assert_eq!((d.by.clone(), d.saw["proposal"].as_u64()), (person(), seq));
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+}
+
+#[test]
+fn a_proposal_is_an_agents_one_each_and_only_what_the_stop_offers() {
+    let (mut r, mut s) = stopped_at_a_change();
+    let a = agent("Bench agent");
+    let mut no = |by: &Actor, c: Choice, why: &str| r.propose(by, c, why, 5.0).unwrap_err().reason;
+    assert_eq!(no(&person(), Choice::End, "x"), "agent_only");
+    assert_eq!(no(&Actor::Rules, Choice::End, "x"), "agent_only");
+    assert_eq!(no(&a, Choice::Resume, "x"), "not_offered");
+    assert_eq!(no(&a, Choice::End, "  "), "no_reason");
+    let long = "x".repeat(sds_control::series::runner::PROPOSAL_WORDS + 1);
+    assert_eq!(no(&a, Choice::End, &long), "reason_too_long");
+    r.propose(&a, Choice::End, "x", 5.0).unwrap();
+    let twice = r.propose(&a, Choice::End, "x", 5.0).unwrap_err();
+    assert_eq!(twice.reason, "already_proposed");
+    r.propose(&a, Choice::Again, "y", 5.0).unwrap();
+    r.propose(&agent("Night agent"), Choice::LeaveOut, "z", 5.0)
+        .unwrap();
+    let stands: Vec<_> = r.stopped().unwrap().proposals.iter().collect();
+    assert_eq!(stands.len(), 2, "one of each agent, its last");
+    assert_eq!(stands[0].choice, Choice::Again);
+    // The first is replaced, so a person cannot accept it.
+    let replaced = stands[0].seq - 1;
+    let gone = r.release_with(&person(), Choice::End, "x", Some(replaced), 6.0);
+    assert_eq!(gone.unwrap_err().reason, "not_proposed");
+    for k in 0.. {
+        if let Err(e) = r.propose(&a, Choice::End, &format!("again {k}"), 7.0) {
+            assert_eq!((e.reason, k), ("proposal_limit", 17));
+            break;
+        }
+    }
+    // A next stop starts with none.
+    r.release(&person(), Choice::GoOn, "looked", 8.0).unwrap();
+    assert_eq!(
+        r.propose(&a, Choice::End, "x", 8.0).unwrap_err().reason,
+        "not_stopped"
+    );
+    go(&mut r, &mut s);
+}
+
+#[test]
+fn a_person_puts_a_proposal_aside_and_the_stop_stays() {
+    let (mut r, _) = stopped_at_a_change();
+    let a = agent("Bench agent");
+    r.propose(&a, Choice::GoOn, "the same", 5.0).unwrap();
+    let seq = r.stopped().unwrap().proposals[0].seq;
+    let own = r.put_aside(&a, seq, "", 6.0).unwrap_err();
+    assert_eq!(own.reason, "person_only");
+    let other = r.put_aside(&person(), seq + 1, "", 6.0).unwrap_err();
+    assert_eq!(other.reason, "not_proposed");
+    r.put_aside(at_the_seat(), seq, "It is not", 6.0).unwrap();
+    assert_eq!(stopped_by(&r), Rule::BeforeChanged);
+    assert!(r.stopped().unwrap().proposals.is_empty());
+    let accepted = r.release_with(&person(), Choice::GoOn, "x", Some(seq), 7.0);
+    assert_eq!(accepted.unwrap_err().reason, "not_proposed");
+    r.release(&person(), Choice::End, "seen", 8.0).unwrap();
+    let stops = r.stops();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0]["proposals"][0]["put_aside_by"], "A. Engineer");
+    assert_eq!(stops[0]["release"]["choice"], "end");
+}
+
+#[test]
+fn the_series_is_read_whole_with_both_curves_of_a_test() {
+    let (mut r, mut s) = stopped_at_a_change();
+    r.release(at_the_seat(), Choice::GoOn, "looked", 8.0)
+        .unwrap();
+    go(&mut r, &mut s);
+    let v = r.read_whole();
+    assert_eq!(v["signatures"].as_array().unwrap().len(), 2);
+    assert_eq!(v["signatures"][0]["digest"], v["digest"]);
+    assert_eq!(v["model"]["content_hash"], MODEL);
+    assert_eq!(v["tests"][0]["revision"], "B-t1");
+    assert_eq!(v["stops"][0]["rule"], "before_changed");
+    assert_eq!(v["stops"][0]["release"]["seat"], "Station 1");
+    let c = r.curves("A").unwrap();
+    let issued = series(&["A"])["tests"][0]["issued"].clone();
+    assert_eq!(c["gauges"][0]["issued"], issued[0]["psd"]);
+    let tailored = prediction(&setup("tailored"))["reference"].clone();
+    assert_eq!(c["gauges"][0]["tailored"], tailored[0]["psd"]);
+    assert_ne!(c["gauges"][0]["tailored"], c["gauges"][0]["issued"]);
+    assert_eq!(r.curves("Z"), None);
+    // Nothing tailored yet: the issued one alone.
+    let fresh = Runner::new(&series(&["A"])).unwrap();
+    assert_eq!(
+        fresh.curves("A").unwrap()["gauges"][0]["tailored"],
+        json!(null)
+    );
+}
+
+#[test]
+fn a_run_that_failed_and_one_that_was_not_judged_stop_by_their_own_rules() {
+    let judge = |v: Vec<Value>| {
+        let mut o = completed(Start::AtLevel, "pass");
+        if let Outcome::Completed(r) = &mut o {
+            r.verdicts = v;
+        }
+        let r = run(&series(&["A"]), Script::default().with("run A", o)).0;
+        (stopped_by(&r), r.stopped().unwrap().why.join(" "))
+    };
+    let mut fails = verdict("fail");
+    fails["checks"] = json!([{"criterion": "time at full level", "channel": null, "label": null,
+                              "measure": "seconds", "test": "at least", "limit": 60.0,
+                              "measured": 12.0, "result": "fail"}]);
+    let (rule, why) = judge(vec![fails]);
+    assert_eq!(rule, Rule::RunRecipe);
+    assert!(
+        why.contains("time at full level (seconds at least 60.0, measured 12.0)"),
+        "{why}"
+    );
+    let none = json!({"not_judged": "No judgment exists yet for sine runs"});
+    let (rule, why) = judge(vec![none]);
+    assert_eq!(rule, Rule::RunNotJudged);
+    assert!(why.contains("sine runs"), "{why}");
+    assert_eq!(judge(vec![]).0, Rule::RunNotJudged);
 }
 
 // ---- its files --------------------------------------------------------------------------

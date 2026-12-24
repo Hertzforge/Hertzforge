@@ -220,6 +220,7 @@
       {
         "phase": "series",
         "by": "A. Engineer",
+        "seat": "Station 1",
         "at_unix": 10.0,
         "digest": "4782326d3495e9b8f5d57f5b25ae3e5b9cd1698ee0f3db794e2466c117719ac4"
       }

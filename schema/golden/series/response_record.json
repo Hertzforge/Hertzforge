@@ -1,6 +1,6 @@
 {
   "type": "response",
-  "id": 6,
+  "id": 8,
   "result": {
     "entries": [
       {
@@ -11,6 +11,7 @@
         "test": "A",
         "rule": "revision_as_signed",
         "by": "rules",
+        "seat": null,
         "saw": {
           "outcome": "tailored",
           "revision": {
@@ -99,6 +100,7 @@
         "test": "A",
         "rule": "before_changed",
         "by": "rules",
+        "seat": null,
         "saw": {
           "outcome": "checked",
           "model_hash": "aaaa",
@@ -147,6 +149,61 @@
       },
       {
         "seq": 9,
+        "at_unix": 27.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "proposed",
+        "by": {
+          "agent": "Bench agent"
+        },
+        "seat": null,
+        "saw": {
+          "rule": "before_changed",
+          "choice": "again"
+        },
+        "did": "Proposes to release the stop: again",
+        "reason": "The band at 400 Hz moved down, as after a loose bolt"
+      },
+      {
+        "seq": 10,
+        "at_unix": 28.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "put_aside",
+        "by": {
+          "person": "A. Engineer"
+        },
+        "seat": "Station 1",
+        "saw": {
+          "rule": "before_changed",
+          "choice": "again",
+          "proposal": 9
+        },
+        "did": "Puts aside the proposal of Bench agent",
+        "reason": "The bolt is tight"
+      },
+      {
+        "seq": 11,
+        "at_unix": 29.0,
+        "step": 3,
+        "kind": "check_before",
+        "test": "A",
+        "rule": "proposed",
+        "by": {
+          "agent": "Bench agent"
+        },
+        "seat": null,
+        "saw": {
+          "rule": "before_changed",
+          "choice": "go_on"
+        },
+        "did": "Proposes to release the stop: go_on",
+        "reason": "The response is the same on a second look"
+      },
+      {
+        "seq": 12,
         "at_unix": 30.0,
         "step": 3,
         "kind": "check_before",
@@ -155,21 +212,24 @@
         "by": {
           "person": "A. Engineer"
         },
+        "seat": "Station 1",
         "saw": {
           "rule": "before_changed",
-          "choice": "go_on"
+          "choice": "go_on",
+          "proposal": 11
         },
         "did": "Releases the stop: go_on",
         "reason": "A bolt was tightened"
       },
       {
-        "seq": 10,
+        "seq": 13,
         "at_unix": 1006.0,
         "step": 4,
         "kind": "run",
         "test": "A",
         "rule": "run_completed",
         "by": "rules",
+        "seat": null,
         "saw": {
           "outcome": "completed",
           "run_uid": "r1",
@@ -201,13 +261,14 @@
         "reason": null
       },
       {
-        "seq": 11,
+        "seq": 14,
         "at_unix": 1007.0,
         "step": 5,
         "kind": "check_after",
         "test": "A",
         "rule": "after_current",
         "by": "rules",
+        "seat": null,
         "saw": {
           "outcome": "checked",
           "model_hash": "aaaa",
@@ -255,18 +316,19 @@
         "reason": null
       },
       {
-        "seq": 12,
+        "seq": 15,
         "at_unix": 1007.0,
         "step": null,
         "kind": null,
         "test": null,
         "rule": "series_completed",
         "by": "rules",
+        "seat": null,
         "saw": null,
         "did": "The series is complete",
         "reason": null
       }
     ],
-    "last": 12
+    "last": 15
   }
 }
