@@ -747,7 +747,11 @@ fn a_random_alarm_is_judged_by_when_it_ended() {
         judged(&[before.clone(), alarm(ends.clone(), FROM + 1)]),
         says("fail", 1)
     );
-    assert_eq!(judged(std::slice::from_ref(&before)), says("fail", 1), "it never ended");
+    assert_eq!(
+        judged(std::slice::from_ref(&before)),
+        says("fail", 1),
+        "it never ended"
+    );
     assert_eq!(
         judged(&[
             before,
