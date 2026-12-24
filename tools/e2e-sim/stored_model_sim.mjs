@@ -486,12 +486,9 @@ try {
 	check('the state says what the run holds for', /Holding for the Model Check/.test(await text(a, 'run-state')), await text(a, 'run-state'));
 	await shot(a, 'check_hold');
 	await tid(a, 'model-check-go').click();
-	if (TYPE !== 'mixed') {
-		// Mixed Mode's simulator paces its control loop alone: the burst is over at once.
-		await until(a, 'the burst playing', () => tid(a, 'model-check-playing').isVisible(), 30_000);
-		check('a playing burst says its part and the time left', /part \d of 4, .*\d s left/.test(await text(a, 'model-check-playing')), await text(a, 'model-check-playing'));
-		await shot(a, 'check_playing');
-	}
+	await until(a, 'the burst playing', () => tid(a, 'model-check-playing').isVisible(), 30_000);
+	check('a playing burst says its part and the time left', /part \d of 4, .*\d s left/.test(await text(a, 'model-check-playing')), await text(a, 'model-check-playing'));
+	await shot(a, 'check_playing');
 	await until(a, 'the run going on', goesOn, 180_000);
 	check('the plots come back as the run goes on', !(await tid(a, 'model-page').isVisible()), await text(a, 'model-run'));
 	await shot(a, 'run_held');

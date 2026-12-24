@@ -140,6 +140,7 @@ pub(crate) struct Runtime {
     /// The identification as it is measured, for a host to draw (see
     /// [`super::IdentPreviewSink`]); none by default.
     pub(crate) ident_preview: Option<super::IdentPreviewSink>,
+    pub(crate) burst_pacer: Option<super::BurstPacer>,
     pub(crate) hop: usize,
     // Analysis.
     res_buf: Vec<VecDeque<f64>>,
@@ -434,6 +435,7 @@ impl Runtime {
             synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_445F_0001),
             probe_synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_5052_0001),
             ident_preview: None,
+            burst_pacer: None,
             hop: nfft / 2,
             res_buf: vec![VecDeque::new(); n_ctrl],
             ctl_buf: vec![VecDeque::new(); n_ctrl],
@@ -715,6 +717,9 @@ impl Runtime {
                 return Err(MixedError::Plant(text));
             }
             self.end_on_step_trip(false)?;
+            if let Some(pacer) = self.burst_pacer.as_mut().filter(|_| watch.is_some()) {
+                pacer(self.step.frames as f64 / self.fs);
+            }
             let r = &mut self.step.records;
             if !stopping {
                 for (k, x) in r.drive.iter().enumerate() {

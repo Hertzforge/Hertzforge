@@ -341,6 +341,11 @@ async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_takes_its_own_time_on_the_simulator() {
+    stored_model::a_burst_takes_its_own_time_on_the_simulator(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_is_refused_every_word_that_is_a_persons() {
     stored_model::an_agent_is_refused_every_word_that_is_a_persons(&TWR).await;
 }

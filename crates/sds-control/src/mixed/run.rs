@@ -1198,8 +1198,22 @@ impl Actor {
         Ok(())
     }
 
+    /// Hold the simulator's burst to its own clock, so a person can follow it and stop it.
+    fn pace_burst(&mut self) {
+        if self.view.station.kind != "sim" {
+            return;
+        }
+        let mut pace = Pace::new(self.plan.sim_speed);
+        if let Some(svc) = self.svc.as_mut() {
+            svc.set_burst_pacer(Box::new(move |t_s| {
+                std::thread::sleep(pace.wait(t_s, Instant::now()));
+            }));
+        }
+    }
+
     fn begin_burst(&mut self) -> Result<(), MethodError> {
         let response = self.seat.response()?;
+        self.pace_burst();
         let svc = (self.svc.as_mut())
             .ok_or_else(|| MethodError::internal("the run has no station to check on"))?;
         svc.begin_check_burst(&response).map_err(|e| {
@@ -1228,6 +1242,7 @@ impl Actor {
         if stopping || !self.seat.after_due() {
             return false;
         }
+        self.pace_burst();
         let begun = match (self.seat.response(), self.svc.as_mut()) {
             (Ok(response), Some(svc)) => svc
                 .begin_check_burst(&response)

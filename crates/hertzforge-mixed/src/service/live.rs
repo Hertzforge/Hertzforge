@@ -1425,6 +1425,13 @@ impl MixedService {
         }
     }
 
+    /// Have each check burst wait for `pacer` (see [`super::BurstPacer`]). Set after arm.
+    pub fn set_burst_pacer(&mut self, pacer: super::BurstPacer) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.burst_pacer = Some(pacer);
+        }
+    }
+
     /// The laws' counters; `None` before the laws are built.
     pub fn law_status(&self) -> Option<MixedLawStatus> {
         let rt = self.rt.as_ref().filter(|r| r.floor_law.is_some())?;

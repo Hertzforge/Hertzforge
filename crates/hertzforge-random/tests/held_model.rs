@@ -250,8 +250,15 @@ fn config_level() -> f64 {
     s.status().target_grms / 10f64.powf(s.schedule_level_db() / 20.0) * 0.1
 }
 
-/// A test that ends under the identification's level, or a channel limit under it, holds
-/// the burst down with it.
+/// The recorded response's worst line against a flat `ceiling`, dB of power.
+fn worst_line_db(b: &CheckBurst, ceiling: f64) -> f64 {
+    let s = &b.spectra;
+    let worst = (s.auto.iter().step_by(s.channels.len())).fold(0.0, |m: f64, p| m.max(*p));
+    10.0 * (worst / ceiling).log10()
+}
+
+/// A test that ends under the identification's level holds the burst down with it, and so
+/// does a channel limit: that one by its worst line, where the burst would be cut.
 #[test]
 fn a_burst_is_never_louder_than_the_test_at_full_level() {
     let m = stored();
@@ -267,16 +274,19 @@ fn a_burst_is_never_louder_than_the_test_at_full_level() {
         kind: LimitKind::Response,
         resp_ceiling: vec![1e-6; loop_cfg().nbins()],
     }];
-    for cfg in [low, limited] {
-        let mut s = armed(structure(150.0, 1.0), 11, cfg);
-        let b = recorded(&mut s, &m);
-        let db = 20.0 * (b.response_rms[0] / level).log10();
-        assert!(
-            (db + 10.0).abs() < 0.5,
-            "{db:.2} dB from the identification's level"
-        );
-        assert!(b.response_peak[0] > 3.0 * b.response_rms[0]);
-    }
+    let mut s = armed(structure(150.0, 1.0), 11, low);
+    let b = recorded(&mut s, &m);
+    let db = 20.0 * (b.response_rms[0] / level).log10();
+    assert!(
+        (db + 10.0).abs() < 0.5,
+        "{db:.2} dB from the identification's level"
+    );
+    assert!(b.response_peak[0] > 3.0 * b.response_rms[0]);
+    let mut s = armed(structure(150.0, 1.0), 11, limited);
+    let b = recorded(&mut s, &m);
+    let worst = worst_line_db(&b, 1e-6);
+    assert!((-3.0..0.0).contains(&worst), "{worst:.2} dB from the limit");
+    assert!(b.response_rms[0] < level * 10f64.powf(-10.0 / 20.0));
 }
 
 #[test]

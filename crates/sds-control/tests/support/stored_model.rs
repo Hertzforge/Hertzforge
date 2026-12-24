@@ -245,6 +245,11 @@ impl Seated {
     }
 }
 
+/// Fast enough for a test and slow enough for its live frames: they are sent five times a
+/// second of the clock, and a simulator that is not held back is through a check burst, or
+/// 24 s at full level, before the next one.
+pub const PACED: f64 = 40.0;
+
 /// A folder of this test's own.
 pub struct Bench {
     pub kind: &'static Kind,
@@ -638,9 +643,11 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
     kind: &'static Kind,
     config: fn() -> Value,
 ) {
-    let b = Bench::new(kind, "after");
+    let mut b = Bench::new(kind, "after");
     let structure = b.original();
     let hash = b.store(&structure).await;
+    // The burst must still be playing when the word comes.
+    b.speed = PACED;
     for (verb, outcome) in [("stop", "completed"), ("abort", "operator_abort")] {
         let mut c = b.service(&structure).await;
         c.configure(config()).await;
@@ -775,9 +782,11 @@ pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static K
 }
 
 pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &'static Kind) {
-    let b = Bench::new(kind, "stop");
+    let mut b = Bench::new(kind, "stop");
     let structure = b.original();
     let hash = b.store(&structure).await;
+    // The burst must still be playing when the word comes.
+    b.speed = PACED;
     for (verb, outcome) in [("stop", "operator_stop"), ("abort", "operator_abort")] {
         let mut c = b.service(&structure).await;
         c.done("model.load", b.load(&hash, "step")).await;
@@ -794,6 +803,33 @@ pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &
         b.assert_states(&c);
     }
     assert!(b.ledger().is_empty());
+}
+
+/// A person can follow a burst on the simulator, and stop it: it takes its own time of the
+/// simulator's clock.
+pub async fn a_burst_takes_its_own_time_on_the_simulator(kind: &'static Kind) {
+    let mut b = Bench::new(kind, "time");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    b.speed = PACED;
+    let mut c = b.service(&structure).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    let began = std::time::Instant::now();
+    c.done("model.check", json!({})).await;
+    let s = wait(&mut c, "the reading", |d| {
+        d["model"]["checks"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    })
+    .await;
+    let took = began.elapsed().as_secs_f64() * PACED;
+    let seconds = s["model"]["checks"][0]["exposure"]["seconds"]
+        .as_f64()
+        .unwrap();
+    // Half: time the computer lost before the burst is made up in it, and is 40 times as long here.
+    assert!(took > 0.5 * seconds, "{took} s for a burst of {seconds} s");
+    c.done("abort", json!({})).await;
 }
 
 pub async fn an_agent_is_refused_every_word_that_is_a_persons(kind: &'static Kind) {

@@ -31,6 +31,10 @@ pub use step::{ABORT_RAMP_S, TONE_ABORT_DEBOUNCE_S, TONE_MISS_NAMES};
 /// it before it ends. What the run uses is the estimate from the whole record.
 pub type IdentPreviewSink = Box<dyn FnMut(display::MixedFrf) + Send>;
 
+/// Told the station's own time after each batch of a check burst, seconds. A simulator's
+/// host waits in it, so the burst takes the time it says.
+pub type BurstPacer = Box<dyn FnMut(f64) + Send>;
+
 use crate::parts::{ConfigError, MixedConfig, MixedLawGuards};
 use crate::schedule::PartClock;
 use hertzforge_channel_table::ChannelTable;

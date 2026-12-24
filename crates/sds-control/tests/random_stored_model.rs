@@ -75,11 +75,6 @@ struct Outcome {
     end: Value,
 }
 
-/// Fast enough for a test and slow enough for its live frames: they are sent five times a
-/// second of the clock, and a simulator that is not held back is through its 24 s at full
-/// level before the next one.
-const PACED: f64 = 40.0;
-
 async fn finish(c: &mut Seated) -> Outcome {
     let end = wait(c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
@@ -110,7 +105,7 @@ async fn finish(c: &mut Seated) -> Outcome {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_a_persons_answer_every_level_has_its_time() {
     let mut b = Bench::new(&RANDOM, "dwell");
-    b.speed = PACED;
+    b.speed = stored_model::PACED;
     let hash = b.store(&b.original()).await;
     let moved = b.structure("moved", hertzforge_hal_sim::plants::modal_4x4_moved(), 1.0);
     let mut c = b.service(&moved).await;
@@ -139,7 +134,7 @@ async fn after_a_persons_answer_every_level_has_its_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_structure_goes_on_and_reaches_full_level_sooner() {
     let mut b = Bench::new(&RANDOM, "same");
-    b.speed = PACED;
+    b.speed = stored_model::PACED;
     let structure = b.original();
     let hash = b.store(&structure).await;
 
@@ -211,6 +206,11 @@ async fn a_changed_verdict_is_not_cleared_by_checking_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing() {
     stored_model::a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_takes_its_own_time_on_the_simulator() {
+    stored_model::a_burst_takes_its_own_time_on_the_simulator(&RANDOM).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
