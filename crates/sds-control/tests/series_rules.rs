@@ -6,10 +6,10 @@
 use hertzforge_article_model::ledger::{Entry, Verdict};
 use sds_control::approvals::digest;
 use sds_control::series::given::{policy_sha256, Start};
-use sds_control::series::runner::{ModelReport, RunReport};
+use sds_control::series::runner::{ModelReport, Reached, RunReport};
 use sds_control::series::{
     drive, Act, Actor, Choice, Next, Outcome, Phase, Rule, Runner, Signer, State, Station,
-    StopAnswer, When,
+    StopAnswer, TestEnd, When,
 };
 use sds_control::series_record::SeriesRecord;
 use serde_json::{json, Value};
@@ -164,6 +164,7 @@ fn checked(e: Value) -> Outcome {
     Outcome::Checked {
         model_hash: MODEL.into(),
         entry: serde_json::from_value::<Entry>(e).unwrap(),
+        shown: Value::Null,
     }
 }
 
@@ -461,6 +462,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
                     how: "aborted".into(),
                     why: "a drive over its abort".into(),
                     folder: None,
+                    reached: None,
                 },
             ),
         ),
@@ -531,7 +533,13 @@ fn script_for(rule: Rule) -> (Value, Script) {
             s().with("after A", check(After, "compared_only")),
         ),
         Rule::AfterAlarm => (one, s().with("after A", alarm(After))),
-        Rule::AfterChanged => (one, s().with("after A", check(After, "changed"))),
+        // The change was there before the test: a person went on from it.
+        Rule::AfterChanged => (
+            one,
+            s().with("before A", checked(entry(Before, "drifted", 0.09)))
+                .with("after A", checked(entry(After, "changed", 0.12))),
+        ),
+        Rule::AfterChangedDuring => (one, s().with("after A", check(After, "changed"))),
         Rule::AfterSetupFault => (one, s().with("after A", check(After, "not_judged_setup"))),
         Rule::AfterBurstAgain => (one, s().with("after A", burst(After))),
         Rule::AfterBurst => (
@@ -546,21 +554,42 @@ fn script_for(rule: Rule) -> (Value, Script) {
         }
         Rule::StepFailed => (one, s().with("predict A", failed())),
         // Played by hand: nothing the station answers makes it.
-        Rule::PersonStopped => (one, s()),
+        Rule::PersonStopped | Rule::RevisionDeclined | Rule::SigningDeclined => (one, s()),
+        Rule::SeatLost => (
+            one,
+            s().with(
+                "before A",
+                Outcome::Unattended {
+                    why: "Nobody is in control.".into(),
+                },
+            ),
+        ),
     }
+}
+
+/// Play `rule`'s script to the stop it makes, or to the end.
+fn played(rule: Rule) -> (Runner, Script, Next) {
+    let (raw, mut s) = script_for(rule);
+    let mut r = started(&raw);
+    match rule {
+        Rule::PersonStopped => assert_eq!(r.stop(&person(), 20.0), StopAnswer::Stopped),
+        Rule::RevisionDeclined | Rule::SigningDeclined => {
+            assert!(matches!(drive(&mut r, &mut s).unwrap(), Next::Sign { .. }));
+            let test = (rule == Rule::RevisionDeclined).then_some("A");
+            r.decline(&person(), test, "the notch is too deep", 20.0)
+                .unwrap();
+        }
+        _ => {}
+    }
+    let next = go(&mut r, &mut s);
+    (r, s, next)
 }
 
 #[test]
 fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
     let mut table = Vec::new();
     for rule in Rule::ALL.iter().copied() {
-        let (raw, script) = script_for(rule);
-        let mut r = started(&raw);
-        let mut s = script;
-        if rule == Rule::PersonStopped {
-            assert_eq!(r.stop(&person(), 20.0), StopAnswer::Stopped);
-        }
-        let next = go(&mut r, &mut s);
+        let (mut r, mut s, next) = played(rule);
         let name = rule.name();
         let made: Vec<_> = r.decisions().iter().filter(|d| d.rule == name).collect();
         assert_eq!(made.len(), 1, "{name}: {:?}", rules(&r));
@@ -570,7 +599,7 @@ fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
             "rule": name,
             "step": match rule {
                 Rule::StepFailed => Some("any but run"),
-                Rule::PersonStopped => Some("any"),
+                Rule::PersonStopped | Rule::SeatLost => Some("any"),
                 _ => made[0].kind.as_deref(),
             },
             "choices": rule.choices(),
@@ -604,13 +633,7 @@ fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
 fn every_stop_can_be_released_each_way_it_offers() {
     for rule in Rule::ALL.iter().copied() {
         for choice in rule.choices() {
-            let (raw, script) = script_for(rule);
-            let mut r = started(&raw);
-            let mut s = script;
-            if rule == Rule::PersonStopped {
-                r.stop(&person(), 20.0);
-            }
-            go(&mut r, &mut s);
+            let (mut r, mut s, _) = played(rule);
             let said = format!("{} {}", rule.name(), choice.name());
             r.release(&person(), *choice, "looked at it", 30.0).unwrap();
             let d = r
@@ -621,11 +644,33 @@ fn every_stop_can_be_released_each_way_it_offers() {
             assert_eq!(d.by, person(), "{said}");
             assert_eq!(d.reason.as_deref(), Some("looked at it"), "{said}");
             let end = go(&mut r, &mut s);
-            if *choice == Choice::End {
-                assert_eq!((end, r.state()), (Next::Ended, State::Ended), "{said}");
+            // Going on from a run that did not complete and pass makes no completed test of it.
+            let run = r
+                .decisions()
+                .iter()
+                .any(|d| d.rule == rule.name() && d.kind.as_deref() == Some("run"));
+            let ends = match choice {
+                Choice::End | Choice::LeaveOut => true,
+                Choice::GoOn => run,
+                _ => false,
+            };
+            let wanted = if ends {
+                (Next::Ended, State::Ended)
             } else {
-                assert_eq!(end, Next::Completed, "{said}: {:?}", rules(&r));
-            }
+                (Next::Completed, State::Completed)
+            };
+            assert_eq!((end, r.state()), wanted, "{said}: {:?}", rules(&r));
+            let outcome = r.outcome().unwrap();
+            let word = if ends {
+                "Ended: 0 of 1 test"
+            } else {
+                "Completed: 1 of 1 test"
+            };
+            // A check after the test may end the series with its test completed.
+            assert!(
+                outcome.starts_with(word) || outcome.starts_with("Ended: 1 of 1 test"),
+                "{said}: {outcome}"
+            );
         }
     }
 }
@@ -774,7 +819,11 @@ fn a_changed_check_shows_the_reading_and_a_release_runs_the_test_in_step() {
     let stop = r.stopped().unwrap().clone();
     assert_eq!(stop.rule, Rule::BeforeChanged);
     assert_eq!(stop.test.as_deref(), Some("A"));
-    assert!(stop.why[0].contains("Changed (0.300)"), "{:?}", stop.why);
+    assert!(
+        stop.why[0].contains("30.0 percent in the worst third-octave band, at 400 Hz"),
+        "{:?}",
+        stop.why
+    );
     assert_eq!(
         stop.saw["entry"]["reading"]["worst_third_octave"]["value"],
         0.3
@@ -796,6 +845,7 @@ fn an_abort_goes_on_only_through_a_check() {
         how: "aborted".into(),
         why: "a response over its limit".into(),
         folder: None,
+        reached: None,
     };
     let script = || Script::default().with("run A", aborted());
     let (mut r, mut s, _) = run(&series(&["A", "B"]), script());
@@ -804,7 +854,11 @@ fn an_abort_goes_on_only_through_a_check() {
     assert_eq!(s.keys().last().unwrap(), "run A");
     r.release(&person(), Choice::GoOn, "limit reached", 30.0)
         .unwrap();
-    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(go(&mut r, &mut s), Next::Ended);
+    assert_eq!(
+        r.outcome().unwrap(),
+        "Ended: 1 of 2 tests completed. 1 ended early."
+    );
     let after_run = s.keys().iter().position(|k| k == "run A").unwrap() + 1;
     assert_eq!(s.keys()[after_run], "after A");
 
@@ -836,6 +890,7 @@ fn a_run_that_did_not_complete_is_named_in_the_record() {
             how: "aborted".into(),
             why: "a response over its limit.".into(),
             folder: folder.clone(),
+            reached: None,
         },
         Outcome::Held {
             why: "Shaker 1 cannot make it.".into(),
@@ -911,6 +966,7 @@ fn a_stop_is_taken_at_any_time_and_a_test_is_checked_again_after_it() {
         how: "stopped".into(),
         why: "the operator".into(),
         folder: None,
+        reached: None,
     };
     r.answer(ended, 22.0).unwrap();
     assert_eq!(stopped_by(&r), Rule::RunEnded);
@@ -1038,7 +1094,11 @@ fn under_step_a_small_change_is_recorded_and_a_large_one_still_stops() {
         let changed = entry(when, "changed", 0.4);
         let rules = match when {
             When::Before => [Rule::BeforeAlarm, Rule::BeforeCompared, Rule::BeforeChanged],
-            When::After => [Rule::AfterAlarm, Rule::AfterCompared, Rule::AfterChanged],
+            When::After => [
+                Rule::AfterAlarm,
+                Rule::AfterCompared,
+                Rule::AfterChangedDuring,
+            ],
         };
         for (e, rule) in [alarmed, partial, changed].into_iter().zip(rules) {
             let (r, _, _) = run(&raw, Script::default().with(k, checked(e)));
@@ -1063,6 +1123,7 @@ fn an_entry_that_is_not_this_check_is_not_taken_for_it() {
         answers.push(Outcome::Checked {
             model_hash: "bbbb".into(),
             entry,
+            shown: Value::Null,
         });
     }
     for a in answers {
@@ -1886,7 +1947,11 @@ fn a_test_left_out_is_not_run_and_the_rest_are() {
     );
     r.release(&person(), Choice::LeaveOut, "later", 30.0)
         .unwrap();
-    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(go(&mut r, &mut s), Next::Ended);
+    assert_eq!(
+        r.outcome().unwrap(),
+        "Ended: 1 of 2 tests completed. 1 left out by a person."
+    );
     assert_eq!((s.count("run A"), s.count("run B")), (0, 1));
     let states: Vec<_> = r.status()["steps"]
         .as_array()
@@ -1912,12 +1977,12 @@ fn a_test_left_out_after_a_check_that_held_it_to_step_holds_the_next_one() {
         .unwrap();
     r.declare_untouched(&person(), "Nobody was at it", 20.0)
         .unwrap();
-    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(go(&mut r, &mut s), Next::Ended);
     assert_eq!(s.starts("B"), [Start::Step]);
 }
 
 #[test]
-fn the_last_test_left_out_at_a_second_tailoring_completes_the_series() {
+fn the_last_test_left_out_at_a_second_tailoring_ends_the_series() {
     let mut later = revision("B");
     later["revision"] = json!("B-t2");
     let none = Outcome::NoRevision { why: "gone".into() };
@@ -1931,7 +1996,7 @@ fn the_last_test_left_out_at_a_second_tailoring_completes_the_series() {
     go(&mut r, &mut s);
     assert_eq!(stopped_by(&r), Rule::NotTailored);
     r.release(&person(), Choice::LeaveOut, "x", 31.0).unwrap();
-    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(go(&mut r, &mut s), Next::Ended);
 }
 
 #[test]
@@ -2122,6 +2187,268 @@ fn a_test_of_a_module_that_is_not_tailored_runs_only_as_it_was_signed() {
     );
 }
 
+// ---- what a series comes to ---------------------------------------------------------------
+
+fn ended(how: &str) -> Outcome {
+    Outcome::Ended {
+        how: how.into(),
+        why: "it was asked for".into(),
+        folder: Some("runs/2026-12-24_r9".into()),
+        reached: Some(Reached {
+            level_db: Some(-3.0),
+            full_level_s: 0.0,
+            of_s: 60.0,
+        }),
+    }
+}
+
+/// Nobody's word at a stop makes a completed test of one that did not complete.
+#[test]
+fn a_series_says_what_became_of_each_test() {
+    let s = Script::default()
+        .with("run A", ended("operator_stop"))
+        .with("run B", Outcome::NotStarted { why: "no".into() });
+    let (mut r, mut s, _) = run(&series(&["A", "B"]), s);
+    assert_eq!(r.outcome(), None, "it is not over");
+    r.release(&person(), Choice::GoOn, "x", 20.0).unwrap();
+    go(&mut r, &mut s);
+    assert_eq!(stopped_by(&r), Rule::RunNotStarted);
+    r.release(&person(), Choice::End, "x", 21.0).unwrap();
+    let said = "Ended: 0 of 2 tests completed. 1 stopped by a person, 1 did not leave its check.";
+    assert_eq!(r.outcome().as_deref(), Some(said));
+    // The same words in the record, with each test.
+    let last = r.decisions().last().unwrap();
+    assert_eq!(
+        (last.rule.as_str(), last.did.as_str()),
+        ("series_ended", said)
+    );
+    assert_eq!(last.saw["tests"][0]["end"], "stopped_by_person");
+    assert_eq!(last.saw["tests"][1]["end"], "did_not_leave_check");
+    let status = r.status();
+    assert_eq!(
+        (&status["state"], &status["outcome"]),
+        (&json!("ended"), &json!(said))
+    );
+    assert_eq!(status["runs"], json!({"done": 0, "of": 2}));
+
+    let of = |key: &str, outcome: Outcome, choice: Choice| {
+        let (mut r, mut s, _) = run(&series(&["A"]), Script::default().with(key, outcome));
+        if r.stopped().is_some() {
+            r.release(&person(), choice, "x", 20.0).unwrap();
+        }
+        go(&mut r, &mut s);
+        r.outcome().unwrap()
+    };
+    let go_on = Choice::GoOn;
+    for (outcome, wanted) in [
+        (
+            completed(Start::AtLevel, "pass"),
+            "Completed: 1 of 1 test completed and passed.",
+        ),
+        (
+            completed(Start::AtLevel, "fail"),
+            "Ended: 0 of 1 test completed. 1 ran to its end and did not pass.",
+        ),
+        (
+            completed(Start::AtLevel, "not_judged"),
+            "Ended: 0 of 1 test completed. 1 ran to its end and was not judged.",
+        ),
+        (
+            ended("aborted"),
+            "Ended: 0 of 1 test completed. 1 ended early.",
+        ),
+    ] {
+        assert_eq!(of("run A", outcome, go_on), wanted);
+    }
+    // What the article reads at the end is part of it.
+    let drifted = check(When::After, "drifted");
+    assert_eq!(
+        of("after A", drifted, go_on),
+        "Completed: 1 of 1 test completed and passed. The article reads Drifted."
+    );
+    let changed = check(When::After, "changed");
+    assert_eq!(
+        of("after A", changed, Choice::End),
+        "Ended: 1 of 1 test completed and passed. The article reads Changed."
+    );
+}
+
+/// A run that ended early says how far it came, and what another one would add.
+#[test]
+fn a_run_that_ended_early_shows_what_the_article_had() {
+    let (r, _, _) = run(
+        &series(&["A"]),
+        Script::default().with("run A", ended("operator_abort")),
+    );
+    let why = r.stopped().unwrap().why.join(" ");
+    for said in [
+        "The run was aborted by a person.",
+        "Its record is 2026-12-24_r9.",
+        "It had reached -3.0 dB.",
+        "0.0 s at full level of the 60.0 s the test asks for",
+        "Running it again adds 60.0 s at full level to the 0.0 s already given.",
+    ] {
+        assert!(why.contains(said), "{said}: {why}");
+    }
+}
+
+/// A change is said to have come during a test only when the checks on both sides show it.
+#[test]
+fn a_change_is_the_tests_only_when_the_checks_before_and_after_show_it() {
+    let of = |before: Value, after: f64| {
+        let s = Script::default()
+            .with("before A", checked(before))
+            .with("after A", checked(entry(When::After, "changed", after)));
+        let (r, _, _) = run(&series(&["A"]), s);
+        (stopped_by(&r), r.stopped().unwrap().why.join(" "))
+    };
+    let (rule, why) = of(entry(When::Before, "drifted", 0.08), 0.12);
+    assert_eq!(rule, Rule::AfterChanged);
+    assert!(
+        why.contains("8.0 percent before this test, 12.0 percent after it"),
+        "{why}"
+    );
+    let (rule, why) = of(entry(When::Before, "drifted", 0.06), 0.12);
+    assert_eq!(rule, Rule::AfterChangedDuring);
+    assert!(why.contains("the article changed during the test"), "{why}");
+    // A change found before the test, and one a person went on with, is not the test's.
+    let s = Script::default()
+        .with("before A", check(When::Before, "changed"))
+        .with("after A", check(When::After, "changed"));
+    let (mut r, mut s, _) = run(&series(&["A"]), s);
+    assert_eq!(stopped_by(&r), Rule::BeforeChanged);
+    r.release(&person(), Choice::GoOn, "x", 20.0).unwrap();
+    go(&mut r, &mut s);
+    assert_eq!(stopped_by(&r), Rule::AfterChanged);
+}
+
+/// An agent may stop a series, and the stop is never told as a person's.
+#[test]
+fn a_stop_says_who_asked_for_it() {
+    let bench = Actor::Agent("Bench Agent".into());
+    let mut r = started(&series(&["A"]));
+    r.stop(&bench, 20.0);
+    let stop = r.stopped().unwrap();
+    assert_eq!(stop.asked_by.as_ref(), Some(&bench));
+    assert_eq!(stop.why[0], "Stopped at the request of Bench Agent.");
+
+    // During a run: the run's own outcome is a person's stop, for the module took the call.
+    let mut s = Script::default().with("run A", ended("operator_stop"));
+    let mut r = started(&series(&["A"]));
+    assert!(matches!(drive(&mut r, &mut s).unwrap(), Next::Sign { .. }));
+    sign(&mut r, Phase::Setups);
+    r.declare_untouched(&person(), "x", 12.0).unwrap();
+    loop {
+        let Next::Act(act) = r.begin() else {
+            panic!("{:?}", r.state())
+        };
+        if matches!(*act, Act::RunTest { .. }) {
+            r.stop(&bench, 20.0);
+        }
+        r.answer(s.carry_out(&act), 21.0).unwrap();
+        if r.stopped().is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        r.stopped().unwrap().why[0],
+        "Stopped at the request of Bench Agent."
+    );
+    assert_eq!(r.end_of(0), TestEnd::StoppedByAgent);
+}
+
+// ---- not signing ------------------------------------------------------------------------
+
+#[test]
+fn a_signature_declined_is_recorded_and_nothing_is_driven() {
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    for by in [agent("Bench Agent"), Actor::Rules] {
+        assert_eq!(
+            r.decline(&by, None, "", 9.0).unwrap_err().reason,
+            "person_only"
+        );
+    }
+    let nobody = Actor::Person(" ".into());
+    assert_eq!(
+        r.decline(&nobody, None, "", 9.0).unwrap_err().reason,
+        "no_name"
+    );
+    assert_eq!(
+        r.decline(&person(), Some("A"), "", 9.0).unwrap_err().reason,
+        "no_such_test"
+    );
+    r.decline(&person(), None, "the band is wrong", 10.0)
+        .unwrap();
+    assert_eq!(r.state(), State::Ended);
+    assert_eq!(
+        r.outcome().unwrap(),
+        "Ended: A. Engineer did not sign the series. Nothing was driven."
+    );
+    let d = r.decisions().iter().find(|d| d.rule == "declined").unwrap();
+    assert_eq!(
+        (d.by.clone(), d.reason.as_deref()),
+        (person(), Some("the band is wrong"))
+    );
+    assert_eq!(r.begin(), Next::Ended);
+    assert_eq!(r.start(&person(), 11.0).unwrap_err().reason, "not_signed");
+
+    // At the second one, the series or one test: a stop, and no signature stands.
+    let mut r = started(&series(&["A", "B"]));
+    let mut s = Script::default();
+    drive(&mut r, &mut s).unwrap();
+    assert_eq!(
+        r.decline(&person(), Some("C"), "", 20.0)
+            .unwrap_err()
+            .reason,
+        "no_such_test"
+    );
+    r.decline(&person(), Some("B"), "", 20.0).unwrap();
+    assert_eq!(stopped_by(&r), Rule::RevisionDeclined);
+    assert_eq!(r.stopped().unwrap().test.as_deref(), Some("B"));
+    r.release(&person(), Choice::LeaveOut, "x", 21.0).unwrap();
+    assert!(matches!(drive(&mut r, &mut s).unwrap(), Next::Sign { .. }));
+    assert_eq!(
+        r.decline(&person(), Some("B"), "", 22.0)
+            .unwrap_err()
+            .reason,
+        "no_such_test"
+    );
+    go(&mut r, &mut s);
+    assert_eq!((s.count("run A"), s.count("run B")), (1, 0));
+    assert_eq!(
+        r.decline(&person(), None, "", 30.0).unwrap_err().reason,
+        "nothing_to_sign"
+    );
+}
+
+#[test]
+fn a_series_is_put_down_by_a_person_and_never_while_it_runs() {
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    let bench = agent("Bench Agent");
+    assert_eq!(
+        r.put_down(&bench, "", 9.0).unwrap_err().reason,
+        "person_only"
+    );
+    r.put_down(&person(), "not today", 9.0).unwrap();
+    let d = r.decisions().last().unwrap();
+    assert_eq!(
+        (d.rule.as_str(), d.did.as_str()),
+        ("put_down", "Puts the series down. Nothing was driven")
+    );
+    assert_eq!(
+        r.state(),
+        State::Unsigned,
+        "it can be opened and signed later"
+    );
+
+    let mut r = started(&series(&["A"]));
+    assert!(matches!(r.begin(), Next::Act(_)));
+    assert_eq!(
+        r.put_down(&person(), "", 12.0).unwrap_err().reason,
+        "series_running"
+    );
+}
+
 /// The library decides and nothing else: no clock, file, socket, thread or service in it.
 #[test]
 fn the_rules_reach_nothing_outside_themselves() {
@@ -2147,7 +2474,7 @@ fn the_rules_reach_nothing_outside_themselves() {
             assert!(!text.contains(word), "{}: {word}", path.display());
         }
     }
-    assert_eq!(read, 7);
+    assert_eq!(read, 8);
 }
 
 // ---- the protocol's examples --------------------------------------------------------------
@@ -2336,7 +2663,11 @@ fn a_signature_and_a_release_keep_the_persons_name_and_their_seat() {
     let refused = r.release(&nobody, Choice::End, "seen", 3.0).unwrap_err();
     assert_eq!(refused.reason, "no_name");
     r.release(at_the_seat(), Choice::End, "seen", 3.0).unwrap();
-    let d = r.decisions().last().unwrap();
+    let d = r
+        .decisions()
+        .iter()
+        .rfind(|d| d.rule == "released")
+        .unwrap();
     assert_eq!(
         (d.by.name(), d.seat.as_deref()),
         ("A. Engineer", Some("Station 1"))

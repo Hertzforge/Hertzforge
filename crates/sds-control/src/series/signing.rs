@@ -120,6 +120,9 @@ pub struct Signature {
     pub digest: String,
     #[serde(default)]
     pub covered: Value,
+    /// What the person was shown of it in words.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub sheet: Value,
 }
 
 /// A tailored revision the runner keeps, and the person who accepted it, if one had to.

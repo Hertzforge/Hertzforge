@@ -124,7 +124,7 @@
 					<span class="name" data-testid="series-name" title={status.name}>{status.name}</span>
 					<dl class="nums">
 						<div><dt>Elapsed</dt><dd class="num" data-testid="series-elapsed">{clock(series.elapsed(now))}</dd></div>
-						<div><dt>Tests Run</dt><dd class="num" data-testid="series-runs">{status.runs.done} of {status.runs.of}</dd></div>
+						<div><dt>Tests Completed</dt><dd class="num" data-testid="series-runs">{status.runs.done} of {status.runs.of}</dd></div>
 						<div><dt>Stops</dt><dd class="num" data-testid="series-stops">{status.stops}</dd></div>
 						{#if series.step && series.underWay}<div><dt>Now</dt><dd>{stepTitle(series.step)}{series.step.test && series.step.step !== 'tailor' ? `, ${series.step.test}` : ''}</dd></div>{/if}
 					</dl>
@@ -196,7 +196,11 @@
 					{#if status.state === 'completed' || status.state === 'ended'}
 						<section class="aq-panel" data-testid="series-over">
 							<div class="aq-head"><SeriesMark mark={mark.mark} /><h2>{mark.word}</h2></div>
-							<p class="aq-small">{status.runs.done} of {status.runs.of} tests ran, with {status.stops} {status.stops === 1 ? 'stop' : 'stops'} for a person. The record below is closed and sealed.</p>
+							<p class="outcome" data-testid="series-outcome">{status.outcome}</p>
+							<ul class="came" data-testid="series-tests">
+								{#each status.tests as t (t.test)}<li><strong>{t.test}</strong> {t.words}</li>{/each}
+							</ul>
+							<p class="aq-small">{status.stops} {status.stops === 1 ? 'stop' : 'stops'} for a person. The record below is closed and sealed.</p>
 						</section>
 						<SeriesReport {app} {series} />
 						<SeriesLoad {series} />
@@ -450,6 +454,21 @@
 		margin: var(--sp-4) 0 var(--sp-2);
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
+	}
+
+	.outcome {
+		font-size: var(--text-md);
+		font-weight: var(--weight-strong);
+	}
+
+	.came {
+		display: grid;
+		gap: 2px;
+		margin: var(--sp-2) 0;
+		padding: 0;
+		list-style: none;
+		font-size: var(--text-sm);
+		color: var(--text-2);
 	}
 
 	.first {

@@ -150,10 +150,22 @@ whoever was at the article may have touched it. Without it a check can only comp
 | `running` | A step is under way or due |
 | `waiting_for_signature` | Every test is tailored and the exact setups wait for the second signature |
 | `stopped` | Waiting for a person to release it |
-| `completed` | Every step is done, or its test was left out by a person |
-| `ended` | A person ended it. An ended series does not go on |
+| `completed` | Every test ran to its own end at its level and was judged passed |
+| `ended` | It is over in any other way: a person ended it or did not sign it, or the last step is done and a test did not complete. An ended series does not go on |
 
 A step is `pending`, `running`, `done`, `stopped` or `left_out`.
+
+### What a Series Comes To
+
+Each test is counted once, by how its last run ended: completed and passed, ran to its end and did not
+pass, ran to its end and was not judged, started higher than it was allowed, stopped by a person, stopped
+by an agent, ended early, its end not known, did not leave its check, left out by a person, or not run.
+Only the first is a completed test. A person who releases a stop with Go On takes on what was found; it
+does not make the test completed.
+
+The status (`outcome`, `tests`), the record's last entry (`series_completed` or `series_ended`) and the
+report say it in the same words, for example "Ended: 0 of 2 tests completed. 1 stopped by a person, 1 did
+not leave its check." When the last check did not read Current, they add it: "The article reads Drifted."
 
 ## The Steps
 
@@ -233,13 +245,17 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `after_compared_step` | check_after | Compared Only on another unit or a re-mounted setup, and the series says `step` | Records it. The next test runs in Step | |
 | `after_compared` | check_after | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `end`, `again`, `go_on` |
 | `after_alarm` | check_after | As `before_alarm` | Stops | `end`, `again`, `go_on` |
-| `after_changed` | check_after | Changed | Stops | `end`, `again`, `go_on` |
+| `after_changed` | check_after | Changed, and the check before this test already read most of the change, or gave no reading | Stops | `end`, `again`, `go_on` |
+| `after_changed_during` | check_after | Changed, and its reading is over that of the check before this test by more than the lower gate | Stops | `end`, `again`, `go_on` |
 | `after_setup_fault` | check_after | Not Judged (Setup) | Stops | `end`, `again` |
 | `after_burst_again` | check_after | Not Judged (Burst), the first time | Has the check repeated, once | |
 | `after_burst` | check_after | Not Judged (Burst), again | Stops | `end`, `again`, `go_on` |
 | `after_not_this` | check_after | As `before_not_this` | Stops | `end`, `again` |
 | `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `end`, `again` |
 | `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `end`, `resume` |
+| `seat_lost` | any | Nobody was in control when a step was due | Stops. Nothing is driven | `end`, `resume` |
+| `revision_declined` | tailor | A person did not sign this test's revision | Stops | `end`, `leave_out`, `tailor_again`, `go_on` |
+| `signing_declined` | sign | A person did not sign the tailored revisions | Stops | `end`, `again` |
 
 Notches that lie over one another, or beside one another with no line of the reference between them, are
 one notch to this rule: as deep as they are together and as wide as all of them.

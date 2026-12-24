@@ -56,7 +56,7 @@ async function board(status: SeriesStatus | null, session: SessionState = PERSON
 	const series = new SeriesStore(acq, { local: null });
 	if (status) control.emit('series.changed', status as never);
 	await settled();
-	const app = { series, acquire: acq, mimo: { isLive: more.mimoLive ?? false, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
+	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? false, refusal: null }, tests: { canLeave: true, takeFocus: () => false } };
 	const html = () => render(SeriesScreen, { props: { app: app as never } }).body.replace(/<!--[^]*?-->/g, '');
 	return { control, series, html };
 }
@@ -242,7 +242,7 @@ describe('a stop', () => {
 	it('shows the rule, what was measured against its gates, and only the releases that rule allows', async () => {
 		const html = (await board(stopped())).html();
 		const stop = part(html, 'series-stop');
-		expect(words(stop)).toContain('Stopped: The Article Changed');
+		expect(words(stop)).toContain('Stopped: The Article Had Changed Before the Test');
 		expect(words(part(stop, 'stop-rule'))).toContain('before_changed');
 		expect(words(part(stop, 'stop-why'))).toContain('The check read Changed (0.300).');
 		expect(words(part(stop, 'found-check'))).toMatch(/Changed.*30.*400 Hz/);
@@ -326,6 +326,21 @@ describe('the bar', () => {
 		const html = (await board(none)).html();
 		expect(html).toContain('series-resume-20261223T120000Z_Bracket');
 		expect(html).not.toContain('series-stop-act');
+	});
+});
+
+describe('the end of a series', () => {
+	it('is told by what each test came to, and is no completion when one did not complete', async () => {
+		const outcome = 'Ended: 0 of 2 tests completed. 1 stopped by a person, 1 did not leave its check.';
+		const tests = [
+			{ test: 'A', end: 'stopped_by_person' as const, words: 'Stopped by a person' },
+			{ test: 'B', end: 'did_not_leave_check' as const, words: 'Did not leave its check' }
+		];
+		const html = (await board({ ...second(), state: 'ended', to_sign: null, outcome, tests, runs: { done: 0, of: 2 } })).html();
+		expect(words(part(html, 'series-outcome'))).toContain(outcome);
+		expect(words(part(html, 'series-tests'))).toContain('A Stopped by a person B Did not leave its check');
+		expect(words(part(html, 'series-state'))).not.toContain('Completed');
+		expect(words(html)).toContain('Tests Completed 0 of 2');
 	});
 });
 

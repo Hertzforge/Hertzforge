@@ -738,7 +738,10 @@ async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
     assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
     assert_eq!(s["stop"]["test"], "Life 2");
     let why = s["stop"]["why"][0].as_str().unwrap();
-    assert!(why.starts_with("The check read Changed (0."), "{why}");
+    assert!(
+        why.starts_with("The check read Changed: the response differs from the model's by "),
+        "{why}"
+    );
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(
         run["model"]["waiting"], "acknowledge",

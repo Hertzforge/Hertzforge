@@ -3172,8 +3172,8 @@
         "before_setup_fault", "before_burst_again", "before_burst", "before_not_this", "run_completed",
         "run_recipe", "run_not_judged", "run_not_started", "run_held", "run_ended", "run_above", "after_current",
         "after_drifted_step", "after_drifted", "after_compared_step", "after_compared", "after_alarm",
-        "after_changed", "after_setup_fault", "after_burst_again", "after_burst", "after_not_this",
-        "step_failed", "person_stopped"
+        "after_changed", "after_changed_during", "after_setup_fault", "after_burst_again", "after_burst", "after_not_this",
+        "step_failed", "person_stopped", "seat_lost", "revision_declined", "signing_declined"
       ]
     },
     "seriesChoice": {
@@ -3389,9 +3389,22 @@
       "type": "object",
       "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
                    "to_sign", "started_unix", "started_by", "signatures", "untouched", "folder",
-                   "saved", "given"],
+                   "saved", "given", "tests", "outcome"],
       "additionalProperties": false,
       "properties": {
+        "tests": {
+          "type": "array", "description": "Each test with how it ended (docs/series.md, What a Series Comes To).",
+          "items": {
+            "type": "object", "required": ["test", "end", "words"], "additionalProperties": false,
+            "properties": {
+              "test": {"type": "string", "minLength": 1},
+              "end": {"enum": ["not_run", "completed", "not_passed", "not_judged", "started_above", "stopped_by_person",
+                               "stopped_by_agent", "ended_early", "end_not_known", "did_not_leave_check", "left_out"]},
+              "words": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "outcome": {"type": ["string", "null"], "description": "What the series came to, in the words of its record; null while it goes on."},
         "state": {"enum": ["none", "unsigned", "ready", "running", "waiting_for_signature",
                            "stopped", "completed", "ended"]},
         "name": {"type": ["string", "null"]},
@@ -3415,7 +3428,8 @@
         "runs": {
           "type": "object", "required": ["done", "of"], "additionalProperties": false,
           "properties": {
-            "done": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 0}
+            "done": {"type": "integer", "minimum": 0, "description": "The tests that ran to their own end and were judged passed."},
+            "of": {"type": "integer", "minimum": 0}
           }
         },
         "stops": {"type": "integer", "minimum": 0},
@@ -3484,9 +3498,10 @@
       }
     },
     "seriesStop": {
-      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices", "proposals"],
+      "type": "object", "required": ["rule", "step", "test", "why", "saw", "choices", "proposals", "asked_by"],
       "additionalProperties": false,
       "properties": {
+        "asked_by": {"description": "Who asked for the stop that ended the step; null when nobody did.", "oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesActor"}]},
         "rule": {"$ref": "#/$defs/seriesRule"},
         "step": {"type": "integer", "minimum": 0},
         "test": {"type": ["string", "null"]},

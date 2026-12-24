@@ -14,6 +14,7 @@
 //! Pure, as [`crate::sequence`] and [`crate::approvals`] are: no clock, no file, no
 //! socket, no thread and no control service (`tests/series_rules.rs` holds it to that).
 
+mod ending;
 pub mod given;
 pub mod reading;
 pub mod rules;
@@ -21,6 +22,7 @@ pub mod runner;
 pub mod signing;
 pub mod tailored;
 
+pub use ending::TestEnd;
 pub use given::Given;
 pub use rules::{Choice, Rule};
 pub use runner::{

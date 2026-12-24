@@ -287,6 +287,15 @@
     ]
   },
   {
+    "rule": "after_changed_during",
+    "step": "check_after",
+    "choices": [
+      "end",
+      "again",
+      "go_on"
+    ]
+  },
+  {
     "rule": "after_setup_fault",
     "step": "check_after",
     "choices": [
@@ -330,6 +339,32 @@
     "choices": [
       "end",
       "resume"
+    ]
+  },
+  {
+    "rule": "seat_lost",
+    "step": "any",
+    "choices": [
+      "end",
+      "resume"
+    ]
+  },
+  {
+    "rule": "revision_declined",
+    "step": "tailor",
+    "choices": [
+      "end",
+      "leave_out",
+      "tailor_again",
+      "go_on"
+    ]
+  },
+  {
+    "rule": "signing_declined",
+    "step": "sign",
+    "choices": [
+      "end",
+      "again"
     ]
   }
 ]

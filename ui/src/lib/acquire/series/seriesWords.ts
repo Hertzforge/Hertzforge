@@ -23,7 +23,7 @@ export const STATE_WORDS: Record<SeriesState, { word: string; mark: StateMark }>
 	waiting_for_signature: { word: 'Waiting for the Second Signature', mark: 'sign' },
 	stopped: { word: 'Stopped for a Person', mark: 'stopped' },
 	completed: { word: 'Completed', mark: 'done' },
-	ended: { word: 'Ended by a Person', mark: 'ended' }
+	ended: { word: 'Ended', mark: 'ended' }
 };
 
 export type StepMark = SeriesStep['state'] | 'sign';
@@ -89,12 +89,12 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	before_compared_step: 'Compared Only Before the Test, Signed to Go On in Step',
 	before_compared: 'The Check Before Could Only Compare',
 	before_alarm: 'The Check Before Raised an Alarm',
-	before_changed: 'The Article Changed',
+	before_changed: 'The Article Had Changed Before the Test',
 	before_setup_fault: 'The Check Before Found a Fault in the Setup',
 	before_burst_again: 'The Check Before Is Repeated Once',
 	before_burst: 'The Check Before Could Not Be Judged',
 	before_not_this: 'The Check Before Is Not of This Test',
-	run_completed: 'The Test Completed',
+	run_completed: 'The Test Completed and Passed',
 	run_recipe: 'A Pass Condition Was Not Met',
 	run_not_judged: 'A Pass Condition Was Not Judged',
 	run_not_started: 'The Test Did Not Start',
@@ -107,13 +107,17 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	after_compared_step: 'Compared Only After the Test, Signed to Go On in Step',
 	after_compared: 'The Check After Could Only Compare',
 	after_alarm: 'The Check After Raised an Alarm',
-	after_changed: 'The Article Changed During the Test',
+	after_changed: 'The Article Still Reads Changed After the Test',
+	after_changed_during: 'The Article Changed During the Test',
 	after_setup_fault: 'The Check After Found a Fault in the Setup',
 	after_burst_again: 'The Check After Is Repeated Once',
 	after_burst: 'The Check After Could Not Be Judged',
 	after_not_this: 'The Check After Is Not of This Test',
 	step_failed: 'The Step Could Not Be Carried Out',
-	person_stopped: 'Somebody Asked for a Stop'
+	person_stopped: 'Somebody Asked for a Stop',
+	seat_lost: 'Nobody Was in Control',
+	revision_declined: 'A Person Did Not Sign This Test',
+	signing_declined: 'A Person Did Not Sign the Tailored Revisions'
 };
 
 const ACT_WORDS: Record<Exclude<SeriesDecision['rule'], SeriesRule>, string> = {
@@ -125,7 +129,10 @@ const ACT_WORDS: Record<Exclude<SeriesDecision['rule'], SeriesRule>, string> = {
 	declared_untouched: 'Setup Declared Untouched',
 	proposed: 'Proposed by an Agent',
 	put_aside: 'Proposal Put Aside',
-	series_completed: 'Series Completed'
+	declined: 'Not Signed',
+	put_down: 'Series Put Down',
+	series_completed: 'Series Completed',
+	series_ended: 'Series Ended'
 };
 
 export function decisionTitle(rule: SeriesDecision['rule']): string {
@@ -162,7 +169,7 @@ const GO_ON: Record<SeriesStepKind, string> = {
 	tailor: 'You accept this revision as it is. It still waits for the second signature, which names you.',
 	sign: 'The series goes on.',
 	check_before: 'You take the finding on yourself and the test runs in Step: from the stored model, climbing its own start-up schedule. It never starts at level.',
-	run: 'You take the finding on yourself. The test counts as run, and the check after it follows.',
+	run: 'You take the finding on yourself, and the check after the test follows. The test does not count as completed.',
 	check_after: 'You take the finding on yourself and the series goes on. The next test runs in Step and does not start at level.'
 };
 
@@ -173,7 +180,7 @@ export function releaseWords(choice: SeriesChoice, rule: SeriesRule, step: Serie
 		case 'again':
 			return { label, does: AGAIN[step] };
 		case 'go_on':
-			return { label, does: rule === 'run_held' ? 'First take the held run on, or stop it, on the MIMO Random screen. The test then counts as run, and the check after it follows.' : GO_ON[step] };
+			return { label, does: rule === 'run_held' ? 'First take the held run on, or stop it, on the MIMO Random screen. The check after it follows. The test does not count as completed.' : GO_ON[step] };
 		case 'tailor_again':
 			return { label, does: 'The test is tailored again and judged again, and the series waits for the second signature again.' };
 		case 'leave_out':

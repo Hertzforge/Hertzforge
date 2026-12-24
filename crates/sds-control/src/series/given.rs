@@ -45,6 +45,26 @@ impl Start {
         }
     }
 
+    /// Its name on a screen.
+    pub fn title(self) -> &'static str {
+        match self {
+            Start::Compare => "Compare Only",
+            Start::Step => "Start From the Model",
+            Start::AtLevel => "Start at Level",
+        }
+    }
+
+    /// How a test that is let go starts, in words.
+    pub fn starts_words(self) -> &'static str {
+        match self {
+            Start::Compare => {
+                "The test identifies the system itself, and the model is only compared."
+            }
+            Start::Step => "The test starts from the model and climbs its own start-up levels.",
+            Start::AtLevel => "The test starts at level, with the model.",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Start::Compare => "compare",

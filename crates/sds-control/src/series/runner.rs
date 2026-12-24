@@ -2,13 +2,14 @@
 //! and the record of it. Each rule's name is in [`super::rules`]; each is applied in
 //! one place here.
 
+use super::ending::{self, TestEnd};
 use super::given::{Given, ModelFrom, OnFinding, Start};
 use super::rules::{Choice, Rule};
 use super::signing::{self, Actor, Kept, Phase, Refused, Signature, Signer};
 use super::tailored::{self, Prediction, Tailored};
 use crate::sequence::Problem;
 use hertzforge_article_model::check::Alarms;
-use hertzforge_article_model::header::Source;
+use hertzforge_article_model::header::{Reading, Source};
 use hertzforge_article_model::ledger::{CheckKind, Entry, SetupState, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -107,6 +108,9 @@ pub enum Outcome {
     Checked {
         model_hash: String,
         entry: Entry,
+        /// What the module shows of the check beside its entry: each gauge's reading.
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        shown: Value,
     },
     Completed(RunReport),
     /// The checks before a run warned, or its start was refused. Nothing was driven.
@@ -127,11 +131,28 @@ pub enum Outcome {
         /// The run's folder, when it left one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reached: Option<Reached>,
+    },
+    /// Nobody was in control when the step was due. Nothing was driven.
+    Unattended {
+        why: String,
     },
     /// The step could not be carried out.
     Failed {
         why: String,
     },
+}
+
+/// What the article had of a run that ended early.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reached {
+    /// The level it ended at.
+    pub level_db: Option<f64>,
+    /// The time at full level.
+    pub full_level_s: f64,
+    /// The time at full level the test asks for.
+    pub of_s: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -288,6 +309,9 @@ pub struct Stop {
     /// What the step answered.
     pub saw: Value,
     pub choices: Vec<Choice>,
+    /// Who asked for the stop that ended the step, if somebody did.
+    #[serde(default)]
+    pub asked_by: Option<Actor>,
     /// What agents propose, one of each agent: none of it is a release.
     #[serde(default)]
     pub proposals: Vec<Proposal>,
@@ -315,7 +339,8 @@ pub struct Decision {
     pub kind: Option<String>,
     pub test: Option<String>,
     /// A rule's name, or `signed_series`, `signed_setups`, `started`, `stop_asked`,
-    /// `released`, `declared_untouched`, `proposed`, `put_aside`, `series_completed`.
+    /// `released`, `declared_untouched`, `proposed`, `put_aside`, `declined`, `put_down`,
+    /// `series_completed`, `series_ended`.
     pub rule: String,
     pub by: Actor,
     /// The seat a person who signed or released held, as the station names it.
@@ -378,6 +403,22 @@ struct Memory {
     stop_asked: Option<Actor>,
     stop: Option<Stop>,
     decisions: Vec<Decision>,
+    /// How each test's last run ended, by test.
+    #[serde(default)]
+    ends: Vec<TestEnd>,
+    /// What the check before each test's run read, by test.
+    #[serde(default)]
+    before: Vec<Option<Read>>,
+    /// What the last check read.
+    #[serde(default)]
+    last_read: Option<Read>,
+}
+
+/// A check's reading, as far as a later one is compared with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Read {
+    verdict: Verdict,
+    value: Option<f64>,
 }
 
 /// A series being run.
@@ -441,6 +482,9 @@ impl Runner {
                 stop_asked: None,
                 stop: None,
                 decisions: Vec::new(),
+                ends: vec![TestEnd::default(); n],
+                before: vec![None; n],
+                last_read: None,
             },
             given,
         })
@@ -465,6 +509,41 @@ impl Runner {
     /// The revision kept of test `i`.
     pub fn kept(&self, i: usize) -> Option<&Kept> {
         self.m.kept.get(i)?.as_ref()
+    }
+
+    /// How test `i` ended: left out, or as its last run did.
+    pub fn end_of(&self, i: usize) -> TestEnd {
+        if self.m.steps[self.at(Step::Run(i))].done == Mark::LeftOut {
+            TestEnd::LeftOut
+        } else {
+            self.m.ends.get(i).copied().unwrap_or_default()
+        }
+    }
+
+    fn ends(&self) -> Vec<TestEnd> {
+        (0..self.given.tests.len())
+            .map(|i| self.end_of(i))
+            .collect()
+    }
+
+    /// What the series came to, in words; none while it goes on.
+    pub fn outcome(&self) -> Option<String> {
+        match self.state() {
+            State::Completed | State::Ended => {}
+            _ => return None,
+        }
+        let declined = self.m.decisions.iter().rfind(|d| d.rule == "declined");
+        if let Some(d) = declined.filter(|_| !self.signed_series()) {
+            return Some(format!(
+                "Ended: {} did not sign the series. Nothing was driven.",
+                d.by.name()
+            ));
+        }
+        let read = self.m.last_read.as_ref().map(|r| r.verdict);
+        let article = read
+            .filter(|v| matches!(v, Verdict::Drifted | Verdict::Changed))
+            .map(words);
+        Some(ending::sentence(&self.ends(), self.m.completed, article))
     }
 
     pub fn model_report(&self) -> Option<&ModelReport> {
@@ -717,8 +796,34 @@ impl Runner {
             revision.setup = self.given.tests[i].as_run(revision.setup.take());
         }
         let saw = serde_json::to_value(&outcome).unwrap_or(Value::Null);
-        let does = self.judge(step, outcome)?;
+        let how = match &outcome {
+            Outcome::Ended { how, .. } => Some(how.clone()),
+            Outcome::Failed { .. } => None,
+            _ => Some(String::new()),
+        };
+        let asked_by = self.m.stop_asked.clone();
+        let mut does = self.judge(step, outcome)?;
         self.m.under_way = false;
+        if let Step::Run(i) = step {
+            let rule = match &does {
+                Does::Goes(r, _) | Does::Part(r, ..) | Does::Repeats(r) | Does::Stops(r, _) => {
+                    Some(*r)
+                }
+                Does::Quietly(_) => None,
+            };
+            let judged = !self.given.tests[i].recipes.is_empty();
+            self.m.ends[i] = TestEnd::of(rule, how.as_deref(), judged, asked_by.as_ref());
+        }
+        // A step that ended because somebody asked says who, whoever's call stopped it.
+        let asked = asked_by.filter(|_| {
+            matches!(
+                does,
+                Does::Stops(Rule::RunEnded | Rule::StepFailed | Rule::ModelEnded, _)
+            )
+        });
+        if let (Some(by), Does::Stops(_, why)) = (&asked, &mut does) {
+            why.insert(0, asked_words(by));
+        }
         match does {
             Does::Quietly(part) => self.m.part = part,
             Does::Part(rule, did, part) => {
@@ -743,10 +848,15 @@ impl Runner {
                 self.finish(at, did);
                 self.complete_if_done(at_unix);
             }
-            Does::Stops(rule, why) => self.stop_at(at, rule, why, saw, at_unix),
+            Does::Stops(rule, why) => {
+                self.stop_at(at, rule, why, saw, at_unix);
+                if let Some(stop) = &mut self.m.stop {
+                    stop.asked_by = asked;
+                }
+            }
         }
         if let Some(by) = self.m.stop_asked.take() {
-            if self.m.stop.is_none() && !self.m.completed {
+            if self.m.stop.is_none() && !self.m.completed && !self.m.ended {
                 self.stop_for(&by, at_unix);
             }
         }
@@ -769,11 +879,12 @@ impl Runner {
                 stops(Rule::RunEnded, format!("The run's end is not known: {why}"))
             }
             (_, Outcome::Failed { why }) => stops(Rule::StepFailed, why),
+            (_, Outcome::Unattended { why }) => stops(Rule::SeatLost, why),
             (Step::Model, Outcome::Model(m)) => self.judge_model(m),
             (Step::Model, Outcome::Abrupt { why }) => stops(Rule::ModelAbrupt, why),
             (Step::Model, Outcome::Ended { how, why, .. }) => stops(
                 Rule::ModelEnded,
-                format!("Model Finder ended \"{how}\": {why}"),
+                format!("Model Finder {}. {why}", ending::how_words(&how)),
             ),
             (Step::Tailor(_), Outcome::NoRevision { why }) if self.m.part == Part::First => {
                 stops(Rule::NotTailored, why)
@@ -849,14 +960,20 @@ impl Runner {
                     stops(Rule::RevisionChanged, why)
                 }
             }
-            (Step::CheckBefore(i), Outcome::Checked { model_hash, entry })
-                if self.m.part == Part::Checking =>
-            {
+            (
+                Step::CheckBefore(i),
+                Outcome::Checked {
+                    model_hash, entry, ..
+                },
+            ) if self.m.part == Part::Checking => {
                 self.judge_check(i, When::Before, &model_hash, &entry)
             }
-            (Step::CheckAfter(i), Outcome::Checked { model_hash, entry }) => {
-                self.judge_check(i, When::After, &model_hash, &entry)
-            }
+            (
+                Step::CheckAfter(i),
+                Outcome::Checked {
+                    model_hash, entry, ..
+                },
+            ) => self.judge_check(i, When::After, &model_hash, &entry),
             (Step::Run(i), Outcome::Completed(r)) => self.judge_run(i, &r),
             (Step::Run(_), Outcome::NotStarted { why }) => stops(Rule::RunNotStarted, why),
             (Step::Run(_), Outcome::Held { why, folder }) => stops(
@@ -866,13 +983,23 @@ impl Runner {
                     record_words(folder.as_deref())
                 ),
             ),
-            (Step::Run(_), Outcome::Ended { how, why, folder }) => stops(
-                Rule::RunEnded,
-                format!(
-                    "The run ended \"{how}\": {why}{}",
+            (
+                Step::Run(_),
+                Outcome::Ended {
+                    how,
+                    why,
+                    folder,
+                    reached,
+                },
+            ) => {
+                let mut said = vec![format!(
+                    "The run {}. {why}{}",
+                    ending::how_words(&how),
                     record_words(folder.as_deref())
-                ),
-            ),
+                )];
+                said.extend(reached.iter().map(Reached::words));
+                Does::Stops(Rule::RunEnded, said)
+            }
             _ => return wrong(),
         })
     }
@@ -950,11 +1077,27 @@ impl Runner {
         }
         self.m.last_entry = e.seq;
         let alarms = e.judgment().alarms();
-        let reading = e.reading.as_ref().map_or("no reading".to_owned(), |r| {
-            format!("{:.3}", r.worst_third_octave.value)
-        });
-        let said = format!("The check read {} ({reading}).", words(e.verdict));
+        let read = Read {
+            verdict: e.verdict,
+            value: e.reading.as_ref().map(worst),
+        };
+        let earlier = if before {
+            self.m.before[i].replace(read.clone())
+        } else {
+            self.m.before[i].clone()
+        };
+        self.m.last_read = Some(read);
+        let said = format!("The check read {}{}.", words(e.verdict), reading_words(e));
         match e.verdict {
+            Verdict::Changed if !before => {
+                let (during, how) = during(earlier.as_ref(), e);
+                let rule = if during {
+                    Rule::AfterChangedDuring
+                } else {
+                    Rule::AfterChanged
+                };
+                Does::Stops(rule, vec![said, how])
+            }
             Verdict::NotJudgedBurst if !self.m.burst_repeated => {
                 Does::Repeats(pick(Rule::BeforeBurstAgain, Rule::AfterBurstAgain))
             }
@@ -962,7 +1105,7 @@ impl Runner {
             Verdict::NotJudgedSetup => {
                 stops(pick(Rule::BeforeSetupFault, Rule::AfterSetupFault), said)
             }
-            Verdict::Changed => stops(pick(Rule::BeforeChanged, Rule::AfterChanged), said),
+            Verdict::Changed => stops(Rule::BeforeChanged, said),
             _ if alarms.any() => Does::Stops(
                 pick(Rule::BeforeAlarm, Rule::AfterAlarm),
                 std::iter::once(said).chain(alarm_words(alarms)).collect(),
@@ -987,14 +1130,14 @@ impl Runner {
                     self.checked(to_step);
                     Does::Goes(
                         rule,
-                        format!("{said} Starts the test in {}", self.start_allowed(i).name()),
+                        format!("{said} {}", self.start_allowed(i).starts_words()),
                     )
                 } else {
                     self.m.step_next = to_step;
                     Does::Goes(
                         rule,
                         if to_step {
-                            format!("{said} The next test starts in step")
+                            format!("{said} The next test starts from the model")
                         } else {
                             said
                         },
@@ -1016,9 +1159,9 @@ impl Runner {
             return stops(
                 Rule::RunAbove,
                 format!(
-                    "The run used {}, and it was given {}.",
-                    r.started.name(),
-                    given.name()
+                    "The run started \"{}\", and it was allowed \"{}\".",
+                    r.started.title(),
+                    given.title()
                 ),
             );
         }
@@ -1049,7 +1192,7 @@ impl Runner {
             return Does::Stops(Rule::RunNotJudged, open);
         }
         let judged = if passed.is_empty() {
-            "no recipe judges it".to_owned()
+            "no rule judges it".to_owned()
         } else {
             passed.join("; ")
         };
@@ -1076,6 +1219,9 @@ impl Runner {
         let at = self.at(step);
         self.m.steps[at].done = Mark::Pending;
         self.m.steps[at].detail = String::new();
+        if let Step::Run(i) = step {
+            self.m.ends[i] = TestEnd::default();
+        }
         self.fresh_part();
     }
 
@@ -1097,19 +1243,37 @@ impl Runner {
         if self.m.steps[sign].done == Mark::Pending && self.tests_to_run().is_empty() {
             self.m.steps[sign].done = Mark::LeftOut;
         }
-        if self.current().is_none() && !self.m.completed {
-            self.m.completed = true;
-            let did = "The series is complete".to_owned();
-            self.record(
-                at_unix,
-                None,
-                "series_completed",
-                Actor::Rules,
-                Value::Null,
-                did,
-                None,
-            );
+        if self.current().is_none() && !self.m.completed && !self.m.ended {
+            // Completed is what every test did, and nothing a person said of it.
+            if self.ends().iter().all(|e| *e == TestEnd::Completed) {
+                self.m.completed = true;
+            } else {
+                self.m.ended = true;
+            }
+            self.record_end(at_unix);
         }
+    }
+
+    /// The last entry: what the series came to, test by test.
+    fn record_end(&mut self, at_unix: f64) {
+        let rule = if self.m.completed {
+            "series_completed"
+        } else {
+            "series_ended"
+        };
+        let saw = json!({"tests": self.tests_shown()});
+        let did = self.outcome().unwrap_or_default();
+        self.record(at_unix, None, rule, Actor::Rules, saw, did, None);
+    }
+
+    /// Each test with how it ended.
+    fn tests_shown(&self) -> Value {
+        self.given
+            .tests
+            .iter()
+            .zip(self.ends())
+            .map(|(t, e)| json!({"test": t.name, "end": e, "words": e.words()}))
+            .collect()
     }
 
     fn stop_at(&mut self, at: usize, rule: Rule, why: Vec<String>, saw: Value, at_unix: f64) {
@@ -1134,12 +1298,16 @@ impl Runner {
             why,
             saw,
             choices: rule.choices().to_vec(),
+            asked_by: None,
             proposals: Vec::new(),
         });
     }
 
     fn stop_for(&mut self, by: &Actor, at_unix: f64) {
-        self.stop_between(format!("{} asked for a stop.", by.name()), at_unix);
+        self.stop_between(asked_words(by), at_unix);
+        if let Some(stop) = &mut self.m.stop {
+            stop.asked_by = Some(by.clone());
+        }
     }
 
     fn stop_between(&mut self, why: String, at_unix: f64) {
@@ -1223,6 +1391,17 @@ impl Runner {
         digest: &str,
         at_unix: f64,
     ) -> Result<(), Refused> {
+        self.sign_shown(by, digest, Value::Null, at_unix)
+    }
+
+    /// [`Runner::sign`], keeping what the person was shown of it in words (`sheet`).
+    pub fn sign_shown(
+        &mut self,
+        by: impl Into<Signer>,
+        digest: &str,
+        sheet: Value,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
         let Signer { who: by, seat } = by.into();
         let person = by.person("Signing a series")?.trim().to_owned();
         let (phase, wanted, covered) = match self.state() {
@@ -1253,17 +1432,18 @@ impl Runner {
         self.m.untouched = None;
         self.m.signatures.push(Signature {
             phase,
-            by: person,
+            by: person.clone(),
             seat: seat.clone(),
             at_unix,
             digest: wanted.clone(),
             covered,
+            sheet,
         });
         let (rule, step) = match phase {
             Phase::Series => ("signed_series", None),
             Phase::Setups => ("signed_setups", Some(self.at(Step::Sign))),
         };
-        let did = format!("Signed {wanted}");
+        let did = format!("Signed by {person}");
         self.record(
             at_unix,
             step,
@@ -1277,6 +1457,117 @@ impl Runner {
         if let Some(at) = step {
             self.finish(at, did);
         }
+        Ok(())
+    }
+
+    /// A person does not sign. The series ends before its first signature. At the second it
+    /// stops: with `test` for that test's revision, which may then be tailored again or left
+    /// out.
+    pub fn decline(
+        &mut self,
+        by: impl Into<Signer>,
+        test: Option<&str>,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
+        let person = by.person("Declining to sign")?.trim().to_owned();
+        let state = self.state();
+        let (at, rule, what) = match (state, test) {
+            (State::Unsigned, None) => (None, None, "the series".to_owned()),
+            (State::WaitingForSignature, None) => (
+                Some(self.at(Step::Sign)),
+                Some(Rule::SigningDeclined),
+                "the tailored revisions".to_owned(),
+            ),
+            (State::WaitingForSignature, Some(name)) => {
+                let i = self
+                    .tests_to_run()
+                    .into_iter()
+                    .find(|i| self.given.tests[*i].name == name)
+                    .ok_or_else(|| {
+                        Refused::new(
+                            "no_such_test",
+                            format!("No test named {name} waits for this signature."),
+                        )
+                    })?;
+                (
+                    Some(self.at(Step::Tailor(i))),
+                    Some(Rule::RevisionDeclined),
+                    format!("the revision of {name}"),
+                )
+            }
+            (State::Unsigned, Some(_)) => {
+                return Err(Refused::new(
+                    "no_such_test",
+                    "The first signature is of the series whole. Decline it whole.",
+                ))
+            }
+            _ => {
+                return Err(Refused::new(
+                    "nothing_to_sign",
+                    "The series waits for no signature.",
+                ))
+            }
+        };
+        let reason = reason.trim();
+        self.record(
+            at_unix,
+            at,
+            "declined",
+            by,
+            json!({"test": test}),
+            format!("Does not sign {what}"),
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        );
+        self.seat_of_last(&seat);
+        self.m.untouched = None;
+        let (Some(at), Some(rule)) = (at, rule) else {
+            self.m.ended = true;
+            self.record_end(at_unix);
+            return Ok(());
+        };
+        self.m.steps[at].done = Mark::Pending;
+        let mut why = vec![format!("{person} did not sign {what}. Nothing is driven.")];
+        if !reason.is_empty() {
+            why.push(format!("The reason given: {reason}"));
+        }
+        self.stop_at(at, rule, why, Value::Null, at_unix);
+        Ok(())
+    }
+
+    /// A person puts the series down: its record says so, and it is taken up again only by
+    /// opening it.
+    pub fn put_down(
+        &mut self,
+        by: impl Into<Signer>,
+        reason: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        let Signer { who: by, seat } = by.into();
+        by.person("Putting a series down")?;
+        if self.state() == State::Running {
+            return Err(Refused::new(
+                "series_running",
+                "The series is under way. Stop it first.",
+            ));
+        }
+        let did = if self.m.started {
+            "Puts the series down. It stays as it is and can be opened again"
+        } else {
+            "Puts the series down. Nothing was driven"
+        };
+        let reason = reason.trim();
+        self.record(
+            at_unix,
+            None,
+            "put_down",
+            by,
+            Value::Null,
+            did.to_owned(),
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        );
+        self.seat_of_last(&seat);
         Ok(())
     }
 
@@ -1319,12 +1610,13 @@ impl Runner {
         match self.state() {
             State::Ready => {}
             State::Unsigned => return Err(Refused::new("not_signed", "The series is not signed.")),
-            _ => {
+            _ if self.m.started => {
                 return Err(Refused::new(
                     "already_started",
                     "The series has been started.",
                 ))
             }
+            _ => return Err(Refused::new("not_signed", "The series is over, unsigned.")),
         }
         self.m.started = true;
         self.record(
@@ -1453,7 +1745,7 @@ impl Runner {
             "released",
             by.clone(),
             json!({"rule": stop.rule.name(), "choice": choice.name(), "proposal": proposal}),
-            format!("Releases the stop: {}", choice.name()),
+            format!("Releases the stop: {}", choice.title()),
             (!reason.is_empty()).then(|| reason.to_owned()),
         );
         self.seat_of_last(&seat);
@@ -1461,7 +1753,10 @@ impl Runner {
         self.m.untouched = None;
         let step = self.m.steps[stop.step].at;
         match choice {
-            Choice::End => self.m.ended = true,
+            Choice::End => {
+                self.m.ended = true;
+                self.record_end(at_unix);
+            }
             Choice::Again => {
                 self.redo(step);
                 if let Step::Run(i) = step {
@@ -1513,7 +1808,9 @@ impl Runner {
                     Step::CheckAfter(_) => self.m.step_next = true,
                     _ => {}
                 }
-                self.finish(stop.step, format!("{person} went on: {reason}"));
+                // What was found stays beside who took it on.
+                let detail = format!("{} {person} went on: {reason}", stop.why.join(" "));
+                self.finish(stop.step, detail);
             }
         }
         if choice != Choice::End {
@@ -1588,7 +1885,7 @@ impl Runner {
             "proposed",
             by.clone(),
             json!({"rule": rule.name(), "choice": choice.name()}),
-            format!("Proposes to release the stop: {}", choice.name()),
+            format!("Proposes to release the stop: {}", choice.title()),
             Some(reason.to_owned()),
         );
         if let Some(stop) = &mut self.m.stop {
@@ -1678,11 +1975,16 @@ impl Runner {
             return Err(bad("Its steps are not those of its series.".to_owned()));
         }
         r.m = m;
+        r.m.ends.resize(r.given.tests.len(), TestEnd::default());
+        r.m.before.resize(r.given.tests.len(), None);
         if std::mem::take(&mut r.m.under_way) {
             r.m.stop_asked = None;
             if let Some(at) = r.current() {
                 let rule = match r.m.steps[at].at {
-                    Step::Run(_) => Rule::RunEnded,
+                    Step::Run(i) => {
+                        r.m.ends[i] = TestEnd::EndNotKnown;
+                        Rule::RunEnded
+                    }
                     _ => Rule::StepFailed,
                 };
                 let why = "The service restarted during this step, and its end is not known.";
@@ -1729,20 +2031,17 @@ impl Runner {
                        "detail": p.detail})
             })
             .collect();
-        let runs = |done: Option<Mark>| {
-            self.m
-                .steps
-                .iter()
-                .filter(|p| matches!(p.at, Step::Run(_)) && done.is_none_or(|d| p.done == d))
-                .count()
-        };
         json!({
             "state": state.name(),
             "name": self.given.name,
             "digest": signing::series_digest(&self.given),
             "step": current,
             "steps": steps,
-            "runs": {"done": runs(Some(Mark::Done)), "of": runs(None)},
+            // A test is done when its run completed at its level and passed.
+            "runs": {"done": self.ends().iter().filter(|e| **e == TestEnd::Completed).count(),
+                     "of": self.given.tests.len()},
+            "tests": self.tests_shown(),
+            "outcome": self.outcome(),
             "stops": self.m.decisions.iter()
                 .filter(|d| Rule::ALL.iter().any(|r| r.name() == d.rule && !r.choices().is_empty()))
                 .count(),
@@ -1772,9 +2071,12 @@ impl Runner {
     }
 }
 
-/// Where a run's record is, as the end of a sentence's paragraph.
+/// Where a run's record is, by its folder's name, as the end of a sentence's paragraph.
 fn record_words(folder: Option<&str>) -> String {
-    folder.map_or(String::new(), |f| format!(" Its record is {f}."))
+    folder.map_or(String::new(), |f| {
+        let name = f.rsplit(['/', '\\']).next().unwrap_or(f);
+        format!(" Its record is {name}.")
+    })
 }
 
 fn not_offered(choice: Choice, stop: &Stop) -> Refused {
@@ -1782,10 +2084,10 @@ fn not_offered(choice: Choice, stop: &Stop) -> Refused {
         "not_offered",
         format!(
             "\"{}\" is not offered at this stop. It offers {}.",
-            choice.name(),
+            choice.title(),
             stop.choices
                 .iter()
-                .map(|c| c.name())
+                .map(|c| c.title())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -1812,4 +2114,77 @@ fn alarm_words(a: Alarms) -> impl Iterator<Item = String> {
     .into_iter()
     .filter(|(is, _)| *is)
     .map(|(_, w)| w.to_owned())
+}
+
+fn asked_words(by: &Actor) -> String {
+    format!("Stopped at the request of {}.", by.name())
+}
+
+/// The larger of the whole's worst band and the worst gauge's: what the gates judge.
+fn worst(r: &Reading) -> f64 {
+    let gauge = r.worst_gauge.as_ref().map_or(0.0, |g| g.value);
+    r.worst_third_octave.value.max(gauge)
+}
+
+/// A reading is the change of the response as a share of it.
+fn percent(value: f64) -> String {
+    format!("{:.1} percent", 100.0 * value)
+}
+
+fn reading_words(e: &Entry) -> String {
+    let Some(r) = &e.reading else {
+        return String::new();
+    };
+    let whole = &r.worst_third_octave;
+    let (hz, at) = match &r.worst_gauge {
+        Some(g) if g.value > whole.value => (
+            g.center_hz,
+            format!(" of the gauge on channel {}", g.channel),
+        ),
+        _ => (whole.center_hz, String::new()),
+    };
+    format!(
+        ": the response differs from the model's by {} in the worst third-octave band{at}, at \
+         {hz:.0} Hz",
+        percent(worst(r))
+    )
+}
+
+/// Whether the check after a test shows more change than the one before it, by more than a
+/// reading that is still Current may have; and both readings in words.
+fn during(before: Option<&Read>, after: &Entry) -> (bool, String) {
+    let (Some(b), Some(a)) = (
+        before.and_then(|b| b.value),
+        after.reading.as_ref().map(worst),
+    ) else {
+        return (
+            false,
+            "No reading from before this test is there to compare it with.".to_owned(),
+        );
+    };
+    let both = format!("{} before this test, {} after it", percent(b), percent(a));
+    if a - b > after.gates.current_below {
+        (
+            true,
+            format!("{both}: the article changed during the test."),
+        )
+    } else {
+        (
+            false,
+            format!("{both}: most of the change was there before this test."),
+        )
+    }
+}
+
+impl Reached {
+    fn words(&self) -> String {
+        let level = self
+            .level_db
+            .map_or(String::new(), |db| format!("It had reached {db:.1} dB. "));
+        format!(
+            "{level}The article had {:.1} s at full level of the {:.1} s the test asks for. \
+             Running it again adds {:.1} s at full level to the {:.1} s already given.",
+            self.full_level_s, self.of_s, self.of_s, self.full_level_s
+        )
+    }
 }

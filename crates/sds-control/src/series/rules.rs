@@ -33,6 +33,18 @@ impl Choice {
         }
     }
 
+    /// Its name on a screen.
+    pub fn title(self) -> &'static str {
+        match self {
+            Choice::Again => "Do the Step Again",
+            Choice::GoOn => "Go On",
+            Choice::TailorAgain => "Tailor Again",
+            Choice::LeaveOut => "Leave the Test Out",
+            Choice::Resume => "Go On With the Series",
+            Choice::End => "End the Series",
+        }
+    }
+
     pub fn from_name(s: &str) -> Option<Choice> {
         [
             Choice::Again,
@@ -108,10 +120,14 @@ rules! {
     AfterCompared "after_compared" [End, Again, GoOn];
     AfterAlarm "after_alarm" [End, Again, GoOn];
     AfterChanged "after_changed" [End, Again, GoOn];
+    AfterChangedDuring "after_changed_during" [End, Again, GoOn];
     AfterSetupFault "after_setup_fault" [End, Again];
     AfterBurstAgain "after_burst_again" [];
     AfterBurst "after_burst" [End, Again, GoOn];
     AfterNotThis "after_not_this" [End, Again];
     StepFailed "step_failed" [End, Again];
     PersonStopped "person_stopped" [End, Resume];
+    SeatLost "seat_lost" [End, Resume];
+    RevisionDeclined "revision_declined" [End, LeaveOut, TailorAgain, GoOn];
+    SigningDeclined "signing_declined" [End, Again];
 }

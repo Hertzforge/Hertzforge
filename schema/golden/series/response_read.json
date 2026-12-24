@@ -295,7 +295,7 @@
         "step": 3,
         "kind": "check_before",
         "test": "A",
-        "did": "Stops for a person. The check read Changed (0.300).",
+        "did": "Stops for a person. The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz.",
         "saw": {
           "outcome": "checked",
           "model_hash": "aaaa",

@@ -38,7 +38,8 @@ VERDICTS = {'current': 'Current', 'drifted': 'Drifted', 'changed': 'Changed',
             'not_judged': 'Not judged'}
 #: what a person or an agent did, beside the rules
 ACTS = frozenset({'signed_series', 'signed_setups', 'started', 'stop_asked', 'released',
-                  'declared_untouched', 'proposed', 'put_aside', 'series_completed'})
+                  'declared_untouched', 'proposed', 'put_aside', 'declined', 'put_down',
+                  'series_completed', 'series_ended'})
 
 
 def _refuse(path: Path, why: str) -> ValueError:
@@ -160,11 +161,12 @@ def _change(change: dict[str, Any]) -> str:
             f'phase {phase[0]:g} to {phase[1]:g} deg')
 
 
-def _outcome(memory: dict[str, Any]) -> str:
-    if memory['completed']:
-        return 'Completed'
-    if memory['ended']:
-        return 'Ended by a person'
+def _outcome(memory: dict[str, Any], decisions: Sequence[dict[str, Any]]) -> str:
+    # The words are the record's own: what each test came to is not worked out twice.
+    if memory['completed'] or memory['ended']:
+        last = next((d for d in reversed(decisions)
+                     if d['rule'] in ('series_completed', 'series_ended')), None)
+        return last['did'] if last else 'Ended by a person'
     return 'Stopped for a person' if memory['stop'] else 'Not finished'
 
 
@@ -216,7 +218,7 @@ def build(series: dict[str, Any]) -> Report:
                               'text': '\n\n'.join([f'## {title}', *parts])})
 
     policy = given['policy']
-    outcome = _outcome(memory)
+    outcome = _outcome(memory, decisions)
     if memory['stop']:
         outcome += f' ({memory["stop"]["rule"]})'
     section('The Series',

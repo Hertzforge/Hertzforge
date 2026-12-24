@@ -21,7 +21,7 @@ use crate::seat::{self, Class};
 use crate::seat_protected;
 use crate::sequence::Problem;
 use crate::series::given::Start;
-use crate::series::runner::{RunReport, Word};
+use crate::series::runner::{Reached, RunReport, Word};
 use crate::series::{
     Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, Signer, State, StopAnswer, When,
 };
@@ -270,6 +270,7 @@ impl Service {
                 "runs": {"done": 0, "of": 0}, "stops": 0, "model": null, "untouched": null,
                 "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
                 "signatures": [], "folder": null, "given": null,
+                "tests": [], "outcome": null,
             }),
         };
         let mut saved: Vec<String> = std::fs::read_dir(self.series_root())
@@ -1270,9 +1271,10 @@ impl Service {
                     When::After => self.series_check_after(conn, &load, *most, &mut stop).await,
                 };
                 Ok(match checked {
-                    Ok(entry) => Outcome::Checked {
+                    Ok((entry, shown)) => Outcome::Checked {
                         model_hash: model_hash.clone(),
                         entry,
+                        shown,
                     },
                     Err(why) => failed(why),
                 })
@@ -1300,7 +1302,7 @@ impl Service {
         load: &Load<'_>,
         most: Start,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<Entry, String> {
+    ) -> Result<(Entry, Value), String> {
         let digest = crate::approvals::digest(MODULE, load.setup);
         if let Some(h) = self
             .series_held()
@@ -1323,7 +1325,7 @@ impl Service {
         load: &Load<'_>,
         most: Start,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<Entry, String> {
+    ) -> Result<(Entry, Value), String> {
         if let Some(h) = self.series_held().filter(|h| h.test == load.test) {
             self.series_hold_run(None);
             let (st, _) = self
@@ -1337,7 +1339,7 @@ impl Service {
                     .cloned()
             });
             if let Some(c) = after.filter(|_| st["run_id"] == h.run_id.as_str()) {
-                return ledger_entry(&st, &c).await;
+                return ledger_entry(&st, &c).await.map(|e| (e, c));
             }
         }
         let digest = crate::approvals::digest(MODULE, load.setup);
@@ -1435,7 +1437,7 @@ impl Service {
         held: Held,
         kind: &str,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<Entry, String> {
+    ) -> Result<(Entry, Value), String> {
         let mut asked = false;
         loop {
             let (st, _) = self
@@ -1455,7 +1457,7 @@ impl Service {
                 if c["kind"] != kind {
                     return Err(format!("The run answered a check of kind {}.", c["kind"]));
                 }
-                return ledger_entry(&st, c).await;
+                return ledger_entry(&st, c).await.map(|e| (e, c.clone()));
             }
             if st["end"].is_object() || st["state"] == "finished" {
                 self.series_run_over(&held.run_id);
@@ -1609,6 +1611,7 @@ impl Service {
                 how: outcome,
                 why: st["end"]["message"].as_str().unwrap_or("").to_owned(),
                 folder: folder(&st),
+                reached: reached(&st).await,
             };
         }
         self.series_judged(test, &st, highest.max(mode(&st).unwrap_or(Start::Compare)))
@@ -1678,6 +1681,27 @@ fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
         Ok((terms, facts)) => judgment::judge(&facts, &terms, asked),
         Err(why) => judgment::not_judged(&why, asked),
     }
+}
+
+/// How far a run that ended early came. `None` when its record does not say.
+async fn reached(st: &Value) -> Option<Reached> {
+    let folder = PathBuf::from(st["record"]["folder"].as_str()?);
+    let until = Instant::now() + ENDS;
+    while !folder.join("end.json").is_file() && Instant::now() < until {
+        tokio::time::sleep(LOOK).await;
+    }
+    let level_db = st["end"]["level_db"].as_f64();
+    read(move || {
+        let terms = judgment::Terms::read(&Map::new()).ok()?;
+        let facts = judgment::facts::read(&folder, &terms).ok()?;
+        Some(Reached {
+            level_db,
+            full_level_s: facts.full_level_s.unwrap_or(0.0),
+            of_s: facts.scheduled_s?,
+        })
+    })
+    .await
+    .ok()?
 }
 
 /// The number of an entry in the record.

@@ -29,7 +29,7 @@
         "by": "person",
         "state": "done",
         "test": null,
-        "detail": "Signed 7d93eaf6951637da20d41a377b619fed3de42c6d694bff678a6684817add86a8"
+        "detail": "Signed by A. Engineer"
       },
       {
         "index": 3,
@@ -37,7 +37,7 @@
         "by": "run",
         "state": "stopped",
         "test": "A",
-        "detail": "Stops for a person. The check read Changed (0.300)."
+        "detail": "Stops for a person. The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz."
       },
       {
         "index": 4,
@@ -60,6 +60,14 @@
       "done": 0,
       "of": 1
     },
+    "tests": [
+      {
+        "test": "A",
+        "end": "not_run",
+        "words": "Not run"
+      }
+    ],
+    "outcome": null,
     "stops": 1,
     "model": "aaaa",
     "untouched": {
@@ -71,7 +79,7 @@
       "step": 3,
       "test": "A",
       "why": [
-        "The check read Changed (0.300)."
+        "The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz."
       ],
       "saw": {
         "outcome": "checked",
@@ -122,6 +130,7 @@
         "again",
         "go_on"
       ],
+      "asked_by": null,
       "proposals": [
         {
           "seq": 9,

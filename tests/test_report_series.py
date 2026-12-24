@@ -74,7 +74,7 @@ def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_relea
     assert list(said) == ['The Series', 'The Article Model', 'Signatures', 'Tailored Revisions',
                           'Steps', 'Checks', 'Runs', 'Stops', 'Every Decision']
     about = {r['Item']: r['Value'] for r in rows(said['The Series'])}
-    assert about['Outcome'] == 'Completed' and about['Unit'] == 'SN 7'
+    assert about['Outcome'] == 'Completed: 1 of 1 test completed and passed.' and about['Unit'] == 'SN 7'
     assert 'No hardware was driven.' in said['The Series']
     first, second = rows(said['Signatures'])
     assert (first['By'], first['Seat'], first['Digest']) == (
@@ -182,6 +182,21 @@ def test_a_series_still_stopped_and_one_nobody_signed_say_so(folder):
     assert 'Not finished' in said['The Series'] and 'Nobody signed it.' in said['Signatures']
     assert 'It never stopped for a person.' in said['Stops']
     assert 'No test was run.' in said['Runs'] and 'No check was made.' in said['Checks']
+
+
+def test_a_series_that_ended_is_reported_in_the_words_of_its_record(folder):
+    said = 'Ended: 0 of 1 test completed. 1 did not leave its check.'
+
+    def ended(held, lines):
+        held['memory'].update(completed=False, ended=True)
+        for line in lines:
+            for d in line['data'].get('decisions', []):
+                if d['rule'] == 'series_completed':
+                    d.update(rule='series_ended', did=said)
+
+    rewrite(folder, ended)
+    about = {r['Item']: r['Value'] for r in rows(sections(folder)['The Series'])}
+    assert about['Outcome'] == said
 
 
 def test_what_somebody_typed_is_shown_as_typed_and_formats_nothing(folder):

@@ -60,6 +60,14 @@
       "done": 0,
       "of": 1
     },
+    "tests": [
+      {
+        "test": "A",
+        "end": "not_run",
+        "words": "Not run"
+      }
+    ],
+    "outcome": null,
     "stops": 0,
     "model": "aaaa",
     "untouched": null,

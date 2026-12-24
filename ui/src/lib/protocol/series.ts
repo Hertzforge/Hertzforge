@@ -14,8 +14,9 @@ export const SERIES_RULES = [
 	'before_current', 'before_drifted_step', 'before_drifted', 'before_compared_step', 'before_compared', 'before_alarm',
 	'before_changed', 'before_setup_fault', 'before_burst_again', 'before_burst', 'before_not_this', 'run_completed',
 	'run_recipe', 'run_not_judged', 'run_not_started', 'run_held', 'run_ended', 'run_above', 'after_current', 'after_drifted_step',
-	'after_drifted', 'after_compared_step', 'after_compared', 'after_alarm', 'after_changed', 'after_setup_fault',
-	'after_burst_again', 'after_burst', 'after_not_this', 'step_failed', 'person_stopped'
+	'after_drifted', 'after_compared_step', 'after_compared', 'after_alarm', 'after_changed', 'after_changed_during', 'after_setup_fault',
+	'after_burst_again', 'after_burst', 'after_not_this', 'step_failed', 'person_stopped',
+	'seat_lost', 'revision_declined', 'signing_declined'
 ] as const;
 export type SeriesRule = (typeof SERIES_RULES)[number];
 
@@ -52,7 +53,13 @@ export interface SeriesStop {
 	choices: SeriesChoice[];
 	/** What agents propose, the last of each. None of it is a release. */
 	proposals: SeriesProposal[];
+	/** Who asked for the stop that ended the step; null when nobody did. */
+	asked_by: SeriesActor | null;
 }
+
+export type SeriesTestEnd =
+	| 'not_run' | 'completed' | 'not_passed' | 'not_judged' | 'started_above' | 'stopped_by_person'
+	| 'stopped_by_agent' | 'ended_early' | 'end_not_known' | 'did_not_leave_check' | 'left_out';
 
 export interface SeriesProposal {
 	/** Its entry in the record. */
@@ -97,7 +104,12 @@ export interface SeriesStatus {
 	digest: string | null;
 	step: number | null;
 	steps: SeriesStep[];
+	/** `done` counts the tests that ran to their own end and were judged passed. */
 	runs: { done: number; of: number };
+	/** Each test with how it ended, in the service's words. */
+	tests: { test: string; end: SeriesTestEnd; words: string }[];
+	/** What the series came to, in the words of its record; null while it goes on. */
+	outcome: string | null;
 	/** How many times it has stopped for a person. */
 	stops: number;
 	/** The content hash of the article model in use. */
@@ -216,7 +228,7 @@ export interface SeriesDecision {
 	step: number | null;
 	kind: string | null;
 	test: string | null;
-	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'declared_untouched' | 'proposed' | 'put_aside' | 'series_completed';
+	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'declared_untouched' | 'proposed' | 'put_aside' | 'declined' | 'put_down' | 'series_completed' | 'series_ended';
 	by: SeriesActor;
 	/** The seat a person who signed or released held. */
 	seat: string | null;

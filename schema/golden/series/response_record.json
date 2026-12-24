@@ -144,7 +144,7 @@
             }
           }
         },
-        "did": "Stops for a person. The check read Changed (0.300).",
+        "did": "Stops for a person. The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz.",
         "reason": null
       },
       {
@@ -162,7 +162,7 @@
           "rule": "before_changed",
           "choice": "again"
         },
-        "did": "Proposes to release the stop: again",
+        "did": "Proposes to release the stop: Do the Step Again",
         "reason": "The band at 400 Hz moved down, as after a loose bolt"
       },
       {
@@ -199,7 +199,7 @@
           "rule": "before_changed",
           "choice": "go_on"
         },
-        "did": "Proposes to release the stop: go_on",
+        "did": "Proposes to release the stop: Go On",
         "reason": "The response is the same on a second look"
       },
       {
@@ -218,7 +218,7 @@
           "choice": "go_on",
           "proposal": 11
         },
-        "did": "Releases the stop: go_on",
+        "did": "Releases the stop: Go On",
         "reason": "A bolt was tightened"
       },
       {
@@ -312,7 +312,7 @@
             }
           }
         },
-        "did": "The check read Current (0.020).",
+        "did": "The check read Current: the response differs from the model's by 2.0 percent in the worst third-octave band, at 400 Hz.",
         "reason": null
       },
       {
@@ -324,8 +324,16 @@
         "rule": "series_completed",
         "by": "rules",
         "seat": null,
-        "saw": null,
-        "did": "The series is complete",
+        "saw": {
+          "tests": [
+            {
+              "test": "A",
+              "end": "completed",
+              "words": "Completed and passed"
+            }
+          ]
+        },
+        "did": "Completed: 1 of 1 test completed and passed.",
         "reason": null
       }
     ],
