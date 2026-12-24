@@ -57,6 +57,32 @@ pub use select::{Coverage, Request};
 
 pub use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
 
+/// The longest header or ledger that is read, bytes.
+pub(crate) const LONGEST_TEXT: u64 = 64 << 20;
+
+/// Read a file of at most `most` bytes. Only a file is opened: a pipe would never end the
+/// read, and a device or a file of the wrong kind could fill the memory.
+pub(crate) fn read_file(path: &std::path::Path, most: u64) -> std::io::Result<Vec<u8>> {
+    let meta = std::fs::metadata(path)?;
+    let refuse = |words: String| Err(std::io::Error::other(words));
+    if !meta.is_file() {
+        return refuse("it is not a file".into());
+    }
+    if meta.len() > most {
+        return refuse(format!(
+            "it is {} bytes long, and it should be no longer than {most}",
+            meta.len()
+        ));
+    }
+    std::fs::read(path)
+}
+
+/// [`read_file`] of a text.
+pub(crate) fn read_text(path: &std::path::Path) -> std::io::Result<String> {
+    String::from_utf8(read_file(path, LONGEST_TEXT)?)
+        .map_err(|_| std::io::Error::other("it is not UTF-8"))
+}
+
 /// Why a model or a ledger was refused, or a quantity could not be formed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelError {

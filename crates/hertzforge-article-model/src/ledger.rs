@@ -8,7 +8,7 @@
 
 use crate::header::{Gates, Reading, Run, Source, Time};
 use crate::json::{major_version, typed, Json};
-use crate::{model, need, rules, ModelError};
+use crate::{model, need, read_file, read_text, rules, ModelError, LONGEST_TEXT};
 use hertzforge_capture::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -45,7 +45,7 @@ pub enum Marked {
 
 /// The mark of the model in the folder `dir`.
 pub fn marked(dir: &Path, model: &str) -> Marked {
-    let text = match std::fs::read(dir.join(CHECKED_FILE)) {
+    let text = match read_file(&dir.join(CHECKED_FILE), LONGEST_TEXT) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marked::Never,
         Err(e) => return Marked::Unknown(format!("cannot be read: {e}")),
@@ -371,7 +371,7 @@ impl Ledger {
 
     /// Read and check the ledger in the file `path`.
     pub fn read(path: &Path) -> Result<Self, ModelError> {
-        Self::parse(&std::fs::read_to_string(path).map_err(|e| file_error(path, e))?)
+        Self::parse(&read_text(path).map_err(|e| file_error(path, e))?)
     }
 
     /// The ledger's text.
@@ -462,7 +462,7 @@ impl Ledger {
     /// now. The file is replaced whole, so a reader sees the old one or the new
     /// one. Two programs that append at once are the caller's to keep apart.
     pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<Self, ModelError> {
-        let stored = std::fs::read_to_string(path).map_err(|e| file_error(path, e))?;
+        let stored = read_text(path).map_err(|e| file_error(path, e))?;
         let text = Self::append_text(&stored, model, entry)?;
         write_atomic(path, text.as_bytes()).map_err(|e| file_error(path, e))?;
         Self::parse(&text)

@@ -2,7 +2,9 @@
 
 use crate::header::{ArrayRef, Binary, Header, Level, Random};
 use crate::json::{major_version, sha256, typed, Json};
-use crate::{blocks, rules, Blocks, HermitianStack, MatrixStack, ModelError, C64};
+use crate::{
+    blocks, read_file, rules, Blocks, HermitianStack, MatrixStack, ModelError, C64, LONGEST_TEXT,
+};
 use hertzforge_capture::write_atomic;
 use std::path::Path;
 
@@ -101,7 +103,7 @@ impl ArticleModel {
     /// Read and check the model in the folder `dir`.
     pub fn read(dir: &Path) -> Result<Self, ModelError> {
         let path = dir.join(HEADER_FILE);
-        let text = std::fs::read(&path).map_err(|e| match e.kind() {
+        let text = read_file(&path, LONGEST_TEXT).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => file_error(
                 &path,
                 "there is no header here, so the folder is not a model (its writing may not have \
@@ -112,7 +114,14 @@ impl ArticleModel {
         let text = String::from_utf8(text)
             .map_err(|_| ModelError::Json(format!("{}: it is not UTF-8", path.display())))?;
         let path = dir.join(BINARY_FILE);
-        let bytes = std::fs::read(&path).map_err(|e| file_error(&path, e))?;
+        // Without its length in the header nothing is read, and the header is refused.
+        let said = Json::parse(&text)?;
+        let bytes = match said.get("binary").and_then(|b| b.get("bytes")) {
+            Some(&Json::Number(most, _)) => {
+                read_file(&path, most as u64).map_err(|e| file_error(&path, e))?
+            }
+            _ => Vec::new(),
+        };
         Self::from_parts(text, bytes)
     }
 

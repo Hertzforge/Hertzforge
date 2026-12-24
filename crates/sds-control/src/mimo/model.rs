@@ -2036,7 +2036,11 @@ pub fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
 /// Refuse a folder that was given another model since this one was read from it: the ledger
 /// beside it, and the mark in it, are that model's.
 fn still_holds(dir: &Path, model: &str) -> Result<(), String> {
-    let text = std::fs::read_to_string(dir.join(HEADER_FILE)).unwrap_or_default();
+    let header = dir.join(HEADER_FILE);
+    if !header.is_file() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(header).unwrap_or_default();
     match hertzforge_article_model::content_hash(&text) {
         Ok(now) if now != model => Err(format!(
             "{} holds another model now, {now}, so its ledger is not this model's",
@@ -2055,7 +2059,9 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
     }
     // Two services may check one model: the one that adds an entry waits for the other, or the
     // later one would write over it. A disk that takes no locks is written all the same.
-    let one_at_a_time = std::fs::File::open(dir.join(HEADER_FILE)).ok();
+    let header = dir.join(HEADER_FILE);
+    let one_at_a_time =
+        (header.is_file().then(|| std::fs::File::open(header))).and_then(Result::ok);
     let _held = one_at_a_time.as_ref().map(std::fs::File::lock);
     still_holds(dir, model)?;
     let path = ledger_path(dir);
