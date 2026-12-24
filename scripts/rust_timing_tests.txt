@@ -766,3 +766,10 @@ hertzforge-hal-dt9837  test:engine_loopback  a_sine_servo_converges_in_loopback_
 sds-control  test:lanxi_station  a_recording_on_a_lanxi_module_says_what_it_ran_on
 sds-control  test:lanxi_station  a_recording_on_two_lanxi_modules_says_how_they_kept_time
 sds-control  test:lanxi_station  a_hammer_test_on_a_lanxi_module_measures_the_structure
+
+# Runs that drive the emulated LAN-XI module, on the hardware station's scheduling guard
+sds-control  test:lanxi_drive  a_playback_comes_out_as_it_is_in_the_file_and_is_marked_sim
+sds-control  test:lanxi_drive  a_module_lost_mid_run_ends_it_on_a_fault_with_the_output_at_zero
+sds-control  test:lanxi_drive  an_unattended_run_ends_with_the_safe_stop_and_the_output_at_zero
+sds-control  test:lanxi_drive  a_random_loop_holds_its_level_through_a_resonance_and_is_marked_sim
+sds-control  test:lanxi_drive  a_mimo_random_loop_holds_every_control_on_one_module_and_on_two

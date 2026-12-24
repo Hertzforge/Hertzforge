@@ -752,7 +752,7 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
                 "the DT9837A",
             ));
         }
-        // A LAN-XI module lists inputs only, so a drive row finds no channel to bind.
+        // An output nobody has measured is not listed, so a drive row finds none to bind.
         Selection::Lanxi { addresses, .. } => {
             report.errors.extend(binding_errors(
                 table,

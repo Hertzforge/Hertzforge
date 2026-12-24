@@ -663,6 +663,17 @@ impl Stations {
         self.read_lanxi_devices();
     }
 
+    /// How many outputs the modules at `addresses` drive, together as they are.
+    fn lanxi_outputs(&self, addresses: &[String]) -> usize {
+        let answers = self.last_lanxi.iter().flat_map(|s| &s.answers);
+        answers
+            .filter_map(|a| a.module.as_ref().ok())
+            .filter(|m| addresses.contains(&m.device.id))
+            .filter(|m| addresses.len() == 1 || m.drives_in_set)
+            .map(|m| m.device.outputs.len())
+            .sum()
+    }
+
     fn read_lanxi_devices(&mut self) {
         self.lanxi_devices = self
             .last_lanxi
@@ -921,15 +932,16 @@ impl Stations {
                 sync,
                 acknowledged,
             } => {
-                let chosen = self.devices().iter().filter(|d| addresses.contains(&d.id));
+                let devices = self.devices().iter();
+                let chosen: Vec<_> = devices.filter(|d| addresses.contains(&d.id)).collect();
                 let class = self.lanxi_class;
                 let mut selected = json!({
                     "kind": "lanxi",
                     "devices": addresses,
                     "class": class_name(class),
                     "source": source_of(class),
-                    "inputs": chosen.map(|d| d.inputs.len()).sum::<usize>(),
-                    "outputs": 0,
+                    "inputs": chosen.iter().map(|d| d.inputs.len()).sum::<usize>(),
+                    "outputs": self.lanxi_outputs(addresses),
                     "timing_family": null,
                     "experimental": hertzforge_station::is_experimental(class),
                     "acknowledged_experimental": acknowledged,
@@ -1391,8 +1403,8 @@ pub enum StationPlan {
         acknowledged: bool,
     },
     /// LAN-XI modules, with the channels the table binds and the operator's
-    /// acknowledgment of an experimental station. They have no outputs, so a plan that
-    /// binds one is refused when the station is built.
+    /// acknowledgment of an experimental station. A plan that binds an output nobody has
+    /// measured is refused when the station is built.
     Lanxi {
         addresses: Vec<String>,
         sync: LanxiSync,
@@ -2038,7 +2050,8 @@ mod tests {
         let refused = |p: &StationPlan| build(p, &DriverScanner).expect_err("refused");
         let e1 = refused(&plan(true));
         assert_eq!(e1.reason, Some("arm_refused"), "{}", e1.message);
-        assert!(e1.message.contains("inputs only"), "{}", e1.message);
+        let why = "once its module's type has been measured";
+        assert!(e1.message.contains(why), "{}", e1.message);
         assert_eq!(
             refused(&plan(false).without_outputs()).reason,
             Some("experimental_not_acknowledged")

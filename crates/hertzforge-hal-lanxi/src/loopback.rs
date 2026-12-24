@@ -280,7 +280,7 @@ impl Bench {
     fn play(&mut self, level: f64, tone: usize, end: End) -> Result<Take, String> {
         self.heard.clear();
         let played = self.play_to_end(level, tone, end);
-        let stopped = self.generator.stop(self.set.output);
+        let stopped = self.generator.stop(&[self.set.output]);
         self.takes += 1;
         // Kept whether or not it went well: one that did not is the one to look at.
         if let Some(folder) = &self.set.recordings {
@@ -303,16 +303,16 @@ impl Bench {
         let failed = |what: &str, e: String| format!("the LAN-XI generator, {what}: {e}");
         let _ = self
             .generator
-            .prepare(output)
+            .prepare(&[output])
             .map_err(|e| failed("getting ready", e.to_string()))?;
         let port = self
             .generator
-            .set_up(&StreamedOutput {
+            .set_up(&[StreamedOutput {
                 number: output,
                 gain: GAIN,
                 rate: self.set.rate,
-            })
-            .map_err(|e| failed("being set up", e.to_string()))?
+            }])
+            .map_err(|e| failed("being set up", e.to_string()))?[0]
             .port;
         let addr = SocketAddr::from((*self.set.addr.ip(), port));
         let socket = TcpStream::connect_timeout(&addr, self.set.limits.timeouts.connect)
@@ -347,7 +347,7 @@ impl Bench {
         let start_sent = loop {
             self.pump()?;
             let at = self.heard.len();
-            match self.generator.start(output) {
+            match self.generator.start(&[output]) {
                 Ok(_) => break at,
                 // A refusal is the one answer that says it did not start (page 93).
                 Err(HttpError::Refused { .. }) if Instant::now() < until => {}
@@ -377,7 +377,7 @@ impl Bench {
         let stop_sent = self.heard.len();
         let _ = self
             .generator
-            .stop(output)
+            .stop(&[output])
             .map_err(|e| failed("stopping", e.to_string()))?;
         self.listen(after)?;
         Ok(Take {
