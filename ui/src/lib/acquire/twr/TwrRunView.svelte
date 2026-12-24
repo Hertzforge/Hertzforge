@@ -8,6 +8,8 @@
 	 * Run card. From arm on the Run card names the run's folder, and a finished run's end line opens
 	 * it in Transient Analysis. The window on another monitor shows the same, compact.
 	 */
+	import ModelPage from '../model/ModelPage.svelte';
+	import ModelRun from '../model/ModelRun.svelte';
 	import LawLine from '../pulse/LawLine.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import RunLine from '../pulse/RunLine.svelte';
@@ -72,10 +74,13 @@
 {#snippet verbs()}<TwrRunVerbs {twr} />{/snippet}
 
 {#snippet notes()}
+	<ModelRun model={twr.model} {compact} />
 	{#if status?.state === 'held'}
 		<RunLine tone="warn" testid="twr-held" head="Held at the Coherence Check" msg="The identification's mean coherence stayed under its floor, so nothing drives. New Run releases the hold; raise the identification drive in the setup first if it was too low." />
 	{/if}
 {/snippet}
+
+{#snippet over()}<ModelPage model={twr.model} />{/snippet}
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
@@ -101,7 +106,8 @@
 	}}
 	{verbs}
 	feasibility={status?.feasibility ?? null}
-	review="The identified system, its coherence and the bins the correction trusts are drawn; nothing plays until you proceed."
+	review={twr.model.holding ? null : 'The identified system, its coherence and the bins the correction trusts are drawn; nothing plays until you proceed.'}
+	over={twr.model.page && !compact ? over : null}
 	{notes}
 	{cards}
 	{channels}

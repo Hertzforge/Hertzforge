@@ -11,6 +11,7 @@
 	import ChannelTable from '../ChannelTable.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
+	import ModelCard from '../model/ModelCard.svelte';
 	import TwrCapture from './TwrCapture.svelte';
 	import TwrControl from './TwrControl.svelte';
 	import TwrIdentification from './TwrIdentification.svelte';
@@ -41,7 +42,7 @@
 	let reviewed: string | null = null;
 	$effect(() => {
 		const s = twr.status;
-		if ((s?.state !== 'review' && s?.state !== 'held') || !s.run_id || reviewed === `${s.run_id}:${s.state}`) return;
+		if ((s?.state !== 'review' && s?.state !== 'held') || twr.model.holding || !s.run_id || reviewed === `${s.run_id}:${s.state}`) return;
 		reviewed = `${s.run_id}:${s.state}`;
 		untrack(() => {
 			twr.step = 'run';
@@ -75,7 +76,10 @@
 	{:else if section === 'reference'}
 		<TwrReference {twr} />
 	{:else if section === 'identification'}
-		<TwrIdentification {twr} />
+		<div class="stack narrow">
+			<TwrIdentification {twr} />
+			<ModelCard model={twr.model} />
+		</div>
 	{:else if section === 'control'}
 		<TwrControl {twr} />
 	{:else if section === 'schedule'}
@@ -134,6 +138,10 @@
 		flex-direction: column;
 		gap: var(--sp-3);
 		min-width: 0;
+	}
+
+	.narrow {
+		max-width: 860px;
 	}
 
 	.stack p {

@@ -7,6 +7,8 @@
 	 * histories against station time. The window on another monitor shows the same, compact.
 	 */
 	import { untrack, type Snippet } from 'svelte';
+	import ModelPage from '../model/ModelPage.svelte';
+	import ModelRun from '../model/ModelRun.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
@@ -78,6 +80,10 @@
 
 {#snippet verbs()}<MixedRunVerbs {mixed} />{/snippet}
 
+{#snippet notes()}<ModelRun model={mixed.model} {compact} />{/snippet}
+
+{#snippet over()}<ModelPage model={mixed.model} />{/snippet}
+
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
 		<MixedLevelCard {status} {live} partName={(id) => mixed.partName(id)} {compact} />
@@ -106,7 +112,9 @@
 	}}
 	{verbs}
 	feasibility={status?.feasibility ?? null}
-	review="The identified gain and its coherence are drawn; nothing plays until you proceed."
+	review={mixed.model.holding ? null : 'The identified gain and its coherence are drawn; nothing plays until you proceed.'}
+	{notes}
+	over={mixed.model.page && !compact ? over : null}
 	{cards}
 	{channels}
 	{empty}

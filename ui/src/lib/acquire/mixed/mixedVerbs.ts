@@ -10,6 +10,7 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MixedLawRef, MixedPartRow, MixedState } from '$lib/protocol/mixed';
 import type { RandomState } from '$lib/protocol/types';
 import { DRIVING_PHASES, LIVE_STATES, primaryAction, runActions, type ActionId, type ActionState, type SetupStatus } from '../actions';
+import type { ModelGate } from '../model/storedModel.svelte';
 import { liveParams, type LiveParamState } from '../sine/sineVerbs';
 
 export interface MixedVerbContext {
@@ -23,6 +24,8 @@ export interface MixedVerbContext {
 	pending: string | null;
 	/** The service holds a channel table it restored across a restart; Arm and Start wait on it. */
 	tableRestored?: boolean;
+	/** What a stored model asks of the run's actions. */
+	model?: ModelGate;
 }
 
 export type MixedVerbId = 'hold' | 'resume';
@@ -42,7 +45,8 @@ function runContext(ctx: MixedVerbContext) {
 		setupErrors: ctx.setupErrors,
 		busy: ctx.busy,
 		pending: ctx.pending,
-		tableRestored: ctx.tableRestored
+		tableRestored: ctx.tableRestored,
+		model: ctx.model
 	};
 }
 

@@ -16,6 +16,7 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
+	import ModelCard from '../model/ModelCard.svelte';
 	import MixedRecord from './MixedRecord.svelte';
 	import { runChannels } from '../sine/sineSetup';
 	import { clock } from '../words';
@@ -54,7 +55,7 @@
 	let reviewed: string | null = null;
 	$effect(() => {
 		const s = mixed.status;
-		if (s?.state !== 'review' || !s.run_id || reviewed === s.run_id) return;
+		if (s?.state !== 'review' || mixed.model.holding || !s.run_id || reviewed === s.run_id) return;
 		reviewed = s.run_id;
 		untrack(() => {
 			mixed.step = 'run';
@@ -117,7 +118,10 @@
 			{/if}
 		</div>
 	{:else if section === 'schedule'}
-		<MixedSchedule {mixed} />
+		<div class="stack">
+			<MixedSchedule {mixed} />
+			<ModelCard model={mixed.model} />
+		</div>
 	{:else if section === 'control'}
 		<MixedControl {mixed} />
 	{:else if section === 'limits'}

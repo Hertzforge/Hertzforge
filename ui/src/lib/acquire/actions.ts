@@ -8,6 +8,7 @@
  * authority; a socket Stop or Abort is a request.
  */
 
+import type { ModelGate } from './model/storedModel.svelte';
 import type { RandomPhase, RandomRunState, RandomState, SessionRole, StationClass } from '$lib/protocol/types';
 
 export type ActionId = 'apply' | 'arm' | 'override' | 'start' | 'proceed' | 'level' | 'mode' | 'stop' | 'abort' | 'reset';
@@ -43,6 +44,8 @@ export interface RunContext {
 	pending: string | null;
 	/** The service holds a channel table it restored across a restart and arms nothing on it until it is applied. */
 	tableRestored?: boolean;
+	/** What a stored model asks of the run's actions; absent for a test type that starts from none. */
+	model?: ModelGate;
 }
 
 /** Why a run waits on a restored channel table: said before Arm or Start, not after the click. */
@@ -76,13 +79,13 @@ export function runActions(ctx: RunContext): Record<ActionId, ActionState> {
 	const setupBlocks = ctx.pending ?? (ctx.setup === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null);
 	const errors = ctx.setupErrors > 0 ? `Fix the ${ctx.setupErrors === 1 ? 'error' : `${ctx.setupErrors} errors`} in the setup first.` : null;
 
-	const apply = gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null));
+	const apply = gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' && !ctx.model?.remove ? 'The service already holds this setup.' : null));
 
-	const armBlocks = (ctx.tableRestored ? TABLE_RESTORED_WAIT : null) ?? setupBlocks;
+	const armBlocks = (ctx.tableRestored ? TABLE_RESTORED_WAIT : null) ?? setupBlocks ?? ctx.model?.startWhy ?? null;
 	const arm = gate(state === 'configured', 'arm', armBlocks);
 	const override = gate(state === 'blocked', 'arm', armBlocks);
 	const start = gate(state === 'configured' || state === 'armed', 'start', armBlocks);
-	const proceed = gate(state === 'review', 'proceed', null);
+	const proceed = gate(state === 'review', 'proceed', ctx.model?.proceedWhy ?? null);
 
 	const driving = state === 'running' && !!run && DRIVING_PHASES.includes(run.phase);
 	const level = gate(
@@ -107,7 +110,7 @@ export function primaryAction(ctx: RunContext): ActionId | null {
 		case 'unconfigured':
 			return 'apply';
 		case 'configured':
-			return ctx.setup === 'changed' ? 'apply' : 'start';
+			return ctx.setup === 'changed' || ctx.model?.remove ? 'apply' : 'start';
 		case 'blocked':
 			return ctx.setup === 'changed' ? 'apply' : 'override';
 		case 'armed':

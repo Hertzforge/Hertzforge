@@ -20,7 +20,9 @@
 	const state = $derived(run?.state ?? 'unconfigured');
 	const outcome = $derived(run?.end?.outcome ?? null);
 	const tone = $derived(outcome ? outcomeTone(outcome) : null);
-	const word = $derived(state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
+	/** A hold of a stored model's check is no review of the drive: it waits for the check, or for a person's reason. */
+	const modelHold = $derived(state === 'review' && (run as { phase?: string } | null)?.phase === 'model_check');
+	const word = $derived(modelHold ? 'Holding for the Stored Model' : state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
 	const shape = $derived.by(() => {
 		if (state === 'finished') return tone === 'pass' ? 'check' : tone === 'info' ? 'square' : 'octagon';
 		return state;

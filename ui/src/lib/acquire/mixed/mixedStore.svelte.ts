@@ -20,7 +20,7 @@ import { untrack } from 'svelte';
 import { actionable } from '$lib/acquire/table';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LadderMode, StationClass } from '$lib/protocol/types';
-import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
+import type { LawEntry, LawsListResult, RandomModelStatus } from '$lib/protocol/mimo';
 import {
 	MIXED_LAW_WORLDS,
 	MIXED_TOPICS,
@@ -44,6 +44,7 @@ import { lawParamErrors, lawsOfWorld, lawValues, type LawErrors } from '../law/l
 import { canonical } from '../mimo/mimoSetup';
 import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost } from '../setup';
 import { recheckOnChange } from '../recheck.svelte';
+import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 import type { AcquireState } from '../store.svelte';
 import { levelReadout, toRefusal, type Refusal } from '../words';
 import type { LiveParamState } from '../sine/sineVerbs';
@@ -155,6 +156,8 @@ export class MixedStore {
 	lawProblems = $state.raw<{ file: string; reason: string }[]>([]);
 	log = $state.raw<MixedLogEntry[]>([]);
 	held = $state.raw<{ runId: string | null; key: string } | null>(null);
+	/** A run started from a stored model: what is entered, what the service said, and its verbs. */
+	readonly model: StoredModel;
 	/** The last `mixed.part` refusal, against the part it concerns. */
 	partRefusal = $state.raw<{ id: string; message: string } | null>(null);
 	/** A part switch on its way, by id. */
@@ -186,6 +189,7 @@ export class MixedStore {
 				this.held = null;
 			}
 		}
+		this.model = new StoredModel(this.modelHost());
 		this.control.on(MIXED_TOPICS.state, (d) => this.onStatus(d as unknown as MixedState));
 		const onFrame = (d: Record<string, unknown>) => {
 			const l = d as unknown as MixedLiveHead;
@@ -201,6 +205,66 @@ export class MixedStore {
 			const have = new Set(this.log.map((x) => x.seq));
 			this.log = [...this.log, ...e.entries.filter((x) => !have.has(x.seq))].slice(-LOG_LIMIT);
 		});
+	}
+
+
+	/** What a stored model needs of this store (`model/storedModel.svelte.ts`). */
+	private modelHost(): ModelHost {
+		// eslint-disable-next-line @typescript-eslint/no-this-alias
+		const self = this;
+		return {
+			prefix: 'mixed',
+			draftKey: 'hertzforge.acquire.mixed.model.v1',
+			storage: self.localStore,
+			drafts: self.drafts,
+			acq: self.acq,
+			startAtLevel: true,
+			afterInCompare: true,
+			takesRecent: true,
+			storeWhy: null,
+			modeNote: null,
+			places: { source: 'in the Schedule section', article: 'in the Run Record section' },
+			get status() {
+				return self.status;
+			},
+			get connected() {
+				return self.connected;
+			},
+			get isController() {
+				return self.isController;
+			},
+			get locked() {
+				return self.locked;
+			},
+			get busy() {
+				return self.busy;
+			},
+			get refusal() {
+				return self.refusal;
+			},
+			get setupDiffers() {
+				return self.setupStatus !== 'applied' || self.acq.tableDirty;
+			},
+			get applyWhy() {
+				const n = self.setupErrorCount;
+				return self.pending ?? (n > 0 ? `Fix the ${n === 1 ? 'error' : `${n} errors`} in the setup first.` : null);
+			},
+			get article() {
+				return self.setup.record.article;
+			},
+			get drives() {
+				return self.rows.filter((r) => r.enabled && r.role === 'drive').slice(0, 1).map((r) => ({ index: r.index, description: r.description }));
+			},
+			get manual() {
+				return self.setup.schedule.mode === 'manual';
+			},
+			act: (verb, method, params) => self.act(verb, method, params),
+			applyForModel: () => self.send(),
+			take: (s) => self.onStatus(s as MixedState),
+			setModel: (model) => {
+				if (self.status) self.status = { ...self.status, model: model as RandomModelStatus };
+			}
+		};
 	}
 
 	// =========================================================================================
@@ -370,7 +434,8 @@ export class MixedStore {
 			setup: this.setupStatus,
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
-			pending: this.pending
+			pending: this.pending,
+			model: this.model.gate
 		};
 	}
 
@@ -546,6 +611,7 @@ export class MixedStore {
 				const text = saveMixedSetup($state.snapshot(this.setup) as MixedDraft);
 				untrack(() => write(this.localStore, SETUP_KEY, text));
 			});
+			this.model.watch();
 			recheckOnChange(this, this.drafts);
 		});
 	}
@@ -580,6 +646,7 @@ export class MixedStore {
 		if (was?.run_id !== s.run_id && s.run_id) void this.readServed();
 		if (was?.run_id !== s.run_id) this.partRefusal = null;
 		if (mixedIsLive(s) && !mixedIsLive(was) && this.step === 'setup' && s.state !== 'armed') this.step = 'run';
+		this.model.onState(was, s);
 	}
 
 	async loadLog(runId: string | null): Promise<void> {
@@ -739,7 +806,11 @@ export class MixedStore {
 	}
 
 	async apply(): Promise<boolean> {
-		if (!this.actions.apply.enabled) return false;
+		return this.actions.apply.enabled && this.send();
+	}
+
+	/** The table's edits, then the setup, which replaces what the service held and any model with it. */
+	private async send(): Promise<boolean> {
 		if (this.acq.tableDirty) {
 			const ok = await this.acq.applyTable();
 			if (!ok) return false;
@@ -757,6 +828,7 @@ export class MixedStore {
 			return false;
 		}
 		this.status = res.state;
+		this.model.onState(null, res.state);
 		this.live = null;
 		this.setHeld({ runId: res.state.run_id, key });
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
@@ -776,6 +848,7 @@ export class MixedStore {
 		const res = await this.act<MixedState>('Start', 'mixed.start');
 		if (res) {
 			this.onStatus(res);
+			this.model.started();
 			this.step = 'run';
 		}
 		return res !== null;

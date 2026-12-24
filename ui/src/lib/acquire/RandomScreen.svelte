@@ -18,6 +18,7 @@
 	import Notices from '$lib/acquire/Notices.svelte';
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
+	import ModelCard from '$lib/acquire/model/ModelCard.svelte';
 	import ReferencePreview from '$lib/acquire/ReferencePreview.svelte';
 	import RunRecordEditor from '$lib/acquire/RunRecordEditor.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
@@ -138,6 +139,7 @@
 	const reason = $derived.by(() => {
 		const run = acq.run;
 		if (run?.state === 'finished' && run.end) return run.end.message;
+		if (acq.model.holding) return acq.model.holdWhy;
 		if (run?.state === 'review') return 'Nothing drives at test level until you proceed.';
 		const p = acq.primary;
 		return p && acq.actions[p].visible && !acq.actions[p].enabled ? acq.actions[p].reason : null;
@@ -227,6 +229,7 @@
 		{:else}
 			<div class="narrow">
 				<ControlEditor {acq} />
+				<ModelCard model={acq.model} />
 			</div>
 		{/if}
 	</div>
@@ -449,6 +452,9 @@
 	}
 
 	.narrow {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
 		max-width: 1180px;
 	}
 
