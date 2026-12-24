@@ -26,3 +26,20 @@ async fn a_frame_too_long_for_memory_is_refused() {
     let s: Value = b.person.ok("model_finder.status", json!({})).await;
     assert_eq!(s["state"], "none", "{s}");
 }
+
+/// The size of a reference is a client's number: a huge one was an internal error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reference_of_too_many_channels_is_refused_by_its_shape() {
+    let mut b = Bench::new("edge-reference", 0.0, 0.0).await;
+    for n in [5u64, 1 << 40, 1 << 53, u64::MAX] {
+        let mut c = config();
+        c["series"][0]["reference"]["n"] = json!(n);
+        let e = b
+            .person
+            .refused("model_finder.configure", json!({"config": c}))
+            .await;
+        assert_eq!(e["reason"], "config_invalid", "{e}");
+        let said = e["message"].as_str().unwrap();
+        assert!(said.contains("An inline reference of"), "{e}");
+    }
+}

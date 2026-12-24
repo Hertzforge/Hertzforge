@@ -1135,7 +1135,8 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             let n = whole(r, "n", p)?.unwrap_or(0) as usize;
             let re = numbers(opt(r, "re").unwrap_or(&Value::Null), "setup.reference.re")?;
             let im = numbers(opt(r, "im").unwrap_or(&Value::Null), "setup.reference.im")?;
-            let packed = n * (n + 1) / 2;
+            // More channels than there are values is a wrong shape, whatever its size.
+            let packed = n.min(MAX_INLINE_VALUES) * (n.min(MAX_INLINE_VALUES) + 1) / 2;
             if re.len() > MAX_INLINE_VALUES {
                 report.errors.push(Item::field(
                     "reference_too_large_inline",
