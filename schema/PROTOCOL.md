@@ -4473,7 +4473,7 @@ the station would open every one as an output and split the one pulse across the
 | `operator_stop` | `shock.stop` |
 | `operator_abort` | `shock.abort` |
 | `safe_stop` | Nobody held control for `timeout_s`, or the service was shut down; `message` says which |
-| `aborted` | A protection tripped; `trip` says which |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with `trip` null: `message` names the channel, its reading and its range |
 | `not_converged` | The iteration limit: `max_pulses_per_level` pulses at one level without a pass, or the run's `max_pulses` |
 | `held` | Identification held the run before any pulse: its mean in-band coherence was under `min_mean_coherence`, or the bins it trusts cover less than `min_band_energy` of the reference's energy; `message` says which |
 | `law_fault` | The law gave no usable drive `law_misses` times in a row, or its seed was refused; nothing more fired. `trip` says why |

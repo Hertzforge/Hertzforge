@@ -6702,9 +6702,28 @@
         }
       },
       "then": {
-        "properties": {
-          "trip": {
-            "type": "object"
+        "if": {
+          "properties": {
+            "outcome": {
+              "const": "aborted"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "trip": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "trip": {
+              "type": "object"
+            }
           }
         }
       },

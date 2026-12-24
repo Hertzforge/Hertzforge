@@ -233,6 +233,7 @@ resumes the run; otherwise it ends with a safe stop.
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | Tolerance, overshoot, kinematics, drive, peak acceleration, a monitor, or a growing error |
+| Aborted: an input overload | A sample of any input reached 98 % of its channel's range, while identifying or on a pulse. What it read is not the response, so nothing more fires on it; the end names the channel, its reading and its range. Raise the range or lower the level |
 | Stopped: the pulse did not converge | Too many pulses at one level without a pass, or the run's pulse cap. When the control channel's noise before the pulse alone leaves that level's tolerance band, the end says so and what to change |
 | Stopped at identification | The coherence, or the trusted lines' share of the reference, was too low. The identified system stays on screen, and the end names the lines it could not trust and what to change |
 | Stopped: no usable drive from the control law | The law missed too many calls in a row, or its first drive was refused |

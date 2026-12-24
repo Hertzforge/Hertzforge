@@ -63,7 +63,9 @@ fn service(
 ) -> ClassicalShockService<BackendPulseFirer<SimBackend>> {
     // Fixture table (deprecated outside tests).
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let firer = BackendPulseFirer::new(
         clean_backend(feedthrough),
         table.clone(),

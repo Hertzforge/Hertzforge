@@ -160,7 +160,9 @@ fn physical_start_to_start_is_the_floor_plus_the_start_call_on_the_ladder_and_in
         starts: Arc::clone(&starts),
     };
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let firer = BackendPulseFirer::new(
         backend,
         table.clone(),

@@ -527,3 +527,32 @@ async fn pulses_a_drive_ceiling_holds_under_full_level_do_not_complete_the_run()
         assert!(r["drive_vpk"].as_f64().unwrap() <= 2.0 + 1e-9, "{r}");
     }
 }
+
+/// An overloaded input ends the run as that, naming the channel, while it identifies
+/// (before any pulse) and on a pulse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_input_overload_ends_the_run_and_names_the_channel() {
+    for (range_g, pulses_before) in [(0.001, false), (0.9, true)] {
+        let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut control = row(1, "control");
+        control["range_max"] = json!(range_g);
+        let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+        let table = json!({"revision": rev, "channels": [control, row(2, "drive")]});
+        c.ok("channels.set", table).await;
+        let id = run_id(&mut c, config("auto")).await;
+        c.ok("shock.start", json!({})).await;
+        let end = wait_end(&mut c, &id).await;
+        Schema::load().assert_valid(&end, Some("shockState"));
+        assert_eq!(end["end"]["outcome"], "aborted", "{range_g} g: {end}");
+        let message = end["end"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("nput overload on channel 1"),
+            "{range_g} g: {message}"
+        );
+        assert!(end["end"]["trip"].is_null(), "{end}");
+        let pulses = rows(&mut c).await.len();
+        assert_eq!(pulses > 0, pulses_before, "{range_g} g: {pulses} pulses");
+    }
+}
