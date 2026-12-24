@@ -4326,17 +4326,22 @@
     },
     "mimoModelCheck": {
       "type": "object",
-      "required": ["kind", "at_unix", "verdict", "message", "alarms", "gauges", "setup", "reading", "gates", "sorting", "extent", "worst_band_noise",
+      "required": ["kind", "at_unix", "verdict", "would_read", "message", "alarms", "gauges", "setup", "reading", "gates", "sorting", "extent", "worst_band_noise",
                    "lines", "repeat", "overall_db", "exposure", "action", "ledger_seq"],
       "additionalProperties": false,
       "properties": {
         "kind": {"enum": ["before_test", "after_test"]},
         "at_unix": {"type": "number", "exclusiveMinimum": 0},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "would_read": {
+          "description": "What a compared_only reading would have read on the model's own setup; null for every other verdict.",
+          "enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]
+        },
         "message": {"type": "string", "minLength": 1},
         "alarms": {
-          "type": "object", "required": ["over_upper_gate", "common_gain", "one_gauge"], "additionalProperties": false,
-          "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"}}
+          "type": "object", "required": ["over_upper_gate", "common_gain", "one_gauge", "resonance"], "additionalProperties": false,
+          "properties": {"over_upper_gate": {"type": "boolean"}, "common_gain": {"type": "boolean"}, "one_gauge": {"type": "boolean"},
+                         "resonance": {"type": "boolean"}}
         },
         "gauges": {"type": "array", "items": {
           "type": "object", "required": ["channel", "label", "judged", "changed", "worst"], "additionalProperties": false,
@@ -4435,13 +4440,13 @@
         },
         "mode_in_force": {"$ref": "#/$defs/mimoModelMode"},
         "mode_reason": {"type": ["string", "null"]},
-        "waiting": {"enum": ["check", "acknowledge", null]},
+        "waiting": {"enum": ["check", "acknowledge", "identify", null]},
         "hold": {
           "description": "Why the last check left the run holding; null before a check and once the run goes on.",
           "type": ["object", "null"], "required": ["because", "message"], "additionalProperties": false,
           "properties": {
             "because": {"type": "array", "minItems": 1, "items": {
-              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged"]}},
+              "enum": ["over_upper_gate", "common_gain", "one_gauge", "resonance", "over_prediction", "setup_fault", "burst_not_judged", "earlier_hold"]}},
             "message": {"type": "string", "minLength": 1}
           }
         },
@@ -4476,13 +4481,14 @@
       }
     },
     "mimoModelLedger": {
-      "description": "What the ledger beside a model says: how many checks, the last, and the last on the model's own unit and setup.",
-      "type": "object", "required": ["path", "checks", "last", "last_own", "problem"], "additionalProperties": false,
+      "description": "What the ledger beside a model says: how many checks, the last, the last on the model's own unit and setup, and the hold nobody has answered for the unit stated.",
+      "type": "object", "required": ["path", "checks", "last", "last_own", "open_hold", "problem"], "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "checks": {"type": "integer", "minimum": 0},
         "last": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "last_own": {"$ref": "#/$defs/mimoModelLedgerEntry"},
+        "open_hold": {"$ref": "#/$defs/mimoModelLedgerEntry"},
         "problem": {"type": ["string", "null"], "minLength": 1}
       }
     },
@@ -4498,6 +4504,7 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
+        "why": {"description": "In open_hold only: why that check held.", "type": ["string", "null"]},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }

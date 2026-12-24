@@ -717,6 +717,17 @@ pub fn refuse_refresh(params: &Map<String, Value>) -> Result<(), MethodError> {
 }
 
 impl LoadRequest {
+    /// Whether anything made from the model reaches a drive: the run itself, or the check
+    /// burst after it.
+    fn plays(&self) -> bool {
+        self.mode != Mode::Compare || self.check_after
+    }
+
+    /// The serial number stated of the unit on the station.
+    fn unit_serial(&self) -> Option<&str> {
+        self.stated.unit.as_ref().map(|u| u.serial.as_str())
+    }
+
     pub fn parse(
         params: &Map<String, Value>,
         article: &str,
@@ -959,23 +970,30 @@ fn at_level_refused(why: &str) -> MethodError {
     )
 }
 
-/// Whether a hardware station may start a run from a stored model, in Step or Start at
-/// Level. Off until a bench pass has been made; this is the one place it is set.
+/// Whether a hardware station may play anything that comes from a stored model: a run in
+/// Step or Start at Level, or the check burst after a run. Off until a bench pass has been
+/// made; this is the one place it is set.
 const STARTS_FROM_A_MODEL_ON_HARDWARE: bool = false;
 
-/// Refuse a run from a model on a hardware station while that is off, whoever made the
-/// model. Compare is allowed: nothing of the model reaches a drive.
-fn hardware_gate(mode: Mode, test: &IdentityRecord) -> Result<(), MethodError> {
+/// Refuse a load that would play anything from a model on a hardware station while that is
+/// off, whoever made the model. Compare by itself is allowed: it reads the run's own
+/// identification, and nothing of the model reaches a drive. The check after the run is a
+/// burst scaled by the model, so it is refused with every mode.
+fn hardware_gate(request: &LoadRequest, test: &IdentityRecord) -> Result<(), MethodError> {
     let hardware = test.identity.setup.station.kind != "sim";
-    if STARTS_FROM_A_MODEL_ON_HARDWARE || !hardware || mode == Mode::Compare {
+    if STARTS_FROM_A_MODEL_ON_HARDWARE || !hardware || !request.plays() {
         return Ok(());
     }
-    Err(refused(
-        "model_hardware_off",
+    let words = if request.mode != Mode::Compare {
         "A run does not start from a stored model on a hardware station: that is offered on the \
          simulator only until it has been tried on the bench. Load the model with mode compare, \
-         and the run identifies first.",
-    ))
+         and the run identifies first."
+    } else {
+        "The check after the run plays a burst made from the stored model, and on a hardware \
+         station nothing made from a model is played: that is offered on the simulator only \
+         until it has been tried on the bench. Load the model in compare without check_after."
+    };
+    Err(refused("model_hardware_off", words))
 }
 
 /// Whether a model that stands as `st` may be used in `mode`.
@@ -1032,8 +1050,12 @@ fn load_read(
     let detail = json!({"identity": comparison_json(&st)});
     let replaces = request.mode != Mode::Compare;
     let h = m.header();
+    let gate = || hardware_gate(&request, &test).map_err(|e| e.with_detail(detail.clone()));
+    if !replaces {
+        gate()?;
+    }
     // Before the station's own differences, which say less of why.
-    if replaces && test.identity.setup.station.kind != "sim" {
+    if request.plays() && test.identity.setup.station.kind != "sim" {
         let not_measured = if h.provenance.made_by == MadeBy::Computed {
             Some(("model_computed", "it was computed and not measured"))
         } else if h.provenance.source == Source::Sim {
@@ -1046,7 +1068,7 @@ fn load_read(
             return Err(refused(reason, e.message).with_detail(detail));
         }
     }
-    hardware_gate(request.mode, &test).map_err(|e| e.with_detail(detail.clone()))?;
+    gate()?;
     may_use(request.mode, &st)?;
     if request.mode == Mode::StartAtLevel && setup.schedule.mode != RunMode::Auto {
         return Err(at_level_refused("the setup's schedule is manual").with_detail(detail));
@@ -1256,7 +1278,7 @@ fn load_read(
         drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
         left_out: from.iter().map(Option::is_none).collect(),
         control_reference,
-        history: ledger_json(&request.path, m.content_hash()),
+        history: ledger_json(&request.path, m.content_hash(), request.unit_serial()),
         standing: st,
         test,
         request,
@@ -1424,6 +1446,8 @@ pub struct CheckResult {
     pub band_lines: usize,
     pub repeat: bool,
     pub message: String,
+    /// What a reading that was only compared would have read on the model's own setup.
+    pub would_read: Option<Verdict>,
     /// Each gauge as the test names it: channel, label and unit.
     pub gauges: Vec<(u32, String, String)>,
     /// Of each gauge over the band.
@@ -1437,6 +1461,8 @@ pub struct Judged {
     pub lines: usize,
     /// Each gauge by itself, in the test's order.
     pub gauges: Vec<GaugeReading>,
+    /// As [`CheckResult::would_read`].
+    pub would_read: Option<Verdict>,
 }
 
 impl From<Judgment> for Judged {
@@ -1446,6 +1472,7 @@ impl From<Judgment> for Judged {
             judgment,
             lines: 0,
             gauges: Vec::new(),
+            would_read: None,
         }
     }
 }
@@ -1486,10 +1513,30 @@ impl LoadedModel {
             let at = self.named(read, |g| g.is_change);
             out.push(("one_gauge", format!("the change is at one gauge, {at}")));
         }
-        if out.is_empty() && j.verdict == Verdict::Changed {
+        if alarms.resonance {
             out.push(("resonance", "a resonance came or went".into()));
         }
         out
+    }
+
+    /// Whether nothing that was judged is over the lower gate, so what keeps the reading from
+    /// Current is only a gauge that could not be judged.
+    pub fn reads_as_the_model(&self, read: &Judged) -> bool {
+        read.judgment.reading.clone().is_some_and(|mut r| {
+            r.gauges_not_judged = None;
+            self.gates.judge(&r) == Verdict::Current
+        })
+    }
+
+    /// The hold of an earlier run of this model on this unit that nobody has answered, in
+    /// words: this run then holds too, whatever its own check reads.
+    pub fn earlier_hold(&self) -> Option<HoldReason> {
+        let seq = self.history["open_hold"]["seq"].as_u64()?;
+        let words = format!(
+            "an earlier check of this model held its run (entry {seq} of the ledger), and no \
+             person has acknowledged it since"
+        );
+        Some(("earlier_hold", words))
     }
 
     /// The gauges that were judged on too few lines, by name, when there are any.
@@ -1516,11 +1563,15 @@ impl LoadedModel {
         }
         let standing = standing(&self.identity, &armed, self.request.untouched.is_some())
             .map_err(unreadable)?;
-        hardware_gate(self.request.mode, &armed)?;
+        hardware_gate(&self.request, &armed)?;
         may_use(self.request.mode, &standing)?;
+        // Another run may have held since the load.
+        let serial = self.request.unit_serial();
+        let history = ledger_json(&self.request.path, &self.content_hash, serial);
         Ok(LoadedModel {
             standing,
             test: armed,
+            history,
             ..self.clone()
         })
     }
@@ -1623,6 +1674,7 @@ impl LoadedModel {
             judgment,
             lines: lines.len(),
             gauges: found.gauges,
+            would_read: (found.verdict == Verdict::ComparedOnly).then_some(found.if_same),
         })
     }
 
@@ -1754,9 +1806,11 @@ impl CheckResult {
             "kind": e.kind,
             "at_unix": e.time.unix,
             "verdict": e.verdict,
+            "would_read": self.would_read,
             "message": self.message,
             "alarms": {"over_upper_gate": alarms.over_upper_gate,
-                       "common_gain": alarms.common_gain, "one_gauge": alarms.one_gauge},
+                       "common_gain": alarms.common_gain, "one_gauge": alarms.one_gauge,
+                       "resonance": alarms.resonance},
             "gauges": gauges,
             "setup": e.setup,
             "reading": e.reading,
@@ -1926,17 +1980,19 @@ impl Previewed {
                       "overall_db": h.levels[level].reached.overall_db,
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.level_db},
-            "ledger": ledger_json(&self.path, m.content_hash()),
+            "ledger": ledger_json(&self.path, m.content_hash(),
+                                  self.asked.as_ref().ok().and_then(LoadRequest::unit_serial)),
             "comparison": comparison,
             "modes": modes,
         }))
     }
 }
 
-/// What a model's ledger says of it: how many checks, the last, and the last made on
-/// the model's own unit and setup. A ledger that cannot be used is said to be so, and
-/// stops no load.
-fn ledger_json(dir: &Path, model: &str) -> Value {
+/// What a model's ledger says of it: how many checks, the last, the last made on the
+/// model's own unit and setup, and the hold that nobody has answered for the unit
+/// `serial`, which holds the next run too. A ledger that cannot be used is said to be
+/// so, and stops no load.
+fn ledger_json(dir: &Path, model: &str, serial: Option<&str>) -> Value {
     let path = ledger_path(dir);
     let shown = |e: &Entry| {
         json!({
@@ -1967,6 +2023,11 @@ fn ledger_json(dir: &Path, model: &str) -> Value {
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
         "last": ledger.as_ref().and_then(Ledger::last).map(shown),
         "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
+        "open_hold": ledger.as_ref().and_then(|l| l.open_hold(serial)).map(|e| {
+            let mut v = shown(e);
+            v["why"] = json!(e.action.note);
+            v
+        }),
         "problem": problem,
     })
 }
@@ -2018,6 +2079,74 @@ mod tests {
         assert!((hann - 0.947).abs() < 0.002, "{hann}");
         assert_eq!(frame_worth(Window::Boxcar, 0.0), 1.0);
         assert!(frame_worth(Window::Hann, 0.75) < 0.6);
+    }
+
+    /// The stored example loaded onto its own setup in `mode`, on a hardware station if asked:
+    /// nothing but the station can then refuse it.
+    fn loaded(mode: Mode, check_after: bool, station: &str) -> (LoadedModel, IdentityRecord) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/article_model");
+        let mut own = (ArticleModel::read(&dir).unwrap().identity_record()).unwrap();
+        own.identity.setup.station.kind = station.into();
+        let model = LoadedModel {
+            request: LoadRequest {
+                path: dir,
+                content_hash: String::new(),
+                mode,
+                level_db: None,
+                stated: Stated {
+                    design: own.identity.design.clone(),
+                    unit: own.identity.unit.clone(),
+                    declared: None,
+                },
+                untouched: Some("Nothing was moved".into()),
+                check_after,
+                by: "Operator".into(),
+            },
+            content_hash: String::new(),
+            standing: standing(&own, &own, true).unwrap(),
+            identity: own.clone(),
+            test: own.clone(),
+            gates: Gates::default(),
+            level: 0,
+            levels: 1,
+            level_overall_db: 0.0,
+            source: Source::Sim,
+            resonances: Vec::new(),
+            outside: Value::Null,
+            frf: MatrixStack::zeros(1, 1, 1),
+            coherence: Vec::new(),
+            gauge_coherence: Vec::new(),
+            drive_vrms: Vec::new(),
+            averages: 1.0,
+            covered: Vec::new(),
+            band: (0, 1),
+            df_hz: 1.0,
+            gauge_rows: Vec::new(),
+            drive_rows: Vec::new(),
+            left_out: Vec::new(),
+            control_reference: None,
+            history: Value::Null,
+        };
+        (model, own)
+    }
+
+    /// A model loaded while the station was the simulator is asked again when the run is
+    /// armed, on the station it is armed on.
+    #[test]
+    fn a_model_that_would_be_played_is_refused_when_hardware_is_armed() {
+        for (mode, after) in [
+            (Mode::Step, false),
+            (Mode::StartAtLevel, false),
+            (Mode::Compare, true),
+        ] {
+            let (m, sim) = loaded(mode, after, "sim");
+            assert!(m.at_arm(sim).is_ok(), "{mode:?}");
+            let (m, hardware) = loaded(mode, after, "ni");
+            let e = m.at_arm(hardware).unwrap_err();
+            assert_eq!(e.reason, Some("model_hardware_off"), "{mode:?}");
+        }
+        let (m, hardware) = loaded(Mode::Compare, false, "ni");
+        assert!(m.at_arm(hardware).is_ok(), "compared, it drives nothing");
     }
 
     #[test]

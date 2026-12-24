@@ -2192,7 +2192,8 @@ struct ModelRun {
     /// The mode in force: the one asked for, or `step` with the reason.
     in_force: Mode,
     why: Option<String>,
-    /// What the run holds for before it goes on: `check` or `acknowledge`.
+    /// What the run holds for before it goes on: `check`, `acknowledge`, or `identify`
+    /// once its bursts are spent without a reading that could be judged.
     waiting: Option<&'static str>,
     /// Why the last check left the run holding, and in words.
     hold: Option<(Vec<&'static str>, String)>,
@@ -2200,6 +2201,8 @@ struct ModelRun {
     /// Check bursts begun.
     bursts: u32,
     checks: Vec<Value>,
+    /// The run's own identification was compared with the model.
+    compared: bool,
     last: Option<model::CheckResult>,
     /// The burst a person's acknowledgment is awaited on.
     changed: Option<Box<CheckBurst>>,
@@ -2221,6 +2224,7 @@ impl ModelRun {
             burst: None,
             bursts: 0,
             checks: Vec::new(),
+            compared: false,
             last: None,
             changed: None,
             acknowledged: None,
@@ -2255,6 +2259,7 @@ impl ModelRun {
             .filter_map(|c| c["exposure"]["seconds"].as_f64())
             .sum::<f64>();
         v["mode_in_force"] = Value::from(self.in_force.name());
+        v["held"] = json!(self.in_force != Mode::Compare);
         v["mode_reason"] = json!(self.why);
         v["waiting"] = json!(self.waiting);
         v["hold"] = json!(self
@@ -3317,7 +3322,8 @@ impl Actor {
                 "no_check_left",
                 format!(
                     "This run has played its {MOST_BURSTS} check bursts, and each one drives the \
-                     test article. Stop the run and find out why the check gives no verdict."
+                     test article. A person may let the run identify in its own way, with a \
+                     reason; or stop the run and find out why the check gives no verdict."
                 ),
             ));
         }
@@ -3450,15 +3456,30 @@ impl Actor {
         // The setup named in a verdict of not judged is corrected and checked again;
         // anything else to be looked at takes a person's word, on any setup.
         let mut reasons = loaded.hold_reasons(&judged);
-        let awaits_person = !reasons.is_empty()
-            && !ask.after
-            && !matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
+        let not_judged = matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
+        if !ask.after && !not_judged {
+            reasons.extend(loaded.earlier_hold());
+        }
+        let awaits_person = !reasons.is_empty() && !ask.after && !not_judged;
+        let only_earlier = reasons.iter().all(|r| r.0 == "earlier_hold");
+        let as_the_model = loaded.reads_as_the_model(&judged);
+        let would_read = judged.would_read.map(|v| {
+            let v = json!(v).as_str().unwrap_or_default().replace('_', " ");
+            format!("on the model's own setup it would have read {v}")
+        });
         let asked = loaded.request.mode;
         let (kind, action, message) = match verdict {
             _ if ask.after => (
                 CheckKind::AfterTest,
                 ActionKind::Recorded,
                 "Checked after the run and recorded.",
+            ),
+            Verdict::ComparedOnly if awaits_person && only_earlier => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The setup is not the model's own, so the reading is not judged, and an earlier \
+                 hold is still open. The run holds until a person acknowledges it with a reason, \
+                 or stops it.",
             ),
             Verdict::ComparedOnly if awaits_person => (
                 CheckKind::BeforeTest,
@@ -3467,7 +3488,19 @@ impl Actor {
                  one to go on with unseen. The run holds until a person acknowledges it with a \
                  reason, or stops it.",
             ),
-            Verdict::Current | Verdict::Drifted if awaits_person => (
+            Verdict::Current if awaits_person => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The response reads as the model does, but an earlier hold is still open. The \
+                 run holds until a person acknowledges it with a reason, or stops it.",
+            ),
+            Verdict::Drifted if awaits_person && as_the_model => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "What could be judged reads as the model does, but not every gauge could be. The \
+                 run holds until a person acknowledges it with a reason, or stops it.",
+            ),
+            Verdict::Drifted if awaits_person => (
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
                 "The response has drifted from the model. The run holds until a person \
@@ -3484,6 +3517,12 @@ impl Actor {
                 ActionKind::ModelUsed,
                 "The model still describes the test article. It is held, and the setup's own \
                  schedule is kept.",
+            ),
+            Verdict::Drifted if as_the_model => (
+                CheckKind::BeforeTest,
+                ActionKind::LadderRun,
+                "What could be judged reads as the model does, but not every gauge could be. The \
+                 model is held, and the setup's own schedule is kept.",
             ),
             Verdict::Drifted => (
                 CheckKind::BeforeTest,
@@ -3540,8 +3579,15 @@ impl Actor {
             message = format!("{message} Here, {}.", words.join(", and "));
         }
         let holds = action == ActionKind::StoppedForPerson;
-        if holds && !awaits_person && left == 0 {
-            message = format!("{message} No check burst is left in this run.");
+        if let Some(words) = would_read.as_ref().filter(|_| awaits_person) {
+            message = format!("{message} {}{}.", words[..1].to_uppercase(), &words[1..]);
+        }
+        let spent = holds && !awaits_person && left == 0;
+        if spent {
+            message = format!(
+                "{message} No check burst is left in this run. A person may let the run identify \
+                 in its own way, with a reason; the model is then only compared."
+            );
         }
         let hold = holds.then(|| {
             let because: Vec<&'static str> = reasons.iter().map(|r| r.0).collect();
@@ -3551,7 +3597,11 @@ impl Actor {
         let action = Action {
             note: holds.then(|| {
                 let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
-                words.join(", and ")
+                let why = words.join(", and ");
+                match would_read.filter(|_| awaits_person) {
+                    Some(would) => format!("{why}; {would}"),
+                    None => why,
+                }
             }),
             ..model::action(action)
         };
@@ -3575,7 +3625,12 @@ impl Actor {
                 self.hold_model(&b);
             }
             (Verdict::Drifted, Some(b)) => {
-                m.force(Mode::Step, "the check read drifted");
+                let why = if as_the_model {
+                    "a gauge could not be judged"
+                } else {
+                    "the check read drifted"
+                };
+                m.force(Mode::Step, why);
                 self.hold_model(&b);
             }
             (Verdict::ComparedOnly, Some(b)) => {
@@ -3593,7 +3648,7 @@ impl Actor {
                 }
             }
             _ => {
-                m.waiting = Some("check");
+                m.waiting = Some(if spent { "identify" } else { "check" });
                 m.changed = None;
             }
         }
@@ -3625,6 +3680,7 @@ impl Actor {
             band_lines,
             repeat,
             message,
+            would_read: judged.would_read,
             gauges: loaded.test_gauges(),
             response_rms: exposure.response_rms.clone(),
         };
@@ -3677,6 +3733,29 @@ impl Actor {
         }
     }
 
+    /// A person lets a run whose bursts are spent identify in its own way. The model is
+    /// only compared with that identification, so the ledger has nobody accept it and an
+    /// earlier hold stays open.
+    fn identify_instead(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let Some(m) = self.model.as_mut() else {
+            return Err(MethodError::internal("no model to set aside"));
+        };
+        m.waiting = None;
+        m.hold = None;
+        m.changed = None;
+        m.force(
+            Mode::Compare,
+            "no check could be judged, and a person let the run identify in its own way",
+        );
+        m.acknowledged = Some(json!({"by": by, "reason": reason}));
+        self.shared.log_line_data(
+            "model",
+            format!("{by} let the run identify in its own way: {reason}"),
+            Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
+        );
+        Ok(())
+    }
+
     fn acknowledge_cmd(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
         let phase = self.review_phase();
         if self.model.as_ref().is_some_and(|m| m.burst.is_some()) {
@@ -3686,6 +3765,11 @@ impl Actor {
             ));
         }
         let holding = self.svc_state() == Some(MimoState::SysId);
+        if let Some(m) = self.model.as_mut() {
+            if holding && m.waiting == Some("identify") {
+                return self.identify_instead(reason, by);
+            }
+        }
         let taken = self
             .model
             .as_mut()
@@ -3722,6 +3806,7 @@ impl Actor {
             judgment: last.entry.judgment(),
             lines: last.lines,
             gauges: last.by_gauge,
+            would_read: last.would_read,
         };
         let action = Action {
             person: Some(by.to_owned()),
@@ -3749,13 +3834,13 @@ impl Actor {
         Ok(())
     }
 
-    /// In compare mode, compare the identification this run just measured with the
-    /// model. Nothing of the model is used.
+    /// In a run that uses nothing of the model, compare the identification it just
+    /// measured with the model, once.
     fn compare_identification(&mut self) {
-        let Some(m) = self.model.as_ref() else {
+        let Some(m) = self.model.as_mut() else {
             return;
         };
-        if m.loaded.request.mode != Mode::Compare || !m.checks.is_empty() {
+        if m.in_force != Mode::Compare || m.compared {
             return;
         }
         let loaded = m.loaded.clone();
@@ -3765,6 +3850,7 @@ impl Actor {
         let Some(set) = svc.identification().cloned() else {
             return;
         };
+        m.compared = true;
         let (band, df) = (svc.band(), svc.df_hz());
         let judged = Measured::from_identification(&set, &self.setup, band, df)
             .map_err(|e| e.message)

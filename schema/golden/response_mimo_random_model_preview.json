@@ -95,6 +95,20 @@
       "value": 0.0157
      }
     },
+    "open_hold": {
+     "seq": 1,
+     "at_unix": 1794495600,
+     "kind": "before_test",
+     "verdict": "changed",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.199
+     },
+     "why": "the reading is over the upper gate"
+    },
     "problem": null
    },
    "comparison": {

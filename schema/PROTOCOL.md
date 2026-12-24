@@ -2139,10 +2139,10 @@ plain words: it never names a protocol method.
 | `refresh_not_built` | `refused` | `mimo_random.model.load` or `mimo_random.model.check` with `refresh` | |
 | `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place | |
 | `check_playing` | `refused` | `mimo_random.model.acknowledge` while a check burst plays: there is no reading to acknowledge yet | |
-| `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts | |
+| `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts; a person may acknowledge with a reason, and the run identifies in its own way | |
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was computed and not measured | `identity` |
-| `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station, whoever made the model: a run starts from a stored model on the simulator only, until a bench pass | `identity` |
+| `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -3738,7 +3738,9 @@ channels and the station it was measured on. All of these methods but
   `level` `{"overall_db"}` asks for the nearest to a response instead. `identity` says what is on
   the station now, as in a store. `untouched` `{"reason"}` is a person's word that the unit and the
   setup were not touched since the model was measured; without it the setup is `remounted`.
-  `check_after` plays the check once more after a run that completed. A load takes the place of
+  `check_after` plays the check once more after a run that completed. On a hardware station
+  nothing made from a model is played: `step`, `start_at_level` and `check_after` with any mode are
+  refused, `model_hardware_off`, at the load and again at the arm. A load takes the place of
   an identification set named before it, and the other way round.
 - **`mimo_random.model.preview`** reads the model in `path` and says what it is and what a load of
   it would answer now. It changes nothing: no model is loaded, no ledger entry is written and no
@@ -3752,11 +3754,20 @@ channels and the station it was measured on. All of these methods but
   a check is refused, `acknowledgment_awaited`.
 - **`mimo_random.model.acknowledge`** goes on while `waiting` is `acknowledge`, with the person's
   `reason`. The run keeps the setup's schedule. It is refused while a burst plays,
-  `check_playing`. The ledger says `accepted_by_person` once the run has taken the model.
+  `check_playing`. The ledger says `accepted_by_person` once the run has taken the model. While
+  `waiting` is `identify` it lets the run identify in its own way: `mode_in_force` becomes
+  `compare`, `held` false, the model is only compared with the identification, and the ledger has
+  nobody accept it.
 
 A run holds for a person's acknowledgment after a check that read `changed`, and after any other
-verdict but the two not judged whose `alarms` has a true member, `compared_only` among them. A
-check that is not judged holds for another check. Below that, `compared_only` goes on in `step`.
+verdict but the two not judged whose `alarms` has a true member, `compared_only` among them: a
+reading whose `would_read` is `changed` always has one. A check that is not judged holds for another
+check, and once no burst is left `waiting` is `identify`. Below that, `compared_only` goes on in
+`step`.
+
+A hold nobody acknowledged carries over. While the ledger's `open_hold` is not null, the next run that
+uses the model on that unit holds for acknowledgment after its check, whatever the check reads
+(`earlier_hold`). The preview's `ledger` and the load's `history` have it before the start.
 
 The `preview`:
 
@@ -3767,7 +3778,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `problem` says why a ledger that is there cannot be used, or null |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that nobody has answered, for the unit `identity` states or for any when it states none, with `why` it held; or null. `problem` says why a ledger that is there cannot be used, or null |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
@@ -3783,19 +3794,19 @@ each change of it:
 | Member | Meaning |
 |---|---|
 | `path`, `content_hash`, `ledger`, `source`, `design`, `unit` | The model: its folder, its hash, the ledger beside it, and what it says of itself |
-| `history` | What that ledger said when the model was loaded, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
+| `history` | What that ledger said when the model was loaded, and once a run is armed when it was, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
 | `level` | The level read: `{"index","of","overall_db","chosen","asked_db"}`, `chosen` `highest` or `nearest` |
 | `outside` | Where this test asks for more than was measured, `{"band_hz","overall_db","gauges","message"}`, or null |
 | `lines` | `{"known","band"}`: the test's lines the model knows, and all of them |
 | `gates` | `{"current_below","changed_above","basis"}`, `basis` `repeat` (from the model's own repeated survey) or `floor` |
 | `mode`, `mode_in_force`, `mode_reason` | The mode asked for, the one the run is in, and why they differ, or null |
-| `held` | Whether the run uses the model, unchanged throughout |
+| `held` | Whether the run uses the model, unchanged throughout: false in `compare`, asked for or in force |
 | `check_after`, `declared_by` | As asked; `declared_by` is `{"by","reason"}` or null |
 | `identity` | The comparison: `setup` (`same`, `remounted`, `other_unit` or `partial`), `unit`, `differences` (each `{"part","name","outcome","model","test"}`, with the test's `channel` for a row), `only_in_model`, `only_in_test`, and `not_same_because` in words |
-| `waiting` | What the run holds for: `check`, `acknowledge`, or null |
-| `hold` | Why the last check left the run holding, `{"because","message"}`, or null. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge` (the `alarms`), `resonance` (one came or went), `over_prediction` (a response far over the model ended the burst), `setup_fault` and `burst_not_judged` |
+| `waiting` | What the run holds for: `check`, `acknowledge`, `identify` (the bursts are spent and none could be judged) or null |
+| `hold` | Why the last check left the run holding, `{"because","message"}`, or null. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge`, `resonance` (one came or went; these are the `alarms`), `over_prediction` (a response far over the model ended the burst), `setup_fault`, `burst_not_judged` and `earlier_hold` (the `history` has an `open_hold`) |
 | `bursts` | Check bursts this run has `played`, and has `left` |
-| `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
+| `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `would_read` (what a `compared_only` reading would have read on the model's own setup, else null), `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, `resonance`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
 | `check_seconds` | How long the check bursts have driven the test article, s |
 | `acknowledged` | `{"by","reason"}` or null |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |

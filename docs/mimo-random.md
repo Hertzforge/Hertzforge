@@ -629,8 +629,12 @@ Run view opens the form on the Predict page.
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
 check: every drive plays independent low-level random noise for 40 s at the identification level,
 20 dB below full level when the setup does not say otherwise, and the response to each drive is
-compared with the model. A response far above the model's prediction ends the burst early. The time
-and the response it cost the test article are in the run's record and the ledger.
+compared with the model. A response far above the model's prediction ends the burst early: more than
+10 dB over it, at a gauge the model predicts above its own noise floor. The floor is the rms over the
+band each gauge read with the drives off, measured when the run was armed. A gauge predicted under
+its floor reads noise, so it does not end the burst; its limit and every other protection still
+hold. The time and the response the check cost the test article are in the run's record and the
+ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
@@ -648,12 +652,26 @@ stored from a test has none.
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
-the reading is over the upper gate, when one gain on the drives explains the change, or when one
-gauge changed by more than noise. The status, the event and the ledger say which. A person goes on
+the reading is over the upper gate, when a resonance came or went, when one gain on the drives
+explains the change, or when one gauge changed by more than noise. So a reading that would be Changed
+on the model's own setup always holds. The verdict stays Compared Only, and beside it the check says
+what it would have read. The status, the event and the ledger say why the run held. A person goes on
 with a reason, in Step, or stops the run; an agent cannot. No other check is taken while the run
 waits for a person, so a second reading never takes the place of the first. A run plays three check
 bursts at most, repeats included, and shows how many are left. The ledger says a person accepted a
 change only once the run has taken up the model.
+
+**A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and
+the next run that would use the model on that unit holds for a person after its check, whatever the
+check reads. Near a gate one burst reads over it and the next under it, so trying again is no answer.
+The preview and the load say that a hold is open before the run starts. It closes when a person
+acknowledges it, or when another model is stored and used instead. A serial number that is not
+stated may be any unit's, so state it. Compare uses nothing of the model and does not hold.
+
+**When no check could be judged.** Once the three bursts are spent without a verdict, a person may
+stop the run, or give a reason and let it identify in its own way. The model is then only compared
+with that identification, as in Compare. An agent cannot do this, and nothing in the ledger says that
+anybody accepted the model.
 
 Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
 disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
@@ -665,16 +683,17 @@ resonance that appeared at its new frequency.
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
 another unit or a re-mounted setup the difference includes the unit and the mounting, so it is given
 no verdict. The check can be asked for after the run as well; that reading is recorded and holds
-nothing.
+nothing, and it is offered on the simulator only.
 
 **What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
 compared step by step with the levels stored in the model. The check burst is the only comparison,
 and the run's own gates and aborts apply above it.
 
 Starting from a model is offered on the simulator only, until a bench pass has been made. On a
-hardware station a model can be stored, loaded, previewed and compared, and Step and Start at Level
-are refused for every model. The check there is Compare's: the test's own identification is compared
-with the model, and no check burst is played.
+hardware station nothing made from a stored model is played. A model can be stored, previewed and
+loaded in Compare there. Step and Start at Level are refused for every model, and so is a check after
+the run, whose burst is scaled by the model: at the load, and again when the run is armed. The check
+there is Compare's: the test's own identification is compared with the model, and nothing more.
 
 ### Replay
 

@@ -1008,7 +1008,14 @@ MODEL_LEDGER = {
     'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
              'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
-    'last_own': MODEL_LEDGER_ENTRY, 'problem': None,
+    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+}
+
+#: An earlier check that held its run and that nobody has acknowledged since.
+MODEL_OPEN_HOLD = {
+    **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.199},
+    'why': 'the reading is over the upper gate',
 }
 
 MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '
@@ -1042,8 +1049,9 @@ MODEL_LOADED = {
     'bursts': {'played': 1, 'left': 2},
     'checks': [{
         'kind': 'before_test', 'at_unix': 1794750000, 'verdict': 'changed',
-        'message': MODEL_HOLD_WORDS,
-        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False},
+        'would_read': None, 'message': MODEL_HOLD_WORDS,
+        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False,
+                   'resonance': False},
         'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
                     'worst': {'center_hz': 500, 'value': 0.214}},
                    {'channel': 2, 'label': 'Control Y', 'judged': 0.42, 'changed': False,
@@ -1088,7 +1096,7 @@ MODEL_PREVIEW = {
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
-    'ledger': MODEL_LEDGER,
+    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD},
     'comparison': {
         'run_id': 'm-0003',
         'identity': {
