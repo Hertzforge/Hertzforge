@@ -1206,6 +1206,25 @@ fn what_no_acceptance_allows_is_refused_and_never_kept() {
     }
 }
 
+/// A gauge is known by its name here, so of two with one name only the first was compared.
+#[test]
+fn two_controls_of_one_name_are_refused() {
+    let raw = series(&["A"]);
+    let (r, _) = tailoring(&raw, &|r| r["controls"] = json!(["1Z"]), &|p| {
+        p["gauges"][1]["name"] = json!("1Z");
+        // The second control asks ten times the issued level.
+        p["reference"][1] = curve("1Z", [0.2; 5]);
+    });
+    assert_eq!(stopped_by(&r), Rule::TailoredRefused);
+    let why = &r.stopped().unwrap().why;
+    assert!(why.iter().any(|w| w.contains("one name")), "{why:?}");
+
+    let mut raw = series(&["A"]);
+    raw["tests"][0]["issued"][1]["gauge"] = json!("1Z");
+    let problems = Runner::new(&raw).unwrap_err();
+    assert_eq!(problems[0].reason, "no_issued_reference", "{problems:?}");
+}
+
 #[test]
 fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
     let raw = series(&["A"]);

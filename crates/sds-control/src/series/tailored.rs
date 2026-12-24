@@ -414,6 +414,13 @@ fn setup(given: &Given, test: &Test, t: &Tailored, p: &Prediction, j: &mut Judge
             .push("Its controls are not some of the signed ones, unchanged.".to_owned());
     }
     let names: BTreeSet<Option<String>> = now.iter().map(name).collect();
+    if names.len() < now.len() {
+        j.refused.push(
+            "Two of its controls have one name in the channel table, so the reference of one \
+             cannot be compared with the issued one."
+                .to_owned(),
+        );
+    }
     if names != t.controls.iter().cloned().map(Some).collect() {
         j.refused
             .push("The controls it names are not those of its setup.".to_owned());

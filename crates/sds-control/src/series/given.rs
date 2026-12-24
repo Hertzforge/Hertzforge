@@ -745,6 +745,14 @@ impl Given {
                     format!("{} does not state its issued reference whole.", t.name),
                 ));
             }
+            let gauges: Vec<&str> = t.issued.iter().map(|c| c.gauge.as_str()).collect();
+            if (0..gauges.len()).any(|k| ours_twice(&gauges, k)) {
+                out.push(problem(
+                    Some(i),
+                    "no_issued_reference",
+                    format!("{} states two issued references for one gauge.", t.name),
+                ));
+            }
             let schedule = t.module == "mimo_random" && t.setup.is_object();
             if schedule && !plays(&t.setup, &said.levels) {
                 out.push(problem(
