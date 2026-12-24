@@ -202,6 +202,11 @@ pub trait ReferencePlayer {
         None
     }
 
+    /// Measure the alignment again at the next play instead of keeping the one the first
+    /// play measured. The plays before a run is identified call for it; a path that does
+    /// not align host-side has nothing to measure.
+    fn measure_lag_afresh(&mut self) {}
+
     /// Frames the device ACCEPTED before `start()` on the last play - the
     /// commit depth. `None` = this path does not commit ahead of the clock.
     ///
@@ -1296,6 +1301,10 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
 
     fn lag_frames(&self) -> Option<usize> {
         Some(self.pipeline_lag_frames)
+    }
+
+    fn measure_lag_afresh(&mut self) {
+        self.lag_source = LagSource::Derived;
     }
 
     fn committed_frames(&self) -> Option<usize> {

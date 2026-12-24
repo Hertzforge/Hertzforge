@@ -18,6 +18,7 @@
 
 mod closed;
 pub mod config;
+mod held;
 pub mod plays;
 pub mod report;
 
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hertzforge_capture::{save_snapshot, CaptureConfig, CaptureSink, Mark, Snapshot};
+use hertzforge_dsp::check_burst::Identified;
 use hertzforge_dsp::fft::Cplx;
 use hertzforge_shock_common::law_guard::{
     LawCall, LawClock, LawFault, LawRecordRing, MissCounter, MonotonicClock, OutputRule,
@@ -50,6 +52,7 @@ use crate::TwrError;
 
 pub use closed::{TwrCallPayload, TwrCallRecord};
 pub use config::TwrConfig;
+pub use held::identification_lines;
 pub use plays::{PlayLawCall, PlayRow};
 
 /// The service state machine.
@@ -226,6 +229,11 @@ pub struct TwrService<P: ReferencePlayer> {
     law_factory: Option<Arc<dyn TwrLawFactory>>,
     /// The clock law calls are timed on.
     law_clock: Arc<dyn LawClock>,
+    // --- a stored model in place of the identification -----------------------------
+    held: held::Held,
+    /// What the identification measured, for a model to be stored from.
+    identified: Option<Arc<Identified>>,
+
     /// The law check's identification error: the identified gain scaled by
     /// this factor before it is inverted. `None` in every run but the check's.
     identification_scale: Option<f64>,
@@ -351,6 +359,8 @@ impl<P: ReferencePlayer> TwrService<P> {
             closed: config_has_control.then(closed::Closed::default),
             law_factory: None,
             law_clock: Arc::new(MonotonicClock::new()),
+            held: held::Held::default(),
+            identified: None,
             identification_scale: None,
         };
         if blocked {
@@ -563,8 +573,40 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
         let fs = self.player.fs_hz();
         let mut excitation = self.config.sysid.build_excitation(fs);
+        let Some(response) = self.play_excitation(&mut excitation)? else {
+            return Ok(Advanced::Terminal(self.state));
+        };
+
+        // Alignment provenance gate, BEFORE the estimate is built from the
+        // pair: a no-peak xcorr means the player is aligning on the derived
+        // fallback, and a constant misalignment is a LINEAR phase that Welch
+        // coherence cannot see - the gate below would bless a wrong-phase H
+        // (the 2026-07-30 collapse shape, this time with a green light on it).
+        self.lag_is_known()?;
+
+        let mut sysid = match self.config.sysid.estimate(&excitation, &response, fs) {
+            Ok(s) => s,
+            // COHERENCE HOLD. The state goes up BEFORE the return: leaving
+            // it `Configured` is what let the next `advance()` re-drive the
+            // shaker with nothing announcing a barrier.
+            Err(e) => return Err(self.hold_for_coherence(e)),
+        };
+        self.identified = self.spectra_of(&excitation, response).map(Arc::new);
+        if let Some(k) = self.identification_scale {
+            for c in sysid.h.iter_mut() {
+                c.0 *= k;
+                c.1 *= k;
+            }
+        }
+        self.take_response(sysid, "sysid complete")
+    }
+
+    /// Play an identification's or a check burst's excitation once, held to the drive
+    /// clip and both drive ceilings. The response, or `None` when a protection ended
+    /// the run (the state then says so).
+    fn play_excitation(&mut self, excitation: &mut [f64]) -> Result<Option<Vec<f64>>, TwrError> {
         // The drive clip protects the sysid pass too.
-        let clipped = self.config.limits.apply_drive_clip(&mut excitation);
+        let clipped = self.config.limits.apply_drive_clip(excitation);
         self.last_clipped_frac = if excitation.is_empty() {
             0.0
         } else {
@@ -572,63 +614,55 @@ impl<P: ReferencePlayer> TwrService<P> {
         };
         self.most_clipped_frac = self.most_clipped_frac.max(self.last_clipped_frac);
         // The ranging excitation is DRIVE: the ceiling binds it too.
-        if let Some(t) = self.config.limits.drive_peak_trip(&excitation) {
-            return self.trip_with(t, None);
+        let limits = &self.config.limits;
+        if let Some(t) = limits
+            .drive_peak_trip(excitation)
+            .or_else(|| limits.drive_rms_trip(excitation))
+        {
+            self.trip_with(t, None)?;
+            return Ok(None);
         }
-        if let Some(t) = self.config.limits.drive_rms_trip(&excitation) {
-            return self.trip_with(t, None);
-        }
-        let response = match self.play_through(&excitation, None)? {
-            Some(y) => y,
-            None => {
-                return self.trip_with(
-                    LimitTrip {
-                        kind: TripKind::NoResponse,
-                        message: "sysid response not observable on this delivery path".to_string(),
-                    },
-                    None,
-                )
-            }
+        let Some(response) = self.play_through(excitation, None)? else {
+            self.trip_with(
+                LimitTrip {
+                    kind: TripKind::NoResponse,
+                    message: "sysid response not observable on this delivery path".to_string(),
+                },
+                None,
+            )?;
+            return Ok(None);
         };
-        self.run_clock_s += excitation.len() as f64 / fs;
+        self.run_clock_s += excitation.len() as f64 / self.player.fs_hz();
+        Ok(Some(response))
+    }
 
-        // Alignment provenance gate, BEFORE the estimate is built from the
-        // pair: a no-peak xcorr means the player is aligning on the derived
-        // fallback, and a constant misalignment is a LINEAR phase that Welch
-        // coherence cannot see - the gate below would bless a wrong-phase H
-        // (the 2026-07-30 collapse shape, this time with a green light on it).
-        if self.player.lag_provenance() == Some(crate::player::LagSource::DerivedNoPeak) {
-            self.state = TwrState::CoherenceHold;
-            let _ = self.player.stop();
-            self.player_armed = false;
-            let msg = "sysid lag correlation found no peak above the noise floor; \
-                       refusing the derived-lag fallback (reset to release, then check \
-                       the response path - an unaligned H carries a phase error the \
-                       coherence gate cannot see)";
-            self.log(&format!("sysid coherence hold (reset to release): {msg}"));
-            return Err(TwrError::Play(msg.to_string()));
+    /// Hold the run when the last play's lag was not measured.
+    fn lag_is_known(&mut self) -> Result<(), TwrError> {
+        if self.player.lag_provenance() != Some(crate::player::LagSource::DerivedNoPeak) {
+            return Ok(());
         }
+        let msg = "sysid lag correlation found no peak above the noise floor; \
+                   refusing the derived-lag fallback (reset to release, then check \
+                   the response path - an unaligned H carries a phase error the \
+                   coherence gate cannot see)";
+        self.hold_for_coherence(msg);
+        Err(TwrError::Play(msg.to_string()))
+    }
 
-        let mut sysid = match self.config.sysid.estimate(&excitation, &response, fs) {
-            Ok(s) => s,
-            Err(e) => {
-                // COHERENCE HOLD. The state goes up BEFORE the return: leaving
-                // it `Configured` is what let the next `advance()` re-drive the
-                // shaker with nothing announcing a barrier.
-                self.state = TwrState::CoherenceHold;
-                let _ = self.player.stop();
-                self.player_armed = false;
-                self.log(&format!("sysid coherence hold (reset to release): {e}"));
-                return Err(e);
-            }
-        };
+    /// Hold the run for want of an identification: only a reset releases it. `why` again.
+    fn hold_for_coherence<E: std::fmt::Display>(&mut self, why: E) -> E {
+        self.state = TwrState::CoherenceHold;
+        let _ = self.player.stop();
+        self.player_armed = false;
+        self.log(&format!("sysid coherence hold (reset to release): {why}"));
+        why
+    }
+
+    /// Go on with a response, identified or taken from a stored model: its inverse, the
+    /// trust mask and its coverage, then the review hold or the first drive. `how` it
+    /// came begins the log's line.
+    fn take_response(&mut self, sysid: SysIdResult, how: &str) -> Result<Advanced, TwrError> {
         let mean = sysid.in_band_mean_coherence;
-        if let Some(k) = self.identification_scale {
-            for c in sysid.h.iter_mut() {
-                c.0 *= k;
-                c.1 *= k;
-            }
-        }
         let inv = GridInverse::from_sysid(
             &sysid,
             &self.config.inverse,
@@ -688,7 +722,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             self.state = TwrState::Review;
             let coverage_pct = 100.0 * coverage;
             self.log(&format!(
-                "sysid complete: in-band mean coherence {mean:.3}, mask covers {coverage_pct:.1}% \
+                "{how}: in-band mean coherence {mean:.3}, mask covers {coverage_pct:.1}% \
                  of target energy; holding for review"
             ));
             return Ok(Advanced::SysId {
@@ -713,7 +747,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.state = TwrState::Iterating;
         let coverage_pct = 100.0 * self.mask_coverage.unwrap_or(0.0);
         self.log(&format!(
-            "sysid complete: in-band mean coherence {mean:.3}, mask covers {coverage_pct:.1}% \
+            "{how}: in-band mean coherence {mean:.3}, mask covers {coverage_pct:.1}% \
              of target energy; iterating at {} dB",
             self.ladder.current_level_db()
         ));
@@ -1887,6 +1921,8 @@ impl<P: ReferencePlayer> TwrService<P> {
         let _ = self.player.stop();
         self.player_armed = false;
         self.sysid = None;
+        self.held = held::Held::default();
+        self.identified = None;
         self.inv = None;
         self.mask.clear();
         self.mask_coverage = None;
