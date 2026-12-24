@@ -424,6 +424,8 @@ hertzforge-mixed        tests/guards_more.rs                   a_control_channel
 hertzforge-mixed        tests/guards_more.rs                   a_monitor_channel_overload_latches_and_the_run_goes_on    overload       a Mixed monitor overload latches
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input  overload  a MIMO TWR input at the end of its range stops the run
 hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_raises_an_overload_alarm_then_stops_at_the_range  overload  the MIMO TWR watch alarms near an input range, then stops at it
+hertzforge-twr          tests/input_overload.rs                an_input_overload_while_identifying_ends_the_run_and_is_named  overload  a TWR input at the end of its range ends the run, named, while it identifies
+hertzforge-twr          tests/input_overload.rs                an_input_overload_during_a_play_cuts_it_short_and_is_named  overload  a TWR input at the end of its range ends the run, named, during a play
 
 # -------------------------------------------------------------------- underrun
 hertzforge-engine       src/output.rs                          ramp_down_on_low_water_reaches_zero_then_aborts           underrun       a starving output ramps to zero, then aborts

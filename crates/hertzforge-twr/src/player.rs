@@ -86,7 +86,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_hal::{Backend, HalError, StreamError};
+use hertzforge_hal::{Backend, HalError, InputOverload, InputRanges, StreamError};
 use serde::{Deserialize, Serialize};
 
 use crate::TwrError;
@@ -261,6 +261,13 @@ pub trait ReferencePlayer {
     /// What the watch found on the play it cut short, once. `None` when the
     /// last watched play was not cut short.
     fn take_watch_trip(&mut self) -> Option<WatchTrip> {
+        None
+    }
+
+    /// The input overload that cut the last play short, once: that play returned
+    /// [`TwrError::Aborted`]. `None` for a play none ended, and for a path that cannot
+    /// see its inputs' ranges.
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
         None
     }
 
@@ -443,6 +450,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     last_played: usize,
     /// Where the last watched play was cut short.
     watch_trip: Option<WatchTrip>,
+    /// Each input's range, and the overload that cut the last play short.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// The display tap (off unless a caller asks for one).
     ///
     /// SHARED since the daemon host landed, and that is what makes daemon-side time streaming
@@ -544,6 +554,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
                     .into(),
             ));
         }
+        let ranges = InputRanges::of(&table);
         Ok(BackendReferencePlayer {
             backend,
             table,
@@ -568,6 +579,8 @@ impl<B: Backend> BackendReferencePlayer<B> {
             last_committed: 0,
             last_played: 0,
             watch_trip: None,
+            ranges,
+            overload: None,
             tap: None,
             play_observer: None,
         })
@@ -937,6 +950,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
     ) -> Result<Option<Vec<f64>>, TwrError> {
         self.last_played = 0;
         self.watch_trip = None;
+        self.overload = None;
         if !self.configured {
             return Err(TwrError::State("play() before arm()".into()));
         }
@@ -981,6 +995,8 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let mut consec = 0usize;
         let mut worst = 0.0f64;
         let mut tripped: Option<WatchTrip> = None;
+        let ranges = &self.ranges;
+        let mut overload: Option<InputOverload> = None;
         let played = hertzforge_hal::play_block_wise(
             &mut self.backend,
             &self.drive_scratch,
@@ -994,6 +1010,15 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 let first = raw.len();
                 for f in 0..frames {
                     raw.push(block[f * n_inputs + control_slot] as f64);
+                }
+                if overload.is_none() {
+                    overload = ranges.in_block(&block[..frames * n_inputs]).map(|o| {
+                        cancel.store(true, Ordering::Relaxed);
+                        InputOverload {
+                            at_frame: first + o.at_frame,
+                            ..o
+                        }
+                    });
                 }
                 // ONE lock for the whole block. See `BackendReferencePlayer::tap`
                 // for why per-sample locking is the thing being avoided; a
@@ -1056,13 +1081,21 @@ impl<B: Backend> BackendReferencePlayer<B> {
         // DAQmx queue - mid-record preemption is refused by the hardware
         // (-200289), so the honest stop arithmetic is
         // `(frames_committed - frames_done)/fs + the taper`.
-        let stopped = if tripped.is_some() {
-            // Cut short by the watch: the immediate teardown, as an abort.
+        let stopped = if tripped.is_some() || overload.is_some() {
+            // Cut short by the watch or an overload: the immediate teardown, as an abort.
             self.configured = false;
             self.backend.emergency_stop()
         } else {
             self.backend.stop()
         };
+        // An overload is the end of the play even when it came in the last block.
+        if let Some(o) =
+            overload.filter(|_| matches!(played, Ok(_) | Err(StreamError::Cancelled { .. })))
+        {
+            stopped.map_err(hal_err)?;
+            self.overload = Some(o);
+            return Err(TwrError::Aborted(o.to_string()));
+        }
         match played {
             Err(StreamError::Cancelled { .. }) if tripped.is_some() => {
                 stopped.map_err(hal_err)?;
@@ -1375,6 +1408,10 @@ impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
 
     fn take_watch_trip(&mut self) -> Option<WatchTrip> {
         self.watch_trip.take()
+    }
+
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.overload.take()
     }
 
     fn request_cancel(&self) {

@@ -207,7 +207,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 drive_rms,
                 response_rms: spectra.response_rms(band),
                 seconds: run.seconds,
-                // The player reads no overload lamps, in an identification or here.
+                // An overloaded input ends the run, so a recorded burst has none.
                 overloaded: Vec::new(),
                 spectra,
             }))));

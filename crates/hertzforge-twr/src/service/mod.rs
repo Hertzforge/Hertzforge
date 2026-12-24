@@ -606,6 +606,15 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.take_response(sysid, "sysid complete")
     }
 
+    /// The trip of a play an input overload cut short.
+    fn overload_trip(&mut self) -> Option<LimitTrip> {
+        let o = self.player.take_input_overload()?;
+        Some(LimitTrip {
+            message: o.to_string(),
+            kind: TripKind::InputOverload(o),
+        })
+    }
+
     /// Play an identification's or a check burst's excitation once, held to the drive
     /// clip and both drive ceilings. The response, or `None` when a protection ended
     /// the run (the state then says so).
@@ -627,7 +636,17 @@ impl<P: ReferencePlayer> TwrService<P> {
             self.trip_with(t, None)?;
             return Ok(None);
         }
-        let Some(response) = self.play_through(excitation, None)? else {
+        let played = match self.play_through(excitation, None) {
+            Err(TwrError::Aborted(message)) => {
+                let Some(t) = self.overload_trip() else {
+                    return Err(TwrError::Aborted(message));
+                };
+                self.trip_with(t, None)?;
+                return Ok(None);
+            }
+            other => other?,
+        };
+        let Some(response) = played else {
             self.trip_with(
                 LimitTrip {
                     kind: TripKind::NoResponse,
@@ -836,7 +855,10 @@ impl<P: ReferencePlayer> TwrService<P> {
                     message: "response not observable on this delivery path".to_string(),
                 }))
             }
-            Err(TwrError::Aborted(message)) if watched.is_some() => {
+            Err(TwrError::Aborted(message)) => {
+                if let Some(t) = self.overload_trip() {
+                    return Ok(PlayStep::Cut(t));
+                }
                 let Some(w) = self.player.take_watch_trip() else {
                     return Err(TwrError::Aborted(message));
                 };

@@ -7836,7 +7836,7 @@ clock. The safe stop's countdown (`orphan_s`) is the only number timed by the se
 | `operator_stop` | `twr.stop` |
 | `operator_abort` | `twr.abort` |
 | `safe_stop` | Nobody held control for `timeout_s`, or the service was shut down; `message` says which |
-| `aborted` | A protection tripped; `trip` says which |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a play) ends here too, with `trip` null: `message` names the channel, its reading and its range |
 | `not_converged` | A level spent `max_iterations` correction plays without a gate, under `on_gate_fail` `abort` |
 | `law_fault` | The law gave no usable drive `law_misses` times in a row, or could not be built or seeded; the drive in force replayed through the misses, then the run ended. `trip` says why |
 | `fault` | The run or the station failed, or the delivery path returned no response to judge; `message` is the controller's words |

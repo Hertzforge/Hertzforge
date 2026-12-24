@@ -527,3 +527,42 @@ async fn sim_7_the_template_replicates_and_the_built_in_matches_its_law_file() {
         }
     }
 }
+
+/// The run's end with the control input's range at `range_g`, and its plays.
+async fn end_with_range(range_g: f64) -> (Value, usize) {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut control = row(1, "control");
+    control["range_max"] = json!(range_g);
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let table = json!({"revision": rev, "channels": [control, row(2, "drive")]});
+    c.ok("channels.set", table).await;
+    let sha = import(&mut c).await;
+    let mut cfg = config(&sha, "auto");
+    // Quieter than the plays, so a range can hold it and not them.
+    cfg["identification"]["drive_vrms"] = json!(0.02);
+    c.ok("twr.configure", json!({ "config": cfg })).await;
+    c.ok("twr.start", json!({})).await;
+    let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
+    Schema::load().assert_valid(&end, Some("twrState"));
+    let plays = c.ok("twr.plays", json!({})).await;
+    (end["end"].clone(), plays["plays"].as_array().unwrap().len())
+}
+
+/// An overloaded input ends the run as that, naming the channel, while it identifies
+/// and during a play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_input_overload_ends_the_run_and_names_the_channel() {
+    for (range_g, plays_before) in [(1e-4, false), (0.7, true)] {
+        let (end, plays) = end_with_range(range_g).await;
+        assert_eq!(end["outcome"], "aborted", "{range_g} g: {end}");
+        let message = end["message"].as_str().unwrap();
+        assert!(
+            message.contains("nput overload on channel 1"),
+            "{range_g} g: {message}"
+        );
+        assert!(end["trip"].is_null(), "{end}");
+        assert_eq!(plays > 0, plays_before, "{range_g} g: {plays} plays");
+    }
+}

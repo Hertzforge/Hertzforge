@@ -329,6 +329,7 @@ the stop's taper and the run ends. The same holds at the review hold and at the 
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | The envelope's abort band, the drive ceiling (on a play, or predicted at full level before any play), the drive or response rms limit, a play's lag drifting past its allowance, the trusted bins covering too little of the reference, or a diverging error |
+| Aborted: an input overload | A sample of any input reached 98 % of its channel's range, while identifying or on a play. What it read is not the response, so nothing more plays on it; the end names the channel, its reading and its range. Raise the range or lower the level |
 | Stopped: a level did not meet its gate | A level spent its correction plays without meeting the gate, under the policy that ends the run |
 | Stopped: no usable drive from the control law | The law missed too many calls in a row, or could not be built or seeded; the drive in force played through the misses, then the run stopped |
 | Stopped on a fault | The run or the station failed |
