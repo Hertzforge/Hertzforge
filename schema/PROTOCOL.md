@@ -4803,7 +4803,7 @@ whether its fit converged. `record` is absent until the run arms, then Random's
 |---|---|
 | `completed` | The schedule finished |
 | `operator_stop`, `operator_abort`, `safe_stop` | As classical shock's |
-| `aborted` | A protection tripped; `trip` says which |
+| `aborted` | A protection tripped; `trip` says which. An overloaded input (a sample at 98 % of its row's `range_max` or over, while identifying or on a pulse) ends here too, with `trip` null: `message` names the channel, its reading and its range |
 | `not_converged` | The iteration limit: `max_pulses_per_level` pulses at one level without a pass, or the run's `max_pulses` |
 | `held` | Identification held the run before any pulse: its mean in-band coherence was under `min_mean_coherence` |
 | `law_fault` | The law gave no usable gains `law_misses` times in a row, or its seed was not usable; nothing more fired. `trip` says why |

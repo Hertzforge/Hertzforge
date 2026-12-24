@@ -22,7 +22,7 @@
 //!   and no V/I observability.
 
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_hal::Backend;
+use hertzforge_hal::{Backend, InputOverload, InputRanges};
 use hertzforge_shock_common::{NoHooks, Prepared, ShotHooks};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -204,6 +204,13 @@ pub trait PulsePlant {
         hooks: &mut dyn ShotHooks,
     ) -> Result<FiredResponses, PlantError>;
 
+    /// The first input overload of the last fire, once: a sample at the end of its
+    /// channel's range, so that record is not the response. `None` when no input
+    /// reached it, and on a plant that cannot see its inputs' ranges.
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        None
+    }
+
     /// PARK the plant: stop the device task and unreserve it, leaving the plant
     /// re-armable by the next [`Self::fire`]. The clean-stop teardown
     /// ("complete the current pulse, cancel at the next inter-pulse boundary,
@@ -348,6 +355,9 @@ pub struct HalPulsePlant<B: Backend> {
     control_slot: usize,
     /// `(name, slot)` of every non-control input channel.
     monitor_slots: Vec<(String, usize)>,
+    /// Each input slot's range, and the last fire's first overload.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// The rate the synthesis runs at. The REQUESTED rate (from `caps()`) until
     /// `ensure_open` runs; the rate the device actually CONFIGURED after.
     fs_hz: f64,
@@ -400,6 +410,8 @@ impl<B: Backend> HalPulsePlant<B> {
         let control_slot = control_slot
             .ok_or_else(|| "channel table has no enabled Control channel".to_string())?;
         Ok(HalPulsePlant {
+            ranges: InputRanges::of(&table),
+            overload: None,
             station,
             backend,
             table,
@@ -626,6 +638,9 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
 
         let control_slot = self.control_slot;
         let monitor_slots = &self.monitor_slots;
+        let ranges = &self.ranges;
+        self.overload = None;
+        let overload = &mut self.overload;
         let play = hertzforge_hal::BlockPlay::new(self.block_frames);
         // TELL THE PLAY WHAT IS ALREADY AT THE DEVICE. `play_block_wise`
         // pairs its reads with its OWN writes, so the pre-start commit has to be
@@ -645,6 +660,14 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
             committed,
             cancel,
             |block, frames| {
+                if overload.is_none() {
+                    *overload = ranges
+                        .in_block(&block[..frames * n_ch])
+                        .map(|o| InputOverload {
+                            at_frame: control.len() + o.at_frame,
+                            ..o
+                        });
+                }
                 for f in 0..frames {
                     let base = f * n_ch;
                     control.push(block[base + control_slot] as f64);
@@ -681,6 +704,10 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
             control_g: control,
             monitors,
         })
+    }
+
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.overload.take()
     }
 
     fn stop(&mut self) -> Result<(), String> {

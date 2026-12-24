@@ -71,6 +71,8 @@ pub enum Identified {
         facts: Option<IdentFacts>,
         message: String,
     },
+    /// A protection ended the run while it identified.
+    Ended(EngineEnd),
 }
 
 /// The engine ended the run: its outcome, words and trip.
@@ -387,6 +389,11 @@ pub fn end_of_trip(t: &TripRecord, predicted_db: f64, table: &ChannelTable) -> E
                 at,
             ),
         ),
+        // The message names the channel and its range.
+        TripKind::InputOverload(o) => {
+            let w = o.to_string();
+            aborted(format!("{}{}.", w[..1].to_uppercase(), &w[1..]), None)
+        }
         TripKind::Plant { message } => EngineEnd {
             outcome: "fault",
             message: format!("The station failed: {message}"),
@@ -1011,6 +1018,11 @@ impl SrsEngine for ServiceEngine {
                     },
                 ),
             }),
+            (Ok(()), RunState::Aborted) => {
+                Ok(Identified::Ended(self.ended().ok_or_else(|| {
+                    fault("identification ended the run without a trip")
+                })?))
+            }
             (Ok(()), other) => Err(fault(format!("identification ended in {other:?}"))),
         }
     }

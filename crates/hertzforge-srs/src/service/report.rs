@@ -156,6 +156,9 @@ pub enum TripKind {
         /// The worst signed error, dB.
         worst_err_db: f64,
     },
+    /// An input reached the overload point of its range in the identification or in a
+    /// pulse: what it read is not the response, so nothing is judged from it.
+    InputOverload(hertzforge_hal::InputOverload),
     /// A measured per-pulse kinematic ceiling breach (the pure-
     /// integrator kinematics).
     Kinematic {
@@ -222,13 +225,14 @@ pub enum TripKind {
 }
 
 impl TripKind {
-    /// The stable name of the trip's kind: `envelope`, `kinematic`, `accel`
+    /// The stable name of the trip's kind: `envelope`, `input_overload`, `kinematic`, `accel`
     /// (a predicted response peak at the abort, [`TripKind::DriveBreach`] with
     /// `predicted`), `monitor` (a measured monitor peak, `DriveBreach` without
     /// it), `plant`, `drive_vpk`, `not_converged` or `law_fault`.
     pub fn name(&self) -> &'static str {
         match self {
             TripKind::Envelope { .. } => "envelope",
+            TripKind::InputOverload(_) => "input_overload",
             TripKind::Kinematic { .. } => "kinematic",
             TripKind::DriveBreach {
                 predicted: true, ..

@@ -429,6 +429,8 @@ hertzforge-twr          tests/input_overload.rs                an_input_overload
 hertzforge-shock-host   tests/input_overload.rs                an_input_overload_while_identifying_ends_the_run_before_any_pulse  overload  a classical shock input at the end of its range ends the run, named, while it identifies
 hertzforge-shock-host   tests/input_overload.rs                an_input_overload_on_a_closed_loop_pulse_ends_the_run_and_is_named  overload  a classical shock input at the end of its range ends the run, named, on a closed-loop pulse
 hertzforge-shock-host   tests/input_overload.rs                an_input_overload_on_an_open_loop_pulse_ends_the_run_and_is_named  overload  a classical shock input at the end of its range ends the run, named, on an open-loop pulse
+hertzforge-srs          tests/input_overload.rs                an_input_overload_while_identifying_ends_the_run_before_any_pulse  overload  an SRS input at the end of its range ends the run, named, while it identifies
+hertzforge-srs          tests/input_overload.rs                an_input_overload_on_a_pulse_ends_the_run_and_is_named  overload  an SRS input at the end of its range ends the run, named, on a pulse
 
 # -------------------------------------------------------------------- underrun
 hertzforge-engine       src/output.rs                          ramp_down_on_low_water_reaches_zero_then_aborts           underrun       a starving output ramps to zero, then aborts
