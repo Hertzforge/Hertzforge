@@ -231,7 +231,8 @@
    "time_s": 177.0,
    "full_level_s": 23.0,
    "ceiling_s": 41.0,
-   "monitors_without_limit": []
+   "monitors_without_limit": [],
+   "longest_s": 441.0
   },
   "identity": {
    "design": {

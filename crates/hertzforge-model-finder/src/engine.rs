@@ -242,8 +242,6 @@ const LEAST_WIDTH_LINES: f64 = 2.0;
 /// The closing surveys the budget is kept for: the one that is planned, and one more to
 /// see whether an article that does not match is on its way back.
 const KEPT_CLOSINGS: f64 = 2.0;
-/// The closing surveys the time allowance covers when each of them is long.
-const LEAST_CLOSINGS: usize = 3;
 
 /// A survey as the run counted it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1760,9 +1758,8 @@ impl ModelFinder {
             return Wait::Over;
         }
         let longest = self.closings.iter().map(|(s, _)| s.time_s);
-        let longest = longest.fold(f64::MIN_POSITIVE, f64::max);
-        let most = (self.cfg.survey.closing_allowance_s / longest) as usize;
-        if self.closings.len() >= most.max(LEAST_CLOSINGS) {
+        let longest = longest.fold(0.0, f64::max);
+        if self.closings.len() >= self.cfg.survey.most_closings(longest) {
             Wait::OutOfTime
         } else if self.exposure_s + self.closing_s() > self.budget_s() {
             Wait::OutOfExposure

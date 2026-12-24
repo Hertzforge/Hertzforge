@@ -73,7 +73,10 @@ each level, with:
 - the **equivalent full-level seconds**: the time weighted by power, so ten seconds at half the
   amplitude count as 2.5 seconds. This is a count of energy. It is not a fatigue damage figure.
 
-Half steps and repeated levels are added during the run and are not in the plan. The table comes
+Half steps and repeated levels are added during the run and are not in the plan. The plan counts one closing
+survey. When that one does not match, the survey is repeated for up to 300 seconds of low-level drive, so the
+plan also gives the longest time with that wait in it. The wait stays inside the exposure budget, and the
+record lists every survey with its time and its exposure. The table comes
 with warnings: every monitor gauge that has no limit, a protection that is off, any setting that makes a protection
 weaker than its default, by name, a plan that is over the exposure budget, and a drive with no shaker record. A
 setting that would leave a protection without effect is refused.

@@ -7184,6 +7184,7 @@ MODEL_FINDER_PLAN = {
     'full_level_s': sum(r['full_level_s'] for r in _MF_ROWS),
     'ceiling_s': sum(r['ceiling_s'] for r in _MF_ROWS),
     'monitors_without_limit': [],
+    'longest_s': sum(r['time_s'] for r in _MF_ROWS) + 264.0,
 }
 
 MODEL_FINDER_CHECK = {

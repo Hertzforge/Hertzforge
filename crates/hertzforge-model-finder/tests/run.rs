@@ -761,6 +761,12 @@ fn the_plan_is_ready_before_anything_is_driven() {
     assert_eq!(p.monitors_without_limit, vec![9]);
     assert!(p.warnings.iter().any(|w| w.contains("Monitor gauge 9")));
     assert!((p.ceiling_db + 2.499).abs() < 1e-3);
+    let one = p.rows.last().unwrap().time_s;
+    let wait = p.closing_extra_s + one;
+    assert!(
+        wait <= 300.0 && wait + one > 300.0,
+        "{wait}: all the time allowed"
+    );
     let levels: Vec<f64> = p
         .rows
         .iter()

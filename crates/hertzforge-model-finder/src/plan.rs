@@ -44,6 +44,9 @@ pub struct Plan {
     pub full_level_s: f64,
     /// The same exposure as seconds at the ceiling, which a budget is stated in.
     pub ceiling_s: f64,
+    /// The most the closing survey may add to `time_s` when the article needs time to come
+    /// back and the budget allows it.
+    pub closing_extra_s: f64,
     /// The most the run may come to, in the same seconds.
     pub budget_s: f64,
     /// Monitor gauges with no response limit.
@@ -113,7 +116,10 @@ impl Plan {
         for &db in &cfg.ladder_db {
             rows.push(row(PlanPart::Level(db), ceiling_db + db, time, dose));
         }
-        rows.push(survey(PlanPart::ClosingSurvey));
+        let closing = survey(PlanPart::ClosingSurvey);
+        let more = cfg.survey.most_closings(closing.time_s) - 1;
+        let closing_extra_s = more as f64 * closing.time_s;
+        rows.push(closing);
         let full_level_s: f64 = rows.iter().map(|r| r.full_level_s).sum();
         let ceiling_s = full_level_s * 10f64.powf(-ceiling_db / 10.0);
 
@@ -175,6 +181,7 @@ impl Plan {
             rows,
             full_level_s,
             ceiling_s,
+            closing_extra_s,
             budget_s: cfg.exposure_budget_s.unwrap_or(BUDGET_OF_PLAN * ceiling_s),
             monitors_without_limit: bare,
             warnings,

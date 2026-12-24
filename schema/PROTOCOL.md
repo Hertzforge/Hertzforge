@@ -9847,6 +9847,7 @@ configuration has errors.
 | `rows` | What will be played, in order (below) |
 | `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
 | `monitors_without_limit` | Monitor channels with no response limit |
+| `longest_s` | `time_s` with the longest wait for the article after the climb: the closing survey repeated for up to 300 seconds of drive (three surveys at least). The exposure budget can end the wait sooner. Half steps and repeated levels are in neither figure |
 
 A row is `part` (`opening_survey_1`, `opening_survey_2`, `level`, `closing_survey`), `level_db` (dB
 under the ceiling; null for a survey), `response_db` and `response_percent` (against the highest
@@ -9876,7 +9877,7 @@ again after each burst. A level that has been played keeps the last one.
 | `ceiling` | `percent`, and `changed`: null, or `{"by","reason","at_unix"}` of the person who set it |
 | `protections` | The three protections, below |
 | `progress` | `next_db`: the lowest planned level not yet measured, dB under the ceiling, or null; `levels_done` and `levels_planned`; `driven_s`: seconds the drives have been on in finished parts; `left_s`: the plan's seconds not yet played |
-| `clock` | `started_unix`, null before the start; `elapsed_s`, the time since then with every hold and pause in it, at rest once the run has ended; `driven_s`, as in `progress` and with the burst that is playing; `left_s`, seconds of drive to come: the rest of the burst playing, every burst in `upcoming` and the surveys left |
+| `clock` | `started_unix`, null before the start; `elapsed_s`, the time since then with every hold and pause in it, at rest once the run has ended; `driven_s`, as in `progress` and with the burst that is playing; `left_s`, seconds of drive to come: the rest of the burst playing, every burst in `upcoming` and the surveys left. One closing survey is counted until one did not match, and from then on the most its repeats may still take. `progress.left_s` counts it alike |
 | `playing` | The burst in progress, below. Null between bursts, in a survey and at a hold |
 | `next` | The next burst as the model in hand predicts it, below, while the climb stands between two bursts. Null otherwise |
 | `upcoming` | The bursts still to come, in order, half steps and levels tried again included: `asked_db`, `response_db`, `kind`. The one that is playing is not in it |

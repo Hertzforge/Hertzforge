@@ -706,6 +706,8 @@ fn a_structure_that_softens_and_comes_back_is_not_called_changed() {
 /// closing survey at the second, and the survey itself keeps it a little soft.
 #[test]
 fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
+    let mut most_left: f64 = 0.0;
+    let mut one = 0.0;
     for fraction in [0.04, 0.05, 0.06, 0.08, 0.1] {
         let b = Bench::new(&format!("early-{fraction}"), configuration(), |_| {
             Box::new(|_, _| {})
@@ -715,9 +717,17 @@ fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
             .unwrap();
         b.run.start("Test".into()).unwrap();
         let end = Instant::now() + Duration::from_secs(120);
-        while b.run.view().state != "finished" {
+        loop {
             assert!(Instant::now() < end);
-            if b.run.view().state == "held" {
+            let v = b.run.view();
+            if v.state == "finished" {
+                break;
+            }
+            if v.json["part"] == "closing_survey" {
+                most_left = most_left.max(v.json["clock"]["left_s"].as_f64().unwrap());
+            }
+            if v.state == "held" {
+                drop(v);
                 // It may have been released between the two looks.
                 let _ = b.run.release(Release::Continue, "Go on".into(), "A".into());
             }
@@ -732,6 +742,16 @@ fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
         );
         assert!(back || fraction > 0.06, "{fraction}: {closing}");
         assert!(closing["surveys"].as_u64().unwrap() > 2, "{closing}");
-        assert!(closing["after_s"].as_f64().unwrap() < 300.0, "{closing}");
+        let waited = closing["after_s"].as_f64().unwrap();
+        assert!(waited < 300.0, "{closing}");
+        let plan = &v["plan"];
+        let last = plan["rows"].as_array().unwrap().last().unwrap();
+        one = last["time_s"].as_f64().unwrap();
+        let more = plan["longest_s"].as_f64().unwrap() - plan["time_s"].as_f64().unwrap();
+        assert!(more > waited && more + one <= 300.0, "{more} {one}");
     }
+    assert!(
+        most_left > 10.0 * one,
+        "the wait is on the clock: {most_left}"
+    );
 }

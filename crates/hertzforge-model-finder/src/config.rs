@@ -80,6 +80,17 @@ pub struct SurveySettings {
     pub closing_allowance_s: f64,
 }
 
+/// The closing surveys the time allowance covers when each of them is long.
+const LEAST_CLOSINGS: usize = 3;
+
+impl SurveySettings {
+    /// The most closing surveys that are taken when one takes `survey_s` seconds.
+    pub fn most_closings(&self, survey_s: f64) -> usize {
+        let fit = self.closing_allowance_s / survey_s.max(f64::MIN_POSITIVE);
+        (fit as usize).max(LEAST_CLOSINGS)
+    }
+}
+
 /// The limit on the measured response at every line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeasuredLimit {
