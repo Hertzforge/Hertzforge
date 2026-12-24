@@ -156,7 +156,7 @@ def test_every_test_and_module_starts_from_one_rule():
                 'classical_shock': 'shock', 'srs': 'shock', 'twr': 'transient',
                 'mimo_shock': 'mimo_shock', 'mimo_sine': 'sine', 'mimo_twr': 'transient',
                 'mimo_mixed': 'mixed_mode', 'explorer': 'explorer', 'recorder': 'recorder',
-                'playback': 'signals', 'modal_test': 'modal'}
+                'playback': 'signals', 'modal_test': 'modal', 'model_finder': 'modal'}
     assert {test: reports.default_template(empty, 'acquire', test) for test in MODULES} == expected
     assert reports.default_template(empty, 'acquire') == 'modal'
     modules = {m: reports.default_template(empty, m) for m in get_args(Workspace)}

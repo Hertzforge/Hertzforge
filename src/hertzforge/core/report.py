@@ -3811,14 +3811,14 @@ def signals_template(objects: Mapping[str, Any],
 #: A multiple-input sine, transient or mixed run is reported as its
 #: single-input counterpart is (its controls against their references),
 #: since no template reads those runs' matrices yet. A Playback run is its
-#: time histories, as Signals reports them; a Modal Test's FRFs are
-#: reported as the modal fit reports them.
+#: time histories, as Signals reports them; a Modal Test's FRFs, and a
+#: Model Finder's, are reported as the modal fit reports them.
 TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
                   'mixed': 'mixed_mode', 'classical_shock': 'shock', 'srs': 'shock',
                   'twr': 'transient', 'mimo_shock': 'mimo_shock',
                   'mimo_sine': 'sine', 'mimo_twr': 'transient', 'mimo_mixed': 'mixed_mode',
                   'explorer': 'explorer', 'recorder': 'recorder', 'playback': 'signals',
-                  'modal_test': 'modal'}
+                  'modal_test': 'modal', 'model_finder': 'modal'}
 
 #: the binding of the project's run record
 RUN_RECORD = '@basis:RunRecord'

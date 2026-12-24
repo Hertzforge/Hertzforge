@@ -1842,7 +1842,7 @@ the name a run's manifest gives it, `classical_shock` for Classical Shock). Each
 starts from its own: Geometry's is `model`, Specify's `specify`, Signals' `signals`, Simulate's
 `random`. A test starts from the template its runs are reported in (`core.report.TEST_TEMPLATES`):
 MIMO Sine from `sine`, MIMO TWR from `transient`, MIMO Mixed from `mixed_mode`, SRS from `shock`,
-Playback from `signals`, Modal Test from `modal`. A project holding a run record starts from `run`,
+Playback from `signals`, Modal Test and Model Finder from `modal`. A project holding a run record starts from `run`,
 except from Geometry, Specify and Signals; anything else starts from `modal`. A `module` that is
 not a workspace, or a `test` that is not a test, is refused.
 
