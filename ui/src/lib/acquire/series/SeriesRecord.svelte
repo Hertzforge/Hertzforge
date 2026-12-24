@@ -4,7 +4,7 @@
 		import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesFound from './SeriesFound.svelte';
 	import type { SeriesStore } from './seriesStore.svelte';
-	import { actorWords, decisionTitle, hasFound, says, STEP_WORDS } from './seriesWords';
+	import { actorWords, decisionTitle, hasFound, says, shortHashes, STEP_WORDS } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -37,7 +37,7 @@
 							<td>{decisionTitle(e.rule)}</td>
 							<td>{actorWords(e.by)}{#if e.seat && e.seat !== actorWords(e.by)}<div class="aq-small">At {e.seat}</div>{/if}</td>
 							<td class="did">
-								{says(e.did)}
+								{shortHashes(says(e.did))}
 								{#if e.reason}<div class="aq-small">Reason given: {e.reason}</div>{/if}
 								{#if hasFound(e.saw)}<details><summary>What it saw</summary><SeriesFound saw={e.saw} /></details>{/if}
 								{#if e.test !== null && kept.get(e.test) === e.seq}<SeriesCurves {series} test={e.test} revision={String(e.seq)} open={false} />{/if}

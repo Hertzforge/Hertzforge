@@ -794,6 +794,48 @@ async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
     b.assert_events(&c);
 }
 
+/// A setup holds its reference by channel: on a table with two gauges changed over, the check
+/// finds each place as the model has it, and the levels signed for one would go to the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed() {
+    let b = Bench::new("places", &["step", "step"]).await;
+    let (mut c, _a) = b.service(0).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
+    let set = |over: bool| {
+        let mut r = rows();
+        if over {
+            (r[0]["node"], r[1]["node"]) = (json!(2), json!(1));
+        }
+        r
+    };
+    let table = c.ok("channels.get", json!({})).await;
+    let over = json!({"revision": table["revision"], "channels": set(true)});
+    c.ok("channels.set", over).await;
+    let go = json!({"choice": "go_on", "reason": "The gauge was read again", "operator": PERSON});
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "revision_changed", "{s}");
+    assert_eq!(s["stop"]["test"], "Life 2");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(
+        why.contains("channel 1 was signed at 1X+ and is at 2X+; channel 2 was signed at 2X+"),
+        "{why}"
+    );
+    let ran = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
+    let table = c.ok("channels.get", json!({})).await;
+    let back = json!({"revision": table["revision"], "channels": set(false)});
+    c.ok("channels.set", back).await;
+    let again = json!({"choice": "again", "reason": "The table was put back", "operator": PERSON});
+    c.ok("series.release", again).await;
+    let s = rests(&mut c).await;
+    assert_ne!(s["stop"]["rule"], "revision_changed", "{s}");
+    let now = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
+    assert_ne!(ran, now, "Life 2 ran only once the table was put back");
+    b.assert_events(&c);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() {
     let b = Bench::new("agent", &["step"]).await;

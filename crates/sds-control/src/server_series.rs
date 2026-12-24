@@ -579,6 +579,7 @@ impl Service {
             })
             .await
             .map_err(bad)?;
+            let places = self.series_places(raw).await;
             let shown = sheet::Shown {
                 setup: &setup,
                 curves: &curves.map_err(bad)?,
@@ -588,9 +589,39 @@ impl Service {
                     u.map_or_else(String::new, |(_, u)| u.clone())
                 },
             };
-            tests.push(sheet::of_test(given, i, kept, &shown));
+            let mut test = sheet::of_test(given, i, kept, &shown);
+            test["places"] = places;
+            tests.push(test);
         }
         Ok(sheet::whole(runner.given(), tests))
+    }
+
+    /// Where the channel table has each channel of `setup` now. A setup holds its reference and
+    /// its limits by channel, and a person signs them by place.
+    async fn series_places(&self, setup: &Value) -> Value {
+        let inner = self.inner.lock().await;
+        let used = setup["channels"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values());
+        let mut used: Vec<u64> = used
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|c| c["channel"].as_u64())
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        let rows = &inner.table.table.channels;
+        used.into_iter()
+            .map(|c| {
+                let row = rows.iter().find(|r| u64::from(r.index) == c);
+                let at = row.and_then(|r| {
+                    let node = r.analysis.node?;
+                    Some(format!("{node}{}", r.analysis.direction.as_str()))
+                });
+                json!({"channel": c, "place": at})
+            })
+            .collect()
     }
 
     /// A series is carried out on the simulator, and never beside a sequence.
@@ -1664,6 +1695,16 @@ impl Service {
             }
             Act::ReadRevision { test } => {
                 let i = place(test);
+                let signed = self.series_slot().loaded.as_ref().and_then(|l| {
+                    let setup = &l.runner.kept(i)?.tailored.setup;
+                    Some((setup.clone(), l.runner.signed_places(test)?.clone()))
+                });
+                if let Some((setup, was)) = signed {
+                    let why = moved_words(&was, &self.series_places(&setup).await);
+                    if let Some(why) = why {
+                        return Outcome::Replaced { why };
+                    }
+                }
                 read(move || revision(parts.revision(&at, i))).await
             }
             Act::Predict {
@@ -2326,6 +2367,36 @@ fn name_of(names: &[(u32, String)], channel: u32) -> String {
         .iter()
         .find(|(c, _)| *c == channel)
         .map_or_else(|| format!("channel {channel}"), |(_, n)| n.clone())
+}
+
+/// Which channels are not where they were signed at, or none.
+fn moved_words(signed: &Value, now: &Value) -> Option<String> {
+    let at = |v: &Value| v.as_str().unwrap_or("no place").to_owned();
+    let moved: Vec<String> = signed
+        .as_array()?
+        .iter()
+        .filter_map(|s| {
+            let here = now
+                .as_array()?
+                .iter()
+                .find(|n| n["channel"] == s["channel"])?;
+            (here["place"] != s["place"]).then(|| {
+                format!(
+                    "channel {} was signed at {} and is at {}",
+                    s["channel"],
+                    at(&s["place"]),
+                    at(&here["place"])
+                )
+            })
+        })
+        .collect();
+    (!moved.is_empty()).then(|| {
+        format!(
+            "The channel table is not as it was when the tests were signed: {}. Put it back, or \
+             have the test tailored and signed again.",
+            moved.join("; ")
+        )
+    })
 }
 
 fn revision(r: Result<crate::series::Tailored, String>) -> Outcome {

@@ -888,4 +888,5 @@ sds-control             src/series_predict.rs                 an_abort_line_move
 sds-control             tests/series_rules.rs                  both_signatures_by_one_person_are_refused_or_said  authority  a series that needs two people is not armed by one, and one that takes one says so
 sds-control             tests/series_rules.rs                  a_member_nobody_here_knows_is_refused_by_name  checked-input  a series or policy with a member the service does not know is refused, so nothing is signed that it does not enforce
 sds-control             tests/series_service.rs                what_a_test_will_play_is_shown_in_engineering_units_before_the_first_signature  arm-gate  a series with a test that cannot be shown cannot be signed
+sds-control             tests/series_service.rs                a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed  arm-gate  a series drives no level at another place than it was signed for
 sds-control             tests/series_service.rs                a_signature_can_be_declined_and_a_series_put_down  authority  a series a person declined or put down drives nothing, and only a person does either

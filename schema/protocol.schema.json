@@ -3367,9 +3367,17 @@
         "tests": {
           "type": "array", "minItems": 1,
           "items": {
-            "type": "object", "required": ["test", "rows", "notes"], "additionalProperties": false,
+            "type": "object", "required": ["test", "rows", "notes", "places"], "additionalProperties": false,
             "properties": {
               "test": {"type": "string", "minLength": 1},
+              "places": {
+                "type": "array",
+                "description": "Where the channel table has each channel of the test. A test does not run on a table that has one elsewhere than it was signed at.",
+                "items": {
+                  "type": "object", "required": ["channel", "place"], "additionalProperties": false,
+                  "properties": {"channel": {"type": "integer", "minimum": 0}, "place": {"type": ["string", "null"]}}
+                }
+              },
               "rows": {
                 "type": "array", "minItems": 1,
                 "items": {

@@ -98,6 +98,10 @@ pub enum Outcome {
     Tailored {
         revision: Tailored,
     },
+    /// The channel table has a channel of the test elsewhere than it was signed at.
+    Replaced {
+        why: String,
+    },
     /// Specify gave no revision, or it cannot be read.
     NoRevision {
         why: String,
@@ -551,6 +555,17 @@ impl Runner {
     }
 
     /// Who gave the first signature.
+    /// Where each channel of `test` was when a person last signed its exact revision.
+    pub fn signed_places(&self, test: &str) -> Option<&Value> {
+        let signed = self.m.signatures.iter().rev();
+        signed
+            .filter(|s| s.phase == Phase::Setups)
+            .filter_map(|s| s.sheet["tests"].as_array())
+            .find_map(|tests| tests.iter().find(|t| t["test"] == test))
+            .map(|t| &t["places"])
+            .filter(|p| p.is_array())
+    }
+
     fn first_signer(&self) -> Option<&str> {
         let first = self.m.signatures.iter().find(|s| s.phase == Phase::Series);
         first.map(|s| s.by.as_str())
@@ -980,6 +995,9 @@ impl Runner {
                     format!("The revision cannot be read: {why}"),
                 )
             }
+            (Step::CheckBefore(_), Outcome::Replaced { why }) if self.m.part == Part::First => {
+                stops(Rule::RevisionChanged, why)
+            }
             (Step::CheckBefore(i), Outcome::Tailored { revision })
                 if self.m.part == Part::First =>
             {
@@ -1098,7 +1116,9 @@ impl Runner {
             None if own => Does::Goes(Rule::ModelCurrent, format!("uses model {hash}")),
             None => Does::Goes(
                 Rule::ModelOtherUnit,
-                format!("uses model {hash} of another unit; every test starts in Step"),
+                format!(
+                    "uses model {hash} of another unit; every test climbs its own start-up levels"
+                ),
             ),
         }
     }

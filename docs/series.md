@@ -217,6 +217,10 @@ A series with a test the service cannot show this way cannot be signed: `not_sho
 has changed by the time it is signed, for example because the channel table was edited, the signature is
 refused `not_what_is_signed` and the sheet is made again. The sheet is kept with the signature.
 
+A setup holds its reference and its limits by channel, and a person signs them by the place of each gauge.
+So where each channel was is kept too (`places`), and before each test the channel table is compared with
+it: a channel that is elsewhere now stops the series (`revision_changed`) with nothing driven.
+
 **A signature can be declined** (`series.decline`), with a name and, if the person likes, a reason. The first one
 declined ends the series and nothing is driven. The second one stops it: for the whole, or for one test,
 which may then be tailored again or left out. **A series can be put down** (`series.unload`) whenever it is
@@ -305,7 +309,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `tailored_refused` | tailor | The revision does what no acceptance allows (below) | Stops | `end`, `leave_out`, `again` |
 | `not_tailored` | tailor | Specify gave no revision | Stops | `end`, `leave_out`, `again` |
 | `revision_as_signed` | check_before | The revision read now is the signed one | Goes on to the check | |
-| `revision_changed` | check_before | It is not, or it cannot be read | Stops | `end`, `leave_out`, `tailor_again`, `again` |
+| `revision_changed` | check_before | It is not, it cannot be read, or the channel table has a channel of the test elsewhere than it was signed at | Stops | `end`, `leave_out`, `tailor_again`, `again` |
 | `before_current` | check_before | Current | Runs the test in its signed start mode, or in Step where a rule above or after the last test says so | |
 | `before_drifted_step` | check_before | Drifted, and the series says `step` | Runs the test in Step | |
 | `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `end`, `leave_out`, `again`, `go_on` |

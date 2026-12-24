@@ -731,6 +731,14 @@ try {
 	await until(a, 'the stop for the gauge', async (p) => (await stateOf(p)) === 'stopped', 60_000);
 	check('a gauge moved stops the series before anything is driven', true, `${await attr(a, 'series-stop', 'data-rule')}: ${await text(a, 'stop-why')}`);
 	await shot(a, '26_gauge_moved');
+	// The two gauges change places: the station takes that, and the check has to see it.
+	await restation(a, BRACKET, ROWS.map((r) => (r.index <= 2 ? { ...r, node: 3 - r.node } : r)));
+	const seen = await text(a, 'series-stops');
+	await release(a, 'again', 'Another place for the gauge', undefined);
+	await until(a, 'the stop for the table', async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== seen, 180_000);
+	const rule = await attr(a, 'series-stop', 'data-rule');
+	check('gauges that changed places on the table stop the series before anything is driven', rule === 'revision_changed' && /was signed at/.test(await text(a, 'stop-why')), `${rule}: ${await text(a, 'stop-why')}`);
+	await shot(a, '28_gauges_swapped');
 	await restation(a, BRACKET);
 	const stops = await text(a, 'series-stops');
 	await release(a, 'again', 'The gauge is back in its place', undefined);

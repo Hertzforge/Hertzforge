@@ -3,7 +3,7 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:7a6a798a6cf6895b47a474cd1d638b68742016098a9d84b359f9c4799f37c96d is read. Nothing is driven before the second signature."
+    "The stored model sha256:792866ddf4940ca0c095d00265b2547aafbc214154ebd0bc6f3284308d162b59 is read. Nothing is driven before the second signature."
   ],
   "tests": [
     {
@@ -98,6 +98,44 @@
           "name": "Pass condition as written",
           "text": "within 3 dB"
         }
+      ],
+      "places": [
+        {
+          "channel": 1,
+          "place": "1X+"
+        },
+        {
+          "channel": 2,
+          "place": "2X+"
+        },
+        {
+          "channel": 3,
+          "place": "3X+"
+        },
+        {
+          "channel": 4,
+          "place": "4X+"
+        },
+        {
+          "channel": 5,
+          "place": "5Z+"
+        },
+        {
+          "channel": 6,
+          "place": "6Z+"
+        },
+        {
+          "channel": 7,
+          "place": "7Z+"
+        },
+        {
+          "channel": 8,
+          "place": "8Z+"
+        },
+        {
+          "channel": 9,
+          "place": "9X+"
+        }
       ]
     },
     {
@@ -187,6 +225,44 @@
         {
           "name": "Pass condition as written",
           "text": "within 3 dB"
+        }
+      ],
+      "places": [
+        {
+          "channel": 1,
+          "place": "1X+"
+        },
+        {
+          "channel": 2,
+          "place": "2X+"
+        },
+        {
+          "channel": 3,
+          "place": "3X+"
+        },
+        {
+          "channel": 4,
+          "place": "4X+"
+        },
+        {
+          "channel": 5,
+          "place": "5Z+"
+        },
+        {
+          "channel": 6,
+          "place": "6Z+"
+        },
+        {
+          "channel": 7,
+          "place": "7Z+"
+        },
+        {
+          "channel": 8,
+          "place": "8Z+"
+        },
+        {
+          "channel": 9,
+          "place": "9X+"
         }
       ]
     }

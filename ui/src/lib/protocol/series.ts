@@ -121,7 +121,8 @@ export interface SeriesPolicyWords {
 export interface SeriesSheet {
 	article: string[];
 	model: string[];
-	tests: { test: string; rows: SeriesWords[]; notes: SeriesNote[] }[];
+	/** `places`: where the channel table has each channel of the test. */
+	tests: { test: string; rows: SeriesWords[]; notes: SeriesNote[]; places: { channel: number; place: string | null }[] }[];
 	policy: SeriesPolicyWords;
 	gates: string[];
 	/** What always stops the series, whatever the terms say. */
