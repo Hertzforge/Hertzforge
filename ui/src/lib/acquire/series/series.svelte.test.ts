@@ -454,6 +454,12 @@ describe('a stop', () => {
 });
 
 describe('the bar', () => {
+	it('says that nothing is left to stop once the series is over', async () => {
+		const html = (await board({ ...second(), state: 'completed', to_sign: null } as SeriesStatus)).html();
+		expect(words(part(html, 'series-stop-words'))).toContain('The series is over');
+		expect(words(part(html, 'series-stop-words'))).not.toContain('can go on');
+	});
+
 	it('keeps Stop in reach of everybody while a step runs, and says what it does', async () => {
 		const html = (await board({ ...second(), state: 'running', to_sign: null }, AGENT_HOLDS)).html();
 		expect(html).toMatch(/aria-disabled="false"[^>]*data-testid="series-stop-act"/);

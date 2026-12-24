@@ -1759,7 +1759,8 @@ export class ReportState {
 			const res = await this.app.analysis.request<OpResult>('op.run', { op: 'project.series_report', params: { path } });
 			if (!res.project) return;
 			this.app.project.apply(res.project);
-			const made = res.project.objects.find((o) => !before.has(o.name));
+			// Its curves are put into the project before it.
+			const made = res.project.objects.find((o) => o.kind === 'report' && !before.has(o.name));
 			if (made) await this.load(made.name);
 		});
 		return this.error;

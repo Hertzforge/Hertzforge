@@ -1369,6 +1369,22 @@ describe("a report's Print", () => {
 	});
 });
 
+describe('the report of a test series', () => {
+	it('opens the report, and not a curve that was put into the project for it', async () => {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=none'));
+		const object = (name: string, kind: string) => ({ name, kind, records: 1, groups: [], verbs: [] });
+		const project = { ...summary, objects: [object('Life 1, as issued', 'spectrum'), object('Test Series, Bracket', 'report')] };
+		const opened: string[] = [];
+		vi.spyOn(app.analysis, 'request').mockImplementation((async (method: string, params: { name?: string }) => {
+			if (method === 'op.run') return { views: [], project };
+			if (params?.name) opened.push(params.name);
+			return {};
+		}) as never);
+		await app.report.ofSeries('/data/series/one');
+		expect(new Set(opened)).toEqual(new Set(['Test Series, Bracket']));
+	});
+});
+
 describe('open, import and save in a browser', () => {
 	function browser(answer: (method: string, params: Record<string, unknown>) => unknown) {
 		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=none'));

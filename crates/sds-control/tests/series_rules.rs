@@ -552,6 +552,7 @@ fn script_for(rule: Rule) -> (Value, Script) {
             e["kind"] = json!("closing");
             (one, s().with("after A", checked(e)))
         }
+        Rule::BeforeFailed => (one, s().with("before A", failed())),
         Rule::StepFailed => (one, s().with("predict A", failed())),
         // Played by hand: nothing the station answers makes it.
         Rule::PersonStopped | Rule::RevisionDeclined | Rule::SigningDeclined => (one, s()),
@@ -598,7 +599,7 @@ fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
         table.push(json!({
             "rule": name,
             "step": match rule {
-                Rule::StepFailed => Some("any but run"),
+                Rule::StepFailed => Some("any but check_before and run"),
                 Rule::PersonStopped | Rule::SeatLost => Some("any"),
                 _ => made[0].kind.as_deref(),
             },
@@ -1927,7 +1928,7 @@ fn a_series_saved_and_restored_between_steps_goes_the_same_way() {
 fn a_restart_during_a_step_stops_there_and_a_run_is_not_taken_as_done() {
     for (during, rule) in [
         ("tailor A", Rule::StepFailed),
-        ("before A", Rule::StepFailed),
+        ("before A", Rule::BeforeFailed),
         ("run A", Rule::RunEnded),
     ] {
         let mut r = started(&series(&["A"]));

@@ -576,7 +576,7 @@ pub fn always_stops(rule: Rule) -> Option<&'static str> {
         Rule::RunHeld => "A test holds for a person at its start.",
         Rule::RunEnded => "A test ends early, or an abort ends it.",
         Rule::RunAbove => "A test started higher than it was allowed.",
-        Rule::StepFailed => "A step cannot be carried out.",
+        Rule::StepFailed | Rule::BeforeFailed => "A step cannot be carried out.",
         Rule::PersonStopped => "Somebody asks for a stop.",
         Rule::SeatLost => "Nobody is in control when a step is due.",
         Rule::RevisionDeclined | Rule::SigningDeclined => "A person does not sign.",

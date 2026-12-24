@@ -859,7 +859,10 @@ impl Runner {
         let asked = asked_by.filter(|_| {
             matches!(
                 does,
-                Does::Stops(Rule::RunEnded | Rule::StepFailed | Rule::ModelEnded, _)
+                Does::Stops(
+                    Rule::RunEnded | Rule::StepFailed | Rule::BeforeFailed | Rule::ModelEnded,
+                    _
+                )
             )
         });
         if let (Some(by), Does::Stops(_, why)) = (&asked, &mut does) {
@@ -919,6 +922,8 @@ impl Runner {
             (Step::Run(_), Outcome::Failed { why }) => {
                 stops(Rule::RunEnded, format!("The run's end is not known: {why}"))
             }
+            // The test has not begun, so it can be left out.
+            (Step::CheckBefore(_), Outcome::Failed { why }) => stops(Rule::BeforeFailed, why),
             (_, Outcome::Failed { why }) => stops(Rule::StepFailed, why),
             (_, Outcome::Unattended { why }) => stops(Rule::SeatLost, why),
             (Step::Model, Outcome::Model(m)) => self.judge_model(m),
@@ -2072,6 +2077,7 @@ impl Runner {
                         r.m.ends[i] = TestEnd::EndNotKnown;
                         Rule::RunEnded
                     }
+                    Step::CheckBefore(_) => Rule::BeforeFailed,
                     _ => Rule::StepFailed,
                 };
                 let why = "The service restarted during this step, and its end is not known.";

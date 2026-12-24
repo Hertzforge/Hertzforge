@@ -45,6 +45,7 @@
 	const status = $derived(series.status);
 	const lost = $derived(!series.connected && series.loaded);
 	const mark = $derived(lost ? { word: `Connection Lost. Last Known: ${STATE_WORDS[series.state].word}`, mark: 'stopped' as const } : series.stopping ? { word: 'Stopping', mark: 'stopping' as const } : STATE_WORDS[series.state]);
+	const over = $derived(series.state === 'completed' || series.state === 'ended');
 	const seat = $derived(acq.session?.controller ?? null);
 	const canClaim = $derived(acq.connected && !acq.isController && (acq.asksBack || !seat || !seat.present));
 	const seatFeed = agentSeatFeed();
@@ -175,7 +176,7 @@
 					{#if mimo.isLive}
 						<button class="btn" data-testid="series-watch" onclick={() => tests.choose('mimo_random')} title="The run's own screen. The top bar comes back here.">Watch the Run</button>
 					{/if}
-					<p class="says" data-testid="series-stop-words">{series.stopping ? 'Stopping. The test under way ramps down, or the step ends, and then the series waits for a person.' : STOP_WORDS}</p>
+					<p class="says" data-testid="series-stop-words">{series.stopping ? 'Stopping. The test under way ramps down, or the step ends, and then the series waits for a person.' : over ? 'The series is over, and nothing is left to stop.' : STOP_WORDS}</p>
 					<div class="ends">
 						<button class="btn stop" class:off={!!stopWhy} aria-disabled={!!stopWhy} title={stopWhy ?? undefined} data-testid="series-stop-act" onclick={() => !stopWhy && series.stop()}>
 							<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>

@@ -317,6 +317,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `before_burst_again` | check_before | Not Judged (Burst), the first time | Has the check repeated, once | |
 | `before_burst` | check_before | Not Judged (Burst), again | Stops | `end`, `leave_out`, `again` |
 | `before_not_this` | check_before | The entry is of another model, unit, source or kind of check, or is not newer than the last one | Stops | `end`, `leave_out`, `again` |
+| `before_failed` | check_before | The check could not be carried out, somebody stopped it, or the service restarted during it. Nothing of the test has been driven but the check | Stops | `end`, `leave_out`, `again` |
 | `run_completed` | run | The run completed and every recipe passed | Goes on to the check after | |
 | `run_recipe` | run | The run completed and a pass condition was not met | Stops | `end`, `again`, `go_on` |
 | `run_not_judged` | run | The run completed, no pass condition is known to have failed, and one could not be judged: its record does not settle it, no judgment exists yet for the module, or a recipe gave no verdict | Stops | `end`, `again`, `go_on` |
@@ -336,7 +337,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `after_burst_again` | check_after | Not Judged (Burst), the first time | Has the check repeated, once | |
 | `after_burst` | check_after | Not Judged (Burst), again | Stops | `end`, `again`, `go_on` |
 | `after_not_this` | check_after | As `before_not_this` | Stops | `end`, `again` |
-| `step_failed` | any but run | The step could not be carried out, or the service restarted during it | Stops | `end`, `again` |
+| `step_failed` | any but check_before and run | The step could not be carried out, or the service restarted during it | Stops | `end`, `again` |
 | `person_stopped` | any | Somebody asked for a stop, and the step under way ended with nothing else to stop for, or the service restarted between two steps | Stops | `end`, `resume` |
 | `seat_lost` | any | Nobody was in control when a step was due | Stops. Nothing is driven | `end`, `resume` |
 | `revision_declined` | tailor | A person did not sign this test's revision | Stops | `end`, `leave_out`, `tailor_again`, `go_on` |

@@ -157,11 +157,27 @@ fn doing(method: &str) -> &'static str {
     }
 }
 
+/// What a refusal says, or each error of a setup that was found wrong: the person at a stop
+/// is not at the setup's own screen, where they are listed.
+fn said_of(e: &MethodError) -> String {
+    let errors = e.detail.as_ref().and_then(|d| d["errors"].as_array());
+    let each: Vec<&str> = errors
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["message"].as_str())
+        .collect();
+    if each.is_empty() {
+        e.message.clone()
+    } else {
+        each.join(" ")
+    }
+}
+
 fn words(method: &str, e: &MethodError) -> String {
     match e.reason {
         // A reloaded page is enough for this one, and the person who reads it can put it right.
         Some("not_controller") => LOST.to_owned(),
-        Some(_) => format!("{} was refused: {}", doing(method), e.message),
+        Some(_) => format!("{} was refused: {}", doing(method), said_of(e)),
         None => format!("{} failed: {}", doing(method), e.message),
     }
 }
@@ -2425,6 +2441,20 @@ mod tests {
                 assert!(!said.starts_with("Reading"), "{method}: {said}");
             }
         }
+    }
+
+    #[test]
+    fn a_setup_that_is_refused_says_each_error_of_it() {
+        let found = json!({"errors": [{"reason": "a", "message": "No gauge at 2X+."},
+                                      {"reason": "b", "message": "Drive 5 is off."}],
+                           "warnings": [{"reason": "c", "message": "Only a warning."}]});
+        assert_eq!(
+            words(
+                "mimo_random.setup",
+                &refused("setup_invalid", "It has 2 errors.").with_detail(found)
+            ),
+            "Applying the test's setup was refused: No gauge at 2X+. Drive 5 is off."
+        );
     }
 
     #[tokio::test]

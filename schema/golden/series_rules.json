@@ -178,6 +178,15 @@
     ]
   },
   {
+    "rule": "before_failed",
+    "step": "check_before",
+    "choices": [
+      "end",
+      "leave_out",
+      "again"
+    ]
+  },
+  {
     "rule": "run_completed",
     "step": "run",
     "choices": []
@@ -327,7 +336,7 @@
   },
   {
     "rule": "step_failed",
-    "step": "any but run",
+    "step": "any but check_before and run",
     "choices": [
       "end",
       "again"

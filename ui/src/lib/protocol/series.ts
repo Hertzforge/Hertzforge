@@ -12,7 +12,7 @@ export const SERIES_RULES = [
 	'model_current', 'model_other_unit', 'model_closing', 'model_abrupt', 'model_not_the_one', 'model_ended',
 	'tailored_inside', 'tailored_for_person', 'tailored_refused', 'not_tailored', 'revision_as_signed', 'revision_changed',
 	'before_current', 'before_drifted_step', 'before_drifted', 'before_compared_step', 'before_compared', 'before_alarm',
-	'before_changed', 'before_setup_fault', 'before_burst_again', 'before_burst', 'before_not_this', 'run_completed',
+	'before_changed', 'before_setup_fault', 'before_burst_again', 'before_burst', 'before_not_this', 'before_failed', 'run_completed',
 	'run_recipe', 'run_not_judged', 'run_not_started', 'run_held', 'run_ended', 'run_above', 'after_current', 'after_drifted_step',
 	'after_drifted', 'after_compared_step', 'after_compared', 'after_alarm', 'after_changed', 'after_changed_during', 'after_setup_fault',
 	'after_burst_again', 'after_burst', 'after_not_this', 'step_failed', 'person_stopped',

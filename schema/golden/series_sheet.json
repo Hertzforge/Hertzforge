@@ -3,7 +3,7 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:0db951a5ebf29d3501d80bb6938d8a6b26d662f3ad8d2d0f2c8c26efb7ccdb23 is read. Nothing is driven before the second signature."
+    "The stored model sha256:7a6a798a6cf6895b47a474cd1d638b68742016098a9d84b359f9c4799f37c96d is read. Nothing is driven before the second signature."
   ],
   "tests": [
     {
@@ -245,13 +245,13 @@
     "A gauge has moved, been added or is missing.",
     "A check cannot be judged twice running.",
     "A check is not of the test it stands beside.",
+    "A step cannot be carried out.",
     "A test does not meet a pass condition.",
     "A pass condition of a test cannot be judged.",
     "A test does not start.",
     "A test holds for a person at its start.",
     "A test ends early, or an abort ends it.",
     "A test started higher than it was allowed.",
-    "A step cannot be carried out.",
     "Somebody asks for a stop.",
     "Nobody is in control when a step is due.",
     "A person does not sign."

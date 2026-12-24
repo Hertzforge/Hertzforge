@@ -97,6 +97,7 @@ export const RULE_WORDS: Record<SeriesRule, string> = {
 	before_burst_again: 'The Check Before Is Repeated Once',
 	before_burst: 'The Check Before Could Not Be Judged',
 	before_not_this: 'The Check Before Is Not of This Test',
+	before_failed: 'The Check Before Could Not Be Carried Out',
 	run_completed: 'The Test Completed and Passed',
 	run_recipe: 'A Pass Condition Was Not Met',
 	run_not_judged: 'A Pass Condition Was Not Judged',

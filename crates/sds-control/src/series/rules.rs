@@ -106,6 +106,7 @@ rules! {
     BeforeBurstAgain "before_burst_again" [];
     BeforeBurst "before_burst" [End, LeaveOut, Again];
     BeforeNotThis "before_not_this" [End, LeaveOut, Again];
+    BeforeFailed "before_failed" [End, LeaveOut, Again];
     RunCompleted "run_completed" [];
     RunRecipe "run_recipe" [End, Again, GoOn];
     RunNotJudged "run_not_judged" [End, Again, GoOn];

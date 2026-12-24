@@ -579,7 +579,7 @@ try {
 	await restation(a, MOVED);
 	await release(a, 'go_on', 'The levels were read by hand', 'Believed untouched');
 	await stoppedBy(a, 'before_changed');
-	check('the check before the second test reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /Gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
+	check('the check before the second test reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /The gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
 	check('only the releases of that rule are offered', (await releases(a)) === 'end leave_out again go_on', await releases(a));
 	check('and none is chosen, the most cautious first', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true');
 	await shot(a, '10_stopped_changed');
@@ -732,10 +732,14 @@ try {
 	check('a gauge moved stops the series before anything is driven', true, `${await attr(a, 'series-stop', 'data-rule')}: ${await text(a, 'stop-why')}`);
 	await shot(a, '26_gauge_moved');
 	await restation(a, BRACKET);
-	if ((await releases(a)).split(' ').includes('leave_out')) {
-		await release(a, 'leave_out', 'This test is done another day');
-		await until(a, 'the next step', async (p) => (await rules(p)).includes('released') && (await stateOf(p)) !== 'stopped', 60_000);
-	}
+	const stops = await text(a, 'series-stops');
+	await release(a, 'again', 'The gauge is back in its place', undefined);
+	await until(a, 'the check under way', async (p) => (await stateOf(p)) === 'running', 60_000);
+	await tid(a, 'series-stop-act').click();
+	await until(a, 'the second stop by a person', async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== stops, 60_000);
+	check('a check stopped by a person can be left out with its test', (await releases(a)).split(' ').includes('leave_out'), `${await attr(a, 'series-stop', 'data-rule')}: ${await releases(a)}`);
+	await release(a, 'leave_out', 'This test is done another day');
+	await until(a, 'the next step', async (p) => (await stateOf(p)) !== 'stopped', 60_000);
 	await until(a, 'the end', async (p) => ['ended', 'completed', 'stopped'].includes(await stateOf(p)), 240_000);
 	check('a test left out is counted as one, and the series does not call itself completed', (await stateOf(a)) === 'ended' && /left out/.test(await text(a, 'series-outcome')), `${await stateOf(a)}: ${(await stateOf(a)) === 'stopped' ? await text(a, 'stop-why') : await text(a, 'series-outcome')}`);
 	await shot(a, '27_left_out');

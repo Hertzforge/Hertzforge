@@ -1473,7 +1473,7 @@ async fn a_setup_whose_pre_run_checks_warn_starts_nothing() {
     let (mut c, _a) = b.service(9).await;
     under_way(&b, &mut c).await;
     let s = rests(&mut c).await;
-    assert_eq!(s["stop"]["rule"], "step_failed", "{s}");
+    assert_eq!(s["stop"]["rule"], "before_failed", "{s}");
     let why = s["stop"]["why"][0].as_str().unwrap();
     assert!(why.contains("alarm band is wider"), "{why}");
     let run = c.ok("mimo_random.status", json!({})).await;
