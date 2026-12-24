@@ -1,0 +1,1547 @@
+//! The series runner (docs/series.md) against a scripted station: every row of the
+//! table of rules, the two signatures, and the resumption after a stop.
+//!
+//! Nothing here runs a test, simulated or not: the station answers from a script.
+
+use hertzforge_article_model::ledger::{Entry, Verdict};
+use sds_control::approvals::digest;
+use sds_control::series::given::Start;
+use sds_control::series::runner::{ModelReport, RunReport};
+use sds_control::series::{
+    drive, Act, Actor, Choice, Next, Outcome, Phase, Rule, Runner, State, Station, StopAnswer, When,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+
+const MODEL: &str = "aaaa";
+
+// ---- a series ---------------------------------------------------------------------------
+
+const LINES: [f64; 5] = [100.0, 200.0, 400.0, 800.0, 1600.0];
+
+fn setup(reference: &str) -> Value {
+    json!({
+        "title": "Random",
+        "channels": {
+            "controls": [{"channel": 1, "abort_db": [6, 6]}, {"channel": 2, "abort_db": [6, 6]}],
+            "drives": [{"channel": 5, "ceiling_vrms": 2}],
+            "limits": [{"channel": 3, "ceiling": 1.0}],
+        },
+        "reference": {"kind": "file", "path": reference, "sha256": reference},
+        "law": {"id": "pinv_closed"},
+        "schedule": {"levels": [{"db": -6}, {"db": 0}], "full_level_s": 60},
+    })
+}
+
+fn curve(gauge: &str, psd: [f64; 5]) -> Value {
+    json!({"gauge": gauge, "frequency_hz": LINES, "psd": psd})
+}
+
+fn policy() -> Value {
+    json!({
+        "format": "hertzforge-tailoring-policy/2", "by": "A. Engineer", "at": "2026-12-23",
+        "basis": "notch agreement 4",
+        "classes": {
+            "feasibility": {"state": "without_person", "gauges": ["1Z", "2Z"],
+                            "response_share": 0.9, "drive_share": 0.8},
+            "notches": {"state": "without_person", "most": 2, "never": [[700.0, 900.0]],
+                        "bands": [{"low": 150.0, "high": 1000.0, "owner": "A. Engineer",
+                                   "limit_channel": "9X", "deepest_db": 9.0,
+                                   "widest_octaves": 1.0, "basis": "agreed"}]},
+            "reference": {"state": "without_person",
+                          "bands": [{"low": 100.0, "high": 1600.0, "coherence": [0.0, 0.3],
+                                     "phase_deg": [-180.0, 180.0]}]},
+            "reshape": {"state": "with_person", "gauges": ["1Z"],
+                        "bands": [{"low": 100.0, "high": 250.0, "up_db": 3.0, "down_db": 3.0}]},
+        },
+    })
+}
+
+/// A series of `names`, each a MIMO Random test that may start at level.
+fn series(names: &[&str]) -> Value {
+    json!({
+        "format": "hertzforge-series-run/1", "name": "Bracket, vertical",
+        "series": {
+            "format": "hertzforge-test-series/1", "title": "", "notes": "", "environment": "Life",
+            "tests": names.iter().map(|n| json!({
+                "name": n, "control_law": "each control by itself",
+                "pass_conditions": ["within 3 dB"],
+                "specification": {"name": n, "object": n, "revision": "B",
+                                  "sha256": format!("{n} B")},
+            })).collect::<Vec<_>>(),
+        },
+        "policy": policy(), "source": "SIM", "design": "Bracket", "unit": "SN 7",
+        "model": {"find": {"setup": {"drives": [5]}, "ceiling_percent": 75.0}},
+        "on_drifted": "step", "on_compared": "step",
+        "tests": names.iter().map(|n| json!({
+            "name": n, "module": "mimo_random", "setup": setup("issued"),
+            "start": "start_at_level",
+            "issued": [curve("1Z", [0.04; 5]), curve("2Z", [0.02; 5])],
+            "confirm": [{"name": "random.within_tolerance", "version": 1}],
+        })).collect::<Vec<_>>(),
+    })
+}
+
+// ---- the station's answers ----------------------------------------------------------------
+
+/// A revision with a 3 dB notch at 400 Hz, inside the policy.
+fn revision(test: &str) -> Value {
+    json!({
+        "revision": "B-t1", "issued_sha256": format!("{test} B"),
+        "specification_sha256": format!("{test} B-t1"), "derivation_sha256": "derived",
+        "model_hash": MODEL, "level": 3, "controls": ["1Z", "2Z"],
+        "control_law": "each control by itself",
+        "changes": [{"class": "notches", "start_hz": 350.0, "stop_hz": 450.0, "depth_db": 3.1}],
+        "outside": [], "setup": setup("tailored"),
+    })
+}
+
+fn tailored(revision: &Value) -> Outcome {
+    Outcome::Tailored {
+        revision: serde_json::from_value(revision.clone()).unwrap(),
+    }
+}
+
+/// The control service's prediction of `setup`: the notch, and everything under its limit.
+fn prediction(setup: &Value) -> Value {
+    json!({
+        "setup_digest": digest("mimo_random", setup), "model_hash": MODEL,
+        "gauges": [{"channel": 1, "name": "1Z"}, {"channel": 2, "name": "2Z"},
+                   {"channel": 3, "name": "3Z"}],
+        "reference": [curve("1Z", [0.04, 0.04, 0.02, 0.04, 0.04]),
+                      curve("2Z", [0.02, 0.02, 0.01, 0.02, 0.02])],
+        "cross_terms_changed": false,
+        "responses": [{"name": "1Z", "share": 0.5}, {"name": "2Z", "share": 0.5},
+                      {"name": "3Z", "share": 0.7}],
+        "drives": [{"name": "Shaker 1", "share": 0.4}],
+    })
+}
+
+fn predicted(p: &Value) -> Outcome {
+    Outcome::Predicted {
+        prediction: serde_json::from_value(p.clone()).unwrap(),
+    }
+}
+
+fn model() -> ModelReport {
+    serde_json::from_value(json!({
+        "content_hash": MODEL, "source": "SIM", "design": "Bracket", "unit": "SN 7",
+        "closing": "current", "highest_db": -2.4,
+    }))
+    .unwrap()
+}
+
+/// A ledger entry of `verdict` whose worst third-octave band reads `value`.
+fn entry(when: When, verdict: &str, value: f64) -> Value {
+    let mut e = json!({
+        "seq": 0, "time": {"unix": 1.0},
+        "kind": if when == When::Before { "before_test" } else { "after_test" },
+        "source": "SIM", "run": {"run_uid": "r", "test": "mimo_random"},
+        "checked": {"unit_serial": "SN 7", "setup_sha256": "s"}, "setup": "same",
+        "gates": {"current_below": 0.05, "changed_above": 0.10, "basis": "floor"},
+        "verdict": verdict, "sorting": [], "action": {"kind": "recorded"},
+    });
+    if !verdict.starts_with("not_judged") {
+        e["reading"] = json!({
+            "method": "m/1", "whole_band_median": value,
+            "worst_third_octave": {"center_hz": 400.0, "value": value},
+            "resonance_shifts": [], "resonances_appeared": [], "resonances_gone": [],
+            "significant_line_fraction": 1.0,
+        });
+    }
+    e
+}
+
+fn checked(e: Value) -> Outcome {
+    Outcome::Checked {
+        model_hash: MODEL.into(),
+        entry: serde_json::from_value::<Entry>(e).unwrap(),
+    }
+}
+
+fn check(when: When, verdict: &str) -> Outcome {
+    let value = match verdict {
+        "current" => 0.02,
+        "drifted" => 0.07,
+        "changed" => 0.30,
+        _ => 0.06,
+    };
+    let mut e = entry(when, verdict, value);
+    if verdict == "compared_only" {
+        e["setup"] = json!("remounted");
+    }
+    checked(e)
+}
+
+fn verdict(result: &str) -> Value {
+    json!({"seal": "sealed", "verdict": result, "limits": "as_recipe", "departures": [],
+           "recipe": {"id": "random.within_tolerance", "version": 1, "digest": "d"},
+           "counts": {"passed": 1, "failed": 0, "not_judged": 0}, "reasons": [], "checks": []})
+}
+
+fn completed(started: Start, result: &str) -> Outcome {
+    Outcome::Completed(RunReport {
+        run_uid: "r1".into(),
+        folder: "2026-12-23_r1".into(),
+        started,
+        child_model: None,
+        verdicts: vec![verdict(result)],
+    })
+}
+
+/// A station that answers each step from its script, and well where it has none.
+#[derive(Default)]
+struct Script {
+    /// By [`key`], in order.
+    answers: HashMap<String, VecDeque<Outcome>>,
+    acts: Vec<Act>,
+    /// Entries made so far in the model's ledger.
+    entries: u64,
+}
+
+/// `find`, `take`, `tailor A`, `predict A`, `read A`, `before A`, `run A`, `after A`.
+fn key(act: &Act) -> String {
+    match act {
+        Act::FindModel { .. } => "find".into(),
+        Act::TakeModel { .. } => "take".into(),
+        Act::Tailor { test, .. } => format!("tailor {test}"),
+        Act::Predict { test, .. } => format!("predict {test}"),
+        Act::ReadRevision { test } => format!("read {test}"),
+        Act::Check {
+            test,
+            when: When::Before,
+            ..
+        } => format!("before {test}"),
+        Act::Check { test, .. } => format!("after {test}"),
+        Act::RunTest { test, .. } => format!("run {test}"),
+    }
+}
+
+impl Script {
+    fn with(mut self, key: &str, outcome: Outcome) -> Script {
+        self.answers
+            .entry(key.into())
+            .or_default()
+            .push_back(outcome);
+        self
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.acts.iter().map(key).collect()
+    }
+
+    fn count(&self, k: &str) -> usize {
+        self.keys().iter().filter(|x| *x == k).count()
+    }
+
+    /// The mode each run of `test` was given.
+    fn starts(&self, wanted: &str) -> Vec<Start> {
+        self.acts
+            .iter()
+            .filter_map(|a| match a {
+                Act::RunTest { test, start, .. } if test == wanted => Some(*start),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Station for Script {
+    fn carry_out(&mut self, act: &Act) -> Outcome {
+        self.acts.push(act.clone());
+        let scripted = self
+            .answers
+            .get_mut(&key(act))
+            .and_then(VecDeque::pop_front);
+        let mut outcome = scripted.unwrap_or_else(|| match act {
+            Act::FindModel { .. } => Outcome::Model(model()),
+            Act::TakeModel { content_hash } => Outcome::Model(ModelReport {
+                content_hash: content_hash.clone(),
+                closing: None,
+                ..model()
+            }),
+            Act::Tailor { test, .. } | Act::ReadRevision { test } => tailored(&revision(test)),
+            Act::Predict { setup, .. } => predicted(&prediction(setup)),
+            Act::Check { when, .. } => check(*when, "current"),
+            Act::RunTest { start, .. } => completed(*start, "pass"),
+        });
+        // The ledger numbers its entries; a script that sets a number keeps it.
+        if let Outcome::Checked { entry, .. } = &mut outcome {
+            self.entries += 1;
+            if entry.seq == 0 {
+                entry.seq = self.entries;
+            }
+        }
+        outcome
+    }
+
+    fn now(&self) -> f64 {
+        1000.0 + self.acts.len() as f64
+    }
+}
+
+// ---- people ----------------------------------------------------------------------------
+
+fn person() -> Actor {
+    Actor::Person("A. Engineer".into())
+}
+
+fn sign(r: &mut Runner, wanted: Phase) {
+    let Next::Sign { phase, digest, .. } = r.begin() else {
+        panic!("the series waits for no signature: {:?}", r.state());
+    };
+    assert_eq!(phase, wanted);
+    r.sign(&person(), &digest, 10.0).unwrap();
+}
+
+fn started(raw: &Value) -> Runner {
+    let mut r = Runner::new(raw).unwrap();
+    sign(&mut r, Phase::Series);
+    r.start(&person(), 11.0).unwrap();
+    r
+}
+
+/// Carry on, giving the second signature whenever it is asked for.
+fn go(r: &mut Runner, s: &mut Script) -> Next {
+    loop {
+        match drive(r, s).unwrap() {
+            Next::Sign {
+                phase: Phase::Setups,
+                digest,
+                ..
+            } => r.sign(&person(), &digest, 12.0).unwrap(),
+            next => return next,
+        }
+    }
+}
+
+fn run(raw: &Value, s: Script) -> (Runner, Script, Next) {
+    let (mut r, mut s) = (started(raw), s);
+    let next = go(&mut r, &mut s);
+    (r, s, next)
+}
+
+fn rules(r: &Runner) -> Vec<&str> {
+    r.decisions().iter().map(|d| d.rule.as_str()).collect()
+}
+
+fn stopped_by(r: &Runner) -> Rule {
+    r.stopped()
+        .unwrap_or_else(|| panic!("not stopped: {:?}", rules(r)))
+        .rule
+}
+
+// ---- the table --------------------------------------------------------------------------
+
+/// The rows of the guide's table: rule, step, releases.
+fn guide() -> Vec<(String, String, Vec<String>)> {
+    let text = include_str!("../../../docs/series.md");
+    let part = text.split("\n## The Rules\n").nth(1).unwrap();
+    let part = part.split("\n## ").next().unwrap();
+    part.lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|l| {
+            let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+            assert_eq!(cells.len(), 5, "{l}");
+            let named = |c: &str| {
+                c.split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            (
+                named(cells[0])[0].clone(),
+                cells[1].to_owned(),
+                named(cells[4]),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_guide_and_the_code_have_the_same_rules_and_releases() {
+    let code: Vec<(String, BTreeSet<String>)> = Rule::ALL
+        .iter()
+        .map(|r| {
+            (
+                r.name().to_owned(),
+                r.choices().iter().map(|c| c.name().to_owned()).collect(),
+            )
+        })
+        .collect();
+    let guide: Vec<(String, BTreeSet<String>)> = guide()
+        .into_iter()
+        .map(|(r, _, c)| (r, c.into_iter().collect()))
+        .collect();
+    assert_eq!(guide, code);
+}
+
+/// One script for each rule of the table, and the series it is played on.
+fn script_for(rule: Rule) -> (Value, Script) {
+    use When::{After, Before};
+    let one = series(&["A"]);
+    let mut asks_person = series(&["A"]);
+    asks_person["on_drifted"] = json!("person");
+    asks_person["on_compared"] = json!("person");
+    let s = Script::default;
+    let failed = || Outcome::Failed {
+        why: "no answer".into(),
+    };
+    let alarm = |when| {
+        let mut e = entry(when, "drifted", 0.07);
+        e["sorting"] = json!([{"pattern": "one_gauge"}]);
+        checked(e)
+    };
+    let burst = |when| check(when, "not_judged_burst");
+    let other = |f: &dyn Fn(&mut ModelReport)| {
+        let mut m = model();
+        f(&mut m);
+        Outcome::Model(m)
+    };
+    let mut over = prediction(&setup("tailored"));
+    over["responses"][2]["share"] = json!(0.95);
+    let mut raised = prediction(&setup("tailored"));
+    raised["reference"][0]["psd"][4] = json!(0.041);
+    let mut later = revision("A");
+    later["revision"] = json!("B-t2");
+    match rule {
+        Rule::ModelCurrent
+        | Rule::TailoredInside
+        | Rule::RevisionAsSigned
+        | Rule::BeforeCurrent
+        | Rule::RunCompleted
+        | Rule::AfterCurrent => (one, s()),
+        Rule::ModelOtherUnit => (
+            one,
+            s().with("find", other(&|m| m.unit = Some("SN 8".into()))),
+        ),
+        Rule::ModelClosing => (
+            one,
+            s().with("find", other(&|m| m.closing = Some(Verdict::Drifted))),
+        ),
+        Rule::ModelAbrupt => (
+            one,
+            s().with(
+                "find",
+                Outcome::Abrupt {
+                    why: "A resonance appeared at 610 Hz at -9 dB.".into(),
+                },
+            ),
+        ),
+        Rule::ModelNotTheOne => (one, s().with("find", other(&|m| m.design = "Beam".into()))),
+        Rule::ModelEnded => (
+            one,
+            s().with(
+                "find",
+                Outcome::Ended {
+                    how: "aborted".into(),
+                    why: "a drive over its abort".into(),
+                },
+            ),
+        ),
+        Rule::TailoredForPerson => (one, s().with("predict A", predicted(&over))),
+        Rule::TailoredRefused => (one, s().with("predict A", predicted(&raised))),
+        Rule::NotTailored => (
+            one,
+            s().with(
+                "tailor A",
+                Outcome::NoRevision {
+                    why: "a sine specification".into(),
+                },
+            ),
+        ),
+        Rule::RevisionChanged => (one, s().with("read A", tailored(&later))),
+        Rule::BeforeDriftedStep => (one, s().with("before A", check(Before, "drifted"))),
+        Rule::BeforeDrifted => (asks_person, s().with("before A", check(Before, "drifted"))),
+        Rule::BeforeComparedStep => (one, s().with("before A", check(Before, "compared_only"))),
+        Rule::BeforeCompared => (
+            asks_person,
+            s().with("before A", check(Before, "compared_only")),
+        ),
+        Rule::BeforeAlarm => (one, s().with("before A", alarm(Before))),
+        Rule::BeforeChanged => (one, s().with("before A", check(Before, "changed"))),
+        Rule::BeforeSetupFault => (one, s().with("before A", check(Before, "not_judged_setup"))),
+        Rule::BeforeBurstAgain => (one, s().with("before A", burst(Before))),
+        Rule::BeforeBurst => (
+            one,
+            s().with("before A", burst(Before))
+                .with("before A", burst(Before)),
+        ),
+        Rule::BeforeNotThis => (one, s().with("before A", check(After, "current"))),
+        Rule::RunRecipe => (
+            one,
+            s().with("run A", completed(Start::StartAtLevel, "not_judged")),
+        ),
+        Rule::RunNotStarted => (
+            one,
+            s().with(
+                "run A",
+                Outcome::NotStarted {
+                    why: "a sensor is out of date".into(),
+                },
+            ),
+        ),
+        Rule::RunHeld => (
+            one,
+            s().with(
+                "run A",
+                Outcome::Held {
+                    why: "Shaker 1 cannot make it.".into(),
+                },
+            ),
+        ),
+        Rule::RunEnded => (one, s().with("run A", failed())),
+        Rule::RunAbove => (
+            one,
+            s().with("before A", check(Before, "drifted"))
+                .with("run A", completed(Start::StartAtLevel, "pass")),
+        ),
+        Rule::AfterDriftedStep => (one, s().with("after A", check(After, "drifted"))),
+        Rule::AfterDrifted => (asks_person, s().with("after A", check(After, "drifted"))),
+        Rule::AfterComparedStep => (one, s().with("after A", check(After, "compared_only"))),
+        Rule::AfterCompared => (
+            asks_person,
+            s().with("after A", check(After, "compared_only")),
+        ),
+        Rule::AfterAlarm => (one, s().with("after A", alarm(After))),
+        Rule::AfterChanged => (one, s().with("after A", check(After, "changed"))),
+        Rule::AfterSetupFault => (one, s().with("after A", check(After, "not_judged_setup"))),
+        Rule::AfterBurstAgain => (one, s().with("after A", burst(After))),
+        Rule::AfterBurst => (
+            one,
+            s().with("after A", burst(After))
+                .with("after A", burst(After)),
+        ),
+        Rule::AfterNotThis => (one, s().with("after A", check(Before, "current"))),
+        Rule::StepFailed => (one, s().with("predict A", failed())),
+        // Played by hand: nothing the station answers makes it.
+        Rule::PersonStopped => (one, s()),
+    }
+}
+
+#[test]
+fn every_row_of_the_table_does_what_it_says_and_is_recorded() {
+    let steps: HashMap<String, String> = guide().into_iter().map(|(r, s, _)| (r, s)).collect();
+    for rule in Rule::ALL.iter().copied() {
+        let (raw, script) = script_for(rule);
+        let mut r = started(&raw);
+        let mut s = script;
+        if rule == Rule::PersonStopped {
+            assert_eq!(r.stop(&person(), 20.0), StopAnswer::Stopped);
+        }
+        let next = go(&mut r, &mut s);
+        let name = rule.name();
+        let made: Vec<_> = r.decisions().iter().filter(|d| d.rule == name).collect();
+        assert_eq!(made.len(), 1, "{name}: {:?}", rules(&r));
+        assert_eq!(made[0].by, Actor::Rules, "{name}");
+        assert!(!made[0].did.is_empty(), "{name}");
+        // The step is the one the guide gives.
+        if !steps[name].starts_with("any") {
+            assert_eq!(
+                made[0].kind.as_deref(),
+                Some(steps[name].as_str()),
+                "{name}"
+            );
+        }
+        if rule.choices().is_empty() {
+            assert_eq!(next, Next::Completed, "{name}: {:?}", rules(&r));
+        } else {
+            // It is the last thing done, and a person is shown why and what they may do.
+            let Next::Stopped(stop) = next else {
+                panic!("{name}: {next:?}")
+            };
+            assert_eq!(stop.rule, rule);
+            assert_eq!(stop.choices, rule.choices(), "{name}");
+            assert!(stop.why.iter().all(|w| !w.is_empty()) && !stop.why.is_empty());
+            assert_eq!(r.decisions().last().unwrap().rule, name);
+            let acts = s.acts.len();
+            assert!(matches!(go(&mut r, &mut s), Next::Stopped(_)));
+            assert_eq!(
+                s.acts.len(),
+                acts,
+                "{name}: nothing is carried out at a stop"
+            );
+        }
+    }
+}
+
+/// Every release of every stop, from every rule: the series goes on to its end or ends.
+#[test]
+fn every_stop_can_be_released_each_way_it_offers() {
+    for rule in Rule::ALL.iter().copied() {
+        for choice in rule.choices() {
+            let (raw, script) = script_for(rule);
+            let mut r = started(&raw);
+            let mut s = script;
+            if rule == Rule::PersonStopped {
+                r.stop(&person(), 20.0);
+            }
+            go(&mut r, &mut s);
+            let said = format!("{} {}", rule.name(), choice.name());
+            r.release(&person(), *choice, "looked at it", 30.0).unwrap();
+            let d = r
+                .decisions()
+                .iter()
+                .rfind(|d| d.rule == "released")
+                .unwrap();
+            assert_eq!(d.by, person(), "{said}");
+            assert_eq!(d.reason.as_deref(), Some("looked at it"), "{said}");
+            let end = go(&mut r, &mut s);
+            if *choice == Choice::End {
+                assert_eq!((end, r.state()), (Next::Ended, State::Ended), "{said}");
+            } else {
+                assert_eq!(end, Next::Completed, "{said}: {:?}", rules(&r));
+            }
+        }
+    }
+}
+
+// ---- the scenarios ----------------------------------------------------------------------
+
+#[test]
+fn a_series_all_current_and_inside_policy_needs_a_person_only_to_sign() {
+    let (r, s, next) = run(&series(&["A", "B"]), Script::default());
+    assert_eq!(next, Next::Completed);
+    assert_eq!(
+        s.keys(),
+        [
+            "find",
+            "tailor A",
+            "predict A",
+            "tailor B",
+            "predict B",
+            "read A",
+            "before A",
+            "run A",
+            "after A",
+            "read B",
+            "before B",
+            "run B",
+            "after B",
+        ]
+    );
+    assert_eq!(s.starts("A"), [Start::StartAtLevel]);
+    assert_eq!(s.starts("B"), [Start::StartAtLevel]);
+    let by_people: Vec<&str> = r
+        .decisions()
+        .iter()
+        .filter(|d| d.by != Actor::Rules)
+        .map(|d| d.rule.as_str())
+        .collect();
+    assert_eq!(by_people, ["signed_series", "started", "signed_setups"]);
+    let seqs: Vec<u64> = r.decisions().iter().map(|d| d.seq).collect();
+    assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
+    let status = r.status();
+    assert_eq!(status["state"], "completed");
+    assert_eq!(status["stops"], 0);
+    assert_eq!(status["runs"], json!({"done": 2, "of": 2}));
+}
+
+#[test]
+fn the_highest_a_run_may_go_is_what_was_signed_and_what_every_check_allows() {
+    // Signed to start in Step, a Current check does not raise it.
+    let mut raw = series(&["A"]);
+    raw["tests"][0]["start"] = json!("step");
+    let (_, s, _) = run(&raw, Script::default());
+    assert_eq!(s.starts("A"), [Start::Step]);
+
+    // Drifted: this test in Step, the next judged by its own check.
+    let drifted = |k: &str, w| Script::default().with(k, check(w, "drifted"));
+    let (_, s, next) = run(&series(&["A", "B"]), drifted("before A", When::Before));
+    assert_eq!(next, Next::Completed);
+    assert_eq!(
+        (s.starts("A"), s.starts("B")),
+        (vec![Start::Step], vec![Start::StartAtLevel])
+    );
+
+    // Drifted after a test: the next in Step though its own check is Current.
+    let (_, s, _) = run(&series(&["A", "B", "C"]), drifted("after A", When::After));
+    assert_eq!(s.starts("B"), [Start::Step]);
+    assert_eq!(s.starts("C"), [Start::StartAtLevel]);
+
+    // A drift changes neither the setup nor the model.
+    let models: BTreeSet<_> = s
+        .acts
+        .iter()
+        .filter_map(|a| match a {
+            Act::RunTest { model_hash, .. } => Some(model_hash.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(models, BTreeSet::from([MODEL.to_owned()]));
+}
+
+#[test]
+fn a_changed_check_shows_the_reading_and_a_release_runs_the_test_in_step() {
+    let script = Script::default().with("before A", check(When::Before, "changed"));
+    let (mut r, mut s, _) = run(&series(&["A"]), script);
+    let stop = r.stopped().unwrap().clone();
+    assert_eq!(stop.rule, Rule::BeforeChanged);
+    assert_eq!(stop.test.as_deref(), Some("A"));
+    assert!(stop.why[0].contains("Changed (0.300)"), "{:?}", stop.why);
+    assert_eq!(
+        stop.saw["entry"]["reading"]["worst_third_octave"]["value"],
+        0.3
+    );
+    assert_eq!(s.count("run A"), 0);
+    // Not without a reason, and not by a way that is not offered.
+    let refused = |r: &mut Runner, c, why| r.release(&person(), c, why, 30.0).unwrap_err().reason;
+    assert_eq!(refused(&mut r, Choice::GoOn, " "), "no_reason");
+    assert_eq!(refused(&mut r, Choice::Resume, "x"), "not_offered");
+    r.release(&person(), Choice::GoOn, "a bolt was tightened", 31.0)
+        .unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!(s.starts("A"), [Start::Step]);
+}
+
+#[test]
+fn an_abort_goes_on_only_through_a_check() {
+    let aborted = || Outcome::Ended {
+        how: "aborted".into(),
+        why: "a response over its limit".into(),
+    };
+    let script = || Script::default().with("run A", aborted());
+    let (mut r, mut s, _) = run(&series(&["A", "B"]), script());
+    assert_eq!(stopped_by(&r), Rule::RunEnded);
+    assert!(r.stopped().unwrap().why[0].contains("a response over its limit"));
+    assert_eq!(s.keys().last().unwrap(), "run A");
+    r.release(&person(), Choice::GoOn, "limit reached", 30.0)
+        .unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    let after_run = s.keys().iter().position(|k| k == "run A").unwrap() + 1;
+    assert_eq!(s.keys()[after_run], "after A");
+
+    // Run again: the revision and the article are looked at again first.
+    let (mut r, mut s, _) = run(&series(&["A"]), script());
+    r.release(&person(), Choice::Again, "the cable was loose", 30.0)
+        .unwrap();
+    go(&mut r, &mut s);
+    assert_eq!(
+        s.keys()[3..],
+        ["read A", "before A", "run A", "read A", "before A", "run A", "after A"]
+    );
+
+    // One that started in Step does not start higher the second time.
+    let script = script().with("before A", check(When::Before, "drifted"));
+    let (mut r, mut s, _) = run(&series(&["A"]), script);
+    r.release(&person(), Choice::Again, "again", 30.0).unwrap();
+    go(&mut r, &mut s);
+    assert_eq!(s.starts("A"), [Start::Step, Start::Step]);
+}
+
+#[test]
+fn a_stop_is_taken_at_any_time_and_a_test_is_checked_again_after_it() {
+    let agent = Actor::Agent("Bench agent".into());
+    // Ask while the check before is under way: the step ends, nothing further begins.
+    let mut r = started(&series(&["A"]));
+    let mut s = Script::default();
+    loop {
+        let act = match r.begin() {
+            Next::Act(act) => act,
+            Next::Sign { digest, .. } => {
+                r.sign(&person(), &digest, 12.0).unwrap();
+                continue;
+            }
+            other => panic!("{other:?}"),
+        };
+        let last = key(&act) == "before A";
+        if last {
+            assert_eq!(r.stop(&agent, 20.0), StopAnswer::AfterThisStep);
+        }
+        let outcome = s.carry_out(&act);
+        r.answer(outcome, 21.0).unwrap();
+        if last {
+            break;
+        }
+    }
+    assert_eq!(stopped_by(&r), Rule::PersonStopped);
+    assert!(
+        rules(&r).contains(&"before_current"),
+        "what the step came to is kept"
+    );
+    assert!(r.stopped().unwrap().why[0].contains("Bench agent"));
+    assert_eq!(r.stop(&agent, 22.0), StopAnswer::NotRunning);
+    // An agent may ask for a stop and not release one.
+    let refused = r.release(&agent, Choice::Resume, "", 23.0).unwrap_err();
+    assert_eq!(refused.reason, "person_only");
+    assert_eq!(r.release(&person(), Choice::Resume, "", 24.0), Ok(()));
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!((s.count("before A"), s.count("run A")), (2, 1));
+
+    // A stop asked during a run that then aborts is the abort's stop.
+    let mut r = started(&series(&["A"]));
+    let mut s = Script::default();
+    loop {
+        match r.begin() {
+            Next::Act(act) if key(&act) == "run A" => break,
+            Next::Act(act) => {
+                let o = s.carry_out(&act);
+                r.answer(o, 20.0).unwrap();
+            }
+            Next::Sign { digest, .. } => r.sign(&person(), &digest, 12.0).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+    r.stop(&person(), 21.0);
+    let ended = Outcome::Ended {
+        how: "stopped".into(),
+        why: "the operator".into(),
+    };
+    r.answer(ended, 22.0).unwrap();
+    assert_eq!(stopped_by(&r), Rule::RunEnded);
+}
+
+#[test]
+fn a_second_unit_never_starts_at_level_on_the_first_units_model() {
+    let mut raw = series(&["A", "B"]);
+    raw["unit"] = json!("SN 8");
+    raw["model"] = json!({"stored": {"content_hash": MODEL}});
+    let of_eight = |when, verdict: &str| {
+        let mut e = entry(when, verdict, 0.08);
+        e["checked"]["unit_serial"] = json!("SN 8");
+        e["setup"] = json!("other_unit");
+        checked(e)
+    };
+    let script = || {
+        let mut s = Script::default();
+        for t in ["A", "B"] {
+            s = s
+                .with(
+                    &format!("before {t}"),
+                    of_eight(When::Before, "compared_only"),
+                )
+                .with(
+                    &format!("after {t}"),
+                    of_eight(When::After, "compared_only"),
+                );
+        }
+        s
+    };
+    let (r, s, next) = run(&raw, script());
+    assert_eq!(next, Next::Completed, "{:?}", rules(&r));
+    assert_eq!(s.keys()[0], "take");
+    assert_eq!(
+        (s.starts("A"), s.starts("B")),
+        (vec![Start::Step], vec![Start::Step])
+    );
+    assert!(rules(&r).contains(&"model_other_unit"));
+
+    // Even a check that somehow read Current does not raise it.
+    let odd = Script::default().with("before A", of_eight(When::Before, "current"));
+    let (_, s, _) = run(&raw, odd);
+    assert_eq!(s.starts("A"), [Start::Step]);
+
+    // Left to itself the series asks a person about each such check.
+    raw.as_object_mut().unwrap().remove("on_compared");
+    let (r, s, _) = run(&raw, script());
+    assert_eq!(stopped_by(&r), Rule::BeforeCompared);
+    assert_eq!(s.count("run A"), 0);
+
+    // A gauge moved or missing is a person's whatever the series says.
+    raw["on_compared"] = json!("step");
+    let mut e = entry(When::Before, "compared_only", 0.06);
+    e["checked"]["unit_serial"] = json!("SN 8");
+    e["setup"] = json!("partial");
+    let (r, _, _) = run(&raw, Script::default().with("before A", checked(e)));
+    assert_eq!(stopped_by(&r), Rule::BeforeCompared);
+}
+
+#[test]
+fn a_drifted_check_stops_unless_the_series_says_otherwise() {
+    let mut raw = series(&["A"]);
+    raw.as_object_mut().unwrap().remove("on_drifted");
+    for (k, when, rule) in [
+        ("before A", When::Before, Rule::BeforeDrifted),
+        ("after A", When::After, Rule::AfterDrifted),
+    ] {
+        let (r, _, _) = run(&raw, Script::default().with(k, check(when, "drifted")));
+        assert_eq!(stopped_by(&r), rule);
+    }
+}
+
+#[test]
+fn an_entry_that_is_not_this_check_is_not_taken_for_it() {
+    let with = |f: &dyn Fn(&mut Value)| {
+        let mut e = entry(When::Before, "current", 0.02);
+        f(&mut e);
+        checked(e)
+    };
+    let mut answers = vec![
+        with(&|e| e["checked"]["unit_serial"] = json!("SN 8")),
+        with(&|e| e["source"] = json!("HARDWARE")),
+        with(&|e| e["kind"] = json!("closing")),
+    ];
+    if let Outcome::Checked { entry, .. } = with(&|_| ()) {
+        answers.push(Outcome::Checked {
+            model_hash: "bbbb".into(),
+            entry,
+        });
+    }
+    for a in answers {
+        let (r, _, _) = run(&series(&["A"]), Script::default().with("before A", a));
+        assert_eq!(stopped_by(&r), Rule::BeforeNotThis);
+    }
+    // The entry of the check before, given again as the one of the next test.
+    let old = with(&|e| e["seq"] = json!(1));
+    let (r, _, _) = run(
+        &series(&["A", "B"]),
+        Script::default().with("before B", old),
+    );
+    assert_eq!(stopped_by(&r), Rule::BeforeNotThis);
+    assert_eq!(r.stopped().unwrap().test.as_deref(), Some("B"));
+}
+
+// ---- tailoring --------------------------------------------------------------------------
+
+/// Tailor test A as `change` makes the revision and `see` the prediction of it.
+fn tailoring(
+    raw: &Value,
+    change: &dyn Fn(&mut Value),
+    see: &dyn Fn(&mut Value),
+) -> (Runner, Script) {
+    let mut rev = revision("A");
+    change(&mut rev);
+    let mut p = prediction(&rev["setup"]);
+    see(&mut p);
+    let script = Script::default()
+        .with("tailor A", tailored(&rev))
+        .with("predict A", predicted(&p));
+    let (r, s, _) = run(raw, script);
+    (r, s)
+}
+
+#[test]
+fn what_no_acceptance_allows_is_refused_and_never_kept() {
+    let raw = series(&["A"]);
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let same = || -> Edit { Box::new(|_| ()) };
+    let cases: Vec<(&str, Edit, Edit)> = vec![
+        (
+            "another specification",
+            Box::new(|r| r["issued_sha256"] = json!("A C")),
+            same(),
+        ),
+        (
+            "another model",
+            Box::new(|r| r["model_hash"] = json!("bbbb")),
+            same(),
+        ),
+        (
+            "control law",
+            Box::new(|r| r["control_law"] = json!("the average")),
+            same(),
+        ),
+        (
+            "above",
+            same(),
+            Box::new(|p| p["reference"][1]["psd"][0] = json!(0.0200001)),
+        ),
+        (
+            "lower",
+            same(),
+            Box::new(|p| p["reference"][0]["psd"][0] = json!(0.03)),
+        ),
+        (
+            "lower",
+            same(),
+            Box::new(|p| p["reference"][0]["psd"][2] = json!(0.015)),
+        ),
+        (
+            "lines",
+            same(),
+            Box::new(|p| p["reference"][0]["frequency_hz"][0] = json!(99.0)),
+        ),
+        (
+            "cannot be compared",
+            same(),
+            Box::new(|p| p["reference"] = json!([])),
+        ),
+        (
+            "cross terms",
+            same(),
+            Box::new(|p| p["cross_terms_changed"] = json!(true)),
+        ),
+        (
+            "101.0 percent",
+            same(),
+            Box::new(|p| p["responses"][2]["share"] = json!(1.01)),
+        ),
+        (
+            "120.0 percent",
+            same(),
+            Box::new(|p| p["drives"][0]["share"] = json!(1.2)),
+        ),
+        (
+            "leaves out gauge 3Z",
+            same(),
+            Box::new(|p| {
+                p["responses"].as_array_mut().unwrap().pop();
+            }),
+        ),
+        (
+            "leaves out a drive",
+            same(),
+            Box::new(|p| p["drives"] = json!([])),
+        ),
+        (
+            "not of this setup",
+            same(),
+            Box::new(|p| p["setup_digest"] = json!("x")),
+        ),
+        (
+            "more than its reference",
+            Box::new(|r| r["setup"]["schedule"]["full_level_s"] = json!(90)),
+            same(),
+        ),
+        (
+            "ceiling_vrms",
+            Box::new(|r| {
+                r["setup"]["channels"]["drives"][0]["ceiling_vrms"] = json!(4);
+            }),
+            same(),
+        ),
+        (
+            "signed response limit",
+            Box::new(|r| {
+                r["setup"]["channels"]["limits"][0]["ceiling"] = json!(2.0);
+            }),
+            same(),
+        ),
+        (
+            "signed response limit",
+            Box::new(|r| r["setup"]["channels"]["limits"] = json!([])),
+            same(),
+        ),
+        (
+            "controls are not some",
+            Box::new(|r| {
+                r["setup"]["channels"]["controls"][0]["abort_db"] = json!([9, 9]);
+            }),
+            same(),
+        ),
+        (
+            "adds a limit at channel 4",
+            Box::new(|r| {
+                let limits = r["setup"]["channels"]["limits"].as_array_mut().unwrap();
+                limits.push(json!({"channel": 4, "ceiling": 1.0}));
+            }),
+            same(),
+        ),
+    ];
+    for (n, (words, change, see)) in cases.into_iter().enumerate() {
+        let (r, s) = tailoring(&raw, &*change, &*see);
+        let stop = r
+            .stopped()
+            .unwrap_or_else(|| panic!("{n} {words}: {:?}", rules(&r)));
+        assert_eq!(
+            stop.rule,
+            Rule::TailoredRefused,
+            "{n} {words}: {:?}",
+            stop.why
+        );
+        assert!(
+            stop.why.iter().any(|w| w.contains(words)),
+            "{n} {words}: {:?}",
+            stop.why
+        );
+        assert!(!stop.choices.contains(&Choice::GoOn));
+        assert_eq!(s.count("run A"), 0);
+    }
+}
+
+#[test]
+fn a_change_outside_its_bounds_or_of_a_persons_class_waits_for_a_person() {
+    let raw = series(&["A"]);
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let same = || -> Edit { Box::new(|_| ()) };
+    let notch = |low: f64, high: f64, depth: f64| -> Edit {
+        Box::new(move |r| {
+            r["changes"] = json!([{"class": "notches", "start_hz": low, "stop_hz": high,
+                                   "depth_db": depth}]);
+        })
+    };
+    let cases: Vec<(&str, Edit, Edit)> = vec![
+        ("dB deep", notch(350.0, 450.0, 9.5), same()),
+        ("octaves wide", notch(200.0, 450.0, 3.1), same()),
+        (
+            "not inside a band",
+            notch(140.0, 240.0, 3.1),
+            Box::new(|p| {
+                p["reference"][0]["psd"][2] = json!(0.04);
+                p["reference"][1]["psd"][2] = json!(0.02);
+            }),
+        ),
+        ("allows none", notch(399.0, 750.0, 3.1), same()),
+        (
+            "drive of Shaker 1",
+            same(),
+            Box::new(|p| p["drives"][0]["share"] = json!(0.85)),
+        ),
+        (
+            "Specify said so",
+            Box::new(|r| r["outside"] = json!(["Specify said so"])),
+            same(),
+        ),
+        (
+            "leaves it to a person",
+            Box::new(|r| {
+                r["changes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"class": "reshape", "gauge": "1Z",
+                "low_hz": 100.0, "high_hz": 250.0, "up_db": 2.0, "down_db": 0.0}));
+            }),
+            Box::new(|p| p["reference"][0]["psd"][0] = json!(0.06)),
+        ),
+        (
+            "3 notches",
+            Box::new(|r| {
+                let one = r["changes"][0].clone();
+                r["changes"] = json!([one, one, one]);
+            }),
+            same(),
+        ),
+        (
+            "cross terms",
+            Box::new(|r| {
+                r["changes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"class": "reference",
+                "low_hz": 100.0, "high_hz": 200.0, "coherence": [0.0, 0.5],
+                "phase_deg": [0.0, 0.0]}));
+            }),
+            Box::new(|p| p["cross_terms_changed"] = json!(true)),
+        ),
+    ];
+    for (n, (words, change, see)) in cases.into_iter().enumerate() {
+        let (mut r, mut s) = tailoring(&raw, &*change, &*see);
+        let stop = r
+            .stopped()
+            .unwrap_or_else(|| panic!("{n} {words}: {:?}", rules(&r)));
+        assert_eq!(
+            stop.rule,
+            Rule::TailoredForPerson,
+            "{n} {words}: {:?}",
+            stop.why
+        );
+        assert!(
+            stop.why.iter().any(|w| w.contains(words)),
+            "{n} {words}: {:?}",
+            stop.why
+        );
+        // Accepted, it still waits for the second signature, which says who accepted it.
+        r.release(&person(), Choice::GoOn, "agreed", 30.0).unwrap();
+        let Next::Sign { phase, shown, .. } = drive(&mut r, &mut s).unwrap() else {
+            panic!("{n}")
+        };
+        assert_eq!(phase, Phase::Setups);
+        assert_eq!(shown["tests"][0]["accepted_by"], "A. Engineer");
+        assert_eq!(s.count("read A"), 0);
+    }
+}
+
+#[test]
+fn a_control_set_or_a_limit_channel_the_policy_names_needs_no_person() {
+    let raw = series(&["A"]);
+    let (r, _) = tailoring(
+        &raw,
+        &|r| {
+            r["controls"] = json!(["1Z"]);
+            r["setup"]["channels"]["controls"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+            let limits = r["setup"]["channels"]["limits"].as_array_mut().unwrap();
+            limits.push(json!({"channel": 9, "ceiling": 1.0}));
+        },
+        &|p| {
+            p["gauges"] = json!([{"channel": 1, "name": "1Z"}, {"channel": 3, "name": "3Z"},
+                                 {"channel": 9, "name": "9X"}]);
+            p["responses"][1]["name"] = json!("9X");
+        },
+    );
+    assert!(rules(&r).contains(&"tailored_inside"), "{:?}", r.stopped());
+
+    // The same control set, from gauges the policy does not name.
+    let mut raw = series(&["A"]);
+    raw["policy"]["classes"]["feasibility"]["gauges"] = json!([]);
+    let (r, _) = tailoring(
+        &raw,
+        &|r| {
+            r["controls"] = json!(["1Z"]);
+            r["setup"]["channels"]["controls"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        },
+        &|_| (),
+    );
+    assert_eq!(stopped_by(&r), Rule::TailoredForPerson);
+
+    // A class the policy does not allow is no person's to accept.
+    let mut raw = series(&["A"]);
+    raw["policy"]["classes"]["notches"]["state"] = json!("not_allowed");
+    let (r, _) = tailoring(&raw, &|_| (), &|_| ());
+    assert_eq!(stopped_by(&r), Rule::TailoredRefused);
+}
+
+// ---- the signatures -----------------------------------------------------------------------
+
+#[test]
+fn only_a_person_signs_and_only_what_was_shown() {
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    assert_eq!(r.start(&person(), 1.0).unwrap_err().reason, "not_signed");
+    let Next::Sign { digest, .. } = r.begin() else {
+        panic!()
+    };
+    for who in [Actor::Agent("Bench agent".into()), Actor::Rules] {
+        assert_eq!(
+            r.sign(&who, &digest, 1.0).unwrap_err().reason,
+            "person_only"
+        );
+    }
+    let nobody = Actor::Person(" ".into());
+    assert_eq!(r.sign(&nobody, &digest, 1.0).unwrap_err().reason, "no_name");
+    assert_eq!(
+        r.sign(&person(), "other", 1.0).unwrap_err().reason,
+        "not_what_is_signed"
+    );
+    assert_eq!((r.state(), r.decisions().len()), (State::Unsigned, 0));
+    r.sign(&person(), &digest, 1.0).unwrap();
+    assert_eq!(
+        r.sign(&person(), &digest, 1.0).unwrap_err().reason,
+        "nothing_to_sign"
+    );
+    r.start(&Actor::Agent("Bench agent".into()), 2.0).unwrap();
+
+    // The second: no agent, and no test before it.
+    let mut s = Script::default();
+    let Next::Sign { digest, .. } = drive(&mut r, &mut s).unwrap() else {
+        panic!()
+    };
+    let refused = r.sign(&Actor::Agent("Bench agent".into()), &digest, 3.0);
+    assert_eq!(refused.unwrap_err().reason, "person_only");
+    assert_eq!(r.state(), State::WaitingForSignature);
+    assert_eq!(s.keys(), ["find", "tailor A", "predict A"]);
+}
+
+#[test]
+fn the_first_signature_covers_every_member_of_the_series() {
+    let raw = series(&["A"]);
+    let r = started(&raw);
+    for (path, value) in [
+        ("/tests/0/start", json!("step")),
+        ("/tests/0/issued/0/psd/0", json!(0.05)),
+        ("/tests/0/setup/schedule/full_level_s", json!(61)),
+        ("/policy/classes/notches/bands/0/deepest_db", json!(12.0)),
+        ("/policy/basis", json!("another")),
+        ("/series/notes", json!("another")),
+        ("/on_drifted", json!("person")),
+        ("/model/find/ceiling_percent", json!(90.0)),
+    ] {
+        let mut saved = r.save();
+        *saved["given"].pointer_mut(path).unwrap() = value;
+        let back = Runner::restore(&saved, 5.0).unwrap();
+        assert_eq!(back.state(), State::Unsigned, "{path}");
+    }
+}
+
+#[test]
+fn a_revision_changed_after_signing_does_not_run_until_it_is_signed_again() {
+    let mut later = revision("A");
+    later["revision"] = json!("B-t2");
+    later["specification_sha256"] = json!("A B-t2");
+    let script = Script::default()
+        .with("read A", tailored(&later))
+        .with("tailor A", tailored(&revision("A")))
+        .with("tailor A", tailored(&later))
+        .with("read A", tailored(&later));
+    let (mut r, mut s, _) = run(&series(&["A", "B"]), script);
+    let stop = r.stopped().unwrap().clone();
+    assert_eq!(stop.rule, Rule::RevisionChanged);
+    assert!(stop.why[0].contains("B-t2") && stop.why[0].contains("B-t1"));
+    assert_eq!((s.count("before A"), s.count("run A")), (0, 0));
+
+    r.release(&person(), Choice::TailorAgain, "take B-t2", 30.0)
+        .unwrap();
+    // B is not tailored again, and both wait for the new signature.
+    let Next::Sign { shown, .. } = drive(&mut r, &mut s).unwrap() else {
+        panic!("{:?}", r.stopped())
+    };
+    assert_eq!(shown["tests"][0]["revision"], "B-t2");
+    assert_eq!(shown["tests"].as_array().unwrap().len(), 2);
+    assert_eq!(s.count("tailor B"), 1);
+    assert_eq!((s.count("before A"), s.count("run A")), (0, 0));
+    assert_eq!(go(&mut r, &mut s), Next::Completed, "{:?}", r.stopped());
+}
+
+#[test]
+fn any_part_of_a_revision_changed_after_signing_stops_it() {
+    for (path, value) in [
+        ("/derivation_sha256", json!("other")),
+        ("/level", json!(2)),
+        ("/setup/schedule/full_level_s", json!(90)),
+        ("/setup/reference/sha256", json!("other")),
+        ("/changes/0/depth_db", json!(3.2)),
+    ] {
+        let mut now = revision("A");
+        *now.pointer_mut(path).unwrap() = value;
+        let (r, s, _) = run(
+            &series(&["A"]),
+            Script::default().with("read A", tailored(&now)),
+        );
+        assert_eq!(stopped_by(&r), Rule::RevisionChanged, "{path}");
+        assert_eq!(s.count("run A"), 0, "{path}");
+    }
+}
+
+#[test]
+fn what_a_run_is_given_is_what_was_signed() {
+    let (r, s, _) = run(&series(&["A"]), Script::default());
+    let signed = r
+        .decisions()
+        .iter()
+        .find(|d| d.rule == "signed_setups")
+        .unwrap();
+    assert!(signed.saw["digest"].is_string());
+    let Some(Act::RunTest {
+        setup: given,
+        setup_digest,
+        ..
+    }) = s.acts.iter().find(|a| key(a) == "run A")
+    else {
+        panic!()
+    };
+    assert_eq!(*given, setup("tailored"));
+    assert_eq!(*setup_digest, digest("mimo_random", given));
+}
+
+/// A setup swapped in the saved state, past the check before: the signature no longer
+/// covers it, so it is not run.
+#[test]
+fn a_setup_changed_in_the_saved_state_is_not_run() {
+    let mut r = started(&series(&["A"]));
+    let mut s = Script::default();
+    while s.count("before A") == 0 {
+        match r.begin() {
+            Next::Act(act) => {
+                let o = s.carry_out(&act);
+                r.answer(o, 20.0).unwrap();
+            }
+            Next::Sign { digest, .. } => r.sign(&person(), &digest, 12.0).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut saved = r.save();
+    let t: &mut Value = &mut saved["memory"]["kept"][0]["tailored"]["setup"];
+    t["schedule"]["full_level_s"] = json!(600);
+    let mut back = Runner::restore(&saved, 21.0).unwrap();
+    assert!(matches!(
+        back.begin(),
+        Next::Sign {
+            phase: Phase::Setups,
+            ..
+        }
+    ));
+    // As it was saved, it goes on to the run.
+    let mut back = Runner::restore(&r.save(), 21.0).unwrap();
+    assert!(matches!(back.begin(), Next::Act(a) if key(&a) == "run A"));
+}
+
+// ---- resuming ---------------------------------------------------------------------------
+
+/// Saved and read back after every step, the series goes the same way.
+#[test]
+fn a_series_saved_and_restored_between_steps_goes_the_same_way() {
+    let raw = series(&["A", "B"]);
+    let (whole, mut s) = (run(&raw, Script::default()).0, Script::default());
+    let mut r = started(&raw);
+    loop {
+        // Through text, as a file holds it.
+        let text = r.save().to_string();
+        r = Runner::restore(&serde_json::from_str(&text).unwrap(), 50.0).unwrap();
+        match r.begin() {
+            Next::Act(act) => {
+                let o = s.carry_out(&act);
+                r.answer(o, s.now()).unwrap();
+            }
+            Next::Sign { digest, .. } => r.sign(&person(), &digest, 12.0).unwrap(),
+            Next::Completed => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(r.decisions(), whole.decisions());
+}
+
+#[test]
+fn a_restart_during_a_step_stops_there_and_a_run_is_not_taken_as_done() {
+    for (during, rule) in [
+        ("tailor A", Rule::StepFailed),
+        ("before A", Rule::StepFailed),
+        ("run A", Rule::RunEnded),
+    ] {
+        let mut r = started(&series(&["A"]));
+        let mut s = Script::default();
+        loop {
+            match r.begin() {
+                Next::Act(act) if key(&act) == during => break,
+                Next::Act(act) => {
+                    let o = s.carry_out(&act);
+                    r.answer(o, 20.0).unwrap();
+                }
+                Next::Sign { digest, .. } => r.sign(&person(), &digest, 12.0).unwrap(),
+                other => panic!("{other:?}"),
+            }
+        }
+        let mut back = Runner::restore(&r.save(), 40.0).unwrap();
+        assert_eq!(stopped_by(&back), rule, "{during}");
+        back.release(&person(), Choice::Again, "restarted", 41.0)
+            .unwrap();
+        assert_eq!(go(&mut back, &mut s), Next::Completed, "{during}");
+    }
+}
+
+#[test]
+fn a_test_left_out_is_not_run_and_the_rest_are() {
+    let none = Outcome::NoRevision {
+        why: "a sine specification".into(),
+    };
+    let (mut r, mut s, _) = run(
+        &series(&["A", "B"]),
+        Script::default().with("tailor A", none),
+    );
+    r.release(&person(), Choice::LeaveOut, "later", 30.0)
+        .unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    assert_eq!((s.count("run A"), s.count("run B")), (0, 1));
+    let states: Vec<_> = r.status()["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["test"] == "A")
+        .map(|p| p["state"].clone())
+        .collect();
+    assert_eq!(states, vec![json!("left_out"); 4]);
+}
+
+/// The last test left out after it was tailored again: nothing is left to sign or run.
+#[test]
+fn the_last_test_left_out_at_a_second_tailoring_completes_the_series() {
+    let mut later = revision("B");
+    later["revision"] = json!("B-t2");
+    let none = Outcome::NoRevision { why: "gone".into() };
+    let script = Script::default()
+        .with("read B", tailored(&later))
+        .with("tailor B", tailored(&revision("B")))
+        .with("tailor B", none);
+    let (mut r, mut s, _) = run(&series(&["A", "B"]), script);
+    r.release(&person(), Choice::TailorAgain, "x", 30.0)
+        .unwrap();
+    go(&mut r, &mut s);
+    assert_eq!(stopped_by(&r), Rule::NotTailored);
+    r.release(&person(), Choice::LeaveOut, "x", 31.0).unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+}
+
+#[test]
+fn an_answer_to_another_step_changes_nothing() {
+    let mut r = started(&series(&["A"]));
+    let early = r.answer(Outcome::Model(model()), 1.0).unwrap_err();
+    assert_eq!(early.reason, "not_running");
+    r.begin();
+    let before = r.clone();
+    let wrong = completed(Start::Step, "pass");
+    assert_eq!(r.answer(wrong, 1.0).unwrap_err().reason, "wrong_outcome");
+    assert_eq!(r, before);
+}
+
+// ---- what is taken ------------------------------------------------------------------------
+
+#[test]
+fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
+    for (path, value, reason) in [
+        ("/format", json!("x"), "bad_format"),
+        ("/source", json!("HARDWARE"), "simulator_only"),
+        ("/unit", json!(""), "no_name"),
+        ("/on_drifted", json!("ignore"), "bad_format"),
+        (
+            "/policy/format",
+            json!("hertzforge-tailoring-policy/1"),
+            "bad_format",
+        ),
+        (
+            "/policy/classes/reshape/state",
+            json!("without_person"),
+            "bad_policy",
+        ),
+        ("/model/find/ceiling_percent", json!(110.0), "bad_ceiling"),
+        ("/tests", json!([]), "no_tests"),
+        ("/tests/0/name", json!("Z"), "other_tests"),
+        ("/tests/0/confirm", json!([]), "pass_condition_not_judged"),
+        ("/tests/0/issued", json!([]), "no_issued_reference"),
+        ("/tests/0/module", json!("model_finder"), "not_a_sequence"),
+        ("/tests/0/setup", json!(3), "not_a_sequence"),
+    ] {
+        let mut raw = series(&["A"]);
+        *raw.pointer_mut(path).unwrap() = value;
+        let problems = Runner::new(&raw).unwrap_err();
+        assert!(
+            problems.iter().any(|p| p.reason == reason),
+            "{path}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn a_test_of_a_module_that_is_not_tailored_runs_only_as_it_was_signed() {
+    let mut raw = series(&["A"]);
+    raw["tests"][0]["module"] = json!("random");
+    let play = |setup_now: Value| {
+        let mut rev = revision("A");
+        rev["setup"] = setup_now;
+        rev["changes"] = json!([]);
+        let mut p = prediction(&rev["setup"]);
+        p["setup_digest"] = json!(digest("random", &rev["setup"]));
+        p["reference"] = raw["tests"][0]["issued"].clone();
+        let script = Script::default()
+            .with("tailor A", tailored(&rev))
+            .with("read A", tailored(&rev))
+            .with("predict A", predicted(&p));
+        run(&raw, script)
+    };
+    assert_eq!(play(setup("issued")).2, Next::Completed);
+    assert_eq!(
+        stopped_by(&play(setup("tailored")).0),
+        Rule::TailoredRefused
+    );
+}
+
+/// The library decides and nothing else: no clock, file, socket, thread or service in it.
+#[test]
+fn the_rules_reach_nothing_outside_themselves() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/series");
+    let mut read = 0;
+    for f in std::fs::read_dir(dir).unwrap() {
+        let path = f.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        read += 1;
+        for word in [
+            "std::fs",
+            "std::net",
+            "std::thread",
+            "std::time",
+            "std::env",
+            "tokio",
+            "async ",
+            "crate::server",
+            "crate::station",
+            "hertzforge_hal",
+            "hertzforge_station",
+        ] {
+            assert!(!text.contains(word), "{}: {word}", path.display());
+        }
+    }
+    assert_eq!(read, 6);
+}
