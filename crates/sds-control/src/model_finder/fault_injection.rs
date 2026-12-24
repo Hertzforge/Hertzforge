@@ -1,10 +1,14 @@
 //! Test only: an input of a run on the simulator that goes quiet when the test says, as a
 //! gauge that came off does. Built into debug builds only, never a release.
+//!
+//! A browser script, which is not in the service's process, names a file in [`FAULT_FILE`]
+//! and writes `{"input": 1, "gain": 0.1}` there while the input is to read so.
 
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +17,18 @@ struct Quiet {
     input: usize,
     gain: f32,
     on: Arc<AtomicBool>,
+}
+
+/// The environment variable that names the file of a fault given from outside.
+pub const FAULT_FILE: &str = "HERTZFORGE_SIM_FAULT_FILE";
+
+/// The input and its gain, as `path` has them now. None while there is no such file.
+fn given(path: &PathBuf) -> Option<(usize, f32)> {
+    let said: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some((
+        said["input"].as_u64()? as usize,
+        said["gain"].as_f64()? as f32,
+    ))
 }
 
 static QUIET: Mutex<Vec<Quiet>> = Mutex::new(Vec::new());
@@ -33,11 +49,21 @@ pub fn quiet_input(title: &str, input: usize, gain: f32) -> Arc<AtomicBool> {
 
 /// The simulator, with the input asked for by the run titled `title`.
 pub(super) fn station(title: &str, inner: Box<dyn Backend>) -> Box<dyn Backend> {
+    let file = std::env::var_os(FAULT_FILE).map(PathBuf::from);
+    if file.is_some() {
+        return Box::new(QuietInput {
+            inner,
+            quiet: None,
+            file,
+            inputs: 1,
+        });
+    }
     let mut asked = QUIET.lock().unwrap_or_else(|p| p.into_inner());
     match asked.iter().position(|q| q.title == title) {
         Some(i) => Box::new(QuietInput {
             inner,
-            quiet: asked.remove(i),
+            quiet: Some(asked.remove(i)),
+            file: None,
             inputs: 1,
         }),
         None => inner,
@@ -46,8 +72,19 @@ pub(super) fn station(title: &str, inner: Box<dyn Backend>) -> Box<dyn Backend> 
 
 struct QuietInput {
     inner: Box<dyn Backend>,
-    quiet: Quiet,
+    quiet: Option<Quiet>,
+    file: Option<PathBuf>,
     inputs: usize,
+}
+
+impl QuietInput {
+    fn now(&self) -> Option<(usize, f32)> {
+        match (&self.quiet, &self.file) {
+            (Some(q), _) => q.on.load(Ordering::SeqCst).then_some((q.input, q.gain)),
+            (None, Some(path)) => given(path).filter(|(input, _)| *input < self.inputs),
+            _ => None,
+        }
+    }
 }
 
 impl Backend for QuietInput {
@@ -82,9 +119,9 @@ impl Backend for QuietInput {
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let read = self.inner.read_input(out)?;
-        if let (InputRead::Frames(n), true) = (&read, self.quiet.on.load(Ordering::SeqCst)) {
+        if let (InputRead::Frames(n), Some((input, gain))) = (&read, self.now()) {
             for frame in out[..n * self.inputs].chunks_mut(self.inputs) {
-                frame[self.quiet.input] *= self.quiet.gain;
+                frame[input] *= gain;
             }
         }
         Ok(read)
@@ -109,5 +146,21 @@ impl Backend for QuietInput {
     }
     fn output_step_v(&self) -> Option<f64> {
         self.inner.output_step_v()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_file_is_read_as_it_stands_and_only_when_whole() {
+        let path = std::env::temp_dir().join(format!("sds-fault-{}.json", std::process::id()));
+        assert_eq!(given(&path), None);
+        std::fs::write(&path, r#"{"input": 1, "gain": 0.5}"#).unwrap();
+        assert_eq!(given(&path), Some((1, 0.5)));
+        std::fs::write(&path, r#"{"input": 1"#).unwrap();
+        assert_eq!(given(&path), None);
+        std::fs::remove_file(&path).unwrap();
     }
 }
