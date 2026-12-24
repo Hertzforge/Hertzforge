@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
-import type { MimoModelPreview } from '$lib/protocol/mimo';
+import type { MimoModelPreview, MimoStatus } from '$lib/protocol/mimo';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import { AcquireState } from '../store.svelte';
@@ -17,6 +17,9 @@ import { TwrStore } from '../twr/twrStore.svelte';
 import TwrIdentification from '../twr/TwrIdentification.svelte';
 import { twrLevelStatus } from '../twr/twrWords';
 import { modelRunNow, readyNote } from '../words';
+import MimoSetupHold from '../mimo/MimoSetupHold.svelte';
+import MimoLevelCard from '../mimo/views/MimoLevelCard.svelte';
+import { MimoState } from '../mimo/mimoStore.svelte';
 import StateChip from '../StateChip.svelte';
 import LevelCard from '../display/LevelCard.svelte';
 import ModelBanner from './ModelBanner.svelte';
@@ -52,6 +55,23 @@ describe('a hold nobody has answered', () => {
 		expect(screen({ open_holds: two, model: copy({ mode: 'step' }) }).model.besideStart).toEqual([]);
 	});
 
+	it('is listed on MIMO Random too, every one, before Start and while the run waits for a reason', () => {
+		const mimo = new MimoState(screen({}), { local: null, checkDelayMs: 0 });
+		const st = golden('event_mimo_random_setup_hold').data as MimoStatus;
+		const [first] = st.setup_hold!.open_holds;
+		const open_holds = [first, { ...first, seq: null, run_uid: 'u-2', folder: '/m/other' }];
+		mimo.status = { ...st, state: 'configured', phase: 'idle', setup_hold: { ...st.setup_hold!, open_holds, waiting: false } };
+		expect(mimo.model.besideStart).toHaveLength(2);
+		const before = render(MimoSetupHold, { props: { mimo } }).body;
+		expect(before).toMatch(/data-testid="setup-hold-list" data-count="2"/);
+		expect(text(before)).toMatch(/2 Open Holds.*Model in \/m\/other, not in its ledger/);
+		expect(before).not.toMatch(/data-testid="setup-hold-acknowledge"/);
+		mimo.status = { ...st, setup_hold: { ...st.setup_hold!, open_holds } };
+		// The run waits on it, on its own page: it is not said a second time beside the run.
+		expect(mimo.model.besideStart).toEqual([]);
+		expect(render(MimoSetupHold, { props: { mimo } }).body).toMatch(/data-testid="setup-hold-acknowledge"/);
+	});
+
 	it('is read oldest first from the ledger, or as the one entry of an older service', () => {
 		const h = { ...MODEL.history, open_hold: { ...HOLD, seq: 9 } };
 		expect(openHolds({ history: { ...h, open_holds: [{ ...HOLD, seq: 1 }, { ...HOLD, seq: 9 }] } as never }).map((x) => x.seq)).toEqual([1, 9]);
@@ -80,7 +100,8 @@ describe('Compare on a changed article', () => {
 	});
 
 	it('says so when one gauge stands apart', () => {
-		expect(bannerWords({ ...read('current'), review: 'One gauge.' } as never, 'review')?.text).toMatch(/until you proceed/);
+		const m = read('current', { alarms: { ...MODEL.checks[0].alarms, one_gauge: true } });
+		expect(bannerWords({ ...m, waiting: 'acknowledge' }, 'review')).toMatchObject({ head: 'One Gauge Reads Apart From the Rest', text: expect.stringMatching(/Nothing is driven until a person gives a reason\.$/) });
 	});
 });
 
@@ -236,5 +257,17 @@ describe('a run stopped at its check', () => {
 		expect(side(held)).toMatch(/Stored Model Not Used.*ended before it used the model\. The hold stays open for the next run/);
 		expect(side({ ...held, checks: [], hold: null, waiting: 'check' } as never)).toMatch(/ended before it used the model\./);
 		expect(side({ ...held, hold: null, waiting: null } as never)).toMatch(/used the stored FRF/);
+	});
+});
+
+describe('the time at full level on MIMO Random', () => {
+	it('reads that it runs until stopped only when no time is set', () => {
+		const at = (more: Partial<MimoStatus>) => {
+			const status = { ...golden('event_mimo_random_status').data, state: 'running', phase: 'full_level', at_level_s: 5, remaining_at_level_s: null, ...more } as MimoStatus;
+			return text(render(MimoLevelCard, { props: { status } }).body);
+		};
+		expect(at({})).toMatch(/at this level, runs until stopped/);
+		expect(at({ remaining_at_level_s: 25 })).not.toMatch(/until stopped/);
+		expect(at({ phase: 'engaged' })).not.toMatch(/until stopped/);
 	});
 });

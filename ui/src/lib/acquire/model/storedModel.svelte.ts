@@ -42,7 +42,7 @@ import {
 
 /** What differs between the test types that start from a stored model. */
 export interface ModelHost {
-	/** The methods' and the event's prefix: `random`, `mixed`, `twr`. */
+	/** The methods' and the event's prefix: `mimo_random`, `random`, `mixed`, `twr`. */
 	readonly prefix: string;
 	/** Where the draft is kept across reloads. */
 	readonly draftKey: string;
@@ -87,6 +87,8 @@ export interface ModelHost {
 	act<R>(verb: string, method: string, params?: Record<string, unknown>): Promise<R | null>;
 	/** Make the service hold this setup and table, configured and with no model. */
 	applyForModel(): Promise<boolean>;
+	/** The test type has a page of its own for the check and the store form: go there. Absent: they come over the plots. */
+	show?(page: 'check' | 'store'): void;
 	/** The test type's own Stop. */
 	stop(): Promise<boolean>;
 	/** A state object a verb answered with. */
@@ -231,7 +233,7 @@ export class StoredModel {
 		const checking = s.phase === 'model_check' || s.phase === 'check_burst';
 		const before = was?.run_id === s.run_id && (was?.phase === 'model_check' || was?.phase === 'check_burst');
 		// The check is what the run waits for: its page comes over the empty plots, and leaves when the run goes on.
-		if (checking && !before) this.page = 'check';
+		if (checking && !before) this.show('check');
 		else if (!checking && before && s.state === 'running' && this.page === 'check') this.page = null;
 	}
 
@@ -243,6 +245,12 @@ export class StoredModel {
 		this.previewed = null;
 		this.levelRefused = null;
 		if (this.draft.mode === 'start_at_level') this.draft.mode = 'compare';
+	}
+
+	/** Bring the check or the store form up. */
+	show(page: 'check' | 'store') {
+		if (this.host.show) this.host.show(page);
+		else this.page = page;
 	}
 
 	/** Seconds left of the burst that plays: the service's word, less the time since. */
@@ -264,7 +272,8 @@ export class StoredModel {
 	get besideStart() {
 		const s = this.status;
 		if (!s || s.state === 'finished' || (this.model && this.model.mode !== 'compare')) return [];
-		return s.open_holds ?? [];
+		// A hold the run itself waits for is on its own page.
+		return s.open_holds ?? (s.setup_hold?.waiting ? [] : (s.setup_hold?.open_holds ?? []));
 	}
 
 	/** What the run's own actions wait on. */

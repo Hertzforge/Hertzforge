@@ -21,6 +21,7 @@
 		answerOf,
 		burstsWords,
 		change,
+		closedWords,
 		deciding,
 		extentWords,
 		gateValue,
@@ -36,6 +37,7 @@
 		openHolds,
 		otherReadings,
 		playingWords,
+		recordedWords,
 		refreshWords,
 		sentence,
 		setupWords,
@@ -74,7 +76,6 @@
 	const setupFault = $derived(c?.verdict === 'not_judged_setup');
 	const holds = $derived(openHolds(m));
 	const problem = $derived(m?.history.problem ?? null);
-	const noLedger = $derived(!!m?.hold?.because.includes('ledger_unusable'));
 	const why = $derived(model.checkWhy);
 	const ackWhy = $derived(model.acknowledgeWhy);
 	const worst = $derived(c ? worstGauge(c) : null);
@@ -87,7 +88,6 @@
 	const resonances = $derived(!!r && r.resonance_shifts.length + r.resonances_appeared.length + r.resonances_gone.length > 0);
 	/** Nothing is said of what a change looks like when none was found. */
 	const changed = $derived(!!c && c.verdict !== 'current' && (c.sorting.length > 0 || (!!extent && c.extent?.kind !== 'nowhere')));
-	const acks = $derived((m?.checks ?? []).filter(isAcknowledgment));
 	const earlier = $derived((m?.checks ?? []).filter((x) => x !== c && !isAcknowledgment(x)).reverse());
 	const unit = $derived(m ? setupWords(m.identity.setup, m.identity.unit) : null);
 	let ackOpen = $state(false);
@@ -168,7 +168,7 @@
 			{/if}
 		</div>
 		{#if over && m.hold}
-			<p class="aq-notice warn aq-small" data-testid="model-stays-open"><ModelMark mark="fail" word="The Hold Stays Open" /> <span>The run ended without a person's reason. The next run from this model stops for one after its check.</span></p>
+			<p class="aq-notice warn aq-small" data-testid="model-stays-open"><ModelMark mark="fail" word="The Hold Stays Open" /> <span>The run ended without a person's reason. The next run from a stored model on this setup stops for one after its check.</span></p>
 		{/if}
 
 		{#if spent}
@@ -199,7 +199,7 @@
 			{/if}
 		{/if}
 		{#if m.acknowledged}
-			<p class="aq-small" data-testid="model-acknowledged">Reason given: "{m.acknowledged.reason}" ({m.acknowledged.by}).{#each acks as a (a.at_unix)}{#if a.closes?.length}{` It closed ${a.closes.length === 1 ? 'the hold of ledger entry' : 'the holds of ledger entries'} ${a.closes.join(', ')}.`}{/if}{/each}</p>
+			<p class="aq-small" data-testid="model-acknowledged">Reason given: "{m.acknowledged.reason}" ({m.acknowledged.by}, {when(m.acknowledged.at_unix)}). {closedWords(m.acknowledged.closes)}{#if m.acknowledged.recorded_in.length}{' '}<span class="path" data-testid="model-acknowledged-in">{recordedWords(m.acknowledged.recorded_in, m.mode === 'compare')}</span>{/if}</p>
 		{/if}
 		{#if !m.acknowledged && m.mode !== 'compare'}<ModelHolds {holds} />{/if}
 
@@ -207,7 +207,7 @@
 			<p class="aq-notice warn aq-small" data-testid="model-ledger-problem"><ModelMark mark="fail" word="Ledger Not Usable" /> <span>{ledgerProblemWords(problem)}</span></p>
 		{/if}
 		{#if m.hold && m.hold.recorded === false}
-			<p class="aq-notice warn aq-small" role="alert" data-testid="model-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{noLedger ? "The model's ledger cannot take this hold. A person's reason starts a new one." : "The hold could not be written to the model's ledger. Nothing starts from this model until it can be, and going on tries again."}</span></p>
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>Neither the model's ledger nor the service's register of holds could be written, so nothing starts from any stored model until one of them can. Going on tries again.</span></p>
 		{/if}
 
 		{#if c && !playing}

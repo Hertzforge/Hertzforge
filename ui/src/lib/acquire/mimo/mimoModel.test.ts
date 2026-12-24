@@ -24,6 +24,9 @@ import {
 	extentWords,
 	gateWords,
 	gaugeReadingWords,
+	closedWords,
+	openHolds,
+	openHoldsEffect,
 	identityWhy,
 	ledgerWords,
 	levelWords,
@@ -42,7 +45,7 @@ import {
 	storeParams,
 	withModel,
 	worstGauge
-} from './mimoModel';
+} from '../model/model';
 import { defaultMimoSetup, ensureSettings } from './mimoSetup';
 import { MimoState } from './mimoStore.svelte';
 import { missingList, summarize } from './summary';
@@ -88,6 +91,12 @@ async function screen(answers: Record<string, () => unknown> = {}) {
 		}
 		return status({});
 	}) as typeof client.request;
+	const told: ((e: MimoModelEvent) => void)[] = [];
+	const listen = client.on.bind(client);
+	client.on = ((topic: string, h: never) => {
+		if (topic === 'mimo_random.model') told.push(h);
+		return listen(topic, h);
+	}) as typeof client.on;
 	const mimo = new MimoState(acq, { local: null, checkDelayMs: 0 });
 	acq.rows = [row(1, 'control'), row(2, 'control'), row(3, 'drive')];
 	acq.baseRows = JSON.parse(JSON.stringify(acq.rows)) as ChannelRow[];
@@ -97,17 +106,18 @@ async function screen(answers: Record<string, () => unknown> = {}) {
 	mimo.held = { runId: 'm-0003', key: mimo.key };
 	mimo.status = status({});
 	const on = (s: Partial<MimoStatus>) => (mimo as unknown as { onStatus(s: MimoStatus): void }).onStatus({ ...mimo.status!, ...s });
-	const event = (model: MimoModelStatus, run_id: string | null = mimo.status!.run_id) => (mimo as unknown as { onModel(e: MimoModelEvent): void }).onModel({ run_id: run_id!, model });
+	const event = (model: MimoModelStatus, run_id: string | null = mimo.status!.run_id) => told.forEach((h) => h({ run_id: run_id!, model }));
 	return { acq, mimo, sent, on, event };
 }
 
 /** The fields a load needs, filled in. */
-function fill(mimo: MimoState) {
-	mimo.model.source = 'model';
-	mimo.model.path = ` ${PATH} `;
-	mimo.model.hash = HASH;
-	mimo.model.identity.design = 'Bracket';
-	mimo.model.identity.serial = 'SN 1';
+function fill(mimo: MimoState, mode: 'compare' | 'step' = 'step') {
+	mimo.model.draft.mode = mode;
+	mimo.model.draft.source = 'model';
+	mimo.model.draft.path = ` ${PATH} `;
+	mimo.model.draft.hash = HASH;
+	mimo.model.draft.identity.design = 'Bracket';
+	mimo.model.draft.identity.serial = 'SN 1';
 }
 
 describe('what is sent for a stored model', () => {
@@ -120,28 +130,29 @@ describe('what is sent for a stored model', () => {
 
 	it('reads the highest level and declares nothing unless told to', () => {
 		const d = { ...defaultModelDraft(), path: PATH, hash: HASH };
-		expect(loadParams(d, null, [])).toEqual({ path: PATH, content_hash: HASH, mode: 'step', identity: {}, check_after: false });
-		expect([loadParams({ ...d, check_after: true }, null, []).check_after, loadParams({ ...d, check_after: true, mode: 'compare' }, null, []).check_after]).toEqual([true, false]);
-		expect(loadParams({ ...d, level_db: -18.5 }, 'Not moved', [])).toMatchObject({ level: { overall_db: -18.5 }, untouched: { reason: 'Not moved' } });
+		expect(loadParams(d, null, '', [])).toEqual({ path: PATH, content_hash: HASH, mode: 'compare', identity: {}, check_after: false });
+		expect([loadParams({ ...d, check_after: true, mode: 'step' }, null, '', []).check_after, loadParams({ ...d, check_after: true }, null, '', []).check_after]).toEqual([true, false]);
+		expect(loadParams({ ...d, level_db: -18.5 }, 'Not moved', ' A. Person ', [])).toMatchObject({ level: { overall_db: -18.5 }, untouched: { reason: 'Not moved' }, operator: 'A. Person' });
 	});
 
 	it('says what is missing before a load', () => {
 		const d = defaultModelDraft();
-		expect(loadWhy(d, null, 'Bracket')).toBe("Give the model's folder.");
+		expect(loadWhy(d, null, '', 'Bracket', 'on the Run Record tab')).toBe("Give the model's folder.");
 		d.path = PATH;
-		expect(loadWhy(d, null, 'Bracket')).toMatch(/^Preview the model first/);
+		expect(loadWhy(d, null, '', 'Bracket', 'on the Run Record tab')).toMatch(/^Preview the model first/);
 		d.hash = HASH;
-		expect(loadWhy(d, null, 'Bracket')).toBeNull();
-		expect(loadWhy(d, '  ', 'Bracket')).toMatch(/^Say how you know/);
-		expect(loadWhy({ ...d, level_db: NaN }, null, 'Bracket')).toMatch(/level in dB/);
-		expect(identityWhy(d.identity, '')).toMatch(/^Name the article's design/);
-		expect(identityWhy({ ...d.identity, fixture_serial: 'F 1' }, 'Bracket')).toMatch(/^Name the fixture/);
+		expect(loadWhy(d, null, '', 'Bracket', 'on the Run Record tab')).toBeNull();
+		expect(loadWhy(d, '  ', '', 'Bracket', 'on the Run Record tab')).toMatch(/^Say how you know/);
+		expect(loadWhy(d, 'Not moved', ' ', 'Bracket', 'on the Run Record tab')).toMatch(/^Give the name of the person/);
+		expect(loadWhy({ ...d, level_db: NaN }, null, '', 'Bracket', 'on the Run Record tab')).toMatch(/level in dB/);
+		expect(identityWhy(d.identity, '', 'on the Run Record tab')).toMatch(/^Name the article's design/);
+		expect(identityWhy({ ...d.identity, fixture_serial: 'F 1' }, 'Bracket', 'on the Run Record tab')).toMatch(/^Name the fixture/);
 	});
 
 	it('keeps the entries across a reload, but not Start at Level', () => {
 		const d = { ...defaultModelDraft(), source: 'model' as const, path: PATH, mode: 'start_at_level' as const };
 		const back = readModelDraft(JSON.stringify(d));
-		expect([back.source, back.path, back.mode]).toEqual(['model', PATH, 'step']);
+		expect([back.source, back.path, back.mode]).toEqual(['model', PATH, 'compare']);
 		expect(readModelDraft(JSON.stringify({ ...d, hash: HASH })).hash).toBe('');
 		expect(readModelDraft('{').source).toBe('identify');
 		expect(readModelDraft(null).source).toBe('identify');
@@ -192,16 +203,16 @@ describe('a preview', () => {
 	it('gives the load the hash of the model seen, and loads nothing itself', async () => {
 		const { mimo, sent } = await screen({ 'mimo_random.model.preview': () => ({ preview: PREVIEW }), 'mimo_random.model.load': () => ({ model: remounted() }) });
 		fill(mimo);
-		mimo.setModelPath('/models/other');
-		expect(mimo.modelLoadWhy).toMatch(/^Preview the model first/);
-		expect(await mimo.loadModel()).toBe(false);
-		mimo.setModelPath(PATH);
-		expect(await mimo.previewModel()).toBe(true);
+		mimo.model.setPath('/models/other');
+		expect(mimo.model.loadWhy).toMatch(/^Preview the model first/);
+		expect(await mimo.model.load()).toBe(false);
+		mimo.model.setPath(PATH);
+		expect(await mimo.model.preview()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['mimo_random.model.preview']);
 		expect(mimo.status?.model).toBeUndefined();
 		expect(mimo.actions.start.enabled).toBe(false);
-		expect(mimo.startAtLevelWhy).toContain('Nobody declared the setup untouched');
-		expect(await mimo.loadModel()).toBe(true);
+		expect(mimo.model.startAtLevelWhy).toContain('Nobody declared the setup untouched');
+		expect(await mimo.model.load()).toBe(true);
 		expect(sent.at(-1)!.params.content_hash).toBe(PREVIEW.content_hash);
 	});
 
@@ -214,43 +225,44 @@ describe('a preview', () => {
 			}
 		});
 		fill(mimo);
-		await mimo.previewModel();
-		mimo.setModelPath('/models/other');
-		expect([mimo.previewed, mimo.model.hash]).toEqual([null, '']);
-		mimo.setModelPath(PATH);
-		await mimo.previewModel();
-		expect(mimo.model.hash).toBe(HASH);
+		await mimo.model.preview();
+		mimo.model.setPath('/models/other');
+		expect([mimo.model.previewed, mimo.model.draft.hash]).toEqual([null, '']);
+		mimo.model.setPath(PATH);
+		await mimo.model.preview();
+		expect(mimo.model.draft.hash).toBe(HASH);
 		damaged = true;
-		expect(await mimo.previewModel()).toBe(false);
-		expect([mimo.previewed, mimo.model.hash, mimo.refusal?.verb]).toEqual([null, '', 'Preview Model']);
-		expect(mimo.startAtLevelWhy).not.toBeNull();
+		expect(await mimo.model.preview()).toBe(false);
+		expect([mimo.model.previewed, mimo.model.draft.hash, mimo.refusal?.verb]).toEqual([null, '', 'Preview Model']);
+		expect(mimo.model.startAtLevelWhy).not.toBeNull();
 	});
 
 	it('offers Start at Level only for what it compared', async () => {
 		const { mimo } = await screen({ 'mimo_random.model.preview': () => ({ preview: vouched() }) });
 		fill(mimo);
-		mimo.untouched = 'Nothing was moved';
-		await mimo.previewModel();
-		expect([mimo.startAtLevelWhy, mimo.previewStale]).toEqual([null, false]);
-		mimo.model.identity.serial = 'SN 2';
-		expect(mimo.previewStale).toBe(true);
-		expect(mimo.startAtLevelWhy).toMatch(/has changed since/);
+		mimo.model.untouched = 'Nothing was moved';
+		mimo.model.vouchedBy = 'A. Person';
+		await mimo.model.preview();
+		expect([mimo.model.startAtLevelWhy, mimo.model.previewStale]).toEqual([null, false]);
+		mimo.model.draft.identity.serial = 'SN 2';
+		expect(mimo.model.previewStale).toBe(true);
+		expect(mimo.model.startAtLevelWhy).toMatch(/has changed since/);
 	});
 
 	it('waits for a folder and for the reason of a statement made', async () => {
 		const { mimo } = await screen();
-		expect(mimo.modelPreviewWhy).toBe("Give the model's folder.");
-		mimo.setModelPath(PATH);
-		expect(mimo.modelPreviewWhy).toBeNull();
-		mimo.untouched = ' ';
-		expect(mimo.modelPreviewWhy).toMatch(/^Say how you know/);
+		expect(mimo.model.previewWhy).toBe("Give the model's folder.");
+		mimo.model.setPath(PATH);
+		expect(mimo.model.previewWhy).toBeNull();
+		mimo.model.untouched = ' ';
+		expect(mimo.model.previewWhy).toMatch(/^Say how you know/);
 	});
 });
 
 describe('the store with a stored model', () => {
 	it('identifies unless told otherwise: Start waits for nothing new', async () => {
 		const { mimo } = await screen();
-		expect(mimo.model.source).toBe('identify');
+		expect(mimo.model.draft.source).toBe('identify');
 		expect(mimo.actions.start).toMatchObject({ enabled: true, reason: null });
 	});
 
@@ -258,50 +270,51 @@ describe('the store with a stored model', () => {
 		const { mimo, sent } = await screen({ 'mimo_random.model.load': () => ({ model: remounted() }) });
 		fill(mimo);
 		expect(mimo.actions.start.reason).toBe('Load the stored model first, on the Control tab.');
-		expect(await mimo.loadModel()).toBe(true);
+		expect(await mimo.model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['mimo_random.model.load']);
 		expect(sent[0].params).toMatchObject({ path: PATH, content_hash: HASH, mode: 'step' });
 		expect(mimo.actions.start.enabled).toBe(true);
-		expect(mimo.modelReady).toBe(true);
-		mimo.model.identity.serial = 'SN 2';
+		expect(mimo.model.missing).toBeNull();
+		mimo.model.draft.identity.serial = 'SN 2';
 		expect(mimo.actions.start.reason).toMatch(/has changed since it was loaded/);
-		expect(mimo.modelReady).toBe(false);
+		expect(mimo.model.missing).toMatch(/load the stored model again/);
 	});
 
 	it('applies a changed setup before it loads, since a new setup drops the model', async () => {
 		const { mimo, sent } = await screen({ 'mimo_random.model.load': () => ({ model: remounted() }) });
 		fill(mimo);
 		mimo.setup.title = 'Changed';
-		expect(mimo.applyBeforeLoad).toBe(true);
-		expect(await mimo.loadModel()).toBe(true);
+		expect(mimo.model.applyBeforeLoad).toBe(true);
+		expect(await mimo.model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['mimo_random.setup', 'mimo_random.model.load']);
 	});
 
 	it('tells a run that ended from a setup that differs', async () => {
 		const { mimo, on } = await screen();
 		on({ state: 'finished', phase: 'stopped' });
-		expect([mimo.applyBeforeLoad, mimo.setupDiffers]).toEqual([true, false]);
+		expect([mimo.model.applyBeforeLoad, mimo.model.host.setupDiffers]).toEqual([true, false]);
 		mimo.setup.title = 'Changed';
-		expect(mimo.setupDiffers).toBe(true);
+		expect(mimo.model.host.setupDiffers).toBe(true);
 	});
 
 	it('will not send Start at Level until the service has said the setup is the same', async () => {
 		let answer = remounted();
 		const { mimo, sent } = await screen({ 'mimo_random.model.load': () => ({ model: answer }) });
 		fill(mimo);
-		mimo.model.mode = 'start_at_level';
-		expect(await mimo.loadModel()).toBe(false);
+		mimo.model.draft.mode = 'start_at_level';
+		expect(await mimo.model.load()).toBe(false);
 		expect(sent).toEqual([]);
-		mimo.model.mode = 'step';
-		await mimo.loadModel();
-		expect(mimo.startAtLevelWhy).toContain('Nobody declared the setup untouched');
-		mimo.untouched = 'Nothing was moved';
+		mimo.model.draft.mode = 'step';
+		await mimo.model.load();
+		expect(mimo.model.startAtLevelWhy).toContain('Nobody declared the setup untouched');
+		mimo.model.untouched = 'Nothing was moved';
+		mimo.model.vouchedBy = 'A. Person';
 		answer = fresh();
-		await mimo.loadModel();
+		await mimo.model.load();
 		expect(sent.at(-1)!.params.untouched).toEqual({ reason: 'Nothing was moved' });
-		expect(mimo.startAtLevelWhy).toBeNull();
-		mimo.model.mode = 'start_at_level';
-		expect(mimo.modelLoadWhy).toBeNull();
+		expect(mimo.model.startAtLevelWhy).toBeNull();
+		mimo.model.draft.mode = 'start_at_level';
+		expect(mimo.model.loadWhy).toBeNull();
 	});
 
 	it("shows the service's refusal of Start at Level as the reason it is unavailable", async () => {
@@ -313,30 +326,31 @@ describe('the store with a stored model', () => {
 			}
 		});
 		fill(mimo);
-		await mimo.loadModel();
-		mimo.model.mode = 'start_at_level';
+		await mimo.model.load();
+		mimo.model.draft.mode = 'start_at_level';
 		refuse = true;
-		expect(await mimo.loadModel()).toBe(false);
+		expect(await mimo.model.load()).toBe(false);
 		expect(mimo.refusal?.title).toBe('Start at Level Is Not Allowed Here');
-		expect(mimo.startAtLevelWhy).toBe('Start at level is for the same setup only.');
+		expect(mimo.model.startAtLevelWhy).toBe('Start at level is for the same setup only.');
 	});
 
 	it('asks for the untouched statement again for every run', async () => {
 		const { mimo } = await screen({ 'mimo_random.model.load': () => ({ model: fresh() }), 'mimo_random.start': () => ({ run_id: 'm-0003', state: 'running', phase: 'sysid_noise' }) });
 		fill(mimo);
-		mimo.untouched = 'Nothing was moved';
-		await mimo.loadModel();
-		mimo.model.mode = 'start_at_level';
+		mimo.model.untouched = 'Nothing was moved';
+		mimo.model.vouchedBy = 'A. Person';
+		await mimo.model.load();
+		mimo.model.draft.mode = 'start_at_level';
 		await mimo.start();
-		expect([mimo.untouched, mimo.model.mode]).toEqual([null, 'step']);
-		expect(mimo.startAtLevelWhy).not.toBeNull();
+		expect([mimo.model.untouched, mimo.model.draft.mode]).toEqual([null, 'compare']);
+		expect(mimo.model.startAtLevelWhy).not.toBeNull();
 	});
 
 	it('will not start on a model the operator turned off, and offers Apply to remove it', async () => {
 		const { mimo } = await screen({ 'mimo_random.model.load': () => ({ model: fresh() }) });
 		fill(mimo);
-		await mimo.loadModel();
-		mimo.model.source = 'identify';
+		await mimo.model.load();
+		mimo.model.draft.source = 'identify';
 		expect(mimo.actions.start.enabled).toBe(false);
 		expect(mimo.primary).toBe('apply');
 		expect(mimo.actions.apply.enabled).toBe(true);
@@ -347,11 +361,11 @@ describe('the store with a stored model', () => {
 	it('shows a model another client loaded as the choice, and leaves it when turned off here', async () => {
 		const { mimo, on } = await screen();
 		on({ model: fresh({ mode: 'compare' }) });
-		expect([mimo.model.source, mimo.model.path, mimo.model.mode]).toEqual(['model', PATH, 'compare']);
+		expect([mimo.model.draft.source, mimo.model.draft.path, mimo.model.draft.mode]).toEqual(['model', PATH, 'compare']);
 		expect(mimo.actions.start.enabled).toBe(true);
-		mimo.model.source = 'identify';
+		mimo.model.draft.source = 'identify';
 		on({ model: fresh({ mode: 'compare' }) });
-		expect(mimo.model.source).toBe('identify');
+		expect(mimo.model.draft.source).toBe('identify');
 	});
 
 	it('keeps the check on the Predict page and goes to the run when it engages', async () => {
@@ -360,12 +374,12 @@ describe('the store with a stored model', () => {
 		on({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'check' }) });
 		expect(mimo.step).toBe('predict');
 		expect(mimo.actions.proceed).toMatchObject({ visible: true, enabled: false });
-		expect(mimo.modelCheckWhy).toBeNull();
-		await mimo.checkModel();
+		expect(mimo.model.checkWhy).toBeNull();
+		await mimo.model.check();
 		expect(sent.at(-1)!.method).toBe('mimo_random.model.check');
 		on({ state: 'running', phase: 'check_burst', model: fresh() });
 		expect(mimo.step).toBe('predict');
-		expect(mimo.modelCheckWhy).not.toBeNull();
+		expect(mimo.model.checkWhy).not.toBeNull();
 		event(structuredClone(EVENT.model), 'm-other');
 		expect(mimo.status?.model?.checks).toHaveLength(0);
 		event(structuredClone(EVENT.model));
@@ -377,13 +391,13 @@ describe('the store with a stored model', () => {
 	it('goes on past Changed only with a reason, and only when the run waits for one', async () => {
 		const { mimo, on, sent } = await screen();
 		on({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'check' }) });
-		expect(await mimo.acknowledgeModel('The mass is intended')).toBe(false);
+		expect(await mimo.model.acknowledge('A. Person', 'The mass is intended')).toBe(false);
 		on({ state: 'review', phase: 'model_check', model: structuredClone(EVENT.model) });
-		expect(mimo.actions.proceed.reason).toMatch(/Acknowledge it on the Predict page/);
-		expect(await mimo.acknowledgeModel('   ')).toBe(false);
+		expect(mimo.actions.proceed.reason).toMatch(/Give a reason on the Predict page/);
+		expect(await mimo.model.acknowledge('A. Person', '   ')).toBe(false);
 		expect(sent).toEqual([]);
-		expect(await mimo.acknowledgeModel(' The mass is intended ')).toBe(true);
-		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'The mass is intended' } });
+		expect(await mimo.model.acknowledge('A. Person', ' The mass is intended ')).toBe(true);
+		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'The mass is intended', operator: 'A. Person' } });
 	});
 
 	it('stays on the page of a hold that the service told before it answered the start', async () => {
@@ -398,67 +412,69 @@ describe('the store with a stored model', () => {
 	it('goes on past a hold on the setup only with a reason, and only while the run waits for one', async () => {
 		const { mimo, on, sent } = await screen();
 		on({ state: 'running', phase: 'sysid', setup_hold: { ...HELD_SETUP.setup_hold!, waiting: false } });
-		expect(await mimo.acknowledgeSetupHold('It was looked at')).toBe(false);
+		expect(await mimo.acknowledgeSetupHold('A. Person', 'It was looked at')).toBe(false);
 		expect(mimo.setupHoldWhy).toMatch(/does not wait/);
 		on({ state: 'review', phase: 'earlier_hold', setup_hold: structuredClone(HELD_SETUP.setup_hold!) });
 		expect(mimo.step).toBe('predict');
 		expect(mimo.actions.proceed).toMatchObject({ visible: true, enabled: false });
 		expect(mimo.actions.proceed.reason).toMatch(/earlier hold is open on this setup/);
 		expect(mimo.setupHoldWhy).toBeNull();
-		expect(await mimo.acknowledgeSetupHold('  ')).toBe(false);
+		expect(await mimo.acknowledgeSetupHold('A. Person', '  ')).toBe(false);
 		expect(sent).toEqual([]);
-		expect(await mimo.acknowledgeSetupHold(' It was looked at ')).toBe(true);
-		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'It was looked at' } });
+		expect(await mimo.acknowledgeSetupHold('A. Person', ' It was looked at ')).toBe(true);
+		expect(sent.at(-1)).toEqual({ method: 'mimo_random.model.acknowledge', params: { reason: 'It was looked at', operator: 'A. Person' } });
 		expect(mimoLevelStatus(HELD_SETUP)).toEqual({ mark: 'hold', text: 'Held: an earlier hold on this setup was not acknowledged', tone: 'warn' });
 	});
 
 	it('offers no second check while a person is waited for, and none past the last', async () => {
 		const { mimo, on, sent } = await screen();
 		on({ state: 'review', phase: 'model_check', model: structuredClone(EVENT.model) });
-		expect(mimo.modelCheckWhy).toMatch(/does not take the place of a person's reason/);
-		expect(mimo.modelAcknowledgeWhy).toBeNull();
-		expect(await mimo.checkModel()).toBe(false);
+		expect(mimo.model.checkWhy).toMatch(/does not take the place of a person's reason/);
+		expect(mimo.model.acknowledgeWhy).toBeNull();
+		expect(await mimo.model.check()).toBe(false);
 		on({ model: fresh({ waiting: 'check', bursts: { played: 3, left: 0 } }) });
-		expect(mimo.modelCheckWhy).toMatch(/every check burst/);
-		expect(mimo.modelAcknowledgeWhy).not.toBeNull();
-		expect(await mimo.checkModel()).toBe(false);
+		expect(mimo.model.checkWhy).toMatch(/every check burst/);
+		expect(mimo.model.acknowledgeWhy).not.toBeNull();
+		expect(await mimo.model.check()).toBe(false);
 		expect(sent).toEqual([]);
 		on({ model: fresh({ waiting: 'check', bursts: { played: 2, left: 1 } }) });
-		expect(mimo.modelCheckWhy).toBeNull();
+		expect(mimo.model.checkWhy).toBeNull();
 	});
 
 	it('offers a person one way on besides stopping once the bursts are spent', async () => {
 		const { mimo, on, sent } = await screen();
 		const hold = { because: ['over_prediction' as const], message: 'No check burst is left in this run.', recorded: true };
 		on({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'identify', hold, bursts: { played: 3, left: 0 } }) });
-		expect(mimo.modelCheckWhy).toMatch(/Let it identify instead/);
+		expect(mimo.model.checkWhy).toMatch(/Let it identify instead/);
 		expect(mimo.actions.proceed.reason).toMatch(/Let the run identify instead/);
-		expect(mimo.modelAcknowledgeWhy).toBeNull();
-		expect(await mimo.acknowledgeModel('')).toBe(false);
-		expect(await mimo.acknowledgeModel('The gauge is known to be noisy')).toBe(true);
-		expect(sent).toEqual([{ method: 'mimo_random.model.acknowledge', params: { reason: 'The gauge is known to be noisy' } }]);
+		expect(mimo.model.acknowledgeWhy).toBeNull();
+		expect(await mimo.model.acknowledge('A. Person', '')).toBe(false);
+		expect(await mimo.model.acknowledge('A. Person', 'The gauge is known to be noisy')).toBe(true);
+		expect(sent).toEqual([{ method: 'mimo_random.model.acknowledge', params: { reason: 'The gauge is known to be noisy', operator: 'A. Person' } }]);
 	});
 
 	it('stores only an identification the run measured itself, and lists the model for the next load', async () => {
 		const stored = { path: PATH, content_hash: HASH, ledger: '', already_stored_at: [], design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
 		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }), 'mimo_random.model.preview': () => ({ preview: PREVIEW }) });
 		const gates = { coherence_min: 1, coherence_floor: 0.5, condition_max: 5, condition_limit: 1000, passed: true };
-		expect(mimo.modelStoreWhy).toMatch(/has none yet/);
+		expect(mimo.model.storeWhy).toMatch(/once the run holds for review or has ended/);
+		on({ state: 'finished', phase: 'stopped' });
+		expect(mimo.model.storeWhy).toMatch(/has none yet/);
 		on({ state: 'finished', phase: 'stopped', gates, model: fresh() });
-		expect(mimo.modelStoreWhy).toMatch(/holds a stored model/);
-		expect(mimo.canStoreModel).toBe(false);
+		expect(mimo.model.storeWhy).toMatch(/holds a stored model/);
+		expect(mimo.model.nothingToStore).not.toBeNull();
 		on({ model: fresh({ held: false, mode: 'compare' }), excluded: [1] });
-		expect(mimo.modelStoreWhy).toMatch(/excluded/);
+		expect(mimo.model.storeWhy).toMatch(/excluded/);
 		on({ model: undefined, excluded: [] });
-		expect(mimo.canStoreModel).toBe(true);
-		expect(mimo.modelStoreWhy).toBe('Give a new folder for the model.');
-		mimo.model.store_path = PATH;
-		mimo.model.identity.design = 'Bracket';
-		expect(await mimo.storeModel()).toBe(true);
-		expect(mimo.canStoreModel).toBe(false);
+		expect(mimo.model.nothingToStore).toBeNull();
+		expect(mimo.model.storeWhy).toBe('Give a new folder for the model.');
+		mimo.model.draft.store_path = PATH;
+		mimo.model.draft.identity.design = 'Bracket';
+		expect(await mimo.model.store()).toBe(true);
+		expect(mimo.model.storedHere?.path).toBe(PATH);
 		mimo.status = { ...mimo.status!, state: 'configured' };
-		await mimo.useRecent(PATH);
-		expect([mimo.model.path, mimo.model.hash]).toEqual([PATH, HASH]);
+		await mimo.model.useRecent(PATH);
+		expect([mimo.model.draft.path, mimo.model.draft.hash]).toEqual([PATH, HASH]);
 	});
 });
 
@@ -496,7 +512,7 @@ describe('the words of a stored model', () => {
 
 	it('names what the check sorted and where the change is', () => {
 		expect(sortingWords({ pattern: 'one_gauge', gauges: [{ channel: 3, node: 101, direction: 'X+' }] })).toBe("One gauge disagrees with the rest: that sensor, its cable or its mounting (the model's channel 3 at 101X+).");
-		expect(sortingWords({ pattern: 'common_gain', gain_change_db: 1.5 })).toContain('+1.50 dB');
+		expect(sortingWords({ pattern: 'common_gain', gain_change_db: 1.5 })).toContain('+1.5 dB');
 		expect(extentWords(EVENT.model.checks[0].extent)).toBe('The change is in one part of the band, 500 to 630 Hz.');
 		expect(extentWords(null)).toBeNull();
 		expect(extentWords({ kind: 'one_drive', drive: 6 })).toBe('The change is from one drive: the model\'s channel 6.');
@@ -515,7 +531,7 @@ describe('the words of a stored model', () => {
 		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
 		expect(levelsWords(PREVIEW)).toBe('The one level stored, -20.1 dB from the reference');
 		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe('-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the reference');
-		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('worst band 0.0157 at 500 Hz, serial SN 1');
+		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.57% off in the band at 500 Hz, serial SN 1');
 		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null })).toBe('serial number not stated');
 	});
 
@@ -551,7 +567,7 @@ describe('the words of a stored model', () => {
 	});
 
 	it('says what a ledger that cannot be used and a hold that was not written do to the next run', () => {
-		expect(ledgerProblemWords('The ledger beside the folder is another model\'s.')).toMatch(/^The ledger beside the folder is another model's\. So a hold .* holds for a person after its check\..* starts a new one, and the old file is kept\.$/);
+		expect(ledgerProblemWords('The ledger beside the folder is another model\'s.')).toMatch(/^The ledger beside the folder is another model's\. So a hold .* holds for a person after its check\. .* starts a new ledger, and the old file is kept\.$/);
 		expect(notRecordedWords('It held because of X.')).toMatch(/^It held because of X\. Each load in Step or Start at Level tries again\. Compare .* can be loaded\.$/);
 	});
 
@@ -563,10 +579,12 @@ describe('the words of a stored model', () => {
 		expect(alreadyStoredWords(['/m/a', '/m/b'])).toBe('The same measurement is already stored in /m/a, /m/b. A hold on one of these folders is a hold on all of them.');
 	});
 
-	it('says which hold is open before a run, why it held and what it does to the next', () => {
-		const h = PREVIEW.ledger.open_hold!;
-		expect(openHoldWords(h)).toBe('A check of the model in /home/operator/hertzforge/models/bracket read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run from a stored model on this setup holds for a person after its check, whichever model it uses and whatever that reads.');
-		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^A check of the model in \/home\/operator\/hertzforge\/models\/bracket read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
+	it('says every hold that is open before a run, where each is kept, and what they do to the next', () => {
+		const [h] = openHolds({ history: PREVIEW.ledger });
+		expect(openHoldWords(h)).toMatch(/: read Changed, .* on serial SN 1\. The reading is over the upper gate\. Model in \/home\/operator\/hertzforge\/models\/bracket, ledger entry \d+\.$/);
+		expect(openHoldWords({ ...h, seq: null, unit_serial: null, why: null })).toMatch(/on a unit whose serial number was not stated\. Model in .*bracket, not in its ledger\.$/);
+		expect(openHoldsEffect(2)).toMatch(/whichever model it uses, whatever that reads and whichever unit is on the station/);
+		expect(closedWords([{ seq: 2, run_uid: 'u-1', folder: '/m/a' }, { seq: null, run_uid: 'u-2', folder: '/m/b' }])).toBe('It closed 2 holds: ledger entry 2 of /m/a; run u-2 of /m/b.');
 	});
 
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {

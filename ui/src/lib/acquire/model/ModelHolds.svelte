@@ -4,12 +4,12 @@
 	 * and why it held, then what they do. Beside Start for a run that identifies by itself, and
 	 * wherever a model is shown.
 	 */
-	import type { ModelHoldEntry } from '$lib/protocol/mimo';
+	import type { ModelOpenHold } from '$lib/protocol/mimo';
 	import ModelMark from './ModelMark.svelte';
-	import { openHoldWords, openHoldsEffect } from './model';
+	import { holdKey, openHoldWords, openHoldsEffect } from './model';
 
 	interface Props {
-		holds: ModelHoldEntry[];
+		holds: ModelOpenHold[];
 		/** What they do; the run from the model is held when absent. */
 		effect?: string;
 		testid?: string;
@@ -22,7 +22,7 @@
 		<div class="in">
 			<ModelMark mark="fail" word={holds.length === 1 ? 'Open Hold on This Setup' : `${holds.length} Open Holds on This Setup`} />
 			<ul>
-				{#each holds as h (`${h.run_uid}-${h.seq}`)}<li data-seq={h.seq}>{openHoldWords(h)}</li>{/each}
+				{#each holds as h (holdKey(h))}<li data-seq={h.seq}>{openHoldWords(h)}</li>{/each}
 			</ul>
 			<p>{effect ?? openHoldsEffect(holds.length)}</p>
 		</div>

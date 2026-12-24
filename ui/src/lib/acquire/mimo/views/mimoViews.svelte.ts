@@ -2,7 +2,7 @@
  * One window's MIMO run views: the layout's pages, the page this window shows, the run's status,
  * and the feed that keeps this window's subscription equal to what the page on screen draws.
  *
- * The pages are the four views (matrix grid, error heatmap, drive and plant, geometry); the
+ * The pages are the four views (matrix grid, error heatmap, drives and FRF, geometry); the
  * operator adds, removes and renames them during a run, and opens one in a window of its own for
  * another monitor. Each window asks the service for its own page only (`MimoFeed`), so a page
  * that is removed or switched away from stops costing anything at once. The layout is saved per
@@ -28,7 +28,7 @@ import {
 } from '$lib/acquire/display/mimoLayout';
 import { revealControl, shownWindow } from '$lib/viz/matrixGrid';
 import { gridSettings, pagePlots, type PageContext } from './pages';
-import { withModel } from '../mimoModel';
+import { withModel } from '../../model/model';
 
 export const MIMO_TEST_TYPE = 'mimo_random';
 const PAGE_KEY = 'hertzforge.display.mimo.page';

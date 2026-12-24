@@ -2,14 +2,14 @@
 
 import type { MimoPhase, MimoStatus } from '$lib/protocol/mimo';
 import { formatDb } from '$lib/viz/format';
-import { onlyEarlierHold, overPrediction } from '../mimoModel';
+import { endedEarly, onlyEarlierHold } from '../../model/model';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
 	idle: 'Setup not applied',
 	starting: 'Building the station, nothing driving',
 	armed: 'Armed, nothing driving',
 	sysid_noise: 'Measuring the noise floor',
-	sysid: 'Identifying the plant',
+	sysid: 'Identifying: measuring the FRF',
 	awaiting_review: 'Identification passed, holding for review',
 	model_check: 'Held for the check of the stored model',
 	check_burst: 'Checking the stored model at a low level',
@@ -46,7 +46,7 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 		case 'model_check':
 			if (s.model?.waiting === 'identify') return { mark: 'hold', text: 'Held: no check burst is left, and none could be judged', tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && onlyEarlierHold(s.model)) return { mark: 'hold', text: s.model.hold?.because.includes('ledger_unusable') ? "Held: the record of the stored model's earlier checks cannot be used" : 'Held: an earlier check of the stored model was not acknowledged', tone: 'warn' };
-			if (s.model?.waiting === 'acknowledge' && overPrediction(s.model)) return { mark: 'hold', text: 'Held: a response read far over what the stored model predicts', tone: 'warn' };
+			if (s.model?.waiting === 'acknowledge' && endedEarly(s.model)) return { mark: 'hold', text: endedEarly(s.model) === 'limit_reached' ? 'Held: a response reached a limit during the check' : 'Held: a response read far over what the stored model predicts', tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && s.model.mode === 'compare') return { mark: 'hold', text: 'Held: a gauge disagrees with the stored model', tone: 'warn' };
 			return s.model?.waiting === 'acknowledge' ? { mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' } : { mark: 'hold', text: words, tone: 'info' };
 		case 'awaiting_review':

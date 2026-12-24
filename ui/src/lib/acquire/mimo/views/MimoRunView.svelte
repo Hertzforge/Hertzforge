@@ -17,9 +17,11 @@
 	import RunRecordLine from '../../RunRecordLine.svelte';
 	import type { RunOpen } from '../../runOpen.svelte';
 	import StateChip from '../../StateChip.svelte';
+	import ModelBanner from '../../model/ModelBanner.svelte';
+	import ModelRun from '../../model/ModelRun.svelte';
+	import type { StoredModel } from '../../model/storedModel.svelte';
 	import MimoLimitsInForce from '../MimoLimitsInForce.svelte';
 	import MimoLevelCard from './MimoLevelCard.svelte';
-	import MimoModelRun from './MimoModelRun.svelte';
 	import MimoPageBar from './MimoPageBar.svelte';
 	import MimoPageView from './MimoPageView.svelte';
 	import type { MimoViewsState } from './mimoViews.svelte';
@@ -40,8 +42,10 @@
 		compact?: boolean;
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
+		/** The run's stored model, when the view has the run's own screen behind it. */
+		model?: StoredModel | null;
 	}
-	let { views, bar, end, onpopout, geometry = null, bands = [], ceilings = null, diagnostics = [], limits = null, compact = false, opener = null }: Props = $props();
+	let { views, bar, end, onpopout, geometry = null, bands = [], ceilings = null, diagnostics = [], limits = null, compact = false, opener = null, model = null }: Props = $props();
 
 	const status = $derived(views.status);
 	/** The state chip reads the run's state and its end, which MIMO's status carries in the same form. */
@@ -54,6 +58,7 @@
 
 <div class="live" class:compact data-testid="mimo-run-view" data-state={status?.state ?? ""} data-phase={status?.phase ?? ""} data-loop={status?.loop ?? 0}>
 	{#if bar}{@render bar()}{/if}
+	{#if model}<ModelBanner {model} {compact} />{/if}
 	<MimoPageBar {views} {onpopout} {end} />
 
 	<div class="grid">
@@ -64,7 +69,7 @@
 				{#if status?.law}<span class="law">{status.law.name} <span class="v">{status.law.version}</span></span>{/if}
 			</section>
 			<section class="card"><MimoLevelCard {status} {bands} {compact} /></section>
-			{#if status?.model}<section class="card"><MimoModelRun model={status.model} {compact} /></section>{/if}
+			{#if model && (status?.model || model.besideStart.length)}<section class="card"><ModelRun {model} {compact} /></section>{/if}
 			{#if record}
 				<section class="card rec" aria-label="Run record" data-testid="mimo-record">
 					<RunRecordLine {record} {ended} actions={!(ended && opener && !compact)} />

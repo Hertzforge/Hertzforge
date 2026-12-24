@@ -14,6 +14,8 @@
 	}
 	let { burst, testid = 'model-burst' }: Props = $props();
 	const rows = $derived(burstRows(burst));
+	const volts = (d: { rms: number; peak: number }) => `${formatNumber(d.rms, 3)} V rms and ${formatNumber(d.peak, 3)} V peak`;
+	const drives = $derived(burst.drives.length > 1 ? burst.drives.map((d) => `${volts(d)} on drive channel ${d.channel}`).join(', ') : `${volts(burst.drive_v)} on the drive`);
 	const plays = $derived(playsWords(burst));
 </script>
 
@@ -28,7 +30,7 @@
 		</tbody>
 	</table>
 	<p class="aq-small" data-testid="{testid}-exposure">
-		Random noise for about {Math.round(burst.seconds)} s, {Math.round(burst.at_level_s)} s of it at this level: {formatNumber(burst.drive_v.rms, 3)} V rms and {formatNumber(burst.drive_v.peak, 3)} V peak on the drive.{plays ? ` ${plays}` : ''}
+		Random noise for about {Math.round(burst.seconds)} s, {Math.round(burst.at_level_s)} s of it at this level: {drives}.{plays ? ` ${plays}` : ''}
 	</p>
 	{#if burst.above_test}
 		<p class="aq-notice warn aq-small" data-testid="{testid}-above"><ModelMark mark="warn" word="Louder Than the Test" /> <span>The burst's rms is above the test's: noise keeps its level, and the test's waveform does not. Its peak is held to the test's.</span></p>

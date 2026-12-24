@@ -5,8 +5,8 @@
 	 * first and nothing is chosen for the reader. What was typed stays when the dialog is closed.
 	 */
 	import { tick } from 'svelte';
-	import type { ModelHoldEntry } from '$lib/protocol/mimo';
-	import { REASON_LEAST, openHoldWords, reasonWhy, type Answer } from './model';
+	import type { ModelOpenHold } from '$lib/protocol/mimo';
+	import { REASON_LEAST, holdKey, openHoldWords, reasonWhy, type Answer } from './model';
 
 	interface Props {
 		open: boolean;
@@ -14,14 +14,16 @@
 		/** What the reason is about, in a sentence. */
 		about: string;
 		/** The holds the reason closes, the oldest first. */
-		closes: ModelHoldEntry[];
+		closes: ModelOpenHold[];
+		/** The run has no stored model: the reason is about the earlier holds alone. */
+		only?: boolean;
 		refusal: string | null;
 		busy: boolean;
 		send: (name: string, text: string) => Promise<boolean>;
 		/** The controlled stop, or null when it cannot be asked for. */
 		stop: () => Promise<boolean>;
 	}
-	let { open = $bindable(), answer, about, closes, refusal, busy, send, stop }: Props = $props();
+	let { open = $bindable(), answer, about, closes, only = false, refusal, busy, send, stop }: Props = $props();
 
 	/** Whose reason it is: asked for every time, and never filled in from the last one. */
 	let name = $state('');
@@ -47,11 +49,18 @@
 			name = '';
 			text = '';
 			close();
-		}
+		} else await refused();
 	}
 
 	async function halt() {
 		if (await stop()) close();
+		else await refused();
+	}
+
+	/** The button pressed was off while the call ran, which drops the focus out of the dialog. */
+	async function refused() {
+		await tick();
+		if (open && !box?.contains(document.activeElement)) box?.focus();
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -79,15 +88,15 @@
 		<p class="lead" data-testid="model-reason-about">{about}</p>
 		{#if closes.length}
 			<div class="lead" data-testid="model-reason-closes" data-count={closes.length}>
-				<p>{closes.length === 1 ? 'This reason also closes an earlier hold:' : `This reason also closes ${closes.length} earlier holds:`}</p>
-				<ul>{#each closes as h (h.seq)}<li data-seq={h.seq}>{openHoldWords(h)}</li>{/each}</ul>
+				<p>{only ? 'This reason closes' : 'This reason also closes'} {closes.length === 1 ? 'an earlier hold' : `${closes.length} earlier holds`}:</p>
+				<ul>{#each closes as h (holdKey(h))}<li data-seq={h.seq}>{openHoldWords(h)}</li>{/each}</ul>
 			</div>
 		{/if}
 		<label for="mr-name" class="lbl">Your name</label>
 		<input id="mr-name" class="field" bind:value={name} autocomplete="name" data-testid="model-reason-name" />
 		<label for="mr-text" class="lbl">Reason, in at least {REASON_LEAST} characters</label>
 		<textarea id="mr-text" class="field" rows="3" bind:value={text} data-testid="model-reason-text" placeholder="For example: the 2 kg mass was added on purpose for this test; fixture bolts checked."></textarea>
-		<p class="help">Both are kept with the run and in the model's ledger, as written.</p>
+		<p class="help">Both are kept, as written, with the run and in the service's register of holds{only ? '' : ", and in the model's ledger when it can be written"}.</p>
 		{#if refusal}<p class="err" role="alert">{refusal}</p>{/if}
 		<div class="row">
 			<button class="btn" onclick={close} data-testid="model-reason-keep">Keep Holding</button>

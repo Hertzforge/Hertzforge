@@ -25,30 +25,18 @@ import type {
 	MimoModelStoreParams,
 	MimoModelVerdict,
 	ModelBurst,
-	ModelBurstPattern,
-	ModelHoldEntry,
+	MimoModelHoldReason,
+	MimoModelPattern,
+	ModelClosedHold,
 	ModelOpenHold,
 	ModelPlaying,
-	ModelTimes,
-	RandomModelHoldReason,
-	RandomModelStatus
+	ModelTimes
 } from '$lib/protocol/mimo';
 import { formatNumber } from '$lib/viz/format';
 import { canonical } from '../mimo/mimoSetup';
 
-/** Why a run holds. */
-export type HoldReason = RandomModelHoldReason;
-
-/** A model's ledger as the cards read it: `not_recorded` is said by the services that write it. */
-export type ModelLedger = MimoModelLedger & { not_recorded?: string | null };
-
-/** A run's `model` as the cards read it, whichever test type it is of. */
-export interface ModelStatus extends Omit<MimoModelStatus, 'hold' | 'history'> {
-	history: ModelLedger;
-	hold: { because: HoldReason[]; message: string; recorded?: boolean } | null;
-	refresh?: RandomModelStatus['refresh'];
-	not_checked?: RandomModelStatus['not_checked'];
-}
+/** A run's `model`, whichever test type it is of. */
+export type ModelStatus = MimoModelStatus;
 
 /** What the cards read of a run's state. */
 export interface ModelRunState {
@@ -60,6 +48,8 @@ export interface ModelRunState {
 	levels_db?: number[] | null;
 	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
 	open_holds?: ModelOpenHold[];
+	/** MIMO Random's: what is open on the setup of a run with no stored model in use. */
+	setup_hold?: { waiting: boolean; open_holds: ModelOpenHold[] };
 }
 
 /** What is on the station, as the operator states it for a store or a load; blank is not stated. */
@@ -322,7 +312,7 @@ export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark
 	partial: { word: 'Not Fully Stated', mark: 'unknown', text: 'Not enough is stated on both sides to say it is the same unit and setup.' }
 };
 
-const MADE_WORDS: Record<MimoModelPreview['made']['by'] | 'refreshed', string> = {
+const MADE_WORDS: Record<MimoModelPreview['made']['by'], string> = {
 	model_finder: 'By a survey made for the model',
 	stored_from_test: 'Stored from a test',
 	refreshed: 'A refresh, kept from a check after a run',
@@ -347,7 +337,7 @@ export function ledgerWords(e: MimoModelLedgerEntry): string {
 	return [e.worst_third_octave ? `${change(e.worst_third_octave.value)} off in the band at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
 }
 
-export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | ModelBurstPattern, string> = {
+export const PATTERN_WORDS: Record<MimoModelPattern, string> = {
 	resonance_moved: 'A resonance moved: the article or its fixture',
 	resonance_appeared: 'A resonance appeared: the article or its fixture',
 	resonance_gone: 'A resonance is gone: the article or its fixture',
@@ -366,11 +356,12 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | ModelBurstPatte
 };
 
 /** Why a check left the run holding, each as a short line. */
-export const HOLD_WORDS: Record<HoldReason, string> = {
+export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	over_upper_gate: 'over the upper gate',
 	common_gain: 'one gain on the drives',
 	one_gauge: 'one gauge reads apart from the rest',
 	resonance: 'a resonance came or went',
+	polarity: 'a channel states the other polarity',
 	over_prediction: 'a gauge read far over the prediction',
 	limit_reached: "a response reached one of the test's limits",
 	changed_in_run: 'the response changed during the last run',
@@ -386,22 +377,45 @@ export function when(unix: number): string {
 	return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** The holds a model's ledger has open, the oldest first. */
-export function openHolds(m: Pick<ModelStatus, 'history'> | { history: ModelLedger } | null | undefined): ModelHoldEntry[] {
+/** The holds open on this measurement and this setup, the oldest first. */
+export function openHolds(m: Pick<ModelStatus, 'history'> | null | undefined): ModelOpenHold[] {
 	const h = m?.history;
+	// A service from before there was a list gives the newest alone.
 	return h?.open_holds ?? (h?.open_hold ? [h.open_hold] : []);
 }
 
-/** One open hold: when it was raised, what the check read, on which unit, and why it held. */
-export function openHoldWords(h: ModelHoldEntry): string {
+/** A list key: a hold may be in no ledger. */
+export const holdKey = (h: Pick<ModelOpenHold, 'seq' | 'run_uid' | 'folder'>) => `${h.folder} ${h.run_uid} ${h.seq}`;
+
+/** One open hold: when it was raised, what the check read, on which unit, why it held, and where it is kept. */
+export function openHoldWords(h: ModelOpenHold): string {
 	// What the check itself found is its own; the holds before it are in this list by themselves.
 	const why = h.why?.split(/, and (?:an earlier check|\d+ earlier checks) of this model/)[0];
-	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.worst_third_octave ? `, ${change(h.worst_third_octave.value)} off at ${formatNumber(h.worst_third_octave.center_hz, 4)} Hz` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Ledger entry ${h.seq}.`;
+	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.worst_third_octave ? `, ${change(h.worst_third_octave.value)} off at ${formatNumber(h.worst_third_octave.center_hz, 4)} Hz` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
+}
+
+/** The holds a person's word closed. */
+export function closedWords(closes: ModelClosedHold[]): string {
+	if (!closes.length) return '';
+	const each = closes.map((h) => `${h.seq === null ? `run ${h.run_uid}` : `ledger entry ${h.seq}`} of ${h.folder}`);
+	return `It closed ${closes.length === 1 ? 'the hold of' : `${closes.length} holds:`} ${each.join('; ')}.`;
+}
+
+/** Where a person's word was kept: the model's ledger and the service's register of holds. `ledger`
+ * says that the ledger was left as it is on purpose. */
+export function recordedWords(files: string[], ledger = false): string {
+	if (!files.length) return '';
+	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : ledger ? `Recorded in the service's register of holds, ${files[0]}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
+}
+
+/** The folders that have this identification already. */
+export function alreadyStoredWords(folders: string[]): string {
+	return `The same measurement is already stored in ${folders.join(', ')}. A hold on one of these folders is a hold on all of them.`;
 }
 
 /** What open holds do to a run that uses the model. */
 export function openHoldsEffect(n: number): string {
-	return `Nobody has given a reason for ${n === 1 ? 'it' : 'them'} yet, so a run that uses this model stops for a person after its check, whatever that reads and whichever unit is on the station.`;
+	return `Nobody has given a reason for ${n === 1 ? 'it' : 'them'} yet, so the next run from a stored model on this setup stops for a person after its check, whichever model it uses, whatever that reads and whichever unit is on the station.`;
 }
 
 /** What a run that identifies by itself is told beside Start. */
@@ -416,7 +430,7 @@ export function ledgerProblemWords(problem: string): string {
 
 /** A hold that could not be written, and what it does until it is. */
 export function notRecordedWords(why: string): string {
-	return `${why} Nothing starts from this model in Step or Start at Level until it can be written. Each try writes it first.`;
+	return `${why} Each load in Step or Start at Level tries again. Compare uses nothing of the model and can be loaded.`;
 }
 
 /** Whether the run waits on a person's reason only for what came before it. */
@@ -483,7 +497,7 @@ export function extentWords(e: MimoModelExtent | null): string | null {
 		case 'one_gauge':
 			return `The change is on one gauge${e.gauge ? `: ${gaugeWords(e.gauge)}` : ''}.`;
 		case 'one_drive':
-			return `The change is from one drive${e.drive !== undefined ? `: the model's channel ${typeof e.drive === 'object' ? e.drive.channel : e.drive}` : ''}.`;
+			return `The change is from one drive${e.drive !== undefined ? `: the model's channel ${e.drive}` : ''}.`;
 		case 'one_band':
 			return e.first_center_hz === undefined || e.last_center_hz === undefined || e.first_center_hz === e.last_center_hz
 				? `The change is in one third-octave band${e.first_center_hz !== undefined ? `, at ${formatNumber(e.first_center_hz, 4)} Hz` : ''}.`
@@ -612,7 +626,7 @@ export function otherReadings(c: MimoModelCheck, used?: RefreshUsed): OtherReadi
 }
 
 /** Which measurement the run starts from: the model's own, or the refresh kept from a later check. */
-export function refreshWords(r: ModelStatus['refresh']): string | null {
+export function refreshWords(r: ModelStatus['refresh'] | null | undefined): string | null {
 	if (!r) return null;
 	const used = r.used
 		? `The run starts from the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
@@ -660,7 +674,7 @@ export interface Answer {
 }
 
 /** What ended the burst before it was over, or null. An answer to it judges nothing: it allows another check. */
-export function endedEarly(m: ModelStatus | null | undefined): ModelBurstPattern | null {
+export function endedEarly(m: ModelStatus | null | undefined): 'limit_reached' | 'over_prediction' | null {
 	const because = m?.hold?.because ?? [];
 	return because.includes('limit_reached') ? 'limit_reached' : because.includes('over_prediction') ? 'over_prediction' : null;
 }
@@ -679,7 +693,7 @@ export function answerOf(m: ModelStatus, n: WhatNext): Answer {
 	const title = onlyEarlierHold(m) ? (because.includes('ledger_unusable') ? 'Go On With a New Ledger' : 'Go On After an Earlier Hold') : 'Go On With This Reading';
 	const step = m.mode === 'start_at_level' ? " Start at Level becomes Step: the run keeps the setup's own schedule." : '';
 	return n.review
-		? { confirm: 'Go On With This Reason', title, then: `When you confirm, the run takes the model and ${nextWords(n)}${step}` }
+		? { confirm: 'Go On With This Reason', title, then: m.mode === 'compare' ? sentence(`when you confirm, ${nextWords(n)}`) : `When you confirm, the run takes the model and ${nextWords(n)}${step}` }
 		: { confirm: 'Start the Schedule With This Reason', title, then: `${sentence(nextWords(n).replace('at once', 'as soon as you confirm'))}${step}` };
 }
 
@@ -727,14 +741,20 @@ export function bannerWords(m: ModelStatus | null | undefined, state: string | n
 	const c = m.checks.findLast((x) => x.kind === 'before_test' && !isAcknowledgment(x));
 	if (!c) return null;
 	const ended = state === 'finished';
-	const uses = ended ? 'The run used its own identification and nothing of the model.' : state === 'review' ? 'Nothing drives at test level until you proceed.' : 'The run goes on with its own identification.';
+	const uses = ended ? 'The run used its own identification and nothing of the model.' : m.waiting === 'acknowledge' ? 'Nothing is driven until a person gives a reason.' : state === 'review' ? 'Nothing drives at test level until you proceed.' : 'The run goes on with its own identification.';
 	const a = c.against_refresh?.decides ? c.against_refresh : c;
 	if (a.verdict === 'changed' || a.would_read === 'changed') {
 		const w = deciding(c);
 		return { head: a.verdict === 'changed' ? 'Changed Since the Model' : 'Would Read Changed', text: `The response differs from the stored model's${w ? ` by ${change(w.value)} at ${hz(w.center_hz)} Hz` : ''}. ${uses} ${ended ? 'Find' : 'Stop and find'} out why before trusting ${ended ? 'the test' : 'the article to it'}.` };
 	}
-	if (m.review) return { head: 'One Gauge Reads Apart From the Rest', text: `${oneGaugeWords(c)} ${uses}` };
+	if (a.alarms.one_gauge) return { head: 'One Gauge Reads Apart From the Rest', text: `${oneGaugeWords(c)} ${uses}` };
 	return null;
+}
+
+/** The state with the model of a `<prefix>.model` event in it; an event of another run changes nothing. */
+export function withModel<S extends { run_id: string | null; model?: ModelStatus }>(s: S | null, ev: { run_id?: string | null; model?: ModelStatus | null }): S | null {
+	if (!s || !ev.model || s.run_id !== ev.run_id) return s;
+	return { ...s, model: ev.model };
 }
 
 // --- the burst ---------------------------------------------------------------------------------

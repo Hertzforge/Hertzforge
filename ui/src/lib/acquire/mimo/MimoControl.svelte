@@ -10,7 +10,7 @@
 	import NumberField from '../NumberField.svelte';
 	import { N_PTS_OPTIONS } from '../setup';
 	import { defaultMimoSetup } from './mimoSetup';
-	import MimoModelSource from './MimoModelSource.svelte';
+	import ModelSource from '../model/ModelSource.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -141,7 +141,7 @@
 					<button type="button" role="radio" aria-checked={d.frf === 'update'} disabled={locked} onclick={() => (d.frf = 'update')} data-testid="frf-update">Update</button>
 				</div>
 				<p class="aq-muted aq-small">
-					{d.frf === 'hold' ? 'The law uses the FRF from identification for the whole run.' : "The FRF is estimated again every loop from the drive and the response, and blended with identification's. It is sound only where the drive excites the plant."}
+					{d.frf === 'hold' ? 'The law uses the FRF from identification for the whole run.' : "The FRF is estimated again every loop from the drive and the response, and blended with identification's. It is sound only where the drive excites the article."}
 				</p>
 			</div>
 			{#if d.frf === 'update'}
@@ -176,7 +176,7 @@
 
 		<div class="aq-group">
 			<h3>Identification</h3>
-			<MimoModelSource {mimo} />
+			<div data-testid="model-card"><ModelSource model={mimo.model} /></div>
 			{@render fields(IDENT)}
 			<div class="tog">
 				<label class="aq-switch" for="mc-review">

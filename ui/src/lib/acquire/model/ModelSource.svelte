@@ -8,12 +8,12 @@
 	import NumberField from '../NumberField.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { tick } from 'svelte';
-	import type { MimoModelIdentityItem, MimoModelMode } from '$lib/protocol/mimo';
+	import type { MimoModelIdentityItem, MimoModelLedger, MimoModelMode } from '$lib/protocol/mimo';
 	import ModelBurst from './ModelBurst.svelte';
 	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, type ModelLedger, notCheckedWords } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, notCheckedWords } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -36,7 +36,7 @@
 	const previewWhy = $derived(model.previewWhy);
 	const previewRefusal = $derived(model.host.refusal?.verb === MODEL_VERBS.preview ? model.host.refusal : null);
 	const previewing = $derived(model.host.busy === MODEL_VERBS.preview);
-	const ledger = $derived<ModelLedger | null>(p?.ledger ?? null);
+	const ledger = $derived<MimoModelLedger | null>(p?.ledger ?? null);
 	/** The model loaded says how it stands once it is there, so a preview's word on that is not said twice. */
 	const compared = $derived(loaded && !model.stale ? null : (p?.comparison ?? null));
 	/** Why the model cannot stand in for this test's identification, first and in one sentence. */
@@ -257,7 +257,7 @@
 						<span>Check again after the run</span>
 						<span class="word">{d.check_after ? 'On' : 'Off'}</span>
 					</label>
-					<p class="help">{model.host.takesRecent ? 'Plays the check burst again once the run has completed, at the same level. A small drift is kept beside the model as its refresh. A change holds the next run that uses the model. In a series this check also stands for the one before the next test.' : 'Plays the check burst again once a run has completed, at the same level. The reading is recorded and holds nothing.'}</p>
+					<p class="help">Plays the check burst again once the run has completed, at the same level. A small drift is kept beside the model as its refresh. A change holds the next run that uses the model.{model.host.takesRecent ? ' In a series this check also stands for the one before the next test.' : ''}</p>
 				</div>
 			{/if}
 

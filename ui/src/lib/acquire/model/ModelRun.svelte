@@ -47,11 +47,11 @@
 			{/each}
 		</dl>
 		{#if m.mode_reason}<p class="more">{sentence(m.mode_reason)}</p>{/if}
-		{#if !compact && model.page !== 'check'}<div><button class="btn sm" onclick={() => (model.page = 'check')} data-testid="model-show-check">Show the Check</button></div>{/if}
+		{#if !compact && model.page !== 'check'}<div><button class="btn sm" onclick={() => model.show('check')} data-testid="model-show-check">Show the Check</button></div>{/if}
 	</section>
 {/if}
 {#if canStore && !compact && model.page !== 'store'}
-	<div><button class="btn sm" onclick={() => (model.page = 'store')} data-testid="model-show-store">{model.storedHere ? 'Stored as a Model' : 'Store as a Model'}</button></div>
+	<div><button class="btn sm" onclick={() => model.show('store')} data-testid="model-show-store">{model.storedHere ? 'Stored as a Model' : 'Store as a Model'}</button></div>
 {/if}
 
 <style>

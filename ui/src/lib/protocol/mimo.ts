@@ -392,11 +392,13 @@ export interface MimoStatus {
 
 /** A hold that no person has answered on the run's setup. The run waits for it only when it was given a saved identification set. */
 export interface MimoSetupHold {
-	open_hold: MimoModelLedger['open_hold'];
+	open_hold: ModelOpenHold | null;
+	/** Every one of them, the oldest first; `open_hold` is the newest. */
+	open_holds: ModelOpenHold[];
 	because: ('earlier_hold' | 'ledger_unusable')[];
 	message: string;
 	waiting: boolean;
-	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
+	acknowledged: ModelAcknowledged | null;
 }
 
 export interface MimoReport {
@@ -474,7 +476,7 @@ export interface MimoModelLoadParams {
 	identity?: MimoModelIdentity;
 	/** A person's word that the unit and the setup were not touched since the model was measured. */
 	untouched?: { reason: string };
-	/** The name of the person who says so, typed for it: Random, Mixed Mode and TWR need it with `untouched`. */
+	/** The name of the person who says so, typed for it. Needed with `untouched`. */
 	operator?: string;
 	/** Play the check once more after a run that completed. */
 	check_after?: boolean;
@@ -516,7 +518,10 @@ export interface ModelBurst {
 	/** How long it drives, and how much of that at its own level, about. */
 	seconds: number;
 	at_level_s: number;
+	/** The loudest drive. */
 	drive_v: ModelLoudness;
+	/** Each drive of the test, V. */
+	drives: (ModelLoudness & { channel: number })[];
 	capped_by: ModelBurstCap;
 	/** What the model predicts at each gauge, and what the test asks there. */
 	channels: { channel: number; label: string; unit: string; burst: ModelLoudness; test: ModelLoudness; rms_db: number | null; peak_db: number | null }[];
@@ -545,12 +550,11 @@ export interface ModelPlaying {
 
 export interface MimoModelAcknowledgeParams {
 	reason: string;
-}
-
-/** The same for Random, Mixed Mode and TWR: `operator` is the person's own name, typed for this word. */
-export interface RandomModelAcknowledgeParams extends MimoModelAcknowledgeParams {
+	/** The person's own name, typed for this word. */
 	operator: string;
 }
+
+export type RandomModelAcknowledgeParams = MimoModelAcknowledgeParams;
 
 /** A load's members that say which model and what is on the station; nothing is loaded. */
 export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
@@ -567,11 +571,29 @@ export interface MimoModelLedgerEntry {
 	worst_third_octave: { center_hz: number; value: number } | null;
 }
 
-/** An entry that left a hold: why, and the run it held. */
-export type ModelHoldEntry = MimoModelLedgerEntry & { why: string | null; run_uid: string };
+/** A hold no person has answered: why that check held, the run it held and the folder that run had
+ * the model from. `seq` is null when that folder's ledger does not have it. */
+export type ModelOpenHold = Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string };
 
-/** A hold on this setup that a run is told of before it starts, and the model it was raised on. */
-export type ModelOpenHold = ModelHoldEntry & { path: string };
+/** A hold that a person's word closed; `seq` is null for one that is in no ledger. */
+export interface ModelClosedHold {
+	seq: number | null;
+	run_uid: string;
+	folder: string;
+}
+
+/** A person's word: the name typed, the seat it was given at, and what it did. */
+export interface ModelAcknowledged {
+	by: string;
+	seat: string;
+	at_unix: number;
+	reason: string;
+	/** Every hold it closed, the oldest first. */
+	closes: ModelClosedHold[];
+	/** The files that have it: the model's ledger, when it could be written, and the service's
+	 * register of holds. None when a person let the run identify in its own way. */
+	recorded_in: string[];
+}
 
 /** What the ledger beside a model says of it. */
 export interface MimoModelLedger {
@@ -581,9 +603,9 @@ export interface MimoModelLedger {
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
 	/** The hold no person has answered, on any unit: it holds the next run too. */
-	open_hold?: ModelHoldEntry | null;
+	open_hold: ModelOpenHold | null;
 	/** Every hold no person has answered, the oldest first; `open_hold` is the newest. */
-	open_holds?: ModelHoldEntry[];
+	open_holds: ModelOpenHold[];
 	/** Why the ledger, the folder's mark or the service's register of holds cannot be used: the
 	 * next run holds for a person. */
 	problem: string | null;
@@ -605,7 +627,7 @@ export interface MimoModelPreview {
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
 	setup: { station: { kind: string; devices: { id: string; model: string; serial?: string }[] }; controls: number; limits: number; drives: number; declared: Pick<MimoModelIdentity, 'fixture' | 'mounting' | 'amplifier_gains'> | null };
-	made: { source: DataSource; by: 'model_finder' | 'stored_from_test' | 'converted' | 'computed'; at_unix: number; utc_offset_s: number | null; run: { run_uid: string; test: string; folder?: string } | null; software: string };
+	made: { source: DataSource; by: 'model_finder' | 'stored_from_test' | 'refreshed' | 'converted' | 'computed'; at_unix: number; utc_offset_s: number | null; run: { run_uid: string; test: string; folder?: string } | null; software: string };
 	band_hz: [number, number];
 	df_hz: number;
 	levels: { overall_db: number | null; seconds: number }[];
@@ -613,7 +635,7 @@ export interface MimoModelPreview {
 	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
 	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
-	/** A single-shaker test's; null when the test cannot be compared. */
+	/** Null when the test cannot be compared. */
 	time?: ModelTimes | null;
 	burst?: ModelBurst | null;
 	modes: Record<MimoModelMode, MimoModelModeAnswer>;
@@ -693,10 +715,8 @@ export type MimoModelPattern =
 	| 'coherence_lost'
 	| 'gauge_not_judged'
 	| 'over_prediction'
+	| 'limit_reached'
 	| 'unsorted';
-
-/** What a burst that ended early is sorted as, in a Random, Mixed Mode or TWR check's `sorting`. */
-export type ModelBurstPattern = 'over_prediction' | 'limit_reached';
 
 export interface MimoModelGauge {
 	channel: number;
@@ -747,7 +767,7 @@ export interface MimoModelCheck {
 	/** What a reading that was only compared would have read on the model's own setup. */
 	would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 	message: string;
-	/** A single-shaker check after the run: the same burst compared with the check before it. */
+	/** A check after the run: the same burst compared with the check before it. */
 	against_before?: { verdict: MimoModelVerdict; reading: MimoModelReading | null; alarms: MimoModelAlarms };
 	/** The same burst compared with the model's refresh, when the model has one. */
 	against_refresh?: {
@@ -781,7 +801,6 @@ export interface MimoModelCheck {
 	overall_db: number | null;
 	exposure: {
 		seconds: number;
-		/** `peak` and `drive_peak_v` are a single-shaker test's burst's. */
 		response_rms: { channel: number; label: string; unit: string; rms: number | null; peak?: number | null }[];
 		drive_rms_v: number[] | null;
 		drive_peak_v?: number[];
@@ -789,26 +808,14 @@ export interface MimoModelCheck {
 	action: { kind: string; person?: string; note?: string; child_model?: string };
 	/** Null when the ledger could not be written. */
 	ledger_seq: number | null;
-	/** In an acknowledgment, the ledger entries of the holds it closes, the oldest first. */
-	closes?: number[];
+	/** In an acknowledgment, the holds it closes, the oldest first. */
+	closes?: ModelClosedHold[];
 }
 
-export type MimoModelHoldReason = keyof MimoModelAlarms | 'polarity' | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'polarity' | 'over_prediction' | 'limit_reached' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
 
-/** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
-export type RandomModelHoldReason = MimoModelHoldReason | 'limit_reached' | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
-
-/** The `model` of a Random, Mixed Mode or TWR state. */
-export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
-	/** The newest refresh that covers this test, which the run starts from, and why a newer one is not used. */
-	refresh: {
-		used: { seq: number; run_uid: string; at_unix: number; content_hash: string; path: string } | null;
-		problem: string | null;
-	};
-	hold: { because: RandomModelHoldReason[]; message: string } | null;
-	/** The test's gauges that no check reads, since the model does not hold them. */
-	not_checked: { channel: number; label: string }[];
-}
+/** The `model` of a Random, Mixed Mode or TWR state is MIMO Random's. */
+export type RandomModelStatus = MimoModelStatus;
 
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
@@ -835,13 +842,18 @@ export interface MimoModelStatus {
 	mode_reason: string | null;
 	held: boolean;
 	check_after: boolean;
-	/** A single-shaker test's. */
-	time?: ModelTimes;
-	burst?: ModelBurst | null;
+	/** The newest refresh that covers this test, which the run starts from, and why a newer one is not used. */
+	refresh: {
+		used: { seq: number; run_uid: string; at_unix: number; content_hash: string; path: string } | null;
+		problem: string | null;
+	};
+	/** The test's gauges that no check reads, since the model does not hold them. */
+	not_checked: { channel: number; label: string }[];
+	time: ModelTimes | null;
+	/** How loud the check burst is; null when none can be made from the model. */
+	burst: ModelBurst | null;
 	/** The check burst that is playing. */
-	playing?: ModelPlaying | null;
-	/** Why a run that only compares stops for a review whatever its setup says. */
-	review?: string | null;
+	playing: ModelPlaying | null;
 	declared_by: { by: string; reason: string } | null;
 	identity: {
 		setup: MimoModelSetupState;
@@ -855,14 +867,12 @@ export interface MimoModelStatus {
 	waiting: 'check' | 'acknowledge' | 'identify' | null;
 	/** Why the last check left the run holding, and whether the model's ledger or the service's
 	 * register has it. */
-	hold: { because: MimoModelHoldReason[]; message: string; recorded?: boolean } | null;
+	hold: { because: MimoModelHoldReason[]; message: string; recorded: boolean } | null;
 	/** Check bursts this run has played, and may still play. */
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
-	/** `recorded_in`: the files that have it. Random, Mixed Mode and TWR have the seat and the
-	 * time beside the typed name. */
-	acknowledged: { by: string; seat?: string; at_unix?: number; reason: string; recorded_in?: string[] } | null;
+	acknowledged: ModelAcknowledged | null;
 	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
 }
 

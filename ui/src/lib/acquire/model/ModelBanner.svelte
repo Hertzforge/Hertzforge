@@ -21,7 +21,7 @@
 	<div class="banner" role="alert" data-testid="model-banner">
 		<ModelMark mark="fail" word={words.head} />
 		<span class="x">{words.text}</span>
-		{#if !compact}<button class="btn sm" onclick={() => (model.page = 'check')} data-testid="model-banner-show">Show the Check</button>{/if}
+		{#if !compact}<button class="btn sm" onclick={() => model.show('check')} data-testid="model-banner-show">Show the Check</button>{/if}
 	</div>
 {/if}
 

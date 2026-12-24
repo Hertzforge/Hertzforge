@@ -6,7 +6,7 @@
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import ModelIdentity from './ModelIdentity.svelte';
-	import { modelName, plainWords, signed } from './model';
+	import { alreadyStoredWords, modelName, plainWords, signed } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -49,6 +49,7 @@
 				<p>Stored {modelName(stored)}: {formatNumber(stored.band_hz[0])} to {formatNumber(stored.band_hz[1])} Hz, {signed(stored.overall_db, 1)} dB from the reference.</p>
 				<p class="mono">{stored.path}</p>
 				<p class="mono" data-testid="model-stored-hash">{stored.content_hash}</p>
+				{#if stored.already_stored_at.length}<p data-testid="model-stored-already">{alreadyStoredWords(stored.already_stored_at)}</p>{/if}
 			</div>
 		</div>
 	{/if}
