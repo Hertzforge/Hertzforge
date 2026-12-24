@@ -769,6 +769,18 @@ impl Given {
                     ),
                 ));
             }
+            // A run takes a full-level time of 0 or less as no time at all, and never ends.
+            if said.levels.iter().any(|l| l.duration_s <= 0.0) {
+                out.push(problem(
+                    Some(i),
+                    "no_level_time",
+                    format!(
+                        "{} states a level without a time above 0 s, and a run without one goes on \
+                         until somebody stops it.",
+                        t.name
+                    ),
+                ));
+            }
             if schedule && !plays(&t.setup, &said.levels) {
                 out.push(problem(
                     Some(i),

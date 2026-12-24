@@ -2072,6 +2072,21 @@ fn a_test_whose_levels_a_person_steps_or_without_a_name_is_refused() {
     assert_eq!(nameless[0].reason, "no_name", "{nameless:?}");
 }
 
+/// A run without a full-level time has no end, and 0 s was taken as none.
+#[test]
+fn a_test_without_a_time_at_level_is_refused() {
+    let with = |s: f64| {
+        let mut raw = series(&["A"]);
+        raw["series"]["tests"][0]["levels"][0]["duration_s"] = json!(s);
+        raw["tests"][0]["setup"]["schedule"]["full_level_s"] = json!(s);
+        Runner::new(&raw).map(|_| ()).map_err(|p| p[0].reason)
+    };
+    assert_eq!(with(60.0), Ok(()));
+    for s in [0.0, -5.0] {
+        assert_eq!(with(s), Err("no_level_time"), "{s} s");
+    }
+}
+
 /// The hash Python's canonical JSON gives, worked out by Python.
 #[test]
 fn a_policy_is_hashed_as_the_workspace_that_wrote_it_does() {
