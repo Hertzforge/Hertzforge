@@ -94,6 +94,8 @@ const T = TYPES[TYPE];
 if (!T) throw new Error(`--type is one of ${Object.keys(TYPES).join(', ')}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), `hertzforge-e2e-${TYPE}-model-`));
+// TWR's play takes seconds, so it runs in real time; the others at four times that.
+const SPEED = TYPE === 'twr' ? '1' : '4';
 const MODEL = path.join(DATA_ROOT, 'bracket-model');
 
 // ---- processes --------------------------------------------------------------------------------
@@ -322,11 +324,20 @@ async function startToCheck(p) {
 	await until(p, 'the hold for the check', async () => (await tid(p, 'model-check').isVisible()) && (await run(p)) === 'review', 90_000);
 }
 
+/** Play the check of a run that then waits for a person: the reading stays on the screen. */
 async function runCheck(p) {
 	await tid(p, 'model-check-go').click();
-	await until(p, 'the burst', () => tid(p, 'model-check-playing').isVisible(), 15_000);
-	await until(p, 'the reading', async () => (await attr(p, 'model-check', 'data-verdict')) !== '', 120_000);
+	await until(p, 'the reading', async () => (await tid(p, 'model-check').isVisible()) && (await attr(p, 'model-check', 'data-verdict')) !== '', 120_000);
 }
+
+/** The check's page, which a check opens for itself. */
+async function showCheck(p) {
+	if (!(await tid(p, 'model-check').isVisible())) await tid(p, 'model-show-check').click();
+}
+
+/** A run that goes on with the model held, its burst over. A short one can be over before the screen is read. */
+const goesOn = async (p) =>
+	(await tid(p, 'model-run').isVisible()) && (await attr(p, 'model-run', 'data-held')) === 'true' && !/Last check\s*Playing/.test(await text(p, 'model-run')) && ['running', 'finished'].includes(await run(p));
 
 /** The run is over, its last check with it. */
 async function finished(p, ms = 240_000) {
@@ -334,7 +345,10 @@ async function finished(p, ms = 240_000) {
 }
 
 async function stop(p) {
-	await tid(p, 'act-stop').click();
+	// a short run may be over before the button is reached
+	if ((await run(p)) !== 'finished') await tid(p, 'act-stop').click({ timeout: 5_000 }).catch(async (e) => {
+		if ((await run(p)) !== 'finished') throw e;
+	});
 	await finished(p, 90_000);
 }
 
@@ -369,7 +383,7 @@ async function goOn(p, reason) {
 	check('going on takes a reason', !(await tid(p, 'override-arm').isEnabled()));
 	await tid(p, 'override-text').fill(reason);
 	await tid(p, 'override-arm').click();
-	await until(p, 'the run going on', async () => (await run(p)) === 'running' && (await tid(p, 'model-run').getAttribute('data-held')) === 'true', 60_000);
+	await until(p, 'the run going on', goesOn, 60_000);
 }
 
 // ---- the run ----------------------------------------------------------------------------------
@@ -379,7 +393,7 @@ const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'stored_model_bench.exe' : 'stored_model_bench');
-const service = start('stored_model_bench', exe, [String(servicePort), DATA_ROOT, '4'], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
+const service = start('stored_model_bench', exe, [String(servicePort), DATA_ROOT, SPEED], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
@@ -451,20 +465,20 @@ try {
 	await startToCheck(a);
 	check('Proceed waits for the check', !(await tid(a, 'act-proceed').isEnabled()));
 	check('no other line of the page calls it a review', !(await tid(a, 'review-proceed').isVisible()));
+	check('the state says what the run holds for', /Holding for the Stored Model/.test(await text(a, 'run-state')), await text(a, 'run-state'));
 	await shot(a, 'check_hold');
-	await runCheck(a);
+	await tid(a, 'model-check-go').click();
+	await until(a, 'the run going on', goesOn, 180_000);
+	check('the plots come back as the run goes on', !(await tid(a, 'model-page').isVisible()), await text(a, 'model-run'));
+	await shot(a, 'run_held');
+	await showCheck(a);
 	const verdict = await attr(a, 'model-check', 'data-verdict');
 	check('the same structure reads Current', verdict === 'current', `${verdict}; ${await text(a, 'model-message')}`);
-	await until(a, 'the run going on', async (p) => (await run(p)) === 'running' && (await attr(p, 'model-run', 'data-held')) === 'true', 60_000);
-	check('the plots come back as the run goes on', !(await tid(a, 'model-page').isVisible()), await text(a, 'model-run'));
-	await a.waitForTimeout(6000);
-	await shot(a, 'run_held');
-	await tid(a, 'model-show-check').click();
 	await shot(a, 'check_current');
 	await tid(a, 'model-page-close').click();
 	await finished(a);
 	check('the run completed from the model', (await attr(a, 'run-state', 'data-outcome')) === 'completed');
-	await tid(a, 'model-show-check').click();
+	await showCheck(a);
 	check('the check after the run is there, with the one before it', (await tid(a, 'model-against-before').isVisible()) && (await tid(a, 'model-earlier').isVisible()), await text(a, 'model-message'));
 	await shot(a, 'check_after');
 	check('a run that held a model has nothing to store', !(await tid(a, 'model-show-store').isVisible()));
@@ -475,8 +489,8 @@ try {
 	await load(a, 'Step');
 	await startToCheck(a);
 	await tid(a, 'model-check-recent').click();
-	await until(a, 'the run going on without a burst', async (p) => (await run(p)) === 'running' && (await attr(p, 'model-run', 'data-held')) === 'true', 10_000);
-	await tid(a, 'model-show-check').click();
+	await until(a, 'the run going on without a burst', goesOn, 20_000);
+	await showCheck(a);
 	check('the page says which check was taken', /No burst was played/.test(await text(a, 'model-relied-on')), await text(a, 'model-relied-on'));
 	await shot(a, 'check_relied_on');
 	await stop(a);
@@ -499,7 +513,8 @@ try {
 	await shot(a, 'check_changed');
 	await tid(a, 'model-acknowledge').click();
 	await shot(a, 'acknowledge');
-	await a.keyboard.press('Escape');
+	await tid(a, 'override-text').press('Escape');
+	check('Escape leaves the dialog, and the run still waits', !(await tid(a, 'override-text').isVisible()) && (await waiting(a)) === 'acknowledge');
 	await stop(a);
 	await leave(a);
 
@@ -517,7 +532,7 @@ try {
 	check('a quiet reading is no answer to an earlier hold', (await waiting(a)) === 'acknowledge', await text(a, 'model-hold'));
 	await shot(a, 'check_earlier_hold');
 	await goOn(a, 'The mass was taken off again');
-	await tid(a, 'model-show-check').click();
+	await showCheck(a);
 	check('the reason is kept with the run', (await text(a, 'model-acknowledged')).includes('The mass was taken off again'));
 	await shot(a, 'acknowledged');
 	await stop(a);
