@@ -516,6 +516,15 @@ pub const TABLE: &[Method] = &[
     m("sequence.start", Run),
     m("sequence.status", Read),
     m("sequence.stop", Stop),
+    // A test series run by rules: every act that moves it on is a person's. Anybody
+    // may read it and ask for a stop.
+    m("series.load", PersonOnly),
+    m("series.sign", PersonOnly),
+    m("series.start", PersonOnly),
+    m("series.status", Read),
+    m("series.stop", Stop),
+    m("series.release", PersonOnly),
+    m("series.record", Read),
     // The station's instruments: reading them is observing; a command to one acts
     // on the test, so it is run level (and a person's needs the seat).
     m("instrument.list", Read),
@@ -872,6 +881,11 @@ pub fn decide(
         ));
     }
     if matches!(class, Class::Read | Class::Note | Class::Seat) {
+        return Ok(());
+    }
+    // A person holds the seat while a series runs, so an agent that sees something wrong
+    // never does. It may still ask for the stop, which nothing but a person releases.
+    if method == "series.stop" {
         return Ok(());
     }
     let Some(level) = standing.level else {

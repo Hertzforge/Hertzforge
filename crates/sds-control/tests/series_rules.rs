@@ -1629,7 +1629,11 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
         ),
         ("/series/policy", json!(null), "no_policy_named"),
         ("/policy/basis", json!("another"), "other_policy"),
-        ("/series/tests/0/levels/0/duration_s", json!(61), "other_levels"),
+        (
+            "/series/tests/0/levels/0/duration_s",
+            json!(61),
+            "other_levels",
+        ),
         ("/series/tests/0/levels/0/db", json!(-3), "other_levels"),
         ("/series/tests/0/levels", json!([]), "other_levels"),
         (
@@ -1749,11 +1753,27 @@ fn the_golden_frames_are_what_the_runner_says() {
         |to: &Value, result: Value| json!({"type": "response", "id": to["id"], "result": result});
 
     let mut r = Runner::new(&raw).unwrap();
-    let load = request("series.load", json!({"series": raw}));
-    frames.push(("response_load", answer(&load, r.status())));
+    golden("series_run.json", &raw);
+    golden(
+        "series_terms.json",
+        &json!(sds_control::series::given::TERMS),
+    );
+    // The service adds where the series is saved.
+    let status_of = |r: &Runner| {
+        let mut s = r.status();
+        s["folder"] = json!("20261223T120000Z_Bracket__vertical");
+        s["saved"] = json!([]);
+        s
+    };
+    let load = request("series.load", json!({"path": "bracket/vertical"}));
+    frames.push(("response_load", answer(&load, status_of(&r))));
     frames.push(("request_load", load));
     let digest = r.status()["to_sign"]["digest"].clone();
-    let sign_it = request("series.sign", json!({"digest": digest}));
+    let sign_it = request(
+        "series.sign",
+        json!({"digest": digest,
+        "untouched": {"reason": "Nothing was moved since the survey"}}),
+    );
     let refused = r
         .sign(
             &Actor::Agent("Bench agent".into()),
@@ -1768,18 +1788,18 @@ fn the_golden_frames_are_what_the_runner_says() {
     ));
     frames.push(("request_sign", sign_it));
     sign(&mut r, Phase::Series);
-    r.start(&Actor::Agent("Bench agent".into()), 11.0).unwrap();
+    r.start(&person(), 11.0).unwrap();
     frames.push(("request_start", request("series.start", json!({}))));
 
     let mut s = Script::default().with("before A", check(When::Before, "changed"));
     drive(&mut r, &mut s).unwrap();
     let status = request("series.status", json!({}));
-    frames.push(("response_status", answer(&status, r.status())));
+    frames.push(("response_status", answer(&status, status_of(&r))));
     frames.push(("request_status", status));
     go(&mut r, &mut s);
     frames.push((
         "event_changed",
-        json!({"type": "event", "topic": "series.changed", "seq": 1, "data": r.status()}),
+        json!({"type": "event", "topic": "series.changed", "seq": 1, "data": status_of(&r)}),
     ));
     let choice = json!({"choice": "go_on", "reason": "A bolt was tightened"});
     frames.push(("request_release", request("series.release", choice)));
@@ -1799,4 +1819,78 @@ fn the_golden_frames_are_what_the_runner_says() {
     for (name, frame) in &frames {
         golden(&format!("series/{name}.json"), frame);
     }
+}
+
+// ---- its files --------------------------------------------------------------------------
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("series-rules-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    dir
+}
+
+#[test]
+fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
+    use sds_control::series_record::{SeriesRecord, RECORD};
+    let root = scratch("record");
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    let mut kept = SeriesRecord::create(&root, &r, &root, 1.0).unwrap();
+    let folder = kept.folder().to_path_buf();
+    let other = SeriesRecord::create(&root, &r, &root, 1.0).unwrap();
+    assert_ne!(other.folder(), folder, "a folder is never taken over");
+    sign(&mut r, Phase::Series);
+    kept.save(&r, 2.0).unwrap();
+    let before = std::fs::read(folder.join("state-3.json")).unwrap();
+    r.start(&person(), 11.0).unwrap();
+    kept.save(&r, 3.0).unwrap();
+    let path = folder.join(RECORD);
+    let whole = std::fs::read_to_string(&path).unwrap();
+    let reason = || SeriesRecord::open(&folder).map(|_| ()).unwrap_err().reason;
+
+    // Any line changed, taken out or put in another order.
+    let lines: Vec<&str> = whole.lines().collect();
+    assert_eq!(lines.len(), 4);
+    for at in 0..lines.len() {
+        let mut one = lines.clone();
+        let changed = one[at].replacen("\"at_unix\":", "\"at_unix\":1", 1);
+        one[at] = &changed;
+        std::fs::write(&path, one.join("\n") + "\n").unwrap();
+        assert_eq!(reason(), "record_altered", "line {at} changed");
+        let mut fewer = lines.clone();
+        fewer.remove(at);
+        std::fs::write(&path, fewer.join("\n") + "\n").unwrap();
+        assert_eq!(reason(), "record_altered", "line {at} taken out");
+    }
+    // The last line taken out with an older state put back is a whole older record: a chain
+    // cannot tell, and the guide says so.
+    std::fs::write(folder.join("state-3.json"), before).unwrap();
+    std::fs::write(&path, lines[..3].join("\n") + "\n").unwrap();
+    assert_eq!(
+        SeriesRecord::open(&folder).unwrap().state["given"],
+        r.save()["given"]
+    );
+    std::fs::remove_file(folder.join("state-3.json")).unwrap();
+
+    // A line cut short as the service stopped is no edit, and the next takes its place.
+    std::fs::write(&path, format!("{whole}{{\"at_unix\":")).unwrap();
+    let mut opened = SeriesRecord::open(&folder).unwrap();
+    assert_eq!(opened.state, r.save());
+    assert_eq!(opened.prepared, root);
+    let back = Runner::restore(&opened.state, 4.0).unwrap();
+    opened.record.save(&back, 4.0).unwrap();
+    let again = std::fs::read_to_string(&path).unwrap();
+    assert!(again.starts_with(&whole) && again.lines().count() == 5);
+    SeriesRecord::open(&folder).unwrap();
+
+    std::fs::write(&path, "").unwrap();
+    assert_eq!(reason(), "record_unreadable");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_number_is_given_as_a_file_gives_it_back() {
+    let awkward: Vec<f64> = (1..2000).map(|k| (k as f64).sqrt() * 1e-7 / 3.0).collect();
+    let v = sds_control::series_record::settled(json!(awkward)).unwrap();
+    let back: Value = serde_json::from_str(&v.to_string()).unwrap();
+    assert_eq!(back, v);
 }

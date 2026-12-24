@@ -65,6 +65,15 @@ pub enum OnFinding {
     Step,
 }
 
+impl OnFinding {
+    pub fn name(self) -> &'static str {
+        match self {
+            OnFinding::Person => "person",
+            OnFinding::Step => "step",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModelFrom {
@@ -386,6 +395,65 @@ pub struct ReshapeBand {
     pub down_db: f64,
 }
 
+/// What each term of a series means, in the words a person signs: its name, its value and
+/// the words (docs/series.md, "The Terms a Person Signs").
+pub const TERMS: [(&str, &str, &str); 7] = [
+    (
+        "on_drifted",
+        "step",
+        "If the low-level check before or after a test reads Drifted (the response has moved \
+                 by more than the lower gate and less than the upper gate, with no alarm), the series \
+                 goes on without a person. The test that follows does not start at level: it starts \
+                 from the stored model and climbs its own start-up schedule under its own control and \
+                 aborts. The stored model is not changed. The reading, its worst band and its worst \
+                 gauge are recorded.",
+    ),
+    (
+        "on_drifted",
+        "person",
+        "A Drifted reading stops the series for a person, who may go on (in Step), repeat the \
+                 check, leave the test out, or end the series.",
+    ),
+    (
+        "on_compared",
+        "step",
+        "If the unit on the table is not the unit the model was measured on, or the setup was \
+                 not declared untouched since, the check can only compare and gives no verdict. With \
+                 no alarm, the series goes on without a person, and every test starts from the stored \
+                 model and climbs its own start-up schedule. No test starts at level.",
+    ),
+    (
+        "on_compared",
+        "person",
+        "A compare-only check stops the series for a person, who may go on (in Step), repeat \
+                 the check, leave the test out, or end the series.",
+    ),
+    (
+        "start_mode",
+        "compare",
+        "The model is checked and shown, and the test identifies the system itself in its \
+                 usual way. The model takes no part in the control.",
+    ),
+    (
+        "start_mode",
+        "step",
+        "The stored model is the test's starting identification. The test climbs its own \
+                 start-up schedule. Allowed after a check that reads Current or Drifted, or a \
+                 compare-only check with no alarm.",
+    ),
+    (
+        "start_mode",
+        "at_level",
+        "The test skips its start-up schedule and engages at 6 dB under full level with the \
+                 stored model, compares the response with the model there, and falls back to its own \
+                 schedule if more than 3 percent of any control's lines are more than 3 dB out. \
+                 Allowed only after a check that reads Current, on the unit the model was measured \
+                 on, with the setup declared untouched by a person. The runner lowers `at_level` to \
+                 `step` by rule when any of those does not hold, and never raises a mode above the \
+                 one signed.",
+    ),
+];
+
 // ---- the whole --------------------------------------------------------------------------
 
 /// A series the runner can carry out.
@@ -415,6 +483,25 @@ fn problem(step: Option<usize>, reason: &'static str, message: impl Into<String>
 }
 
 impl Given {
+    /// The terms this series is signed with, each with its words.
+    pub fn terms(&self) -> Value {
+        let term = |test: Option<&str>, name: &str, value: &str| {
+            let words = TERMS
+                .iter()
+                .find(|(n, v, _)| *n == name && *v == value)
+                .map(|(_, _, words)| words);
+            json!({"term": name, "value": value, "test": test, "words": words})
+        };
+        let mut all = vec![
+            term(None, "on_drifted", self.on_drifted.name()),
+            term(None, "on_compared", self.on_compared.name()),
+        ];
+        for t in &self.tests {
+            all.push(term(Some(&t.name), "start_mode", t.start_mode.name()));
+        }
+        Value::from(all)
+    }
+
     /// Read a series. Every problem is listed; any one refuses it. A problem's `step` is
     /// the test's place, from 0.
     pub fn read(raw: &Value) -> Result<Given, Vec<Problem>> {

@@ -3113,35 +3113,48 @@
         }
       ]
     },
-    "seriesLoadParams": {
-      "type": "object", "required": ["series"], "additionalProperties": false,
+    "seriesRun": {
+      "type": "object",
+      "description": "A prepared series, hertzforge-series-run/1: series.json of the folder series.load names (docs/series.md, What a Series Holds). Its reader refuses it by name.",
+      "required": ["format", "name", "series", "policy", "source", "design", "unit", "model", "tests"],
       "properties": {
-        "series": {
-          "type": "object",
-          "description": "A hertzforge-series-run/1 object (docs/series.md, What a Series Holds). Its reader refuses it by name.",
-          "required": ["format", "name", "series", "policy", "source", "design", "unit", "model", "tests"],
-          "properties": {
-            "format": {"const": "hertzforge-series-run/1"},
-            "source": {"const": "SIM"},
-            "on_drifted": {"enum": ["person", "step"]},
-            "on_compared": {"enum": ["person", "step"]},
-            "run_by": {"enum": ["person", "runner"]},
-            "identity": {"type": "object"}
-          }
-        }
+        "format": {"const": "hertzforge-series-run/1"},
+        "source": {"const": "SIM"},
+        "on_drifted": {"enum": ["person", "step"], "description": "Left out: person. The words of each value are the status's to_sign.terms."},
+        "on_compared": {"enum": ["person", "step"], "description": "Left out: person. The words of each value are the status's to_sign.terms."},
+        "run_by": {"enum": ["person", "runner"]},
+        "identity": {"type": "object"}
       }
+    },
+    "seriesLoadParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "A person's alone (person_only).",
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "description": "The folder a series was prepared in, in the service's data folder."},
+        "resume": {"type": "string", "minLength": 1, "description": "A saved series: its folder's name, as the status's saved lists it."}
+      },
+      "oneOf": [{"required": ["path"]}, {"required": ["resume"]}]
+    },
+    "seriesUntouched": {
+      "type": "object", "required": ["reason"], "additionalProperties": false,
+      "description": "The person's word that nobody has touched the setup since the model was measured. Left out: the word given before no longer stands.",
+      "properties": {"reason": {"type": "string", "minLength": 1}}
     },
     "seriesSignParams": {
       "type": "object", "required": ["digest"], "additionalProperties": false,
       "description": "A person's alone (person_only): the digest of the status's to_sign, as it was shown.",
-      "properties": {"digest": {"$ref": "#/$defs/seriesDigest"}}
+      "properties": {
+        "digest": {"$ref": "#/$defs/seriesDigest"},
+        "untouched": {"$ref": "#/$defs/seriesUntouched"}
+      }
     },
     "seriesReleaseParams": {
       "type": "object", "required": ["choice"], "additionalProperties": false,
       "description": "A person's alone (person_only). go_on at a Changed check is the acceptance of it.",
       "properties": {
         "choice": {"$ref": "#/$defs/seriesChoice"},
-        "reason": {"type": "string", "description": "Required for every choice but resume (no_reason)."}
+        "reason": {"type": "string", "description": "Required for every choice but resume (no_reason)."},
+        "untouched": {"$ref": "#/$defs/seriesUntouched"}
       }
     },
     "seriesRecordParams": {
@@ -3151,7 +3164,8 @@
     "seriesStatus": {
       "type": "object",
       "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
-                   "to_sign", "started_unix", "started_by", "signatures", "untouched"],
+                   "to_sign", "started_unix", "started_by", "signatures", "untouched", "folder",
+                   "saved"],
       "additionalProperties": false,
       "properties": {
         "state": {"enum": ["none", "unsigned", "ready", "running", "waiting_for_signature",
@@ -3182,6 +3196,8 @@
         },
         "stops": {"type": "integer", "minimum": 0},
         "model": {"type": ["string", "null"]},
+        "folder": {"type": ["string", "null"], "description": "The series' own folder, in series/ of the service's data folder."},
+        "saved": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "While no series is loaded: the saved ones, the latest first, no more than 50."},
         "untouched": {
           "description": "A person's word that nobody has touched the setup since the model was measured, or null.",
           "oneOf": [
@@ -3197,8 +3213,21 @@
           "oneOf": [
             {"type": "null"},
             {
-              "type": "object", "required": ["phase", "digest", "shown"], "additionalProperties": false,
+              "type": "object", "required": ["phase", "digest", "shown", "terms"], "additionalProperties": false,
               "properties": {
+                "terms": {
+                  "description": "What the series does at a finding and each test at its start, in the words that are signed.",
+                  "type": "array", "minItems": 1,
+                  "items": {
+                    "type": "object", "required": ["term", "value", "test", "words"], "additionalProperties": false,
+                    "properties": {
+                      "term": {"enum": ["on_drifted", "on_compared", "start_mode"]},
+                      "value": {"enum": ["person", "compare", "step", "at_level"]},
+                      "test": {"type": ["string", "null"]},
+                      "words": {"type": "string", "minLength": 1}
+                    }
+                  }
+                },
                 "phase": {"$ref": "#/$defs/seriesPhase"},
                 "digest": {"$ref": "#/$defs/seriesDigest"},
                 "shown": {"type": "object"}

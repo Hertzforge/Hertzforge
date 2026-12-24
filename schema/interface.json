@@ -5829,6 +5829,115 @@
         ]
       },
       {
+        "name": "series.load",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.sign",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesSignParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.start",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "series.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "no_series",
+          "not_running"
+        ]
+      },
+      {
+        "name": "series.release",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesReleaseParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "series.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seriesRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seriesRecordResult"
+        },
+        "agent_refusals": [
+          "no_series",
+          "seat_folder"
+        ]
+      },
+      {
         "name": "instrument.list",
         "class": "read",
         "min_level": 0,
@@ -6354,6 +6463,12 @@
         "topic": "sequence.changed",
         "data": {
           "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        }
+      },
+      {
+        "topic": "series.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seriesStatus"
         }
       },
       {

@@ -1,0 +1,1475 @@
+//! A test series run by rules, in the service (schema/PROTOCOL.md, "Series Run by Rules";
+//! docs/series.md): the `series.*` methods, and the carrying out of each step the runner
+//! ([`crate::series`]) gives.
+//!
+//! The runner decides and this does. Every call of a step goes through the same gate as a
+//! person's own ([`Service::call`]), on the connection of the person who last signed,
+//! started or released the series: when they no longer hold the seat the call is refused and
+//! the series stops. A test and the checks around it are one run of the module: the check
+//! before is its check burst, the run rests at its review hold while the rules decide, and
+//! the check after is the one the module plays as the run ends.
+//!
+//! One series is loaded at a time. Its state is written before a step is carried out and
+//! after it ([`crate::series_record`]); a step that cannot be recorded is not carried out.
+
+use super::seat_methods::sequence_note_module;
+use super::{Conn, Service};
+use crate::mimo::setup::{self, MimoSetup, SetupContext};
+use crate::protocol::{self, ErrorCode, MethodError};
+use crate::seat::{self, Class};
+use crate::seat_protected;
+use crate::sequence::Problem;
+use crate::series::given::Start;
+use crate::series::runner::{RunReport, Word};
+use crate::series::{
+    Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, State, StopAnswer, When,
+};
+use crate::series_parts::SeriesParts;
+use crate::series_record::{settled, SeriesRecord};
+use hertzforge_article_model::ledger::{Entry, Ledger};
+use hertzforge_article_model::ArticleModel;
+use serde_json::{json, Map, Value};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+type CallFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<(Value, crate::codec::Arrays), MethodError>>
+            + Send
+            + 'a,
+    >,
+>;
+
+tokio::task_local! {
+    /// Set while a call of the series' own is carried out.
+    static SERIES: ();
+}
+
+const MODULE: &str = "mimo_random";
+/// How often a step looks at its run.
+const LOOK: Duration = Duration::from_millis(100);
+/// How long a run's record may take to end after the run, and a held run to stop.
+const ENDS: Duration = Duration::from_secs(30);
+/// The most saved series a status names.
+const SAVED: usize = 50;
+
+/// The loaded series.
+#[derive(Default)]
+pub(super) struct Slot {
+    loaded: Option<Loaded>,
+}
+
+struct Loaded {
+    runner: Runner,
+    record: SeriesRecord,
+    /// The folder it was prepared in.
+    prepared: PathBuf,
+    /// The person whose connection its calls are made on.
+    owner: Option<Conn>,
+    /// A task is carrying steps out.
+    working: bool,
+    held: Option<Held>,
+    stop: watch::Sender<bool>,
+}
+
+/// The run a test and its checks belong to.
+#[derive(Debug, Clone)]
+struct Held {
+    run_id: String,
+    test: String,
+    setup_digest: String,
+    /// The checks of its status already answered with.
+    taken: usize,
+    /// It is not known to have ended.
+    live: bool,
+}
+
+impl Loaded {
+    /// Whether only the series may act on the station.
+    fn guards(&self) -> bool {
+        let at_check = self.held.as_ref().is_some_and(|h| h.live)
+            && self.runner.stopped().map(|s| s.rule) != Some(Rule::RunHeld);
+        self.working || self.runner.state() == State::Running || at_check
+    }
+}
+
+/// A stop whose `go_on` takes the held run on.
+fn keeps_run(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::BeforeDrifted
+            | Rule::BeforeCompared
+            | Rule::BeforeAlarm
+            | Rule::BeforeChanged
+            | Rule::RunHeld
+    )
+}
+
+fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
+    MethodError::named(ErrorCode::Refused, reason, message)
+}
+
+fn by_rule(r: Refused) -> MethodError {
+    refused(r.reason, r.message)
+}
+
+fn no_series() -> MethodError {
+    refused("no_series", "No series is loaded (series.load).")
+}
+
+fn not_recorded(why: String) -> MethodError {
+    refused(
+        "record_not_written",
+        format!("The series' record could not be written, so nothing was done: {why}."),
+    )
+}
+
+fn words(method: &str, e: &MethodError) -> String {
+    match e.reason {
+        Some(r) => format!("{method} was refused ({r}): {}", e.message),
+        None => format!("{method} failed: {}", e.message),
+    }
+}
+
+fn now_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn failed(why: impl Into<String>) -> Outcome {
+    Outcome::Failed { why: why.into() }
+}
+
+fn bad_series(problems: &[Problem]) -> MethodError {
+    let said: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
+    refused(
+        "bad_series",
+        format!("The series cannot be loaded: {}", said.join(" ")),
+    )
+    .with_detail(json!({"problems": problems.iter().map(Problem::to_json).collect::<Vec<_>>()}))
+}
+
+/// Read files on a thread that may wait.
+async fn read<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("a read failed: {e}"))
+}
+
+/// What a person said of the setup: `untouched`, `{"reason"}`.
+fn untouched_of(params: &Map<String, Value>) -> Result<Option<String>, MethodError> {
+    match params.get("untouched") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_object()
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o["reason"].as_str())
+            .map(|r| Some(r.to_owned()))
+            .ok_or_else(|| {
+                MethodError::bad_params("untouched", "\"untouched\" is {\"reason\": your words}.")
+            }),
+    }
+}
+
+impl Service {
+    fn series_slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        match self.series.lock() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Give the service what finds models and tailors tests, in place of the stand-in.
+    pub fn set_series_parts(&self, parts: Arc<dyn SeriesParts>) {
+        match self.series_parts.write() {
+            Ok(mut p) => *p = parts,
+            Err(p) => *p.into_inner() = parts,
+        }
+    }
+
+    fn series_parts(&self) -> Arc<dyn SeriesParts> {
+        match self.series_parts.read() {
+            Ok(p) => p.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    fn series_root(&self) -> PathBuf {
+        self.opts.data_root.join("series")
+    }
+
+    /// `series.status`, and the data of `series.changed`.
+    pub(super) fn series_status(&self) -> Value {
+        let mut status = match &self.series_slot().loaded {
+            Some(l) => {
+                let mut s = l.runner.status();
+                s["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
+                s["saved"] = json!([]);
+                return s;
+            }
+            None => json!({
+                "state": "none", "name": null, "digest": null, "step": null, "steps": [],
+                "runs": {"done": 0, "of": 0}, "stops": 0, "model": null, "untouched": null,
+                "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
+                "signatures": [], "folder": null,
+            }),
+        };
+        let mut saved: Vec<String> = std::fs::read_dir(self.series_root())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|f| f.path().join(crate::series_record::RECORD).is_file())
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect();
+        saved.sort_by(|a, b| b.cmp(a));
+        saved.truncate(SAVED);
+        status["saved"] = json!(saved);
+        status
+    }
+
+    fn series_changed(&self) {
+        let status = self.series_status();
+        self.emit("series.changed", status);
+    }
+
+    /// `series.record`.
+    pub(super) fn series_record(&self, params: &Map<String, Value>) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["after"])?;
+        let after = match params.get("after") {
+            None | Some(Value::Null) => 0,
+            Some(v) => v.as_u64().ok_or_else(|| {
+                MethodError::bad_params("after", "\"after\" is the number of an entry.")
+            })?,
+        };
+        let slot = self.series_slot();
+        let l = slot.loaded.as_ref().ok_or_else(no_series)?;
+        let all = l.runner.decisions();
+        let entries: Vec<_> = all.iter().filter(|d| d.seq > after).collect();
+        Ok(json!({"entries": entries, "last": all.len()}))
+    }
+
+    /// While a series is carried out, or holds a run at a check, nothing else drives the
+    /// station or changes what the run starts from. Reading and stopping always pass.
+    pub(super) fn series_gate(
+        &self,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(), MethodError> {
+        if method.starts_with("series.") || SERIES.try_with(|_| ()).is_ok() {
+            return Ok(());
+        }
+        let acts = seat::classify(method).is_some_and(|m| {
+            matches!(
+                seat::call_class(m, params),
+                Class::Run | Class::Prepare | Class::PersonOnly
+            )
+        });
+        if !acts
+            || !self
+                .series_slot()
+                .loaded
+                .as_ref()
+                .is_some_and(Loaded::guards)
+        {
+            return Ok(());
+        }
+        Err(refused(
+            "series_running",
+            format!(
+                "A test series has the station, so {method} is not taken. Stop the series \
+                 (series.stop), or release its stop with another choice than going on."
+            ),
+        ))
+    }
+
+    /// The person at the seat, by the seat's name for them. Nobody else acts on a series.
+    async fn series_person(&self, conn: &Conn, what: &str) -> Result<Actor, MethodError> {
+        if let Some(c) = &conn.agent {
+            return Err(refused(
+                "person_only",
+                format!("{what} is a person's act; {} may not.", c.name),
+            ));
+        }
+        let inner = self.inner.lock().await;
+        let s = &inner.session;
+        match s.holder() {
+            Some(name) if s.is_controller(conn.id) && s.agent_seat().is_none() => {
+                Ok(Actor::Person(name.to_owned()))
+            }
+            _ => Err(refused(
+                "not_controller",
+                format!("{what} takes the seat: claim it first (session.claim)."),
+            )),
+        }
+    }
+
+    /// Wait for the task that carried steps out to finish when the series no longer runs: it
+    /// may still be stopping a held run.
+    async fn series_at_rest(&self) -> Result<(), MethodError> {
+        let until = Instant::now() + 2 * ENDS;
+        loop {
+            let ending = self
+                .series_slot()
+                .loaded
+                .as_ref()
+                .is_some_and(|l| l.working && l.runner.state() != State::Running);
+            if !ending {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(refused("series_running", "The series is still stopping."));
+            }
+            tokio::time::sleep(LOOK / 4).await;
+        }
+    }
+
+    // ---- loading ------------------------------------------------------------------------
+
+    /// `series.load`: the series prepared in a folder (`path`), or one that was saved
+    /// (`resume`, its folder's name).
+    pub(super) async fn series_load(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["path", "resume"])?;
+        let by = self.series_person(conn, "Loading a series").await?;
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        if self
+            .series_slot()
+            .loaded
+            .as_ref()
+            .is_some_and(Loaded::guards)
+        {
+            return Err(refused(
+                "series_running",
+                "A series is under way; stop it (series.stop) before loading another.",
+            ));
+        }
+        self.no_sequence_running()?;
+        let path = protocol::named_str(params, "path")?.map(str::to_owned);
+        let resume = protocol::named_str(params, "resume")?.map(str::to_owned);
+        let loaded = match (path, resume) {
+            (Some(path), None) => self.series_new(&path).await?,
+            (None, Some(name)) => self.series_resumed(&name, &by).await?,
+            _ => {
+                return Err(MethodError::bad_params(
+                    "path",
+                    "Name the folder the series was prepared in (\"path\") or a saved series \
+                     (\"resume\"), one of them.",
+                ))
+            }
+        };
+        self.series_slot().loaded = Some(loaded);
+        self.series_changed();
+        Ok(self.series_status())
+    }
+
+    fn no_sequence_running(&self) -> Result<(), MethodError> {
+        if self.sequence_runs() {
+            return Err(refused(
+                "sequence_running",
+                "A sequence is under way; stop it (sequence.stop) first.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn series_new(&self, path: &str) -> Result<Loaded, MethodError> {
+        let prepared = self.opts.data_root.join(path);
+        let roots = [self.opts.data_root.clone(), self.opts.records_root()];
+        if !seat_protected::inside_roots(&prepared, &roots) {
+            return Err(MethodError::bad_params(
+                "path",
+                "A series is prepared in a folder of the service's data folder.",
+            ));
+        }
+        let (parts, at) = (self.series_parts(), prepared.clone());
+        let one = |reason, message: String| {
+            bad_series(&[Problem {
+                step: None,
+                reason,
+                message,
+            }])
+        };
+        let raw = read(move || parts.series(&at).and_then(settled))
+            .await
+            .and_then(|r| r)
+            .map_err(|e| one("series_unreadable", format!("It cannot be read: {e}.")))?;
+        let runner = Runner::new(&raw).map_err(|p| bad_series(&p))?;
+        let problems = self.series_problems(&runner).await;
+        if !problems.is_empty() {
+            return Err(bad_series(&problems));
+        }
+        let (root, at) = (self.series_root(), prepared.clone());
+        let (runner, record) = read(move || {
+            let record = SeriesRecord::create(&root, &runner, &at, now_unix());
+            (runner, record)
+        })
+        .await
+        .map_err(not_recorded)?;
+        Ok(Loaded {
+            runner,
+            record: record.map_err(not_recorded)?,
+            prepared,
+            owner: None,
+            working: false,
+            held: None,
+            stop: watch::channel(false).0,
+        })
+    }
+
+    async fn series_resumed(&self, name: &str, by: &Actor) -> Result<Loaded, MethodError> {
+        let mut parts = Path::new(name).components();
+        if !matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            return Err(MethodError::bad_params(
+                "resume",
+                "\"resume\" is the name of a saved series' folder (series.status lists them).",
+            ));
+        }
+        let folder = self.series_root().join(name);
+        let opened = read(move || SeriesRecord::open(&folder))
+            .await
+            .map_err(|e| refused("record_unreadable", e))?
+            .map_err(|e| refused(e.reason, e.message))?;
+        let now = now_unix();
+        let mut runner = Runner::restore(&opened.state, now).map_err(|p| bad_series(&p))?;
+        runner.interrupted(now);
+        let mut record = opened.record;
+        record
+            .append("resumed", json!({"by": by}), now)
+            .and_then(|()| record.save(&runner, now))
+            .map_err(not_recorded)?;
+        Ok(Loaded {
+            runner,
+            record,
+            prepared: opened.prepared,
+            owner: None,
+            working: false,
+            held: None,
+            stop: watch::channel(false).0,
+        })
+    }
+
+    /// What the runner cannot see for itself: that this service carries the tests out, and
+    /// that each issued reference is the one its setup plays.
+    async fn series_problems(&self, runner: &Runner) -> Vec<Problem> {
+        let mut out = Vec::new();
+        for (i, t) in runner.given().tests.iter().enumerate() {
+            let mut say = |reason, message: String| {
+                out.push(Problem {
+                    step: Some(i),
+                    reason,
+                    message,
+                });
+            };
+            if t.module != MODULE {
+                say(
+                    "module_not_carried_out",
+                    format!(
+                        "{} is a {} test, and a series carries out MIMO Random tests only.",
+                        t.name, t.module
+                    ),
+                );
+                continue;
+            }
+            let curves = match self.series_setup(&t.setup).await {
+                Ok((setup, names)) => read(move || {
+                    crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c))
+                })
+                .await
+                .and_then(|r| r),
+                Err(e) => Err(e),
+            };
+            match curves {
+                Err(e) => say(
+                    "setup_not_read",
+                    format!("{}'s setup cannot be read: {e}.", t.name),
+                ),
+                Ok(curves) => {
+                    let same = curves.len() == t.issued.len()
+                        && curves.iter().all(|c| {
+                            t.issued.iter().any(|w| {
+                                w.gauge == c.gauge
+                                    && w.frequency_hz == c.frequency_hz
+                                    && w.psd
+                                        .iter()
+                                        .zip(&c.psd)
+                                        .all(|(a, b)| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()))
+                            })
+                        });
+                    if !same {
+                        say(
+                            "issued_not_the_reference",
+                            format!(
+                                "{}'s issued reference is not the one its setup plays, gauge by \
+                                 gauge and line by line.",
+                                t.name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A setup as a run reads it, and each channel's gauge by the channel table.
+    async fn series_setup(&self, raw: &Value) -> Result<(MimoSetup, Vec<(u32, String)>), String> {
+        let (table, kind) = {
+            let inner = self.inner.lock().await;
+            (inner.table.table.clone(), inner.stations.selected().kind())
+        };
+        let names = table
+            .channels
+            .iter()
+            .map(|c| {
+                let name = match (c.analysis.node, c.analysis.direction.as_str()) {
+                    (Some(n), d) if !d.is_empty() => format!("{n}{d}"),
+                    _ => c.description.clone(),
+                };
+                (c.index, name)
+            })
+            .collect();
+        let raw = raw.clone();
+        let setup = self
+            .with_catalog(move |cat| {
+                let lookup = |id: &str| cat.entry(id).map(|e| crate::laws::law_info(&e));
+                let ctx = SetupContext {
+                    table: &table,
+                    selected_kind: kind,
+                    law: &lookup,
+                };
+                Ok(setup::parse(&raw, &ctx)?.0)
+            })
+            .await
+            .map_err(|e| e.message)?;
+        Ok((setup, names))
+    }
+
+    // ---- what a person does -------------------------------------------------------------
+
+    /// Do `act` to the loaded series, record it, and carry the series on if it now runs.
+    fn series_act(
+        self: &Arc<Self>,
+        conn: &Conn,
+        act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
+    ) -> Result<(), MethodError> {
+        let work = {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            let now = now_unix();
+            let mut after = l.runner.clone();
+            act(&mut after, now).map_err(by_rule)?;
+            l.record.save(&after, now).map_err(not_recorded)?;
+            l.runner = after;
+            l.owner = Some(conn.clone());
+            let work = l.runner.state() == State::Running && !l.working;
+            if work {
+                l.working = true;
+                l.stop.send_replace(false);
+            }
+            work
+        };
+        if work {
+            let svc = self.clone();
+            tokio::spawn(async move { svc.series_work().await });
+        }
+        self.series_changed();
+        Ok(())
+    }
+
+    /// `series.sign`.
+    pub(super) async fn series_sign(
+        self: &Arc<Self>,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["digest", "untouched"])?;
+        let by = self.series_person(conn, "Signing a series").await?;
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        let digest = protocol::named_str(params, "digest")?.ok_or_else(|| {
+            MethodError::bad_params("digest", "Name what is signed (\"digest\").")
+        })?;
+        let untouched = untouched_of(params)?;
+        self.no_sequence_running()?;
+        self.series_act(conn, |r, now| {
+            r.sign(&by, digest, now)?;
+            untouched
+                .iter()
+                .try_for_each(|why| r.declare_untouched(&by, why, now))
+        })?;
+        Ok(self.series_status())
+    }
+
+    /// `series.start`.
+    pub(super) async fn series_start(self: &Arc<Self>, conn: &Conn) -> Result<Value, MethodError> {
+        let by = self.series_person(conn, "Starting a series").await?;
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        self.no_sequence_running()?;
+        self.series_act(conn, |r, now| r.start(&by, now))?;
+        Ok(self.series_status())
+    }
+
+    /// `series.stop`: anybody's, at any time. A run under way gets its controlled stop.
+    pub(super) async fn series_stop(&self, conn: &Conn) -> Result<Value, MethodError> {
+        let by = match &conn.agent {
+            Some(c) => Actor::Agent(c.name.clone()),
+            None => {
+                let inner = self.inner.lock().await;
+                Actor::Person(inner.session.client_name(conn.id, &conn.peer))
+            }
+        };
+        {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            let now = now_unix();
+            match l.runner.stop(&by, now) {
+                StopAnswer::NotRunning => {
+                    return Err(refused("not_running", "No series is under way."))
+                }
+                StopAnswer::Stopped => {}
+                StopAnswer::AfterThisStep => {
+                    l.stop.send_replace(true);
+                }
+            }
+            // A stop is taken whether or not it can be recorded.
+            if let Err(e) = l.record.save(&l.runner, now) {
+                eprintln!("series record: {e}");
+            }
+        }
+        self.series_changed();
+        Ok(self.series_status())
+    }
+
+    /// `series.release`: a person's decision at a stop. Going on at a check whose run waits
+    /// to be acknowledged is that acknowledgment.
+    pub(super) async fn series_release(
+        self: &Arc<Self>,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["choice", "reason", "untouched"])?;
+        let by = self.series_person(conn, "Releasing a stop").await?;
+        let _one = self.series_acts.lock().await;
+        self.series_at_rest().await?;
+        let choice = protocol::named_str(params, "choice")?
+            .and_then(Choice::from_name)
+            .ok_or_else(|| {
+                MethodError::bad_params("choice", "Name one of the stop's releases (\"choice\").")
+            })?;
+        let reason = protocol::named_str(params, "reason")?
+            .unwrap_or("")
+            .to_owned();
+        let untouched = untouched_of(params)?;
+        self.no_sequence_running()?;
+        let act = |r: &mut Runner, now: f64| {
+            r.release(&by, choice, &reason, now)?;
+            untouched
+                .iter()
+                .try_for_each(|why| r.declare_untouched(&by, why, now))
+        };
+        // Refused before anything is done to a held run.
+        let (rule, held) = {
+            let slot = self.series_slot();
+            let l = slot.loaded.as_ref().ok_or_else(no_series)?;
+            act(&mut l.runner.clone(), now_unix()).map_err(by_rule)?;
+            (
+                l.runner.stopped().map(|s| s.rule),
+                l.held.clone().filter(|h| h.live),
+            )
+        };
+        if let Some(h) = held {
+            let st = self.series_run_status(conn, &h).await;
+            match st {
+                None => self.series_run_over(&h.run_id),
+                Some(_) if choice != Choice::GoOn => self.series_end_held(conn).await?,
+                Some(_) if rule == Some(Rule::RunHeld) => {
+                    return Err(refused(
+                        "run_held",
+                        "The run is still at its hold. Go on with it (mimo_random.proceed) or \
+                         stop it (mimo_random.stop) first.",
+                    ))
+                }
+                Some(st) if st["model"]["waiting"] == "acknowledge" => {
+                    let mut p = Map::new();
+                    p.insert("reason".into(), json!(reason));
+                    self.series_call(conn, "mimo_random.model.acknowledge", &p)
+                        .await?;
+                }
+                Some(_) => {}
+            }
+        }
+        self.series_act(conn, act)?;
+        Ok(self.series_status())
+    }
+
+    // ---- carrying steps out -------------------------------------------------------------
+
+    /// [`Service::call`] behind a box, as the series' own.
+    fn series_call<'a>(
+        self: &'a Arc<Self>,
+        conn: &'a Conn,
+        method: &'a str,
+        params: &'a Map<String, Value>,
+    ) -> CallFuture<'a> {
+        Box::pin(SERIES.scope((), self.call(conn, method, params)))
+    }
+
+    /// Carry the series on until it needs a person or is over.
+    async fn series_work(self: Arc<Self>) {
+        let conn = loop {
+            let (act, conn, stop) = {
+                let mut slot = self.series_slot();
+                let Some(l) = slot.loaded.as_mut() else {
+                    return;
+                };
+                let now = now_unix();
+                let next = l.runner.begin();
+                let Some(conn) = l.owner.clone() else {
+                    l.working = false;
+                    return;
+                };
+                let Next::Act(act) = next else {
+                    if let Err(e) = l.record.save(&l.runner, now) {
+                        eprintln!("series record: {e}");
+                    }
+                    break conn;
+                };
+                // Under way on disk before it is carried out.
+                let act = l.record.save(&l.runner, now).map(|()| act);
+                (act, conn, l.stop.subscribe())
+            };
+            self.series_changed();
+            let outcome = match act {
+                Ok(act) => self.series_carry_out(&conn, &act, stop).await,
+                Err(e) => failed(format!(
+                    "The series' record could not be written, so the step was not carried out: {e}"
+                )),
+            };
+            self.series_answer(outcome).await;
+        };
+        self.series_rest(&conn).await;
+    }
+
+    /// Give the runner a step's outcome, record it, and note it in a run that is live.
+    async fn series_answer(&self, outcome: Outcome) {
+        let (name, new) = {
+            let mut slot = self.series_slot();
+            let Some(l) = slot.loaded.as_mut() else {
+                return;
+            };
+            let now = now_unix();
+            let had = l.runner.decisions().len();
+            if let Err(r) = l.runner.answer(outcome, now) {
+                // The executor answered another step: the series stops and says so.
+                let why = format!("{} ({})", r.message, r.reason);
+                if let Err(r) = l.runner.answer(failed(why), now) {
+                    eprintln!("series: {}", r.message);
+                }
+            }
+            if let Err(e) = l.record.save(&l.runner, now) {
+                eprintln!("series record: {e}");
+            }
+            (
+                l.runner.given().name.clone(),
+                l.runner.decisions()[had..].to_vec(),
+            )
+        };
+        let inner = self.inner.lock().await;
+        for d in new {
+            sequence_note_module(
+                &inner,
+                MODULE,
+                format!("series {name}: {} ({})", d.did, d.rule),
+                json!({"action": "series", "series": name, "entry": d.seq, "step": d.step,
+                       "test": d.test, "rule": d.rule, "by": d.by}),
+            );
+        }
+        drop(inner);
+        self.series_changed();
+    }
+
+    /// The series waits or is over: a held run nobody can go on with is stopped, and a
+    /// person is told.
+    async fn series_rest(self: &Arc<Self>, conn: &Conn) {
+        let (state, name, why, keep) = {
+            let slot = self.series_slot();
+            let Some(l) = slot.loaded.as_ref() else {
+                return;
+            };
+            let stop = l.runner.stopped();
+            (
+                l.runner.state(),
+                l.runner.given().name.clone(),
+                stop.map(|s| s.why.join(" ")),
+                stop.is_some_and(|s| keeps_run(s.rule)),
+            )
+        };
+        if !keep {
+            if let Err(e) = self.series_end_held(conn).await {
+                eprintln!("series: the held run: {}", e.message);
+            }
+        }
+        if let Some(l) = self.series_slot().loaded.as_mut() {
+            l.working = false;
+        }
+        let said = match state {
+            State::WaitingForSignature => Some((
+                "waits for a signature",
+                "Every test is tailored. A person reads the exact setups and signs them."
+                    .to_owned(),
+            )),
+            State::Stopped => Some(("stopped", why.unwrap_or_default())),
+            State::Completed => Some(("is complete", "Every step is done.".to_owned())),
+            _ => None,
+        };
+        if let Some((what, text)) = said {
+            self.tell(
+                crate::notify::Event::Person,
+                format!("Hertzforge: series {name} {what}"),
+                text,
+                json!({"why": "series", "series": name, "state": state.name()}),
+            );
+        }
+        self.series_changed();
+    }
+
+    fn series_held(&self) -> Option<Held> {
+        self.series_slot().loaded.as_ref()?.held.clone()
+    }
+
+    fn series_hold_run(&self, held: Option<Held>) {
+        if let Some(l) = self.series_slot().loaded.as_mut() {
+            l.held = held;
+        }
+    }
+
+    fn series_run_over(&self, run_id: &str) {
+        if let Some(l) = self.series_slot().loaded.as_mut() {
+            if let Some(h) = l.held.as_mut().filter(|h| h.run_id == run_id) {
+                h.live = false;
+            }
+        }
+    }
+
+    /// A held run's status while it is live and still the module's run.
+    async fn series_run_status(self: &Arc<Self>, conn: &Conn, held: &Held) -> Option<Value> {
+        let (st, _) = self
+            .series_call(conn, "mimo_random.status", &Map::new())
+            .await
+            .ok()?;
+        (st["run_id"] == held.run_id.as_str()
+            && !st["end"].is_object()
+            && st["state"] != "finished")
+            .then_some(st)
+    }
+
+    /// Stop the held run and wait for its end.
+    async fn series_end_held(self: &Arc<Self>, conn: &Conn) -> Result<(), MethodError> {
+        let Some(held) = self.series_held().filter(|h| h.live) else {
+            return Ok(());
+        };
+        let until = Instant::now() + ENDS;
+        let mut asked = false;
+        while self.series_run_status(conn, &held).await.is_some() {
+            if !asked {
+                self.series_call(conn, "mimo_random.stop", &Map::new())
+                    .await?;
+                asked = true;
+            }
+            if Instant::now() >= until {
+                return Err(refused(
+                    "run_held",
+                    "The run did not stop. Stop it (mimo_random.stop) first.",
+                ));
+            }
+            tokio::time::sleep(LOOK).await;
+        }
+        self.series_run_over(&held.run_id);
+        Ok(())
+    }
+
+    async fn series_carry_out(
+        self: &Arc<Self>,
+        conn: &Conn,
+        act: &Act,
+        mut stop: watch::Receiver<bool>,
+    ) -> Outcome {
+        let (at, tests, identity) = {
+            let slot = self.series_slot();
+            let Some(l) = slot.loaded.as_ref() else {
+                return failed("No series is loaded.");
+            };
+            let g = l.runner.given();
+            (l.prepared.clone(), g.tests.clone(), g.identity.clone())
+        };
+        let parts = self.series_parts();
+        let place = |name: &str| tests.iter().position(|t| t.name == name).unwrap_or(0);
+        let done = match act {
+            Act::FindModel {
+                setup,
+                ceiling_percent,
+            } => {
+                let (setup, ceiling) = (setup.clone(), *ceiling_percent);
+                read(move || parts.find_model(&at, &setup, ceiling)).await
+            }
+            Act::TakeModel { content_hash } => {
+                let hash = content_hash.clone();
+                read(move || {
+                    match parts
+                        .model(&at, &hash)
+                        .and_then(|f| crate::series_parts::report(&f, None))
+                    {
+                        Ok(m) => Outcome::Model(m),
+                        Err(why) => failed(why),
+                    }
+                })
+                .await
+            }
+            Act::Tailor { test, model_hash } => {
+                let (i, hash) = (place(test), model_hash.clone());
+                read(move || revision(parts.tailor(&at, i, &hash))).await
+            }
+            Act::ReadRevision { test } => {
+                let i = place(test);
+                read(move || revision(parts.revision(&at, i))).await
+            }
+            Act::Predict {
+                test,
+                module,
+                setup,
+                model_hash,
+                level,
+            } => {
+                let digest = crate::approvals::digest(module, setup);
+                let was = &tests[place(test)].setup;
+                let both = match self.series_setup(setup).await {
+                    Ok(s) => self.series_setup(was).await.map(|w| (s, w.0)),
+                    Err(e) => Err(e),
+                };
+                let ((setup, names), was) = match both {
+                    Ok(b) => b,
+                    Err(e) => return failed(format!("The setup cannot be read: {e}")),
+                };
+                let (hash, level) = (model_hash.clone(), *level as usize);
+                read(move || {
+                    let predicted = parts.model(&at, &hash).and_then(|f| {
+                        let model = ArticleModel::read(&f).map_err(|e| e.to_string())?;
+                        crate::series_predict::predict(&setup, &was, digest, &model, level, &|c| {
+                            name_of(&names, c)
+                        })
+                    });
+                    match predicted {
+                        Ok(prediction) => Outcome::Predicted { prediction },
+                        Err(e) => failed(format!("The setup could not be predicted: {e}")),
+                    }
+                })
+                .await
+            }
+            Act::Check {
+                test,
+                when,
+                setup,
+                model_hash,
+                level,
+                most,
+                untouched,
+                ..
+            } => {
+                let folder = {
+                    let (at, hash, level) = (at.clone(), model_hash.clone(), *level as usize);
+                    read(move || {
+                        let folder = parts.model(&at, &hash)?;
+                        let model = ArticleModel::read(&folder).map_err(|e| e.to_string())?;
+                        let l = model.level(level).map_err(|e| e.to_string())?;
+                        Ok::<_, String>((folder, l.reached.overall_db))
+                    })
+                    .await
+                    .and_then(|r| r)
+                };
+                let (folder, overall_db) = match folder {
+                    Ok(f) => f,
+                    Err(e) => return failed(format!("The model cannot be read: {e}")),
+                };
+                let load = Load {
+                    test,
+                    setup,
+                    folder: &folder,
+                    model_hash,
+                    level: *level,
+                    overall_db,
+                    identity: &identity,
+                    untouched: untouched.as_ref(),
+                };
+                let checked = match when {
+                    When::Before => self.series_check(conn, &load, *most, &mut stop).await,
+                    When::After => self.series_check_after(conn, &load, *most, &mut stop).await,
+                };
+                Ok(match checked {
+                    Ok(entry) => Outcome::Checked {
+                        model_hash: model_hash.clone(),
+                        entry,
+                    },
+                    Err(why) => failed(why),
+                })
+            }
+            Act::RunTest {
+                test,
+                setup_digest,
+                start,
+                ..
+            } => {
+                let i = place(test);
+                Ok(self
+                    .series_run(conn, &tests[i], setup_digest, *start, &mut stop)
+                    .await)
+            }
+        };
+        done.unwrap_or_else(failed)
+    }
+
+    /// A check before a test: the test's run, held at its check. A repeat is another burst of
+    /// the same run.
+    async fn series_check(
+        self: &Arc<Self>,
+        conn: &Conn,
+        load: &Load<'_>,
+        most: Start,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<Entry, String> {
+        let digest = crate::approvals::digest(MODULE, load.setup);
+        if let Some(h) = self
+            .series_held()
+            .filter(|h| h.live && h.test == load.test && h.setup_digest == digest)
+        {
+            // The runner asks again only for a burst that could not be judged.
+            if self.series_run_status(conn, &h).await.is_some() {
+                return self.series_entry(conn, h, "before_test", stop).await;
+            }
+        }
+        let held = self.series_begin(conn, load, most, true, digest).await?;
+        self.series_entry(conn, held, "before_test", stop).await
+    }
+
+    /// A check after a test: the one its run played as it ended, or, when there is none
+    /// left, a run of its own that is stopped once it has checked.
+    async fn series_check_after(
+        self: &Arc<Self>,
+        conn: &Conn,
+        load: &Load<'_>,
+        most: Start,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<Entry, String> {
+        if let Some(h) = self.series_held().filter(|h| h.test == load.test) {
+            self.series_hold_run(None);
+            let (st, _) = self
+                .series_call(conn, "mimo_random.status", &Map::new())
+                .await
+                .map_err(|e| words("mimo_random.status", &e))?;
+            let after = st["model"]["checks"].as_array().and_then(|c| {
+                c.iter()
+                    .skip(h.taken)
+                    .find(|c| c["kind"] == "after_test")
+                    .cloned()
+            });
+            if let Some(c) = after.filter(|_| st["run_id"] == h.run_id.as_str()) {
+                return ledger_entry(&st, &c).await;
+            }
+        }
+        let digest = crate::approvals::digest(MODULE, load.setup);
+        let held = self
+            .series_begin(conn, load, most.min(Start::Step), false, digest)
+            .await?;
+        let entry = self.series_entry(conn, held, "before_test", stop).await;
+        self.series_end_held(conn).await.map_err(|e| e.message)?;
+        self.series_hold_run(None);
+        entry
+    }
+
+    /// Set the test up, load the model and start: the run goes to its check and waits.
+    async fn series_begin(
+        self: &Arc<Self>,
+        conn: &Conn,
+        load: &Load<'_>,
+        most: Start,
+        check_after: bool,
+        setup_digest: String,
+    ) -> Result<Held, String> {
+        self.series_hold_run(None);
+        let setup = params([("setup", load.setup.clone())]);
+        let (answer, _) = self
+            .series_call(conn, "mimo_random.setup", &setup)
+            .await
+            .map_err(|e| words("mimo_random.setup", &e))?;
+        if seat::has_warnings(&answer, &Value::Null) {
+            return Err(format!(
+                "The pre-run checks of {} warn, so nothing was started: {}",
+                load.test,
+                warning_words(&answer)
+            ));
+        }
+        let model = |mode: Start| {
+            let mut p = params([
+                ("path", json!(load.folder.display().to_string())),
+                ("content_hash", json!(load.model_hash)),
+                ("mode", json!(mode.mode().name())),
+                ("identity", load.identity.clone()),
+                ("check_after", json!(check_after)),
+            ]);
+            if let Some(db) = load.overall_db {
+                p.insert("level".into(), json!({"overall_db": db}));
+            }
+            if let Some(w) = load.untouched {
+                p.insert("untouched".into(), json!({"reason": w.reason}));
+            }
+            p
+        };
+        let mut loaded = self
+            .series_call(conn, "mimo_random.model.load", &model(most))
+            .await;
+        // The module knows more that keeps a test from starting at level than the runner
+        // does. The test then starts lower, never higher.
+        if most == Start::AtLevel
+            && loaded
+                .as_ref()
+                .is_err_and(|e| e.reason == Some("start_at_level_refused"))
+        {
+            loaded = self
+                .series_call(conn, "mimo_random.model.load", &model(Start::Step))
+                .await;
+        }
+        let (answer, _) = loaded.map_err(|e| words("mimo_random.model.load", &e))?;
+        if answer["model"]["level"]["index"] != load.level {
+            return Err(format!(
+                "The module read level {} of the model, and the test was tailored to level {}.",
+                answer["model"]["level"]["index"], load.level
+            ));
+        }
+        self.series_call(conn, "mimo_random.start", &Map::new())
+            .await
+            .map_err(|e| words("mimo_random.start", &e))?;
+        let (st, _) = self
+            .series_call(conn, "mimo_random.status", &Map::new())
+            .await
+            .map_err(|e| words("mimo_random.status", &e))?;
+        let held = Held {
+            run_id: st["run_id"].as_str().unwrap_or_default().to_owned(),
+            test: load.test.to_owned(),
+            setup_digest,
+            taken: 0,
+            live: true,
+        };
+        self.series_hold_run(Some(held.clone()));
+        Ok(held)
+    }
+
+    /// The run's next check, once it is read. The burst is asked for when the run waits for
+    /// one.
+    async fn series_entry(
+        self: &Arc<Self>,
+        conn: &Conn,
+        held: Held,
+        kind: &str,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<Entry, String> {
+        let mut asked = false;
+        loop {
+            let (st, _) = self
+                .series_call(conn, "mimo_random.status", &Map::new())
+                .await
+                .map_err(|e| words("mimo_random.status", &e))?;
+            if st["run_id"] != held.run_id.as_str() {
+                self.series_run_over(&held.run_id);
+                return Err("The run that was checking is no longer the module's.".into());
+            }
+            let model = &st["model"];
+            if let Some(c) = model["checks"].as_array().and_then(|c| c.get(held.taken)) {
+                self.series_hold_run(Some(Held {
+                    taken: held.taken + 1,
+                    ..held.clone()
+                }));
+                if c["kind"] != kind {
+                    return Err(format!("The run answered a check of kind {}.", c["kind"]));
+                }
+                return ledger_entry(&st, c).await;
+            }
+            if st["end"].is_object() || st["state"] == "finished" {
+                self.series_run_over(&held.run_id);
+                return Err(format!(
+                    "The run ended \"{}\" before its check was read: {}",
+                    st["end"]["outcome"].as_str().unwrap_or("?"),
+                    st["end"]["message"].as_str().unwrap_or("")
+                ));
+            }
+            if *stop.borrow() {
+                self.series_end_held(conn).await.map_err(|e| e.message)?;
+                return Err("The check was stopped.".into());
+            }
+            if st["state"] == "review" && matches!(st["phase"].as_str(), Some("gate_failed")) {
+                return Err("The run's identification did not pass its gates.".into());
+            }
+            if model["waiting"] == "check" && !asked {
+                asked = true;
+                self.series_call(conn, "mimo_random.model.check", &Map::new())
+                    .await
+                    .map_err(|e| words("mimo_random.model.check", &e))?;
+            }
+            look(stop).await;
+        }
+    }
+
+    /// The test itself: the run held at its check goes on from its review hold to its end,
+    /// and its recipes judge it.
+    async fn series_run(
+        self: &Arc<Self>,
+        conn: &Conn,
+        test: &crate::series::given::Test,
+        setup_digest: &str,
+        start: Start,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Outcome {
+        let not_started = |why: String| Outcome::NotStarted { why };
+        let held = self
+            .series_held()
+            .filter(|h| h.live && h.test == test.name && h.setup_digest == setup_digest);
+        let Some(mut held) = held else {
+            return not_started("The run that was checked for this test is gone.".into());
+        };
+        let status = |svc: &Arc<Self>| {
+            let (svc, conn) = (svc.clone(), conn.clone());
+            async move {
+                svc.series_call(&conn, "mimo_random.status", &Map::new())
+                    .await
+                    .map(|(st, _)| st)
+                    .map_err(|e| words("mimo_random.status", &e))
+            }
+        };
+        let mode = |st: &Value| {
+            st["model"]["mode_in_force"]
+                .as_str()
+                .and_then(crate::mimo::model::Mode::from_name)
+                .map(Start::of)
+        };
+        let mut proceeded = false;
+        let mut asked = false;
+        let mut highest = Start::Compare;
+        // How long the module may take to go on from a check the rules have passed.
+        let answers = Instant::now() + ENDS;
+        let st = loop {
+            let st = match status(self).await {
+                Ok(st) => st,
+                Err(e) => return failed(e),
+            };
+            if st["run_id"] != held.run_id.as_str() {
+                self.series_run_over(&held.run_id);
+                return failed("Another run took the place of this one.");
+            }
+            if st["end"].is_object() || st["state"] == "finished" {
+                break st;
+            }
+            if *stop.borrow() && !asked {
+                asked = true;
+                if let Err(e) = self
+                    .series_call(conn, "mimo_random.stop", &Map::new())
+                    .await
+                {
+                    return failed(words("mimo_random.stop", &e));
+                }
+            }
+            if st["phase"] == "model_check"
+                && st["model"]["waiting"].is_string()
+                && !asked
+                && Instant::now() >= answers
+            {
+                return Outcome::Held {
+                    why: format!(
+                        "The run still waits at its check for a person ({}).",
+                        st["model"]["waiting"].as_str().unwrap_or("?")
+                    ),
+                };
+            }
+            if st["state"] == "review" && st["phase"] != "model_check" && !asked {
+                // Every hold but the first is a person's.
+                let mut warned = seat::hold_warnings(MODULE, &st);
+                if seat::has_warnings(&Value::Null, &st) {
+                    warned.push("its pre-run checks warn".into());
+                }
+                if st["phase"] != "awaiting_review" {
+                    warned.push(format!("it holds at {}", st["phase"]));
+                }
+                if proceeded {
+                    warned.push("it came back to its review hold".into());
+                }
+                if !warned.is_empty() {
+                    return Outcome::Held {
+                        why: format!("At the review hold: {}.", warned.join("; ")),
+                    };
+                }
+                match mode(&st) {
+                    Some(m) if m <= start => {}
+                    m => {
+                        return not_started(format!(
+                            "The run would start in {}, and the rules allow {}.",
+                            m.map_or("an unknown mode", Start::name),
+                            start.name()
+                        ))
+                    }
+                }
+                // An acknowledgment is a check of its own in the ledger, already judged.
+                held.taken = st["model"]["checks"].as_array().map_or(0, Vec::len);
+                self.series_hold_run(Some(held.clone()));
+                if let Err(e) = self
+                    .series_call(conn, "mimo_random.proceed", &Map::new())
+                    .await
+                {
+                    return Outcome::Held {
+                        why: words("mimo_random.proceed", &e),
+                    };
+                }
+                proceeded = true;
+            }
+            if proceeded {
+                highest = highest.max(mode(&st).unwrap_or(Start::Compare));
+            }
+            look(stop).await;
+        };
+        held.live = false;
+        self.series_run_over(&held.run_id);
+        let outcome = st["end"]["outcome"].as_str().unwrap_or("?").to_owned();
+        if outcome != "completed" {
+            return Outcome::Ended {
+                how: outcome,
+                why: st["end"]["message"].as_str().unwrap_or("").to_owned(),
+            };
+        }
+        self.series_judged(test, &st, highest.max(mode(&st).unwrap_or(Start::Compare)))
+            .await
+    }
+
+    /// A completed run's record, and its recipes' verdicts.
+    async fn series_judged(
+        &self,
+        test: &crate::series::given::Test,
+        st: &Value,
+        started: Start,
+    ) -> Outcome {
+        let Some(folder) = st["record"]["folder"].as_str().map(str::to_owned) else {
+            return failed("The run left no record.");
+        };
+        let until = Instant::now() + ENDS;
+        while !Path::new(&folder).join("end.json").is_file() {
+            if Instant::now() >= until {
+                return failed(format!("The record of {folder} did not end."));
+            }
+            tokio::time::sleep(LOOK).await;
+        }
+        let manifest = Path::new(&folder).join("manifest.json");
+        let run_uid = read(move || crate::series_record::read_json(&manifest))
+            .await
+            .and_then(|r| r)
+            .ok()
+            .and_then(|m| m["run_uid"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let provider = self.confirm_provider();
+        let mut verdicts = Vec::new();
+        for r in &test.recipes {
+            let step = r.step();
+            verdicts.push(match &provider {
+                Some(p) if p.knows(&step.name) => {
+                    match p.confirm(&step, Some(&folder), &Map::new()).await {
+                        Ok(v) => v.evidence,
+                        Err(e) => json!({"not_judged": e.to_string()}),
+                    }
+                }
+                _ => json!({"not_judged": "nothing here carries this recipe out"}),
+            });
+        }
+        Outcome::Completed(RunReport {
+            run_uid,
+            folder,
+            started,
+            child_model: None,
+            verdicts,
+        })
+    }
+}
+
+/// What a check loads and starts.
+struct Load<'a> {
+    test: &'a str,
+    setup: &'a Value,
+    folder: &'a Path,
+    model_hash: &'a str,
+    level: u32,
+    overall_db: Option<f64>,
+    identity: &'a Value,
+    untouched: Option<&'a Word>,
+}
+
+fn params<const N: usize>(members: [(&str, Value); N]) -> Map<String, Value> {
+    members
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect()
+}
+
+fn name_of(names: &[(u32, String)], channel: u32) -> String {
+    names
+        .iter()
+        .find(|(c, _)| *c == channel)
+        .map_or_else(|| format!("channel {channel}"), |(_, n)| n.clone())
+}
+
+fn revision(r: Result<crate::series::Tailored, String>) -> Outcome {
+    match r {
+        Ok(revision) => Outcome::Tailored { revision },
+        Err(why) => Outcome::NoRevision { why },
+    }
+}
+
+/// The warnings of a setup's answer, in words.
+fn warning_words(answer: &Value) -> String {
+    [&answer["warnings"], &answer["validation"]["warnings"]]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|w| w["message"].as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The ledger's entry of a check the status shows. The status is for a screen; the rules
+/// judge the entry itself.
+async fn ledger_entry(st: &Value, check: &Value) -> Result<Entry, String> {
+    let path = PathBuf::from(st["model"]["ledger"].as_str().unwrap_or_default());
+    let seq = check["ledger_seq"]
+        .as_u64()
+        .ok_or("The check could not be written to the model's ledger.")?;
+    let ledger = read(move || Ledger::read(&path))
+        .await?
+        .map_err(|e| format!("The model's ledger cannot be read: {e}"))?;
+    ledger
+        .entries
+        .into_iter()
+        .find(|e| e.seq == seq)
+        .ok_or_else(|| format!("The model's ledger has no entry {seq}."))
+}
+
+/// Wait one look, or less when a stop is asked meanwhile.
+async fn look(stop: &mut watch::Receiver<bool>) {
+    if *stop.borrow() {
+        tokio::time::sleep(LOOK).await;
+    } else {
+        let _ = tokio::time::timeout(LOOK, stop.changed()).await;
+    }
+}

@@ -2623,31 +2623,31 @@ appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `dat
 
 ### Series Run by Rules
 
-**Not served yet.** This is the contract for the part of the control service that will carry out
-the runner of `docs/series.md`; no method or event of this section answers today, and none is in
-`schema/interface.json`. The rules it runs by are built and tested. The shapes are the `series...`
-definitions of `schema/protocol.schema.json`; the examples in `schema/golden/series/` are written by
-the runner itself, on a scripted station.
+The control service carries out the runner of `docs/series.md`, on the simulator only: a series marked
+`HARDWARE` is refused `hardware_not_built`. The shapes are the `series...` definitions of
+`schema/protocol.schema.json`; the examples in `schema/golden/series/` are written by the runner
+itself, on a scripted station.
 
 A series here is a signed list of tests on one article, with a policy for tailoring them. A sequence
 (above) is a list of steps with nothing to decide. The two never run at once.
 
 | Method | Class | Params | Refused |
 |---|---|---|---|
-| `series.load` | prepare | `{"series"}`, a `hertzforge-series-run/1` object | `bad_series` with its `problems`, `series_running`, `sequence_running` |
-| `series.sign` | person_only | `{"digest"}` | `person_only`, `no_series`, `nothing_to_sign`, `not_what_is_signed` |
-| `series.start` | run | `{}` | `no_series`, `not_signed`, `already_started`, `sequence_running` |
+| `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "untouched"}` | `person_only`, `not_controller`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `sequence_running`, `record_not_written` |
+| `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
-| `series.stop` | stop | `{}` | `not_running` |
-| `series.release` | person_only | `{"choice", "reason"}` | `person_only`, `not_stopped`, `not_offered`, `no_reason` |
+| `series.stop` | stop | `{}` | `no_series`, `not_running` |
+| `series.release` | person_only | `{"choice", "reason", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `run_held`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
 
 Every method but `series.record` answers the status, which the event `series.changed` also carries at
 each change.
 
-**A person's alone.** Three acts are never an agent's, at any level, nor the service's own; an agent
-is refused each by name, `person_only`:
+**A person's alone.** These acts are never an agent's, at any level, nor the service's own; an agent
+is refused each by name, `person_only`, and a person who does not hold the seat `not_controller`:
 
+- loading a series and starting it (`series.load`, `series.start`);
 - signing, both times (`series.sign`);
 - releasing a stop, every one of them (`series.release`);
 - accepting a Changed check, which is `series.release` with `go_on` at a stop whose `rule` is
@@ -2655,9 +2655,24 @@ is refused each by name, `person_only`:
   `mimo_random.model.acknowledge` is refused while one is under way, and the service passes the
   release on to the run.
 
-`series.start` may be an agent's at the run level, once a person has signed. `series.stop` may be
-anybody's and is refused only when nothing runs. A client never says who it is: the name in a
-signature or a release is the seat's.
+`series.stop` may be anybody's and is refused only when nothing runs; a test under way gets its
+controlled stop. A client never says who it is: the name in a signature or a release is the seat's.
+`untouched`, `{"reason"}`, is that person's word that nobody has touched the setup since the model was
+measured; a signature or a release without it takes back the one given before.
+
+**The seat.** The service carries each step out on the connection of the person who last signed,
+started or released the series, through the methods any client uses. When they no longer hold the seat
+the next step fails and the series stops; a test already running keeps to its own schedule.
+
+**While a series runs**, or holds a test at a check, every other call that arms, starts, sets up or
+changes something is refused `series_running`. Reading and stopping always pass. A test left at its own
+review hold (`run_held`) is a person's to go on with or stop, by that module's methods, and `go_on` is
+refused `run_held` while it is still there. Any other release than `go_on` stops a held test first.
+
+**Saved.** Each step is written to the series' folder before it is carried out and after
+(`docs/run-folder.md`, "Series Records"). After a restart of the service `resume` takes a series up
+again, stopped, with its signatures, in the prepared folder it was loaded from. A record or a state
+that was edited is refused `record_altered`.
 
 **The status.**
 
@@ -2671,13 +2686,18 @@ signature or a release is the seat's.
   `stopped` or `left_out`; `detail` what it came to, in words.
 - `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
 - `model`, the content hash of the article model in use.
-- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown"}`. `shown` is what the
-  person must be shown before signing: the whole series, or each test's revision, changes, start mode
-  and setup digest and who accepted it. `series.sign` sends the `digest` back.
+- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms"}`. `shown` is what
+  the person must be shown before signing: the whole series, or each test's revision, changes, start
+  mode and setup digest and who accepted it. `terms` are what the series does at a finding and each
+  test at its start, `{"term", "value", "test", "words"}`, `test` null for a term of the whole series.
+  `words` are the ones being signed: a client shows them as they are and writes none of its own.
+  `series.sign` sends the `digest` back.
 - `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices"}`. `rule` is a rule of
   `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, and `choices` the
   releases that may be sent.
 - `started_unix` and `started_by`, null before the start.
+- `folder`, the series' own folder in `series/` of the service's data folder, and `saved`, while no
+  series is loaded, the names `series.load` may `resume`.
 
 **The record.** `series.record` answers `{"entries", "last"}`: each decision after `after`, in order, as
 `docs/series.md` ("What It Records") lists them, and the last number there is.

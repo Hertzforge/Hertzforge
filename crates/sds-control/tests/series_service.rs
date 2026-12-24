@@ -1,0 +1,952 @@
+//! A test series run by rules, over the protocol on the simulator: a stored model, two
+//! signatures and the tests between them, to the end or to the stop that a structure
+//! changed between two tests makes; what an agent may ask of it; and what it leaves on
+//! disk, through a restart of the service and an edit of its files.
+
+mod support;
+
+use hertzforge_hal_sim::plants::{modal_4x4_moved, NamedPlant, StandardPlant};
+use hertzforge_hal_sim::{Discretization, ModalPlant, ModalSoftening, PlantModel};
+use hertzforge_sdm::{HermitianStack, C64};
+use hertzforge_station::StationBuildError;
+use sds_control::agent_client::{AgentClient, FixedCeiling};
+use sds_control::seat::Level;
+use sds_control::sequence::{Answer, ConfirmProvider, ConfirmStep, Verdict};
+use sds_control::series::given::policy_sha256;
+use sds_control::series_record::SeriesRecord;
+use sds_control::server::{self, Service};
+use sds_control::station::FixedScanner;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use support::schema::Schema;
+use support::{options, plant_row, serve, Client};
+use tokio::net::TcpListener;
+
+const LONG: Duration = Duration::from_secs(600);
+const AGENT: &str = "Bench agent";
+const FS: f64 = 4096.0;
+const NPTS: usize = 2048;
+const BAND: (f64, f64) = (160.0, 1500.0);
+/// Each drive's rms at full level, V.
+const DRIVE_VRMS: f64 = 0.5;
+/// The softening modes' largest drop in frequency; at full level they lose half of it.
+const SOFTENING: f64 = 0.01;
+
+fn modal(p: NamedPlant) -> ModalPlant {
+    match p.model {
+        PlantModel::Modal(m) => m,
+        _ => panic!("a modal structure"),
+    }
+}
+
+/// The structure with every mode in the band softening, the reference amplitude of
+/// each being what the drives bring it to at full level.
+fn softening(p: NamedPlant) -> ModalPlant {
+    let mut m = modal(p);
+    m.discretization = Discretization::fitted(1600.0);
+    let psd = DRIVE_VRMS * DRIVE_VRMS / (BAND.1 - BAND.0);
+    let modes: Vec<usize> = (0..m.modes.len())
+        .filter(|&k| m.modes[k].f_hz > BAND.0 && m.modes[k].f_hz < BAND.1)
+        .collect();
+    let reference_rms = modes
+        .iter()
+        .map(|&k| {
+            let mode = &m.modes[k];
+            let shape: f64 = mode.input_shape.iter().map(|s| s * s).sum();
+            let w = 2.0 * std::f64::consts::PI;
+            // White force through one resonance.
+            (psd * shape * w * mode.q / (4.0 * (w * mode.f_hz).powi(3) * w * mode.f_hz) * mode.f_hz)
+                .sqrt()
+        })
+        .collect();
+    m.softening = Some(ModalSoftening {
+        modes,
+        reference_rms,
+        fraction: SOFTENING,
+        smoothing: 0.2,
+        read_samples: 4096,
+        log: None,
+    });
+    m
+}
+
+/// The structure as a plant file (`docs/plant-file.md`), outputs at `1X+` to `4X+` (a
+/// fifth at `9X+`) and drives at `5Z+` to `8Z+`. Answers its path and SHA-256.
+fn structure_file(dir: &Path, name: &str, p: &ModalPlant) -> (String, String) {
+    let modes: Vec<Value> = p
+        .modes
+        .iter()
+        .map(|m| {
+            json!({"f_hz": m.f_hz, "q": m.q, "drive_shape": m.input_shape,
+                   "output_shape": m.output_shape, "response": "bandpass"})
+        })
+        .collect();
+    let Discretization::Fitted {
+        taps,
+        delay,
+        band_hz,
+    } = p.discretization
+    else {
+        panic!("a fitted structure");
+    };
+    let s = p.softening.as_ref().unwrap();
+    let text = json!({
+        "kind": "modal", "name": name,
+        "outputs": ([1, 2, 3, 4, 9][..p.modes[0].output_shape.len()]).iter()
+            .map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
+                                          "unit": "g"})).collect::<Vec<_>>(),
+        "drives": (5..=8).map(|k| json!({"dof": format!("{k}Z+"), "unit": "V"}))
+            .collect::<Vec<_>>(),
+        "modes": modes,
+        "feedthrough": p.feedthrough,
+        "residual": p.residual,
+        "transport_delay_samples": p.transport_delay_samples,
+        "discretization": {"kind": "fitted", "band_hz": band_hz, "taps": taps, "delay": delay},
+        "softening": {"modes": s.modes, "reference_rms": s.reference_rms,
+                      "fraction": s.fraction, "smoothing": s.smoothing,
+                      "read_samples": s.read_samples},
+    })
+    .to_string();
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!("{name}.json"));
+    std::fs::write(&path, &text).unwrap();
+    let digest = Sha256::digest(text.as_bytes());
+    let hex = digest.iter().map(|b| format!("{b:02x}")).collect();
+    (path.display().to_string(), hex)
+}
+
+/// What the structure answers to drives of `DRIVE_VRMS` at a coherence of 0.3 between
+/// each two, on the lines of `band`.
+fn reference(band: (f64, f64)) -> Value {
+    let plant = StandardPlant::Modal4x4.build();
+    let df = FS / NPTS as f64;
+    let h = plant.model.analytic_frf(NPTS / 2 + 1, df, FS);
+    let line = |f: f64| (f / df).round() as usize;
+    let (lo, hi) = (line(band.0), line(band.1) + 1);
+    let whole = line(BAND.1) + 1 - line(BAND.0);
+    let psd = DRIVE_VRMS * DRIVE_VRMS / (whole as f64 * df);
+    let x = |p: usize, q: usize| psd * if p == q { 1.0 } else { 0.3 };
+    let (mut freqs, mut re, mut im) = (Vec::new(), Vec::new(), Vec::new());
+    for line in lo..hi {
+        freqs.push(line as f64 * df);
+        for r in 0..4 {
+            for c in r..4 {
+                let mut acc = C64::new(0.0, 0.0);
+                for p in 0..4 {
+                    for q in 0..4 {
+                        acc += h.get(line, r, p) * x(p, q) * h.get(line, c, q).conj();
+                    }
+                }
+                re.push(acc.re);
+                im.push(if r == c { 0.0 } else { acc.im });
+            }
+        }
+    }
+    assert_eq!(re.len(), freqs.len() * HermitianStack::packed_len(4));
+    json!({"kind": "inline", "freqs_hz": freqs, "n": 4, "re": re, "im": im})
+}
+
+fn setup() -> Value {
+    let mut s = json!({
+        "title": "Bracket Random",
+        "article": "Bracket",
+        "channels": {
+            "controls": (1..=4).map(|c| json!({"channel": c, "alarm_db": [3, 3], "abort_db": [6, 6]})).collect::<Vec<_>>(),
+            "drives": (5..=8).map(|d| json!({"channel": d, "ceiling_vrms": 5, "abort_vrms": null})).collect::<Vec<_>>(),
+        },
+        "space": {"kind": "physical"},
+        "reference": reference(BAND),
+        "law": {"id": "pinv_closed", "params": {}},
+        "estimation": {"fs_hz": FS, "n_pts": NPTS, "frames_per_loop": 16, "window": "hann",
+                        "overlap": 0.5, "memory_loops": 4},
+        "identification": {"level_db": -20, "frames": 160, "noise_frames": 16,
+                           "coherence_floor": 0.5, "condition_limit": 1000, "review": false},
+        // The setup asks for updates, which a held model does not get.
+        "control": {"frf": "update", "level_ramp_s": 0, "shutdown_ramp_s": 1, "max_loops_out": 5},
+        "schedule": {"mode": "auto", "full_level_s": 12,
+                     "levels": [{"db": -12, "dwell_s": 8}, {"db": -9, "dwell_s": 8},
+                                {"db": -6, "dwell_s": 8}, {"db": -3, "dwell_s": 8}, {"db": 0}]},
+        "backend": {"kind": "sim"},
+    });
+    if cfg!(debug_assertions) {
+        s["control"]["law_budget"] = json!(1.0);
+    }
+    s
+}
+
+fn rows() -> Value {
+    let mut rows: Vec<Value> = (1..=4)
+        .map(|k| {
+            let mut r = plant_row(k, "control", k, "X+");
+            r["range_max"] = json!(5000);
+            r["channel_type"] = json!("acceleration");
+            r
+        })
+        .collect();
+    rows.extend((5..=8).map(|k| plant_row(k, "drive", k, "Z+")));
+    Value::from(rows)
+}
+
+fn identity(serial: &str) -> Value {
+    json!({"design": {"name": "Bracket", "part_number": "B-1", "revision": "A"},
+           "unit": {"serial": serial}, "fixture": {"name": "Plate"},
+           "mounting": {"torque": "12 N m"}})
+}
+
+/// The setup's reference lowered by `db` from 400 to 430 Hz, at every gauge alike.
+fn notched(mut setup: Value, db: f64) -> Value {
+    let r = &mut setup["reference"];
+    let freqs: Vec<f64> = serde_json::from_value(r["freqs_hz"].clone()).unwrap();
+    let packed = HermitianStack::packed_len(4);
+    for part in ["re", "im"] {
+        for (i, v) in r[part].as_array_mut().unwrap().iter_mut().enumerate() {
+            if (400.0..=430.0).contains(&freqs[i / packed]) {
+                *v = json!(v.as_f64().unwrap() * 10f64.powf(-db / 10.0));
+            }
+        }
+    }
+    setup
+}
+
+/// The reference of `setup` at each gauge.
+fn issued(setup: &Value) -> Value {
+    let r = &setup["reference"];
+    let packed = HermitianStack::packed_len(4);
+    let re = r["re"].as_array().unwrap();
+    let diagonal = |g: usize| (0..g).map(|k| 4 - k).sum::<usize>();
+    (0..4)
+        .map(|g| {
+            json!({"gauge": format!("{}X+", g + 1), "frequency_hz": r["freqs_hz"],
+                   "psd": re.iter().skip(diagonal(g)).step_by(packed).collect::<Vec<_>>()})
+        })
+        .collect()
+}
+
+fn policy() -> Value {
+    json!({
+        "format": "hertzforge-tailoring-policy/2", "by": "A. Engineer", "at": "2026-12-23",
+        "basis": "notch agreement 4",
+        "classes": {
+            "feasibility": {"state": "not_allowed", "gauges": [],
+                            "response_share": 0.7, "drive_share": 0.8},
+            "notches": {"state": "without_person", "most": 1, "never": [],
+                        "bands": [{"low": 300.0, "high": 600.0, "owner": "A. Engineer",
+                                   "limit_channel": null, "deepest_db": 3.0,
+                                   "widest_octaves": 0.5, "basis": "agreed"}]},
+            "reference": {"state": "not_allowed", "bands": []},
+            "reshape": {"state": "not_allowed", "gauges": [], "bands": []},
+        },
+    })
+}
+
+/// The structure with a fifth gauge at `9X+` that reads twice the first.
+fn five_gauges() -> ModalPlant {
+    let mut p = softening(StandardPlant::Modal4x4.build());
+    for m in &mut p.modes {
+        m.output_shape.push(2.0 * m.output_shape[0]);
+    }
+    let drives = p.modes[0].input_shape.len();
+    let first: Vec<f64> = p.residual.iter().take(drives).map(|v| 2.0 * v).collect();
+    p.residual.extend(first);
+    p
+}
+
+const RECIPE: &str = "random.within_tolerance";
+
+/// What judges a run: the runs it is asked about fail from `fails` on.
+struct Judge {
+    asked: AtomicUsize,
+    fails: usize,
+}
+
+impl ConfirmProvider for Judge {
+    fn knows(&self, name: &str) -> bool {
+        name == RECIPE
+    }
+    fn confirm<'a>(
+        &'a self,
+        step: &'a ConfirmStep,
+        run: Option<&'a str>,
+        _: &'a Map<String, Value>,
+    ) -> Answer<'a, Verdict> {
+        Box::pin(async move {
+            assert!(Path::new(run.unwrap()).join("end.json").is_file());
+            let passed = self.asked.fetch_add(1, Ordering::SeqCst) < self.fails;
+            Ok(Verdict {
+                passed,
+                summary: String::new(),
+                evidence: json!({
+                    "seal": "sealed", "verdict": if passed { "pass" } else { "fail" },
+                    "limits": "as_recipe", "departures": [],
+                    "recipe": {"id": step.name, "version": step.version, "digest": "d"},
+                    "counts": {"passed": 1, "failed": 0, "not_judged": 0},
+                    "reasons": [], "checks": []}),
+            })
+        })
+    }
+}
+
+/// A folder of this test's own.
+struct Bench {
+    dir: PathBuf,
+    schema: Schema,
+    structure: (String, String),
+    /// The ceiling of a limit channel at a fifth gauge.
+    ceiling: Option<f64>,
+}
+
+impl Bench {
+    /// With the prepared folder of a series of `starts.len()` tests.
+    async fn new(name: &str, starts: &[&str]) -> Bench {
+        let plant = softening(StandardPlant::Modal4x4.build());
+        Bench::on(name, starts, &plant, None).await
+    }
+
+    async fn on(name: &str, starts: &[&str], plant: &ModalPlant, ceiling: Option<f64>) -> Bench {
+        let dir = std::env::temp_dir().join(format!("series-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let structure = structure_file(&dir, "bracket", plant);
+        let b = Bench {
+            dir,
+            schema: Schema::load(),
+            structure,
+            ceiling,
+        };
+        let hash = b.store().await;
+        b.prepare(starts, &hash);
+        b
+    }
+
+    fn rows(&self) -> Value {
+        let mut table = rows();
+        if self.ceiling.is_some() {
+            let mut limit = table[0].clone();
+            limit["index"] = json!(9);
+            limit["role"] = json!("monitor");
+            limit["node"] = json!(9);
+            table.as_array_mut().unwrap().push(limit);
+        }
+        table
+    }
+
+    /// The setup of a test: with `review` it rests at its review hold, as a series needs.
+    fn setup(&self, review: bool) -> Value {
+        let mut s = setup();
+        s["identification"]["review"] = json!(review);
+        if let Some(c) = self.ceiling {
+            s["channels"]["limits"] = json!([{"channel": 9, "ceiling": c, "abort_margin_db": 3}]);
+        }
+        s
+    }
+
+    fn prepared(&self) -> PathBuf {
+        self.dir.join("prepared")
+    }
+
+    fn write(&self, name: &str, v: &Value) {
+        let path = self.prepared().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, v.to_string()).unwrap();
+    }
+
+    fn given(&self) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.prepared().join("series.json")).unwrap())
+            .unwrap()
+    }
+
+    fn prepare(&self, starts: &[&str], hash: &str) {
+        let names: Vec<String> = (1..=starts.len()).map(|n| format!("Life {n}")).collect();
+        let setup = self.setup(true);
+        self.write(
+            "series.json",
+            &json!({
+                "format": "hertzforge-series-run/1", "name": "Bracket, vertical",
+                "series": {
+                    "format": "hertzforge-test-series/1", "title": "", "notes": "",
+                    "environment": "Life",
+                    "policy": {"name": "Agreement 4", "sha256": policy_sha256(&policy())},
+                    "tests": names.iter().map(|n| json!({
+                        "name": n, "control_law": "each control by itself",
+                        "pass_conditions": ["within 3 dB"],
+                        "levels": [{"db": 0.0, "duration_s": 12.0}],
+                        "specification": {"name": n, "object": n, "revision": "B",
+                                          "sha256": format!("{n} B")},
+                    })).collect::<Vec<_>>(),
+                },
+                "policy": policy(), "source": "SIM", "design": "Bracket", "unit": "SN 1",
+                "identity": identity("SN 1"), "model": {"stored": {"content_hash": hash}},
+                "on_drifted": "step", "on_compared": "person",
+                "tests": names.iter().zip(starts).map(|(n, start)| json!({
+                    "name": n, "module": "mimo_random", "setup": setup, "start_mode": start,
+                    "issued": issued(&setup), "recipes": [{"name": RECIPE, "version": 1}],
+                })).collect::<Vec<_>>(),
+            }),
+        );
+        for (i, n) in names.iter().enumerate() {
+            self.write(
+                &format!("revisions/{}.json", i + 1),
+                &json!({
+                    "revision": "B-t1", "issued_sha256": format!("{n} B"),
+                    "specification_sha256": format!("{n} B-t1"),
+                    "derivation_sha256": "derived", "model_hash": hash, "level": 0,
+                    "controls": ["1X+", "2X+", "3X+", "4X+"],
+                    "control_law": "each control by itself",
+                    "changes": [{"class": "notches", "start_hz": 399.0, "stop_hz": 431.0,
+                                 "depth_db": 2.0}],
+                    "outside": [], "setup": notched(setup.clone(), 2.0),
+                }),
+            );
+        }
+    }
+
+    /// A service on the structure, a person at its seat, and an agent beside them.
+    async fn service(&self, fails: usize) -> (Client, Client) {
+        let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+            "not installed on this test host".into(),
+        )));
+        let mut o = options(scanner, 0.0, LONG, Duration::from_secs(5));
+        o.mimo_driver = None;
+        o.data_root = self.dir.clone();
+        let svc = Service::with_options(o);
+        svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
+        svc.set_confirm_provider(Arc::new(Judge {
+            asked: AtomicUsize::new(0),
+            fails,
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let agents = listener.local_addr().unwrap();
+        tokio::spawn(server::serve_as_agent(
+            listener,
+            svc.clone(),
+            AgentClient::for_tests(AGENT, Level::Run),
+        ));
+        let a = Client::connect(agents).await;
+        let mut c = Client::connect(serve(svc).await).await;
+        c.ok("session.claim", json!({"name": "R. Person"})).await;
+        select(&mut c, &self.structure).await;
+        let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+        c.ok(
+            "channels.set",
+            json!({"revision": rev, "channels": self.rows()}),
+        )
+        .await;
+        (c, a)
+    }
+
+    /// Identify, store the model at the first level and stop. Answers its hash.
+    async fn store(&self) -> String {
+        std::fs::create_dir_all(self.prepared()).unwrap();
+        let (mut c, _) = self.service(0).await;
+        c.ok("mimo_random.setup", json!({"setup": self.setup(false)}))
+            .await;
+        c.ok("mimo_random.start", json!({})).await;
+        run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+        let r = c
+            .ok(
+                "mimo_random.model.store",
+                json!({"path": self.prepared().join("model"), "identity": identity("SN 1")}),
+            )
+            .await;
+        c.ok("mimo_random.stop", json!({})).await;
+        run_until(&mut c, "the end", |d| d["state"] == "finished").await;
+        r["model"]["content_hash"].as_str().unwrap().to_owned()
+    }
+
+    async fn load(&self, c: &mut Client) -> Value {
+        let s = c.ok("series.load", json!({"path": self.prepared()})).await;
+        self.schema.assert_valid(&s, Some("seriesStatus"));
+        s
+    }
+
+    fn folder(&self, status: &Value) -> PathBuf {
+        self.dir
+            .join("series")
+            .join(status["folder"].as_str().unwrap())
+    }
+
+    fn ledger(&self) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.prepared().join("model.ledger.json")).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        v["entries"].as_array().unwrap().clone()
+    }
+
+    fn assert_events(&self, c: &Client) {
+        let all = c.of_topic("series.changed");
+        assert!(!all.is_empty());
+        for e in all {
+            self.schema.assert_valid(&e.msg, None);
+        }
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+async fn select(c: &mut Client, structure: &(String, String)) {
+    c.ok(
+        "station.select",
+        json!({"kind": "sim", "simulator": {"plant": {"path": structure.0,
+                                                       "sha256": structure.1}}}),
+    )
+    .await;
+}
+
+async fn run_until(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    let i = c
+        .wait_for(what, LONG, |e| {
+            e.topic() == "mimo_random.status" && pred(e.data())
+        })
+        .await;
+    c.events[i].data().clone()
+}
+
+/// The series' status once nothing of it is under way.
+async fn rests(c: &mut Client) -> Value {
+    loop {
+        let s = c.ok("series.status", json!({})).await;
+        if s["state"] != "running" {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn sign(c: &mut Client, status: &Value, more: Value) {
+    let mut p = json!({"digest": status["to_sign"]["digest"]});
+    if let Some(m) = more.as_object() {
+        p.as_object_mut().unwrap().extend(m.clone());
+    }
+    c.ok("series.sign", p).await;
+}
+
+/// Loaded, signed and tailored, and the exact tests signed: it runs.
+async fn under_way(b: &Bench, c: &mut Client) {
+    let s = b.load(c).await;
+    sign(c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(c, &s, untouched).await;
+}
+
+async fn entries(c: &mut Client) -> Vec<Value> {
+    c.ok("series.record", json!({})).await["entries"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn kinds(ledger: &[Value]) -> Vec<(&str, &str)> {
+    ledger
+        .iter()
+        .map(|e| (e["kind"].as_str().unwrap(), e["verdict"].as_str().unwrap()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_signed_tests_run_to_the_end_with_no_person_after_the_second_signature() {
+    let b = Bench::new("whole", &["at_level", "step"]).await;
+    let (mut c, mut a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+
+    // Nobody else drives the station meanwhile, and anybody may read.
+    run_until(&mut c, "the first run", |d| d["state"] == "running").await;
+    for method in [
+        "mimo_random.start",
+        "mimo_random.setup",
+        "random.configure",
+        "channels.set",
+        "station.select",
+        "sequence.load",
+    ] {
+        let e = c.refused(method, json!({})).await;
+        assert_eq!(e["reason"], "series_running", "{method}: {e}");
+    }
+    let e = c
+        .refused("series.load", json!({"path": b.prepared()}))
+        .await;
+    assert_eq!(e["reason"], "series_running", "{e}");
+    let seen = a.ok("series.status", json!({})).await;
+    assert_eq!(seen["runs"]["of"], 2);
+
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    assert_eq!(s["runs"], json!({"done": 2, "of": 2}));
+    assert_eq!(s["stops"], 0);
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    b.assert_events(&c);
+    assert_eq!(
+        kinds(&b.ledger()),
+        [
+            ("before_test", "current"),
+            ("after_test", "current"),
+            ("before_test", "current"),
+            ("after_test", "current")
+        ]
+    );
+
+    // Every decision is told with its rule, and a person made four of them.
+    let record = entries(&mut c).await;
+    let people = record.iter().filter(|e| e["by"] != "rules").count();
+    assert_eq!(
+        people, 4,
+        "two signatures, a start and a word of the setup: {record:?}"
+    );
+    assert!(record.iter().all(|e| e["rule"].is_string()));
+
+    // The prediction gives the drives the run itself worked out from the same model, and
+    // each control 6 dB under its abort line.
+    let kept = record.iter().find(|e| e["rule"] == "tailored_inside");
+    let predicted = &kept.unwrap()["saw"]["prediction"];
+    let shares = |what: &str| -> Vec<f64> {
+        let rows = predicted[what].as_array().unwrap();
+        rows.iter().map(|r| r["share"].as_f64().unwrap()).collect()
+    };
+    let run = c.ok("mimo_random.status", json!({})).await;
+    let own = run["prediction"]["drive_rms_v"].as_array().unwrap().clone();
+    assert_eq!(shares("drives").len(), own.len(), "{kept:?}");
+    for (share, own) in shares("drives").iter().zip(own) {
+        assert!(
+            (share * 5.0 - own.as_f64().unwrap()).abs() < 1e-3,
+            "{share} {own}"
+        );
+    }
+    assert_eq!(shares("responses").len(), 4);
+    for share in shares("responses") {
+        assert!((share - 10f64.powf(-0.3)).abs() < 1e-6, "{share}");
+    }
+
+    // The first started at level from the model and the second at its first step.
+    let runs: Vec<&Value> = record
+        .iter()
+        .filter(|e| e["saw"]["folder"].is_string())
+        .collect();
+    assert_eq!(runs.len(), 2, "{record:?}");
+    for (run, start) in runs.iter().zip(["-6.0 dB", "-12.0 dB"]) {
+        let folder = Path::new(run["saw"]["folder"].as_str().unwrap());
+        let log = std::fs::read_to_string(folder.join("log.jsonl")).unwrap();
+        assert!(log.contains(&format!("ramping to {start}")), "{log}");
+        assert!(log.contains("series Bracket, vertical"), "{log}");
+    }
+
+    // The same is in its folder, and the folder reads back whole.
+    let folder = b.folder(&s);
+    let opened = SeriesRecord::open(&folder).unwrap();
+    assert_eq!(opened.prepared, b.prepared());
+    let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["data"]["source"], "SIM");
+    let told: Vec<Value> = lines
+        .iter()
+        .filter_map(|l| l["data"]["decisions"].as_array())
+        .flatten()
+        .cloned()
+        .collect();
+    assert_eq!(told, record);
+    let states = std::fs::read_dir(&folder)
+        .unwrap()
+        .filter(|f| {
+            let name = f.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("state-")
+        })
+        .count();
+    assert_eq!(states, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
+    let b = Bench::new("moved", &["step", "step"]).await;
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let (mut c, _a) = b.service(0).await;
+    under_way(&b, &mut c).await;
+    // The first test's recipe fails it, so a person comes to the article.
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
+    select(&mut c, &moved).await;
+    c.ok(
+        "series.release",
+        json!({"choice": "go_on", "reason": "The gauge was read again",
+               "untouched": {"reason": "Nothing was moved"}}),
+    )
+    .await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
+    assert_eq!(s["stop"]["test"], "Life 2");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.starts_with("The check read Changed (0."), "{why}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(
+        run["model"]["waiting"], "acknowledge",
+        "the run is held: {run}"
+    );
+
+    // Accepting it has one form in a series, and the run is told by the service.
+    let e = c
+        .refused("mimo_random.model.acknowledge", json!({"reason": "x"}))
+        .await;
+    assert_eq!(e["reason"], "series_running", "{e}");
+    let go = json!({"choice": "go_on", "reason": "The mode moved as expected"});
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
+    let ledger = b.ledger();
+    assert_eq!(
+        kinds(&ledger),
+        [
+            ("before_test", "current"),
+            ("after_test", "current"),
+            ("before_test", "changed"),
+            ("before_test", "changed"),
+            ("after_test", "changed")
+        ]
+    );
+    let accepted = &ledger[3]["action"];
+    assert_eq!(accepted["kind"], "accepted_by_person", "{accepted}");
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    b.assert_events(&c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() {
+    let b = Bench::new("agent", &["step"]).await;
+    let (mut c, mut a) = b.service(9).await;
+    let e = a.refused("series.stop", json!({})).await;
+    assert_eq!(e["reason"], "no_series", "{e}");
+    let s = b.load(&mut c).await;
+    let digest = &s["to_sign"]["digest"];
+    let persons = [
+        ("series.load", json!({"path": b.prepared()})),
+        ("series.sign", json!({"digest": digest})),
+        ("series.start", json!({})),
+        (
+            "series.release",
+            json!({"choice": "go_on", "reason": "It looks right"}),
+        ),
+    ];
+    for (method, params) in persons {
+        let e = a.refused(method, params).await;
+        assert_eq!(e["reason"], "person_only", "{method}: {e}");
+    }
+    let e = c.refused("series.start", json!({})).await;
+    assert_eq!(e["reason"], "not_signed", "{e}");
+    let e = a.refused("series.stop", json!({})).await;
+    assert_eq!(e["reason"], "not_running", "{e}");
+
+    under_way(&b, &mut c).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    // The folder as a service that died here would have left it.
+    let folder = b.folder(&c.ok("series.status", json!({})).await);
+    let died = b.dir.join("series").join("died");
+    copy(&folder, &died);
+    a.ok("series.stop", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["end"]["outcome"], "operator_stop", "{run}");
+    let e = a
+        .refused("series.release", json!({"choice": "again", "reason": "x"}))
+        .await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    let asked = entries(&mut a).await;
+    let asked = asked.iter().find(|e| e["rule"] == "stop_asked").unwrap();
+    assert_eq!(asked["by"], json!({"agent": AGENT}));
+    drop((c, a));
+
+    // Another service on the same folder.
+    let (mut c, mut a) = b.service(9).await;
+    let s = a.ok("series.status", json!({})).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    let name = folder.file_name().unwrap().to_str().unwrap();
+    // Loaded twice, so saved twice; neither took the other's folder.
+    let saved = s["saved"].as_array().unwrap();
+    assert_eq!(saved.len(), 3, "{s}");
+    assert!(name.ends_with("_2") && saved.contains(&json!(name)), "{s}");
+
+    // One edited is not taken up, whichever of its files was edited.
+    let edited = b.dir.join("series").join("edited");
+    let state = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .find(|p| p.display().to_string().contains("state-"))
+            .unwrap()
+    };
+    for (file, from, to) in [
+        ("record", "Nothing was moved", "Nothing was heard"),
+        (
+            "state",
+            "\"start_mode\":\"step\"",
+            "\"start_mode\":\"at_level\"",
+        ),
+    ] {
+        copy(&folder, &edited);
+        let path = if file == "state" {
+            state(&edited)
+        } else {
+            edited.join("record.jsonl")
+        };
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file}: {text}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let e = c.refused("series.load", json!({"resume": "edited"})).await;
+        assert_eq!(e["reason"], "record_altered", "{file}: {e}");
+        std::fs::remove_dir_all(&edited).unwrap();
+    }
+
+    // The one that died in its test does not know how it ended.
+    let s = c.ok("series.load", json!({"resume": "died"})).await;
+    assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
+    assert_eq!(s["signatures"].as_array().unwrap().len(), 2);
+
+    // And the one that was stopped goes on where a person says, to its end.
+    let s = c.ok("series.load", json!({"resume": name})).await;
+    assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
+    let again = json!({"choice": "again", "reason": "An agent stopped it",
+                       "untouched": {"reason": "Nobody was at the article"}});
+    c.ok("series.release", again).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+    let text = std::fs::read_to_string(folder.join("record.jsonl")).unwrap();
+    assert_eq!(text.matches("\"kind\":\"resumed\"").count(), 1);
+    SeriesRecord::open(&folder).unwrap();
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_the_service_cannot_vouch_for_is_refused_by_name() {
+    let b = Bench::new("refused", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    let sound = b.given();
+    let edits: [(&str, Value, &str); 5] = [
+        // The reference said to be issued is not the setup's.
+        (
+            "/tests/0/issued/0/psd/9",
+            json!(1.0),
+            "issued_not_the_reference",
+        ),
+        (
+            "/tests/0/issued/3/gauge",
+            json!("4X-"),
+            "issued_not_the_reference",
+        ),
+        ("/tests/0/module", json!("random"), "module_not_carried_out"),
+        (
+            "/tests/0/setup/estimation/n_pts",
+            json!("many"),
+            "setup_not_read",
+        ),
+        ("/policy/basis", json!("another"), "other_policy"),
+    ];
+    for (path, value, reason) in edits {
+        let mut v = sound.clone();
+        *v.pointer_mut(path).unwrap() = value;
+        b.write("series.json", &v);
+        let e = c
+            .refused("series.load", json!({"path": b.prepared()}))
+            .await;
+        assert_eq!(e["reason"], "bad_series", "{path}: {e}");
+        let problems = e["detail"]["problems"].as_array().unwrap();
+        assert!(
+            problems.iter().any(|p| p["reason"] == reason),
+            "{path}: {e}"
+        );
+    }
+    b.write("series.json", &sound);
+    for params in [
+        json!({}),
+        json!({"path": "/"}),
+        json!({"path": "../elsewhere"}),
+        json!({"resume": "../prepared"}),
+        json!({"path": b.prepared(), "resume": "x"}),
+    ] {
+        let e = c.refused("series.load", params.clone()).await;
+        assert_eq!(e["reason"], "bad_params", "{params}: {e}");
+    }
+    let e = c.refused("series.load", json!({"resume": "none"})).await;
+    assert_eq!(e["reason"], "record_unreadable", "{e}");
+    assert!(!b.dir.join("series").exists(), "nothing is saved of these");
+
+    // The tailored revision is held to the policy on the service's own prediction.
+    let mut deeper: Value = serde_json::from_str(
+        &std::fs::read_to_string(b.prepared().join("revisions/1.json")).unwrap(),
+    )
+    .unwrap();
+    deeper["setup"] = notched(b.setup(true), 2.5);
+    b.write("revisions/1.json", &deeper);
+    let s = b.load(&mut c).await;
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "tailored_refused", "{s}");
+
+    // Only who holds the seat acts, and a word of the setup has one shape.
+    let bad = json!({"choice": "again", "reason": "x", "untouched": "yes"});
+    let e = c.refused("series.release", bad).await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    c.ok("session.release", json!({})).await;
+    let e = c
+        .refused("series.release", json!({"choice": "end", "reason": "x"}))
+        .await;
+    assert_eq!(e["reason"], "not_controller", "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_does_not_go_on_for_a_person_who_left_the_seat() {
+    let b = Bench::new("left", &["step", "step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    c.ok("session.release", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    assert_eq!(s["stop"]["rule"], "step_failed", "{s}");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.contains("not_controller"), "{why}");
+    assert!(s["runs"]["done"].as_u64().unwrap() < 2);
+    let before = b.ledger().len();
+    assert!(before <= 2, "{before}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_gauge_predicted_over_the_policys_share_is_a_persons() {
+    // The fifth gauge reads four times the first one's density, so 0.8 of its limit.
+    let highest = issued(&notched(setup(), 2.0))[0]["psd"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .fold(0.0, f64::max);
+    let ceiling = 4.0 * highest / 0.64;
+    let b = Bench::on("limit", &["step"], &five_gauges(), Some(ceiling)).await;
+    let (mut c, _a) = b.service(9).await;
+    let s = b.load(&mut c).await;
+    sign(&mut c, &s, json!({})).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "tailored_for_person", "{s}");
+    let shares = s["stop"]["saw"]["prediction"]["responses"].clone();
+    assert_eq!(shares[4]["name"], "9X+", "{shares}");
+    let share = shares[4]["share"].as_f64().unwrap();
+    assert!((share - 0.8).abs() < 0.02, "{share}");
+}

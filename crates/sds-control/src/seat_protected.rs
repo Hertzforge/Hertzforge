@@ -442,6 +442,8 @@ pub fn serialized(method: &str, params: &serde_json::Map<String, Value>) -> bool
     if matches!(class, Class::Stop | Class::Seat)
         || method.ends_with(".reset")
         || method == "sim.stop"
+        // A series' own calls take the lock one by one, and it orders its acts itself.
+        || method.starts_with("series.")
     {
         return false;
     }

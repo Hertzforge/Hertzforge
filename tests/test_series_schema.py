@@ -61,9 +61,8 @@ def test_the_schema_refuses_what_the_contract_does():
     # who signs or releases is the seat's to say, never the client's
     assert _errors({'digest': '0' * 64, 'by': 'A. Engineer'}, 'seriesSignParams')
     assert _errors({'choice': 'go_on', 'reason': 'x', 'by': 'A. Engineer'}, 'seriesReleaseParams')
-    series = copy.deepcopy(FRAMES['request_load']['params'])
-    series['series']['source'] = 'HARDWARE'
-    assert _errors(series, 'seriesLoadParams')
+    assert _errors({}, 'seriesLoadParams')
+    assert _errors({'path': 'a', 'resume': 'b'}, 'seriesLoadParams')
 
 
 def test_the_guides_table_is_the_runners():
@@ -81,8 +80,21 @@ def test_the_guides_table_is_the_runners():
     assert [r['rule'] for r in held] == SCHEMA['$defs']['seriesRule']['enum']
 
 
-def test_no_method_of_the_contract_is_served_yet():
-    """When one is, this goes, and the contract's first line with it."""
-    described = (ROOT / 'schema' / 'interface.json').read_text(encoding='utf-8')
-    assert '"series.' not in described
-    assert CONTRACT.strip().startswith('**Not served yet.**')
+
+def test_the_words_signed_are_the_guides():
+    """The words the service sends a client to show, against those of the guide."""
+    guide = (ROOT / 'docs' / 'series.md').read_text(encoding='utf-8')
+    told = guide.split('\n## The Terms a Person Signs\n')[1].split('\n## ')[0]
+    words = {}
+    for name, text in re.findall(r'^- \*\*`([^`]+)`\.\*\* (.*?)(?=\n- |\n\n)', told, re.S | re.M):
+        term, _, value = name.rpartition(': ')
+        words[term or 'start_mode', value] = ' '.join(text.split()).strip('"')
+    held = json.loads((ROOT / 'schema' / 'golden' / 'series_terms.json').read_text(encoding='utf-8'))
+    assert words == {(t, v): w for t, v, w in held} and len(words) == 7
+
+
+def test_a_prepared_series_keeps_to_its_definition():
+    series = json.loads((ROOT / 'schema' / 'golden' / 'series_run.json').read_text(encoding='utf-8'))
+    assert not _errors(series, 'seriesRun')
+    series['source'] = 'HARDWARE'
+    assert _errors(series, 'seriesRun')

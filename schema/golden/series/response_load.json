@@ -286,10 +286,32 @@
             ]
           }
         ]
-      }
+      },
+      "terms": [
+        {
+          "term": "on_drifted",
+          "value": "person",
+          "test": null,
+          "words": "A Drifted reading stops the series for a person, who may go on (in Step), repeat the check, leave the test out, or end the series."
+        },
+        {
+          "term": "on_compared",
+          "value": "step",
+          "test": null,
+          "words": "If the unit on the table is not the unit the model was measured on, or the setup was not declared untouched since, the check can only compare and gives no verdict. With no alarm, the series goes on without a person, and every test starts from the stored model and climbs its own start-up schedule. No test starts at level."
+        },
+        {
+          "term": "start_mode",
+          "value": "at_level",
+          "test": "A",
+          "words": "The test skips its start-up schedule and engages at 6 dB under full level with the stored model, compares the response with the model there, and falls back to its own schedule if more than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads Current, on the unit the model was measured on, with the setup declared untouched by a person. The runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode above the one signed."
+        }
+      ]
     },
     "started_unix": null,
     "started_by": null,
-    "signatures": []
+    "signatures": [],
+    "folder": "20261223T120000Z_Bracket__vertical",
+    "saved": []
   }
 }

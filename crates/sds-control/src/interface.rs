@@ -74,6 +74,14 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("seat.decline", "result", &["seatDeclined"]),
     ("seat.why", "result", &["seatWhy"]),
     ("seat.answer", "result", &["seatAnswer"]),
+    ("series.load", "result", &["seriesStatus"]),
+    ("series.sign", "result", &["seriesStatus"]),
+    ("series.start", "params", &["ignoredParams"]),
+    ("series.start", "result", &["seriesStatus"]),
+    ("series.status", "params", &["ignoredParams"]),
+    ("series.stop", "params", &["ignoredParams"]),
+    ("series.stop", "result", &["seriesStatus"]),
+    ("series.release", "result", &["seriesStatus"]),
     ("sequence.start", "params", &["ignoredParams"]),
     ("sequence.start", "result", &["sequenceStatus"]),
     ("sequence.status", "params", &["ignoredParams"]),
@@ -752,6 +760,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.approved", &["seatApproved"]),
     ("seat.declined", &["seatDeclined"]),
     ("sequence.changed", &["sequenceStatus"]),
+    ("series.changed", &["seriesStatus"]),
     ("instrument.limit", &["instrumentLimitEvent"]),
     ("calibrate.state", &["calibrateState"]),
     ("calibrate.sensor.state", &["calibrateSensorState"]),
@@ -947,6 +956,8 @@ pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
         ],
     ),
     ("sequence.stop", &["not_running"]),
+    ("series.stop", &["no_series", "not_running"]),
+    ("series.record", &["no_series"]),
     // The approval's: a request with nothing configured to ask for, or one bound to
     // a sequence that is not loaded or cannot run here; an answer about a request
     // that is not there or is another agent's.

@@ -1488,7 +1488,8 @@ impl Runner {
                 _ => None,
             }
             .map(|(phase, digest, shown)| {
-                json!({"phase": phase, "digest": digest, "shown": shown})
+                json!({"phase": phase, "digest": digest, "shown": shown,
+                       "terms": self.given.terms()})
             }),
             "started_unix": self.m.decisions.iter()
                 .find(|d| d.rule == "started").map(|d| d.at_unix),

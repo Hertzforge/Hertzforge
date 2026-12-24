@@ -265,6 +265,16 @@ impl Service {
         self.start_instruments()
     }
 
+    /// Whether a sequence's series is under way.
+    pub(super) fn sequence_runs(&self) -> bool {
+        self.seq_slot().running()
+    }
+
+    /// What carries out a confirmation run, for a series' recipes too.
+    pub(super) fn confirm_provider(&self) -> Option<Arc<dyn sequence::ConfirmProvider>> {
+        self.providers().confirm
+    }
+
     fn providers(&self) -> Providers {
         match self.sequence_providers.read() {
             Ok(p) => p.clone(),

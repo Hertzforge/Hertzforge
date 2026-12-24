@@ -89,6 +89,8 @@ pub use instrument_methods::BankProvider;
 mod seat_methods;
 #[path = "server_sequence.rs"]
 mod sequence_methods;
+#[path = "server_series.rs"]
+mod series_methods;
 pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
@@ -328,7 +330,8 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
-    sequence.stop, instrument.list, instrument.read, instrument.action, calibrate.plan, \
+    sequence.stop, series.load, series.sign, series.start, series.status, series.stop, \
+    series.release, series.record, instrument.list, instrument.read, instrument.action, calibrate.plan, \
     calibrate.configure, calibrate.start, calibrate.acknowledge, calibrate.confirm, \
     calibrate.limits, calibrate.review, calibrate.stop, calibrate.abort, calibrate.state, \
     calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, \
@@ -1229,6 +1232,12 @@ pub struct Service {
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
     /// The loaded sequence and its series (`sequence.*`).
     sequence: std::sync::Mutex<sequence_methods::Slot>,
+    /// The loaded test series (`series.*`).
+    series: std::sync::Mutex<series_methods::Slot>,
+    /// Held across a person's act on a series, so one is done before the next.
+    series_acts: tokio::sync::Mutex<()>,
+    /// What finds an article's model and tailors a test to it.
+    series_parts: std::sync::RwLock<Arc<dyn crate::series_parts::SeriesParts>>,
     /// Which agent clients took part in each run, and its notes (`run.note`).
     notes: std::sync::Mutex<note_methods::NoteLedger>,
     /// What a sequence's confirm, wait_for and action steps are carried out by.
@@ -1476,6 +1485,9 @@ impl Service {
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
             sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
+            series: std::sync::Mutex::new(series_methods::Slot::default()),
+            series_acts: tokio::sync::Mutex::new(()),
+            series_parts: std::sync::RwLock::new(Arc::new(crate::series_parts::Prepared)),
             notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
             sequence_providers: std::sync::RwLock::new(Default::default()),
             instruments: std::sync::OnceLock::new(),
@@ -2647,6 +2659,7 @@ impl Service {
         params: &Map<String, Value>,
     ) -> Result<(Value, Arrays), MethodError> {
         self.refuse_seat_paths(method, params).await?;
+        self.series_gate(method, params)?;
         let _gate = if DRIVE_METHODS.contains(&method) {
             let gate = self.drive_gate.read().await;
             if self.closing.load(Ordering::SeqCst) {
@@ -2794,6 +2807,13 @@ impl Service {
             "sequence.start" => self.sequence_start(conn).await,
             "sequence.status" => Ok(self.sequence_status()),
             "sequence.stop" => self.sequence_stop(conn).await,
+            "series.load" => self.series_load(conn, params).await,
+            "series.sign" => self.series_sign(conn, params).await,
+            "series.start" => self.series_start(conn).await,
+            "series.status" => Ok(self.series_status()),
+            "series.stop" => self.series_stop(conn).await,
+            "series.release" => self.series_release(conn, params).await,
+            "series.record" => self.series_record(params),
             "instrument.list" => Ok(self.instrument_list()),
             "instrument.read" => self.instrument_read(params),
             "instrument.action" => self.instrument_action(conn, params).await,
