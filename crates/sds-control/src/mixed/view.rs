@@ -194,6 +194,8 @@ pub struct MixedView {
     pub display: Option<Arc<MixedDisplay>>,
     /// The run's record, once it is armed.
     pub record: Option<crate::random::view::RecordRef>,
+    /// The stored model the run was given, and its checks.
+    pub model: Option<Arc<Value>>,
 }
 
 fn rows(v: &MixedView) -> Vec<Option<&PartRow>> {
@@ -465,6 +467,9 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
+    if let (Some(model), Value::Object(o)) = (&v.model, &mut m) {
+        o.insert("model".into(), (**model).clone());
+    }
     m
 }
 
@@ -495,7 +500,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 })
                 .collect();
             format!(
-                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}",
                 v.run_id,
                 v.state.name(),
                 v.phase,
@@ -507,6 +512,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 v.end.is_some(),
                 parts,
                 v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
+                v.model.as_deref().unwrap_or(&Value::Null),
             )
         }
     }
@@ -1148,6 +1154,7 @@ pub fn configured_view(
         streaming: false,
         display: None,
         record: None,
+        model: None,
     }
 }
 

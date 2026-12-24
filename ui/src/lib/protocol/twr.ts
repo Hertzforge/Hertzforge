@@ -25,7 +25,8 @@ export const TWR_TOPICS = {
 	state: 'twr.state',
 	log: 'twr.log',
 	live: 'twr.live',
-	data: 'twr.data'
+	data: 'twr.data',
+	model: 'twr.model'
 } as const;
 
 /** Refusals of the `twr.*` methods: the shared ones and TWR's own. */
@@ -521,6 +522,7 @@ export interface TwrPlayRow {
 export interface TwrState {
 	run_id: string | null;
 	state: TwrRunState;
+	/** While `model` is present it can also be a `RandomModelPhase`. */
 	phase: TwrPhase;
 	title: string | null;
 	source: DataSource | null;
@@ -545,6 +547,8 @@ export interface TwrState {
 	end: TwrEnd | null;
 	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
 	record?: RunRecordRef;
+	/** The stored model, present only when one is loaded: the methods and the event are Random's. */
+	model?: import('./mimo').MimoModelStatus;
 }
 
 export interface TwrLogResult {

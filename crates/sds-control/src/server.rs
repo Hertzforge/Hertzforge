@@ -166,7 +166,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 91] = [
+pub(crate) const DRIVE_METHODS: [&str; 95] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -215,12 +215,16 @@ pub(crate) const DRIVE_METHODS: [&str; 91] = [
     "mixed.resume",
     "mixed.part",
     "mixed.adjust",
+    "mixed.model.check",
+    "mixed.model.acknowledge",
     "twr.arm",
     "twr.start",
     "twr.proceed",
     "twr.iterate",
     "twr.play",
     "twr.level",
+    "twr.model.check",
+    "twr.model.acknowledge",
     "explorer.start",
     "explorer.steer",
     "explorer.sweep",
@@ -314,10 +318,12 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     sine.state, sine.log, sine.subscribe, mixed.configure, mixed.config, mixed.arm, \
     mixed.start, mixed.proceed, mixed.level, mixed.mode, mixed.hold, mixed.resume, mixed.part, \
     mixed.adjust, mixed.stop, mixed.abort, mixed.reset, mixed.clear, mixed.state, mixed.log, \
-    mixed.subscribe, twr.configure, twr.config, twr.reference.import, \
+    mixed.subscribe, mixed.model.store, mixed.model.load, mixed.model.preview, mixed.model.check, \
+    mixed.model.acknowledge, twr.configure, twr.config, twr.reference.import, \
     twr.reference.preview, twr.arm, twr.start, twr.proceed, twr.iterate, twr.play, twr.level, \
     twr.freeze, twr.stop, twr.abort, twr.reset, twr.clear, twr.state, twr.log, twr.subscribe, \
-    twr.plays, twr.record, explorer.configure, explorer.config, explorer.start, explorer.steer, \
+    twr.plays, twr.record, twr.model.store, twr.model.load, twr.model.preview, \
+    twr.model.check, twr.model.acknowledge, explorer.configure, explorer.config, explorer.start, explorer.steer, \
     explorer.sweep, explorer.hold, explorer.stop, explorer.abort, explorer.survey, \
     explorer.survey.clear, explorer.reset, explorer.clear, explorer.state, explorer.log, \
     explorer.subscribe, recorder.configure, recorder.config, recorder.start, recorder.arm, \
@@ -427,6 +433,11 @@ pub struct ServiceOptions {
     /// How long a series handed to an agent without walk-away goes on with no
     /// person's connection open before it stops at its next step ([`PERSON_GRACE`]).
     pub person_grace: Duration,
+    /// Mixed Mode and TWR play a plant from a file as Random does, instead of refusing
+    /// to arm while the simulator holds one ([`station::Stations::sim_plan_or_refusal`]).
+    /// For tests, which need a structure to be modified between two runs; the service
+    /// leaves it off.
+    pub plant_file_in_mixed_and_twr: bool,
 }
 
 /// How long a series handed off without walk-away goes on with nobody's connection
@@ -497,6 +508,7 @@ impl Default for ServiceOptions {
             mimo_sine_law_budget: None,
             mimo_mixed_check_clocks: None,
             person_grace: PERSON_GRACE,
+            plant_file_in_mixed_and_twr: false,
         }
     }
 }
@@ -711,8 +723,8 @@ struct Inner {
     /// The last `random.state` sent, and how much of the current run's log.
     state_key: String,
     log_sent: (String, u64),
-    /// The stored model last sent, and its run.
-    random_model: Option<(String, Arc<Value>)>,
+    /// The stored model last sent on each module's topic, and its run.
+    models_sent: HashMap<&'static str, (String, Arc<Value>)>,
 }
 
 impl Inner {
@@ -1332,7 +1344,8 @@ impl Service {
         let (recorder_notify, recorder_notices) = mpsc::unbounded_channel();
         let (playback_notify, playback_notices) = mpsc::unbounded_channel();
         let (modal_test_notify, modal_test_notices) = mpsc::unbounded_channel();
-        let stations = Stations::new(opts.scanner.clone());
+        let mut stations = Stations::new(opts.scanner.clone());
+        stations.play_files_in_mixed_and_twr(opts.plant_file_in_mixed_and_twr);
         let stations = if opts.simulate {
             stations.simulate_only()
         } else {
@@ -1424,7 +1437,7 @@ impl Service {
                 sim: SimSlot::default(),
                 state_key: String::new(),
                 log_sent: (String::new(), 0),
-                random_model: None,
+                models_sent: HashMap::new(),
             }),
             opts,
             events,
@@ -1833,13 +1846,9 @@ impl Service {
         if key != inner.state_key {
             inner.state_key = key;
             self.emit("random.state", view::state_json(Some(&v)));
-            let shown = v.model.as_ref().filter(|m| {
-                let last = inner.random_model.as_ref();
-                last.is_none_or(|(id, was)| *id != run.id || was != *m)
-            });
-            if let Some(model) = shown.cloned() {
-                self.emit("random.model", json!({"run_id": run.id, "model": *model}));
-                inner.random_model = Some((run.id.clone(), model));
+            let told = self.model_to_tell(&mut inner, "random.model", &run.id, v.model.as_ref());
+            if let Some(model) = told {
+                self.emit("random.model", model);
             }
         }
         let since = if inner.log_sent.0 == run.id {
@@ -2882,6 +2891,19 @@ impl Service {
             | "random.model.acknowledge" => {
                 self.model_verb(conn, Module::Random, method, params).await
             }
+            "mixed.model.store"
+            | "mixed.model.load"
+            | "mixed.model.preview"
+            | "mixed.model.check"
+            | "mixed.model.acknowledge" => {
+                self.model_verb(conn, Module::Mixed, method, params).await
+            }
+
+            "twr.model.store"
+            | "twr.model.load"
+            | "twr.model.preview"
+            | "twr.model.check"
+            | "twr.model.acknowledge" => self.model_verb(conn, Module::Twr, method, params).await,
 
             "mimo_random.setup" => {
                 MethodError::only_params(params, &["setup", "dry_run"])?;

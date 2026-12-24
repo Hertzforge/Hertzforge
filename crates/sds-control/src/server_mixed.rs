@@ -13,7 +13,7 @@ use crate::mixed::{refuse, wrong_state, MixedRun};
 use crate::protocol::{self, num, MethodError};
 use crate::random::run::LevelTarget;
 use crate::session::Signed;
-use crate::station::{self, Selection, StationPlan};
+use crate::station::{self, Selection};
 use crate::table;
 use crate::views::{self, Axis, Role, Scale, Series};
 use hertzforge_mixed::{MixedConfig, PartBody, ToneAmplitude};
@@ -29,7 +29,7 @@ pub struct MixedDisplay {
     last: Option<Instant>,
 }
 
-fn not_configured() -> MethodError {
+pub(super) fn not_configured() -> MethodError {
     refuse(
         "not_configured",
         "Mixed Mode is not configured; configure a test first.",
@@ -354,10 +354,14 @@ impl Service {
             }
             let fs_hz = run.wire.fs_hz();
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => {
-                    inner.stations.no_given_plant("Mixed Mode")?;
-                    (StationPlan::sim(fs_hz), false)
-                }
+                Selection::Sim => (
+                    (inner.stations).sim_plan_or_refusal(
+                        "Mixed Mode",
+                        fs_hz,
+                        &inner.table.table,
+                    )?,
+                    false,
+                ),
                 selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => (
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?,
                     station::is_physical(inner.stations.class()),
@@ -511,7 +515,7 @@ impl Service {
         let state = || view::state_json(Some(&run.view()));
         match method {
             "mixed.proceed" => {
-                if v.state != State::Review {
+                if v.phase != "awaiting_review" {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
                 let by = self.sender(conn).await;
@@ -807,6 +811,10 @@ impl Service {
         if key != inner.mixed_state_key {
             inner.mixed_state_key = key;
             self.emit("mixed.state", view::state_json(Some(&shown)));
+            let told = self.model_to_tell(&mut inner, "mixed.model", &run.id, shown.model.as_ref());
+            if let Some(model) = told {
+                self.emit("mixed.model", model);
+            }
         }
         let since = if inner.mixed_log_sent.0 == run.id {
             inner.mixed_log_sent.1

@@ -10,10 +10,11 @@ use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::pulse::rails::{Jobs, Shared};
 use crate::session::Signed;
 use crate::shock::config::LawFacts;
-use crate::station::{self, Selection, StationPlan};
+use crate::station::{self, Selection};
 use crate::table;
 use crate::twr::config::{self, CheckContext, WireTwr};
 use crate::twr::engine::{self, LevelMove};
+use crate::twr::model;
 use crate::twr::reference::{self, Stored};
 use crate::twr::run::{self as trun, ArmContext, Cmd, RunPlan};
 use crate::twr::subscribe::{self, DataContext, Subscription};
@@ -43,7 +44,7 @@ pub(super) fn wait_for(run: &TwrRun) -> Duration {
 
 const ARM_WAIT: Duration = Duration::from_secs(120);
 
-fn not_configured() -> MethodError {
+pub(super) fn not_configured() -> MethodError {
     MethodError::named(
         ErrorCode::Refused,
         "not_configured",
@@ -222,9 +223,11 @@ impl Service {
         let data = Arc::new(RunData::new(specs));
         let raw = w.raw.clone();
         let wire = Arc::new(w);
+        let setup = Arc::new(model::Setup::asked(wire.clone(), &prepared));
         let plan = RunPlan {
             run_id: run_id.clone(),
             cfg: wire.clone(),
+            setup: setup.clone(),
             engine: self
                 .opts
                 .twr_engine
@@ -247,6 +250,7 @@ impl Service {
             prepared: Arc::new(prepared),
             wire: wire.clone(),
             stored,
+            setup,
             jobs: Jobs::new(&run_id, tx),
         });
         inner.twr = Some(run.clone());
@@ -338,10 +342,10 @@ impl Service {
             }
             let fs_hz = run.prepared.grid.fs_hz;
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => {
-                    inner.stations.no_given_plant("TWR")?;
-                    (StationPlan::sim(fs_hz), false)
-                }
+                Selection::Sim => (
+                    (inner.stations).sim_plan_or_refusal("TWR", fs_hz, &inner.table.table)?,
+                    false,
+                ),
                 selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => (
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?,
                     station::is_physical(inner.stations.class()),
@@ -856,6 +860,10 @@ impl Service {
         if key != inner.twr_state_key {
             inner.twr_state_key = key;
             self.emit("twr.state", view::state_json(Some(&shown)));
+            let told = self.model_to_tell(&mut inner, "twr.model", &run.id, shown.model.as_ref());
+            if let Some(model) = told {
+                self.emit("twr.model", model);
+            }
         }
         let since = if inner.twr_log_sent.0 == run.id {
             inner.twr_log_sent.1

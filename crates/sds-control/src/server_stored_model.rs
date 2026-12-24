@@ -3,7 +3,7 @@
 //! it is armed, checked, and gone on with by a person. One set of handlers for every
 //! module whose run is a [`ModelSlot`].
 
-use super::{Conn, Service};
+use super::{Conn, Inner, Service};
 use crate::mimo::model::{
     refuse_refresh, station_of, stored_json, LoadRequest, Stated, PREVIEW_PARAMS,
 };
@@ -35,6 +35,8 @@ const LOAD: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Module {
     Random,
+    Mixed,
+    Twr,
 }
 
 fn text(params: &Map<String, Value>, key: &str, words: &str) -> Result<String, MethodError> {
@@ -117,10 +119,34 @@ impl Service {
         }
     }
 
+    /// The data of a run's stored-model event, when the model is not the one last sent as
+    /// `topic`.
+    pub(super) fn model_to_tell(
+        &self,
+        inner: &mut Inner,
+        topic: &'static str,
+        run_id: &str,
+        model: Option<&Arc<Value>>,
+    ) -> Option<Value> {
+        let model = model?;
+        let last = inner.models_sent.get(topic);
+        if last.is_some_and(|(id, was)| id == run_id && was == model) {
+            return None;
+        }
+        (inner.models_sent).insert(topic, (run_id.to_owned(), model.clone()));
+        Some(json!({"run_id": run_id, "model": **model}))
+    }
+
     async fn model_slot(&self, module: Module) -> Result<Arc<dyn ModelSlot>, MethodError> {
         let inner = self.inner.lock().await;
         match module {
             Module::Random => inner.need_run().map(|r| r as Arc<dyn ModelSlot>),
+            Module::Mixed => (inner.mixed.clone())
+                .map(|r| r as Arc<dyn ModelSlot>)
+                .ok_or_else(super::mixed_methods::not_configured),
+            Module::Twr => (inner.twr.clone())
+                .map(|r| r as Arc<dyn ModelSlot>)
+                .ok_or_else(super::twr_methods::not_configured),
         }
     }
 

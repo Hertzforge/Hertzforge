@@ -4,7 +4,7 @@
 use super::config::WireConfig;
 use super::view::lines_on;
 use crate::mimo::model::Stated;
-use crate::stored_model::{self, one_drive, Test};
+use crate::stored_model::{self, one_drive, ShortStart, Test};
 use hertzforge_article_model::adapt::ModuleGrid;
 use hertzforge_article_model::header::{Station, Window};
 use hertzforge_channel_table::ChannelTable;
@@ -31,17 +31,17 @@ impl Setup {
     }
 }
 
-/// Why a test at these levels has no start-up to shorten.
-pub fn no_short_start(mode: RunMode, full_db: f64) -> Option<String> {
+/// Whether a test at these levels has a start-up to shorten.
+pub fn short_start(mode: RunMode, full_db: f64) -> ShortStart {
     if mode != RunMode::Auto {
-        Some("the test's schedule is manual".to_owned())
+        ShortStart::NothingToShorten("the test's schedule is manual".to_owned())
     } else if full_db <= START_AT_LEVEL_DB {
-        Some(format!(
+        ShortStart::NothingToShorten(format!(
             "the test's own full level, {full_db} dB, is no higher than the {START_AT_LEVEL_DB} dB \
              it would begin at"
         ))
     } else {
-        None
+        ShortStart::Offered
     }
 }
 
@@ -77,7 +77,7 @@ impl stored_model::TestSetup for Setup {
             lines: lc.nbins(),
             window: Window::Hann,
             overlap: SPECTRA_OVERLAP,
-            no_short_start: no_short_start(cfg.mode, cfg.levels.last().map_or(0.0, |l| l.0)),
+            short_start: short_start(cfg.mode, cfg.levels.last().map_or(0.0, |l| l.0)),
             on_hardware: ON_HARDWARE,
             identity,
         })

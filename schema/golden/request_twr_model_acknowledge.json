@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 55,
+ "method": "twr.model.acknowledge",
+ "params": {
+  "reason": "The added mass is intended"
+ }
+}

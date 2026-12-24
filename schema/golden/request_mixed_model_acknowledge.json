@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 52,
+ "method": "mixed.model.acknowledge",
+ "params": {
+  "reason": "The added mass is intended"
+ }
+}

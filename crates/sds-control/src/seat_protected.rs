@@ -418,6 +418,8 @@ pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
     ("mimo_mixed.identification.load", None),
     // The stored model a run starts from, loaded from a folder.
     ("random.model.load", None),
+    ("mixed.model.load", None),
+    ("twr.model.load", None),
     ("mimo_random.model.load", None),
     // The reference a TWR run's setup names, written into the store.
     ("twr.reference.import", None),
@@ -472,6 +474,12 @@ pub const PATH_FORMS: &[(&str, &str)] = &[
     ("random.model.store", "path"),                    // writes the model
     ("random.model.load", "path"),                     // reads the model
     ("random.model.preview", "path"),                  // reads the model and its ledger
+    ("mixed.model.store", "path"),                     // writes the model
+    ("mixed.model.load", "path"),                      // reads the model
+    ("mixed.model.preview", "path"),                   // reads the model and its ledger
+    ("twr.model.store", "path"),                       // writes the model
+    ("twr.model.load", "path"),                        // reads the model
+    ("twr.model.preview", "path"),                     // reads the model and its ledger
     ("mimo_random.model.store", "path"),               // writes the model
     ("mimo_random.model.load", "path"),                // reads the model
     ("mimo_random.model.preview", "path"),             // reads the model and its ledger
@@ -844,6 +852,8 @@ mod tests {
             "twr.reference.import",
             "mimo_random.identification.load",
             "random.model.load",
+            "mixed.model.load",
+            "twr.model.load",
             "mimo_random.model.load",
         ] {
             assert!(serialized(m, &none), "{m}");

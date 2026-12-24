@@ -1296,6 +1296,44 @@ MIMO_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'random.model', 'seq': 416,
         'data': {'run_id': 'r-0007', 'model': {**MODEL_LOADED, 'check_after': False}},
     },
+    # The same in a Mixed Mode test.
+    'request_mixed_model_store': {
+        'type': 'request', 'id': 50, 'method': 'mixed.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_mixed_model_load': {
+        'type': 'request', 'id': 51, 'method': 'mixed.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_mixed_model_acknowledge': {
+        'type': 'request', 'id': 52, 'method': 'mixed.model.acknowledge',
+        'params': {'reason': 'The added mass is intended'},
+    },
+    'event_mixed_model': {
+        'type': 'event', 'topic': 'mixed.model', 'seq': 417,
+        'data': {'run_id': 'x-0004', 'model': {**MODEL_LOADED, 'check_after': False}},
+    },
+    # The same in a TWR test.
+    'request_twr_model_store': {
+        'type': 'request', 'id': 53, 'method': 'twr.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_twr_model_load': {
+        'type': 'request', 'id': 54, 'method': 'twr.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_twr_model_acknowledge': {
+        'type': 'request', 'id': 55, 'method': 'twr.model.acknowledge',
+        'params': {'reason': 'The added mass is intended'},
+    },
+    'event_twr_model': {
+        'type': 'event', 'topic': 'twr.model', 'seq': 418,
+        'data': {'run_id': 'w-0005', 'model': {**MODEL_LOADED, 'check_after': False}},
+    },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
         'type': 'request', 'id': 37, 'method': 'mimo_random.subscribe',

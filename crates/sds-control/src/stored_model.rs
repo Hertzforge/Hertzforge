@@ -66,11 +66,20 @@ pub struct Test {
     pub reference_rms: Vec<f64>,
     pub window: Window,
     pub overlap: f64,
-    /// Why this test has no start-up to shorten, when it has none.
-    pub no_short_start: Option<String>,
+    pub short_start: ShortStart,
     /// Whether the module may hold a model on a hardware station.
     pub on_hardware: bool,
     pub identity: IdentityRecord,
+}
+
+/// Whether a start at level can be asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShortStart {
+    Offered,
+    /// This test has no start-up to shorten, and why.
+    NothingToShorten(String),
+    /// The module offers no such start in any test, and why.
+    NotOffered(&'static str),
 }
 
 impl Test {
@@ -344,6 +353,11 @@ impl Loaded {
         let detail = json!({"identity": comparison_json(&st)});
         let replaces = mode != Mode::Compare;
         let h = m.header();
+        // No other setup, station or model would change this one.
+        if let (Mode::StartAtLevel, ShortStart::NotOffered(why)) = (mode, &test.short_start) {
+            let words = format!("{why} Load the model with mode step.");
+            return Err(refused("start_at_level_not_offered", words).with_detail(detail));
+        }
         // Before the station's own differences, which say less of why.
         if replaces && test.identity.identity.setup.station.kind != "sim" {
             let not_measured = if h.provenance.made_by == MadeBy::Computed {
@@ -367,7 +381,7 @@ impl Loaded {
             )
             .with_detail(detail));
         }
-        if let (Mode::StartAtLevel, Some(why)) = (mode, &test.no_short_start) {
+        if let (Mode::StartAtLevel, ShortStart::NothingToShorten(why)) = (mode, &test.short_start) {
             return Err(at_level_refused(why).with_detail(detail));
         }
         let mut on = m

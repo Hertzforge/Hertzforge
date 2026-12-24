@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelLoadParams } from './mimo';
 import { decodeFrame, encodeFrame, withShape } from './codec';
 import type { Dtype, Event, ReadingView, Request, ResponseErr, ResponseOk, SpectrumView, View } from './types';
 import type { LawsListResult } from './mimo';
@@ -93,6 +94,20 @@ function shapeOf(v: View): unknown {
 
 const testConfig = () => (has('request_twr_configure.json') ? (readJson('request_twr_configure.json') as Request<TwrConfigureParams>).params.config : null);
 const serviceLaws = () => (has('response_laws_list_twr.json') ? lawsOfWorld((readJson('response_laws_list_twr.json') as ResponseOk<LawsListResult>).result.laws, 'twr') : null);
+
+describe('the stored-model messages of a TWR test match their types', () => {
+	it("they are a Random test's, under this module's names", () => {
+		const load = readJson('request_twr_model_load.json') as Request<RandomModelLoadParams>;
+		const store = readJson('request_twr_model_store.json') as Request<MimoModelStoreParams>;
+		const ack = readJson('request_twr_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
+		expect([load.method, load.params.mode, 'check_after' in load.params]).toEqual(['twr.model.load', 'step', false]);
+		expect([store.method, store.params.path]).toEqual(['twr.model.store', load.params.path]);
+		expect([ack.method, ack.params.reason.length > 0]).toEqual(['twr.model.acknowledge', true]);
+		const ev = readJson('event_twr_model.json') as Event<MimoModelEvent>;
+		expect([ev.topic, ev.data.model.check_after, ev.data.model.waiting]).toEqual(['twr.model', false, 'acknowledge']);
+		expect(ev.data.model.content_hash).toBe(load.params.content_hash);
+	});
+});
 
 describe('TWR goldens in the folder', () => {
 	it('are text frames or binary frames with their expected form', () => {

@@ -5,12 +5,10 @@
 use super::{refused, response_of, Burst, Loaded, Measured, ModelRun, Own, TestSetup, Written};
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
-use crate::station;
 use hertzforge_article_model::header::{Software, Source, Station};
 use hertzforge_article_model::hold::{Decision, Mode, Refusal};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst, Identified, StoredResponse};
-use hertzforge_module_abi::StationClass;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -78,7 +76,8 @@ pub struct Armed<'a> {
     pub folder: &'a Path,
     pub armed_unix: f64,
     pub utc_offset_s: Option<i64>,
-    pub class: StationClass,
+    /// The source, as the record states it: `SIM` or not.
+    pub source: &'a str,
     pub station: Result<Station, String>,
     /// The build, as the record states it.
     pub build: &'a Value,
@@ -93,7 +92,7 @@ impl Armed<'_> {
             folder: (self.folder.file_name()).map(|n| n.to_string_lossy().into_owned()),
             armed_unix: self.armed_unix,
             utc_offset_s: self.utc_offset_s,
-            source: if station::source_of(self.class) == "SIM" {
+            source: if self.source == "SIM" {
                 Source::Sim
             } else {
                 Source::Hardware

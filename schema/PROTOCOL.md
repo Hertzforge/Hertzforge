@@ -166,7 +166,8 @@ instruments, agent notes, notifications and `seat.clients` to the control servic
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
 `1.3` added `project.element_values`. Its `1.4` added the `article_model.*` requests. The control
-service's `1.2` added the `mimo_random.model.*` and `random.model.*` methods and events.
+service's `1.2` added the `mimo_random.model.*`, `random.model.*`, `mixed.model.*` and
+`twr.model.*` methods and events.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -2134,8 +2135,9 @@ plain words: it never names a protocol method.
 | `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts | |
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was computed and not measured | `identity` |
-| `model_resolution` | `refused` | `random.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
-| `model_hardware_off` | `refused` | `random.model.load` in `step` or `start_at_level` on a hardware station: starting this module from a stored model is offered on the simulator only | |
+| `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
+| `model_hardware_off` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level` on a hardware station: starting this module from a stored model is offered on the simulator only | |
+| `start_at_level_not_offered` | `refused` | `twr.model.load` in `start_at_level`: the module offers no start at level | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -2398,7 +2400,7 @@ hand-off ends when the last run of an approved series ends.
 **Voiding.** Every request, pending and approved, and the approval of the run in force are void
 when: a setup is configured other than the next approved one; the channel table or the station
 changes; a run's inputs change without a configure (`mimo_random.identification.load`,
-`mimo_random.model.load`, `random.model.load`,
+`mimo_random.model.load`, `random.model.load`, `mixed.model.load`, `twr.model.load`,
 `mimo_mixed.identification.load`, `twr.reference.import`, `mimo_twr.reference.import`,
 `laws.import`, `laws.check` with a `path`, `channels.apply`); or the hand-off they were asked for
 under ends (a take-back, the seat's return, another hand-off). The run in force goes on, but its
@@ -6706,6 +6708,11 @@ are refused `shutting_down`; `mixed.hold`, `stop` and `abort` are not.
 | `mixed.state` | `{}` | any | state |
 | `mixed.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `mixed.subscribe` | see "Mixed Mode Display" | any | as there |
+| `mixed.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
+| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `mixed.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
+| `mixed.model.check` | `{}` | `review`, `model_check` | state |
+| `mixed.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `mixed.state` object below. A run is live while it is armed,
 running, holding for review or stopping. `mixed.configure` replaces a run that is not live;
@@ -6982,6 +6989,22 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
 `out_of_range`; warnings `alarm_wider_than_abort`, `join_discontinuity` (a tone profile),
 `tracking_lag` (advisory).
 
+### Mixed Mode Stored Models
+
+A stored model in a Mixed Mode test is that of "Random Stored Models": the same methods, members,
+answers and rules, on the random part's lines. It takes the place of the identification, which is
+the random part's; the tones and the narrowbands start as they do without one, each tone's first
+drive read from the identification in force. What differs:
+
+- The reference a stored level is compared with is the floor's.
+- `mixed.proceed` does not release a run that holds in `model_check`.
+- In `start_at_level` the floor engages alone 6 dB under full level and its response is compared
+  before any other part comes in; the test then goes to full level with every part and compares
+  again, on the lines no tone or narrowband is on, before the time at full level counts. A person
+  who takes the level over ends the shortened start.
+
+The state's `model` and the `mixed.model` text event are Random's.
+
 ### Running a Mixed Mode Test
 
 - **`mixed.arm`** is `random.arm` for Mixed Mode: it checks feasibility (when given), opens the
@@ -7096,6 +7119,8 @@ adopted; only the safe stop's countdown (`orphan_s`) is the service's clock.
 | `armed` | `armed` | Station open and gated; nothing driven yet |
 | `running` | `sysid`, `coherence_gate`, `floor_only`, `engaged`, `full_level` | Identification, its gate, the floor alone at the first level, the ladder with every part, full level |
 | `review` | `awaiting_review` | The gate passed; nothing drives until `mixed.proceed` |
+| `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `running` | `check_burst` | The check burst of a stored model plays |
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping every part down |
 | `finished` | `stopped`, `aborted`, `coherence_hold` | Ended; `end` says how |
 
@@ -7412,6 +7437,11 @@ shutting down, `twr.arm`, `start`, `proceed`, `iterate`, `play` and `level` are 
 | `twr.subscribe` | see "TWR Display" | any | as there |
 | `twr.plays` | `{"since"}` (optional, default 0) | any | `{"plays":[row...],"next"}` |
 | `twr.record` | `{"index","points"}` (`points` optional) | any | `{"play":row,"views"}` |
+| `twr.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
+| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched"}` | `configured`, `blocked` | `{"model"}` |
+| `twr.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
+| `twr.model.check` | `{}` | `review`, `model_check` | state |
+| `twr.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `twr.state` object below. A run is live while it is armed,
 running, holding for review, held by the coherence hold or stopping. `twr.configure` replaces a
@@ -7605,6 +7635,24 @@ reference's energy than `correction.min_band_energy`, so the run would end at id
 `reference_resampled`, `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
 never acts).
 
+### TWR Stored Models
+
+A stored model in a TWR test is that of "Random Stored Models": the same methods, members, answers
+and rules, on the identification's lines (`identification.nfft` at the run's rate). It takes the
+place of the identification: the first drive is the reference through the model's inverse, and the
+corrections go on from there as they do without one. What differs:
+
+- **`mode`** is `compare` or `step`. `start_at_level` is refused `start_at_level_not_offered`, on
+  every station and for every model.
+- The check burst plays the random excitation of the identification, whichever excitation the test
+  asks its own identification for, never over the identification's drive or the model's.
+- The model's phase is read against the check burst's delay, since a TWR drive is aligned to the
+  response in time and a model keeps the delay of the setup it was measured on.
+- `twr.proceed` does not release a run that holds in `model_check`, and neither does `twr.level`.
+- `twr.reset` configures the test again without the model.
+
+The state's `model` and the `twr.model` text event are Random's, with `start_checks` always empty.
+
 ### Running a TWR Test
 
 - **`twr.arm`** builds the station, prepares the record at the rate the run asks
@@ -7716,6 +7764,8 @@ clock. The safe stop's countdown (`orphan_s`) is the only number timed by the se
 | `armed` | `armed` | Station open and gated; nothing driven yet |
 | `running` | `sysid`, `iterating`, `playing`, `waiting`, `holding` | Identification; a correction play; a playback play; between plays (in `manual` waiting for a verb, or paused while nobody holds control); a level that failed its gate under `hold` |
 | `review` | `awaiting_review` | Identification passed; nothing plays until `twr.proceed` |
+| `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `running` | `check_burst` | The check burst of a stored model plays |
 | `held` | `coherence_hold` | Identification did not reach its coherence; nothing drives until `twr.reset` |
 | `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |
 | `finished` | `stopped`, `aborted` | Ended; `end` says how |

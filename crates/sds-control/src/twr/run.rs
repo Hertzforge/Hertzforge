@@ -25,13 +25,13 @@
 
 use super::config::{Grid, WireTwr};
 use super::engine::{
-    level_words, ArmOutcome, ArmPlan, EngineContext, EngineEnd, EngineFactory, Identified,
-    LevelMove, Proceeded, TwrEngine,
+    level_words, ArmOutcome, ArmPlan, BurstPart, EngineContext, EngineEnd, EngineFactory,
+    Identified, LevelMove, Proceeded, TwrEngine,
 };
 use super::record::{self as trec, PlayFacts, PlayOutcome};
 use super::reference::Stored;
 use super::view::{End, RecordRef, State, Trip, TwrView};
-use super::{RunData, Starting};
+use super::{model, RunData, Starting};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
 use crate::random::record as rec;
@@ -40,7 +40,9 @@ use crate::record::{ProblemFn, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
+use crate::stored_model::{self, ModelCmd, ModelRun, Next, Seat, LOAD_NOT_NOW};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
+use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst};
 use hertzforge_twr::schedule::TwrRunMode;
 use hertzforge_twr::TwrLawFactory;
 use serde_json::{json, Map, Value};
@@ -123,12 +125,16 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// A stored model's verb.
+    Model(ModelCmd),
 }
 
 /// The fixed facts of one run.
 pub struct RunPlan {
     pub run_id: String,
     pub cfg: Arc<WireTwr>,
+    /// The setup as a stored model is read onto it.
+    pub setup: Arc<model::Setup>,
     pub engine: EngineFactory,
     pub sim_speed: f64,
     /// The orphan timeout, for the safe stop's message.
@@ -227,6 +233,10 @@ struct Actor {
     record_table: Option<ChannelTable>,
     /// The station's starts already named as shots.
     shots_named: u64,
+    /// The plays of the check burst in progress.
+    burst_parts: usize,
+    /// The stored model the run was given.
+    seat: Seat,
     /// Law calls written to the record so far.
     law_calls: usize,
     /// For the outcome: the plays at full level, as gated.
@@ -279,6 +289,8 @@ pub fn spawn(
             record_grid: (0.0, 0, 0),
             record_table: None,
             shots_named: 0,
+            burst_parts: 0,
+            seat: Seat::default(),
             law_calls: 0,
             full_plays: trec::outcome_plays(plan_gate_pct),
             alarm_logged: false,
@@ -294,6 +306,12 @@ impl Actor {
         loop {
             match (self.view.state, self.view.phase) {
                 (State::Running, "sysid") => self.identify(),
+                (State::Running, "check_burst") => {
+                    if !self.burst_step() {
+                        self.abandon();
+                        return;
+                    }
+                }
                 (State::Running, _) => {
                     if !self.between_plays() {
                         self.abandon();
@@ -433,7 +451,7 @@ impl Actor {
                 let _ = reply.send(r);
             }
             Cmd::Proceed { by, reply } => match self.view.state {
-                State::Review => {
+                State::Review if self.view.phase == "awaiting_review" => {
                     self.shared.add_log_data(
                         "note",
                         format!("{by} reviewed identification and proceeded"),
@@ -495,6 +513,7 @@ impl Actor {
                 }
                 let _ = reply.send(Ok(()));
             }
+            Cmd::Model(cmd) => self.model_cmd(cmd),
         }
     }
 
@@ -528,19 +547,30 @@ impl Actor {
             State::Finished => return Err(self.finished_refusal()),
             _ => return Err(self.run_active()),
         }
-        self.set(State::Running, "sysid");
-        self.shared.add_log_data(
-            "note",
-            format!(
-                "started; identification at {} V rms for {} s",
-                num(self.plan.cfg.sysid_drive_vrms),
-                num(self.plan.cfg.sysid_duration_s)
-            ),
-            Some(
-                json!({"action": "start", "drive_vrms": num(self.plan.cfg.sysid_drive_vrms),
-                        "duration_s": num(self.plan.cfg.sysid_duration_s), "by": by}),
-            ),
-        );
+        // A model in place of the identification waits for its check: nothing plays until
+        // that is asked for.
+        if self.seat.stands_in() {
+            self.set(State::Review, "model_check");
+            self.shared.add_log_data(
+                "note",
+                "started; it waits for a check of the stored model",
+                Some(json!({"action": "start", "by": by})),
+            );
+        } else {
+            self.set(State::Running, "sysid");
+            self.shared.add_log_data(
+                "note",
+                format!(
+                    "started; identification at {} V rms for {} s",
+                    num(self.plan.cfg.sysid_drive_vrms),
+                    num(self.plan.cfg.sysid_duration_s)
+                ),
+                Some(
+                    json!({"action": "start", "drive_vrms": num(self.plan.cfg.sysid_drive_vrms),
+                            "duration_s": num(self.plan.cfg.sysid_duration_s), "by": by}),
+                ),
+            );
+        }
         if let Some(r) = self.record.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
             let mut patch = Map::new();
@@ -696,6 +726,13 @@ impl Actor {
         if self.interrupted() {
             return;
         }
+        self.keep_own();
+        self.identified(r);
+    }
+
+    /// What the run now corrects by, identified or taken from a model, or why it has
+    /// nothing: on to the review or the seed.
+    fn identified(&mut self, r: Result<Identified, MethodError>) {
         if r.is_ok() {
             self.prerun_checks();
         }
@@ -775,6 +812,163 @@ impl Actor {
                 self.publish();
             }
         }
+    }
+
+    // ---- the stored model ---------------------------------------------------------
+
+    fn model_setup(&self, fs_hz: f64) -> model::Setup {
+        model::Setup {
+            fs_hz,
+            ..(*self.plan.setup).clone()
+        }
+    }
+
+    fn model_cmd(&mut self, cmd: ModelCmd) {
+        match cmd {
+            ModelCmd::Load { loaded, reply } => {
+                let r = if matches!(self.view.state, State::Configured | State::Blocked) {
+                    Ok(self.seat.load(loaded, &*self.shared))
+                } else {
+                    Err(wrong_state(&self.view, LOAD_NOT_NOW))
+                };
+                self.show_model();
+                let _ = reply.send(r);
+            }
+            ModelCmd::Check { by, reply } => {
+                let r = self.check_model(&by);
+                self.show_model();
+                let _ = reply.send(r);
+            }
+            ModelCmd::Acknowledge { reason, by, reply } => {
+                let r = self.acknowledge_model(&reason, &by);
+                self.show_model();
+                let _ = reply.send(r);
+            }
+        }
+    }
+
+    fn show_model(&mut self) {
+        self.view.model = self.seat.json();
+        self.publish();
+    }
+
+    /// Keep the run's own identification for a model to be stored from, and in compare
+    /// mode compare it with the model.
+    fn keep_own(&mut self) {
+        let Some(run) = self.seat.run() else { return };
+        let found = self.engine.identified();
+        let setup = Arc::new(self.model_setup(self.view.grid.fs_hz));
+        let band = setup.band();
+        self.data.set_own(found.clone().map(|found| {
+            Arc::new(stored_model::Own {
+                found,
+                run: run.clone(),
+                fs_hz: setup.fs_hz,
+                nfft: setup.nfft(),
+                setup,
+            })
+        }));
+        self.seat.compare(found.as_deref(), band, &*self.shared);
+        self.view.model = self.seat.json();
+    }
+
+    fn check_model(&mut self, by: &str) -> Result<(), MethodError> {
+        self.seat.may_check()?;
+        if self.view.phase != "model_check" {
+            return Err(wrong_state(&self.view, "Checking the model"));
+        }
+        self.begin_burst()?;
+        self.seat.asked(by, &*self.shared);
+        Ok(())
+    }
+
+    fn begin_burst(&mut self) -> Result<(), MethodError> {
+        let response = self.seat.response()?;
+        let r = self.call("the check burst", |e| e.begin_check_burst(&response));
+        r.unwrap_or_else(|| Err(MethodError::internal("the run failed before its check")))?;
+        self.seat.begun();
+        self.burst_parts = 0;
+        self.set(State::Running, "check_burst");
+        self.view.model = self.seat.json();
+        Ok(())
+    }
+
+    /// One play of the burst, and its reading once it is over. False when the service
+    /// has dropped the run.
+    fn burst_step(&mut self) -> bool {
+        match self.wait_to_play() {
+            None => return false,
+            Some(Waited::Cancelled) => {
+                let _ = self.interrupted();
+                return true;
+            }
+            Some(Waited::Interrupted) => return true,
+            Some(Waited::Due) => {}
+        }
+        let Some(r) = self.call("the check burst", |e| e.check_burst_step()) else {
+            return true;
+        };
+        self.forward_log();
+        self.name_shot_as(trec::burst_shot_label(self.burst_parts));
+        self.burst_parts += 1;
+        if self.interrupted() {
+            return true;
+        }
+        match r {
+            Ok(BurstPart::On) => self.publish(),
+            Ok(BurstPart::Over(end)) => self.burst_over(end),
+            Ok(BurstPart::Stopped(why)) => self.identified(Ok(why)),
+            Err(e) => self.identified(Err(e)),
+        }
+        true
+    }
+
+    /// A burst is over: judge it, write it down, and go on as its verdict says.
+    fn burst_over(&mut self, end: BurstEnd) {
+        match self.seat.over(end, &*self.shared) {
+            Next::Take(b) => {
+                self.take_model(&b);
+            }
+            Next::Repeat => {
+                if let Err(e) = self.begin_burst() {
+                    let words = format!("The check burst could not be repeated: {}", e.message);
+                    self.end("fault", None, Some(words));
+                }
+            }
+            Next::Wait => {
+                self.set(State::Review, "model_check");
+                self.show_model();
+            }
+        }
+    }
+
+    /// Take the model in place of an identification, by what the burst measured of this
+    /// setup, and go on as an identification does. Whether the run took it; one that did
+    /// not is held or has ended.
+    fn take_model(&mut self, burst: &CheckBurst) -> bool {
+        let Ok(response) = self.seat.response() else {
+            return false;
+        };
+        let Some(r) = self.call("taking the model", |e| e.adopt_model(&response, burst)) else {
+            return false;
+        };
+        let took = matches!(r, Ok(Identified::Done { .. }));
+        self.seat.taken(took, false, &*self.shared);
+        self.view.model = self.seat.json();
+        self.forward_log();
+        self.record_identification();
+        self.identified(r);
+        took
+    }
+
+    fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let live = self.view.state.is_live();
+        let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
+        let burst = self.seat.acknowledge(by, reason, not_live)?;
+        if self.take_model(&burst) {
+            return Ok(());
+        }
+        Err(stored_model::not_acknowledged())
     }
 
     /// Ended by the operator's signal while a long call ran.
@@ -869,6 +1063,24 @@ impl Actor {
             }
             return true;
         }
+        match self.wait_to_play() {
+            None => return false,
+            Some(Waited::Cancelled) => {
+                let _ = self.interrupted();
+            }
+            Some(Waited::Interrupted) => {}
+            Some(Waited::Due) => {
+                if self.view.state == State::Running {
+                    self.play_once(None);
+                }
+            }
+        }
+        true
+    }
+
+    /// Take what was asked before a play, and wait while plays are held. `None` when the
+    /// service has dropped the run.
+    fn wait_to_play(&mut self) -> Option<Waited> {
         let signals = self.shared.signals.clone();
         let mut gone = false;
         let waited = rails::wait_until(Instant::now(), &signals, || loop {
@@ -886,21 +1098,7 @@ impl Actor {
                 }
             }
         });
-        if gone {
-            return false;
-        }
-        match waited {
-            Waited::Cancelled => {
-                let _ = self.interrupted();
-            }
-            Waited::Interrupted => {}
-            Waited::Due => {
-                if self.view.state == State::Running {
-                    self.play_once(None);
-                }
-            }
-        }
-        true
+        (!gone).then_some(waited)
     }
 
     fn may_iterate(&self) -> Result<(), MethodError> {
@@ -1084,6 +1282,15 @@ impl Actor {
         let station = self.engine.take_station_facts().ok_or_else(|| {
             MethodError::internal("the run's engine said nothing of its station at arm")
         })?;
+        // The station as a model states it, and the model the run was given judged
+        // against it and the rate it runs at.
+        let as_model = stored_model::as_model(&station.station);
+        let judged = self.seat.at_arm(
+            &self.plan.run_id,
+            &self.model_setup(a.fs_hz),
+            table,
+            &as_model,
+        )?;
         let streams_off = streams_off.or_else(|| {
             station
                 .links
@@ -1126,6 +1333,9 @@ impl Actor {
             law,
             armed_unix,
             utc_offset_s: self.utc_offset_s,
+            model: judged
+                .as_ref()
+                .map(|m| ModelRun::<()>::new(m.clone()).json()),
             streams_off: streams_off.clone(),
         };
         let begin = trec::begin(&facts, root);
@@ -1188,6 +1398,18 @@ impl Actor {
             streams: streams_off.is_none(),
             problem: None,
         });
+        let armed = stored_model::Armed {
+            run_uid: &self.run_uid,
+            folder: record.folder(),
+            armed_unix,
+            utc_offset_s: self.utc_offset_s,
+            source: station.source,
+            station: as_model,
+            build: &station.build,
+            table,
+        };
+        self.seat.armed(armed.run(), judged);
+        self.view.model = self.seat.json();
         self.record_status = Some(record.status());
         self.record = Some(record);
         Ok(())
@@ -1202,6 +1424,10 @@ impl Actor {
     /// last named: the identification (`None`) or a play. The shot's ordinal, or
     /// `None` when nothing was played.
     fn name_shot(&mut self, play: Option<&PlayFacts<'_>>) -> Option<usize> {
+        self.name_shot_as(trec::shot_label(play, self.record_grid.2))
+    }
+
+    fn name_shot_as(&mut self, label: Map<String, Value>) -> Option<usize> {
         let starts = self.engine.shots();
         if starts <= self.shots_named {
             return None;
@@ -1209,7 +1435,6 @@ impl Actor {
         self.shots_named = starts;
         let ordinal = (starts - 1) as usize;
         if let Some(r) = self.record.as_ref() {
-            let label = trec::shot_label(play, self.record_grid.2);
             for &k in &self.shot_streams {
                 r.label_shot(k, ordinal, label.clone());
             }
@@ -1237,7 +1462,9 @@ impl Actor {
             return;
         };
         if let Some(id) = self.engine.ident_record() {
-            for (name, d, arrays) in crate::shock::record::identification_results(&id, table) {
+            // The run identifies for itself or holds a model: never both.
+            let held = (self.seat.content_hash()).filter(|_| self.seat.stands_in());
+            for (name, d, arrays) in trec::identification_results(&id, table, held) {
                 r.put_result(&name, d, arrays, None);
             }
         }
@@ -1349,6 +1576,9 @@ impl Actor {
                    "law_calls": self.law_calls, "level_db": self.view.level_db,
                    "t_s": self.view.t_s}),
         );
+        if let Some(model) = &self.view.model {
+            end.insert("model".into(), (**model).clone());
+        }
         crate::record::outcome::insert(&mut end, || {
             let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
             trec::outcome(
@@ -1377,7 +1607,9 @@ impl Actor {
         let pos = self.engine.position();
         let live = matches!(
             (self.view.state, self.view.phase),
-            (State::Running, "waiting") | (State::Running, "holding") | (State::Review, _)
+            (State::Running, "waiting")
+                | (State::Running, "holding")
+                | (State::Review, "awaiting_review")
         ) && !pos.playing;
         if !live {
             return Err(wrong_state(&self.view, "A level change"));
@@ -1536,6 +1768,8 @@ impl Actor {
             frames_done,
             trip,
         });
+        self.seat.ended();
+        self.view.model = self.seat.json();
         self.set(State::Finished, phase);
         let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then(|| {
             self.shared

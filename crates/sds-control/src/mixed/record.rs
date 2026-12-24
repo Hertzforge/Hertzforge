@@ -55,6 +55,8 @@ pub struct ArmFacts<'a> {
     pub law: Value,
     pub armed_unix: f64,
     pub utc_offset_s: Option<i64>,
+    /// The stored model the run was given.
+    pub model: Option<Value>,
     /// `None` when the streams are recorded; otherwise why not.
     pub streams_off: Option<String>,
 }
@@ -232,7 +234,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                    "tick_s": num(f.tick_frames as f64 / f.fs_hz), "actual": true}),
         );
     }
-    json!({
+    let mut setup = json!({
         "config": cfg.raw,
         "resolved": {
             "profile": rrec::profile_json(rw),
@@ -255,7 +257,11 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "verdict": f.feasibility.map(|(v, _)| *v),
             "message": f.feasibility.map(|(_, m)| m.clone()),
         },
-    })
+    });
+    if let Some(model) = &f.model {
+        setup["model"] = model.clone();
+    }
+    setup
 }
 
 /// The record a Mixed Mode run begins with, at arm.
@@ -411,6 +417,7 @@ pub fn identification_results(
     band: (f64, f64),
     lag_frames: usize,
     table: &ChannelTable,
+    held_model: Option<&str>,
 ) -> Vec<rrec::Described> {
     let ctl = controls(table);
     let Some(drive) = played_drives(table).into_iter().next() else {
@@ -431,9 +438,13 @@ pub fn identification_results(
     let channels = json!({"responses": indexes, "references": [drive.index]});
     let axis = json!({"kind": "frequency", "unit": "Hz", "start": first as f64 * df_hz,
                       "step": df_hz});
+    let (from, by) = match held_model {
+        Some(_) => ("the stored model held for this run", "its check burst"),
+        None => ("identification", "the identification"),
+    };
     let words = format!(
-        "identification: drive to each control response, the response taken {lag_frames} \
-         frames later (the lag the identification measured)"
+        "{from}: drive to each control response, the response taken {lag_frames} \
+         frames later (the lag {by} measured)"
     );
     let mut frf = described("frf", axis.clone(), channels.clone());
     frf.insert("convention".into(), Value::from("file"));
@@ -447,6 +458,11 @@ pub fn identification_results(
              and the lines the control trusts (1) or not (0)"
         )),
     );
+    if let Some(hash) = held_model {
+        for facts in [&mut frf, &mut coh] {
+            facts.insert("held_model".into(), Value::from(hash));
+        }
+    }
     let units: Vec<String> = ctl
         .iter()
         .map(|c| format!("{}/{}", unit_name(&c.units), unit_name(&drive.units)))

@@ -349,6 +349,8 @@ pub struct Stations {
     dt9837_class: StationClass,
     /// The service is in Simulate mode: the simulator is its only station.
     simulate: bool,
+    /// See [`crate::server::ServiceOptions::plant_file_in_mixed_and_twr`].
+    files_in_mixed_and_twr: bool,
 }
 
 impl Stations {
@@ -362,6 +364,7 @@ impl Stations {
             ni_class: StationClass::NiSimulated,
             dt9837_class: StationClass::Dt9837Emulated,
             simulate: false,
+            files_in_mixed_and_twr: false,
         }
     }
 
@@ -500,6 +503,25 @@ impl Stations {
             ),
         )
         .with_detail(json!({"plant": plant.name})))
+    }
+
+    /// The simulator Mixed Mode or TWR (`module`) arms on: the resonator bank, or the
+    /// refusal of [`Stations::no_given_plant`]. A service made for a test plays the file
+    /// ([`crate::server::ServiceOptions::plant_file_in_mixed_and_twr`]).
+    pub fn sim_plan_or_refusal(
+        &self,
+        module: &str,
+        fs_hz: f64,
+        table: &ChannelTable,
+    ) -> Result<StationPlan, MethodError> {
+        if !self.files_in_mixed_and_twr {
+            self.no_given_plant(module)?;
+        }
+        self.sim_plan(fs_hz, table)
+    }
+
+    pub(crate) fn play_files_in_mixed_and_twr(&mut self, on: bool) {
+        self.files_in_mixed_and_twr = on;
     }
 
     /// Select NI devices, checked against `scan` (fresh) and the hardware lock.

@@ -925,7 +925,7 @@ impl Actor {
             folder: record.folder(),
             armed_unix,
             utc_offset_s: self.utc_offset_s,
-            class,
+            source: station::source_of(class),
             station: as_model,
             build: &build,
             table: &table,

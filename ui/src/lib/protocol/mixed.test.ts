@@ -118,7 +118,8 @@ const STATE_KEYS = keysOf<MixedState>({
 	law: true,
 	feasibility: true,
 	end: true,
-	record: true
+	record: true,
+	model: true
 });
 const ROW_KEYS = keysOf<MixedPartRow>({
 	follows: true,
@@ -201,7 +202,8 @@ describe('Mixed Mode on the wire', () => {
 	});
 
 	it('states the run state with every field, and its part rows with every field and the part id', () => {
-		expect(sorted(state)).toEqual(STATE_KEYS);
+		// a run says its stored model only while it has one
+		expect(sorted(state)).toEqual(STATE_KEYS.filter((k) => k !== 'model'));
 		expect(state.parts.length).toBeGreaterThan(1);
 		for (const row of state.parts) {
 			expect(sorted(row)).toEqual(ROW_KEYS);
@@ -213,7 +215,7 @@ describe('Mixed Mode on the wire', () => {
 	});
 
 	it('names its topics, limits and check cases', () => {
-		expect(Object.values(MIXED_TOPICS)).toEqual(['mixed.state', 'mixed.log', 'mixed.live', 'mixed.data']);
+		expect(Object.values(MIXED_TOPICS)).toEqual(['mixed.state', 'mixed.log', 'mixed.live', 'mixed.data', 'mixed.model']);
 		expect([MIXED_MAX_TONES, MIXED_MAX_BANDS]).toEqual([12, 12]);
 		expect(MIXED_CHECK_CASES).toHaveLength(8);
 		for (const c of MIXED_CHECK_CASES) expect(PROTOCOL).toContain(`\`${c}\``);

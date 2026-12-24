@@ -40,7 +40,8 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - srs: `srs.preview`, `srs.target.import`, `srs.table.import`
 - mimo_mixed: `mimo_mixed.reference.build_breakpoints`, `mimo_mixed.reference.build_rigid_body`, `mimo_mixed.reference.validate`, `mimo_mixed.reference.import`
 - sine: `sine.profile.import`, `sine.profile.validate`
-- twr: `twr.reference.preview`
+- mixed: `mixed.model.preview`
+- twr: `twr.reference.preview`, `twr.model.preview`
 - laws: `laws.check`
 - sequence: `sequence.validate`
 - calibrate: `calibrate.plan`
@@ -57,8 +58,8 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - mimo_twr: `mimo_twr.configure`, `mimo_twr.reference.import`, `mimo_twr.reset`, `mimo_twr.clear`
 - mimo_mixed: `mimo_mixed.configure`, `mimo_mixed.reset`, `mimo_mixed.clear`, `mimo_mixed.identification.save`, `mimo_mixed.identification.load`
 - sine: `sine.configure`, `sine.reset`, `sine.clear`
-- mixed: `mixed.configure`, `mixed.reset`, `mixed.clear`
-- twr: `twr.configure`, `twr.reference.import`, `twr.reset`, `twr.clear`
+- mixed: `mixed.configure`, `mixed.reset`, `mixed.clear`, `mixed.model.store`, `mixed.model.load`
+- twr: `twr.configure`, `twr.reference.import`, `twr.reset`, `twr.clear`, `twr.model.store`, `twr.model.load`
 - explorer: `explorer.configure`, `explorer.survey.clear`, `explorer.reset`, `explorer.clear`
 - recorder: `recorder.configure`, `recorder.reset`, `recorder.clear`
 - playback: `playback.configure`, `playback.reset`, `playback.clear`
@@ -77,8 +78,8 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - mimo_twr: `mimo_twr.arm`, `mimo_twr.start`, `mimo_twr.proceed`, `mimo_twr.iterate`, `mimo_twr.play`, `mimo_twr.level`
 - mimo_mixed: `mimo_mixed.arm`, `mimo_mixed.start`, `mimo_mixed.proceed`, `mimo_mixed.level`, `mimo_mixed.mode`, `mimo_mixed.hold`, `mimo_mixed.resume`, `mimo_mixed.part`, `mimo_mixed.adjust`
 - sine: `sine.arm`, `sine.start`, `sine.proceed`, `sine.level`, `sine.mode`, `sine.hold`, `sine.resume`, `sine.reverse`, `sine.jog`, `sine.goto`, `sine.adjust`
-- mixed: `mixed.arm`, `mixed.start`, `mixed.proceed`, `mixed.level`, `mixed.mode`, `mixed.hold`, `mixed.resume`, `mixed.part`, `mixed.adjust`
-- twr: `twr.arm`, `twr.start`, `twr.proceed`, `twr.iterate`, `twr.play`, `twr.level`, `twr.freeze`
+- mixed: `mixed.arm`, `mixed.start`, `mixed.proceed`, `mixed.level`, `mixed.mode`, `mixed.hold`, `mixed.resume`, `mixed.part`, `mixed.adjust`, `mixed.model.check`
+- twr: `twr.arm`, `twr.start`, `twr.proceed`, `twr.iterate`, `twr.play`, `twr.level`, `twr.freeze`, `twr.model.check`
 - explorer: `explorer.start`, `explorer.steer`, `explorer.sweep`, `explorer.hold`
 - recorder: `recorder.start`, `recorder.arm`, `recorder.record`, `recorder.cut`
 - playback: `playback.start`
@@ -121,6 +122,8 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - mimo_random: `mimo_random.override`, `mimo_random.exclude`, `mimo_random.model.acknowledge`
 - mimo_twr: `mimo_twr.resolve_hold`
 - mimo_mixed: `mimo_mixed.override`, `mimo_mixed.exclude`
+- mixed: `mixed.model.acknowledge`
+- twr: `twr.model.acknowledge`
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`

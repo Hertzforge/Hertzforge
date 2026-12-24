@@ -505,6 +505,8 @@ pub struct TwrView {
     pub gate_pct: f64,
     /// The run's record, once it is armed.
     pub record: Option<RecordRef>,
+    /// The stored model the run was given, and its checks.
+    pub model: Option<std::sync::Arc<Value>>,
 }
 
 /// The run's record, from arm on: its folder, whether it holds the streams, and
@@ -570,6 +572,9 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
     });
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert("record".into(), r.to_json());
+    }
+    if let (Some(model), Value::Object(m)) = (&v.model, &mut out) {
+        m.insert("model".into(), (**model).clone());
     }
     out
 }
@@ -1238,6 +1243,7 @@ pub fn configured_view(
         drive_vpk_ceiling: cfg.drive_vpk_ceiling,
         gate_pct: cfg.gate_pct,
         record: None,
+        model: None,
     }
 }
 
