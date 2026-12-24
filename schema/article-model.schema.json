@@ -526,7 +526,7 @@
           "type": "array",
           "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["mode", "f_hz"],
+            "required": ["f_hz"],
             "properties": {"mode": {"$ref": "#/$defs/mode"}, "f_hz": {"$ref": "#/$defs/positive"}}
           }
         },

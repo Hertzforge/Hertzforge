@@ -442,6 +442,7 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         let c = case.check("quiet gauge");
         // The whole reading alone would pass it.
         assert!(reading(&c).worst_third_octave.value < c.gates.current_below);
+        assert!(reading(&c).resonances_gone.is_empty());
         assert_eq!(c.sorting.len(), 1);
         assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
         assert_eq!(c.sorting[0].gauges, [2]);
@@ -746,7 +747,7 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     assert_eq!(c.verdict, Verdict::Changed);
     let r = reading(&c);
     let gone = ResonanceGone {
-        mode: 3,
+        mode: Some(3),
         f_hz: 370.0,
     };
     assert_eq!(r.resonances_gone, [gone]);
@@ -755,6 +756,20 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     assert_eq!(c.sorting.len(), 1);
     assert_eq!(c.sorting[0].pattern, Pattern::ResonanceGone);
     assert_eq!(c.sorting[0].modes, [3]);
+
+    // A model stored from a test has no table: the one that is gone is found and not numbered.
+    case.resonances.clear();
+    let c = case.check("gone, no table");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert!(c.alarms.resonance);
+    let r = reading(&c);
+    assert_eq!(r.resonances_gone.len(), 1);
+    assert_eq!(r.resonances_gone[0].mode, None);
+    assert!((r.resonances_gone[0].f_hz - 370.0).abs() < 1.0);
+    assert!(r.resonances_appeared.is_empty());
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::ResonanceGone);
+    assert!(c.sorting[0].modes.is_empty());
 }
 
 #[test]

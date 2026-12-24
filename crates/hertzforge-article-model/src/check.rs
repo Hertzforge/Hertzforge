@@ -1430,7 +1430,7 @@ fn sort_change(
     for gone in &resonances.gone {
         article = true;
         out.push(Finding {
-            modes: vec![gone.mode],
+            modes: gone.mode.into_iter().collect(),
             ..Finding::new(Pattern::ResonanceGone)
         });
     }
@@ -1617,7 +1617,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         let Some((after, _)) = after else {
             if before.left <= CLEAR {
                 out.gone.push(ResonanceGone {
-                    mode: r.mode,
+                    mode: Some(r.mode),
                     f_hz: r.f_hz,
                 });
             }
@@ -1639,7 +1639,16 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
                 && shift.abs() >= MOVED_SIGMAS * error,
         });
     }
-    out.appeared = appeared(pair, &found)
+    // One the table does not name, or a model with no table: the same search the other way.
+    let named: Vec<&Pole> = found.iter().map(|(_, before, _)| before).collect();
+    let gone = came(pair, Side::Measured, Side::Stored, &named);
+    out.gone.extend(gone.iter().map(|p| ResonanceGone {
+        mode: None,
+        f_hz: p.f_hz,
+    }));
+    let matched = found.iter().filter_map(|(_, _, after)| after.as_ref());
+    let matched: Vec<&Pole> = matched.map(|(p, _)| p).collect();
+    out.appeared = came(pair, Side::Stored, Side::Measured, &matched)
         .iter()
         .map(|p| ResonanceAppeared {
             f_hz: p.f_hz,
@@ -1739,10 +1748,26 @@ fn likeness(a: &[Complex64], b: &[Complex64]) -> f64 {
     }
 }
 
-/// Poles at peaks of the measured response where the change is half the stored response or more,
-/// the stored response has no pole, and no stored resonance has moved to.
-fn appeared(pair: &Pair<'_>, found: &[Match]) -> Vec<Pole> {
+/// One of the two responses.
+#[derive(Clone, Copy)]
+enum Side {
+    Stored,
+    Measured,
+}
+
+/// Poles that are in the response `to` and not in `from`: at a peak of `to` where the change is
+/// half the stored response or more and its power twice that of `from`, with no pole of `from`
+/// there and none of `known`, which are already accounted for.
+fn came(pair: &Pair<'_>, from: Side, to: Side, known: &[&Pole]) -> Vec<Pole> {
     const REACH: usize = 3;
+    let seen = |side: Side| match side {
+        Side::Stored => &pair.stored_seen[..],
+        Side::Measured => &pair.measured_seen[..],
+    };
+    let whole = |side: Side| match side {
+        Side::Stored => pair.input.stored,
+        Side::Measured => &pair.measured[..],
+    };
     let change = pair.change(&pair.used, None);
     // Each gauge counts by its own typical size, so a quiet gauge's new peak is seen too.
     let sizes: Vec<(usize, f64)> = pair
@@ -1763,22 +1788,16 @@ fn appeared(pair: &Pair<'_>, found: &[Match]) -> Vec<Pole> {
             .map(|&(g, size)| pair.power(h, b, g) / size)
             .sum()
     };
-    let measured: Vec<f64> = pair
-        .lines
-        .iter()
-        .map(|&b| level(&pair.measured_seen, b))
-        .collect();
+    let here: Vec<f64> = pair.lines.iter().map(|&b| level(seen(to), b)).collect();
     let mut out: Vec<Pole> = Vec::new();
     for at in 0..pair.lines.len() {
-        let around = at.saturating_sub(REACH)..(at + REACH + 1).min(measured.len());
-        let is_peak = around
-            .clone()
-            .all(|k| k == at || measured[k] < measured[at]);
+        let around = at.saturating_sub(REACH)..(at + REACH + 1).min(here.len());
+        let is_peak = around.clone().all(|k| k == at || here[k] < here[at]);
         let b = pair.lines[at];
         if !is_peak
             || change[at].ratio < 0.5
             || !change[at].significant
-            || measured[at] < 2.0 * level(&pair.stored_seen, b)
+            || here[at] < 2.0 * level(seen(from), b)
         {
             continue;
         }
@@ -1787,17 +1806,14 @@ fn appeared(pair: &Pair<'_>, found: &[Match]) -> Vec<Pole> {
             center: f,
             half: (0.04 * f).max(5.0 * spacing_at(pair, f)),
         };
-        let Some(pole) = settle(pair, &pair.measured, window, 0.01) else {
+        let Some(pole) = settle(pair, whole(to), window, 0.01) else {
             continue;
         };
-        let known = found
-            .iter()
-            .filter_map(|(_, _, after)| after.as_ref())
-            .any(|(p, _)| is_near(p, pole.f_hz, 1.0) || is_near(&pole, p.f_hz, 1.0));
-        let stored = settle(pair, pair.input.stored, window, pole.damping)
-            .is_some_and(|p| is_near(&p, pole.f_hz, 1.0) || is_near(&pole, p.f_hz, 1.0));
+        let same = |p: &Pole| is_near(p, pole.f_hz, 1.0) || is_near(&pole, p.f_hz, 1.0);
+        let known = known.iter().any(|p| same(p));
+        let there = settle(pair, whole(from), window, pole.damping).is_some_and(|p| same(&p));
         let again = out.iter().any(|p| is_near(p, pole.f_hz, 1.0));
-        if pole.left <= CLEAR && is_near(&pole, f, 1.0) && !known && !stored && !again {
+        if pole.left <= CLEAR && is_near(&pole, f, 1.0) && !known && !there && !again {
             out.push(pole);
         }
     }
