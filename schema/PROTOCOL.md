@@ -6340,7 +6340,7 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
 | `limit_channel` | `channel`, `measured`, `limit` |
 | `drive_vpk` | `channel`, `vpk`, `abort_vpk` |
 | `watchdog` | Sine's |
-| `input_overload` | `channel`, `value`, `limit` (98 % of the channel's `range_max`), in its unit: any channel, before any tick is computed from the sample. The station is stopped at once, so `ramp_s` is null |
+| `input_overload` | `channel`, `value`, `limit` (98 % of the channel's `range_max`), in its unit: any channel, before any tick is computed from the sample. The station is stopped at once, so `ramp_s` is null; the three `at_` members are null when it was in the identification |
 | `oscillator_range` | `requested_hz`, `fs_hz` |
 | `divergence` | `capped_s`, `cap` (`step`, `rise` or `rotation`) |
 | `law_fault` | `reason`, `consecutive` |
