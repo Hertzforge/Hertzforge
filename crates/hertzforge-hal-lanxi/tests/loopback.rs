@@ -103,9 +103,11 @@ fn a_late_stop_and_its_ramp_are_measured() {
         // The last of the ramp is under what counts as quiet.
         assert!((5900.0..7200.0).contains(&samples), "{samples}");
         assert!(stop(&at_once, n, "quiet_after_samples") < 1200.0);
+        // Faded out, or cut from full level. Where in its period the tone is cut is chance, so
+        // what a cut always shows is the tone's own steepest step, 0.049 V.
         assert!(stop(&late, n, "largest_step_v") < 0.01);
+        assert!(stop(&at_once, n, "largest_step_v") > 0.045);
     }
-    assert!((0..2).any(|n| stop(&at_once, n, "largest_step_v") > 0.05));
 }
 
 #[test]
