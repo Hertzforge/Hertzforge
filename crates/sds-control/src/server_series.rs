@@ -191,7 +191,7 @@ fn untouched_of(params: &Map<String, Value>) -> Result<Option<String>, MethodErr
         Some(v) => v
             .as_object()
             .filter(|o| o.len() == 1)
-            .and_then(|o| o["reason"].as_str())
+            .and_then(|o| o.get("reason")?.as_str())
             .map(|r| Some(r.to_owned()))
             .ok_or_else(|| {
                 MethodError::bad_params("untouched", "\"untouched\" is {\"reason\": your words}.")
@@ -1687,5 +1687,28 @@ async fn look(stop: &mut watch::Receiver<bool>) {
         tokio::time::sleep(LOOK).await;
     } else {
         let _ = tokio::time::timeout(LOOK, stop.changed()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_of_another_shape_is_refused_and_ends_nothing() {
+        let of = |v: Value| untouched_of(&params([("untouched", v)]));
+        assert_eq!(of(json!({"reason": "seen"})).unwrap(), Some("seen".into()));
+        assert_eq!(of(Value::Null).unwrap(), None);
+        for v in [
+            json!({"why": "seen"}),
+            json!({"reason": 3}),
+            json!({"reason": "seen", "by": "x"}),
+            json!({}),
+            json!("seen"),
+            json!([]),
+        ] {
+            let e = of(v.clone()).unwrap_err();
+            assert!(e.message.contains("your words"), "{v}: {}", e.message);
+        }
     }
 }
