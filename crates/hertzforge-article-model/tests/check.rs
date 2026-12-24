@@ -279,6 +279,7 @@ fn the_names_are_the_ledgers() {
         Pattern::CoherenceLost,
         Pattern::Unsorted,
         Pattern::GaugeNotJudged,
+        Pattern::OverPrediction,
     ];
     assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [
