@@ -8,6 +8,7 @@
 	 * Run card. From arm on the Run card names the run's folder, and a finished run's end line opens
 	 * it in Transient Analysis. The window on another monitor shows the same, compact.
 	 */
+	import ModelBanner from '../model/ModelBanner.svelte';
 	import ModelPage from '../model/ModelPage.svelte';
 	import ModelRun from '../model/ModelRun.svelte';
 	import LawLine from '../pulse/LawLine.svelte';
@@ -80,6 +81,8 @@
 	{/if}
 {/snippet}
 
+{#snippet banner()}<ModelBanner model={twr.model} {compact} />{/snippet}
+
 {#snippet over()}<ModelPage model={twr.model} />{/snippet}
 
 {#snippet cards(kind: CardKind)}
@@ -109,6 +112,7 @@
 	review={twr.model.holding ? null : 'The identified system, its coherence and the bins the correction trusts are drawn; nothing plays until you proceed.'}
 	over={twr.model.page && !compact ? over : null}
 	{notes}
+	{banner}
 	{cards}
 	{channels}
 	{empty}

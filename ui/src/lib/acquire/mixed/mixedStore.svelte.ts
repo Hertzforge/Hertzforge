@@ -258,6 +258,11 @@ export class MixedStore {
 			get manual() {
 				return self.setup.schedule.mode === 'manual';
 			},
+			get review() {
+				return self.setup.control.review_after_sysid;
+			},
+			oneControl: false,
+			stop: () => self.stop(),
 			act: (verb, method, params) => self.act(verb, method, params),
 			applyForModel: () => self.send(),
 			take: (s) => self.onStatus(s as MixedState),

@@ -12,6 +12,7 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
 	import ModelCard from '../model/ModelCard.svelte';
+	import ModelSourceLine from '../model/ModelSourceLine.svelte';
 	import TwrCapture from './TwrCapture.svelte';
 	import TwrControl from './TwrControl.svelte';
 	import TwrIdentification from './TwrIdentification.svelte';
@@ -77,6 +78,7 @@
 		<TwrReference {twr} />
 	{:else if section === 'identification'}
 		<div class="stack narrow">
+			<ModelSourceLine model={twr.model} />
 			<TwrIdentification {twr} />
 			<ModelCard model={twr.model} />
 		</div>
@@ -107,6 +109,7 @@
 	testid="twr-screen"
 	ids="twr"
 	sections={TWR_SECTIONS}
+	missing={twr.model.missing}
 	{setup}
 	{summary}
 	{run}

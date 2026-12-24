@@ -72,7 +72,7 @@ export const MODEL_PHASE_WORDS: Record<RandomModelPhase, string> = {
 /** What a run is doing in one of those phases, for the line above the plots; null in any other. */
 export function modelRunNow(phase: string | null | undefined): { mark: 'hold' | 'identify'; text: string; tone: 'info' } | null {
 	if (phase === 'model_check') return { mark: 'hold', text: 'Holding for the check of the stored model, nothing driving', tone: 'info' };
-	if (phase === 'check_burst') return { mark: 'identify', text: 'Playing the check of the stored model at a low level', tone: 'info' };
+	if (phase === 'check_burst') return { mark: 'identify', text: 'Playing the check of the stored model', tone: 'info' };
 	return null;
 }
 
@@ -537,7 +537,8 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
  * contradiction to a new user (HMI review, 2026-12-12), and did not say where the
  * warning was.
  */
-export function readyNote(tabs: { label: string; warnings: number }[]): string {
+export function readyNote(tabs: { label: string; warnings: number }[], first: string | null = null): string {
+	if (first) return `1 thing before a run: ${first}`;
 	const warned = tabs.filter((t) => t.warnings > 0);
 	const n = warned.reduce((s, t) => s + t.warnings, 0);
 	if (n === 0) return 'Nothing is missing. Proceed to Run applies the setup.';

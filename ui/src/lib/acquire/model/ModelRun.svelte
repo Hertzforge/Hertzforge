@@ -5,8 +5,9 @@
 	 * opened again from here; so can the form that stores a finished run's identification.
 	 */
 	import { formatDb } from '$lib/viz/format';
+	import ModelBeside from './ModelBeside.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, change, lastCheck, modelName, sentence } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, change, deciding, lastReading, modelName, sentence } from './model';
 	import type { StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -17,33 +18,37 @@
 	let { model, compact = false }: Props = $props();
 
 	const m = $derived(model.model);
-	const check = $derived(lastCheck(m));
+	const check = $derived(lastReading(m));
+	const at = $derived(check ? deciding(check) : null);
+	const ended = $derived(model.status?.state === 'finished');
+	/** Held for a person, not the routine check every run from a model waits for. */
+	const forPerson = $derived(model.holding && (m?.waiting === 'acknowledge' || m?.waiting === 'identify'));
 	const verdict = $derived(check ? VERDICT_WORDS[check.verdict] : null);
 	const canStore = $derived(model.nothingToStore === null && model.host.isController);
-	const open = (page: 'check' | 'store') => (model.page = model.page === page ? null : page);
 </script>
 
+{#if !compact}<ModelBeside {model} />{/if}
 {#if m}
-	<section class="held" class:waits={model.holding} aria-label="Stored model" data-testid="model-run" data-held={m.held}>
-		<h3>{model.holding ? 'Holding for the Stored Model' : m.held ? 'Stored Model Held' : 'Compared With a Stored Model'}</h3>
+	<section class="held" class:waits={model.holding} class:person={forPerson} aria-label="Stored model" data-testid="model-run" data-held={m.held}>
+		<h3>{forPerson ? 'Holding for a Person' : model.holding ? 'Holding for Its Check' : m.held ? 'Stored Model Held' : 'Compared With a Stored Model'}</h3>
 		{#if model.holding}<p role="status" data-testid="model-run-waits">{model.holdWhy}</p>{/if}
 		<p>{modelName(m)}</p>
 		{#if !compact && !model.holding && !model.playing}
-			<p class="more">{m.held ? 'The run uses the stored FRF, unchanged throughout.' : 'The run uses its own identification and nothing of the model.'}</p>
+			<p class="more">{m.held ? `The run ${ended ? 'used' : 'uses'} the stored FRF, unchanged throughout.` : `The run ${ended ? 'used' : 'uses'} its own identification and nothing of the model.`}</p>
 		{/if}
 		<dl>
 			<div><dt>Mode</dt><dd>{MODE_WORDS[m.mode_in_force].label}{m.mode_in_force !== m.mode ? `, asked for ${MODE_WORDS[m.mode].label}` : ''}</dd></div>
-			<div><dt>Last check</dt><dd data-testid="model-run-verdict">{#if model.playing}Playing{:else if check && verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{#if check.reading}<span class="num">{change(check.reading.worst_third_octave.value)}</span>{/if}{:else}None yet{/if}</dd></div>
+			<div><dt>Last check</dt><dd data-testid="model-run-verdict">{#if model.playing}Playing{:else if check && verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{#if at}<span class="num">{change(at.value)}</span>{/if}{:else}None yet{/if}</dd></div>
 			{#each m.start_checks as x, i (i)}
 				<div><dt>At {formatDb(x.level_db)}</dt><dd>{x.passed ? 'As predicted' : 'Not as predicted'}, {(x.lines_out * 100).toFixed(1)}% of lines out</dd></div>
 			{/each}
 		</dl>
 		{#if m.mode_reason}<p class="more">{sentence(m.mode_reason)}</p>{/if}
-		{#if !compact}<div><button class="btn sm" aria-pressed={model.page === 'check'} onclick={() => open('check')} data-testid="model-show-check">{model.page === 'check' ? 'Show the Plots' : 'Show the Check'}</button></div>{/if}
+		{#if !compact && model.page !== 'check'}<div><button class="btn sm" onclick={() => (model.page = 'check')} data-testid="model-show-check">Show the Check</button></div>{/if}
 	</section>
 {/if}
-{#if canStore && !compact}
-	<div><button class="btn sm" aria-pressed={model.page === 'store'} onclick={() => open('store')} data-testid="model-show-store">{model.page === 'store' ? 'Show the Plots' : model.storedHere ? 'Stored as a Model' : 'Store as a Model'}</button></div>
+{#if canStore && !compact && model.page !== 'store'}
+	<div><button class="btn sm" onclick={() => (model.page = 'store')} data-testid="model-show-store">{model.storedHere ? 'Stored as a Model' : 'Store as a Model'}</button></div>
 {/if}
 
 <style>
@@ -59,6 +64,11 @@
 
 	.held.waits {
 		border: 2px solid var(--blue-2);
+	}
+
+	.held.waits.person {
+		background: var(--amber-weak);
+		border-color: var(--amber-2);
 	}
 
 	h3 {

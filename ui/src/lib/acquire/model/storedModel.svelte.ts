@@ -19,18 +19,25 @@ import {
 	identityWhy,
 	loadParams,
 	loadWhy,
+	MODE_WORDS,
 	modelName,
 	previewParams,
 	previewWhy,
+	nextWords,
 	readModelDraft,
+	readRecent,
+	refusedWords,
 	remember,
 	saidByPreview,
 	startAtLevelWhy,
 	storeParams,
+	VERDICT_WORDS,
 	type ModelDraft,
 	type ModelRunState,
 	type ModelSaid,
-	type ModelStatus
+	type ModelStatus,
+	type RecentModel,
+	type WhatNext
 } from './model';
 
 /** What differs between the test types that start from a stored model. */
@@ -60,6 +67,10 @@ export interface ModelHost {
 	readonly drives: { index: number; description: string }[];
 	/** The schedule is manual, so there is nothing for Start at Level to shorten. */
 	readonly manual: boolean;
+	/** The setup holds the run for a review after identification, and after a model is taken. */
+	readonly review: boolean;
+	/** The test type takes a model stored with one control only. */
+	readonly oneControl: boolean;
 	/** Where the source is chosen, and where the test article is entered: "on the Control tab". */
 	readonly places: { source: string; article: string };
 	/** The test type has Start at Level at all; TWR does not. */
@@ -76,6 +87,8 @@ export interface ModelHost {
 	act<R>(verb: string, method: string, params?: Record<string, unknown>): Promise<R | null>;
 	/** Make the service hold this setup and table, configured and with no model. */
 	applyForModel(): Promise<boolean>;
+	/** The test type's own Stop. */
+	stop(): Promise<boolean>;
 	/** A state object a verb answered with. */
 	take(state: unknown): void;
 	/** The service's newer word on the present run's model. */
@@ -104,6 +117,32 @@ export const MODEL_VERBS = {
 	store: 'Store as a Model'
 } as const;
 
+/** The models stored or loaded on this computer's screens, for every test type: one list by storage. */
+class RecentModels {
+	list = $state<RecentModel[]>([]);
+	constructor(private readonly storage: Storage | null) {
+		this.list = readRecent(readKey(storage, RECENT_KEY));
+	}
+	add(m: RecentModel) {
+		this.list = remember(this.list, m);
+		writeKey(this.storage, RECENT_KEY, JSON.stringify(this.list));
+	}
+	/** A test type's own list, of before there was one. */
+	take(old: RecentModel[]) {
+		for (const r of old.toReversed()) if (!this.list.some((x) => x.path === r.path)) this.add(r);
+	}
+}
+
+const RECENT_KEY = 'hertzforge.acquire.models.recent.v1';
+const RECENT = new WeakMap<Storage, RecentModels>();
+
+function recentModels(storage: Storage | null): RecentModels {
+	if (!storage) return new RecentModels(null);
+	const have = RECENT.get(storage) ?? new RecentModels(storage);
+	RECENT.set(storage, have);
+	return have;
+}
+
 export class StoredModel {
 	/** What is entered to start from a stored model, or to store one. */
 	draft = $state<ModelDraft>(defaultModelDraft());
@@ -125,14 +164,22 @@ export class StoredModel {
 	private recentRefused = $state.raw<string | null>(null);
 	/** The page opened over the run's plots: the check, or the store form. */
 	page = $state<'check' | 'store' | null>(null);
+	/** When the service last said how far the burst is, on this screen's clock, ms. */
+	private heardAt = $state(0);
+	/** Models stored or loaded before, on any test type's screen. */
+	readonly recents: RecentModels;
 
 	constructor(readonly host: ModelHost) {
-		this.draft = readModelDraft(readKey(host.storage, host.draftKey));
+		const kept = readKey(host.storage, host.draftKey);
+		this.draft = readModelDraft(kept);
+		this.recents = recentModels(host.storage);
+		this.recents.take(readRecent(kept));
 		host.acq.control.on(`${host.prefix}.model`, (d) => {
 			const ev = d as unknown as { run_id?: string | null; model?: ModelStatus | null };
 			const s = this.host.status;
 			if (!s || !ev.model || s.run_id !== ev.run_id) return;
 			this.host.setModel(ev.model);
+			this.heardAt = performance.now();
 			this.adopt({ ...s, model: ev.model });
 		});
 	}
@@ -173,6 +220,7 @@ export class StoredModel {
 
 	/** The run changed state. Called by the store for every state it takes. */
 	onState(was: ModelRunState | null, s: ModelRunState) {
+		this.heardAt = performance.now();
 		this.adopt(s);
 		if (was?.run_id !== s.run_id) {
 			this.recentRefused = null;
@@ -191,7 +239,29 @@ export class StoredModel {
 		this.said = null;
 		this.previewed = null;
 		this.levelRefused = null;
-		if (this.draft.mode === 'start_at_level') this.draft.mode = 'step';
+		if (this.draft.mode === 'start_at_level') this.draft.mode = 'compare';
+	}
+
+	/** Seconds left of the burst that plays: the service's word, less the time since. */
+	secondsLeft(now: number): number {
+		return Math.max(0, (this.model?.playing?.seconds_left ?? 0) - (now - this.heardAt) / 1000);
+	}
+
+	/** What the run does once it goes on: its schedule, and whether it stops first for a review. */
+	get next(): WhatNext {
+		return { levels: this.status?.levels_db ?? [], manual: this.host.manual, review: this.host.review };
+	}
+
+	/** What follows the check by itself, before it is run. */
+	get afterCheck(): string {
+		return `If the response is the model's, ${nextWords(this.next, this.model?.mode === 'start_at_level')} If it is not, the run stops for a person with nothing driven.`;
+	}
+
+	/** Holds on this setup a run that identifies by itself is told of: nothing holds it. */
+	get besideStart() {
+		const s = this.status;
+		if (!s || s.state === 'finished' || (this.model && this.model.mode !== 'compare')) return [];
+		return s.open_holds ?? [];
 	}
 
 	/** What the run's own actions wait on. */
@@ -203,7 +273,7 @@ export class StoredModel {
 	get holdWhy(): string {
 		switch (this.model?.waiting) {
 			case 'acknowledge':
-				return 'The check of the stored model holds the run for a person. Acknowledge it, or stop the run.';
+				return 'The check of the stored model holds the run for a person. Stop the run, or go on with a reason.';
 			case 'identify':
 				return 'No check burst is left, and none could be judged. Let the run identify instead, or stop it.';
 			default:
@@ -277,6 +347,29 @@ export class StoredModel {
 		return this.stale ? `What is entered for the stored model has changed since it was loaded. Load it again, ${this.host.places.source}.` : null;
 	}
 
+	/** Where the identification comes from, for the setup's summary. */
+	get sourceWords(): string {
+		if (this.draft.source !== 'model') return 'Measured in this run';
+		return this.current ? `Stored model, ${MODE_WORDS[this.current.mode].label}` : 'Stored model, not loaded yet';
+	}
+
+	/** What the setup still lacks before a run, for the setup's own list; null when nothing. */
+	get missing(): string | null {
+		if (this.draft.source !== 'model') return null;
+		if (!this.current) return `load the stored model, ${this.host.places.source}.`;
+		return this.stale ? `load the stored model again, ${this.host.places.source}: what is entered has changed since.` : null;
+	}
+
+	/** Hold this setup on the service, then compare the model with it. A finished run is cleared, so it is asked for. */
+	async applyAndPreview(): Promise<boolean> {
+		if (this.previewWhy || this.applyWhy) return false;
+		return (await this.host.applyForModel()) && this.preview();
+	}
+
+	get applyWhy(): string | null {
+		return this.seatWhy('apply the setup') ?? this.host.applyWhy;
+	}
+
 	/** Why Start at Level cannot be chosen, or null. The service decides it. */
 	get startAtLevelWhy(): string | null {
 		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused });
@@ -298,7 +391,20 @@ export class StoredModel {
 		const own = this.seatWhy('load a model') ?? loadWhy(this.draft, this.untouched, this.host.article, this.host.places.article);
 		if (own) return own;
 		if (this.draft.mode === 'start_at_level' && this.startAtLevelWhy) return this.startAtLevelWhy;
+		if (this.refusedWhy) return this.refusedWhy;
 		return this.applyBeforeLoad ? this.host.applyWhy : null;
+	}
+
+	/**
+	 * What the comparison shown says a load in the mode chosen is refused with, or null. The load
+	 * would apply the setup first and clear a finished run, for nothing.
+	 */
+	get refusedWhy(): string | null {
+		const p = this.previewed?.preview;
+		if (!p?.comparison || this.previewStale || this.host.setupDiffers || this.draft.mode === 'compare') return null;
+		const r = p.modes[this.draft.mode].refusal;
+		const own = r && r.reason !== 'wrong_state' ? r.message : null;
+		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
 	}
 
 	/** Load the model entered, after the setup and the table when the service does not hold them. */
@@ -319,13 +425,13 @@ export class StoredModel {
 		// Before the model is shown: a load of this screen's own is not another client's.
 		this.loaded = { runId: this.status?.run_id ?? null, key: canonical(params), hash: m.content_hash, mode: m.mode };
 		this.host.setModel(m);
-		this.draft.recent = remember(this.draft.recent, { path: m.path, name: modelName(m) });
+		this.recents.add({ path: m.path, name: modelName(m) });
 		return true;
 	}
 
 	/** Choose a model stored or loaded here before, and look at what its folder holds now. */
 	async useRecent(path: string) {
-		const r = this.draft.recent.find((m) => m.path === path);
+		const r = this.recents.list.find((m) => m.path === path);
 		if (!r || this.host.locked) return;
 		this.setPath(r.path);
 		await this.preview();
@@ -358,10 +464,13 @@ export class StoredModel {
 	/** Why the last check cannot stand for a burst, or null when it can be asked. */
 	get recentWhy(): string | null {
 		if (this.recentRefused !== null && this.recentRefused === this.status?.run_id) return 'The service would not take the last check for this run. Run the check.';
-		return this.checkWhy ?? (this.model?.history.last?.kind === 'after_test' ? null : 'No check was made after the last test, so there is none to use. Run the check.');
+		const last = this.model?.history.last;
+		if (this.checkWhy) return this.checkWhy;
+		if (last?.kind !== 'after_test') return 'No check was made after the last test, so there is none to use. Run the check.';
+		return ['current', 'drifted', 'compared_only'].includes(last.verdict) ? null : `The last check read ${VERDICT_WORDS[last.verdict].word}, so it cannot stand for this one. Run the check.`;
 	}
 
-	/** Play the check's low-level burst. The reading comes with the service's next word on the model. */
+	/** Play the check burst. The reading comes with the service's next word on the model. */
 	async check(): Promise<boolean> {
 		if (this.checkWhy) return false;
 		const res = await this.act<unknown>(MODEL_VERBS.check, 'check');
@@ -429,7 +538,7 @@ export class StoredModel {
 		const res = await this.act<MimoModelStoreResult>(MODEL_VERBS.store, 'store', storeParams(this.draft, this.driveChannels));
 		if (!res) return false;
 		this.stored = { runId, model: res.model };
-		this.draft.recent = remember(this.draft.recent, { path: res.model.path, name: modelName(res.model) });
+		this.recents.add({ path: res.model.path, name: modelName(res.model) });
 		return true;
 	}
 

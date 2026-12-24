@@ -16,7 +16,6 @@
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import ProfileEditor from '../ProfileEditor.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import ModelCard from '../model/ModelCard.svelte';
 	import MixedRecord from './MixedRecord.svelte';
 	import { runChannels } from '../sine/sineSetup';
 	import { clock } from '../words';
@@ -118,10 +117,7 @@
 			{/if}
 		</div>
 	{:else if section === 'schedule'}
-		<div class="stack">
-			<MixedSchedule {mixed} />
-			<ModelCard model={mixed.model} />
-		</div>
+		<div class="stack"><MixedSchedule {mixed} /></div>
 	{:else if section === 'control'}
 		<MixedControl {mixed} />
 	{:else if section === 'limits'}
@@ -147,6 +143,7 @@
 	testid="mixed-screen"
 	ids="mixed"
 	sections={MIXED_SECTIONS}
+	missing={mixed.model.missing}
 	{setup}
 	{summary}
 	{run}

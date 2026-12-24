@@ -293,6 +293,11 @@ export class TwrStore {
 			get manual() {
 				return self.setup.schedule.mode === 'manual';
 			},
+			get review() {
+				return self.setup.identification.review;
+			},
+			oneControl: true,
+			stop: () => self.stop(),
 			act: (verb, method, params) => self.act(verb, method, params),
 			applyForModel: () => self.send(),
 			take: (s) => self.onStatus(s as TwrState),

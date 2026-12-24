@@ -17,6 +17,8 @@
 
 	const d = $derived(model.draft.identity);
 	const drives = $derived(model.host.drives);
+	/** Without it the service cannot say this is the model's own unit. */
+	const noSerial = $derived(!d.serial.trim());
 	type Key = Exclude<keyof IdentityDraft, 'gains'>;
 	const MAIN: { key: Key; label: string }[] = [
 		{ key: 'design', label: 'Design' },
@@ -39,7 +41,7 @@
 	{#each fields as f (f.key)}
 		<div class="tf">
 			<label class="lbl" for="{idPrefix}-{f.key}">{f.label}</label>
-			<input id="{idPrefix}-{f.key}" class="field" bind:value={d[f.key]} placeholder={f.key === 'design' ? model.host.article || undefined : undefined} {disabled} autocomplete="off" data-testid="{idPrefix}-{f.key}" />
+			<input id="{idPrefix}-{f.key}" class="field" class:ask={f.key === 'serial' && noSerial} bind:value={d[f.key]} placeholder={f.key === 'design' ? model.host.article || undefined : undefined} {disabled} autocomplete="off" data-testid="{idPrefix}-{f.key}" />
 		</div>
 	{/each}
 {/snippet}
@@ -47,6 +49,7 @@
 <div class="identity" data-testid="{idPrefix}-identity">
 	<div class="aq-fields">{@render texts(MAIN)}</div>
 	<p class="help">The article on the station now. Left blank, the design is the test article {model.host.places.article}. A blank field is not stated, and only what is stated can be compared.</p>
+	{#if noSerial}<p class="help ask-why" data-testid="{idPrefix}-no-serial">Without a serial number nothing can say later that it is the same unit: a check then gives no verdict of its own, and Start at Level is not offered.</p>{/if}
 	<details>
 		<summary>Fixture, Mounting and Amplifier Settings</summary>
 		<div class="aq-fields">
@@ -74,6 +77,14 @@
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
 		color: var(--text-2);
+	}
+
+	.ask {
+		border-color: var(--amber-2);
+	}
+
+	.help.ask-why {
+		color: var(--text-1);
 	}
 
 	.help {

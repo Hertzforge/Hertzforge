@@ -6,7 +6,7 @@
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import ModelIdentity from './ModelIdentity.svelte';
-	import { modelName, signed } from './model';
+	import { modelName, plainWords, signed } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -30,7 +30,7 @@
 		<div class="tf">
 			<label class="lbl" for="mo-path">New folder</label>
 			<input id="mo-path" class="field mono" bind:value={model.draft.store_path} disabled={stored !== null} placeholder="Full path on the computer that runs the test" autocomplete="off" spellcheck="false" data-testid="model-store-path" />
-			<p class="help">The folder must not be there yet: a stored model is never changed. Each gauge needs its node, direction and channel type in the channel table, and {model.host.drives.length === 1 ? 'the' : 'each'} drive its node and direction.</p>
+			<p class="help">The folder must be new or empty: a stored model is never changed. Each gauge needs its node, direction and channel type in the channel table, and {model.host.drives.length === 1 ? 'the' : 'each'} drive its node and direction.</p>
 		</div>
 		<ModelIdentity {model} disabled={!model.host.isController || stored !== null} idPrefix="store" />
 		{#if !stored}
@@ -40,7 +40,7 @@
 		</div>
 		{/if}
 		{#if refusal}
-			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {refusal.message}</span></p>
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {plainWords(refusal.message)}</span></p>
 		{/if}
 	{/if}
 	{#if stored}

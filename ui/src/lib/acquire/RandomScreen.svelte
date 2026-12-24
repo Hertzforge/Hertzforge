@@ -19,6 +19,7 @@
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
 	import ModelCard from '$lib/acquire/model/ModelCard.svelte';
+	import ModelSourceLine from '$lib/acquire/model/ModelSourceLine.svelte';
 	import ReferencePreview from '$lib/acquire/ReferencePreview.svelte';
 	import RunRecordEditor from '$lib/acquire/RunRecordEditor.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
@@ -78,8 +79,8 @@
 		if (acq.isLive) return { tone: 'info', text: 'The run is live; the setup is locked until it ends.' };
 		if (!acq.isController) return { tone: 'info', text: 'Observing: the setup the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (acq.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: readyNote(tabs) };
+		if (acq.setupStatus === 'applied' && !acq.model.missing) return { tone: 'pass', text: 'The service holds this setup.' };
+		return { tone: acq.model.missing ? 'warn' : 'info', text: readyNote(tabs, acq.model.missing) };
 	});
 	let proceeding = $state(false);
 
@@ -228,8 +229,10 @@
 			</div>
 		{:else}
 			<div class="narrow">
-				<ControlEditor {acq} />
-				<ModelCard model={acq.model} />
+				<ModelSourceLine model={acq.model} />
+				<ControlEditor {acq}>
+					{#snippet source()}<ModelCard model={acq.model} />{/snippet}
+				</ControlEditor>
 			</div>
 		{/if}
 	</div>
@@ -249,7 +252,7 @@
 				Apply Setup
 			</button>
 		{/if}
-		<button class="btn primary" data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Show the run: the display pages, the level and the run\'s numbers.'} onclick={proceed}>
+		<button class="btn" class:primary={!acq.model.holding} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? 'Show the run: the display pages, the level and the run\'s numbers.'} onclick={proceed}>
 			Proceed to Run
 			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 		</button>

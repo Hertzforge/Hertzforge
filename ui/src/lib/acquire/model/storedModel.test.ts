@@ -67,6 +67,7 @@ describe('choosing and loading', () => {
 		const { acq, model, sent } = await screen(LOAD);
 		fill(model);
 		expect(acq.actions.start.reason).toBe('Load the stored model first, on the Control & Limits tab.');
+		model.draft.mode = 'step';
 		expect(await model.load()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['random.model.load']);
 		expect(sent[0].params).toMatchObject({ path: MODEL.path, content_hash: MODEL.content_hash, mode: 'step' });
@@ -119,7 +120,7 @@ describe('choosing and loading', () => {
 		model.untouched = 'Nothing was moved';
 		model.draft.mode = 'start_at_level';
 		model.started();
-		expect([model.untouched, model.draft.mode]).toEqual([null, 'step']);
+		expect([model.untouched, model.draft.mode]).toEqual([null, 'compare']);
 	});
 });
 
@@ -162,6 +163,12 @@ describe('the check and a hold', () => {
 		expect(sent[0].params).toEqual({ recent: true });
 		expect(model.recentWhy).toMatch(/would not take the last check/);
 		expect(model.checkWhy).toBeNull();
+	});
+
+	it('does not offer the last check when it read Changed', async () => {
+		const { model, on } = await screen();
+		on(held({ checks: [], waiting: 'check', history: { ...MODEL.history, last: { ...MODEL.history.last!, kind: 'after_test', verdict: 'changed' } } }));
+		expect(model.recentWhy).toMatch(/last check read Changed, so it cannot stand/);
 	});
 
 	it('stores only what a run measured itself', async () => {

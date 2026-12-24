@@ -17,6 +17,7 @@
 	import PageTabs from './screen/PageTabs.svelte';
 	import type { PlotPanel } from './screen/screen.svelte';
 	import type { CardKind } from './screen/types';
+	import ModelBanner from './model/ModelBanner.svelte';
 	import ModelPage from './model/ModelPage.svelte';
 	import ModelRun from './model/ModelRun.svelte';
 	import PreRunChecks from './PreRunChecks.svelte';
@@ -44,7 +45,8 @@
 	let { acq, display, onpopout, onoverride = () => {}, abortKeys, compact = false, opener = null }: Props = $props();
 
 	const run = $derived(acq.run);
-	const f = $derived(acq.frame);
+	/** The last loop's numbers are not the check burst's: nothing is read out while it holds or plays. */
+	const f = $derived(acq.model.playing || acq.model.holding ? null : acq.frame);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
 	const tone = $derived(end ? outcomeTone(end.outcome) : null);
 	/** Holding with an identification to look at; a hold for a stored model's check is its own. */
@@ -197,6 +199,7 @@
 
 <div class="live" class:compact class:bottom={display.dock.side === 'bottom'} data-testid="live-view">
 	<div class="area">
+		<ModelBanner model={acq.model} {compact} />
 		{#if acq.model.page && !compact}<ModelPage model={acq.model} />{:else}<PageGrid screen={display} {card} channels={inputs} {empty} live={streaming} />{/if}
 		<PageTabs screen={display} {onpopout} />
 	</div>

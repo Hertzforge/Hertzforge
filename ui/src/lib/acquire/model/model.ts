@@ -24,13 +24,16 @@ import type {
 	MimoModelStatus,
 	MimoModelStoreParams,
 	MimoModelVerdict,
+	ModelBurst,
+	ModelHoldEntry,
+	ModelOpenHold,
+	ModelPlaying,
 	ModelTimes,
 	RandomModelHoldReason,
 	RandomModelStatus
 } from '$lib/protocol/mimo';
-import { formatFixed, formatNumber } from '$lib/viz/format';
+import { formatNumber } from '$lib/viz/format';
 import { canonical } from '../mimo/mimoSetup';
-import { clock } from '../words';
 
 /** Why a run holds. `ledger_unusable` is MIMO Random's; the single-shaker tests hold with the rest. */
 export type HoldReason = RandomModelHoldReason | 'ledger_unusable';
@@ -51,6 +54,10 @@ export interface ModelRunState {
 	state: string;
 	phase: string;
 	model?: ModelStatus;
+	/** The schedule, lowest level first. */
+	levels_db?: number[] | null;
+	/** Holds of earlier checks on this setup that no person has answered, the oldest first. */
+	open_holds?: ModelOpenHold[];
 }
 
 /** What is on the station, as the operator states it for a store or a load; blank is not stated. */
@@ -82,8 +89,8 @@ export interface ModelDraft {
 	check_after: boolean;
 	store_path: string;
 	identity: IdentityDraft;
-	/** Models stored or loaded here before, newest first. */
-	recent: RecentModel[];
+	/** Who gave the last reason: a name, put before the reason and offered again. */
+	signed: string;
 }
 
 export interface RecentModel {
@@ -99,12 +106,12 @@ export function defaultModelDraft(): ModelDraft {
 		source: 'identify',
 		path: '',
 		hash: '',
-		mode: 'step',
+		mode: 'compare',
 		level_db: null,
 		check_after: false,
 		store_path: '',
 		identity: { design: '', part_number: '', revision: '', serial: '', fixture: '', fixture_part: '', fixture_serial: '', fasteners: '', torque: '', orientation: '', notes: '', gains: {} },
-		recent: []
+		signed: ''
 	};
 }
 
@@ -117,13 +124,25 @@ export function readModelDraft(raw: string | null): ModelDraft {
 		const out = { ...base, ...saved };
 		out.identity = { ...base.identity, ...(saved.identity ?? {}) };
 		out.identity.gains = { ...(saved.identity?.gains ?? {}) };
-		if (!Array.isArray(out.recent)) out.recent = [];
+		delete (out as { recent?: unknown }).recent;
 		if (out.source !== 'model') out.source = 'identify';
-		if (out.mode !== 'compare') out.mode = 'step';
+		if (out.mode !== 'step') out.mode = 'compare';
+		if (typeof out.signed !== 'string') out.signed = '';
 		out.hash = '';
 		return out;
 	} catch {
 		return base;
+	}
+}
+
+/** The models kept in a draft of before the list was one for every test type, or in the list itself. */
+export function readRecent(raw: string | null): RecentModel[] {
+	try {
+		const saved = JSON.parse(raw ?? 'null') as RecentModel[] | { recent?: RecentModel[] } | null;
+		const list = Array.isArray(saved) ? saved : saved?.recent;
+		return Array.isArray(list) ? list.filter((r) => typeof r?.path === 'string' && typeof r?.name === 'string') : [];
+	} catch {
+		return [];
 	}
 }
 
@@ -241,7 +260,7 @@ export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual
 	if (x.refused && x.refused.key === x.key) return x.refused.message;
 	if (!x.said) return 'Preview the model with the setup applied first: the control service then says whether this setup allows it.';
 	if (x.said.key !== x.key) return 'What is entered has changed since the control service compared it. Preview the model again.';
-	if (x.said.setup !== 'same') return `Only for the same unit on a setup nobody has touched. ${x.said.because.length ? sentence(x.said.because[0]) : SETUP_WORDS[x.said.setup].text}`;
+	if (x.said.setup !== 'same') return `Only for the same unit on a setup nobody has touched. ${x.said.because.length ? sentence(inFormWords(x.said.because[0])) : SETUP_WORDS[x.said.setup].text}`;
 	if (x.said.refusal) return x.said.refusal;
 	return null;
 }
@@ -264,7 +283,7 @@ export function modeNotOffered(p: MimoModelPreview | null, mode: MimoModelMode):
 export function seconds(s: number): string {
 	if (s <= 0) return 'Nothing';
 	if (s < 10) return `About ${formatNumber(s, 2)} s`;
-	return s < 90 ? `About ${Math.round(s)} s` : `About ${clock(s)} min`;
+	return `About ${Math.round(s)} s`;
 }
 
 /**
@@ -279,9 +298,9 @@ export function timeRows(t: ModelTimes): { id: string; label: string; burst: str
 }
 
 export const MODE_WORDS: Record<MimoModelMode, { label: string; help: string }> = {
-	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used.' },
-	step: { label: 'Step', help: "The model stands in for identification. The schedule is the setup's own." },
-	start_at_level: { label: 'Start at Level', help: "The model stands in for identification, and the start is shortened: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
+	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used, and no check burst is played. A changed article does not stop the run: the run page says so. One gauge apart from the rest does, for your review.' },
+	step: { label: 'Step', help: "A check burst plays first. If the response is the model's, the model stands in for identification, and the schedule is the setup's own." },
+	start_at_level: { label: 'Start at Level', help: "A check burst plays first. If the response is the model's, the model stands in for identification, and the start is shortened: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
 };
 
 export type Mark = 'pass' | 'warn' | 'fail' | 'unknown' | 'compared';
@@ -292,7 +311,7 @@ export const VERDICT_WORDS: Record<MimoModelVerdict, { word: string; mark: Mark;
 	drifted: { word: 'Drifted', mark: 'warn', next: "Between the gates, or a gauge could not be judged. The run keeps the setup's schedule." },
 	changed: { word: 'Changed', mark: 'fail', next: 'Over the upper gate, or a resonance came or went. The run holds.' },
 	not_judged_setup: { word: 'Not Judged (Setup)', mark: 'unknown', next: 'The input or the setup is at fault, so nothing is said of the article. Correct it and check again.' },
-	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell.' },
+	not_judged_burst: { word: 'Not Judged (Burst)', mark: 'unknown', next: 'The burst was too short or too quiet to tell. Compare, or the run\'s own identification, are the ways on.' },
 	compared_only: { word: 'Compared Only', mark: 'compared', next: "The unit or the setup is not the model's own, so the reading is given no verdict." }
 };
 
@@ -325,10 +344,10 @@ export function levelsWords(p: Pick<MimoModelPreview, 'levels' | 'level'>): stri
 
 /** One check in the ledger, beside its verdict: how far off, and on what unit. */
 export function ledgerWords(e: MimoModelLedgerEntry): string {
-	return [e.worst_third_octave ? `worst band ${change(e.worst_third_octave.value)} at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
+	return [e.worst_third_octave ? `${change(e.worst_third_octave.value)} off in the band at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
 }
 
-export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
+export const PATTERN_WORDS: Record<MimoModelSorting['pattern'] | 'over_prediction', string> = {
 	resonance_moved: 'A resonance moved: the article or its fixture',
 	resonance_appeared: 'A resonance appeared: the article or its fixture',
 	resonance_gone: 'A resonance is gone: the article or its fixture',
@@ -341,6 +360,7 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 	gauge_saturated: 'A gauge clipped',
 	coherence_lost: 'Coherence was lost',
 	gauge_not_judged: 'A gauge could be judged on too few lines',
+	over_prediction: 'A gauge read far over what the model predicts: check its sensitivity in the channel table, then its cable and its mounting',
 	unsorted: 'The change fits none of the known patterns'
 };
 
@@ -348,9 +368,9 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 export const HOLD_WORDS: Record<HoldReason, string> = {
 	over_upper_gate: 'Over the upper gate',
 	common_gain: 'One gain on the drives',
-	one_gauge: 'The change is at one gauge',
+	one_gauge: 'One gauge reads apart from the rest',
 	resonance: 'A resonance came or went',
-	over_prediction: 'Far over the prediction',
+	over_prediction: 'A gauge read far over the prediction',
 	changed_in_run: 'The response changed during the last run',
 	added_up: 'Small changes have added up since the measurement',
 	setup_fault: 'A gauge could not be used',
@@ -359,9 +379,32 @@ export const HOLD_WORDS: Record<HoldReason, string> = {
 	ledger_unusable: "The model's ledger cannot be used"
 };
 
-/** The hold an earlier run left open, and what it does to the next one. */
-export function openHoldWords(h: NonNullable<ModelLedger['open_hold']>): string {
-	return `Check ${h.seq} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run that uses this model holds for a person after its check, whatever that reads and whichever unit is on the station.`;
+/** A day and time as the screen's reader writes them, to the minute. */
+export function when(unix: number): string {
+	return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** The holds a model's ledger has open, the oldest first. */
+export function openHolds(m: Pick<ModelStatus, 'history'> | { history: ModelLedger } | null | undefined): ModelHoldEntry[] {
+	const h = m?.history;
+	return h?.open_holds ?? (h?.open_hold ? [h.open_hold] : []);
+}
+
+/** One open hold: when it was raised, what the check read, on which unit, and why it held. */
+export function openHoldWords(h: ModelHoldEntry): string {
+	// What the check itself found is its own; the holds before it are in this list by themselves.
+	const why = h.why?.split(/, and (?:an earlier check|\d+ earlier checks) of this model/)[0];
+	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.worst_third_octave ? `, ${change(h.worst_third_octave.value)} off at ${formatNumber(h.worst_third_octave.center_hz, 4)} Hz` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Ledger entry ${h.seq}.`;
+}
+
+/** What open holds do to a run that uses the model. */
+export function openHoldsEffect(n: number): string {
+	return `Nobody has given a reason for ${n === 1 ? 'it' : 'them'} yet, so a run that uses this model stops for a person after its check, whatever that reads and whichever unit is on the station.`;
+}
+
+/** What a run that identifies by itself is told beside Start. */
+export function openHoldsBeside(n: number, started = false): string {
+	return `This run is not held. The next run from a stored model will be, until somebody gives a reason for ${n === 1 ? 'it' : 'them'} at its check.${started ? '' : ' Look at the article before you start.'}`;
 }
 
 /** A ledger that cannot be used, and what it does to the next run. */
@@ -382,7 +425,7 @@ export function onlyEarlierHold(m: ModelStatus | null | undefined): boolean {
 /** How many check bursts a run may still play. */
 export function burstsWords(b: ModelStatus['bursts']): string {
 	const left = b.left === 0 ? 'none left' : `${b.left} left`;
-	return `${b.played} of ${b.played + b.left} played, ${left}`;
+	return b.played === 0 ? `None played yet, up to ${b.left}` : `${b.played} of ${b.played + b.left} played, ${left}`;
 }
 
 /** Under this share of the band's lines the service does not judge a gauge. */
@@ -404,16 +447,31 @@ export function gaugeWords(g: MimoModelGauge): string {
 	return `the model's channel ${g.channel}${g.node !== undefined ? ` at ${g.node}${g.direction ?? ''}` : ''}`;
 }
 
+/** A gauge that read over the prediction, or one that disagrees while the others moved in the same
+ * band: which it is cannot be told from the reading, so the article is named with the sensor. */
+export function oneGaugeWords(c: Pick<MimoModelCheck, 'gauges' | 'gates'>): string {
+	const worst = worstGauge(c);
+	const at = worst?.worst?.center_hz;
+	const others = c.gauges.filter((g) => g.channel !== worst?.channel && g.worst && at && Math.abs(Math.log2(g.worst.center_hz / at)) < 0.5 && g.worst.value > c.gates.current_below / 2);
+	return others.length
+		? `One gauge reads the most, and ${others.length === 1 ? `channel ${others[0].channel} moved` : `${others.length} others moved`} in the same part of the band. That can be the article or its fixture as well as this gauge, its cable or its mounting. Look at the article first`
+		: PATTERN_WORDS.one_gauge;
+}
+
+/** A gauge's own gain change, said when it is one: a hundredth of a dB is not. */
+const GAIN_SAID_DB = 0.05;
+
 /** What the check sorted, with what it names. */
-export function sortingWords(s: MimoModelSorting): string {
+export function sortingWords(s: MimoModelSorting, c?: Pick<MimoModelCheck, 'gauges' | 'gates'>): string {
 	const more = [
 		s.gauges?.length ? s.gauges.map(gaugeWords).join(', ') : '',
-		s.modes?.length ? `${s.modes.length === 1 ? 'resonance' : 'resonances'} ${s.modes.join(', ')}` : '',
-		s.gain_change_db !== undefined ? `${signed(s.gain_change_db, 2)} dB` : '',
+		s.modes?.length ? `${s.modes.length === 1 ? 'resonance' : 'resonances'} ${s.modes.join(', ')} in the model` : '',
+		s.gain_change_db !== undefined && Math.abs(s.gain_change_db) >= GAIN_SAID_DB ? `${signed(s.gain_change_db, 1)} dB` : '',
 		s.delay_change_s !== undefined ? `${formatNumber(s.delay_change_s * 1e6, 3)} microseconds` : '',
 		s.note ?? ''
 	].filter(Boolean);
-	return `${PATTERN_WORDS[s.pattern] ?? s.pattern.replaceAll('_', ' ')}${more.length ? ` (${more.join('; ')})` : ''}.`;
+	const what = s.pattern === 'one_gauge' && c ? oneGaugeWords(c) : (PATTERN_WORDS[s.pattern] ?? s.pattern.replaceAll('_', ' '));
+	return `${what}${more.length ? ` (${more.join('; ')})` : ''}.`;
 }
 
 export function extentWords(e: MimoModelExtent | null): string | null {
@@ -436,12 +494,33 @@ export function extentWords(e: MimoModelExtent | null): string | null {
 }
 
 export function signed(v: number, digits: number): string {
-	return `${v > 0 ? '+' : ''}${v.toFixed(digits)}`;
+	const t = v.toFixed(digits);
+	// No sign on what rounds to nothing: "-0.0" reads as a change.
+	return Number(t) === 0 ? (0).toFixed(digits) : `${v > 0 ? '+' : ''}${t}`;
 }
 
-/** A difference from the model as the reading's figure: 0.05 is five percent of the response. */
+/** A difference from the model as a share of the response. */
 export function change(v: number): string {
-	return formatFixed(v, 3);
+	const p = v * 100;
+	return p > 0 && p < 0.01 ? 'under 0.01%' : `${p.toFixed(p < 20 ? 2 : 1)}%`;
+}
+
+/** A gate, as the readings beside it are written. */
+export function gateValue(v: number): string {
+	return `${formatNumber(v * 100, 3)}%`;
+}
+
+/** A frequency, the same everywhere on the cards: to a tenth under 1 kHz. */
+export function hz(f: number): string {
+	return f < 1000 ? formatNumber(Number(f.toFixed(1)), 5) : formatNumber(f, 5);
+}
+
+/** One resonance gone and one come, not far apart: the same one, moved. */
+export function movedTo(r: NonNullable<MimoModelCheck['reading']>): { from: number; to: number } | null {
+	const [gone, come] = [r.resonances_gone, r.resonances_appeared];
+	if (gone.length !== 1 || come.length !== 1) return null;
+	const [from, to] = [gone[0].f_hz, come[0].f_hz];
+	return Math.abs(Math.log2(to / from)) < 0.25 ? { from, to } : null;
 }
 
 /** Where a reading stands against the gates, in words. */
@@ -452,13 +531,40 @@ export function gateWords(c: Pick<MimoModelCheck, 'reading' | 'gates' | 'verdict
 	return v > c.gates.changed_above ? 'Over the upper gate' : 'Between the gates';
 }
 
+/** Item names of the service's, as the forms and the channel table call them. */
+const ITEM_WORDS: Record<string, string> = {
+	'fixture.name': 'fixture',
+	'fixture.part_number': 'fixture part number',
+	'fixture.serial': 'fixture serial number',
+	'mounting.fasteners': 'fasteners',
+	'mounting.torque': 'torque',
+	'mounting.orientation': 'orientation',
+	'mounting.notes': 'mounting notes',
+	'sensitivity.mv_per_unit': 'sensitivity, mV per unit',
+	'sensitivity.source': 'where the sensitivity came from',
+	'sensitivity.record_sha256': 'calibration record',
+	'sensor.make': 'sensor make',
+	'sensor.model': 'sensor model',
+	'sensor.serial': 'sensor serial number',
+	calibration_record_sha256: 'calibration record',
+	part_number: 'part number',
+	amplifier_gains: 'amplifier settings'
+};
+
+/** A phrase of the service's with its item names as the form writes them. */
+export function inFormWords(s: string): string {
+	let out = s.replace(/^(?:declared|design|station|channels|transformations|unit): /, '');
+	for (const [name, words] of Object.entries(ITEM_WORDS)) out = out.replace(new RegExp(`(?<![\\w.])${name.replace('.', '\\.')}(?![\\w.])`, 'g'), words);
+	return out;
+}
+
 const ITEM_PARTS: Record<string, string> = { design: 'Design', unit: 'Unit', station: 'Station', channels: 'Channel', transformations: 'Transformation', declared: 'Stated' };
 
 /** One difference between the model and the test, as a table row. */
 export function differenceWords(i: MimoModelIdentityItem): { where: string; model: string; test: string } {
-	const name = i.name.replace(/[._]/g, ' ');
+	const name = ITEM_WORDS[i.name] ?? i.name.replace(/[._]/g, ' ');
 	const part = `${ITEM_PARTS[i.part] ?? i.part}${i.channel !== undefined ? ` ${i.channel}` : ''}`;
-	return { where: `${part}: ${name}`, model: i.model ?? 'Not stated', test: i.test ?? 'Not stated' };
+	return { where: i.part === 'design' || i.part === 'unit' || i.part === 'declared' ? sentence(`${i.part === 'design' && i.name === 'name' ? 'design' : name}`).slice(0, -1) : `${part}: ${name}`, model: i.model ?? 'Not stated', test: i.test ?? 'Not stated' };
 }
 
 /** The level read, of those stored. */
@@ -472,6 +578,16 @@ export function lastCheck(m: ModelStatus | null | undefined): MimoModelCheck | n
 	return m?.checks.at(-1) ?? null;
 }
 
+/** A person's answer, kept beside the checks with the reading it answers: not another check. */
+export function isAcknowledgment(c: MimoModelCheck): boolean {
+	return c.closes !== undefined || c.action.kind === 'accepted_by_person';
+}
+
+/** The last check that read something of its own. */
+export function lastReading(m: ModelStatus | null | undefined): MimoModelCheck | null {
+	return m?.checks.findLast((c) => !isAcknowledgment(c)) ?? lastCheck(m);
+}
+
 /** A reading against the refresh, or against the check before the run, beside the reading against the measurement. */
 export interface OtherReading {
 	id: 'refresh' | 'before';
@@ -482,13 +598,13 @@ export interface OtherReading {
 }
 
 /** The same burst against what else the service compared it with. The measurement's own reading is the check's. */
-export function otherReadings(c: MimoModelCheck): OtherReading[] {
+export function otherReadings(c: MimoModelCheck, used?: RefreshUsed): OtherReading[] {
 	const out: OtherReading[] = [];
 	const row = (id: OtherReading['id'], label: string, x: { verdict: MimoModelVerdict; reading: MimoModelCheck['reading'] }) => {
 		const w = x.reading?.worst_third_octave ?? null;
 		out.push({ id, label, verdict: x.verdict, value: w?.value ?? null, center_hz: w?.center_hz ?? null });
 	};
-	if (c.against_refresh) row('refresh', `Against its newest refresh (ledger entry ${c.against_refresh.seq})`, c.against_refresh);
+	if (c.against_refresh) row('refresh', `Against ${refreshAt(c.against_refresh.seq, used)}`, c.against_refresh);
 	if (c.against_before) row('before', "Against this run's check before the test", c.against_before);
 	return out;
 }
@@ -497,7 +613,196 @@ export function otherReadings(c: MimoModelCheck): OtherReading[] {
 export function refreshWords(r: ModelStatus['refresh']): string | null {
 	if (!r) return null;
 	const used = r.used
-		? `The run starts from its newest refresh, ledger entry ${r.used.seq}, taken ${new Date(r.used.at_unix * 1000).toLocaleString()}. Every check is read against the measurement as well.`
-		: 'The run starts from the model as it was measured. It has no refresh that covers this test.';
+		? `The run starts from the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
+		: 'The run starts from the model as it was measured.';
 	return r.problem ? `${used} A newer refresh could not be used: ${sentence(r.problem)}` : used;
+}
+
+/** The setup's standing, with the unit first: a unit nobody can tell is not "the same unit". */
+export function setupWords(setup: MimoModelSetupState, unit?: Pick<MimoModelIdentityItem, 'outcome'> | null): { word: string; mark: Mark; text: string } {
+	if (setup === 'remounted' && unit && unit.outcome !== 'same') return { word: 'Unit Not Known', mark: 'unknown', text: 'Give the serial number: the model and this test must both state it to say this is the same unit.' };
+	return SETUP_WORDS[setup];
+}
+
+/** What the run does next, once it takes the model or the test's own identification. */
+export interface WhatNext {
+	levels: number[];
+	/** Each level waits for the operator. */
+	manual: boolean;
+	/** The setup stops the run for a review before it drives. */
+	review: boolean;
+}
+
+const LADDER_SAID = 6;
+
+/** The schedule in a line: "-12, -6, then 0 dB". */
+export function ladderWords(levels: number[]): string {
+	const db = levels.map((l) => formatNumber(Number(l.toFixed(1)), 4));
+	if (db.length === 0) return 'the first level';
+	if (db.length === 1) return `${db[0]} dB`;
+	return db.length > LADDER_SAID ? `${db[0]} dB, and up in ${db.length} levels to ${db[db.length - 1]} dB` : `${db.slice(0, -1).join(', ')}, then ${db[db.length - 1]} dB`;
+}
+
+/** Whether the drive starts by itself, and at what. */
+export function nextWords(n: WhatNext, short = false): string {
+	if (n.review) return 'the run stops for your review, and nothing is driven until you proceed.';
+	if (n.manual) return `the drive starts at once, at ${n.levels.length ? `${formatNumber(n.levels[0], 4)} dB` : 'the first level'}, and waits there for you.`;
+	return short ? 'the drive starts at once, 6 dB below full level, and then goes to full level.' : `the drive starts at once: ${ladderWords(n.levels)}.`;
+}
+
+/** What answering a hold does, and the word on the button that does it. */
+export interface Answer {
+	confirm: string;
+	title: string;
+	then: string;
+}
+
+export function answerOf(m: ModelStatus, n: WhatNext): Answer {
+	const because = m.hold?.because ?? [];
+	if (because.includes('over_prediction') && m.bursts.left > 0) return { confirm: 'Allow Another Check', title: 'Allow Another Check', then: 'Nothing is driven when you confirm. The run waits, and you may run the check again.' };
+	if (m.waiting === 'identify' || because.includes('over_prediction')) return { confirm: 'Identify With This Reason', title: 'Let the Run Identify Instead', then: "The drive starts as soon as you confirm: the run plays its own identification, and the model is only compared with what it finds. " + sentence(`after that, ${nextWords(n)}`) };
+	const title = onlyEarlierHold(m) ? (because.includes('ledger_unusable') ? 'Go On With a New Ledger' : 'Go On After an Earlier Hold') : 'Go On With This Reading';
+	const step = m.mode === 'start_at_level' ? " Start at Level becomes Step: the run keeps the setup's own schedule." : '';
+	return n.review
+		? { confirm: 'Go On With This Reason', title, then: `When you confirm, the run takes the model and ${nextWords(n)}${step}` }
+		: { confirm: 'Start the Schedule With This Reason', title, then: `${sentence(nextWords(n).replace('at once', 'as soon as you confirm'))}${step}` };
+}
+
+/** Under this a reason says nothing to the one who reads it later. */
+export const REASON_LEAST = 10;
+
+/** Why a reason cannot be given as it stands, or null. */
+export function reasonWhy(name: string, reason: string): string | null {
+	if (!name.trim()) return 'Give your name.';
+	return reason.trim().length < REASON_LEAST ? `Say why, in at least ${REASON_LEAST} characters.` : null;
+}
+
+type RefreshUsed = NonNullable<ModelStatus['refresh']>['used'];
+
+/** A refresh by the day and time it was kept, where the run says it, or by its ledger entry. */
+function refreshAt(seq: number, used?: RefreshUsed): string {
+	return used?.seq === seq ? `its refresh of ${when(used.at_unix)}` : `its refresh, ledger entry ${seq}`;
+}
+
+/** The verdict in one line, with which reading it is about: a refresh in force decides, not the measurement. */
+export function verdictWords(c: MimoModelCheck, used?: RefreshUsed): string | null {
+	const a = c.against_refresh;
+	const own = c.reading?.worst_third_octave;
+	const theirs = a?.reading?.worst_third_octave;
+	if (!a || !own || !theirs) return null;
+	const at = refreshAt(a.seq, used);
+	const measured = own.value < c.gates.current_below ? 'Reads as the model was measured' : `Differs from the measurement by ${change(own.value)}`;
+	const refresh = theirs.value < c.gates.current_below ? `reads as ${at}` : `differs from ${at} by ${change(theirs.value)}`;
+	return `${measured}, and ${refresh}. ${a.decides ? 'The run starts from the refresh, so the verdict is the one against it.' : 'The verdict is the one against the measurement.'}`;
+}
+
+/** The reading a run goes by: the refresh's where it decides. */
+export function deciding(c: MimoModelCheck): { value: number; center_hz: number; of: string } | null {
+	const a = c.against_refresh;
+	const w = (a?.decides ? a.reading : c.reading)?.worst_third_octave;
+	return w ? { value: w.value, center_hz: w.center_hz, of: a?.decides ? 'the refresh' : 'the model' } : null;
+}
+
+/**
+ * What a run that identified by itself says across its page: the model it was compared with reads
+ * another article, or one gauge stands apart. Null when there is nothing to say.
+ */
+export function bannerWords(m: ModelStatus | null | undefined, state: string | null): { head: string; text: string } | null {
+	if (!m || m.held || m.mode_in_force !== 'compare') return null;
+	const c = m.checks.findLast((x) => x.kind === 'before_test' && !isAcknowledgment(x));
+	if (!c) return null;
+	const ended = state === 'finished';
+	const uses = ended ? 'The run used its own identification and nothing of the model.' : state === 'review' ? 'Nothing drives at test level until you proceed.' : 'The run goes on with its own identification.';
+	const a = c.against_refresh?.decides ? c.against_refresh : c;
+	if (a.verdict === 'changed' || a.would_read === 'changed') {
+		const w = deciding(c);
+		return { head: a.verdict === 'changed' ? 'Changed Since the Model' : 'Would Read Changed', text: `The response differs from the stored model's${w ? ` by ${change(w.value)} at ${hz(w.center_hz)} Hz` : ''}. ${uses} ${ended ? 'Find' : 'Stop and find'} out why before trusting ${ended ? 'the test' : 'the article to it'}.` };
+	}
+	if (m.review) return { head: HOLD_WORDS.one_gauge, text: `${oneGaugeWords(c)} ${uses}` };
+	return null;
+}
+
+// --- the burst ---------------------------------------------------------------------------------
+
+/** One channel of a check burst against the test, as a row. */
+export interface BurstRow {
+	channel: number;
+	label: string;
+	burst: string;
+	test: string;
+	rms: string;
+	peak: string;
+}
+
+const db1 = (v: number | null) => (v === null ? '-' : `${signed(v, 1)} dB`);
+
+export function burstRows(b: ModelBurst): BurstRow[] {
+	const loud = (x: { rms: number; peak: number }, unit: string) => `${formatNumber(x.rms, 3)} ${unit} rms, ${formatNumber(x.peak, 3)} ${unit} peak`;
+	return b.channels.map((c) => ({ channel: c.channel, label: c.label, burst: loud(c.burst, c.unit), test: loud(c.test, c.unit), rms: db1(c.rms_db), peak: db1(c.peak_db) }));
+}
+
+/** What a burst is worth in plays of the test, or null for a test that dwells. */
+export function playsWords(b: ModelBurst): string | null {
+	if (b.plays === null) return null;
+	const n = b.plays < 1 ? formatNumber(b.plays, 2) : String(Math.round(b.plays));
+	return `In rms squared times seconds, one burst is about ${n} ${n === '1' ? 'play' : 'plays'} of the test.`;
+}
+
+/** What a part of the burst plays at, and how far it is. */
+export function playingWords(p: ModelPlaying, left: number): string {
+	const at = Math.abs(p.level_db) < 0.05 ? 'at its own level' : `${formatNumber(Math.abs(p.level_db), 3)} dB under its own level`;
+	return `${p.after ? 'Checking after the run' : 'Checking'}: part ${p.part} of ${p.parts}, ${at}, ${Math.max(0, Math.round(left))} s left.`;
+}
+
+// --- what went wrong ------------------------------------------------------------------------------
+
+/** A refusal's words without the computer's own: no error numbers, whole hashes or file grammar. */
+export function plainWords(message: string): string {
+	return message
+		.replace(/Read-only file system(?: \(os error \d+\))?/g, 'that disk or folder can only be read, so nothing can be written there')
+		.replace(/Not a directory(?: \(os error \d+\))?/g, 'that is a file or runs through one, not a folder')
+		.replace(/Permission denied(?: \(os error \d+\))?/g, 'this computer does not let the control service in there')
+		.replace(/No such file or directory(?: \(os error \d+\))?/g, 'there is nothing at that path')
+		.replace(/the text is not JSON this format accepts: line (\d+):[^.]*/g, 'the file is damaged or is not a model (line $1)')
+		.replace(/ \(os error \d+\)/g, '')
+		.replace(/(sha256:[0-9a-f]{12})[0-9a-f]{52}/g, '$1...');
+}
+
+// --- the model against the setup -----------------------------------------------------------------
+
+type Compared = NonNullable<MimoModelPreview['comparison']>;
+/** A row of the channel table, as far as a model's row is looked up in it. */
+export interface TableRow {
+	index: number;
+	enabled: boolean;
+	role: string;
+	description: string;
+}
+
+const ROLE_WORDS: Record<string, string> = { control: 'a control', monitor: 'a monitor', limit: 'a limit channel', drive: 'the drive' };
+
+/** The model's gauge that this test has in its table with another job, by its label or its place in the table. */
+function otherRole(row: { channel: number; label: string }, rows: TableRow[]): TableRow | null {
+	return rows.find((r) => r.enabled && r.role !== 'drive' && r.description.trim() !== '' && r.description.trim() === row.label.trim()) ?? null;
+}
+
+/** The channels only one side has, each in a sentence that says what to do. */
+export function channelWords(i: Pick<Compared['identity'], 'only_in_model' | 'only_in_test'>, rows: TableRow[], oneControl: boolean): string[] {
+	const model = i.only_in_model.map((r) => {
+		const here = otherRole(r, rows);
+		if (!here) return `The model's ${r.label || `channel ${r.channel}`} is not among the control and limit channels of this test.`;
+		return `${r.label} is a control or limit channel in the model and ${ROLE_WORDS[here.role] ?? here.role} in this test.${oneControl ? ' This test type takes a model stored with one control.' : ''}`;
+	});
+	return [...new Set([...model, ...i.only_in_test.map((r) => `This test's ${r.label || `channel ${r.channel}`} is not in the model.`)])];
+}
+
+/** Why a load that stands in for identification is refused whatever else is entered, in one sentence. */
+export function refusedWords(c: Compared, rows: TableRow[], oneControl: boolean): string | null {
+	const first = c.cannot_stand_in_because[0];
+	if (!first) return null;
+	if (/no match/.test(first)) return channelWords(c.identity, rows, oneControl)[0] ?? sentence(inFormWords(first));
+	const at = first.match(/^the (design|fixture|station) differs/);
+	if (at?.[1] === 'design') return "This is a model of another design, so it cannot take the place of this test's identification.";
+	if (at?.[1] === 'fixture') return "The model was measured on another fixture, so it cannot take the place of this test's identification.";
+	return sentence(inFormWords(first));
 }

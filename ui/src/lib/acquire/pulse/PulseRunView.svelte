@@ -39,6 +39,8 @@
 		feasibility?: FeasibilityVerdict | null;
 		/** Lines of the type's own in the Run card, under the hold and the end. */
 		notes?: Snippet;
+		/** A notice across the top of the page, over the plots or whatever is in their place. */
+		banner?: Snippet;
 		/** A page over the plots, in their place while it is there. */
 		over?: Snippet | null;
 		/** The type's cards (every one but Run). */
@@ -63,7 +65,7 @@
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { host, screen, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, over = null, cards, bodies, channels, empty, live, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
+	let { host, screen, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, banner, over = null, cards, bodies, channels, empty, live, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
 
 	const run = $derived(host.run);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
@@ -138,6 +140,7 @@
 
 <div class="live" class:compact class:bottom={screen.dock.side === 'bottom'} data-testid="{prefix}-run-view" {...attrs}>
 	<div class="area">
+		{#if banner}{@render banner()}{/if}
 		<div class="pageview" data-testid="{prefix}-page-view" data-page={page.id}>
 			{#if over}{@render over()}{:else}<PageGrid {screen} {card} {channels} {empty} {live} {bodies} />{/if}
 		</div>

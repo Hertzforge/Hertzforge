@@ -149,6 +149,8 @@ export function twrLevelStatus(s: TwrRunNow | null, excitation: 'random' | 'log_
 		case 'running':
 			break;
 	}
+	const now = modelRunNow(s?.phase);
+	if (now) return now;
 	const at = levelWords(s?.level_db, s?.levels_db);
 	switch (s?.phase) {
 		case 'sysid':

@@ -7,6 +7,7 @@
 	 * histories against station time. The window on another monitor shows the same, compact.
 	 */
 	import { untrack, type Snippet } from 'svelte';
+	import ModelBanner from '../model/ModelBanner.svelte';
 	import ModelPage from '../model/ModelPage.svelte';
 	import ModelRun from '../model/ModelRun.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
@@ -82,17 +83,19 @@
 
 {#snippet notes()}<ModelRun model={mixed.model} {compact} />{/snippet}
 
+{#snippet banner()}<ModelBanner model={mixed.model} {compact} />{/snippet}
+
 {#snippet over()}<ModelPage model={mixed.model} />{/snippet}
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
-		<MixedLevelCard {status} {live} partName={(id) => mixed.partName(id)} {compact} />
+		<MixedLevelCard {status} live={mixed.model.playing || mixed.model.holding ? null : live} partName={(id) => mixed.partName(id)} {compact} />
 	{:else if kind === 'parts'}
 		<MixedPartsCard {mixed} {compact} />
 	{:else if kind === 'law'}
 		<SineLiveParams sine={mixed} />
 	{:else if kind === 'inputs'}
-		<MixedInputsCard {live} />
+		<MixedInputsCard live={mixed.model.playing ? null : live} />
 	{:else if kind === 'log'}
 		<MixedLogCard log={mixed.log} />
 	{/if}
@@ -114,6 +117,7 @@
 	feasibility={status?.feasibility ?? null}
 	review={mixed.model.holding ? null : 'The identified gain and its coherence are drawn; nothing plays until you proceed.'}
 	{notes}
+	{banner}
 	over={mixed.model.page && !compact ? over : null}
 	{cards}
 	{channels}

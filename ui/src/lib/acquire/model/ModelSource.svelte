@@ -7,10 +7,12 @@
 	 */
 	import NumberField from '../NumberField.svelte';
 	import { formatNumber } from '$lib/viz/format';
-	import type { MimoModelMode } from '$lib/protocol/mimo';
+	import type { MimoModelIdentityItem, MimoModelMode } from '$lib/protocol/mimo';
+	import ModelBurst from './ModelBurst.svelte';
+	import ModelHolds from './ModelHolds.svelte';
 	import ModelIdentity from './ModelIdentity.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHoldWords, refreshWords, sentence, timeRows, type ModelLedger } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, channelWords, differenceWords, gateValue, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modeNotOffered, modelName, notRecordedWords, openHolds, plainWords, refreshWords, refusedWords, sentence, setupWords, timeRows, when, type ModelLedger } from './model';
 	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -36,15 +38,45 @@
 	const ledger = $derived<ModelLedger | null>(p?.ledger ?? null);
 	/** The model loaded says how it stands once it is there, so a preview's word on that is not said twice. */
 	const compared = $derived(loaded && !model.stale ? null : (p?.comparison ?? null));
-	/** What a load in the mode chosen would be refused with, as the service holds the setup. */
-	const wouldRefuse = $derived(p && compared && !model.previewStale && !model.applyBeforeLoad ? p.modes[d.mode].refusal : null);
+	/** Why the model cannot stand in for this test's identification, first and in one sentence. */
+	const cannot = $derived(compared ? refusedWords(compared, model.host.acq.rows, model.host.oneControl) : null);
+	const burst = $derived((model.stale ? null : loaded?.burst) ?? p?.burst ?? null);
 	const time = $derived((model.stale ? null : loaded?.time) ?? p?.time ?? null);
 	const refreshed = $derived(refreshWords(loaded?.refresh));
+	const FEW = 6;
 	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-	const when = (unix: number) => new Date(unix * 1000).toLocaleString();
 	const loading = $derived(model.host.busy === MODEL_VERBS.load);
-	const mismatched = $derived(loaded ? [...loaded.identity.only_in_model.map((r) => `The model's channel ${r.channel} (${r.label}) has no match in this test.`), ...loaded.identity.only_in_test.map((r) => `This test's channel ${r.channel} (${r.label}) has no match in the model.`)] : []);
+	const lines = (i: Parameters<typeof channelWords>[0]) => channelWords(i, model.host.acq.rows, model.host.oneControl);
+
+	/** Left and right move between the modes, as in any set of radio buttons. */
+	function onModeKey(e: KeyboardEvent) {
+		const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+		if (!step || locked) return;
+		e.preventDefault();
+		const open = MODES.filter((m) => !(m === 'start_at_level' && levelWhy !== null));
+		const to = open[(open.indexOf(d.mode) + step + open.length) % open.length];
+		d.mode = to;
+		(e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-mode="${to}"]`)?.focus();
+	}
 </script>
+
+{#snippet differences(x: Parameters<typeof channelWords>[0] & { differences: MimoModelIdentityItem[] })}
+	{#each lines(x) as t (t)}<p class="aq-small" data-testid="model-channel-words">{t}</p>{/each}
+	{#if x.differences.length}
+		<details open={x.differences.length <= FEW}>
+			<summary>{count(x.differences.length, 'difference')} between the model and this test</summary>
+			<table class="aq-table" data-testid="model-differences">
+				<thead><tr><th>Different</th><th>In the Model</th><th>In This Test</th></tr></thead>
+				<tbody>
+					{#each x.differences as y, i (i)}
+						{@const w = differenceWords(y)}
+						<tr><td>{w.where}</td><td>{w.model}</td><td>{w.test}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</details>
+	{/if}
+{/snippet}
 
 <div class="source" data-testid="model-source" data-source={d.source}>
 	<div class="aq-seg" role="radiogroup" aria-label="Identification">
@@ -53,8 +85,8 @@
 	</div>
 	<p class="help">
 		{d.source === 'identify'
-			? "The run measures the response to the drive at a low level before anything drives at test level."
-			: 'An identification kept from an earlier test of the same article. The run plays a low-level check against it before using it.'}
+			? 'The run measures the response to the drive before anything drives at test level.'
+			: 'An identification kept from an earlier test of the same article, compared with this one or used in its place after a check burst.'}
 	</p>
 	{#if d.source === 'identify' && model.toRemove}
 		<p class="aq-notice warn aq-small" role="status" data-testid="model-to-remove">The service still holds a stored model for this run. Apply Setup removes it.</p>
@@ -62,14 +94,14 @@
 
 	{#if d.source === 'model'}
 		<div class="model" data-testid="model-fields">
-			{#if d.recent.length}
+			{#if model.recents.list.length}
 				<div class="tf">
 					<label class="lbl" for="mm-recent">Recent models</label>
-					<select id="mm-recent" class="field" value={d.recent.some((r) => r.path === d.path) ? d.path : ''} disabled={locked || previewing} onchange={(e) => model.useRecent(e.currentTarget.value)} data-testid="model-recent">
+					<select id="mm-recent" class="field" value={model.recents.list.some((r) => r.path === d.path) ? d.path : ''} disabled={locked || previewing} onchange={(e) => model.useRecent(e.currentTarget.value)} data-testid="model-recent">
 						<option value="">Choose a model</option>
-						{#each d.recent as r (r.path)}<option value={r.path}>{r.name} ({r.path})</option>{/each}
+						{#each model.recents.list as r (r.path)}<option value={r.path}>{r.name} ({r.path})</option>{/each}
 					</select>
-					<p class="help">Models stored or loaded on this screen. Choosing one fills in its folder and previews it.</p>
+					<p class="help">Models stored or loaded on this computer's screens, in any test type. Choosing one fills in its folder and previews it.</p>
 				</div>
 			{/if}
 			<div class="tf">
@@ -82,7 +114,7 @@
 			</div>
 			<p class="help">Shows what the model is and compares it with the setup the control service holds. Nothing is loaded. The load then takes this model only: a folder changed since is refused.</p>
 			{#if previewRefusal}
-				<p class="aq-notice warn aq-small" role="alert" data-testid="model-preview-refusal"><span><strong>{previewRefusal.title}.</strong> {previewRefusal.message}</span></p>
+				<p class="aq-notice warn aq-small" role="alert" data-testid="model-preview-refusal"><span><strong>{previewRefusal.title}.</strong> {plainWords(previewRefusal.message)}</span></p>
 			{/if}
 			{#if p}
 				{@const own = p.ledger.last_own}
@@ -112,9 +144,7 @@
 					{#if ledger?.not_recorded}
 						<p class="aq-notice warn aq-small" data-testid="model-preview-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(ledger.not_recorded)}</span></p>
 					{/if}
-					{#if p.ledger.open_hold}
-						<p class="aq-notice warn aq-small" data-testid="model-preview-open-hold"><ModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(p.ledger.open_hold)}</span></p>
-					{/if}
+					<ModelHolds holds={openHolds({ history: p.ledger })} testid="model-preview-open-hold" />
 				</section>
 			{/if}
 
@@ -139,7 +169,7 @@
 			{#if p && !(loaded && !model.stale)}
 				<section class="report" aria-label="The model against this setup" data-testid="model-compared" data-setup={compared?.identity.setup ?? ''} data-stale={model.previewStale}>
 					{#if compared}
-						{@const setup = SETUP_WORDS[compared.identity.setup]}
+						{@const setup = setupWords(compared.identity.setup, compared.identity.unit)}
 						<div class="top">
 							<h4>Against This Setup</h4>
 							<ModelMark mark={setup.mark} word={setup.word} />
@@ -149,47 +179,57 @@
 						{:else if model.host.setupDiffers}
 							<p class="aq-notice warn aq-small" data-testid="model-preview-unapplied">Compared with the setup the control service holds, which is not the one on this screen. Apply the setup and preview the model again to compare that one.</p>
 						{/if}
-						<ul class="aq-small">
-							{#each [...compared.cannot_stand_in_because, ...compared.identity.not_same_because] as why, i (i)}<li>{sentence(why)}</li>{:else}<li>{setup.text}</li>{/each}
-						</ul>
-						{#if compared.lines}<p class="aq-small">The model knows {compared.lines.known} of the test's {compared.lines.band} lines.</p>{/if}
-						{#if compared.outside}<p class="aq-small">{compared.outside.message}</p>{/if}
-						{#if wouldRefuse}<p class="aq-notice warn aq-small" data-testid="model-would-refuse">{wouldRefuse.message}</p>{/if}
+						{#if cannot}<p class="aq-notice warn aq-small" data-testid="model-would-refuse"><span><strong>{cannot}</strong> Compare can still be tried: it uses nothing of the model.</span></p>{/if}
+						<p class="aq-small">{setup.text}</p>
+						{@render differences(compared.identity)}
+						{#if compared.lines && compared.lines.known < compared.lines.band}<p class="aq-small">The model has {compared.lines.known} of the test's {compared.lines.band} lines.</p>{/if}
 					{:else}
 						<h4>Against This Setup</h4>
-						<p class="aq-small" data-testid="model-not-compared">Not compared. {p.modes.step.refusal?.message ?? ''}</p>
+						<p class="aq-small" data-testid="model-not-compared">Not compared yet: the model is compared with a setup the control service holds. {p.modes.step.refusal ? plainWords(p.modes.step.refusal.message) : ''}</p>
 					{/if}
-					<div class="aq-actions"><button class="btn sm" disabled={previewWhy !== null || previewing} title={previewWhy ?? undefined} onclick={() => model.preview()} data-testid="model-compare-again">Compare Again</button></div>
+					<div class="aq-actions">
+						<button class="btn sm" disabled={previewWhy !== null || previewing} title={previewWhy ?? undefined} onclick={() => model.preview()} data-testid="model-compare-again">Compare Again</button>
+						{#if !compared || model.host.setupDiffers}
+							<button class="btn sm" disabled={previewWhy !== null || previewing || model.applyWhy !== null} title={model.applyWhy ?? (model.status?.state === 'finished' ? 'Applies the setup, which clears the finished run, and compares. Nothing is loaded.' : 'Applies the setup and compares. Nothing is loaded.')} onclick={() => model.applyAndPreview()} data-testid="model-apply-compare">Apply Setup and Compare</button>
+						{/if}
+					</div>
+				</section>
+			{/if}
+
+			{#if time || burst}
+				<section class="report" aria-label="What the start costs" data-testid="model-time">
+					{#if burst}<ModelBurst {burst} testid="model-source-burst" />{/if}
+					{#if time}
+						<h4>Drive Time Before the Schedule</h4>
+						<table class="aq-table">
+							<thead><tr><th>The Run</th><th class="num">With a Check Burst</th><th class="num">Without One</th></tr></thead>
+							<tbody>
+								{#each timeRows(time) as t (t.id)}
+									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td><td class="num">{t.without}</td></tr>
+								{/each}
+							</tbody>
+						</table>
+						<p class="aq-small" data-testid="model-time-message">{time.message}</p>
+						{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. It must have read Current. You ask for it when the run holds.</p>{/if}
+					{/if}
 				</section>
 			{/if}
 
 			<h4>Mode</h4>
-			<div class="aq-seg" role="radiogroup" aria-label="How the model is used">
+			<!-- svelte-ignore a11y_interactive_supports_focus -->
+			<div class="aq-seg" role="radiogroup" aria-label="How the model is used" onkeydown={onModeKey}>
 				{#each MODES as m (m)}
-					<button type="button" role="radio" aria-checked={d.mode === m} disabled={locked || (m === 'start_at_level' && levelWhy !== null)} onclick={() => (d.mode = m)} title={m === 'start_at_level' ? (levelWhy ?? undefined) : undefined} data-testid="model-mode-{m}">{MODE_WORDS[m].label}</button>
+					<button type="button" role="radio" aria-checked={d.mode === m} tabindex={d.mode === m ? 0 : -1} data-mode={m} disabled={locked || (m === 'start_at_level' && levelWhy !== null)} onclick={() => (d.mode = m)} title={m === 'start_at_level' ? (levelWhy ?? undefined) : undefined} data-testid="model-mode-{m}">{MODE_WORDS[m].label}</button>
 				{/each}
 			</div>
 			<p class="help" data-testid="model-mode-help">{MODE_WORDS[d.mode].help}</p>
+			{#if d.mode !== 'compare' && cannot}<p class="aq-notice warn aq-small" data-testid="model-mode-refused"><span>{MODE_WORDS[d.mode].label} is refused for this model: {cannot}</span></p>{/if}
+			{#if !MODES.includes('start_at_level')}<p class="help" data-testid="model-no-level">This test type has no Start at Level: it plays the test's own schedule.</p>{/if}
 			{#if levelWhy && !locked && MODES.includes('start_at_level')}
-				<p class="help" data-testid="model-level-why"><strong>Start at Level is not available.</strong> {levelWhy}</p>
+				<p class="help" data-testid="model-level-why"><strong>Start at Level is not available.</strong> {plainWords(levelWhy)}</p>
 			{/if}
 			{#if d.mode !== 'compare' && model.host.modeNote}
 				<p class="help" data-testid="model-held-note">{model.host.modeNote}</p>
-			{/if}
-			{#if time}
-				<section class="report" aria-label="What the start costs in time" data-testid="model-time">
-					<h4>Drive Time Before the Schedule</h4>
-					<table class="aq-table">
-						<thead><tr><th>The Run</th><th class="num">With a Check Burst</th><th class="num">Without One</th></tr></thead>
-						<tbody>
-							{#each timeRows(time) as t (t.id)}
-								<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td><td class="num">{t.without}</td></tr>
-							{/each}
-						</tbody>
-					</table>
-					<p class="aq-small" data-testid="model-time-message">{time.message}</p>
-					{#if model.host.takesRecent}<p class="help">Without a burst: the check made at the end of the last test stands for this one. Only on the same setup, within five minutes, with nothing driven since. You ask for it when the run holds.</p>{/if}
-				</section>
 			{/if}
 
 			<div class="aq-fields">
@@ -203,7 +243,7 @@
 						<span>Check again after the run</span>
 						<span class="word">{d.check_after ? 'On' : 'Off'}</span>
 					</label>
-					<p class="help">{model.host.takesRecent ? 'Plays the same low-level check once the run has completed. A small drift is kept beside the model as its refresh. A change holds the next run that uses the model. In a series this check also stands for the one before the next test.' : 'Plays the same low-level check once a run has completed. The reading is recorded and holds nothing.'}</p>
+					<p class="help">{model.host.takesRecent ? 'Plays the check burst again once the run has completed, at the same level. A small drift is kept beside the model as its refresh. A change holds the next run that uses the model. In a series this check also stands for the one before the next test.' : 'Plays the check burst again once a run has completed, at the same level. The reading is recorded and holds nothing.'}</p>
 				</div>
 			{/if}
 
@@ -212,11 +252,11 @@
 				{#if loadWhy}<span class="aq-small why" data-testid="model-load-why">{loadWhy}</span>{/if}
 			</div>
 			{#if refusal}
-				<p class="aq-notice warn aq-small" role="alert" data-testid="model-refusal"><span><strong>{refusal.title}.</strong> {refusal.message}</span></p>
+				<p class="aq-notice warn aq-small" role="alert" data-testid="model-refusal"><span><strong>{refusal.title}.</strong> {plainWords(refusal.message)}</span></p>
 			{/if}
 
 			{#if loaded}
-				{@const setup = SETUP_WORDS[loaded.identity.setup]}
+				{@const setup = setupWords(loaded.identity.setup, loaded.identity.unit)}
 				<section class="report" aria-label="The model loaded" data-testid="model-report" data-setup={loaded.identity.setup} data-stale={model.stale}>
 					<div class="top">
 						<h4>{modelName(loaded)}</h4>
@@ -225,17 +265,12 @@
 					{#if model.stale}<p class="aq-notice warn aq-small" data-testid="model-stale">What is entered has changed since this model was loaded. Load it again.</p>{/if}
 					<p class="aq-small">{setup.text}</p>
 					{#if refreshed}<p class="aq-small" data-testid="model-refresh" data-used={loaded.refresh?.used?.seq ?? ''}>{refreshed}</p>{/if}
-					{#if loaded.identity.not_same_because.length}
-						<ul class="aq-small" data-testid="model-not-same">
-							{#each loaded.identity.not_same_because as why, i (i)}<li>{sentence(why)}</li>{/each}
-						</ul>
-					{/if}
 					<dl>
 						<div><dt>Measured on</dt><dd>{loaded.source === 'SIM' ? 'The simulator' : 'Hardware'}</dd></div>
 						<div><dt>Level read</dt><dd>{levelWords(loaded)}</dd></div>
 						<div><dt>Mode</dt><dd>{MODE_WORDS[loaded.mode].label}</dd></div>
-						<div><dt>Lines known</dt><dd class="num">{loaded.lines.known} of {loaded.lines.band}</dd></div>
-						<div><dt>Gates</dt><dd class="num">{formatNumber(loaded.gates.current_below)} and {formatNumber(loaded.gates.changed_above)}, {loaded.gates.basis === 'repeat' ? "from the model's own repeated survey" : 'the usual ones; the model has no repeated survey'}</dd></div>
+						<div><dt>Lines covered</dt><dd class="num">{loaded.lines.known} of {loaded.lines.band} in the test's band</dd></div>
+						<div><dt>Gates</dt><dd class="num">Current under {gateValue(loaded.gates.current_below)}, Changed over {gateValue(loaded.gates.changed_above)}, {loaded.gates.basis === 'repeat' ? "from the model's own repeated survey" : 'the standard ones: the model has no repeated survey'}</dd></div>
 						<div>
 							<dt>Last verdict</dt>
 							<dd data-testid="model-loaded-verdict" data-verdict={before?.verdict ?? ''}>
@@ -251,32 +286,13 @@
 					{#if loaded.history.not_recorded && loaded.mode !== 'compare'}
 						<p class="aq-notice warn aq-small" data-testid="model-loaded-not-recorded"><ModelMark mark="fail" word="Hold Not Recorded" /> <span>{notRecordedWords(loaded.history.not_recorded)}</span></p>
 					{/if}
-					{#if loaded.history.open_hold && loaded.mode !== 'compare'}
-						<p class="aq-notice warn aq-small" data-testid="model-loaded-open-hold"><ModelMark mark="fail" word="Open Hold" /> <span>{openHoldWords(loaded.history.open_hold)}</span></p>
+					{#if loaded.mode !== 'compare'}<ModelHolds holds={openHolds(loaded)} testid="model-loaded-open-hold" />{/if}
+					{@render differences(loaded.identity)}
+					{#if loaded.outside?.band_hz}
+						<p class="aq-notice warn aq-small" data-testid="model-outside"><span>This test's band goes past the model's: {formatNumber(loaded.outside.band_hz.asked[0])} to {formatNumber(loaded.outside.band_hz.asked[1])} Hz asked, {formatNumber(loaded.outside.band_hz.measured[0])} to {formatNumber(loaded.outside.band_hz.measured[1])} Hz measured.</span></p>
 					{/if}
-					{#if loaded.identity.differences.length}
-						<table class="aq-table" data-testid="model-differences">
-							<thead><tr><th>Different</th><th>In the Model</th><th>In This Test</th></tr></thead>
-							<tbody>
-								{#each loaded.identity.differences as x, i (i)}
-									{@const w = differenceWords(x)}
-									<tr><td>{w.where}</td><td>{w.model}</td><td>{w.test}</td></tr>
-								{/each}
-							</tbody>
-						</table>
-					{/if}
-					{#each mismatched as t, i (i)}<p class="aq-small">{t}</p>{/each}
-					{#if loaded.outside}
-						<div class="aq-notice warn aq-small" data-testid="model-outside">
-							<div>
-								<p>{loaded.outside.message}</p>
-								<ul>
-									{#if loaded.outside.overall_db}<li>Response: this test asks for {formatNumber(loaded.outside.overall_db.asked)} dB; the model was measured to {formatNumber(loaded.outside.overall_db.measured)} dB.</li>{/if}
-									{#if loaded.outside.band_hz}<li>Band: this test asks for {formatNumber(loaded.outside.band_hz.asked[0])} to {formatNumber(loaded.outside.band_hz.asked[1])} Hz; the model was measured from {formatNumber(loaded.outside.band_hz.measured[0])} to {formatNumber(loaded.outside.band_hz.measured[1])} Hz.</li>{/if}
-									{#each loaded.outside.gauges as g (g.model_channel)}<li>The model's channel {g.model_channel}: {formatNumber(g.asked, 3)} rms asked, {formatNumber(g.highest, 3)} rms the highest measured.</li>{/each}
-								</ul>
-							</div>
-						</div>
+					{#if loaded.outside && (loaded.outside.overall_db || loaded.outside.gauges.length)}
+						<p class="help" data-testid="model-outside-level">Measured at {loaded.outside.overall_db ? `${formatNumber(loaded.outside.overall_db.measured, 3)} dB` : 'a lower response'}, as identifications are: how the article answers at full level is not known from the model.</p>
 					{/if}
 				</section>
 			{/if}
@@ -297,10 +313,6 @@
 	}
 
 	.model p,
-	.report ul {
-		margin: 0;
-	}
-
 	h4 {
 		margin: 0;
 		font-size: var(--text-sm);
@@ -351,9 +363,6 @@
 		font-size: var(--text-sm);
 	}
 
-	.report ul {
-		padding-left: 18px;
-	}
 
 	.chosen td {
 		font-weight: var(--weight-strong);

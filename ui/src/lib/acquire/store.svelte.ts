@@ -417,6 +417,11 @@ export class AcquireState {
 			get manual() {
 				return self.setup.schedule.mode === 'manual';
 			},
+			get review() {
+				return self.setup.control.review_after_sysid;
+			},
+			oneControl: false,
+			stop: () => self.stop(),
 			act: (verb, method, params) => self.act(verb, method, params),
 			applyForModel: async () => (!self.tableDirty || (await self.applyTable())) && (await self.apply()),
 			take: (s) => self.onState(s as RandomState),
