@@ -213,7 +213,9 @@ the end of every frame length the time at the level is divided in two, with two 
 The response is worked out from the longer part, and the power that it does not explain in the shorter part
 is compared, at every gauge in third-octave bands, with what it does not explain in its own part. The step is
 **abrupt** when the shorter part leaves more than its scatter allows, with a chance of one in a thousand for
-the whole burst, and a tenth of the response's power on top. The reason names the gauge, the band and about
+the whole burst, and a tenth of the response's power on top. That tenth is of the smaller of what is there and what
+the longer part leads one to expect, so a response that fell counts as much as one that rose. The frames that cut a burst
+are compared too, since they are the ones that show a change. The reason names the gauge, the band and about
 how many frames had passed. A burst that ran fewer than 16 frames is not judged.
 
 The first burst has bounds twice as wide on the resonances and no direction to agree with. It is compared with a
@@ -301,15 +303,20 @@ and that nothing is driven after it. The crate's own test does this with a stati
   equivalent seconds at the full-level limit at exponent 4, and 304 at exponent 8. In one that went further, the dose is set by how far
   the article goes: at 35 dB over, 4 seconds count as 20 million at exponent 4. These are development figures. The scored
   run has not been made, and this is not leave to run on hardware.
+- **The generated set again, on development seeds,** with the engine as it is now: 42 structures, 355 bursts, the worst 3.0 dB
+  over and two over the limit at all. On built-up structures of the harder kinds the worst was 8.5 dB over, for 6 seconds.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
   the same drive spectrum. On one such structure a drive that read 1.5 dB over the limit with one random signal read 17.3 dB over with another. A
   level that read well for a whole burst is then no promise for the next time the same drive is played.
 - **The survey was not checked against limits while it searched for its level** until the review found it: with a control gauge
   reading far low, a healthy limit gauge went to hundreds of times its normal value. It is checked now, at every step.
-- **The protections cost model quality** on built-up structures with several shakers. The first full-level
-  loop from the resulting model had a median of 9 percent of its lines outside 3 dB, against 3 without the
-  protections, and 51 percent on the worst structure.
-  Most of this comes from the dips: with less drive at a resonance the article moves less there, so a
+- **The protections cost model quality** on built-up structures with several shakers, and since the review they cost more.
+  Before it, the first full-level loop from the resulting model had a median of 9 percent of its lines outside 3 dB on the
+  14 built-up structures scored, against 3 without the protections, and 51 percent on the worst. On development
+  seeds it is now a median of 43 percent, and 3 of 14 climbs reached the ceiling. The hold for resonances that may move out of their dips
+  stops most of them short. Loosened from 3 dB to 12 dB, 13 of 14 reached the ceiling, the median was 19 percent, no burst was more than
+  1.9 dB over, and the harder structures with up to four gauges were no worse. The default stays at 3 dB until that is scored.
+  What remains comes mostly from the dips: with less drive at a resonance the article moves less there, so a
   resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
@@ -322,14 +329,16 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **The verdicts failed their test on one count of seven.** On 56 new simulated structures 5 percent of the
   steps without an abrupt change were called abrupt (15 percent on built-up structures), and one of 392 changes
   made before a burst was missed. But of eight structures that changed for good *during* a burst, two were
-  called "as predicted" for that burst, and abrupt only at the next, higher one. The climb can go one
-  step past such a change.
+  called "as predicted" for that burst, and abrupt only at the next, higher one. The parts of a burst are held against each other
+  since then. On development seeds all of 110 changes made during a burst were called in that burst, and 6 percent of the steps without an
+  abrupt change were called abrupt (13 percent on built-up structures). The scored run has not been made.
 - **A small permanent change at the first burst is mostly not seen.** The frequency bound there is 4 percent.
   Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt.
 - **Which law should shape the bursts** was compared on 42 simulated structures, and the series' own law stays. A pseudo-inverse
   that drops nearly nothing leaves the same model. One that drops the weak directions uses 4.5 dB less drive on built-up
   structures and leaves 42 percent of the lines outside 3 dB in place of 14. A minimum-drive law was not compared.
-- **The last burst with narrow dips** has not been scored and is off by default.
+- **The last burst with narrow dips** has not been scored and is off by default. In development it did not do what it is for: on built-up
+  structures it was held or cut each time it was played, and the model stayed as it was.
 - **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.
