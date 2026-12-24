@@ -47,6 +47,8 @@ pub struct SeriesRecord {
     lines: u64,
     bytes: u64,
     last: String,
+    /// The hash of every byte written so far.
+    whole: Sha256,
     /// The decisions already in the record.
     decisions: usize,
     state: Option<PathBuf>,
@@ -135,6 +137,7 @@ impl SeriesRecord {
             lines: 0,
             bytes: 0,
             last: String::new(),
+            whole: Sha256::new(),
             decisions: 0,
             state: None,
         };
@@ -169,6 +172,24 @@ impl SeriesRecord {
         Ok(())
     }
 
+    /// Whether the file still holds what was written to it: a line added to another record, or
+    /// to what is left of this one, would hide that it was changed.
+    fn untouched(&self, path: &Path) -> Result<(), String> {
+        if self.lines == 0 {
+            return Ok(());
+        }
+        let held = std::fs::read(path).ok();
+        let same = held
+            .as_deref()
+            .and_then(|b| b.get(..usize::try_from(self.bytes).ok()?))
+            .is_some_and(|b| Sha256::digest(b) == self.whole.clone().finalize());
+        if same {
+            Ok(())
+        } else {
+            Err("it was changed or removed since the series last wrote to it".to_owned())
+        }
+    }
+
     /// One line. What a write cut short left behind is taken off first.
     pub fn append(&mut self, kind: &str, data: Value, at_unix: f64) -> Result<(), String> {
         let path = self.folder.join(RECORD);
@@ -188,7 +209,10 @@ impl SeriesRecord {
             f.write_all(line.as_bytes())?;
             f.sync_data()
         };
-        write().map_err(|e| format!("{}: {e}", path.display()))?;
+        self.untouched(&path)
+            .and_then(|()| write().map_err(|e| e.to_string()))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        self.whole.update(line.as_bytes());
         self.lines += 1;
         self.bytes += line.len() as u64;
         self.last = sha;
@@ -204,6 +228,7 @@ impl SeriesRecord {
             lines: 0,
             bytes: 0,
             last: String::new(),
+            whole: Sha256::new(),
             decisions: 0,
             state: None,
         };
@@ -237,6 +262,7 @@ impl SeriesRecord {
             record.lines = n;
             record.bytes += line.len() as u64;
             record.last = sha.to_owned();
+            record.whole.update(line.as_bytes());
         }
         let (Some(prepared), Some(named)) = (prepared, state) else {
             return Err(unreadable(&path, "it holds no saved series"));

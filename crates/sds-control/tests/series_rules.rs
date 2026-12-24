@@ -2489,6 +2489,43 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// A record changed under a loaded series takes no more lines: one more would have made it look
+/// whole, over a file that is not.
+#[test]
+fn a_record_changed_while_the_series_is_loaded_takes_no_more_lines() {
+    let dir = scratch("changed-under");
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    let mut record = SeriesRecord::create(&dir, &r, &dir, 1.0).unwrap();
+    let file = record.folder().join("record.jsonl");
+    sign(&mut r, Phase::Series);
+    record.save(&r, 2.0).unwrap();
+    let whole = std::fs::read_to_string(&file).unwrap();
+    let first = whole.split_inclusive('\n').next().unwrap();
+    for (what, text) in [
+        ("edited", whole.replacen("A. Engineer", "B. Engineer", 1)),
+        ("shortened", first.to_owned()),
+        ("emptied", String::new()),
+        ("another", format!("{first}{first}")),
+    ] {
+        std::fs::write(&file, &text).unwrap();
+        let e = record.save(&r, 3.0).unwrap_err();
+        assert!(e.contains("was changed"), "{what}: {e}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{what}");
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(record.save(&r, 3.0).is_err());
+    // What a write cut short left at the end is not a change.
+    std::fs::write(&file, format!("{whole}{{\"n\"")).unwrap();
+    record.save(&r, 4.0).unwrap();
+    let folder = record.folder().to_path_buf();
+    // Read back, it is held to the same.
+    let mut again = SeriesRecord::open(&folder).unwrap().record;
+    again.save(&r, 5.0).unwrap();
+    std::fs::write(&file, &whole).unwrap();
+    assert!(again.save(&r, 6.0).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn a_number_is_given_as_a_file_gives_it_back() {
     let awkward: Vec<f64> = (1..2000).map(|k| (k as f64).sqrt() * 1e-7 / 3.0).collect();

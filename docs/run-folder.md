@@ -233,7 +233,8 @@ series is loaded, by a create that fails when the folder is there, so no series 
 A state is saved before a step is carried out and after it answers. When it cannot be written the step
 is not carried out and the series stops.
 
-`series.load` with `resume` checks every line, each against the one before it, and the last state
+Before a line is added, the file must still be the one the series wrote: with one that was edited,
+shortened or removed meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
 against its hash; an edited one is refused `record_altered`. A last line cut short by the service's
 end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
 out every hash again, or puts back a whole earlier copy of the folder, is not found out.
