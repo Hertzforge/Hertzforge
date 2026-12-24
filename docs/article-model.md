@@ -712,6 +712,22 @@ models, and says how to apply them. Every reader must refuse every one of its `c
 `writer_cases` are models whose figures are not their matrices' (Levels): a reader reads them, and a
 writer must refuse to write them.
 
+### Test Modules That Read One
+
+A test module that is wired to the model reads it through `hertzforge_article_model::adapt`, on its
+own lines. The modes are those of [mimo-random.md](mimo-random.md) and [random.md](random.md),
+"Starting From a Stored Model". Every module below can also store what it identified as a model.
+
+| Module | Modes | What the Model Replaces | What It Does Not |
+|---|---|---|---|
+| MIMO Random | Compare, Step, Start at Level | The identification: the response matrix, its coherence and its measured directions | The reference, the limits, the control loop and its corrections |
+| Random | Compare, Step, Start at Level | The identification: each control's and limit channel's response to the drive | The pre-run checks, the limits, the control loop and its corrections |
+| Mixed Mode | Compare, Step, Start at Level | The random part's identification, on the floor's lines | How the tones and narrowbands come in and are controlled: each tone's first drive is read from the response in force, as before |
+| TWR | Compare, Step | The identification behind the first drive | The plays, the corrections, the gate and the level schedule |
+
+In Random, Mixed Mode and TWR a model replaces an identification on the simulator only. On a hardware
+station those three compare with a model and store one.
+
 ### Versions
 
 A **minor** version only adds: optional members and arrays, none of which changes the meaning of

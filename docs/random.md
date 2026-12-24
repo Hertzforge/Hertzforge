@@ -112,5 +112,5 @@ figures; no hardware has run it.
 ### What Is Not Built
 
 The check cannot be asked for after a Random run, because the run gives its station back when it
-ends. What a run measured at its higher levels is not stored. The check compares responses at a low
+ends; a check before and after every module is a later piece. What a run measured at its higher levels is not stored. The check compares responses at a low
 level: it does not say that a test article is undamaged.

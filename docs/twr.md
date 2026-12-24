@@ -107,6 +107,57 @@ share, by its coherence.
   coherence and the bins the correction trusts on the Identification page; **Proceed** in the run
   bar goes on.
 
+### Starting From a Stored Model
+
+A stored model ([article-model.md](article-model.md)) can stand in for the identification, through
+the control service's `twr.model` messages, on the simulator. The screen does not offer it yet. On a
+hardware station a TWR test can store a model and compare with one, and it identifies for itself.
+Storing, loading, the check, its verdicts and what only a person may do are Random's: see
+[random.md](random.md), "Starting From a Stored Model".
+
+| Mode | What the Test Does |
+|---|---|
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and the run holds for nothing. |
+| Step | Makes the first drive from the model in place of the identification: the reference through the model's inverse, on the lines the model trusts. The plays, the corrections, the gate and the level schedule are the test's own. |
+
+**Start at Level is not offered**, and a load that asks for it is refused by name
+(`start_at_level_not_offered`). In Random it leaves out levels that are only climbed. A TWR level is
+not climbed: the drive is corrected at each until a play meets the gate, so leaving levels out would
+play the whole record near full level on a drive no play has judged. What a comparison at level would
+be for a transient is a design question that is still open.
+
+**The check burst** plays the identification's band-limited random, also in a test that identifies
+with a chirp, at the identification's drive or the drive the model was measured with, whichever is
+lower. Each of its four plays (three steps and the recording) is one start and one stop of the
+station, so each measures the output lag again. A TWR drive has to be right in time, and a model has
+the delay of the day it was measured: the delay between the model and the burst is fitted, and the
+model's phase is turned by it.
+
+**The lines** are the identification's own, set by its block length, and need not be the model's.
+Lines closer than the model's are read between them where every resonance is wide enough for the
+model's lines to hold it, and refused where one is not. Lines farther apart are averages of the
+model's, so the band has to lie inside the model's by about half of this test's line spacing at each
+end: a model whose band is exactly the test's is refused for a shorter block. A block of the length
+the model was stored with always fits it.
+
+On the simulator, a structure with resonances that soften as it responds, one shaker and one control
+replicated a record of 1 s (two decaying tones, 1 g peak) at -12 and -6 dB and then full level, with
+an identification of 4 s at 0.1 V rms. The times are the station's own. They include the check burst
+and leave out the time a run waited for a person.
+
+| Start | Start to First Play | First Drive, Peak | First Play, -12 dB | Second Play, -6 dB | First Play at Full Level |
+|---|---|---|---|---|---|
+| From scratch | 4.25 s | 0.111 V | 5.72 % | 1.44 % | 1.42 % |
+| Step | 53.75 s | 0.111 V | 2.15 % | 1.45 % | 1.42 % |
+
+The percentages are each play's rms error. **A model costs TWR time:** the check burst takes about
+50 s where this test's own identification takes 4 s. What it offers is a first drive from a model
+that was checked against the structure. The drive is as good as an identification's, not better: the
+difference on the first play is the structure still ringing from the excitation that came before,
+which that play's error takes in. These are simulator figures; no hardware has run it.
+
+The check before and after every module is a later piece: no check can be asked for after a TWR run.
+
 ## Control
 
 The **control law** panel lists the laws of the TWR world from the control service: the built-in law

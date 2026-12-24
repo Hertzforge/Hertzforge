@@ -1045,10 +1045,12 @@ and exposure (seconds, and each gauge's rms). Each of them is also an entry of k
 in `log.jsonl` as it is made. When the model was held, `results/identification_frf` and
 `results/identification_coherence` are the model's on this test's lines, the spectral
 matrices are the check burst's, and `results/identification` carries the model's hash in
-`held_model`. A Random run keeps no `results/identification`; its `identification_frf` and
-`identification_coherence` carry `held_model` themselves, and its spectral densities are the
-loop's own. The conversion keeps both `model` members in the run record, with the rest of
-the two files.
+`held_model`. A Random, Mixed Mode or TWR run keeps no `results/identification`; its
+`identification_frf` and `identification_coherence` carry `held_model` themselves, and
+its spectral densities, where it has any, are the loop's own. In a TWR run each play of
+a check burst is a shot of the streams with `what` `check_burst` and its `part`, from 0.
+The conversion keeps both `model` members in the run record, with the rest of the two
+files.
 
 On the analysis side the reference becomes a `Specification` with a record for each
 autospectrum and each cross term above the diagonal, the controlled channels' alarm and
