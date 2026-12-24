@@ -3389,7 +3389,12 @@ plain words. The holds are those of MIMO Random with these besides, on every set
 - A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
   since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
   beside it (`docs/article-model.md`, "The Check Ledger").
-- A burst that was ended early, `over_prediction`, waits for `acknowledge`. A person's word lets the
+- A response limit or the abort line of the test that is reached during a check burst cuts the
+  burst, `limit_reached`: Mixed Mode and TWR while it plays, Random at the end of the segment. TWR
+  has the response limit on the rms and no abort line for a burst. The check has what was driven
+  until then in `exposure`. A protection that ends the run during a burst writes the same finding,
+  and the next run holds for it.
+- A burst that was ended early, `over_prediction` or `limit_reached`, waits for `acknowledge`. A person's word lets the
   check be played again while bursts are left, and after the last lets the run identify in its own
   way. The entry written once the run takes the model is that person's.
 - Once no burst is left and none could be judged, `waiting` is `identify`: a person's

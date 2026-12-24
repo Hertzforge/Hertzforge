@@ -8,7 +8,7 @@
 //! drive and the corrections follow as they do after an identification.
 
 use super::{Advanced, TwrError, TwrService, TwrState};
-use crate::player::ReferencePlayer;
+use crate::player::{PlayWatch, ReferencePlayer};
 use crate::sysid::{Excitation, SysIdConfig, SysIdResult};
 use hertzforge_channel_table::ChannelRole;
 use hertzforge_dsp::check_burst::*;
@@ -186,7 +186,42 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
         .build_excitation(fs);
         self.player.measure_lag_afresh();
-        let Some(response) = self.play_excitation(&mut drive)? else {
+        let limit = self.config.limits.response_rms_limit;
+        let watch = PlayWatch {
+            target: &[],
+            band: f64::INFINITY,
+            debounce: usize::MAX,
+            peak: 0.0,
+            rms_limit: limit,
+        };
+        let from = self.station_frames;
+        let played = self.play_excitation(&mut drive, Some(&watch));
+        let cut = match &played {
+            Err(TwrError::Aborted(_)) => self.player.take_watch_trip().and_then(|t| t.rms),
+            // A station that does not watch its plays is read once they are over.
+            Ok(Some(y)) => Some(record_rms(y)).filter(|rms| limit.is_some_and(|l| *rms > l)),
+            _ => None,
+        };
+        if let Some((measured, limit)) = cut.zip(limit) {
+            let frames = (self.station_frames - from) as usize;
+            let of_drive = &drive[..frames.clamp(1, drive.len())];
+            let (drive_rms, channel) = (record_rms(of_drive), self.control_channel()?);
+            run.seconds += frames as f64 / fs;
+            let _ = self.player.stop();
+            self.player_armed = false;
+            return Ok(Some(BurstEnd::LimitReached {
+                limit: BurstLimit {
+                    channel_index: Some(channel),
+                    freq_hz: None,
+                    measured,
+                    limit,
+                },
+                drive_rms,
+                response_rms: vec![measured],
+                seconds: run.seconds,
+            }));
+        }
+        let Some(response) = played? else {
             return Ok(None);
         };
         run.seconds += drive.len() as f64 / fs;

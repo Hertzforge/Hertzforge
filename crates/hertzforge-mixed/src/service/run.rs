@@ -620,7 +620,7 @@ impl Runtime {
     ) -> Result<Ident, MixedError> {
         let shown = store.then_some((weights, trust));
         let max_lag = (MAX_LAG_S * self.fs) as usize;
-        let played = self.play_noise(vrms, frames, cancel, shown)?;
+        let played = self.play_noise(vrms, frames, cancel, shown, None)?;
         let (drive, resp) = (&played.drive, &played.controls);
         let ident = estimate_plant(
             drive, resp, weights, self.fs, self.nfft, self.band, max_lag, trust,
@@ -655,6 +655,7 @@ impl Runtime {
         frames: usize,
         cancel: &std::sync::atomic::AtomicBool,
         shown: Option<(&[f64], (f64, f64))>,
+        mut watch: Option<&mut super::held::LimitWatch>,
     ) -> Result<Played, MixedError> {
         let (lo, hi) = self.band;
         let width = (hi - lo) as f64 * self.df;
@@ -736,6 +737,11 @@ impl Runtime {
                 }
             }
             if cancel.load(std::sync::atomic::Ordering::Acquire) && !stopping {
+                self.step.random.go(0.0, ramp);
+                stopping = true;
+            }
+            // A response that has reached a limit ends the noise as a stop does.
+            if !stopping && watch.as_mut().is_some_and(|w| w.look(&resp, &lresp)) {
                 self.step.random.go(0.0, ramp);
                 stopping = true;
             }

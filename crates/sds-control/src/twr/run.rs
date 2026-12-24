@@ -1843,6 +1843,7 @@ impl Actor {
         if self.view.state == State::Finished {
             return;
         }
+        let tripped = trip.is_some();
         let after = self.after.take();
         // A stop during the check after the run ends the check: the test was complete.
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
@@ -1883,6 +1884,9 @@ impl Actor {
             frames_done,
             trip,
         });
+        if tripped {
+            self.seat.tripped(&message, self.burst_s, &*self.shared);
+        }
         self.seat.ended(self.burst_s);
         self.view.model = self.seat.json();
         self.set(State::Finished, phase);

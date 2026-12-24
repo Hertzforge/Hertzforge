@@ -2069,6 +2069,7 @@ impl Actor {
         if self.view.state == State::Finished {
             return;
         }
+        let tripped = trip.is_some();
         let after = self.after.take();
         let elapsed = match &after {
             Some(a) => a.elapsed,
@@ -2174,6 +2175,9 @@ impl Actor {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
         }
         self.svc = None;
+        if tripped {
+            self.seat.tripped(&message, burst_s, &*self.shared);
+        }
         self.seat.ended(burst_s);
         self.view.model = self.seat.json();
         if let Ok(mut r) = self.shared.ramp.lock() {

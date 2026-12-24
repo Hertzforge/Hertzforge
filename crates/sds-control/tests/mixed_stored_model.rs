@@ -245,3 +245,31 @@ async fn a_load_that_names_no_mode_costs_no_time() {
 async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
     stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&MIXED).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| c["limits"]["channels"] = stored_model::flat_limit(1, 1.0e-12);
+    let words = "reached its limit at";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&MIXED, limited, 8.0, words).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_protection_in_a_burst_holds_the_next_run() {
+    stored_model::a_protection_in_a_burst_holds_the_next_run(&MIXED).await;
+}
+
+/// Its own identification level put at full level on a tenth of the reference, a burst of the
+/// model's drive has resonances over the test's abort line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_line_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        for k in 0..2 {
+            c["parts"][0]["breakpoints"][k]["psd_g2_hz"] = json!(1e-5);
+        }
+        c["parts"][1]["amplitude_g"] = json!(0.01);
+        c["control"]["max_lines_out"] = json!(1);
+        c["control"]["pretest"]["level_db"] = json!(0);
+    };
+    let words = "reached the test's abort line";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&MIXED, limited, 60.0, words).await;
+}

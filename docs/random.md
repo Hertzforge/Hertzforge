@@ -111,6 +111,11 @@ gate, when one gain explains the change, when one gauge changed by more than noi
 came or went, or when it would read Changed on the model's own setup. No other check is taken while
 the run waits for a person, and an acknowledgment is refused while a burst plays.
 
+A response limit of the test, or its abort line, ends a burst too. The burst is judged against them
+at the end of each segment, as the identification is against its protections, and the run holds for a
+person. A channel's own abort ends the run, and the next run on the model holds. Mixed Mode cuts the
+burst while it plays.
+
 A hold carries over. Until a person has acknowledged it, the next run of any test that uses the
 model holds too, whatever its own check reads and whatever serial number is stated.
 

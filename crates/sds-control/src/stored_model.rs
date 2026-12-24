@@ -22,11 +22,12 @@ use hertzforge_article_model::hold::{
     Decision, Hold, HoldReason, Mode, Outcome, Reading as HoldReading, State, NO_LEDGER,
 };
 use hertzforge_article_model::ledger::{
-    Entry, Finding, Gauge, Judgment, Ledger, Pattern, SetupState, Verdict,
+    Action, ActionKind, CheckKind, Entry, Finding, Gauge, Judgment, Ledger, Pattern, SetupState,
+    Verdict,
 };
 use hertzforge_article_model::{refresh, ArticleModel, IdentityRecord, ModelError, Request, C64};
 use hertzforge_channel_table::{Channel, ChannelTable};
-use hertzforge_dsp::check_burst::CheckTimes;
+use hertzforge_dsp::check_burst::{BurstLimit, CheckTimes};
 use hertzforge_sdm::MatrixStack;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -665,24 +666,11 @@ impl Loaded {
     /// What a burst that was ended early is written down as: the gauge that read far over
     /// the model's prediction, and by how much.
     fn ended_by(&self, channel: u32, measured_rms: f64, predicted_rms: f64) -> Finding {
-        let all = self.test_gauges();
-        let at = all.iter().position(|g| g.0 == channel);
-        let (name, unit) = at.map_or_else(
-            || (format!("channel {channel}"), String::new()),
-            |i| {
-                let (_, label, unit) = &all[i];
-                (format!("channel {channel} ({label})"), format!("{unit} "))
-            },
-        );
+        let (name, unit) = self.gauge_words(channel);
         let gain = 20.0 * (measured_rms / predicted_rms).log10();
-        let gauge = at.and_then(|i| self.gauge_rows.get(i)).map(|r| Gauge {
-            channel: r.channel,
-            node: r.node,
-            direction: r.direction.clone(),
-        });
         Finding {
             pattern: Pattern::OverPrediction,
-            gauges: gauge.map(|g| vec![g]),
+            gauges: self.gauge_of(channel).map(|g| vec![g]),
             modes: None,
             gain_change_db: gain.is_finite().then_some(gain),
             delay_change_s: None,
@@ -690,6 +678,61 @@ impl Loaded {
                 "{name} read {measured_rms:.3} {unit}rms where the model predicts \
                  {predicted_rms:.3} {unit}rms, so the burst was ended early"
             )),
+        }
+    }
+
+    /// A channel by its own label, and its unit with a space after it.
+    fn gauge_words(&self, channel: u32) -> (String, String) {
+        let all = self.test_gauges();
+        all.iter().find(|g| g.0 == channel).map_or_else(
+            || (format!("channel {channel}"), String::new()),
+            |(_, label, unit)| (format!("channel {channel} ({label})"), format!("{unit} ")),
+        )
+    }
+
+    /// The model's gauge that a channel of the test is.
+    fn gauge_of(&self, channel: u32) -> Option<Gauge> {
+        let at = self.test_gauges().iter().position(|g| g.0 == channel)?;
+        self.gauge_rows.get(at).map(|r| Gauge {
+            channel: r.channel,
+            node: r.node,
+            direction: r.direction.clone(),
+        })
+    }
+
+    /// The finding of a burst that a limit of the test ended.
+    fn limited_by(&self, by: &BurstLimit) -> Finding {
+        let (measured, limit) = (by.measured, by.limit);
+        let note = match (by.channel_index, by.freq_hz) {
+            (Some(channel), Some(hz)) => {
+                let (name, unit) = self.gauge_words(channel);
+                let unit = unit.trim_end();
+                format!(
+                    "{name} reached its limit at {hz:.1} Hz, {measured:.3e} {unit}^2/Hz against \
+                     {limit:.3e}, so the burst was cut there"
+                )
+            }
+            (Some(channel), None) => {
+                let (name, unit) = self.gauge_words(channel);
+                format!(
+                    "{name} reached the test's response limit, {measured:.4} {unit}rms against \
+                     {limit:.4}, so the burst was cut there"
+                )
+            }
+            (None, _) => format!(
+                "the control response reached the test's abort line at {:.1} Hz, {measured:.3e} \
+                 against {limit:.3e}, so the burst was cut there",
+                by.freq_hz.unwrap_or(0.0)
+            ),
+        };
+        let gauge = by.channel_index.and_then(|c| self.gauge_of(c));
+        Finding {
+            pattern: Pattern::LimitReached,
+            gauges: gauge.map(|g| vec![g]),
+            modes: None,
+            gain_change_db: None,
+            delay_change_s: None,
+            note: Some(note),
         }
     }
 
@@ -871,12 +914,15 @@ impl Loaded {
     ) -> HoldReading {
         let short = self.named(&r.judged, |g| g.judged < MIN_JUDGED);
         let j = &r.judged.judgment;
+        let limited = j.sorting.iter().any(|f| f.pattern == Pattern::LimitReached);
+        let (limit_reached, over_prediction) = if limited { (over, None) } else { (None, over) };
         HoldReading {
             verdict: j.verdict,
             alarms: j.alarms(),
             one_gauge: self.named(&r.judged, |g| g.is_change),
             gauges_short: (!short.is_empty()).then_some(short),
-            over_prediction: over,
+            over_prediction,
+            limit_reached,
             not_judged: failed,
             would_read: r.would_read,
             as_the_model: self.reads_as_the_model(j),
@@ -1098,6 +1144,51 @@ impl<B> ModelRun<B> {
             starts: Vec::new(),
             cut_short_s: 0.0,
         }
+    }
+
+    /// A protection ended the run while a burst played: written down, and left open for the
+    /// next run, which holds until a person has looked. `None` when none was playing.
+    pub fn tripped(&mut self, words: &str, driven_s: f64, run: &ArmedRun) -> Option<Written> {
+        if self.hold.state() != State::Checking {
+            return None;
+        }
+        let kind = if self.hold.checking_after() {
+            CheckKind::AfterTest
+        } else {
+            CheckKind::BeforeTest
+        };
+        self.hold.ended();
+        let mut read = self.loaded.not_judged(Verdict::NotJudgedSetup);
+        read.judged.judgment.sorting = vec![Finding {
+            pattern: Pattern::LimitReached,
+            gauges: None,
+            modes: None,
+            gain_change_db: None,
+            delay_change_s: None,
+            note: Some(words.to_owned()),
+        }];
+        // What was read until then is not known.
+        let exposure = Exposure {
+            seconds: driven_s,
+            drive_rms: Vec::new(),
+            response_rms: Vec::new(),
+        };
+        self.last = Some((read, exposure));
+        let out = Outcome {
+            kind,
+            action: Action {
+                kind: ActionKind::StoppedForPerson,
+                child_model: None,
+                person: None,
+                note: Some(words.to_owned()),
+            },
+            repeat: false,
+            message: format!(
+                "A protection ended the run during the check burst. {words} The next run that \
+                 would use this model holds until a person acknowledges this with a reason."
+            ),
+        };
+        self.write(&out, run)
     }
 
     /// What the run does with a burst that is over. `take` is what the module takes the

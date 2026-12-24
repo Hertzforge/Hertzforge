@@ -277,6 +277,127 @@ pub enum BurstEnd {
         response_rms: Vec<f64>,
         seconds: f64,
     },
+    /// A response reached a limit of the test, so the burst was cut there.
+    LimitReached {
+        limit: BurstLimit,
+        /// What the drive and each response were over the part that was cut, rms.
+        drive_rms: f64,
+        response_rms: Vec<f64>,
+        seconds: f64,
+    },
+}
+
+/// A limit of the test that a response reached during a burst.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BurstLimit {
+    /// The limited channel; `None` is the controls together, against the abort line.
+    pub channel_index: Option<u32>,
+    /// The line it was reached at; `None` for a limit on the rms.
+    pub freq_hz: Option<f64>,
+    /// A density at that line, or an rms: the channel's own units.
+    pub measured: f64,
+    pub limit: f64,
+}
+
+/// Each response's own density while a burst plays, over the frames so far. Only new
+/// frames are transformed, so a look costs the same however long the burst is.
+#[derive(Debug, Clone)]
+pub struct BurstWatch {
+    window: Vec<f64>,
+    scale: f64,
+    at: usize,
+    frames: usize,
+    sums: Vec<Vec<f64>>,
+}
+
+/// How far over a ceiling chance alone takes a line, standard deviations.
+const LIMIT_CHANCE: f64 = 4.0;
+
+impl BurstWatch {
+    pub fn new(channels: usize, fs_hz: f64, nfft: usize) -> BurstWatch {
+        let window = crate::window::hann(nfft);
+        let power: f64 = window.iter().map(|w| w * w).sum();
+        BurstWatch {
+            scale: 2.0 / (fs_hz * power),
+            window,
+            at: 0,
+            frames: 0,
+            sums: vec![vec![0.0; nfft / 2 + 1]; channels],
+        }
+    }
+
+    /// The records begin again, at another level.
+    pub fn restart(&mut self) {
+        (self.at, self.frames) = (0, 0);
+        self.sums.iter_mut().flatten().for_each(|s| *s = 0.0);
+    }
+
+    /// Take in what the records hold beyond the last look. Whether there was a new frame.
+    pub fn add(&mut self, responses: &[&[f64]]) -> bool {
+        let nfft = self.window.len();
+        let length = responses.iter().map(|r| r.len()).min().unwrap_or(0);
+        let before = self.frames;
+        while self.at + nfft <= length {
+            for (sum, r) in self.sums.iter_mut().zip(responses) {
+                let x = &r[self.at..self.at + nfft];
+                let mean = x.iter().sum::<f64>() / nfft as f64;
+                let of = |(x, w): (&f64, &f64)| ((x - mean) * w, 0.0);
+                let mut f: Vec<_> = x.iter().zip(&self.window).map(of).collect();
+                fft_in_place(&mut f);
+                for (s, f) in sum.iter_mut().zip(&f) {
+                    *s += f.0 * f.0 + f.1 * f.1;
+                }
+            }
+            self.frames += 1;
+            self.at += (nfft / 2).max(1);
+        }
+        self.frames > before
+    }
+
+    /// The density of response `i` so far, one-sided, per line.
+    pub fn density(&self, i: usize) -> Vec<f64> {
+        let k = self.scale / self.frames.max(1) as f64;
+        self.sums[i].iter().map(|s| s * k).collect()
+    }
+
+    /// Whether `density` is over `ceiling` on more than `allowed` lines of `band`, by more
+    /// than chance takes a line on the frames so far, or over it by its mean. Answers the
+    /// line that is the furthest over, with what was measured and the ceiling. A line whose
+    /// ceiling is not finite has none.
+    pub fn over(
+        &self,
+        density: &[f64],
+        ceiling: &[f64],
+        band: (usize, usize),
+        allowed: usize,
+    ) -> Option<(usize, f64, f64)> {
+        if self.frames == 0 {
+            return None;
+        }
+        // The upper end of a mean of that many squared magnitudes, by the cube root rule.
+        let v = 2.0 / (9.0 * 2.0 * self.frames as f64);
+        let chance = (1.0 - v + LIMIT_CHANCE * v.sqrt()).powi(3);
+        let (mut lines, mut over, mut sum, mut worst) = (0usize, 0usize, 0.0, None);
+        for l in band.0..band.1.min(density.len()).min(ceiling.len()) {
+            let (m, c) = (density[l], ceiling[l]);
+            if !c.is_finite() || c < 0.0 || m <= 0.0 {
+                continue;
+            }
+            let ratio = m / c;
+            lines += 1;
+            sum += ratio;
+            over += usize::from(ratio > chance);
+            if worst.is_none_or(|(_, m, c)| ratio > m / c) {
+                worst = Some((l, m, c));
+            }
+        }
+        worst.filter(|_| over > allowed || sum >= lines as f64)
+    }
+}
+
+/// The rms of a record.
+pub fn record_rms(x: &[f64]) -> f64 {
+    (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt()
 }
 
 /// What one step of a burst says before the next is played.
@@ -396,6 +517,39 @@ mod tests {
             g_cc: vec![(e + r, 0.0)],
         };
         read_step(&s, (0, 1), &[predicted], noise).over.is_some()
+    }
+
+    #[test]
+    fn a_limit_is_met_as_soon_as_the_response_is_over_it_and_not_by_chance() {
+        let (fs, nfft) = (1024.0, 256);
+        let mut state = 7u64;
+        let mut noise = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1u64 << 31) as f64 * 2.0 - 1.0
+        };
+        let x: Vec<f64> = (0..nfft * 40).map(|_| noise()).collect();
+        // White, a third in square, over 512 Hz.
+        let (true_density, band) = (1.0 / 3.0 / 512.0, (10, 120));
+        let looks = |ceiling: f64, allowed: usize| {
+            let mut w = BurstWatch::new(1, fs, nfft);
+            let ceiling = vec![ceiling; 129];
+            (1..=40).find(|k| {
+                w.add(&[&x[..k * nfft]]);
+                w.over(&w.density(0), &ceiling, band, allowed).is_some()
+            })
+        };
+        assert_eq!(looks(true_density / 20.0, 0), Some(1), "in the first block");
+        assert_eq!(looks(true_density * 2.0, 0), None, "never by chance");
+        assert_eq!(looks(f64::INFINITY, 0), None);
+        assert!(looks(true_density / 1.3, 0).is_some(), "by its mean");
+        // The same density as the spectra a model is read by.
+        let mut w = BurstWatch::new(1, fs, nfft);
+        w.add(&[&x[..1000]]);
+        w.add(&[&x]);
+        let s = Spectra::of(&x, std::slice::from_ref(&x), &[1], 1, fs, nfft);
+        assert!((w.density(0)[20] / s.auto[20] - 1.0).abs() < 1e-12);
     }
 
     #[test]

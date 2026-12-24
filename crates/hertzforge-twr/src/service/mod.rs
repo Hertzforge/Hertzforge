@@ -578,7 +578,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.arm_player()?;
         let fs = self.player.fs_hz();
         let mut excitation = self.config.sysid.build_excitation(fs);
-        let Some(response) = self.play_excitation(&mut excitation)? else {
+        let Some(response) = self.play_excitation(&mut excitation, None)? else {
             return Ok(Advanced::Terminal(self.state));
         };
 
@@ -618,7 +618,11 @@ impl<P: ReferencePlayer> TwrService<P> {
     /// Play an identification's or a check burst's excitation once, held to the drive
     /// clip and both drive ceilings. The response, or `None` when a protection ended
     /// the run (the state then says so).
-    fn play_excitation(&mut self, excitation: &mut [f64]) -> Result<Option<Vec<f64>>, TwrError> {
+    fn play_excitation(
+        &mut self,
+        excitation: &mut [f64],
+        watch: Option<&PlayWatch<'_>>,
+    ) -> Result<Option<Vec<f64>>, TwrError> {
         // The drive clip protects the sysid pass too.
         let clipped = self.config.limits.apply_drive_clip(excitation);
         self.last_clipped_frac = if excitation.is_empty() {
@@ -636,7 +640,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             self.trip_with(t, None)?;
             return Ok(None);
         }
-        let played = match self.play_through(excitation, None) {
+        let played = match self.play_through(excitation, watch) {
             Err(TwrError::Aborted(message)) => {
                 let Some(t) = self.overload_trip() else {
                     return Err(TwrError::Aborted(message));
@@ -844,6 +848,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             band: self.config.limits.envelope_abort_frac * target_peak,
             debounce: self.config.limits.envelope_debounce_samples,
             peak: target_peak,
+            rms_limit: None,
         };
         let watched = self.closed.is_some().then_some(&watch);
         let achieved = match self.play_through(&drive, watched) {

@@ -23,6 +23,8 @@ pub(super) struct BurstRun {
     step: usize,
     /// Each channel's response the drive did not explain at the first step.
     noise: Vec<f64>,
+    /// The responses against the test's limits while the burst plays.
+    watch: BurstWatch,
     drive: Vec<f64>,
     responses: Vec<Vec<f64>>,
     segments: usize,
@@ -204,6 +206,7 @@ impl RandomService {
             predicted,
             step: 0,
             noise: Vec::new(),
+            watch: BurstWatch::new(m.channels.len(), self.loop_cfg.fs_hz, self.loop_cfg.nfft),
             drive: Vec::new(),
             responses: vec![Vec::new(); m.channels.len()],
             segments: 0,
@@ -246,6 +249,15 @@ impl RandomService {
             rec.extend(y);
         }
         run.drive.extend(drive);
+        if let Some(limit) = self.burst_limit(&mut run) {
+            self.suspend_plant();
+            return Ok(Some(BurstEnd::LimitReached {
+                limit,
+                drive_rms: record_rms(&run.drive),
+                response_rms: run.responses.iter().map(|r| record_rms(r)).collect(),
+                seconds: run.seconds,
+            }));
+        }
         let nfft = self.loop_cfg.nfft;
         let blocks = |samples: usize| (samples / (nfft / 2).max(1)).saturating_sub(1);
         if step_db.is_some() {
@@ -280,6 +292,36 @@ impl RandomService {
         }))))
     }
 
+    /// The limit that a response has reached in the burst so far: a limited channel's own
+    /// ceiling, or the controls' abort line at full level on as many lines as end a test.
+    fn burst_limit(&self, run: &mut BurstRun) -> Option<BurstLimit> {
+        let responses: Vec<&[f64]> = run.responses.iter().map(Vec::as_slice).collect();
+        if !run.watch.add(&responses) {
+            return None;
+        }
+        let watch = &run.watch;
+        let channels = self.identified_channels();
+        let at = |(l, measured, limit): (usize, f64, f64), channel_index| BurstLimit {
+            channel_index,
+            freq_hz: Some(l as f64 * self.df_hz),
+            measured,
+            limit,
+        };
+        let limited = self.cfg.limit_profiles.iter().find_map(|p| {
+            let i = channels.iter().position(|c| *c == p.channel_index)?;
+            let over = watch.over(&watch.density(i), &p.resp_ceiling, self.band, 0)?;
+            Some(at(over, Some(p.channel_index)))
+        });
+        limited.or_else(|| {
+            let controls = self.cfg.control.channels.len();
+            let each: Vec<Vec<f64>> = (0..controls).map(|i| watch.density(i)).collect();
+            let composite = self.composite_of(&each).ok()?;
+            let line = &self.envelope.as_ref()?.abort_hi;
+            let allowed = self.cfg.max_lines_out.max(1) - 1;
+            Some(at(watch.over(&composite, line, self.band, allowed)?, None))
+        })
+    }
+
     /// Look at a step's response before the next one: what the drive explains of it
     /// against the model's prediction, and what it does not explain against that
     /// prediction and what was there at the first step.
@@ -310,6 +352,7 @@ impl RandomService {
         }
         run.step += 1;
         run.drive.clear();
+        run.watch.restart();
         run.responses.iter_mut().for_each(Vec::clear);
         self.burst = Some(run);
         Ok(None)

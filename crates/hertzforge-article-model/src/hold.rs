@@ -117,6 +117,8 @@ pub struct Reading {
     pub gauges_short: Option<String>,
     /// A response read far over the model's prediction and ended the burst, in words.
     pub over_prediction: Option<String>,
+    /// A limit of the test that a response reached and that ended the burst, in words.
+    pub limit_reached: Option<String>,
     /// Why the burst could not be judged, in words, when it could not.
     pub not_judged: Option<String>,
     /// What a reading that was only compared would have read on the model's own setup.
@@ -533,7 +535,7 @@ impl<B> Hold<B> {
             (_, burst) => burst,
         };
         let left = self.bursts < MOST_BURSTS;
-        let ended_early = r.over_prediction.is_some();
+        let ended_early = r.over_prediction.is_some() || r.limit_reached.is_some();
         let mut kind = ActionKind::StoppedForPerson;
         let mut again = false;
         let message = match r.verdict {
@@ -543,6 +545,11 @@ impl<B> Hold<B> {
             }
             Verdict::NotJudgedBurst => {
                 "The burst could not be judged. Look at the setup and check again, or stop the run."
+            }
+            Verdict::NotJudgedSetup if r.limit_reached.is_some() => {
+                "A response reached a limit of the test, so the burst was cut there and nothing \
+                 was judged. Look at that gauge, the setup and the limit. The run holds until a \
+                 person acknowledges it with a reason, or stops it."
             }
             Verdict::NotJudgedSetup if ended_early => {
                 "The burst was ended early. Look at that gauge first: its sensitivity in the \
@@ -929,6 +936,9 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
     if r.alarms.resonance {
         out.push(resonance());
     }
+    if let Some(why) = &r.limit_reached {
+        out.push(("limit_reached", why.clone()));
+    }
     if let Some(why) = &r.over_prediction {
         out.push(("over_prediction", why.clone()));
     }
@@ -1003,6 +1013,7 @@ mod tests {
             one_gauge: "channel 2 (Arm)".into(),
             gauges_short: None,
             over_prediction: None,
+            limit_reached: None,
             not_judged: None,
             would_read: None,
             as_the_model: false,

@@ -1216,3 +1216,76 @@ async fn the_next_run_holds_for_it(b: &Bench, hash: &str) {
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_states(&c);
 }
+
+/// A response that reaches a limit of the test cuts the burst there, whatever the model
+/// predicts, and holds as a burst far over the prediction does. `limited` puts a limit under
+/// what the burst gives on the test, and `at_most_s` is a length no uncut burst has.
+pub async fn a_limit_reached_in_a_burst_cuts_it_and_holds(
+    kind: &'static Kind,
+    limited: impl Fn(&mut Value),
+    at_most_s: f64,
+    words: &str,
+) {
+    let b = Bench::new(kind, &words.replace([' ', '\''], "-"));
+    let hash = b.store(&b.original()).await;
+    let (mut c, mut a) = b.service_and_agent(&b.original()).await;
+    let mut config = (kind.config)();
+    limited(&mut config);
+    c.configure(config).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "limit_reached");
+    let said = m["hold"]["message"].as_str().unwrap();
+    assert!(said.contains(words), "{said}");
+    let check = &m["checks"][0];
+    let seconds = check["exposure"]["seconds"].as_f64().unwrap();
+    assert!(seconds > 0.0 && seconds < at_most_s, "{seconds} s: {check}");
+    let go_on = json!({"reason": "I looked at the limit"});
+    let e = a.not_done("model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    assert_holds(&mut c, &m).await;
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+    let first = b.ledger().remove(0);
+    assert_eq!(first["sorting"][0]["pattern"], "limit_reached", "{first}");
+    assert_eq!(first["time_at_level_s"], seconds, "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// A protection that ends the run while its burst plays leaves a hold for the next run.
+pub async fn a_protection_in_a_burst_holds_the_next_run(kind: &'static Kind) {
+    let b = Bench::new(kind, "trip");
+    let hash = b.store(&b.original()).await;
+    let far = b.structure("far", StandardPlant::Modal4x4.build(), 1.0e4);
+    let mut c = b.service(&far).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    c.done("model.check", json!({})).await;
+    let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(s["end"]["outcome"], "aborted", "{s}");
+    let checks = s["model"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{s}");
+    assert!(checks[0]["exposure"]["seconds"].as_f64().unwrap() > 0.0);
+    assert_eq!(
+        s["model"]["check_seconds"], checks[0]["exposure"]["seconds"],
+        "counted once: {s}"
+    );
+    b.assert_states(&c);
+    let first = b.ledger().remove(0);
+    assert_eq!(first["sorting"][0]["pattern"], "limit_reached", "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// Two gauges as [`rows`] has them, the second a monitor.
+pub fn rows_with_a_monitor() -> Value {
+    let mut rows = rows();
+    rows[1]["role"] = json!("monitor");
+    rows
+}
+
+/// A limit on channel `channel`, flat over the band.
+pub fn flat_limit(channel: u32, ceiling: f64) -> Value {
+    json!([{"channel": channel, "kind": "response",
+            "rows": [{"freq_hz": BAND.0, "ceiling": ceiling}, {"freq_hz": BAND.1, "ceiling": ceiling}]}])
+}

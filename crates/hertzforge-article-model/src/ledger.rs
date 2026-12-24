@@ -138,7 +138,8 @@ impl Entry {
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
         use Verdict::{Changed, NotJudgedBurst, NotJudgedSetup};
-        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        let over =
+            |f: &Finding| matches!(f.pattern, Pattern::OverPrediction | Pattern::LimitReached);
         // A check after a run may stop for what changed since the one before it, which the
         // reading against the model need not show.
         let changed_in_run = self.kind == CheckKind::AfterTest
@@ -291,6 +292,9 @@ pub enum Pattern {
     GaugeNotJudged,
     /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
     OverPrediction,
+    /// A response reached a limit of the test during the burst, or a protection ended the run
+    /// there, and the burst was ended.
+    LimitReached,
 }
 
 /// A gauge of the model.

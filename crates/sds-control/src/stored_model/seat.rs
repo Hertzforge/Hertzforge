@@ -359,10 +359,23 @@ impl Seat {
         let after = m.hold.checking_after();
         let recorded = match &end {
             BurstEnd::Recorded(b) => Some(b.clone()),
-            BurstEnd::OverPrediction { .. } => None,
+            BurstEnd::OverPrediction { .. } | BurstEnd::LimitReached { .. } => None,
         };
         let (burst, take) = match end {
             BurstEnd::Recorded(b) => (Burst::Measured(Measured::of_burst(&b)), Some(b)),
+            BurstEnd::LimitReached {
+                limit,
+                drive_rms,
+                response_rms,
+                seconds,
+            } => {
+                let exposure = Exposure {
+                    seconds,
+                    drive_rms: vec![drive_rms],
+                    response_rms,
+                };
+                (Burst::Over(m.loaded.limited_by(&limit), exposure), None)
+            }
             BurstEnd::OverPrediction {
                 channel_index,
                 measured_rms,
@@ -510,6 +523,14 @@ impl Seat {
             );
         }
         true
+    }
+
+    /// A protection ended the run, in `words`: when a burst was playing, that is written and
+    /// holds the next run.
+    pub fn tripped(&mut self, words: &str, driven_s: f64, log: &dyn RunLog) {
+        if let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) {
+            written(m.tripped(words, driven_s, run), log);
+        }
     }
 
     /// The run has ended. `driven_s` is what the last burst begun has driven, for a run that

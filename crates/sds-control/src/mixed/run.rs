@@ -2016,6 +2016,7 @@ impl Actor {
         if self.view.state == State::Finished {
             return;
         }
+        let tripped = trip.is_some();
         let after = self.after.take();
         if outcome == "completed" && after.is_none() {
             let end = After {
@@ -2100,6 +2101,9 @@ impl Actor {
         // The release order: the service and the station go, then the end is said.
         self.svc = None;
         self.lock = None;
+        if tripped {
+            self.seat.tripped(&message, burst_s, &*self.shared);
+        }
         self.seat.ended(burst_s);
         self.view.model = self.seat.json();
         self.view.end = Some(End {

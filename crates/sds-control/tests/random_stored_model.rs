@@ -9,7 +9,8 @@ mod support;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use support::stored_model::{
-    self, identity, start_and_check, wait, Bench, Kind, Seated, BAND, FS, NPTS,
+    self, flat_limit, identity, rows_with_a_monitor, start_and_check, wait, Bench, Kind, Seated,
+    BAND, FS, NPTS,
 };
 use support::{logged, record_log};
 
@@ -49,6 +50,19 @@ static RANDOM: Kind = Kind {
     under_way: &["sysid", "engaged", "full_level", "awaiting_review"],
     state: "randomState",
     starts_at_level: true,
+};
+
+/// The same, with the second gauge a monitor that a limit nothing reaches is on.
+fn limited() -> Value {
+    let mut c = config();
+    c["limits"] = flat_limit(2, 1.0e6);
+    c
+}
+
+static LIMITED: Kind = Kind {
+    config: limited,
+    rows: rows_with_a_monitor,
+    ..RANDOM
 };
 
 /// What a run came to: seconds of the station's clock from the start to full level, and
@@ -219,4 +233,27 @@ async fn a_load_that_names_no_mode_costs_no_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
     stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    // Random reads its responses at the end of each segment, 8 s here.
+    let limited = |c: &mut Value| c["limits"] = flat_limit(2, 1.0e-12);
+    let words = "reached its limit at";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&LIMITED, limited, 8.5, words).await;
+}
+
+/// Its own identification level put at full level on a tenth of the reference, a burst of the
+/// model's drive has resonances over the test's abort line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_line_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        for k in 0..2 {
+            c["profile"]["breakpoints"][k]["psd_g2_hz"] = json!(1e-5);
+        }
+        c["control"]["max_lines_out"] = json!(1);
+        c["control"]["pretest"]["level_db"] = json!(0);
+    };
+    let words = "reached the test's abort line";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&RANDOM, limited, 60.0, words).await;
 }

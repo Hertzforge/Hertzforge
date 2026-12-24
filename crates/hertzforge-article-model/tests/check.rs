@@ -280,6 +280,7 @@ fn the_names_are_the_ledgers() {
         Pattern::Unsorted,
         Pattern::GaugeNotJudged,
         Pattern::OverPrediction,
+        Pattern::LimitReached,
     ];
     assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [

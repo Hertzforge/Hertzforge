@@ -431,3 +431,17 @@ async fn a_plain_run_between_two_tests_ends_what_a_check_said() {
 async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
     stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&TWR).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        c["limits"]["response_rms_limit"] = json!(0.0001);
+    };
+    let words = "reached the test's response limit";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&TWR, limited, 8.0, words).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_protection_in_a_burst_holds_the_next_run() {
+    stored_model::a_protection_in_a_burst_holds_the_next_run(&TWR).await;
+}

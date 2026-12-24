@@ -338,6 +338,9 @@ pub struct PlayWatch<'a> {
     pub debounce: usize,
     /// The target's peak, for the worst fraction.
     pub peak: f64,
+    /// The most the whole record's rms may be, control units: the play is cut once what was
+    /// read alone brings it there.
+    pub rms_limit: Option<f64>,
 }
 
 /// Where a watched play was cut short.
@@ -349,6 +352,8 @@ pub struct WatchTrip {
     pub samples: usize,
     /// The worst `|response - target| / peak` over what was read.
     pub worst_frac: f64,
+    /// The response's rms over what was read, when that is what reached its limit.
+    pub rms: Option<f64>,
 }
 
 fn hal_err(e: HalError) -> TwrError {
@@ -994,6 +999,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let cancel = Arc::clone(&self.cancel);
         let mut consec = 0usize;
         let mut worst = 0.0f64;
+        let mut square = 0.0f64;
         let mut tripped: Option<WatchTrip> = None;
         let ranges = &self.ranges;
         let mut overload: Option<InputOverload> = None;
@@ -1031,6 +1037,18 @@ impl<B: Backend> BackendReferencePlayer<B> {
                         }
                     }
                 }
+                if let Some(limit) = watch.and_then(|w| w.rms_limit) {
+                    square += raw[first..].iter().map(|y| y * y).sum::<f64>();
+                    if tripped.is_none() && square > limit * limit * drive.len() as f64 {
+                        tripped = Some(WatchTrip {
+                            at_sample: raw.len(),
+                            samples: 0,
+                            worst_frac: 0.0,
+                            rms: Some((square / raw.len().max(1) as f64).sqrt()),
+                        });
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
                 if let Some(w) = watch {
                     for (i, y) in raw.iter().enumerate().skip(first) {
                         let Some(j) = i.checked_sub(lag) else {
@@ -1050,6 +1068,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
                                     at_sample: j,
                                     samples: consec,
                                     worst_frac: 0.0,
+                                    rms: None,
                                 });
                                 cancel.store(true, Ordering::Relaxed);
                             }
@@ -1101,6 +1120,11 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 stopped.map_err(hal_err)?;
                 let t = tripped.expect("checked");
                 self.watch_trip = Some(t);
+                if let Some(rms) = t.rms {
+                    return Err(TwrError::Aborted(format!(
+                        "response rms {rms:.4} over the limit during the play"
+                    )));
+                }
                 return Err(TwrError::Aborted(format!(
                     "response envelope abort during the play: |error| over the abort band for \
                      {} consecutive samples (at sample {})",
