@@ -291,6 +291,32 @@ impl Ending {
 mod tests {
     use super::*;
 
+    /// The tone is cut at each sample of its period, and faded out over 2000 samples.
+    /// RED-MUTATION: look for the step only after the last loud sample, and this reds.
+    #[test]
+    fn the_step_at_a_stop_is_what_the_output_was_cut_from() {
+        let quiet = Quiet {
+            mean: 0.0,
+            rms: 0.0,
+            peak: 0.0,
+        };
+        let tone = |k: usize| 0.5 * (TAU * k as f64 / PERIOD as f64).sin();
+        let steepest = 0.5 * TAU / PERIOD as f64;
+        let (from, len) = (10 * PERIOD, 60_000);
+        for cut in from + PERIOD..from + 2 * PERIOD {
+            let v: Vec<f64> = (0..len)
+                .map(|k| if k < cut { tone(k) } else { 0.0 })
+                .collect();
+            let step = Ending::of(&v, from, &quiet, 0.5).step_v;
+            let wanted = tone(cut - 1).abs().max(steepest);
+            assert!((step - wanted).abs() < 1e-3, "{cut}: {step}, not {wanted}");
+        }
+        let v: Vec<f64> = (0..len)
+            .map(|k| tone(k) * (1.0 - k.saturating_sub(from) as f64 / 2000.0).max(0.0))
+            .collect();
+        assert!(Ending::of(&v, from, &quiet, 0.5).step_v < 0.01);
+    }
+
     /// RED-MUTATION: give two voices one step, and this reds.
     #[test]
     fn no_voice_is_taken_for_another() {
