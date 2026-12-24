@@ -54,6 +54,21 @@ def rows(text):
     return [dict(zip(lines[0], line, strict=True)) for line in lines[2:]]
 
 
+def test_a_policy_without_its_basis_or_date_is_reported(folder):
+    """The control service loads such a policy, and the report of its series ended in a
+    KeyError."""
+    about = rows(sections(folder)['The Series'])
+    assert {r['Item']: r['Value'] for r in about}['Policy'].count(', ') == 2
+
+    def bare(held, lines):
+        for name in ('basis', 'at'):
+            del held['given']['policy'][name]
+
+    rewrite(folder, bare)
+    about = rows(sections(folder)['The Series'])
+    assert {r['Item']: r['Value'] for r in about}['Policy'] == 'by A. Engineer'
+
+
 def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_released(folder):
     said = sections(folder)
     assert list(said) == ['The Series', 'The Article Model', 'Signatures', 'Tailored Revisions',

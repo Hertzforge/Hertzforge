@@ -226,7 +226,9 @@ def build(series: dict[str, Any]) -> Report:
                 ('Series', given['name']), ('Design', given['design']), ('Unit', given['unit']),
                 ('Outcome', outcome),
                 ('Tests', ', '.join(tests)),
-                ('Policy', f'{policy["basis"]}, by {policy["by"]}, {policy["at"]}'),
+                # The control service asks a policy for its writer, not its basis or its date.
+                ('Policy', ', '.join(str(part) for part in (
+                    policy.get('basis'), f'by {policy["by"]}', policy.get('at')) if part)),
                 ('Digest', series['digest']),
                 ('Loaded', _time(series['opened'])), ('Last saved', _time(series['saved'])),
                 *(('Taken up again', f'{_who(r["by"])}, {_time(r["at_unix"])}')
