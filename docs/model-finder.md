@@ -211,6 +211,9 @@ A burst is a short average, so each of these is read with the scatter of the fra
 - A resonance counts as moved only where the measured response differs from the prediction near it; as
   turned back only from a quarter of its bound; as appeared or gone only when the response there changed
   by more than a peak may.
+- A resonance that the averages are too few to fit, most often a low one inside its own dip, is still judged. The size of the
+  response around it says how far a resonance of its known damping would have to move to explain what the prediction missed.
+  Where that is over the bound, and explains it far better than any shift within, the step is abrupt.
 
 **A change during the burst.** A burst's average mixes what came before a change with what came after,
 and a change near the end hardly shows in it. So the parts of the burst are also held against each other. At

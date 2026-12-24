@@ -260,6 +260,56 @@ fn scatter_at(step: &Step<'_>, f_hz: f64) -> f64 {
     row.iter().copied().fold(0.0, f64::max)
 }
 
+/// How far a listed resonance moved, as a fraction of its frequency, where the averages were too
+/// few to fit it: the shift of a resonance of its damping that explains best what the prediction
+/// missed around it. `None` unless a shift over `bound` explains it far better than any within.
+///
+/// A burst drives an article least in the dips over its resonances, so a low one with few lines
+/// can be lost in the scatter there while its shift is still plain in the size of the response.
+fn unfitted_shift(step: &Step<'_>, r: &Resonance, bound: f64) -> Option<f64> {
+    // What the shape of one resonance leaves out of a real response, dB.
+    const ROUGH_DB: f64 = 1.0;
+    // The gain in the sum of squares that scatter does not reach.
+    const SURE: f64 = 25.0;
+    const STEPS: i32 = 60;
+    let next = step.resonances.iter().filter(|o| o.mode != r.mode);
+    let next = next.map(|o| (o.f_hz - r.f_hz).abs());
+    let widest = r.f_hz * (3.0 * r.damping_ratio + bound);
+    let reach = next.fold(widest, |w, gap| w.min(0.5 * gap));
+    let lines: Vec<usize> = (0..step.band.1 - step.band.0)
+        .filter(|l| ((step.band.0 + l) as f64 * step.df_hz - r.f_hz).abs() <= reach)
+        .collect();
+    if lines.len() < 5 {
+        return None;
+    }
+    let size = |f: f64, at: f64| {
+        let u = f / at;
+        (1.0 - u * u).hypot(2.0 * r.damping_ratio * u)
+    };
+    let left = |shift: f64| -> f64 {
+        let of_line = |&l: &usize| {
+            let f = (step.band.0 + l) as f64 * step.df_hz;
+            let expected = 20.0 * (size(f, r.f_hz) / size(f, r.f_hz * (1.0 + shift))).log10();
+            let row = l * step.controls..(l + 1) * step.controls;
+            row.filter(|&k| step.error_db[k].is_finite())
+                .map(|k| {
+                    (step.error_db[k] - expected).powi(2)
+                        / (step.scatter_db[k].powi(2) + ROUGH_DB * ROUGH_DB)
+                })
+                .sum::<f64>()
+        };
+        lines.iter().map(of_line).sum()
+    };
+    let shifts = (-STEPS..=STEPS).map(|k| 3.0 * bound * f64::from(k) / f64::from(STEPS));
+    let tried: Vec<(f64, f64)> = shifts.map(|s| (s, left(s))).collect();
+    let least = |inside: bool| {
+        let of = tried.iter().filter(|(s, _)| (s.abs() <= bound) == inside);
+        of.copied().min_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    let (within, (shift, over)) = (least(true)?.1, least(false)?);
+    (over <= 0.5 * within && within - over > SURE).then_some(shift)
+}
+
 /// Give the verdict on a step.
 pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
     let many = if step.first {
@@ -346,7 +396,20 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
         .filter(|s| seen(step, s, &within, bands.as_predicted_db))
         .collect();
     let counted = |s: &&&ResonanceShift| s.moved == Some(true);
-    let share_of_bound = shifts.iter().filter(counted).map(share).fold(0.0, f64::max);
+    // The resonances of the list that the reading says nothing of.
+    let unread = step.resonances.iter().filter(|r| {
+        let gone = &step.reading.resonances_gone;
+        during.is_none() && moved(r.mode).is_none() && gone.iter().all(|g| g.mode != r.mode)
+    });
+    let lost: Vec<(u32, f64)> = unread
+        .filter_map(|r| unfitted_shift(step, r, shift_bound).map(|s| (r.mode, s)))
+        .collect();
+    let share_of_bound = shifts
+        .iter()
+        .filter(counted)
+        .map(share)
+        .chain(lost.iter().map(|(_, s)| s.abs() / shift_bound))
+        .fold(0.0, f64::max);
 
     // A resonance that went most of the way a step may take it is a change, however
     // little it does to the rms.
@@ -378,6 +441,12 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             reasons.push(Reason::ResonanceGone {
                 mode: r.mode,
                 f_hz: r.f_hz,
+            });
+        }
+        for (mode, shift) in lost {
+            reasons.push(Reason::ShiftOverBound {
+                mode,
+                percent: 100.0 * shift,
             });
         }
         for s in shifts.iter().filter(counted) {
@@ -451,7 +520,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hertzforge_article_model::header::{ResonanceAppeared, ThirdOctave};
+    use hertzforge_article_model::header::{ResonanceAppeared, ResonanceGone, ThirdOctave};
 
     const LINES: usize = 400;
 
@@ -596,6 +665,64 @@ mod tests {
         let v = given_with(5.0, false, 0.0, 0.3, 0.3, 0.3, 0);
         assert_eq!(v.verdict, Verdict::NotJudged);
         assert!(matches!(v.reasons[..], [Reason::TooMuchScatter { .. }, ..]));
+    }
+
+    /// A resonance the averages can not fit is judged by what the prediction missed around it.
+    #[test]
+    fn a_resonance_that_could_not_be_fitted_is_still_judged() {
+        let size = |f: f64, at: f64| {
+            let u = f / at;
+            (1.0 - u * u).hypot(2.0 * 0.01 * u)
+        };
+        let with = |percent: f64, scatter: f64, gone: bool| {
+            let at = 200.0 * (1.0 + percent / 100.0);
+            let errors: Vec<f64> = (1..=LINES)
+                .map(|f| 20.0 * (size(f as f64, 200.0) / size(f as f64, at)).log10())
+                .collect();
+            let (before, after) = sizes(&errors);
+            let mut said = reading(0.0);
+            said.resonance_shifts.clear();
+            if gone {
+                said.resonances_gone.push(ResonanceGone {
+                    mode: 1,
+                    f_hz: 200.0,
+                });
+            }
+            judge(
+                &Step {
+                    first: false,
+                    band: (1, LINES + 1),
+                    df_hz: 1.0,
+                    controls: 1,
+                    error_db: &errors,
+                    scatter_db: &vec![scatter; LINES],
+                    size: (&before, &after),
+                    reading: &said,
+                    resonances: &mode(),
+                    last_way: &[],
+                    coherence: (&[0.99], &[0.98]),
+                    within: None,
+                },
+                &VerdictBands::default(),
+            )
+        };
+        let moved = |v: &StepVerdict| {
+            let of = |r: &Reason| match r {
+                Reason::ShiftOverBound { percent, .. } => Some(*percent),
+                _ => None,
+            };
+            v.reasons.iter().find_map(of)
+        };
+        for percent in [-3.0, 3.0] {
+            let v = with(percent, 0.5, false);
+            assert_eq!(v.verdict, Verdict::Abrupt, "{v:?}");
+            assert!((moved(&v).unwrap() - percent).abs() < 0.2, "{v:?}");
+            assert!((v.share_of_bound - 1.5).abs() < 0.1, "{v:?}");
+        }
+        // Inside the bound, in too much scatter to tell, and where the reading has spoken.
+        assert_eq!(moved(&with(-1.5, 0.5, false)), None);
+        assert_eq!(moved(&with(-3.0, 20.0, false)), None);
+        assert_eq!(moved(&with(-3.0, 0.5, true)), None);
     }
 
     /// Two sets of resonances in one average have no resonance of their own to name.
