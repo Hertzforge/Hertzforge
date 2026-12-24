@@ -73,6 +73,7 @@ impl stored_model::TestSetup for Setup {
             reference_rms: vec![rms; controls.len()],
             controls,
             limits: on.limits,
+            monitors: on.monitors,
             drives: on.drives,
             grid: ModuleGrid {
                 df_hz: df,

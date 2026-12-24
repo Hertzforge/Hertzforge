@@ -78,6 +78,11 @@ struct Outcome {
     end: Value,
 }
 
+/// Fast enough for a test and slow enough for its live frames: they are sent five times a
+/// second of the clock, and a simulator that is not held back is through its 24 s at full
+/// level before the next one.
+const PACED: f64 = 40.0;
+
 async fn finish(c: &mut Seated) -> Outcome {
     let end = wait(c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
@@ -111,7 +116,8 @@ async fn finish(c: &mut Seated) -> Outcome {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_structure_goes_on_to_full_level_from_the_model() {
-    let b = Bench::new(&MIXED, "same");
+    let mut b = Bench::new(&MIXED, "same");
+    b.speed = PACED;
     let structure = b.original();
     let hash = b.store(&structure).await;
 
@@ -282,4 +288,68 @@ async fn compare_stops_for_a_review_when_one_gauge_disagrees() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_says_how_far_it_is_while_it_plays() {
     stored_model::a_burst_says_how_far_it_is_while_it_plays(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
+    stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| c["limits"]["channels"] = stored_model::flat_limit(1, 1.0e-6);
+    let words = "reached its limit at";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&MIXED, limited, 30.0, words).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_protection_in_a_burst_holds_the_next_run() {
+    stored_model::a_protection_in_a_burst_holds_the_next_run(&MIXED).await;
+}
+
+/// Its own identification level put at full level on a tenth of the reference, a burst of the
+/// model's drive has resonances over the test's abort line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_line_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        for k in 0..2 {
+            c["parts"][0]["breakpoints"][k]["psd_g2_hz"] = json!(1e-5);
+        }
+        c["parts"][1]["amplitude_g"] = json!(0.01);
+        c["control"]["max_lines_out"] = json!(1);
+        c["control"]["pretest"]["level_db"] = json!(0);
+    };
+    let words = "reached the test's abort line";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&MIXED, limited, 60.0, words).await;
+}
+
+/// The same, with the second gauge a monitor.
+static MONITORED: Kind = Kind {
+    rows: stored_model::rows_with_a_monitor,
+    ..MIXED
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_that_changed_is_named_and_holds() {
+    stored_model::a_monitor_that_changed_is_named_and_holds(&MONITORED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked() {
+    stored_model::a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(&MONITORED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_word_without_a_typed_name_is_refused() {
+    stored_model::a_word_without_a_typed_name_is_refused(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
+    stored_model::a_gauge_is_named_only_when_it_stands_apart_from_the_others(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
+    stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&MIXED).await;
 }

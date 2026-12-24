@@ -3264,10 +3264,10 @@ grid; the run state's `grid` is the one the run uses once it arms.
 | `random.state` | `{}` | any | state |
 | `random.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `random.model.store` | `{"path","identity"}` | after system identification | `{"model"}` |
-| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `random.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `random.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `random.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 A run is live while it is armed, running, holding for review or stopping. "state" in the
 Result column is the `random.state` object below.
@@ -3414,7 +3414,24 @@ time. The holds are those of MIMO Random with these besides, on every setup:
 - The state's `open_holds` has those of every model that was loaded on the same channels, each with
   the `path` of its model, whether or not this run uses a model. It is as the run was configured,
   and left out when there are none. It holds nothing by itself; a log line says each too.
-- A burst that was ended early, `over_prediction`, waits for `acknowledge`. A person's word lets the
+- A ledger that cannot be used (`history.problem`) holds the run the same way, `ledger_unusable`,
+  since a hold may be missed. A person's acknowledgment starts a new ledger; the old file is kept
+  beside it (`docs/article-model.md`, "The Check Ledger").
+- `operator` is the person's own name, typed for that word: needed by `acknowledge`, and by a load
+  with `untouched`, since that person answers for the checks that follow and for a refresh that one
+  of them stores. Without a name that can be read the call is refused `no_name`; the seat's name does
+  not do. `acknowledged` is `{"by","seat","at_unix","reason"}`. The ledger's `person` and
+  `declared_by` have the name and the seat, `Robin Person at Shell (controller)`.
+- A check reads the controls, the limit channels and every enabled monitor that the model holds. The
+  model's `not_checked` has the others, `[{"channel","label"}]`: a model without them is still of the
+  same setup, and each check names them with a `gauge_not_judged` finding and in its message. A
+  stored model holds each monitor that has a node and direction of its own and that answered.
+- A response limit or the abort line of the test that is reached during a check burst cuts the
+  burst, `limit_reached`: Mixed Mode and TWR while it plays, Random at the end of the segment. TWR
+  has the response limit on the rms and no abort line for a burst. The check has what was driven
+  until then in `exposure`. A protection that ends the run during a burst writes the same finding,
+  and the next run holds for it.
+- A burst that was ended early, `over_prediction` or `limit_reached`, waits for `acknowledge`. A person's word lets the
   check be played again while bursts are left, and after the last lets the run identify in its own
   way. The entry written once the run takes the model is that person's.
 - In `compare` a change does not hold the run. One gauge that disagrees by itself does: the run's
@@ -3905,7 +3922,7 @@ each change of it:
 | `hold` | Why the last check left the run holding, `{"because","message"}`, or null. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge` (the `alarms`), `resonance` (one came or went), `over_prediction` (a response far over the model ended the burst), `setup_fault` and `burst_not_judged` |
 | `bursts` | Check bursts this run has `played`, and has `left` |
 | `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
-| `check_seconds` | How long the check bursts have driven the test article, s |
+| `check_seconds` | How long the check bursts have driven the test article, s. A burst that a stop, an abort or a limit cut short counts for the time it drove |
 | `acknowledged` | `{"by","reason"}` or null |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
 
@@ -6792,10 +6809,10 @@ are refused `shutting_down`; `mixed.hold`, `stop` and `abort` are not.
 | `mixed.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
 | `mixed.subscribe` | see "Mixed Mode Display" | any | as there |
 | `mixed.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `mixed.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `mixed.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mixed.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `mixed.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `mixed.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `mixed.state` object below. A run is live while it is armed,
 running, holding for review or stopping. `mixed.configure` replaces a run that is not live;
@@ -7521,10 +7538,10 @@ shutting down, `twr.arm`, `start`, `proceed`, `iterate`, `play` and `level` are 
 | `twr.plays` | `{"since"}` (optional, default 0) | any | `{"plays":[row...],"next"}` |
 | `twr.record` | `{"index","points"}` (`points` optional) | any | `{"play":row,"views"}` |
 | `twr.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
-| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured`, `blocked` | `{"model"}` |
+| `twr.model.load` | `{"path","content_hash","mode","level","identity","untouched","operator","check_after"}` | `configured`, `blocked` | `{"model"}` |
 | `twr.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `twr.model.check` | `{"recent"}` | `review`, `model_check` | state |
-| `twr.model.acknowledge` | `{"reason"}` | `review`, `model_check` | state |
+| `twr.model.acknowledge` | `{"reason","operator"}` | `review`, `model_check` | state |
 
 "state" in the Result column is the `twr.state` object below. A run is live while it is armed,
 running, holding for review, held by the coherence hold or stopping. `twr.configure` replaces a

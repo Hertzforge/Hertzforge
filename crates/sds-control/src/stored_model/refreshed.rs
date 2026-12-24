@@ -2,11 +2,11 @@
 //! and the second thing its checks are judged by
 //! ([`hertzforge_article_model::refresh`]).
 
-use super::{alarms_json, ledger_path, Loaded, Measured, Read};
+use super::{alarms_json, read_ledger, real_folder, Loaded, Measured, Read};
 use crate::protocol::MethodError;
-use hertzforge_article_model::hold::Reading;
+use hertzforge_article_model::hold::{HoldReason, Reading};
 use hertzforge_article_model::refresh::{all, Named};
-use hertzforge_article_model::{ArticleModel, Ledger};
+use hertzforge_article_model::ArticleModel;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -32,18 +32,17 @@ impl Refreshes {
     ) -> Refreshes {
         let path = &of.request.path;
         let mut found = Refreshes::default();
-        let Ok(ledger) = Ledger::read(&ledger_path(path)) else {
+        let Ok(Some(ledger)) = read_ledger(path, &of.content_hash) else {
             return found;
         };
-        if ledger.model != of.content_hash {
-            return found;
-        }
-        for named in all(&ledger, path) {
+        for named in all(&ledger, &real_folder(path)) {
             match named.read() {
                 Ok(m) => {
                     let on = read(&m, &named);
                     if let Some(mut on) = on.ok().filter(|on| on.covers(of)) {
                         (on.gates, on.standing) = (of.gates, of.standing.clone());
+                        // What the model does not hold is not checked, whatever a refresh has.
+                        on.left_out.clone_from(&of.left_out);
                         found.used = Some(Arc::new(Refresh { named, on }));
                         break;
                     }
@@ -75,7 +74,7 @@ impl Refreshes {
         &self,
         reading: Reading,
         measured: Option<&Measured>,
-        earlier_hold: Option<String>,
+        earlier_hold: Option<HoldReason>,
     ) -> (Reading, Option<Value>) {
         let read = self.used.as_ref().zip(measured);
         let read = read.and_then(|(r, m)| Some((r, r.on.judge(m).ok()?)));
@@ -87,8 +86,7 @@ impl Refreshes {
         let shown = json!({"seq": r.named.seq, "content_hash": r.named.content_hash,
                            "verdict": j.verdict, "would_read": would_read, "reading": j.reading,
                            "alarms": alarms_json(j)});
-        let mut since = r.on.reading(&read, None, None);
-        since.earlier_hold = earlier_hold;
+        let since = r.on.reading(&read, None, None, earlier_hold);
         let reading = reading.by_both(Some((&r.named, since)));
         let mut shown = shown;
         shown["decides"] = json!(reading.both.as_ref().is_some_and(|b| b.decides.is_some()));

@@ -22,7 +22,7 @@ TEXT = {
     'event_mixed_state': ('data', 'mixedState'),
     'request_mixed_model_store': ('params', 'mimoModelStoreParams'),
     'request_mixed_model_load': ('params', 'randomModelLoadParams'),
-    'request_mixed_model_acknowledge': ('params', 'mimoModelAcknowledgeParams'),
+    'request_mixed_model_acknowledge': ('params', 'randomModelAcknowledgeParams'),
     'event_mixed_model': ('data', 'mimoModelEvent'),
     'request_mixed_subscribe': ('params', 'mixedSubscribeParams'),
     'response_mixed_subscribe': ('result', 'mixedSubscribeResult'),

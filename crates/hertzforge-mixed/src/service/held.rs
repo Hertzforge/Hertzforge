@@ -9,7 +9,7 @@
 //! after an identification.
 
 use super::live::Ladder;
-use super::run::{lag_of, Ident, Played, Runtime, MAX_LAG_S};
+use super::run::{lag_of, Ident, LimitCtl, Played, Runtime, MAX_LAG_S};
 use super::status::{MixedEventKind, MixedOutcome, MixedPhase, MixedState};
 use super::{MixedError, MixedService};
 use crate::{line_grid, MixedConfig};
@@ -44,6 +44,57 @@ pub(super) struct StartAtLevel {
     /// The own schedule is back.
     given_up: bool,
     checks: Vec<StartCheck>,
+}
+
+/// The responses of a burst against the test's limits while it plays.
+pub(super) struct LimitWatch {
+    watch: BurstWatch,
+    /// Each limited channel's own ceiling.
+    ceilings: Vec<(u32, Vec<f64>)>,
+    /// The floor's abort line at full level, the weight of each control in it and the
+    /// lines that may be over it.
+    abort: Option<(Vec<f64>, Vec<f64>, usize)>,
+    band: (usize, usize),
+    df: f64,
+    pub(super) reached: Option<BurstLimit>,
+}
+
+impl LimitWatch {
+    /// Look at the records so far, the controls and then the limited channels. Whether one
+    /// has reached a limit.
+    pub(super) fn look(&mut self, controls: &[Vec<f64>], limits: &[Vec<f64>]) -> bool {
+        let records: Vec<&[f64]> = controls.iter().chain(limits).map(Vec::as_slice).collect();
+        if self.reached.is_some() || !self.watch.add(&records) {
+            return self.reached.is_some();
+        }
+        let (watch, df) = (&self.watch, self.df);
+        let at = |(l, measured, limit): (usize, f64, f64), channel_index| BurstLimit {
+            channel_index,
+            freq_hz: Some(l as f64 * df),
+            measured,
+            limit,
+        };
+        let mut limited = self.ceilings.iter().enumerate();
+        let limited = limited.find_map(|(i, (channel, ceiling))| {
+            let density = watch.density(controls.len() + i);
+            Some(at(
+                watch.over(&density, ceiling, self.band, 0)?,
+                Some(*channel),
+            ))
+        });
+        self.reached = limited.or_else(|| {
+            let (line, weights, allowed) = self.abort.as_ref()?;
+            let sum = weights.iter().sum::<f64>().max(1e-300);
+            let mut together = vec![0.0; line.len()];
+            for (i, w) in weights.iter().enumerate() {
+                for (t, d) in together.iter_mut().zip(watch.density(i)) {
+                    *t += w / sum * d;
+                }
+            }
+            Some(at(watch.over(&together, line, self.band, *allowed)?, None))
+        });
+        self.reached.is_some()
+    }
 }
 
 /// The drive and the responses of a run while a start at level compares them.
@@ -123,7 +174,7 @@ impl Compared {
 
 impl Runtime {
     /// The spectra of what was played from frame `from` on, the responses taken `lag`
-    /// frames later: the controls, then each limit channel that is not one.
+    /// frames later: the controls, then each limit channel that is not one, then the monitors.
     pub(super) fn spectra_of(&self, played: &Played, from: usize, lag: usize) -> Identified {
         let mut channels = self.controls.clone();
         let late = |y: &Vec<f64>| y[from + lag..].to_vec();
@@ -134,6 +185,8 @@ impl Runtime {
                 responses.push(late(y));
             }
         }
+        channels.extend(self.table.monitors_beyond(&channels));
+        responses.extend(played.monitors.iter().map(late));
         Identified {
             spectra: Spectra::of(
                 &played.drive[from..played.drive.len() - lag],
@@ -147,6 +200,28 @@ impl Runtime {
         }
     }
 
+    /// What a burst is watched by: every limited channel's ceiling and the floor's abort line.
+    fn burst_watch(&self, cfg: &MixedConfig) -> LimitWatch {
+        let of = |l: &LimitCtl| (l.channel_index, l.ceiling.clone());
+        let abort = cfg.floor().map(|f| {
+            let gain = 10f64.powf(f.abort_db.1 / 10.0);
+            let line = |t: &f64| if *t > 0.0 { t * gain } else { f64::INFINITY };
+            (
+                self.target.iter().map(line).collect(),
+                cfg.control.channels.iter().map(|c| c.weight).collect(),
+                cfg.limits.max_lines_out,
+            )
+        });
+        LimitWatch {
+            watch: BurstWatch::new(self.controls.len() + self.limits.len(), self.fs, self.nfft),
+            ceilings: self.limits.iter().map(of).collect(),
+            abort,
+            band: self.band,
+            df: self.df,
+            reached: None,
+        }
+    }
+
     /// The channels a stored model answers for, in order.
     fn model_channels(&self) -> Vec<u32> {
         let mut all = self.controls.clone();
@@ -155,6 +230,7 @@ impl Runtime {
                 all.push(l.channel_index);
             }
         }
+        all.extend(self.table.monitors_beyond(&all));
         all
     }
 
@@ -236,12 +312,33 @@ pub fn burst_plan(
         .collect();
     let test = at_full_level(m, &composite, &target, &ceilings, band, df_hz, crest);
     let (target_g, _, limit) = super::live::identification_level(cfg);
-    let caps = [
+    let mut caps = vec![
         (m.drive_vrms, BurstCap::Model),
         (target_g / (square / sum).sqrt(), BurstCap::Identification),
         (limit, BurstCap::DriveLimit),
     ];
-    noise.plan(m, &caps, test).ok_or_else(|| {
+    // Under what would cut it, too: see [`LimitWatch`].
+    for (channel, ceiling) in &ceilings {
+        let at = m.channels.iter().position(|c| c == channel);
+        let power = at.map(|i| {
+            m.h[i]
+                .iter()
+                .map(|h| h.0 * h.0 + h.1 * h.1)
+                .collect::<Vec<_>>()
+        });
+        caps.extend(power.and_then(|p| noise.under(&p, ceiling, 0)));
+    }
+    if let Some(f) = cfg.floor() {
+        let up = 10f64.powf(f.abort_db.1 / 10.0) / full;
+        let line = |t: &f64| if *t > 0.0 { t * up } else { f64::INFINITY };
+        let line: Vec<f64> = target.iter().map(line).collect();
+        caps.extend(noise.under(&composite, &line, cfg.limits.max_lines_out));
+    }
+    let held = |c: u32| {
+        cfg.control.channels.iter().any(|k| k.channel_index == c)
+            || ceilings.iter().any(|(k, _)| *k == c)
+    };
+    noise.plan(m, &caps, test, held).ok_or_else(|| {
         blocked(
             "the model predicts no response to its own drive, so no check burst can be made \
              from it",
@@ -282,6 +379,11 @@ impl MixedService {
         self.start.as_ref().is_some_and(|s| !s.given_up)
     }
 
+    /// What the last check burst begun has driven so far, seconds, also when it was cut short.
+    pub fn check_burst_seconds(&self) -> f64 {
+        self.burst_s
+    }
+
     fn fits(&self, m: &StoredResponse) -> Result<&Runtime, MixedError> {
         let rt = self.rt.as_deref().ok_or_else(|| blocked("not armed"))?;
         if !m.fits(&rt.model_channels(), rt.lines, rt.band) {
@@ -319,9 +421,12 @@ impl MixedService {
         let fs = self.fits(m)?.fs;
         let plan = burst_plan(&self.cfg, fs, m)?;
         let vrms = plan.drive.rms;
+        self.burst_s = 0.0;
         self.burst = Some(BurstRun {
             vrms,
-            predicted: plan.burst.iter().map(|b| b.rms).collect(),
+            predicted: (plan.burst.iter().enumerate())
+                .map(|(i, b)| m.predicts(i, b.rms))
+                .collect(),
             step: 0,
             noise: Vec::new(),
             seconds: 0.0,
@@ -364,8 +469,10 @@ impl MixedService {
         };
         let gain = 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let from = rt.step.frames;
-        let played = rt.play_noise(run.vrms * gain, hops, &cancel, None);
+        let mut watch = rt.burst_watch(&self.cfg);
+        let played = rt.play_noise(run.vrms * gain, hops, &cancel, None, Some(&mut watch));
         run.seconds += (rt.step.frames - from) as f64 / rt.fs;
+        self.burst_s = run.seconds;
         if let Some(t) = rt.take_step_trip() {
             let part = t.part.map(|i| self.cfg.parts[i].id.clone());
             self.latch_trip(t.kind, part);
@@ -385,6 +492,27 @@ impl MixedService {
             }
         };
         let rt = self.rt.as_mut().ok_or_else(|| blocked("not armed"))?;
+        if let Some(limit) = watch.reached {
+            let channels = rt.model_channels();
+            let monitors = channels.len() - played.monitors.len();
+            let of = |(k, c): (usize, &u32)| match rt.controls.iter().position(|k| k == c) {
+                Some(i) => &played.controls[i][..],
+                None if k >= monitors => &played.monitors[k - monitors][..],
+                None => {
+                    let i = rt.limits.iter().position(|l| l.channel_index == *c);
+                    i.map_or(&[][..], |i| &played.limits[i][..])
+                }
+            };
+            let records: Vec<&[f64]> = channels.iter().enumerate().map(of).collect();
+            return Ok(Some(BurstEnd::LimitReached {
+                limit,
+                drive_rms: record_rms(&played.drive),
+                response_rms: records.iter().map(|r| record_rms(r)).collect(),
+                drive_peak: peak_of(&played.drive),
+                response_peak: records.iter().map(|r| peak_of(r)).collect(),
+                seconds: run.seconds,
+            }));
+        }
         let lag = lag_of(
             &played.drive,
             &played.controls,

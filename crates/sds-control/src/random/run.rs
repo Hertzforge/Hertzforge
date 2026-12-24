@@ -1268,7 +1268,10 @@ impl Actor {
         svc.begin_check_burst(&response).map_err(|e| {
             refuse(
                 "wrong_state",
-                format!("The check burst was not played: {e}."),
+                format!(
+                    "The check burst was not played: {}.",
+                    stored_model::not_begun(e)
+                ),
             )
         })?;
         self.seat.begun();
@@ -1300,9 +1303,9 @@ impl Actor {
             return false;
         }
         let begun = match (self.seat.response(), self.svc.as_mut()) {
-            (Ok(response), Some(svc)) => {
-                svc.begin_check_burst(&response).map_err(|e| e.to_string())
-            }
+            (Ok(response), Some(svc)) => svc
+                .begin_check_burst(&response)
+                .map_err(stored_model::not_begun),
             _ => Err("the run has no station to play it on".into()),
         };
         if let Err(e) = begun {
@@ -1410,7 +1413,11 @@ impl Actor {
         }
     }
 
-    fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+    fn acknowledge_model(
+        &mut self,
+        reason: &str,
+        by: &stored_model::Signed,
+    ) -> Result<(), MethodError> {
         let live = self.view.state.is_live();
         let not_live = (!live).then(|| wrong_state(&self.view, "Acknowledging a check"));
         let burst = match self.seat.acknowledge(by, reason, not_live, &*self.shared)? {
@@ -2087,6 +2094,7 @@ impl Actor {
         if self.view.state == State::Finished {
             return;
         }
+        let tripped = trip.is_some();
         let after = self.after.take();
         let elapsed = match &after {
             Some(a) => a.elapsed,
@@ -2139,9 +2147,10 @@ impl Actor {
             )
         };
         // A stop during the check after the run ends the check: the test was complete.
+        let burst_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
         if cut_short {
-            self.seat.after_not_played();
+            self.seat.after_not_played(burst_s);
             let words = "the check after the run was stopped, and nothing of it is kept";
             self.shared.add_log_data("model", words, None);
         }
@@ -2191,7 +2200,10 @@ impl Actor {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
         }
         self.svc = None;
-        self.seat.ended();
+        if tripped {
+            self.seat.tripped(&message, burst_s, &*self.shared);
+        }
+        self.seat.ended(burst_s);
         self.view.model = self.seat.json();
         if let Ok(mut r) = self.shared.ramp.lock() {
             *r = None;

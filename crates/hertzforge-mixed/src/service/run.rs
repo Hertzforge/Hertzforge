@@ -118,7 +118,7 @@ pub(crate) struct Runtime {
     pub(crate) backend: Box<dyn Backend>,
     engine: Option<Engine>,
     /// The table the engine is built against (kept to rebuild it at engage).
-    table: hertzforge_channel_table::ChannelTable,
+    pub(super) table: hertzforge_channel_table::ChannelTable,
     sim: bool,
     n_in: usize,
     pub(crate) actual: ConfiguredActual,
@@ -246,6 +246,8 @@ pub(super) struct Played {
     pub(super) controls: Vec<Vec<f64>>,
     /// Each limit channel, the same.
     pub(super) limits: Vec<Vec<f64>>,
+    /// Each monitor that is neither, the same.
+    pub(super) monitors: Vec<Vec<f64>>,
 }
 
 impl Runtime {
@@ -402,6 +404,14 @@ impl Runtime {
                 sum: vec![0.0; lines],
                 frames: 0,
             });
+        }
+        let controls = cfg.control.channels.iter();
+        let mut read: Vec<u32> = controls.map(|c| c.channel_index).collect();
+        read.extend(cfg.limits.limit_profiles.iter().map(|l| l.channel_index));
+        for channel in table.monitors_beyond(&read) {
+            let slot = slot_of.get(&channel).copied();
+            step.mon_slots.extend(slot);
+            step.records.monitors.push(Vec::new());
         }
         let n_ctrl = cfg.control.channels.len();
         let depth = (cfg.control_dof / dof_per_frame()).ceil() as usize;
@@ -620,7 +630,7 @@ impl Runtime {
     ) -> Result<Ident, MixedError> {
         let shown = store.then_some((weights, trust));
         let max_lag = (MAX_LAG_S * self.fs) as usize;
-        let played = self.play_noise(vrms, frames, cancel, shown)?;
+        let played = self.play_noise(vrms, frames, cancel, shown, None)?;
         let (drive, resp) = (&played.drive, &played.controls);
         let ident = estimate_plant(
             drive, resp, weights, self.fs, self.nfft, self.band, max_lag, trust,
@@ -655,6 +665,7 @@ impl Runtime {
         frames: usize,
         cancel: &std::sync::atomic::AtomicBool,
         shown: Option<(&[f64], (f64, f64))>,
+        mut watch: Option<&mut super::held::LimitWatch>,
     ) -> Result<Played, MixedError> {
         let (lo, hi) = self.band;
         let width = (hi - lo) as f64 * self.df;
@@ -673,6 +684,7 @@ impl Runtime {
         let mut drive = Vec::with_capacity(need + lead);
         let mut resp: Vec<Vec<f64>> = vec![Vec::with_capacity(need + lead); self.ctl_buf.len()];
         let mut lresp: Vec<Vec<f64>> = vec![Vec::new(); self.limits.len()];
+        let mut mresp: Vec<Vec<f64>> = vec![Vec::new(); self.step.mon_slots.len()];
         let mut recorded = 0usize;
         let skip = ramp as usize + self.batch_frames();
         let mut stopping = false;
@@ -714,6 +726,9 @@ impl Runtime {
                         for (lc, lim) in lresp.iter_mut().zip(&r.limits) {
                             lc.push(lim[k]);
                         }
+                        for (mc, mon) in mresp.iter_mut().zip(&r.monitors) {
+                            mc.push(mon[k]);
+                        }
                     }
                 }
                 recorded += r.drive.len();
@@ -739,6 +754,11 @@ impl Runtime {
                 self.step.random.go(0.0, ramp);
                 stopping = true;
             }
+            // A response that has reached a limit ends the noise as a stop does.
+            if !stopping && watch.as_mut().is_some_and(|w| w.look(&resp, &lresp)) {
+                self.step.random.go(0.0, ramp);
+                stopping = true;
+            }
             if !stopping && drive.len() >= need {
                 self.step.random.go(0.0, ramp);
                 stopping = true;
@@ -760,6 +780,7 @@ impl Runtime {
             drive,
             controls: resp,
             limits: lresp,
+            monitors: mresp,
         })
     }
 
@@ -1555,6 +1576,7 @@ fn clear(r: &mut super::step::Records) {
         .iter_mut()
         .chain(r.residual.iter_mut())
         .chain(r.limits.iter_mut())
+        .chain(r.monitors.iter_mut())
     {
         v.clear();
     }

@@ -28,7 +28,7 @@ import type {
 	Request
 } from './types';
 import { CONTROL_TOPICS, dt9837StationOf, niStationOf } from './types';
-import type { MimoModelAcknowledgeParams, MimoModelEvent, MimoModelStoreParams, RandomModelCheckParams, RandomModelLoadParams } from './mimo';
+import type { MimoModelEvent, MimoModelStoreParams, RandomModelAcknowledgeParams, RandomModelCheckParams, RandomModelLoadParams } from './mimo';
 
 const golden = (name: string) => fileURLToPath(new URL(`../../../../schema/golden/${name}`, import.meta.url));
 const readBin = (name: string) => new Uint8Array(readFileSync(golden(name)));
@@ -76,7 +76,7 @@ describe('the stored-model messages of a Random test match their types', () => {
 	it('a check can rely on an earlier one, and the one after the run can renew the model', () => {
 		const load = readJson('request_random_model_load.json') as Request<RandomModelLoadParams>;
 		const store = readJson('request_random_model_store.json') as Request<MimoModelStoreParams>;
-		const ack = readJson('request_random_model_acknowledge.json') as Request<MimoModelAcknowledgeParams>;
+		const ack = readJson('request_random_model_acknowledge.json') as Request<RandomModelAcknowledgeParams>;
 		expect([load.method, load.params.mode, 'check_after' in load.params]).toEqual(['random.model.load', 'step', false]);
 		expect([store.method, store.params.path]).toEqual(['random.model.store', load.params.path]);
 		expect([ack.method, ack.params.reason.length > 0]).toEqual(['random.model.acknowledge', true]);

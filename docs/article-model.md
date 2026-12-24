@@ -354,7 +354,9 @@ mean square of the elements of `H_s`, before `V`, over all the gauges with the s
 drives and all complete lines (1 when that is zero). A line with no measured direction, or no stored
 response in one, is not judged. The delay `d` is the fit of the section Delay with `H_s V` for `P`
 and `H_m V` for `G_rd`, after any scaling and over the gauges compared, and is positive when the
-burst's response is the later. With no line to fit, nothing is taken out.
+burst's response is the later. With no line to fit, nothing is taken out. When the fit's strength is
+under 0.9 and leaving one gauge out brings it to 0.9 or more, the delay is the fit without that
+gauge, the one of greatest strength: a gauge turned round can otherwise cancel the rest.
 
 - **Third-octave bands** have centers `10^(k/10)` Hz and edges `10^((k - 1/2)/10)` and
   `10^((k + 1/2)/10)`. A band with fewer than five lines joins the next one up, and what is left at
@@ -404,6 +406,14 @@ The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`
 `current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
 gauge in `gauges_not_judged`, what would be current is drifted. A resonance that appeared or went is
 changed whatever the value is. `current_below` is not above `changed_above`.
+
+**Which gauge is blamed.** A change is one gauge's (`one_gauge`) only when it departs from what the
+other gauges did: no other gauge reads over the lower gate, and its worst band is at least 2 times
+that of any other gauge whose change is more than noise. A whole article that drifts slowly takes one
+gauge over the gate before the rest, and that gauge is not the finding: the change is the article's,
+sorted as one the gauges share, and it is drifted or changed by the gates above. When what they share
+is one gain, it is a fault of the setup. With one gauge there is nothing to compare it with, and
+nothing is blamed on it.
 
 ### Validity
 
@@ -774,8 +784,9 @@ absent is left out, by the rule under Conventions.
 ## The Check Ledger
 
 A project lists a model by its `content_hash` and keeps the model's ledger with that listing.
-The ledger is not in the model's folder, so a check never touches the model. It is one JSON
-object:
+The ledger is not in the model's folder, so a check never touches the model's own files. The control
+service keeps it beside the folder, as `<folder>.ledger.json`, the folder being the real one when it
+is reached by a link. It is one JSON object:
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -789,6 +800,20 @@ reordered. `seq` counts from 1 with no gaps. A program that replaces a stored le
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
 that is not the ledger's `model`.
+
+**The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
+an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
+`hertzforge-model-checked/1`, `model` the content hash, and `entries` how many the ledger now has. A
+mark that is another model's or cannot be read says that the model was used and that how often is not
+known; a program that adds an entry leaves it as it is. A folder with no mark and no ledger was never
+checked. The ledger cannot be used when it cannot be read, when it is of another model, when the
+folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
+one of the two that say the history is not known. A copy of the folder takes the mark along, so the
+ledger is copied with it, under the copy's name. From then on each has a ledger of its own.
+
+A run that would use a model whose ledger cannot be used holds for a person. The person's
+acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
+why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
 
 Each entry:
 
@@ -849,6 +874,7 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
 | `over_prediction` | That gauge or its setup: it read far over the model's prediction, and the burst was ended there. `gain_change_db` is by how much |
+| `limit_reached` | A response reached a limit or the abort line of the test during the burst, or a protection ended the run there. The burst was ended at once |
 
 Four findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and

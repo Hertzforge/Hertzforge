@@ -103,6 +103,9 @@ fn refusal(name: &'static str, message: impl Into<String>) -> Refusal {
 /// One reason a run holds after a check: its name on the wire, and in words.
 pub type HoldReason = (&'static str, String);
 
+/// The reason of a run that holds because the model's ledger cannot be used.
+pub const NO_LEDGER: &str = "ledger_unusable";
+
 /// What a burst came to.
 #[derive(Debug, Clone)]
 pub struct Reading {
@@ -114,6 +117,8 @@ pub struct Reading {
     pub gauges_short: Option<String>,
     /// A response read far over the model's prediction and ended the burst, in words.
     pub over_prediction: Option<String>,
+    /// A limit of the test that a response reached and that ended the burst, in words.
+    pub limit_reached: Option<String>,
     /// Why the burst could not be judged, in words, when it could not.
     pub not_judged: Option<String>,
     /// The burst could not be judged because it may be no louder, so another reads no
@@ -124,8 +129,9 @@ pub struct Reading {
     /// Nothing that was judged is over the lower gate, so only a gauge that could not be
     /// judged keeps the reading from current.
     pub as_the_model: bool,
-    /// The hold of an earlier run that nobody has answered, in words.
-    pub earlier_hold: Option<String>,
+    /// What earlier runs left for a person: `earlier_hold`, one that nobody has answered, or
+    /// `ledger_unusable`, when the model's ledger cannot say whether there is one.
+    pub earlier_hold: Option<HoldReason>,
     /// What the burst reads against the model as it was measured and against its newest
     /// refresh, when it has one: [`Reading::by_both`] says it.
     pub both: Option<Both>,
@@ -494,9 +500,10 @@ impl<B> Hold<B> {
         let not_judged = !r.judged();
         let own = !reasons.is_empty();
         let both = r.both.as_ref().map(|b| b.words.clone());
-        if let Some(words) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
-            reasons.push(("earlier_hold", words.clone()));
+        if let Some(earlier) = r.earlier_hold.as_ref().filter(|_| !not_judged) {
+            reasons.push(earlier.clone());
         }
+        let no_ledger = r.earlier_hold.as_ref().is_some_and(|e| e.0 == NO_LEDGER);
         let only_earlier = !own && !reasons.is_empty() && !r.changed();
         let burst = match (next, burst) {
             (Some(mode), Some(burst)) => {
@@ -534,7 +541,7 @@ impl<B> Hold<B> {
             (_, burst) => burst,
         };
         let left = self.bursts < MOST_BURSTS;
-        let ended_early = r.over_prediction.is_some();
+        let ended_early = r.over_prediction.is_some() || r.limit_reached.is_some();
         let mut kind = ActionKind::StoppedForPerson;
         let mut again = false;
         let message = match r.verdict {
@@ -549,6 +556,11 @@ impl<B> Hold<B> {
             Verdict::NotJudgedBurst => {
                 "The burst could not be judged. Look at the setup and check again, or stop the run."
             }
+            Verdict::NotJudgedSetup if r.limit_reached.is_some() => {
+                "A response reached a limit of the test, so the burst was cut there and nothing \
+                 was judged. Look at that gauge, the setup and the limit. The run holds until a \
+                 person acknowledges it with a reason, or stops it."
+            }
             Verdict::NotJudgedSetup if ended_early => {
                 "The burst was ended early. Look at that gauge first: its sensitivity in the \
                  channel table, then its cable and its mounting. The run holds until a person \
@@ -557,6 +569,16 @@ impl<B> Hold<B> {
             Verdict::NotJudgedSetup => {
                 "The check points at the setup and not at the test article. Correct it and check \
                  again, or stop the run."
+            }
+            Verdict::ComparedOnly if only_earlier && no_ledger => {
+                "The setup is not the model's own, so the reading is not judged, and the record of \
+                 the model's earlier checks cannot be used. The run holds until a person \
+                 acknowledges it with a reason, or stops it."
+            }
+            Verdict::Current if no_ledger => {
+                "The response reads as the model does, but the record of the model's earlier \
+                 checks cannot be used. The run holds until a person acknowledges it with a \
+                 reason, or stops it."
             }
             Verdict::ComparedOnly if only_earlier => {
                 "The setup is not the model's own, so the reading is not judged, and an earlier \
@@ -902,7 +924,11 @@ fn resonance() -> HoldReason {
 /// Why a reading was not judged, when it names no reason of its own.
 fn unjudged(r: &Reading) -> HoldReason {
     if r.verdict == Verdict::NotJudgedSetup {
-        return ("setup_fault", "a gauge could not be used".into());
+        let words = r.not_judged.clone();
+        return (
+            "setup_fault",
+            words.unwrap_or_else(|| "a gauge could not be used".into()),
+        );
     }
     let words = r.not_judged.clone();
     (
@@ -937,6 +963,9 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
     }
     if r.alarms.resonance {
         out.push(resonance());
+    }
+    if let Some(why) = &r.limit_reached {
+        out.push(("limit_reached", why.clone()));
     }
     if let Some(why) = &r.over_prediction {
         out.push(("over_prediction", why.clone()));
@@ -1018,6 +1047,7 @@ mod tests {
             one_gauge: "channel 2 (Arm)".into(),
             gauges_short: None,
             over_prediction: None,
+            limit_reached: None,
             not_judged: None,
             too_quiet: false,
             would_read: None,
@@ -1221,7 +1251,7 @@ mod tests {
             ..read(Drifted, NONE)
         };
         let still_held = Reading {
-            earlier_hold: Some("an earlier check held its run".into()),
+            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
             ..read(Drifted, NONE)
         };
         for (accepted, r, before, kind) in [
@@ -1342,7 +1372,7 @@ mod tests {
         ] {
             let mut h = hold(Mode::StartAtLevel, setup);
             let r = Reading {
-                earlier_hold: Some("an earlier check held its run".into()),
+                earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
                 ..read(verdict, NONE)
             };
             let Decision::Write(out) = check(&mut h, r) else {
@@ -1355,7 +1385,7 @@ mod tests {
         // A burst that was not judged is corrected first.
         let mut h = hold(Mode::Step, SetupState::Same);
         let r = Reading {
-            earlier_hold: Some("an earlier check held its run".into()),
+            earlier_hold: Some(("earlier_hold", "an earlier check held its run".into())),
             ..read(Verdict::NotJudgedSetup, NONE)
         };
         check(&mut h, r);

@@ -362,6 +362,8 @@ pub struct RandomService {
     /// Measurement: when the previous segment's acquisition ended, so the
     /// inter-segment (AO-unfed) window can be timed.
     last_segment_end: Option<std::time::Instant>,
+    /// Frames the last segment read before it ended or was cut.
+    last_segment_frames: usize,
     /// Measurement: the last segment's timing, for a host to log.
     last_segment_timing: Option<SegmentTiming>,
     /// Measurement: start of the pre-acquisition (AO-unfed) phase.
@@ -523,6 +525,8 @@ pub struct RandomService {
     held: bool,
     /// The check burst being played.
     burst: Option<held::BurstRun>,
+    /// What the last check burst begun has driven so far, seconds.
+    burst_s: f64,
     /// The shortened start-up, once one was asked for.
     start: Option<held::StartAtLevel>,
 }
@@ -685,6 +689,7 @@ impl RandomService {
             level_index: 0,
             auto_resume_at_rung: false,
             last_segment_end: None,
+            last_segment_frames: 0,
             last_segment_timing: None,
             pre_segment_start: None,
             last_driver_warnings: Vec::new(),
@@ -742,6 +747,7 @@ impl RandomService {
             identified: None,
             held: false,
             burst: None,
+            burst_s: 0.0,
             start: None,
         })
     }
@@ -1232,7 +1238,9 @@ impl RandomService {
         let mut all_resp: Vec<f64> = Vec::new();
         // Each control's and each limit channel's own response record, so the
         // identification has every one's own transfer function from the drive.
-        let ident_channels = self.identified_channels();
+        let ident_channels = self.model_channels();
+        // The monitors are measured for a stored model alone.
+        let identified = self.identified_channels().len();
         let mut all_chan: Vec<Vec<f64>> = vec![Vec::new(); ident_channels.len()];
         let segs = pretest_segments.max(1);
         // Record floor: one second of lag headroom plus eight estimation
@@ -1487,7 +1495,7 @@ impl RandomService {
         // would seed the drive that much low wherever the response SNR is poor
         // (the bottom of a shaker's band). The drive is the commanded signal, so
         // there is no input noise to bias H1 low.
-        let per_channel: Vec<ChannelEstimate> = all_chan
+        let per_channel: Vec<ChannelEstimate> = all_chan[..identified]
             .iter()
             .map(|rec| {
                 hertzforge_dsp::frf::h_estimate_h1_with_coherence(
@@ -1509,7 +1517,7 @@ impl RandomService {
             ),
             lag_frames: lag,
         }));
-        self.install_identification(&ident_channels, &per_channel)
+        self.install_identification(&ident_channels[..identified], &per_channel)
     }
 
     /// Take these responses to the drive, one per identified channel, as the run's
@@ -4104,6 +4112,7 @@ impl RandomService {
         let seg = plant_loop.run_segment(leadin, drive);
         let ran_ms = started.elapsed().as_secs_f64() * 1e3;
         self.last_segment_end = Some(std::time::Instant::now());
+        self.last_segment_frames = seg.interleaved.len() / seg.n_ch.max(1);
         if !seg.driver_warnings.is_empty() {
             self.last_driver_warnings = seg.driver_warnings.clone();
         }

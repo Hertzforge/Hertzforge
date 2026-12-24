@@ -3,8 +3,8 @@
 //! and keeps to itself the states of its run and the playing of the burst.
 
 use super::{
-    refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun, Own, Peaks,
-    TestSetup, Written,
+    real_folder, refused, response_of, store, Burst, CheckDesk, Kept, Loaded, Measured, ModelRun,
+    Own, Peaks, TestSetup, Written,
 };
 use crate::mimo::model::{station_of, ArmedRun, Exposure};
 use crate::protocol::MethodError;
@@ -42,7 +42,7 @@ pub enum ModelCmd {
     /// could be judged.
     Acknowledge {
         reason: String,
-        by: String,
+        by: Signed,
         reply: Reply<()>,
     },
 }
@@ -52,6 +52,30 @@ const BEGUN: BurstNow = BurstNow {
     seconds: 0.0,
     response_rms: Vec::new(),
 };
+
+/// A person's word: the name they typed when they gave it, the seat they gave it from, and when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signed {
+    pub name: String,
+    pub seat: String,
+    pub at_unix: f64,
+}
+
+impl Signed {
+    pub fn now(name: &str, seat: String) -> Signed {
+        Signed {
+            name: name.to_owned(),
+            seat,
+            at_unix: super::now_unix(),
+        }
+    }
+}
+
+impl std::fmt::Display for Signed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at {}", self.name, self.seat)
+    }
+}
 
 /// The verb a load is refused by once the run is armed.
 pub const LOAD_NOT_NOW: &str = "Loading a model (it is loaded before the run is armed)";
@@ -294,6 +318,8 @@ impl Seat {
         log: &dyn RunLog,
     ) -> Result<Box<CheckBurst>, MethodError> {
         let m = self.model.as_mut().ok_or_else(no_model)?;
+        let run = self.armed.as_ref();
+        let run = run.ok_or_else(|| MethodError::internal("the run has no station to check on"))?;
         let no = |why: String| {
             refused(
                 "no_recent_check",
@@ -306,7 +332,7 @@ impl Seat {
         let kept = self
             .desk
             .recent(&m.loaded, Instant::now())
-            .and_then(|k| Ok((k.seq, m.rely_on(&k, k.burst.clone())?)));
+            .and_then(|k| Ok((k.seq, m.rely_on(&k, k.burst.clone(), run)?)));
         let (seq, decision) = kept.map_err(no)?;
         let Decision::Take(burst) = decision else {
             return Err(MethodError::internal(
@@ -336,9 +362,10 @@ impl Seat {
         }
     }
 
-    /// The burst after the run was cut short; nothing of it is kept.
-    pub fn after_not_played(&mut self) {
+    /// The burst after the run was cut short after `driven_s` seconds; nothing of it is kept.
+    pub fn after_not_played(&mut self, driven_s: f64) {
         if let Some(m) = self.model.as_mut() {
+            m.cut_short(driven_s);
             m.hold.not_played();
             m.plays(None);
         }
@@ -377,10 +404,32 @@ impl Seat {
         let after = m.hold.checking_after();
         let recorded = match &end {
             BurstEnd::Recorded(b) => Some(b.clone()),
-            BurstEnd::OverPrediction { .. } => None,
+            BurstEnd::OverPrediction { .. } | BurstEnd::LimitReached { .. } => None,
         };
         let (burst, take) = match end {
             BurstEnd::Recorded(b) => (Burst::Measured(Measured::of_burst(&b)), Some(b)),
+            BurstEnd::LimitReached {
+                limit,
+                drive_rms,
+                response_rms,
+                drive_peak,
+                response_peak,
+                seconds,
+            } => {
+                let exposure = Exposure {
+                    seconds,
+                    drive_rms: vec![drive_rms],
+                    response_rms,
+                };
+                let peaks = Peaks {
+                    drive: drive_peak,
+                    response: response_peak,
+                };
+                (
+                    Burst::Over(m.loaded.limited_by(&limit), exposure, peaks),
+                    None,
+                )
+            }
             BurstEnd::OverPrediction {
                 channel_index,
                 measured_rms,
@@ -405,7 +454,7 @@ impl Seat {
                 (Burst::Over(finding, exposure, peaks), None)
             }
         };
-        match m.over(burst, take) {
+        match m.over(burst, take, run) {
             Decision::Take(b) => Next::Take(b),
             Decision::Repeat(out) => {
                 written(m.write(&out, run), log);
@@ -492,7 +541,7 @@ impl Seat {
     /// past that, when it is.
     pub fn acknowledge(
         &mut self,
-        by: &str,
+        by: &Signed,
         reason: &str,
         not_live: Option<MethodError>,
         log: &dyn RunLog,
@@ -501,13 +550,20 @@ impl Seat {
         if let Some(e) = not_live {
             return Err(e);
         }
-        match m.hold.acknowledge(by, reason).map_err(refusal)? {
+        let released = m.hold.acknowledge(&by.to_string(), reason);
+        let released = released.map_err(refusal)?;
+        m.signed = Some(by.clone());
+        let data = |action| {
+            json!({"action": action, "by": by.name, "seat": by.seat, "at_unix": by.at_unix,
+                   "reason": reason})
+        };
+        match released {
             Released::Take(burst) => Ok(GoOn::Take(burst)),
             Released::CheckAgain => {
                 log.line(
                     "model",
                     format!("{by} answered for the burst that was ended early: {reason}"),
-                    Some(json!({"action": "acknowledge", "by": by, "reason": reason})),
+                    Some(data("acknowledge")),
                 );
                 Ok(GoOn::CheckAgain)
             }
@@ -516,7 +572,7 @@ impl Seat {
                 log.line(
                     "model",
                     format!("{by} let the run identify in its own way: {reason}"),
-                    Some(json!({"action": "identify_instead", "by": by, "reason": reason})),
+                    Some(data("identify_instead")),
                 );
                 Ok(GoOn::Identify)
             }
@@ -546,9 +602,19 @@ impl Seat {
         true
     }
 
-    /// The run has ended.
-    pub fn ended(&mut self) {
+    /// A protection ended the run, in `words`: when a burst was playing, that is written and
+    /// holds the next run.
+    pub fn tripped(&mut self, words: &str, driven_s: f64, log: &dyn RunLog) {
+        if let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) {
+            written(m.tripped(words, driven_s, run), log);
+        }
+    }
+
+    /// The run has ended. `driven_s` is what the last burst begun has driven, for a run that
+    /// ended while it played.
+    pub fn ended(&mut self, driven_s: f64) {
         if let Some(m) = self.model.as_mut() {
+            m.cut_short(driven_s);
             m.hold.ended();
             m.plays(None);
         }
@@ -562,7 +628,7 @@ fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome)
     let l = m.loaded.clone();
     let stored = own.ok_or_else(|| "the burst was not kept".to_owned());
     let stored = stored.and_then(|own| {
-        let path = refresh::folder(&l.request.path, &own.run.run_uid);
+        let path = refresh::folder(&real_folder(&l.request.path), &own.run.run_uid);
         let model = store(&path, &own, &l.request.stated, Some(&l.content_hash));
         model.map(|m| (path, m)).map_err(|e| e.message)
     });
@@ -581,6 +647,14 @@ fn renew(m: &mut ModelRun<Box<CheckBurst>>, own: Option<Own>, out: &mut Outcome)
             out.message = format!("{} It could not be: {why}", out.message);
         }
     }
+}
+
+/// Why a burst did not begin, in the controller's words without the kind of its error.
+pub fn not_begun(e: impl std::fmt::Display) -> String {
+    let e = e.to_string();
+    let bare = ["random test config error: ", "not now: ", "state: "];
+    let bare = bare.iter().find_map(|kind| e.strip_prefix(kind));
+    bare.map(str::to_owned).unwrap_or(e)
 }
 
 /// The refusal for a check whose model the run did not take.

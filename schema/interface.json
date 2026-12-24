@@ -544,7 +544,7 @@
         "person_only": true,
         "mutates": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/mimoModelAcknowledgeParams"
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomState"
@@ -4004,7 +4004,7 @@
         "person_only": true,
         "mutates": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/mimoModelAcknowledgeParams"
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mixedState"
@@ -4483,7 +4483,7 @@
         "person_only": true,
         "mutates": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/mimoModelAcknowledgeParams"
+          "$ref": "protocol.schema.json#/$defs/randomModelAcknowledgeParams"
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrState"

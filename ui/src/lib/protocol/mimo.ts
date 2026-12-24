@@ -476,6 +476,11 @@ export interface MimoModelAcknowledgeParams {
 }
 
 /** A load's members that say which model and what is on the station; nothing is loaded. */
+/** The same for Random, Mixed Mode and TWR: `operator` is the person's own name, typed for this word. */
+export interface RandomModelAcknowledgeParams extends MimoModelAcknowledgeParams {
+	operator: string;
+}
+
 export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
 
 /** One check in a model's ledger. */
@@ -611,6 +616,8 @@ export type MimoModelPattern =
 	| 'gauge_saturated'
 	| 'coherence_lost'
 	| 'gauge_not_judged'
+	| 'over_prediction'
+	| 'limit_reached'
 	| 'unsorted';
 
 export interface MimoModelGauge {
@@ -710,7 +717,7 @@ export interface MimoModelCheck {
 export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
 
 /** A single-shaker test also holds for an earlier hold, and says what changed during a run. */
-export type RandomModelHoldReason = MimoModelHoldReason | 'earlier_hold' | 'changed_in_run' | 'added_up';
+export type RandomModelHoldReason = MimoModelHoldReason | 'limit_reached' | 'earlier_hold' | 'ledger_unusable' | 'changed_in_run' | 'added_up';
 
 /** The `model` of a Random, Mixed Mode or TWR state. */
 export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
@@ -720,6 +727,8 @@ export interface RandomModelStatus extends Omit<MimoModelStatus, 'hold'> {
 		problem: string | null;
 	};
 	hold: { because: RandomModelHoldReason[]; message: string } | null;
+	/** The test's gauges that no check reads, since the model does not hold them. */
+	not_checked: { channel: number; label: string }[];
 }
 
 /** The status's `model`, and the `mimo_random.model` event's. */
@@ -771,7 +780,8 @@ export interface MimoModelStatus {
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
-	acknowledged: { by: string; reason: string } | null;
+	/** Random, Mixed Mode and TWR have the seat and the time beside the typed name. */
+	acknowledged: { by: string; seat?: string; at_unix?: number; reason: string } | null;
 	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
 }
 

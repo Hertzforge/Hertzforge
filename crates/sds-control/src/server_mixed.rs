@@ -341,14 +341,18 @@ impl Service {
                     "This run has finished; reset or configure again to run.",
                 ));
             }
-            inner.run_active()?;
+            // An armed run is the one its start is for: no other can be live beside it.
+            let armed = start && v.state == State::Armed;
+            if !armed {
+                inner.run_active()?;
+            }
             if inner.sim_running() {
                 return Err(refuse(
                     "run_active",
                     "A simulation is running; stop it first.",
                 ));
             }
-            if !(v.state == State::Configured || (v.state == State::Blocked && !start)) {
+            if !(armed || v.state == State::Configured || (v.state == State::Blocked && !start)) {
                 return Err(wrong_state(&v, if start { "Starting" } else { "Arming" }));
             }
             inner.table.arm_gate()?;

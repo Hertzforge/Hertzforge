@@ -5,10 +5,12 @@
 
 mod support;
 
+use hertzforge_hal_sim::plants::StandardPlant;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use support::stored_model::{
-    self, identity, start, start_and_check, wait, Bench, Kind, Seated, BAND, FS, NPTS,
+    self, identity, softening, start, start_and_check, structure_file, wait, Bench, Kind, Seated,
+    BAND, FS, NPTS,
 };
 use support::{plant_row, record_log};
 
@@ -286,6 +288,36 @@ async fn a_model_is_read_onto_twrs_own_lines_or_refused() {
 }
 
 /// The test identifying on lines of its own.
+/// A control that answers nothing: the check is over, and only a reset is left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dead_control_ends_the_check_and_its_burst_is_counted() {
+    let b = Bench::new(&TWR, "dead");
+    let hash = b.store(&b.original()).await;
+    let mut dead = softening(StandardPlant::Modal4x4.build(), 1.0);
+    for m in &mut dead.modes {
+        m.output_shape[0] = 0.0;
+    }
+    dead.residual.iter_mut().for_each(|r| *r = 0.0);
+    dead.feedthrough = 0.0;
+    let dead = structure_file(&b.dir, "dead", &dead);
+    let mut c = b.service(&dead).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    c.done("model.check", json!({})).await;
+    let held = wait(&mut c, "the hold", |d| d["state"] == "held").await;
+    assert_eq!(held["phase"], "coherence_hold", "{held}");
+    assert!(held["model"]["check_seconds"].as_f64().unwrap() > 1.0);
+    for (verb, params) in [
+        ("model.check", json!({})),
+        ("model.acknowledge", stored_model::signed("Go on")),
+    ] {
+        let e = c.not_done(verb, params).await;
+        assert_eq!(e["reason"], "wrong_state", "{verb}: {e}");
+    }
+    let log = c.done("log", json!({})).await.to_string();
+    assert!(log.contains("delay behind the drive is not known"), "{log}");
+}
+
 fn on_lines(nfft: usize, band: (f64, f64)) -> Value {
     let mut c = config();
     c["identification"]["nfft"] = json!(nfft);
@@ -421,4 +453,48 @@ async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_says_how_far_it_is_while_it_plays() {
     stored_model::a_burst_says_how_far_it_is_while_it_plays(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
+    stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        c["limits"]["response_rms_limit"] = json!(0.1);
+    };
+    let words = "reached the test's response limit";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&TWR, limited, 30.0, words).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_protection_in_a_burst_holds_the_next_run() {
+    stored_model::a_protection_in_a_burst_holds_the_next_run(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_that_changed_is_named_and_holds() {
+    stored_model::a_monitor_that_changed_is_named_and_holds(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked() {
+    stored_model::a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_word_without_a_typed_name_is_refused() {
+    stored_model::a_word_without_a_typed_name_is_refused(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
+    stored_model::a_gauge_is_named_only_when_it_stands_apart_from_the_others(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
+    stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&TWR).await;
 }

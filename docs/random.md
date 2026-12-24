@@ -47,8 +47,10 @@ on.
 
 A hold that nobody has answered is said beside Start on any run on the same channels, also one that
 identifies by itself: that run is not held. When Compare finds the article changed, or one gauge
-apart from the rest, a line across the run's page says so until the next run. The Run card keeps a line on the model, with **Show the
-Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
+apart from the rest, a line across the run's page says so until the next run. A
+ledger that is missing, damaged or another model's holds a run with the model until a person answers,
+because what it said of earlier checks cannot be known. The Run card keeps a line on the model, with
+**Show the Check**, and offers **Store as a Model** once a run that identified has ended. Mixed Mode has the
 same card in its Schedule section and TWR in its Identification section.
 
 ### Storing One
@@ -101,10 +103,10 @@ burst: the identification's own noise. It is never louder than the identificatio
 model was measured with, the limit on the drive, or the test: the stored model says how large the
 response will be, and its peak is held to the test's own at full level, on every control and limit
 channel. The load says its level before it is played, in rms and peak and in dB against the test, and
-how long it takes. The burst rises to that in three steps, 20 dB below, 10 dB below
-and there, and then records for 40 s. A response more than 10 dB over the model's prediction at a
-step ends the burst before the next. Every protection of an identification
-applies, and Stop and Abort end the run.
+how long it takes. The burst rises to that in three steps, 20 dB below, 10 dB below and there, and
+then records for 40 s. A response more than 10 dB over the model's prediction at a step ends the
+burst before the next. Every protection of an identification applies, and Stop and Abort end the
+run.
 
 The reading and its verdicts are those of MIMO Random
 ([mimo-random.md](mimo-random.md), "Starting From a Stored Model").
@@ -114,7 +116,7 @@ The reading and its verdicts are those of MIMO Random
 | Current | Goes on in the mode asked for |
 | Drifted | Goes on in Step |
 | Changed | Holds. A person goes on with a reason, in Step, or stops the run. |
-| Not Judged (Setup) | Holds. Correct the setup and check again. |
+| Not Judged (Setup) | Holds. Correct the setup and check again. A burst that was ended early waits for a person first. |
 | Not Judged (Burst) | Plays the burst once more, then holds. A burst that had to stay under a quiet test is not repeated: a person lets the test identify in its own way, or stops the run. |
 | Compared Only | The unit or the setup is not the model's own: goes on in Step, or holds as below |
 
@@ -122,6 +124,28 @@ On any setup, Compared Only included, the run holds for a person when the readin
 gate, when one gain explains the change, when one gauge changed by more than noise, when a resonance
 came or went, or when it would read Changed on the model's own setup. No other check is taken while
 the run waits for a person, and an acknowledgment is refused while a burst plays.
+
+One gauge is named only when its change stands apart: at least twice that of every other gauge that
+changed. When the gauges moved together, the article is what changed, and it reads Drifted or
+Changed ([article-model.md](article-model.md), "The Reading").
+
+The check reads the controls, the limit channels and every monitor the model holds, in Mixed Mode
+too. A gauge the model does not hold is not read, and the card and the record say which.
+
+Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
+their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
+refused.
+
+A response limit of the test, or its abort line, ends a burst too. The burst is judged against them
+at the end of each segment, since they are read on a spectrum, and the run holds for a person. A
+segment is as long as one of the identification's and of the test's, so with segments of 8 s the
+burst is cut at a whole number of them. A channel's own abort limit is another matter. It acts as in
+the identification and the test: a response that stays over it is cut on the samples, 0.02 s into a
+burst on the simulator, and a peak that only passed is found at the end of its segment. It ends the
+run, and the next run on the model holds. Mixed Mode cuts the burst while it plays.
+
+So that an unchanged article is not cut, the burst is planned about 1.5 dB under what the model says
+would reach a response limit or the abort line.
 
 A hold carries over. Until a person has acknowledged it, the next run of any test that uses the
 model holds too, whatever its own check reads and whatever serial number is stated. One

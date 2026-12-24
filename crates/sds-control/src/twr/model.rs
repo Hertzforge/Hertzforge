@@ -83,13 +83,14 @@ impl stored_model::TestSetup for Setup {
         let on = one_drive(&controls, None, table)?;
         let identity = stored_model::identity_of(&on.rows, table, station, stated)?;
         let (sysid, fs_hz) = (self.wire.sysid(), self.fs_hz);
-        let full = self.full_level();
-        let plan = move |m: &_| burst_plan(&sysid, fs_hz, full, m);
+        let (full, rms_limit) = (self.full_level(), self.wire.response_rms_limit);
+        let plan = move |m: &_| burst_plan(&sysid, fs_hz, full, rms_limit, m);
         Ok(Test {
             run_id: run_id.to_owned(),
             module: "twr",
             controls,
             limits: on.limits,
+            monitors: on.monitors,
             drives: on.drives,
             grid: ModuleGrid {
                 df_hz: self.fs_hz / self.nfft() as f64,

@@ -29,7 +29,7 @@ PAYLOADS = {
     'event_random_log': ('data', 'randomLogEvent'),
     'request_random_model_store': ('params', 'mimoModelStoreParams'),
     'request_random_model_load': ('params', 'randomModelLoadParams'),
-    'request_random_model_acknowledge': ('params', 'mimoModelAcknowledgeParams'),
+    'request_random_model_acknowledge': ('params', 'randomModelAcknowledgeParams'),
     'event_random_model': ('data', 'mimoModelEvent'),
     'response_error_controller_held': ('error', None),
     'response_error_table_invalid': ('error.detail', 'report'),

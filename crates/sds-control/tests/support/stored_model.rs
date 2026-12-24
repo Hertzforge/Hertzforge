@@ -172,8 +172,18 @@ pub fn identity(serial: &str) -> Value {
            "mounting": {"torque": "12 N m"}})
 }
 
+/// The name the person at the seat types.
+pub const PERSON: &str = "Robin Person";
+
+/// A person's word on a hold.
+pub fn signed(reason: &str) -> Value {
+    json!({"reason": reason, "operator": PERSON})
+}
+
 pub fn without_untouched(mut load: Value) -> Value {
-    load.as_object_mut().unwrap().remove("untouched");
+    let l = load.as_object_mut().unwrap();
+    l.remove("untouched");
+    l.remove("operator");
     load
 }
 
@@ -183,6 +193,7 @@ pub fn preview_of(load: &Value) -> Value {
     let m = p.as_object_mut().unwrap();
     m.remove("content_hash");
     m.remove("mode");
+    m.remove("operator");
     p
 }
 
@@ -239,6 +250,8 @@ pub struct Bench {
     pub kind: &'static Kind,
     pub dir: PathBuf,
     pub schema: Schema,
+    /// Seconds of the simulated station in one of the clock's; 0 is as fast as it goes.
+    pub speed: f64,
 }
 
 impl Bench {
@@ -254,6 +267,7 @@ impl Bench {
             kind,
             dir,
             schema: Schema::load(),
+            speed: 0.0,
         }
     }
 
@@ -285,7 +299,7 @@ impl Bench {
         let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
             "not installed on this test host".into(),
         )));
-        let mut o = options(scanner, 0.0, LONG, Duration::from_secs(5));
+        let mut o = options(scanner, self.speed, LONG, Duration::from_secs(5));
         // Mixed Mode and TWR on the same structure as Random, and TWR on the controller's own engine.
         o.plant_file_in_mixed_and_twr = true;
         o.twr_engine = None;
@@ -313,7 +327,12 @@ impl Bench {
 
     /// Identify, store at the first level and stop. Answers the model's hash.
     pub async fn store(&self, structure: &(String, String)) -> String {
-        let mut c = self.service(structure).await;
+        let c = self.service(structure).await;
+        self.store_from(c).await
+    }
+
+    /// The same from a service that is set up.
+    async fn store_from(&self, mut c: Seated) -> String {
         let params = json!({"path": self.model(), "identity": identity("SN 1")});
         let e = c.not_done("model.store", params.clone()).await;
         assert_eq!(e["reason"], "wrong_state", "nothing is measured yet: {e}");
@@ -331,7 +350,7 @@ impl Bench {
     pub fn load(&self, hash: &str, mode: &str) -> Value {
         json!({"path": self.model(), "content_hash": hash, "mode": mode,
                "identity": identity("SN 1"),
-               "untouched": {"reason": "Nothing was moved since the survey"}})
+               "untouched": {"reason": "Nothing was moved since the survey"}, "operator": PERSON})
     }
 
     pub fn assert_states(&self, c: &Seated) {
@@ -456,7 +475,7 @@ pub async fn a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person(
     let because = m["hold"]["because"].as_array().expect("a hold");
     assert!(because.contains(&json!("over_upper_gate")), "{m}");
     assert_holds(&mut a, &m).await;
-    let go_on = json!({"reason": "Go on"});
+    let go_on = signed("Go on");
     let e = a.not_done("model.acknowledge", go_on).await;
     assert_eq!(e["reason"], "person_only", "{e}");
     a.done("stop", json!({})).await;
@@ -473,7 +492,7 @@ pub async fn a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person(
     assert_eq!(m["checks"][0]["verdict"], "compared_only", "{m}");
     assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
     assert_holds(&mut c, &m).await;
-    let mended = json!({"reason": "The structure that was moved is off the table"});
+    let mended = signed("The structure that was moved is off the table");
     c.done("model.acknowledge", mended).await;
     let s = wait(&mut c, "the first level", |d| d["phase"] == kind.at_a_level).await;
     assert_eq!(s["model"]["mode_in_force"], "step");
@@ -534,12 +553,7 @@ pub async fn a_series_pays_for_one_check_between_two_runs(
     // The test was over before the check: its end says when.
     let entry = b.ledger()[1]["seq"].clone();
     let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
-    // The recorder writes it once the run has said it is over.
-    let kept = (0..100).find_map(|_| {
-        std::thread::sleep(Duration::from_millis(50));
-        std::fs::read_to_string(folder.join("end.json")).ok()
-    });
-    let kept: Value = serde_json::from_str(&kept.expect("an end")).unwrap();
+    let kept = kept_end(&folder).await;
     assert_eq!(kept["model"]["checks"][1], *after);
 
     // Not for another unit. A run that only waited drove nothing.
@@ -608,6 +622,17 @@ pub async fn a_load_that_names_no_mode_costs_no_time(kind: &'static Kind, mode: 
     assert_eq!(longer, mode == "compare", "{m}");
 }
 
+/// What a check burst that was cut short drove is counted, and no check holds it.
+fn assert_cut_short(end: &Value) {
+    let seconds = end["model"]["check_seconds"].as_f64().unwrap();
+    let checks = end["model"]["checks"].as_array().unwrap().iter();
+    let judged: f64 = checks
+        .filter_map(|c| c["exposure"]["seconds"].as_f64())
+        .sum();
+    let cut = seconds - judged;
+    assert!(cut > 0.0 && cut < 60.0, "{cut} s: {end}");
+}
+
 /// A stop during the check after a run ends the check, and the test stays complete.
 pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
     kind: &'static Kind,
@@ -623,6 +648,7 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
         c.done("model.load", load).await;
         c.done("start", json!({})).await;
         wait(&mut c, "the check after", |d| d["phase"] == "check_burst").await;
+        c.pump(Duration::from_millis(20)).await;
         c.done(verb, json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
@@ -632,6 +658,19 @@ pub async fn a_stop_during_the_check_after_a_run_leaves_the_test_complete(
             verb == "abort",
             "{message}"
         );
+        if kind.module == "twr" {
+            // Its clock goes on through the burst, and says exactly what was driven, also when
+            // the stop came before the first of it.
+            let of = |v: &Value| v.as_f64().unwrap();
+            let drove = of(&end["t_s"]) - of(&end["end"]["at_s"]);
+            let counted = of(&end["model"]["check_seconds"]);
+            assert!(
+                (counted - drove).abs() < 2e-3,
+                "{counted}, {drove} s: {end}"
+            );
+        } else {
+            assert_cut_short(&end);
+        }
         // Only the comparison with the run's own identification.
         assert_eq!(end["model"]["checks"].as_array().unwrap().len(), 1, "{end}");
         assert_eq!(b.actions().len(), if verb == "stop" { 1 } else { 2 });
@@ -649,7 +688,7 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
     let (mut c, mut a) = b.service_and_agent(&loud).await;
     c.done("model.load", b.load(&hash, "step")).await;
     start(&mut c).await;
-    let go_on = json!({"reason": "Let it identify"});
+    let go_on = signed("Let it identify");
     for left in [2, 1, 0] {
         c.done("model.check", json!({})).await;
         let s = wait(&mut c, "the hold", |d| {
@@ -673,7 +712,7 @@ pub async fn a_person_may_let_a_run_with_no_bursts_left_identify(kind: &'static 
         let e = c.not_done("model.check", json!({})).await;
         assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
         if left > 0 {
-            let looked = json!({"reason": "The cables were looked at"});
+            let looked = signed("The cables were looked at");
             let s = c.done("model.acknowledge", looked).await;
             assert_eq!(s["model"]["waiting"], "check", "{s}");
         }
@@ -704,7 +743,7 @@ pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static K
     start(&mut c).await;
     c.done("model.check", json!({})).await;
     // There is no reading to acknowledge while the burst plays.
-    let go_on = json!({"reason": "The mass was added on purpose"});
+    let go_on = signed("The mass was added on purpose");
     let e = c.not_done("model.acknowledge", go_on.clone()).await;
     assert_eq!(e["reason"], "check_playing", "{e}");
     let m = reading(&mut c).await;
@@ -716,9 +755,7 @@ pub async fn a_changed_verdict_is_not_cleared_by_checking_again(kind: &'static K
     assert_holds(&mut c, &m).await;
     let s = c.done("state", json!({})).await;
     assert_eq!(s["model"]["bursts"], json!({"played": 1, "left": 2}));
-    let e = c
-        .not_done("model.acknowledge", json!({"reason": " "}))
-        .await;
+    let e = c.not_done("model.acknowledge", signed(" ")).await;
     assert_eq!(e["reason"], "bad_params", "{e}");
     assert_eq!(b.actions(), ["stopped_for_person"]);
 
@@ -746,13 +783,13 @@ pub async fn a_stop_during_the_check_burst_ends_the_run_and_uses_nothing(kind: &
         c.done("model.load", b.load(&hash, "step")).await;
         start(&mut c).await;
         c.done("model.check", json!({})).await;
+        c.pump(Duration::from_millis(150)).await;
         c.done(verb, json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], outcome, "{end}");
         assert_eq!(end["model"]["checks"], json!([]), "{end}");
-        let e = c
-            .not_done("model.acknowledge", json!({"reason": "Go on"}))
-            .await;
+        assert_cut_short(&end);
+        let e = c.not_done("model.acknowledge", signed("Go on")).await;
         assert_eq!(e["reason"], "wrong_state", "{e}");
         b.assert_states(&c);
     }
@@ -776,9 +813,7 @@ pub async fn an_agent_is_refused_every_word_that_is_a_persons(kind: &'static Kin
         assert_eq!(e["reason"], "person_only", "{verb}: {e}");
         assert_eq!(e["detail"]["param"], "untouched", "{verb}: {e}");
     }
-    let e = a
-        .not_done("model.acknowledge", json!({"reason": "Go on"}))
-        .await;
+    let e = a.not_done("model.acknowledge", signed("Go on")).await;
     assert_eq!(e["reason"], "person_only", "{e}");
 
     // The approval was for the run without the model.
@@ -995,7 +1030,7 @@ fn walked(b: &Bench, steps: i32) -> (String, String) {
 }
 
 /// The bench's structure with one resonance at `by` of its frequency.
-fn moved(b: &Bench, name: &str, by: f64) -> (String, String) {
+pub fn moved(b: &Bench, name: &str, by: f64) -> (String, String) {
     let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
     p.modes[MOVED_MODE].f_hz *= by;
     structure_file(&b.dir, name, &p)
@@ -1216,11 +1251,7 @@ pub async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test(
     let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_states(&c);
     let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
-    let kept = (0..100).find_map(|_| {
-        std::thread::sleep(Duration::from_millis(50));
-        std::fs::read_to_string(folder.join("end.json")).ok()
-    });
-    let kept: Value = serde_json::from_str(&kept.expect("an end")).unwrap();
+    let kept = kept_end(&folder).await;
     assert_eq!(kept["model"]["checks"][0]["exposure"], *played);
     assert_eq!(kept["model"]["burst"], said);
 }
@@ -1250,7 +1281,7 @@ pub async fn a_burst_too_quiet_to_judge_is_not_raised(kind: &'static Kind, silen
     ] {
         assert!(words.contains(said), "{words}");
     }
-    let go_on = json!({"reason": "Let it identify"});
+    let go_on = signed("Let it identify");
     c.done("model.acknowledge", go_on).await;
     wait(&mut c, "its own identification", |d| d["phase"] == "sysid").await;
     c.done("abort", json!({})).await;
@@ -1304,7 +1335,7 @@ pub async fn every_open_hold_is_said_before_a_run_and_named_when_it_is_closed(ki
     for entry in ["entry 1 of the ledger", "entry 2 of the ledger"] {
         assert!(words.contains(entry), "{entry}: {words}");
     }
-    let meant = json!({"reason": "The mass was added on purpose"});
+    let meant = signed("The mass was added on purpose");
     c.done("model.acknowledge", meant).await;
     let s = wait(&mut c, "a level", |d| d["phase"] == kind.at_a_level).await;
     let checks = s["model"]["checks"].as_array().unwrap();
@@ -1382,6 +1413,366 @@ pub async fn a_burst_says_how_far_it_is_while_it_plays(kind: &'static Kind) {
     let gauge = &last["gauges"][0];
     assert!(gauge["rms"].as_f64().unwrap() > 0.0, "{gauge}");
     assert_eq!(gauge["unit"], "g", "{gauge}");
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}
+
+/// A burst that a response far over the prediction ended holds for a person, plays no other
+/// by itself, and holds the next run too, whatever that one reads, until a person answers.
+pub async fn a_burst_ended_early_holds_for_a_person_and_stays_open(kind: &'static Kind) {
+    let b = Bench::new(kind, "over");
+    let hash = b.store(&b.original()).await;
+    let loud = b.structure("loud", StandardPlant::Modal4x4.build(), 5.0);
+    let (mut c, mut a) = b.service_and_agent(&loud).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "over_prediction");
+    assert_eq!(m["checks"][0]["sorting"][0]["gauges"][0]["channel"], 1);
+    let go_on = signed("I looked at the cables");
+    let e = a.not_done("model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+    let first = b.ledger().remove(0);
+    assert_eq!(first["sorting"][0]["pattern"], "over_prediction", "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// The reading of a burst that was ended early for `why`: one entry with its exposure, one
+/// burst, and a run that waits for a person.
+fn ended_early(m: &Value, why: &str) {
+    assert_eq!(m["hold"]["because"], json!([why]), "{m}");
+    assert_eq!(m["waiting"], "acknowledge", "{m}");
+    assert_eq!(m["bursts"], json!({"played": 1, "left": 2}), "{m}");
+    let checks = m["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{m}");
+    assert_eq!(checks[0]["verdict"], "not_judged_setup", "{m}");
+    assert_eq!(checks[0]["sorting"][0]["pattern"], why, "{m}");
+}
+
+/// The structure as it was measured reads as the model, and the hold an earlier run left
+/// holds this one until a person answers it.
+async fn the_next_run_holds_for_it(b: &Bench, hash: &str) {
+    let mut c = b.service(&b.original()).await;
+    let s = c.done("model.load", b.load(hash, "step")).await;
+    let open = &s["model"]["history"]["open_hold"];
+    assert_eq!(open["verdict"], "not_judged_setup", "{s}");
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
+    assert_holds(&mut c, &m).await;
+    let go_on = signed("The cables were looked at");
+    c.done("model.acknowledge", go_on).await;
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+}
+
+/// A response that reaches a limit of the test cuts the burst there and holds as a burst far
+/// over the prediction does. `limited` puts a limit where it is what holds the burst down, so
+/// the article as it was measured is not cut, and one that answers twice as much is.
+/// `at_most_s` is a length no uncut burst has.
+pub async fn a_limit_reached_in_a_burst_cuts_it_and_holds(
+    kind: &'static Kind,
+    limited: impl Fn(&mut Value),
+    at_most_s: f64,
+    words: &str,
+) {
+    let b = Bench::new(kind, &words.replace([' ', '\''], "-"));
+    let hash = b.store(&b.original()).await;
+    let mut config = (kind.config)();
+    limited(&mut config);
+    let mut c = b.service(&b.original()).await;
+    c.configure(config.clone()).await;
+    let s = c.done("model.load", b.load(&hash, "compare")).await;
+    assert_eq!(s["model"]["burst"]["capped_by"], "test", "{s}");
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    drop(c);
+
+    let twice = b.structure("twice", StandardPlant::Modal4x4.build(), 2.0);
+    let (mut c, mut a) = b.service_and_agent(&twice).await;
+    c.configure(config).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "limit_reached");
+    let said = m["hold"]["message"].as_str().unwrap();
+    assert!(said.contains(words), "{said}");
+    let check = &m["checks"][0];
+    let seconds = check["exposure"]["seconds"].as_f64().unwrap();
+    assert!(seconds > 0.0 && seconds < at_most_s, "{seconds} s: {check}");
+    println!("{} cut after {seconds} s: {said}", kind.module);
+    let peaks = &check["exposure"];
+    assert!(peaks["drive_peak_v"][0].as_f64().unwrap() > 0.0, "{check}");
+    assert!(
+        peaks["response_rms"][0]["peak"].as_f64().unwrap() > 0.0,
+        "{check}"
+    );
+    let go_on = signed("I looked at the limit");
+    let e = a.not_done("model.acknowledge", go_on).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    assert_holds(&mut c, &m).await;
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_states(&c);
+    let first = b.ledger().pop().unwrap();
+    assert_eq!(first["sorting"][0]["pattern"], "limit_reached", "{first}");
+    assert_eq!(first["time_at_level_s"], seconds, "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// A protection that ends the run while its burst plays leaves a hold for the next run.
+pub async fn a_protection_in_a_burst_holds_the_next_run(kind: &'static Kind) {
+    let b = Bench::new(kind, "trip");
+    let hash = b.store(&b.original()).await;
+    let far = b.structure("far", StandardPlant::Modal4x4.build(), 1.0e4);
+    let mut c = b.service(&far).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    c.done("model.check", json!({})).await;
+    let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(s["end"]["outcome"], "aborted", "{s}");
+    let checks = s["model"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1, "{s}");
+    assert!(checks[0]["exposure"]["seconds"].as_f64().unwrap() > 0.0);
+    assert_eq!(
+        s["model"]["check_seconds"], checks[0]["exposure"]["seconds"],
+        "counted once: {s}"
+    );
+    b.assert_states(&c);
+    let first = b.ledger().remove(0);
+    assert_eq!(first["sorting"][0]["pattern"], "limit_reached", "{first}");
+    the_next_run_holds_for_it(&b, &hash).await;
+}
+
+/// Two gauges as [`rows`] has them, the second a monitor.
+pub fn rows_with_a_monitor() -> Value {
+    let mut rows = rows();
+    rows[1]["role"] = json!("monitor");
+    rows
+}
+
+/// A limit on channel `channel`, flat over the band.
+pub fn flat_limit(channel: u32, ceiling: f64) -> Value {
+    json!([{"channel": channel, "kind": "response",
+            "rows": [{"freq_hz": BAND.0, "ceiling": ceiling}, {"freq_hz": BAND.1, "ceiling": ceiling}]}])
+}
+
+/// The end of the run recorded in `folder`, once the recorder has written the whole of it.
+async fn kept_end(folder: &Path) -> Value {
+    super::msine::complete(folder).await;
+    serde_json::from_str(&std::fs::read_to_string(folder.join("end.json")).unwrap()).unwrap()
+}
+
+/// Every resonance at `by` of its frequency, and what the second gauge answers times `k`.
+fn drifted(b: &Bench, by: f64, k: f64) -> (String, String) {
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    for m in &mut p.modes {
+        m.f_hz *= by;
+        m.output_shape[1] *= k;
+    }
+    structure_file(&b.dir, &format!("drifted-{by}-{k}"), &p)
+}
+
+/// An article that drifts takes one gauge over the gate before the others, and that gauge is
+/// not blamed for it. A gauge whose own gain changed on the same drifted article is.
+pub async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others(kind: &'static Kind) {
+    let b = Bench::new(kind, "apart");
+    let hash = b.store(&b.original()).await;
+    let mut drifts = 0;
+    for (step, k) in (0..=8).map(|n| (n, 1.0)).chain([(2, 1.3)]) {
+        let mut c = b.service(&drifted(&b, 1.0 - 0.0005 * step as f64, k)).await;
+        c.done("model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        let sorted = check["sorting"].as_array().unwrap();
+        let blamed = sorted.iter().find(|f| f["pattern"] == "one_gauge");
+        let over = check["gauges"].as_array().unwrap().iter();
+        let over = over.filter(|g| g["worst"]["value"].as_f64().is_some_and(|v| v > 0.05));
+        println!(
+            "{} step {step} gain {k}: {}, {} over the gate, {}",
+            kind.module,
+            check["verdict"],
+            over.count(),
+            blamed.is_some()
+        );
+        if k == 1.0 {
+            assert!(blamed.is_none(), "step {step}: {check}");
+            drifts += usize::from(check["verdict"] == "drifted");
+        } else {
+            let blamed = blamed.unwrap_or_else(|| panic!("not named: {check}"));
+            assert_eq!(blamed["gauges"][0]["channel"], 2, "{blamed}");
+            assert_eq!(m["waiting"], "acknowledge", "{m}");
+        }
+        b.assert_states(&c);
+        c.done("abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
+    assert!(drifts > 0, "no step read as a drift");
+}
+
+/// A station that answers late, by a fifth of a second: the burst takes as long as was said
+/// before it played, and it is judged as on any other.
+pub async fn a_late_answer_makes_the_burst_no_longer_than_was_said(kind: &'static Kind) {
+    let b = Bench::new(kind, "late");
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    p.transport_delay_samples = (0.2 * FS) as usize;
+    let late = structure_file(&b.dir, "late", &p);
+    let hash = b.store(&late).await;
+    let mut c = b.service(&late).await;
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    let said = r["model"]["burst"]["seconds"].as_f64().unwrap();
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    let played = check["exposure"]["seconds"].as_f64().unwrap();
+    println!("{}: said {said} s, played {played} s", kind.module);
+    assert_eq!(check["verdict"], "current", "{check}");
+    assert!(
+        (played / said - 1.0).abs() < 0.02,
+        "{played} against {said}"
+    );
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// The structure with what the second gauge answers times `k`.
+fn second_gauge(b: &Bench, name: &str, k: f64) -> (String, String) {
+    let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
+    p.residual.iter_mut().for_each(|r| *r = 0.0);
+    p.feedthrough = 0.0;
+    for m in &mut p.modes {
+        m.output_shape[1] *= k;
+    }
+    structure_file(&b.dir, name, &p)
+}
+
+/// The check reads a monitor too: one that went dead, was turned round or reads far off is
+/// named and holds the run, whatever the control reads. `kind` has the second gauge as a
+/// monitor that nothing is controlled or limited on.
+pub async fn a_monitor_that_changed_is_named_and_holds(kind: &'static Kind) {
+    for (name, k, pattern) in [
+        ("dead", 0.0, "coherence_lost"),
+        ("turned", -1.0, "one_gauge"),
+        ("half", 0.5, "one_gauge"),
+    ] {
+        let b = Bench::new(kind, &format!("monitor-{name}"));
+        let hash = b.store(&second_gauge(&b, "whole", 1.0)).await;
+        let mut c = b.service(&second_gauge(&b, name, k)).await;
+        c.done("model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        let sorted = check["sorting"].as_array().unwrap();
+        let found = sorted.iter().find(|f| f["pattern"] == pattern);
+        let found = found.unwrap_or_else(|| panic!("{name}: {} {}", m["hold"], m["checks"][0]));
+        assert_eq!(found["gauges"][0]["channel"], 2, "{name}: {found}");
+        assert_eq!(found["gauges"].as_array().unwrap().len(), 1, "{found}");
+        assert_ne!(check["verdict"], "current", "{name}: {m}");
+        // A gauge that could not be used is put right and checked again.
+        let waits = if k == 0.0 { "check" } else { "acknowledge" };
+        assert_eq!(m["waiting"], waits, "{name}: {m}");
+        let said = m["hold"]["message"].as_str().unwrap();
+        assert!(said.contains("channel 2"), "{name}: {said}");
+        c.done("stop", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    }
+}
+
+/// A monitor that the model does not hold makes no other setup of the test, and the state,
+/// the check and the ledger all say that it was not checked.
+pub async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(kind: &'static Kind) {
+    let b = Bench::new(kind, "unchecked");
+    let mut without = (kind.rows)();
+    without[1]["enabled"] = json!(false);
+    let own = second_gauge(&b, "whole", 1.0);
+    let mut c = b.service(&own).await;
+    set_rows(&mut c, without).await;
+    c.configure((kind.config)()).await;
+    let hash = b.store_from(c).await;
+    let mut c = b.service(&own).await;
+    let s = c.done("model.load", b.load(&hash, "step")).await;
+    let unchecked = &s["model"]["not_checked"];
+    assert_eq!(unchecked[0]["channel"], 2, "{s}");
+    assert_eq!(unchecked.as_array().unwrap().len(), 1, "{s}");
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "current", "{m}");
+    assert_eq!(check["sorting"][0]["pattern"], "gauge_not_judged", "{m}");
+    let said = check["message"].as_str().unwrap();
+    assert!(
+        said.contains("not checked, since the model does not hold it: channel 2"),
+        "{said}"
+    );
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    c.done("abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    let entry = b.ledger().remove(0);
+    let note = entry["sorting"][0]["note"].as_str().unwrap();
+    assert!(note.contains("channel 2"), "{entry}");
+}
+
+/// The seat's name does not sign for a person: a hold is answered, and a setup declared
+/// untouched, by a name typed for it, and the record has it with the seat and the time.
+pub async fn a_word_without_a_typed_name_is_refused(kind: &'static Kind) {
+    let b = Bench::new(kind, "names");
+    let hash = b.store(&b.original()).await;
+    let loud = b.structure("loud", StandardPlant::Modal4x4.build(), 5.0);
+    let mut c = b.service(&loud).await;
+    let no_name = [
+        json!(null),
+        json!(""),
+        json!("  \t "),
+        json!("-"),
+        json!("\u{200b}\u{200b}"),
+        json!("Robin\u{202e}nosreP"),
+    ];
+    for name in &no_name {
+        let mut load = b.load(&hash, "step");
+        load["operator"] = name.clone();
+        let e = c.not_done("model.load", load).await;
+        assert_eq!(e["reason"], "no_name", "{name}: {e}");
+    }
+    let s = c.done("model.load", b.load(&hash, "step")).await;
+    let declared = s["model"]["declared_by"]["by"].as_str().unwrap();
+    assert!(declared.starts_with("Robin Person at "), "{declared}");
+    let m = start_and_check(&mut c).await;
+    ended_early(&m, "over_prediction");
+    for name in &no_name {
+        let mut word = signed("The cables were looked at");
+        word["operator"] = name.clone();
+        let e = c.not_done("model.acknowledge", word).await;
+        assert_eq!(e["reason"], "no_name", "{name}: {e}");
+    }
+    let s = c.done("state", json!({})).await;
+    assert_eq!(s["model"]["waiting"], "acknowledge", "{s}");
+    assert_eq!(s["model"]["acknowledged"], Value::Null, "{s}");
+    let s = c
+        .done("model.acknowledge", signed("The cables were looked at"))
+        .await;
+    let word = &s["model"]["acknowledged"];
+    assert_eq!(word["by"], PERSON, "{word}");
+    assert_ne!(word["seat"].as_str().unwrap(), "", "{word}");
+    assert!(word["at_unix"].as_f64().unwrap() > 1.7e9, "{word}");
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    // The next run holds for it, and its answer is in the ledger under the name and the seat.
+    let mut c = b.service(&b.original()).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start_and_check(&mut c).await;
+    c.done("model.acknowledge", signed("The cables were mended"))
+        .await;
+    wait(&mut c, "a level", |d| d["phase"] == b.kind.at_a_level).await;
+    let entry = b.ledger().pop().unwrap();
+    assert_eq!(entry["action"]["kind"], "accepted_by_person", "{entry}");
+    for person in [&entry["action"]["person"], &entry["declared_by"]] {
+        let person = person.as_str().unwrap();
+        assert!(person.starts_with("Robin Person at "), "{entry}");
+    }
+    assert!(entry["time"]["unix"].as_f64().unwrap() > 1.7e9);
     c.done("abort", json!({})).await;
     wait(&mut c, "the end", |d| d["state"] == "finished").await;
     b.assert_states(&c);

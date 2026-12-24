@@ -29,6 +29,7 @@ fn model() -> StoredResponse {
         channels: found.channels.clone(),
         h: vec![h],
         coherence: vec![Some(coherence)],
+        known: vec![true],
         drive_vrms: found.drive_rms(s.identification_band()),
     }
 }

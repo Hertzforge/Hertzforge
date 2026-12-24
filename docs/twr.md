@@ -152,6 +152,20 @@ model's phase is turned by it.
 A burst held under a quiet test may be too near the noise to judge. It is not raised and not
 repeated. The run holds, and a person lets it identify in its own way or stops it.
 
+**The check reads the control and every monitor the model holds.** A dead, reversed or miscalibrated
+one is named, and the run holds for a person. A monitor goes into the model when it has a node and
+direction of its own and answered. A monitor the model does not hold is not read, and the card and
+the record say which. With the control as the only gauge, a wrong gain on it cannot be told from a
+wrong gain on the drive: both ask for the setup to be corrected and checked again.
+
+Whoever acknowledges a hold, lets the run identify instead, or declares the setup untouched types
+their own name for it. The record keeps the name, the seat and the time. The seat's name alone is
+refused.
+
+**The response limit** holds for the burst too. The burst is cut as soon as the control's rms must go
+over it, and the run holds for a person. It is planned about 1.5 dB under that limit, so that an
+unchanged article is not cut. A play's abort band follows the target, so a burst has none.
+
 **The lines** are the identification's own, set by its block length, and need not be the model's.
 Lines closer than the model's are read between them where every resonance is wide enough for the
 model's lines to hold it, and refused where one is not. Lines farther apart are averages of the

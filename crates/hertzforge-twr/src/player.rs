@@ -90,6 +90,7 @@ use hertzforge_hal::{Backend, HalError, InputOverload, InputRanges, StreamError}
 use serde::{Deserialize, Serialize};
 
 use crate::TwrError;
+use hertzforge_dsp::check_burst::{peak_of, Loudness};
 
 /// Which delivery path a TWR run drives. TWR-local (deliberately NOT
 /// `hertzforge_shock_common::path::DrivePath`: shock's capability table is
@@ -167,6 +168,15 @@ pub trait ReferencePlayer {
     /// rate authority, so a vacuous gate here means a whole test played at the
     /// wrong speed with nothing refusing.
     fn set_reference_rate_hz(&mut self, _hz: f64) {}
+
+    /// Keep each enabled monitor's record of the next play too, for [`Self::take_monitors`].
+    fn keep_monitors(&mut self) {}
+
+    /// The monitors' records of the play they were asked for, in table order and in step with
+    /// its response. None from a player that reads the control alone.
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        Vec::new()
+    }
 
     /// The channel table the player plays and acquires with, for the run's
     /// records. `None`: this player holds no table.
@@ -338,6 +348,9 @@ pub struct PlayWatch<'a> {
     pub debounce: usize,
     /// The target's peak, for the worst fraction.
     pub peak: f64,
+    /// The most the whole record's rms may be, control units: the play is cut once what was
+    /// read alone brings it there.
+    pub rms_limit: Option<f64>,
 }
 
 /// Where a watched play was cut short.
@@ -349,6 +362,8 @@ pub struct WatchTrip {
     pub samples: usize,
     /// The worst `|response - target| / peak` over what was read.
     pub worst_frac: f64,
+    /// The response's rms and peak over what was read, when its rms is what reached its limit.
+    pub read: Option<Loudness>,
 }
 
 fn hal_err(e: HalError) -> TwrError {
@@ -378,6 +393,9 @@ pub struct BackendReferencePlayer<B: Backend> {
     station: hertzforge_module_abi::StationClass,
     /// Interleaved input frame width: enabled non-Drive channels, table order.
     n_inputs: usize,
+    /// The slots of the enabled monitors, and their records while they are asked for.
+    monitor_slots: Vec<usize>,
+    monitors: Option<Vec<Vec<f64>>>,
     /// Slot (within the input frame) of the first enabled Control channel.
     control_slot: usize,
     /// Quiet ring-down frames appended after each record.
@@ -532,6 +550,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let mut n_inputs = 0usize;
         let mut n_drive = 0usize;
         let mut control_slot = None;
+        let mut monitor_slots = Vec::new();
         for ch in table.channels.iter().filter(|c| c.enabled) {
             if ch.role == ChannelRole::Drive {
                 n_drive += 1;
@@ -539,6 +558,9 @@ impl<B: Backend> BackendReferencePlayer<B> {
             }
             if ch.role == ChannelRole::Control && control_slot.is_none() {
                 control_slot = Some(n_inputs);
+            }
+            if ch.role == ChannelRole::Monitor {
+                monitor_slots.push(n_inputs);
             }
             n_inputs += 1;
         }
@@ -560,6 +582,8 @@ impl<B: Backend> BackendReferencePlayer<B> {
             table,
             station,
             n_inputs,
+            monitor_slots,
+            monitors: None,
             control_slot: control_slot.unwrap_or(0),
             quiet_frames: DEFAULT_QUIET_FRAMES,
             n_drive,
@@ -981,6 +1005,11 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         let play = hertzforge_hal::BlockPlay::new(self.block_frames);
         let mut raw: Vec<f64> = Vec::with_capacity(total);
+        let monitor_slots = &self.monitor_slots;
+        let mut monitors = self
+            .monitors
+            .as_ref()
+            .map(|_| vec![Vec::with_capacity(total); monitor_slots.len()]);
         // The tap and the observer are CLONED HANDLES, not moved fields: both
         // are shared with a host that may be reading them on another thread
         // while this play runs. The clones are two `Arc` bumps per play.
@@ -994,6 +1023,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
         let cancel = Arc::clone(&self.cancel);
         let mut consec = 0usize;
         let mut worst = 0.0f64;
+        let mut square = 0.0f64;
         let mut tripped: Option<WatchTrip> = None;
         let ranges = &self.ranges;
         let mut overload: Option<InputOverload> = None;
@@ -1010,6 +1040,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 let first = raw.len();
                 for f in 0..frames {
                     raw.push(block[f * n_inputs + control_slot] as f64);
+                }
+                for (rec, slot) in monitors.iter_mut().flatten().zip(monitor_slots) {
+                    let of = |f: usize| f64::from(block[f * n_inputs + slot]);
+                    rec.extend((0..frames).map(of));
                 }
                 if overload.is_none() {
                     overload = ranges.in_block(&block[..frames * n_inputs]).map(|o| {
@@ -1031,6 +1065,21 @@ impl<B: Backend> BackendReferencePlayer<B> {
                         }
                     }
                 }
+                if let Some(limit) = watch.and_then(|w| w.rms_limit) {
+                    square += raw[first..].iter().map(|y| y * y).sum::<f64>();
+                    if tripped.is_none() && square > limit * limit * drive.len() as f64 {
+                        tripped = Some(WatchTrip {
+                            at_sample: raw.len(),
+                            samples: 0,
+                            worst_frac: 0.0,
+                            read: Some(Loudness {
+                                rms: (square / raw.len().max(1) as f64).sqrt(),
+                                peak: peak_of(&raw),
+                            }),
+                        });
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
                 if let Some(w) = watch {
                     for (i, y) in raw.iter().enumerate().skip(first) {
                         let Some(j) = i.checked_sub(lag) else {
@@ -1050,6 +1099,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
                                     at_sample: j,
                                     samples: consec,
                                     worst_frac: 0.0,
+                                    read: None,
                                 });
                                 cancel.store(true, Ordering::Relaxed);
                             }
@@ -1072,6 +1122,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
 
         // What the station clocked, on every path: the frames read back.
         self.last_played = raw.len();
+        self.monitors = monitors;
 
         // PARK, on every path including cancel. A cancelled play must not leave
         // a started task behind it, and on the cancel path this call IS the
@@ -1101,6 +1152,11 @@ impl<B: Backend> BackendReferencePlayer<B> {
                 stopped.map_err(hal_err)?;
                 let t = tripped.expect("checked");
                 self.watch_trip = Some(t);
+                if let Some(Loudness { rms, .. }) = t.read {
+                    return Err(TwrError::Aborted(format!(
+                        "response rms {rms:.4} over the limit during the play"
+                    )));
+                }
                 return Err(TwrError::Aborted(format!(
                     "response envelope abort during the play: |error| over the abort band for \
                      {} consecutive samples (at sample {})",
@@ -1147,8 +1203,10 @@ impl<B: Backend> BackendReferencePlayer<B> {
             )));
         }
         let mut response = raw;
-        response.drain(..lag);
-        response.truncate(drive.len());
+        for rec in self.monitors.iter_mut().flatten().chain([&mut response]) {
+            rec.drain(..lag);
+            rec.truncate(drive.len());
+        }
         Ok(Some(response))
     }
 }
@@ -1328,6 +1386,14 @@ fn measure_lag_xcorr(drive: &[f64], raw: &[f64], max_lag: usize) -> Option<(usiz
 impl<B: Backend> ReferencePlayer for BackendReferencePlayer<B> {
     fn path(&self) -> TwrPath {
         TwrPath::HostBackend
+    }
+
+    fn keep_monitors(&mut self) {
+        self.monitors = Some(Vec::new());
+    }
+
+    fn take_monitors(&mut self) -> Vec<Vec<f64>> {
+        self.monitors.take().unwrap_or_default()
     }
 
     fn channel_table(&self) -> Option<&ChannelTable> {

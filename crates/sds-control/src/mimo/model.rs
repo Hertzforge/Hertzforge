@@ -14,10 +14,11 @@ use hertzforge_article_model::check::{
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
 use hertzforge_article_model::ledger::{
-    Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
+    self, Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, Marked, SetupState,
+    Verdict,
 };
 use hertzforge_article_model::{
-    compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
+    compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64, HEADER_FILE,
 };
 use hertzforge_channel_table::{Channel, ChannelTable};
 use hertzforge_mimo_random::service::CheckBurst;
@@ -154,6 +155,17 @@ impl Stated {
             Some(v) => {
                 let list: Vec<AmplifierGain> = serde_json::from_value(v.clone())
                     .map_err(|_| bad("identity.amplifier_gains", gains_words))?;
+                for (i, g) in list.iter().enumerate() {
+                    if list[..i].iter().any(|h| h.channel == g.channel) {
+                        return Err(bad(
+                            "identity.amplifier_gains",
+                            format!(
+                                "The amplifier of channel {} is given two settings.",
+                                g.channel
+                            ),
+                        ));
+                    }
+                }
                 Some(list).filter(|l| !l.is_empty())
             }
         };
@@ -727,6 +739,7 @@ impl LoadRequest {
         };
         refuse_refresh(params)?;
         let path = need("path", "Name the model's folder with \"path\".")?;
+        full_path(Path::new(&path))?;
         let content_hash = need(
             "content_hash",
             "Give the \"content_hash\" of the model that is meant, sha256: and its digest.",
@@ -1958,8 +1971,10 @@ fn now_unix() -> f64 {
 
 // ---- the ledger ----------------------------------------------------------------------
 
-/// A model's ledger is beside its folder: `<folder>.ledger.json`.
+/// A model's ledger is beside its folder: `<folder>.ledger.json`. The folder is the real one,
+/// so a link to it has no ledger of its own.
 pub fn ledger_path(dir: &Path) -> PathBuf {
+    let dir = real_folder(dir);
     let mut name = dir
         .file_name()
         .map(|n| n.to_os_string())
@@ -1968,13 +1983,144 @@ pub fn ledger_path(dir: &Path) -> PathBuf {
     dir.with_file_name(name)
 }
 
-/// Add an entry to a model's ledger, made when there is none.
-pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<u64, ModelError> {
-    if !path.exists() {
-        Ledger::new(model)?.create(path)?;
+/// The folder with every link in its path followed; the path as given when it is not there.
+pub fn real_folder(dir: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(dir) else {
+        return dir.to_owned();
+    };
+    // Windows answers a drive's path in its long form, which a person does not write.
+    let text = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    match text.filter(|s| s.as_bytes().get(1) == Some(&b':')) {
+        Some(short) => PathBuf::from(short),
+        None => real,
     }
-    let ledger = Ledger::append(path, model, entry)?;
-    Ok(ledger.last().map_or(0, |e| e.seq))
+}
+
+/// The ledger beside a model's folder, `None` for a model that was never checked, or what is
+/// wrong with it, in a sentence. A folder keeps a mark of its checks, so a ledger that was
+/// deleted, cut short or not copied with it is missed.
+pub fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
+    let path = ledger_path(dir);
+    let marked = ledger::marked(dir, model);
+    if let Marked::Unknown(why) = marked {
+        return Err(format!(
+            "The model has been checked before, and how often is not known: the mark in its folder \
+             ({}) {why}.",
+            ledger::CHECKED_FILE
+        ));
+    }
+    let there = path
+        .try_exists()
+        .map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if !there {
+        return match marked {
+            Marked::Never => Ok(None),
+            _ => Err(
+                "The model has been checked before, and its ledger is not beside its folder."
+                    .into(),
+            ),
+        };
+    }
+    let l = Ledger::read(&path).map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if l.model != model {
+        return Err("The ledger beside the folder is another model's.".into());
+    }
+    match marked {
+        Marked::Entries(n) if n > l.entries.len() as u64 => Err(format!(
+            "The ledger has {} entries, and the model's folder says that it had {n}.",
+            l.entries.len()
+        )),
+        _ => Ok(Some(l)),
+    }
+}
+
+/// Refuse a model's folder that is not named by its full path: it would be looked for, or
+/// made, under the folder the service happened to be started in.
+pub fn full_path(path: &Path) -> Result<(), MethodError> {
+    if path.is_absolute() {
+        return Ok(());
+    }
+    Err(bad(
+        "path",
+        format!(
+            "The model's folder is named by its full path on the computer that runs the test, \
+             not \"{}\".",
+            path.display()
+        ),
+    ))
+}
+
+/// Refuse a folder that was given another model since this one was read from it: the ledger
+/// beside it, and the mark in it, are that model's.
+fn still_holds(dir: &Path, model: &str) -> Result<(), String> {
+    let header = dir.join(HEADER_FILE);
+    if !header.is_file() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(header).unwrap_or_default();
+    match hertzforge_article_model::content_hash(&text) {
+        Ok(now) if now != model => Err(format!(
+            "{} holds another model now, {now}, so its ledger is not this model's",
+            dir.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Add an entry to a model's ledger, made when there is none, and count it in the folder's
+/// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
+/// folder could not be marked when it could not.
+pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not there", dir.display()));
+    }
+    // Two services may check one model: the one that adds an entry waits for the other, or the
+    // later one would write over it. A disk that takes no locks is written all the same.
+    let header = dir.join(HEADER_FILE);
+    let one_at_a_time =
+        (header.is_file().then(|| std::fs::File::open(header))).and_then(Result::ok);
+    let _held = one_at_a_time.as_ref().map(std::fs::File::lock);
+    still_holds(dir, model)?;
+    let path = ledger_path(dir);
+    if read_ledger(dir, model)?.is_none() {
+        let new = Ledger::new(model).map_err(|e| e.to_string())?;
+        new.create(&path).map_err(|e| e.to_string())?;
+    }
+    let l = Ledger::append(&path, model, entry).map_err(|e| e.to_string())?;
+    let seq = l.entries.len() as u64;
+    let marked = ledger::mark(dir, model, seq);
+    Ok((seq, marked.err().map(|e| e.to_string())))
+}
+
+/// A person went on past a ledger that cannot be used: put it aside under a name of its own, so
+/// that the next entry starts a new one. Answers what was wrong with it, and where it is now
+/// when there was a file. `None` when nothing is wrong with it by now.
+pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
+    still_holds(dir, model)?;
+    let Err(why) = read_ledger(dir, model) else {
+        return Ok(None);
+    };
+    // The mark first: while it cannot be taken out, the ledger stays where it is.
+    match std::fs::remove_file(dir.join(ledger::CHECKED_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let path = ledger_path(dir);
+    let mut kept = None;
+    if path.symlink_metadata().is_ok() {
+        let to = free_name(&path);
+        std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        kept = Some(to);
+    }
+    Ok(Some((why, kept)))
+}
+
+/// Beside `path`, the first name for a file that cannot be used: `<path>.unusable-1.json`.
+fn free_name(path: &Path) -> PathBuf {
+    (1..)
+        .map(|n| path.with_extension(format!("unusable-{n}.json")))
+        .find(|p| p.symlink_metadata().is_err())
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// An action with no person and no words.
@@ -2000,6 +2146,44 @@ mod tests {
     }
 
     #[test]
+    fn entries_added_at_once_are_all_kept() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-at-once-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..5 {
+                        append(&dir, m.content_hash(), &l.entries[0]).unwrap();
+                    }
+                });
+            }
+        });
+        let kept = read_ledger(&dir, m.content_hash()).unwrap().unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(kept.entries.len(), 40);
+    }
+
+    #[test]
+    fn no_ledger_is_begun_for_a_model_that_is_not_in_the_folder() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-other-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        let gone = format!("sha256:{}", "1".repeat(64));
+        let e = append(&dir, &gone, &l.entries[0]).unwrap_err();
+        let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(e.contains("holds another model now"), "{e}");
+        assert!(!begun);
+    }
+
+    #[test]
     fn a_ledger_is_beside_the_folder_and_never_in_it() {
         let p = ledger_path(Path::new("/data/models/bracket"));
         assert_eq!(p, Path::new("/data/models/bracket.ledger.json"));
@@ -2022,6 +2206,11 @@ mod tests {
             (
                 json!({"identity": {"desing": {}}}),
                 "params.identity.desing",
+            ),
+            (
+                json!({"identity": {"design": {"name": "Bracket"}, "amplifier_gains":
+                    [{"channel": 3, "setting": "2"}, {"channel": 3, "setting": "10"}]}}),
+                "identity.amplifier_gains",
             ),
             (
                 json!({"identity": {"design": {"name": "B"}, "fixture": {}}}),

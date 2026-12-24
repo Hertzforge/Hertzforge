@@ -99,6 +99,7 @@ fn stored() -> StoredResponse {
         channels: found.spectra.channels.clone(),
         h: vec![h],
         coherence: vec![Some(coherence)],
+        known: vec![true],
         drive_vrms: found.spectra.drive_rms(s.band()),
     }
 }

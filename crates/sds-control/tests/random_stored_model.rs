@@ -9,7 +9,8 @@ mod support;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use support::stored_model::{
-    self, identity, start_and_check, wait, Bench, Kind, Seated, BAND, FS, NPTS,
+    self, flat_limit, identity, rows_with_a_monitor, start_and_check, wait, Bench, Kind, Seated,
+    BAND, FS, NPTS,
 };
 use support::{logged, record_log};
 
@@ -51,6 +52,19 @@ static RANDOM: Kind = Kind {
     starts_at_level: true,
 };
 
+/// The same, with the second gauge a monitor that a limit nothing reaches is on.
+fn limited() -> Value {
+    let mut c = config();
+    c["limits"] = flat_limit(2, 1.0e6);
+    c
+}
+
+static LIMITED: Kind = Kind {
+    config: limited,
+    rows: rows_with_a_monitor,
+    ..RANDOM
+};
+
 /// What a run came to: seconds of the station's clock from the start to full level, and
 /// how far its last live frame at full level is from the reference, dB: overall, and
 /// the rms over the band's lines.
@@ -60,6 +74,11 @@ struct Outcome {
     lines_db: f64,
     end: Value,
 }
+
+/// Fast enough for a test and slow enough for its live frames: they are sent five times a
+/// second of the clock, and a simulator that is not held back is through its 24 s at full
+/// level before the next one.
+const PACED: f64 = 40.0;
 
 async fn finish(c: &mut Seated) -> Outcome {
     let end = wait(c, "the end", |d| d["state"] == "finished").await;
@@ -90,14 +109,15 @@ async fn finish(c: &mut Seated) -> Outcome {
 /// station's own clock in the record, however long the answer took.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_a_persons_answer_every_level_has_its_time() {
-    let b = Bench::new(&RANDOM, "dwell");
+    let mut b = Bench::new(&RANDOM, "dwell");
+    b.speed = PACED;
     let hash = b.store(&b.original()).await;
     let moved = b.structure("moved", hertzforge_hal_sim::plants::modal_4x4_moved(), 1.0);
     let mut c = b.service(&moved).await;
     c.done("model.load", b.load(&hash, "step")).await;
     let m = start_and_check(&mut c).await;
     assert_eq!(m["waiting"], "acknowledge", "{m}");
-    let meant = json!({"reason": "The mass was added on purpose"});
+    let meant = stored_model::signed("The mass was added on purpose");
     c.done("model.acknowledge", meant).await;
     let run = finish(&mut c).await;
     let log = record_log(&run.end).await;
@@ -118,7 +138,8 @@ async fn after_a_persons_answer_every_level_has_its_time() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_structure_goes_on_and_reaches_full_level_sooner() {
-    let b = Bench::new(&RANDOM, "same");
+    let mut b = Bench::new(&RANDOM, "same");
+    b.speed = PACED;
     let structure = b.original();
     let hash = b.store(&structure).await;
 
@@ -287,4 +308,108 @@ async fn compare_stops_for_a_review_when_one_gauge_disagrees() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_says_how_far_it_is_while_it_plays() {
     stored_model::a_burst_says_how_far_it_is_while_it_plays(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_ended_early_holds_for_a_person_and_stays_open() {
+    stored_model::a_burst_ended_early_holds_for_a_person_and_stays_open(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_reached_in_a_burst_cuts_it_and_holds() {
+    // Random reads its responses at the end of each segment, 8 s here.
+    let limited = |c: &mut Value| c["limits"] = flat_limit(2, 1.0e-6);
+    let words = "reached its limit at";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&LIMITED, limited, 24.5, words)
+        .await;
+}
+
+/// Its own identification level put at full level on a tenth of the reference, a burst of the
+/// model's drive has resonances over the test's abort line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_line_reached_in_a_burst_cuts_it_and_holds() {
+    let limited = |c: &mut Value| {
+        for k in 0..2 {
+            c["profile"]["breakpoints"][k]["psd_g2_hz"] = json!(1e-5);
+        }
+        c["control"]["max_lines_out"] = json!(1);
+        c["control"]["pretest"]["level_db"] = json!(0);
+    };
+    let words = "reached the test's abort line";
+    stored_model::a_limit_reached_in_a_burst_cuts_it_and_holds(&RANDOM, limited, 60.0, words).await;
+}
+
+/// The same, with the second gauge a monitor.
+static MONITORED: Kind = Kind {
+    rows: stored_model::rows_with_a_monitor,
+    ..RANDOM
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_that_changed_is_named_and_holds() {
+    stored_model::a_monitor_that_changed_is_named_and_holds(&MONITORED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_the_model_does_not_hold_is_said_to_be_unchecked() {
+    stored_model::a_monitor_the_model_does_not_hold_is_said_to_be_unchecked(&MONITORED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_word_without_a_typed_name_is_refused() {
+    stored_model::a_word_without_a_typed_name_is_refused(&RANDOM).await;
+}
+
+/// A channel's abort limit cuts a burst by the same two watches as the run's own
+/// identification, and as fast: the station's, on every sample while the segment of 8 s plays,
+/// for a response that stays over the limit, and the monitor at the segment's end for a peak
+/// that passed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_limit_cuts_a_burst_as_fast_as_the_runs_own_identification() {
+    let b = Bench::new(&RANDOM, "peak");
+    let hash = b.store(&b.original()).await;
+    let segment = 8.0 * FS;
+    for (limit, passes) in [(0.3, true), (5e-6, false)] {
+        for model in [true, false] {
+            let mut c = b.service(&b.original()).await;
+            let mut rows = (RANDOM.rows)();
+            rows[0]["abort"]["accel_g"] = json!(limit);
+            stored_model::set_rows(&mut c, rows).await;
+            c.configure((RANDOM.config)()).await;
+            if model {
+                c.done("model.load", b.load(&hash, "step")).await;
+            }
+            c.done("start", json!({})).await;
+            if model {
+                wait(&mut c, "the hold", |d| d["phase"] == "model_check").await;
+                c.done("model.check", json!({})).await;
+            }
+            let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+            assert_eq!(s["end"]["outcome"], "aborted", "{s}");
+            assert_eq!(s["end"]["trip"]["kind"], "kinematic", "{s}");
+            let log = record_log(&s).await;
+            let at = log.iter().find(|l| l["kind"] == "trip").unwrap()["frame"].clone();
+            let at = at.as_f64().unwrap();
+            println!("limit {limit} g, model {model}: cut {:.3} s in", at / FS);
+            if passes {
+                assert!(at % segment == 0.0, "{at}");
+            } else {
+                assert!(at < 0.2 * FS, "{at}");
+            }
+            if model {
+                let driven = s["model"]["check_seconds"].as_f64().unwrap();
+                assert!((driven - at / FS).abs() < 0.01, "{driven} s driven, {at}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
+    stored_model::a_gauge_is_named_only_when_it_stands_apart_from_the_others(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
+    stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&RANDOM).await;
 }

@@ -22,7 +22,7 @@ TEXT = {
     'event_twr_state': ('data', 'twrState'),
     'request_twr_model_store': ('params', 'mimoModelStoreParams'),
     'request_twr_model_load': ('params', 'randomModelLoadParams'),
-    'request_twr_model_acknowledge': ('params', 'mimoModelAcknowledgeParams'),
+    'request_twr_model_acknowledge': ('params', 'randomModelAcknowledgeParams'),
     'event_twr_model': ('data', 'mimoModelEvent'),
     'request_twr_subscribe': ('params', 'twrSubscribeParams'),
     'response_twr_subscribe': ('result', 'twrSubscribeResult'),

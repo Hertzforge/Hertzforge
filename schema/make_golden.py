@@ -1388,7 +1388,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'request_random_model_acknowledge': {
         'type': 'request', 'id': 49, 'method': 'random.model.acknowledge',
-        'params': {'reason': 'The added mass is intended'},
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
     },
     'event_random_model': {
         'type': 'event', 'topic': 'random.model', 'seq': 416,
@@ -1407,7 +1407,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'request_mixed_model_acknowledge': {
         'type': 'request', 'id': 52, 'method': 'mixed.model.acknowledge',
-        'params': {'reason': 'The added mass is intended'},
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
     },
     'event_mixed_model': {
         'type': 'event', 'topic': 'mixed.model', 'seq': 417,
@@ -1426,7 +1426,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'request_twr_model_acknowledge': {
         'type': 'request', 'id': 55, 'method': 'twr.model.acknowledge',
-        'params': {'reason': 'The added mass is intended'},
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
     },
     'event_twr_model': {
         'type': 'event', 'topic': 'twr.model', 'seq': 418,

@@ -8,7 +8,7 @@
 
 use crate::header::{Gates, Reading, Run, Source, Time};
 use crate::json::{major_version, typed, Json};
-use crate::{model, need, rules, ModelError};
+use crate::{model, need, read_file, read_text, rules, ModelError, LONGEST_TEXT};
 use hertzforge_capture::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -18,6 +18,59 @@ pub const FORMAT: &str = "hertzforge-model-ledger/1";
 const NAME: &str = "hertzforge-model-ledger";
 const MAJOR: u64 = 1;
 const MINOR: u64 = 0;
+
+/// The mark a model's folder has of its checks: a file beside the header, outside the
+/// `content_hash`, so that a ledger that was lost or left behind is missed.
+pub const CHECKED_FILE: &str = "checked.json";
+const CHECKED_FORMAT: &str = "hertzforge-model-checked/1";
+
+#[derive(Serialize, Deserialize)]
+struct CheckedMark {
+    format: String,
+    model: String,
+    entries: u64,
+}
+
+/// What the mark in a model's folder says of its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Marked {
+    /// There is none: by the folder, the model was never checked.
+    Never,
+    /// Its ledger had this many entries.
+    Entries(u64),
+    /// There is one that is damaged or another model's, in words. The model was used, and how
+    /// often is not known, so no ledger answers for it.
+    Unknown(String),
+}
+
+/// The mark of the model in the folder `dir`.
+pub fn marked(dir: &Path, model: &str) -> Marked {
+    let text = match read_file(&dir.join(CHECKED_FILE), LONGEST_TEXT) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marked::Never,
+        Err(e) => return Marked::Unknown(format!("cannot be read: {e}")),
+    };
+    match serde_json::from_slice::<CheckedMark>(&text) {
+        Ok(m) if m.format != CHECKED_FORMAT => {
+            Marked::Unknown(format!("cannot be read: its format is {}", m.format))
+        }
+        Ok(m) if m.model != model => Marked::Unknown("is another model's".into()),
+        Ok(m) => Marked::Entries(m.entries),
+        Err(e) => Marked::Unknown(format!("cannot be read: {e}")),
+    }
+}
+
+/// Mark the folder `dir` as the one of a model whose ledger has `entries` entries.
+pub fn mark(dir: &Path, model: &str, entries: u64) -> Result<(), ModelError> {
+    let path = dir.join(CHECKED_FILE);
+    let text = serde_json::to_string_pretty(&CheckedMark {
+        format: CHECKED_FORMAT.into(),
+        model: model.into(),
+        entries,
+    })
+    .map_err(unwritable)?;
+    write_atomic(&path, (text + "\n").as_bytes()).map_err(|e| file_error(&path, e))
+}
 
 /// A model's checks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,8 +137,9 @@ impl Entry {
     /// Its check stopped the run for a person with something to look at, which stays open until
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
-        use Verdict::{NotJudgedBurst, NotJudgedSetup};
-        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        use Verdict::{Changed, NotJudgedBurst, NotJudgedSetup};
+        let over =
+            |f: &Finding| matches!(f.pattern, Pattern::OverPrediction | Pattern::LimitReached);
         // A check after a run may stop for what changed since the one before it, which the
         // reading against the model need not show.
         let changed_in_run = self.kind == CheckKind::AfterTest
@@ -93,7 +147,8 @@ impl Entry {
         // Or for what changed since the model's refresh, which it then names.
         let since = self.action.child_model.is_some();
         self.action.kind == ActionKind::StoppedForPerson
-            && (self.judgment().alarms().any()
+            && (self.verdict == Changed
+                || self.judgment().alarms().any()
                 || self.sorting.iter().any(over)
                 || changed_in_run
                 || since)
@@ -237,6 +292,9 @@ pub enum Pattern {
     GaugeNotJudged,
     /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
     OverPrediction,
+    /// A response reached a limit of the test during the burst, or a protection ended the run
+    /// there, and the burst was ended.
+    LimitReached,
 }
 
 /// A gauge of the model.
@@ -321,7 +379,7 @@ impl Ledger {
 
     /// Read and check the ledger in the file `path`.
     pub fn read(path: &Path) -> Result<Self, ModelError> {
-        Self::parse(&std::fs::read_to_string(path).map_err(|e| file_error(path, e))?)
+        Self::parse(&read_text(path).map_err(|e| file_error(path, e))?)
     }
 
     /// The ledger's text.
@@ -413,7 +471,7 @@ impl Ledger {
     /// now. The file is replaced whole, so a reader sees the old one or the new
     /// one. Two programs that append at once are the caller's to keep apart.
     pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<Self, ModelError> {
-        let stored = std::fs::read_to_string(path).map_err(|e| file_error(path, e))?;
+        let stored = read_text(path).map_err(|e| file_error(path, e))?;
         let text = Self::append_text(&stored, model, entry)?;
         write_atomic(path, text.as_bytes()).map_err(|e| file_error(path, e))?;
         Self::parse(&text)
