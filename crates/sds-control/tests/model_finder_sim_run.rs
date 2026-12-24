@@ -268,6 +268,7 @@ async fn a_person_ends_the_climb_at_a_hold() {
     assert_eq!(end["bursts"], held["bursts"]);
     assert_eq!(end["surveys"].as_array().unwrap().len(), 3);
     assert!(end["model"]["content_hash"].is_string(), "{end}");
+    record_log(&end).await;
 }
 
 /// A stop at a hold ends the run with what it has measured: no closing survey is played.
@@ -283,4 +284,5 @@ async fn a_stop_at_a_hold_stores_the_levels_measured() {
     assert_eq!(end["closing"], serde_json::Value::Null);
     assert_eq!(end["exposure"], held["exposure"]);
     assert!(end["model"]["content_hash"].is_string(), "{end}");
+    record_log(&end).await;
 }

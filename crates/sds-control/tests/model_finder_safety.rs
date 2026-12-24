@@ -429,7 +429,8 @@ async fn model_finder_does_not_arm_without_its_record() {
         .await;
     assert_eq!(e["reason"], "run_active", "{e}");
     b.person.ok("model_finder.abort", json!({})).await;
-    b.until("the end", |s| s["state"] == "finished").await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    record_log(&end).await;
 }
 
 /// The run ended in the safe stop, ramped down, not stepped.
