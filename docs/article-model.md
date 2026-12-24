@@ -902,7 +902,8 @@ result), `person` and `note`:
 
 A `stopped_for_person` entry says in `note` why the run stopped. The entry is written once its action
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
-answers.
+answers. A run that does not take it up writes none. So a person's answer after a check that was ended
+early, or after a comparison, is in the service's register alone, which closes the hold.
 
 **An open hold** is a `stopped_for_person` entry with one of those five findings, and no later
 `accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
