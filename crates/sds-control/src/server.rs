@@ -47,8 +47,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 #[path = "server_mimo.rs"]
 mod mimo_methods;
-#[path = "server_random_model.rs"]
-mod random_model;
+#[path = "server_stored_model.rs"]
+mod stored_model_methods;
+use stored_model_methods::Module;
 
 #[path = "server_shock.rs"]
 mod shock_methods;
@@ -2874,25 +2875,12 @@ impl Service {
                 MethodError::only_params(params, &["default", "rate_hz", "plots"])?;
                 self.random_subscribe(conn, params).await
             }
-            "random.model.store" => {
-                MethodError::only_params(params, &["path", "identity"])?;
-                self.random_model_store(conn, params).await
-            }
-            "random.model.load" => {
-                MethodError::only_params(params, random_model::LOAD)?;
-                self.random_model_load(conn, params).await
-            }
-            "random.model.preview" => {
-                MethodError::only_params(params, crate::mimo::model::PREVIEW_PARAMS)?;
-                self.random_model_preview(conn, params).await
-            }
-            "random.model.check" => {
-                MethodError::only_params(params, &["refresh"])?;
-                self.random_model_check(conn, params).await
-            }
-            "random.model.acknowledge" => {
-                MethodError::only_params(params, &["reason"])?;
-                self.random_model_acknowledge(conn, params).await
+            "random.model.store"
+            | "random.model.load"
+            | "random.model.preview"
+            | "random.model.check"
+            | "random.model.acknowledge" => {
+                self.model_verb(conn, Module::Random, method, params).await
             }
 
             "mimo_random.setup" => {

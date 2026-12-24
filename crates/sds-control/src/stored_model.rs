@@ -27,6 +27,14 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod seat;
+mod store;
+
+pub use seat::{
+    as_model, not_acknowledged, Armed, ModelCmd, ModelSlot, Next, RunLog, Seat, LOAD_NOT_NOW,
+};
+pub use store::{one_drive, preview, response_of, store, InFront, OneDrive, Own, TestSetup};
+
 pub fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
 }

@@ -10,223 +10,8 @@
 //! channel limits read the test's setup.
 
 use super::*;
-use hertzforge_dsp::fft::fft_in_place;
+pub use hertzforge_dsp::check_burst::*;
 use hertzforge_dsp::frf::CrossSpectra;
-
-/// How long the check burst records, seconds.
-pub const CHECK_BURST_S: f64 = 40.0;
-/// The fewest Welch frames the burst records.
-pub const CHECK_BURST_MIN_FRAMES: usize = 16;
-/// The burst rises to its level in these steps, dB below it. The response is looked
-/// at after each step before the next one.
-pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
-/// A response this many dB over what the model predicts at a step ends the burst.
-pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
-
-/// The level a start at level begins at, dB.
-pub const START_AT_LEVEL_DB: f64 = -6.0;
-/// A line is out when the response is this many dB from what the model predicts for
-/// the drive that was played.
-pub const START_LINE_DB: f64 = 3.0;
-/// The share of its lines that any one control may have out.
-pub const START_LINES_OUT: f64 = 0.03;
-/// The Welch blocks each comparison on the way to full level rests on.
-pub const START_BLOCKS: usize = 16;
-
-/// The overlap of the frames behind [`Spectra`].
-pub const SPECTRA_OVERLAP: f64 = 0.5;
-
-/// Welch spectral densities of the drive and the responses to it, one-sided,
-/// `G = E[X X^H]` per line: what a stored model is written from.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Spectra {
-    /// The responses: the controls in order, then each limit channel that is not one.
-    pub channels: Vec<u32>,
-    pub controls: usize,
-    pub lines: usize,
-    pub df_hz: f64,
-    /// Hann frames at half overlap.
-    pub frames: usize,
-    /// The drive's own, V^2/Hz.
-    pub g_dd: Vec<f64>,
-    /// Response by drive, line-major over `channels`.
-    pub g_rd: Vec<(f64, f64)>,
-    /// Each response's own, line-major over `channels`.
-    pub auto: Vec<f64>,
-    /// The controls with one another, line-major, the upper triangle by rows.
-    pub g_cc: Vec<(f64, f64)>,
-}
-
-impl Spectra {
-    /// Of records aligned sample for sample.
-    pub fn of(
-        drive: &[f64],
-        responses: &[Vec<f64>],
-        channels: &[u32],
-        controls: usize,
-        fs_hz: f64,
-        nfft: usize,
-    ) -> Spectra {
-        let (n, lines) = (channels.len(), nfft / 2 + 1);
-        let pairs = controls * (controls + 1) / 2;
-        let mut out = Spectra {
-            channels: channels.to_vec(),
-            controls,
-            lines,
-            df_hz: fs_hz / nfft as f64,
-            frames: 0,
-            g_dd: vec![0.0; lines],
-            g_rd: vec![(0.0, 0.0); lines * n],
-            auto: vec![0.0; lines * n],
-            g_cc: vec![(0.0, 0.0); lines * pairs],
-        };
-        let w = hertzforge_dsp::window::hann(nfft);
-        let length = responses.iter().map(Vec::len).fold(drive.len(), usize::min);
-        let frame = |x: &[f64], at: usize| -> Vec<(f64, f64)> {
-            let x = &x[at..at + nfft];
-            let mean = x.iter().sum::<f64>() / nfft as f64;
-            let mut f: Vec<_> = x
-                .iter()
-                .zip(&w)
-                .map(|(x, w)| ((x - mean) * w, 0.0))
-                .collect();
-            fft_in_place(&mut f);
-            f
-        };
-        // The transform's sign makes its spectra the conjugates of the textbook ones, so
-        // `A B^H` is `conj(a) b` of them.
-        let cross = |a: (f64, f64), b: (f64, f64)| (a.0 * b.0 + a.1 * b.1, a.0 * b.1 - a.1 * b.0);
-        let mut at = 0;
-        while at + nfft <= length {
-            let x = frame(drive, at);
-            let y: Vec<_> = responses.iter().map(|r| frame(r, at)).collect();
-            for l in 0..lines {
-                out.g_dd[l] += cross(x[l], x[l]).0;
-                for (i, y) in y.iter().enumerate() {
-                    let g = cross(y[l], x[l]);
-                    let to = &mut out.g_rd[l * n + i];
-                    *to = (to.0 + g.0, to.1 + g.1);
-                    out.auto[l * n + i] += cross(y[l], y[l]).0;
-                }
-                let mut p = l * pairs;
-                for r in 0..controls {
-                    for c in r..controls {
-                        let g = cross(y[r][l], y[c][l]);
-                        out.g_cc[p] = (out.g_cc[p].0 + g.0, out.g_cc[p].1 + g.1);
-                        p += 1;
-                    }
-                }
-            }
-            out.frames += 1;
-            at += nfft / 2;
-        }
-        let power: f64 = w.iter().map(|w| w * w).sum();
-        let scale = 1.0 / (fs_hz * power * out.frames.max(1) as f64);
-        for l in 0..lines {
-            // One-sided: the lines between zero and the highest stand for two.
-            let k = scale * if l == 0 || l + 1 == lines { 1.0 } else { 2.0 };
-            out.g_dd[l] *= k;
-            out.auto[l * n..(l + 1) * n]
-                .iter_mut()
-                .for_each(|g| *g *= k);
-            let both = [
-                &mut out.g_rd[l * n..(l + 1) * n],
-                &mut out.g_cc[l * pairs..(l + 1) * pairs],
-            ];
-            for g in both.into_iter().flatten() {
-                *g = (g.0 * k, g.1 * k);
-            }
-        }
-        out
-    }
-
-    /// The H1 response of channel `i` of [`Self::channels`] and its coherence with the
-    /// drive, per line; zero where the drive or the response is.
-    pub fn response(&self, i: usize) -> ChannelEstimate {
-        let n = self.channels.len();
-        (0..self.lines)
-            .map(|l| {
-                let (d, r, g) = (self.g_dd[l], self.auto[l * n + i], self.g_rd[l * n + i]);
-                if d <= 0.0 || r <= 0.0 {
-                    return ((0.0, 0.0), 0.0);
-                }
-                let coherence = (g.0 * g.0 + g.1 * g.1) / (d * r);
-                ((g.0 / d, g.1 / d), coherence.clamp(0.0, 1.0))
-            })
-            .unzip()
-    }
-
-    /// The rms over the lines of `band` of a density, one value per line.
-    fn rms(&self, band: (usize, usize), of: impl Fn(usize) -> f64) -> f64 {
-        ((band.0..band.1).map(|l| of(l).max(0.0)).sum::<f64>() * self.df_hz).sqrt()
-    }
-
-    /// The drive's rms over `band`, volts.
-    pub fn drive_rms(&self, band: (usize, usize)) -> f64 {
-        self.rms(band, |l| self.g_dd[l])
-    }
-
-    /// Each channel's rms over `band`, its own units.
-    pub fn response_rms(&self, band: (usize, usize)) -> Vec<f64> {
-        let n = self.channels.len();
-        (0..n)
-            .map(|i| self.rms(band, |l| self.auto[l * n + i]))
-            .collect()
-    }
-}
-
-/// What an identification measured, kept for a model to be stored from.
-#[derive(Debug, Clone)]
-pub struct Identified {
-    pub spectra: Spectra,
-    /// The delay taken out before the spectra were formed, frames.
-    pub lag_frames: usize,
-}
-
-/// A stored model's response on this run's lines, for [`RandomService::identified_channels`]
-/// in that order.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredResponse {
-    pub channels: Vec<u32>,
-    /// Per channel, per line of the whole grid; a number on every line of the band.
-    pub h: Vec<Vec<(f64, f64)>>,
-    /// Per channel, per line; `None` where the model stores none for the channel.
-    pub coherence: Vec<Option<Vec<f64>>>,
-    /// What the drive played over the band when the model was measured, V rms.
-    pub drive_vrms: f64,
-}
-
-/// What a burst recorded.
-#[derive(Debug, Clone)]
-pub struct CheckBurst {
-    pub spectra: Spectra,
-    pub lag_frames: usize,
-    /// The drive's rms over the band, volts.
-    pub drive_rms: f64,
-    /// Each channel's rms over the band, its own units.
-    pub response_rms: Vec<f64>,
-    /// How long the drive played, the steps included, seconds.
-    pub seconds: f64,
-    /// The channels that clipped during the burst.
-    pub overloaded: Vec<u32>,
-}
-
-/// How a burst ended.
-#[derive(Debug, Clone)]
-pub enum BurstEnd {
-    Recorded(Box<CheckBurst>),
-    /// A response read far over the model's prediction at a step, so the burst did
-    /// not go on.
-    OverPrediction {
-        channel_index: u32,
-        measured_rms: f64,
-        predicted_rms: f64,
-        step_db: f64,
-        drive_rms: f64,
-        response_rms: Vec<f64>,
-        seconds: f64,
-    },
-}
 
 /// A burst in progress.
 pub(super) struct BurstRun {
@@ -305,22 +90,8 @@ impl RandomService {
     }
 
     fn fits(&self, m: &StoredResponse) -> Result<(), ServiceError> {
-        let (lo, hi) = self.band;
-        let whole = |h: &Vec<(f64, f64)>| {
-            h.len() == self.loop_cfg.nbins()
-                && h[lo..hi].iter().all(|h| h.0.is_finite() && h.1.is_finite())
-        };
-        let lines = m
-            .coherence
-            .iter()
-            .flatten()
-            .all(|c| c.len() == self.loop_cfg.nbins());
-        if m.channels != self.identified_channels()
-            || m.h.len() != m.channels.len()
-            || m.coherence.len() != m.channels.len()
-            || !m.h.iter().all(whole)
-            || !lines
-        {
+        let channels = self.identified_channels();
+        if !m.fits(&channels, self.loop_cfg.nbins(), self.band) {
             return Err(blocked(
                 "the model does not fit this test's lines or channels",
             ));
@@ -490,36 +261,22 @@ impl RandomService {
         let step_db = CHECK_BURST_STEPS_DB[run.step];
         let gain = 10f64.powf(step_db / 20.0);
         let (spectra, _) = self.aligned_spectra(&run.drive, &run.responses, settle);
-        let (band, n) = (self.band, spectra.channels.len());
-        let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
-        let total = spectra.response_rms(band);
-        let mut rest = Vec::new();
-        let mut over = None;
-        for (i, &all) in total.iter().enumerate() {
-            let (_, coherence) = spectra.response(i);
-            let explained = spectra.rms(band, |l| coherence[l] * spectra.auto[l * n + i]);
-            let unexplained = (all * all - explained * explained).max(0.0).sqrt();
-            let predicted = run.predicted[i] * gain;
-            let floor = run.noise.get(i).copied().unwrap_or(unexplained);
-            if explained > margin * predicted || unexplained > margin * predicted.hypot(floor) {
-                over = over.or(Some((i, all, predicted)));
-            }
-            rest.push(unexplained);
-        }
-        if let Some((i, measured_rms, predicted_rms)) = over {
+        let predicted: Vec<f64> = run.predicted.iter().map(|p| p * gain).collect();
+        let read = read_step(&spectra, self.band, &predicted, &run.noise);
+        if let Some((i, measured_rms, predicted_rms)) = read.over {
             self.suspend_plant();
             return Ok(Some(BurstEnd::OverPrediction {
                 channel_index: spectra.channels[i],
                 measured_rms,
                 predicted_rms,
                 step_db,
-                drive_rms: spectra.drive_rms(band),
-                response_rms: total,
+                drive_rms: spectra.drive_rms(self.band),
+                response_rms: read.response_rms,
                 seconds: run.seconds,
             }));
         }
         if run.noise.is_empty() {
-            run.noise = rest;
+            run.noise = read.unexplained;
         }
         run.step += 1;
         run.drive.clear();
@@ -592,27 +349,7 @@ impl RandomService {
         if burst.spectra.channels != m.channels {
             return Err(blocked("the check burst read other channels"));
         }
-        let (lo, hi) = self.band;
-        let nbins = self.loop_cfg.nbins();
-        let per_channel: Vec<ChannelEstimate> = (0..m.channels.len())
-            .map(|i| {
-                let (_, read) = burst.spectra.response(i);
-                let stored = m.coherence[i].as_ref();
-                let known = |k: usize| (lo..hi).contains(&k);
-                let h = (0..nbins).map(|k| if known(k) { m.h[i][k] } else { (0.0, 0.0) });
-                let coherence = (0..nbins).map(|k| {
-                    let own = stored.map_or(1.0, |c| c[k]);
-                    // A model line with no coherence has none to be trusted by.
-                    let own = if own.is_finite() { own } else { 0.0 };
-                    if known(k) {
-                        read[k].min(own)
-                    } else {
-                        0.0
-                    }
-                });
-                (h.collect(), coherence.collect())
-            })
-            .collect();
+        let per_channel: Vec<ChannelEstimate> = m.held(&burst.spectra, self.band);
         self.sysid_lag_frames = burst.lag_frames;
         self.held = true;
         self.log.push(EventKind::Note {
@@ -713,13 +450,7 @@ impl RandomService {
         for (acc, &channel) in window.iter().zip(&controls) {
             let (h, coherence) = acc.h1_with_coherence();
             let model = self.channel_gain(channel).unwrap_or(&[]);
-            let out = lines.iter().filter(|&&k| {
-                let power = (h[k].0 * h[k].0 + h[k].1 * h[k].1) / coherence[k];
-                let db = 10.0 * (power / model.get(k).copied().unwrap_or(0.0)).log10();
-                // Not a number (nothing predicted, nothing measured) is out.
-                !db.is_finite() || db.abs() > START_LINE_DB
-            });
-            let share = out.count() as f64 / lines.len().max(1) as f64;
+            let share = lines_out(&h, &coherence, model, &lines);
             if share > worst.0 || worst.1 == 0 {
                 worst = (share, channel);
             }
@@ -788,49 +519,5 @@ impl RandomService {
                 ..s.own.clone()
             };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Two responses, the second of them the drive four frames late and turned over.
-    #[test]
-    fn the_spectra_are_densities_in_the_stated_convention() {
-        let (fs, nfft, n) = (1024.0, 256, 256 * 40);
-        let mut state = 1u64;
-        let mut noise = || {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (state >> 33) as f64 / (1u64 << 31) as f64 * 2.0 - 1.0
-        };
-        let x: Vec<f64> = (0..n).map(|_| noise()).collect();
-        let half: Vec<f64> = x.iter().map(|v| 0.5 * v).collect();
-        let late: Vec<f64> = (0..n)
-            .map(|k| if k < 4 { 0.0 } else { -2.0 * x[k - 4] })
-            .collect();
-        let s = Spectra::of(&x, &[half, late], &[3, 7], 2, fs, nfft);
-        assert_eq!((s.lines, s.frames, s.df_hz), (129, 79, 4.0));
-        // The rms over every line is the signal's.
-        let rms = (x.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
-        assert!((s.drive_rms((0, 129)) / rms - 1.0).abs() < 0.03);
-        let (h, coherence) = s.response(0);
-        assert!((h[20].0 - 0.5).abs() < 1e-9 && h[20].1.abs() < 1e-9);
-        assert!(coherence[20] > 1.0 - 1e-9);
-        // Late by 4 frames at line 20, 80 Hz: the phase falls by 2 pi 80 4 / 1024.
-        let (h, _) = s.response(1);
-        let turn = -2.0 * std::f64::consts::PI * 80.0 * 4.0 / 1024.0;
-        let want = (-2.0 * turn.cos(), -2.0 * turn.sin());
-        assert!(
-            (h[20].0 - want.0).abs() < 0.1 && (h[20].1 - want.1).abs() < 0.1,
-            "{h:?}"
-        );
-        // The first with the second: E[y1 y2*] = 0.5 G_dd conj(H2).
-        let (g, d) = (s.g_cc[20 * 3 + 1], s.g_dd[20]);
-        assert!((g.0 / d - 0.5 * h[20].0).abs() < 1e-3);
-        assert!((g.1 / d + 0.5 * h[20].1).abs() < 1e-3);
-        assert!((s.g_cc[20 * 3].0 / s.auto[20 * 2] - 1.0).abs() < 1e-12);
     }
 }

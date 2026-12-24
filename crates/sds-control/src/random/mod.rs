@@ -11,6 +11,7 @@ pub mod subscribe;
 pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};
+use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
 use run::{Cmd, LogEntry, RunShared};
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
@@ -199,11 +200,6 @@ impl RandomRun {
         }
     }
 
-    /// The configuration, for a model to be read onto.
-    pub fn setup(&self) -> &config::WireConfig {
-        &self.setup
-    }
-
     pub fn send(&self, cmd: Cmd) -> Result<(), MethodError> {
         let tx = match self.tx.lock() {
             Ok(t) => t,
@@ -211,5 +207,50 @@ impl RandomRun {
         };
         tx.send(cmd)
             .map_err(|_| MethodError::internal(format!("run {} is no longer running", self.id)))
+    }
+}
+
+impl ModelSlot for RandomRun {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
+        Arc::new(model::Setup::asked(&self.setup))
+    }
+
+    fn own(&self) -> Option<Arc<stored_model::Own>> {
+        self.shared.own.lock().ok().and_then(|o| o.clone())
+    }
+
+    fn model(&self) -> Option<Arc<serde_json::Value>> {
+        self.view().model.clone()
+    }
+
+    fn may_load(&self) -> bool {
+        matches!(
+            self.view().state,
+            view::State::Configured | view::State::Blocked
+        )
+    }
+
+    fn wrong_state(&self, verb: &str) -> MethodError {
+        run::wrong_state(&self.view(), verb)
+    }
+
+    fn state_json(&self) -> serde_json::Value {
+        view::state_json(Some(&self.view()))
+    }
+
+    fn send_model(&self, cmd: ModelCmd) -> Result<(), MethodError> {
+        self.send(Cmd::Model(cmd))
+    }
+
+    fn log(&self) -> &dyn RunLog {
+        &*self.shared
+    }
+
+    fn tell(&self) {
+        let _ = self.shared.notify.send((self.id.clone(), self.view()));
     }
 }
