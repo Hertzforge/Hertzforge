@@ -83,6 +83,22 @@ fn a_folder_that_holds_a_model_is_never_written_again() {
 }
 
 #[test]
+fn a_model_is_never_written_among_other_files() {
+    let m = golden();
+    let scratch = Scratch::new("among");
+    let dir = scratch.at("photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    // What the system hides is nobody's file.
+    std::fs::write(dir.join(".hidden"), "x").unwrap();
+    std::fs::write(dir.join("photo.txt"), "x").unwrap();
+    let refused = write(&dir, header(), rebuilt(&m)).unwrap_err();
+    assert!(matches!(refused, ModelError::Exists(_)), "{refused}");
+    assert!(!dir.join("model.bin").exists());
+    std::fs::remove_file(dir.join("photo.txt")).unwrap();
+    write(&dir, header(), rebuilt(&m)).unwrap();
+}
+
+#[test]
 fn a_changed_block_file_or_header_is_refused() {
     let m = golden();
     let scratch = Scratch::new("changed");

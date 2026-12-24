@@ -42,12 +42,25 @@ fn file_error(path: &Path, e: impl std::fmt::Display) -> ModelError {
     ModelError::File(format!("{}: {e}", path.display()))
 }
 
-/// Refuse a folder that already holds a model.
+/// Refuse a folder that already holds a model, or anybody's files.
 fn refuse_existing(dir: &Path) -> Result<(), ModelError> {
     if dir.join(HEADER_FILE).exists() {
         return Err(ModelError::Exists(format!(
             "{}: the folder already holds a model, and a model is never written again; write to \
              another folder",
+            dir.display()
+        )));
+    }
+    // What the system hides, and the blocks of a writing that did not finish, are nobody's files.
+    let ours = |name: &str| name.starts_with('.') || name == BINARY_FILE;
+    let taken = std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| !ours(&e.file_name().to_string_lossy()))
+    });
+    if taken {
+        return Err(ModelError::Exists(format!(
+            "{}: the folder already holds other files; write to a new or an empty folder",
             dir.display()
         )));
     }
