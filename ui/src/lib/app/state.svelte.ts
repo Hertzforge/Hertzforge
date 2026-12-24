@@ -4,6 +4,7 @@
  * is lost on the way back.
  */
 
+import type { RunStores } from './liveRun';
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry } from '$lib/acquire/syncRetry';
@@ -3314,6 +3315,15 @@ export class AppState {
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
 		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr, this.modelFinder);
+	}
+
+	/** Every test type's own store, for what the shell does with a run whatever its type. */
+	get runs(): RunStores {
+		return {
+			random: this.acquire, sine: this.sine, mixed: this.mixed, shock: this.shock, srs: this.srs, twr: this.twr,
+			recorder: this.recorder, explorer: this.explorer, playback: this.playback, modal_test: this.modalTest, model_finder: this.modelFinder,
+			mimo_random: this.mimo, mimo_shock: this.mimoShock, mimo_sine: this.mimoSine, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr
+		};
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
