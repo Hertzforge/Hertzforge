@@ -1,6 +1,7 @@
 //! The verdict each step of the climb ends with.
 
 use crate::config::VerdictBands;
+use crate::within::Within;
 use hertzforge_article_model::check::Resonance;
 use hertzforge_article_model::header::{Reading, ResonanceShift};
 
@@ -54,6 +55,13 @@ pub enum Reason {
         from: f64,
         to: f64,
     },
+    /// The article changed while the burst was at its level: its parts differ.
+    ChangedDuring {
+        gauge: usize,
+        f_hz: f64,
+        /// The frames before the parts differ most, and all of them.
+        frames: (usize, usize),
+    },
 }
 
 /// What the verdict is given on.
@@ -79,6 +87,8 @@ pub struct Step<'a> {
     pub last_way: &'a [(u32, i8)],
     /// Each gauge's median coherence before and after.
     pub coherence: (&'a [f64], &'a [f64]),
+    /// The parts of the burst against each other.
+    pub within: Option<&'a Within>,
 }
 
 /// The verdict, what it rests on, and whether a half step should come next.
@@ -288,6 +298,13 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
             reasons.push(Reason::CoherenceDropped { gauge: g, from, to });
         }
     }
+    if let Some(w) = step.within.filter(|w| w.ratio > 1.0) {
+        reasons.push(Reason::ChangedDuring {
+            gauge: w.gauge,
+            f_hz: w.center_hz,
+            frames: w.frames,
+        });
+    }
     let within = |band: f64, scatter: f64| band.hypot(NOISE_MARGIN * scatter);
     let share = |s: &&ResonanceShift| {
         let shift = s.shift_percent.abs() / 100.0 / shift_bound;
@@ -459,6 +476,7 @@ mod tests {
                 resonances: &mode(),
                 last_way: &[(1, way)],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
+                within: None,
             },
             &VerdictBands::default(),
         )
@@ -499,6 +517,7 @@ mod tests {
                 resonances: &mode(),
                 last_way: &[],
                 coherence: (&[0.99, 0.99], &[0.98, 0.98]),
+                within: None,
             };
             judge(&step, &VerdictBands::default()).verdict
         };
@@ -578,6 +597,7 @@ mod tests {
                     resonances: &mode(),
                     last_way: &[],
                     coherence: (&[0.99], after),
+                    within: None,
                 },
                 &VerdictBands::default(),
             )

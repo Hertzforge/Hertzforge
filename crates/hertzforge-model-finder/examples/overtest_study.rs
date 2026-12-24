@@ -9,9 +9,10 @@
 //! `split` writes `split.csv` instead: where the lines outside 3 dB in the first
 //! full-level loop come from.
 //!
-//! `<set>` is `scored`, `burst_law` for the comparison of the laws that shape a burst, or
-//! one that settings may be tried on: `development`,
-//! `development_2` or `first`, which an earlier experiment scored. `[arms]` is a list with
+//! `<set>` is `last_burst` for the last burst with narrower dips, `burst_law` for the
+//! comparison of the laws that shape a burst, or one that settings may be tried on:
+//! `development`, `development_2`, `first` or `scored`, the last two of which earlier
+//! experiments scored. `[arms]` is a list with
 //! commas, each an arm's name with settings to try after it, `all+shift=0.04+entry=12/6`;
 //! without it, the six arms as they are. `[structures]` keeps the ones whose name holds
 //! one of the words.
@@ -34,8 +35,8 @@ use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::watch::worst_line;
 use hertzforge_model_finder::{
-    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
-    Verdict,
+    Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, NarrowDips,
+    ProtectionSet, Stated, Verdict,
 };
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
@@ -62,6 +63,7 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "first" => 5000,
         "scored" => 6000,
         "burst_law" => 8000,
+        "last_burst" => 10000,
         _ => panic!("the set is one `list` names"),
     };
     let mut out = Vec::new();
@@ -117,6 +119,20 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
         if key == "rcond" {
             let rcond = value.parse().expect("a number");
             cfg.burst.law = BurstLaw::PerLinePseudoInverse { rcond };
+            continue;
+        }
+        // `last=1/1/12`: the narrowest dip, percent, its share of what a track was carried,
+        // and the growth cap, dB.
+        if key == "last" {
+            let v: Vec<f64> = value
+                .split('/')
+                .map(|v| v.parse().expect("a number"))
+                .collect();
+            cfg.narrow_dips = Some(NarrowDips {
+                least_shift: v[0] / 100.0,
+                carried_share: v[1],
+                growth_cap_db: v[2],
+            });
             continue;
         }
         let numbers = || {
@@ -459,6 +475,7 @@ fn main() {
                 "first",
                 "scored",
                 "burst_law",
+                "last_burst",
             ] {
                 for r in recipes(set) {
                     println!("{set},{}", Case::new(r, Grid::study()).name);

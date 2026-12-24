@@ -3,6 +3,8 @@
 //! Nothing here is read from a file. [`FinderConfig::validate`] returns the first
 //! problem in words that say what to change.
 
+use crate::tracks::NarrowDips;
+use crate::within::WithinBounds;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_mimo_random::{ConfigError, DriveSpec, LimitSpec, ReferenceSpec};
 use hertzforge_random::LoopConfig;
@@ -171,6 +173,8 @@ pub struct VerdictBands {
     pub turn_share: f64,
     /// The most a gauge's median coherence may fall in a step.
     pub coherence_drop: f64,
+    /// How far the parts of one burst may differ from each other.
+    pub within: WithinBounds,
 }
 
 impl Default for VerdictBands {
@@ -184,6 +188,10 @@ impl Default for VerdictBands {
             half_step_share: 0.5,
             turn_share: 0.25,
             coherence_drop: 0.2,
+            within: WithinBounds {
+                share: 0.1,
+                false_change: 0.01,
+            },
         }
     }
 }
@@ -210,6 +218,9 @@ pub struct FinderConfig {
     pub growth_cap_db: f64,
     pub bands: VerdictBands,
     pub protections: ProtectionSet,
+    /// One more burst at the top level the climb reached, with narrower dips. `None`
+    /// leaves it out.
+    pub narrow_dips: Option<NarrowDips>,
     /// The most the run may put on the article, in seconds at the ceiling. `None`
     /// sets no budget.
     pub exposure_budget_s: Option<f64>,
@@ -256,6 +267,7 @@ impl FinderConfig {
             growth_cap_db: 3.0,
             bands: VerdictBands::default(),
             protections: ProtectionSet::default(),
+            narrow_dips: None,
             exposure_budget_s: None,
             retries: 3,
             retry_drop_db: 1.5,
@@ -490,6 +502,18 @@ impl FinderConfig {
                 "the neighbor bound needs a width above zero and 0 dB or more",
             )?;
         }
+        if let Some(n) = self.narrow_dips {
+            let widest = self.protections.widened_dips.map(|w| w.shift);
+            need(
+                widest.is_some_and(|w| n.least_shift > 0.0 && n.least_shift <= w)
+                    && n.carried_share >= 0.0
+                    && n.growth_cap_db >= 0.0
+                    && self.protections.measured_limit.is_some()
+                    && self.protections.neighbor_bound.is_some(),
+                "the last burst with narrower dips needs all three protections on, a width above \
+                 zero and no more than the dips' own, and a growth cap that is not negative",
+            )?;
+        }
         let v = &self.bands;
         need(
             [
@@ -500,6 +524,8 @@ impl FinderConfig {
                 v.half_step_share,
                 v.turn_share,
                 v.coherence_drop,
+                v.within.share,
+                v.within.false_change,
             ]
             .into_iter()
             .all(finite)

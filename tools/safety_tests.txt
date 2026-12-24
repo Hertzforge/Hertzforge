@@ -851,3 +851,7 @@ hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the
 hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
 hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb
 hertzforge-model-finder  tests/run.rs  a_stop_asked_for_ends_the_run_with_what_it_measured  stop-ramp  a Model Finder stop ramps the drives down
+hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt_in_that_burst  envelope  a change during a burst stops the climb after that burst
+hertzforge-model-finder  tests/run.rs  there_is_no_last_burst_after_an_abrupt_step  envelope  the last burst is left out after an abrupt step
+hertzforge-model-finder  tests/run.rs  a_last_burst_that_is_cut_leaves_nothing_and_is_not_tried_again  envelope  a last burst that is cut is not tried again
+hertzforge-model-finder  tests/run.rs  the_last_burst_needs_every_protection  envelope  the last burst is refused without every protection

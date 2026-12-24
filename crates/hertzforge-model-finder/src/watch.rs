@@ -44,10 +44,15 @@ fn normal_upper(p: f64) -> f64 {
 /// How far over its mean, as a ratio, the average of `frames` frames reads with the
 /// chance `p` (the Wilson-Hilferty form of the chi-square quantile).
 pub fn scatter_ratio(frames: usize, p: f64) -> f64 {
-    if frames == 0 {
+    scatter_of(averages(frames), p)
+}
+
+/// The same for a number of independent averages.
+pub fn scatter_of(averages: f64, p: f64) -> f64 {
+    if averages <= 0.0 {
         return f64::INFINITY;
     }
-    let a = 1.0 / (9.0 * averages(frames));
+    let a = 1.0 / (9.0 * averages);
     (1.0 - a + normal_upper(p) * a.sqrt()).powi(3)
 }
 

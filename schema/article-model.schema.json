@@ -633,7 +633,7 @@
             "required": ["asked_db", "kind", "outcome"],
             "properties": {
               "asked_db": {"type": "number"},
-              "kind": {"enum": ["ladder", "half_step", "retry"]},
+              "kind": {"enum": ["ladder", "half_step", "retry", "narrow_dips"]},
               "outcome": {"enum": ["completed", "held", "cut", "refused", "overloaded", "stopped"]},
               "stage_db": {"type": "number", "maximum": 0},
               "level": {"$ref": "#/$defs/level_index"},

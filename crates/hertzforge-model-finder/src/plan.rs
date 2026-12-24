@@ -27,6 +27,8 @@ pub enum PlanPart {
     OpeningSurvey(u8),
     /// A level of the climb, dB under the ceiling.
     Level(f64),
+    /// The top level once more, with narrower dips.
+    NarrowDips(f64),
     ClosingSurvey,
 }
 
@@ -106,6 +108,9 @@ impl Plan {
         let (time, dose) = burst_s(cfg, frame_s);
         for &db in &cfg.ladder_db {
             rows.push(row(PlanPart::Level(db), ceiling_db + db, time, dose));
+        }
+        if let (Some(_), Some(&db)) = (cfg.narrow_dips, cfg.ladder_db.last()) {
+            rows.push(row(PlanPart::NarrowDips(db), ceiling_db + db, time, dose));
         }
         rows.push(survey(PlanPart::ClosingSurvey));
         let full_level_s: f64 = rows.iter().map(|r| r.full_level_s).sum();

@@ -14,8 +14,10 @@ use crate::level::{self, compare, InHand, Measured};
 use crate::plan::{burst_s, entry_frames, frames_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::shape::{shape, ShapeInput, Shaping};
+use crate::tracks::{self, NarrowDips, Placed, Power};
 use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
 use crate::watch::{averages, referred, scatter_ratio, worst_line, WorstLine};
+use crate::within::{self, Within};
 use hertzforge_article_model::check::{
     gates_from_repeat, Check, Extent, Resonance, Verdict as CheckVerdict,
 };
@@ -130,6 +132,8 @@ pub enum BurstKind {
     HalfStep,
     /// A level tried again after a burst was held or cut under it.
     Retry,
+    /// The top level once more, with narrower dips.
+    NarrowDips,
 }
 
 /// How a burst ended.
@@ -194,6 +198,8 @@ pub struct Burst {
     /// The worst line of the response to the drive's expected spectrum.
     pub worst_expected: Option<WorstLine>,
     pub verdict: Option<StepVerdict>,
+    /// The parts of its last level against each other. None without enough frames.
+    pub within: Option<Within>,
     /// Its place in [`ModelFinder::levels`], when it left one.
     pub level: Option<usize>,
 }
@@ -237,6 +243,8 @@ struct Playing {
     factor: DriveFactor,
     settling: bool,
     acc: Option<Estimate>,
+    /// The same frame length by frame length.
+    parts: Vec<Estimate>,
     held: Option<WorstLine>,
     started_unix: f64,
     time_s: f64,
@@ -281,6 +289,8 @@ struct Ready {
     shaping: Shaping,
     law: Option<Law>,
     refused: Vec<String>,
+    /// The model the burst was predicted from, when it is not the one in hand.
+    from: Option<InHand>,
 }
 
 /// The measurement engine. See the module's words.
@@ -303,6 +313,11 @@ pub struct ModelFinder {
     noise: Option<Estimate>,
     playing: Option<Playing>,
     pending: Option<(Rung, Shaping, Option<Law>)>,
+    /// The model the pending burst was predicted from, when it is not the one in hand.
+    predicted_from: Option<InHand>,
+    /// Where the last burst's tracks put the resonances.
+    placed: Vec<Placed>,
+    narrowed: bool,
     plays: u64,
     // The survey.
     survey_vrms: Vec<f64>,
@@ -375,6 +390,9 @@ impl ModelFinder {
             noise: None,
             playing: None,
             pending: None,
+            predicted_from: None,
+            placed: Vec::new(),
+            narrowed: false,
             plays: 0,
             survey_steps: 0,
             survey_set: false,
@@ -459,6 +477,13 @@ impl ModelFinder {
     /// Seconds at the ceiling so far, by power, as measured.
     pub fn exposure_s(&self) -> f64 {
         self.exposure_s
+    }
+    /// The level the climb is playing, dB under the one its burst asked for, and the
+    /// frames measured there so far.
+    pub fn playing_at(&self) -> Option<(f64, usize)> {
+        self.pending.as_ref()?;
+        let p = self.playing.as_ref()?;
+        Some((p.db(), p.acc.as_ref().map_or(0, |e| e.frames)))
     }
     /// What ended the climb, once something has.
     pub fn ending(&self) -> Option<&Ending> {
@@ -575,12 +600,39 @@ impl ModelFinder {
     /// The climb while levels are left, then the closing survey. Later stages go
     /// between the two.
     fn next_part(&mut self) {
+        if let Some(top) = self.narrow_dips_due() {
+            self.narrowed = true;
+            self.rungs.push(top);
+        }
         if self.rungs.is_empty() || self.ending.is_some() {
             self.ending.get_or_insert(Ending::Completed);
             self.state = FinderState::ClosingSurvey;
         } else {
             self.state = FinderState::Climb;
         }
+    }
+
+    /// The last burst, once the climb has reached its top level: it is asked for, every
+    /// burst ended at the level it asked for or was tried again, none was cut, and no step
+    /// was abrupt.
+    fn narrow_dips_due(&self) -> Option<Rung> {
+        self.cfg.narrow_dips?;
+        let over = !self.rungs.is_empty() || self.ending.is_some() || self.narrowed;
+        let last = self.bursts.last()?;
+        let calm = |b: &Burst| {
+            let abrupt = b.verdict.as_ref().map(|v| v.verdict) == Some(Verdict::Abrupt);
+            !abrupt && !matches!(b.outcome, BurstOutcome::Cut { .. })
+        };
+        let due = !over && last.outcome == BurstOutcome::Completed && self.bursts.iter().all(calm);
+        due.then_some(Rung {
+            asked_db: last.asked_db,
+            kind: BurstKind::NarrowDips,
+        })
+    }
+
+    /// Where the tracks put the resonances for the last burst.
+    pub fn placed(&self) -> &[Placed] {
+        &self.placed
     }
 
     fn hold(&mut self, why: Hold) {
@@ -661,6 +713,7 @@ impl ModelFinder {
                 worst: p.worst,
                 worst_expected: p.worst_expected,
                 verdict: None,
+                within: None,
                 level: None,
             });
         }
@@ -712,6 +765,7 @@ impl ModelFinder {
             stage: 0,
             settling: true,
             acc: None,
+            parts: Vec::new(),
             held: None,
             started_unix: unix,
             time_s: 0.0,
@@ -814,6 +868,7 @@ impl ModelFinder {
             self.player()?.level_changes();
             return Ok(Heard::Going);
         }
+        p.parts.push(now.clone());
         let acc = merge(p.acc.take(), now);
         let raw = worst_of(&acc.auto);
         let n = acc.frames;
@@ -863,6 +918,7 @@ impl ModelFinder {
         if done && !leaves {
             p.stage += 1;
             p.acc = None;
+            p.parts.clear();
             p.settling = true;
             let target = p.target();
             let player = self.player()?;
@@ -1164,6 +1220,11 @@ impl ModelFinder {
         let frame_s = self.lc.nfft as f64 / self.lc.fs_hz;
         let next = burst_s(&self.cfg, frame_s).1 * 10f64.powf(rung.asked_db / 10.0);
         let would = self.exposure_s + next + self.closing_s();
+        let last = rung.kind == BurstKind::NarrowDips;
+        if last && self.cfg.exposure_budget_s.is_some_and(|b| would > b) {
+            self.leave_last_burst("it would pass the exposure budget");
+            return Ok(());
+        }
         if self.cfg.exposure_budget_s.is_some_and(|b| would > b) {
             self.note(format!(
                 "The climb ended before its level of {:.1} dB: with it and the closing survey the \
@@ -1188,9 +1249,14 @@ impl ModelFinder {
                 worst: None,
                 worst_expected: None,
                 verdict: None,
+                within: None,
                 level: None,
             });
             self.note(format!("Not played: {}", ready.refused.join(" ")));
+            if last {
+                self.leave_last_burst("it was refused");
+                return Ok(());
+            }
             self.ending = Some(Ending::Refused(ready.refused));
             self.next_part();
             return Ok(());
@@ -1201,15 +1267,39 @@ impl ModelFinder {
         }
         stages.push(0.0);
         self.pending = Some((rung, ready.shaping, ready.law));
+        self.predicted_from = ready.from;
         self.begin(ready.drive, stages, unix)
+    }
+
+    /// Go on to the closing survey without the last burst. The model stays as it is.
+    fn leave_last_burst(&mut self, why: &str) {
+        self.rungs.clear();
+        self.note(format!(
+            "The last burst, with narrower dips, left nothing in the model: {why}."
+        ));
+        self.next_part();
     }
 
     /// The burst's drive at its level: the law's, then what the protections and the
     /// limits make of it, then what would refuse it.
-    fn ready(&self, rung: Rung) -> Result<Ready, FinderError> {
-        let hand = self.hand.as_ref().expect("the opening survey");
-        let reference = &self.cfg.shape_reference().spec;
-        let step = at_level(&reference.sdm, self.cfg.ceiling_db() + rung.asked_db);
+    fn ready(&mut self, rung: Rung) -> Result<Ready, FinderError> {
+        let step = at_level(
+            &self.cfg.shape_reference().spec.sdm,
+            self.cfg.ceiling_db() + rung.asked_db,
+        );
+        let narrow = self.cfg.narrow_dips;
+        let narrow = narrow.filter(|_| rung.kind == BurstKind::NarrowDips);
+        let (from, widths) = match narrow {
+            Some(set) => {
+                let (hand, widths) = self.placed_hand(&step, set);
+                (Some(hand), Some(widths))
+            }
+            None => (None, None),
+        };
+        let hand = from
+            .as_ref()
+            .or(self.hand.as_ref())
+            .expect("the opening survey");
         let (mut drive, law) = self.solve(hand, &step)?;
         let (lines, n) = (self.lc.nbins(), self.cfg.drives.len());
         guards::check_output(&mut drive, lines, n, self.band)
@@ -1220,6 +1310,7 @@ impl ModelFinder {
             target.extend((0..controls).map(|i| step.get(line, i, i).re));
         }
         let last = self.last.as_ref();
+        let growth = narrow.map_or(self.cfg.growth_cap_db, |n| n.growth_cap_db);
         let shaping = shape(
             &mut drive,
             &ShapeInput {
@@ -1231,8 +1322,8 @@ impl ModelFinder {
                 band: self.band,
                 neighbor_bound: self.cfg.protections.neighbor_bound,
                 widened_dips: self.cfg.protections.widened_dips,
-                last: last
-                    .map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + self.cfg.growth_cap_db)),
+                dip_widths: widths.as_deref(),
+                last: last.map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + growth)),
             },
         );
         let refused = self.refusals(hand, &drive);
@@ -1241,7 +1332,29 @@ impl ModelFinder {
             shaping,
             law,
             refused,
+            from,
         })
+    }
+
+    /// The model in hand with its resonances where their tracks put them for `step`, and
+    /// the width of the dips on each line.
+    fn placed_hand(&mut self, step: &HermitianStack, set: NarrowDips) -> (InHand, Vec<f64>) {
+        let widest = self
+            .cfg
+            .protections
+            .widened_dips
+            .map_or(set.least_shift, |w| w.shift);
+        let of = |line: usize, c: usize| step.get(line, c, c).re;
+        let target = Power {
+            of: &of,
+            whole: &self.reference_ms,
+        };
+        let places = tracks::placed(&self.levels, &target, self.band, self.df_hz, set, widest);
+        let hand = self.hand.as_ref().expect("the opening survey");
+        let hand = tracks::moved(hand, &places, self.band, self.df_hz);
+        let widths = tracks::widths(&places, self.lc.nbins(), self.df_hz, widest);
+        self.placed = places;
+        (hand, widths)
     }
 
     fn solve(
@@ -1442,8 +1555,11 @@ impl ModelFinder {
     fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
         let stage_db = p.db();
+        let last = rung.kind == BurstKind::NarrowDips;
         let kept = p.acc.take().filter(|e| match heard {
-            Heard::Complete => true,
+            // The last burst is for the level already in the model, or for nothing.
+            Heard::Complete => !(last && p.held.is_some()),
+            Heard::Cut(..) if last => false,
             Heard::Cut(..) => e.frames >= self.cfg.burst.least_frames,
             _ => false,
         });
@@ -1468,10 +1584,19 @@ impl ModelFinder {
             worst: p.worst,
             worst_expected: p.worst_expected,
             verdict: None,
+            within: within::compare(&p.parts, self.band, self.df_hz, self.cfg.bands.within)
+                .map_err(numbers)?,
             level: None,
         };
         if let Some(acc) = kept {
-            let v = self.adopt(&p, acc, rung.asked_db + stage_db, shaping, law)?;
+            let v = self.adopt(
+                &p,
+                acc,
+                rung.asked_db + stage_db,
+                shaping,
+                law,
+                burst.within,
+            )?;
             burst.level = Some(self.levels.len() - 1);
             burst.verdict = Some(v);
             self.last = Some((p.target(), rung.asked_db + stage_db));
@@ -1497,7 +1622,14 @@ impl ModelFinder {
                 }
             }
             BurstOutcome::Overloaded(channels) => {
+                if last {
+                    self.rungs.clear();
+                }
                 self.hold(Hold::Overloaded(channels));
+                return Ok(());
+            }
+            BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } if last => {
+                self.leave_last_burst("the measured response came to its limit");
                 return Ok(());
             }
             BurstOutcome::Held { .. } | BurstOutcome::Cut { .. } => {
@@ -1552,6 +1684,7 @@ impl ModelFinder {
         reached_rung_db: f64,
         shaping: Shaping,
         law: Option<Law>,
+        within: Option<Within>,
     ) -> Result<StepVerdict, FinderError> {
         let m = Measured::new(acc, self.band).map_err(numbers)?;
         let fit = self.fit_delay(&m);
@@ -1563,7 +1696,10 @@ impl ModelFinder {
             }
         }
         let applied_s = best.map_or(0.0, |f| f.fitted_s);
-        let held = self.hand.clone().expect("the opening survey");
+        let from = self.predicted_from.take();
+        let held = from
+            .or_else(|| self.hand.clone())
+            .expect("the opening survey");
         let floor = self.cfg.burst.direction_floor;
         let (mut hand, directions) =
             InHand::with(Some(&held), &m, floor, applied_s, self.df_hz).map_err(numbers)?;
@@ -1596,6 +1732,7 @@ impl ModelFinder {
                 resonances: &held.resonances,
                 last_way: if rises { &self.last_way } else { &[] },
                 coherence: (&coherence.0, &coherence.1),
+                within: within.as_ref(),
             },
             &self.cfg.bands,
         );

@@ -28,8 +28,10 @@ pub mod plan;
 mod player;
 pub mod shape;
 pub mod store;
+pub mod tracks;
 pub mod verdict;
 pub mod watch;
+pub mod within;
 
 pub use config::{
     BurstLaw, BurstSettings, FinderConfig, MeasuredLimit, NeighborBound, ProtectionSet,
@@ -42,5 +44,7 @@ pub use engine::{
 pub use plan::{Plan, PlanPart, PlanRow};
 pub use player::Trip;
 pub use store::Stated;
+pub use tracks::{NarrowDips, Placed};
 pub use verdict::{Reason, StepVerdict, Verdict};
 pub use watch::WorstLine;
+pub use within::{Within, WithinBounds};

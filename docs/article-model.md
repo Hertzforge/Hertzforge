@@ -425,7 +425,7 @@ A burst has:
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `asked_db` | number | yes | The level asked for, dB against the ceiling, so 0 is the ceiling |
-| `kind` | string | yes | `ladder`, `half_step` or `retry` |
+| `kind` | string | yes | `ladder`, `half_step`, `retry` or `narrow_dips` (the top level once more, with narrower dips) |
 | `outcome` | string | yes | `completed`, `held` (kept at an entry level because the next was projected over a limit), `cut`, `refused` (never played), `overloaded` or `stopped` |
 | `stage_db` | number | no | The entry level it ended at, dB under `asked_db`; 0 is the level asked for |
 | `level` | integer | no | The random level it left. Absent when it left none |

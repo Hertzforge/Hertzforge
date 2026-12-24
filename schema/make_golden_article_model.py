@@ -515,10 +515,13 @@ def climb_model() -> tuple[dict, bytes]:
              'worst': {'channel': 2, 'f_hz': 96, 'over_db': -4.5, 'frames': 64},
              'shaped': blocks.add(shaped, 'u1'),
              'verdict': {'step': 'smooth', 'error_db': [2.25]}},
+            {'asked_db': -6, 'kind': 'narrow_dips', 'outcome': 'held', 'stage_db': -3,
+             'worst': {'channel': 2, 'f_hz': 95, 'over_db': -1.5, 'frames': 32}},
             {'asked_db': -3, 'kind': 'ladder', 'outcome': 'refused',
              'reasons': ['Drive 4 is predicted at 2.100 V rms and its ceiling is 2.000 V rms.']}],
         'exposure': [{'part': 'opening_survey', 'time_s': 8.25, 'ceiling_s': 0.0825},
                      {'part': 'burst', 'burst': 0, 'time_s': 4.125, 'ceiling_s': 1.0625},
+                     {'part': 'burst', 'burst': 1, 'time_s': 2.25, 'ceiling_s': 0.3125},
                      {'part': 'closing_survey', 'time_s': 4.125, 'ceiling_s': 0.0425}],
         'ended': 'refused', 'notes': ['The next level was over a drive ceiling.']}
     raw = bytes(blocks.data)
@@ -623,7 +626,7 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a burst judged at a gauge that is no row',
          {'base': 'article_model_climb', 'set': {'/climb/bursts/0/worst/channel': 4}}),
         ('exposure of a burst that is not there',
-         {'base': 'article_model_climb', 'set': {'/climb/exposure/1/burst': 2}}),
+         {'base': 'article_model_climb', 'set': {'/climb/exposure/1/burst': 3}}),
         ('a survey counted as a burst',
          {'base': 'article_model_climb', 'set': {'/climb/exposure/0/burst': 0}}),
         ('a measured direction with no power',

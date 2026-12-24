@@ -136,6 +136,13 @@ impl Reason {
                 "The coherence of gauge {} fell from {from:.2} to {to:.2}.",
                 name(gauge)
             ),
+            Reason::ChangedDuring { gauge, f_hz, frames } => format!(
+                "The article changed during the burst, after about {} of its {} frames: seen most at \
+                 gauge {} near {f_hz:.0} Hz.",
+                frames.0,
+                frames.1,
+                name(gauge)
+            ),
         }
     }
 }
@@ -379,6 +386,7 @@ impl Writer<'_> {
                     BurstKind::Ladder => ClimbBurstKind::Ladder,
                     BurstKind::HalfStep => ClimbBurstKind::HalfStep,
                     BurstKind::Retry => ClimbBurstKind::Retry,
+                    BurstKind::NarrowDips => ClimbBurstKind::NarrowDips,
                 },
                 outcome,
                 stage_db,

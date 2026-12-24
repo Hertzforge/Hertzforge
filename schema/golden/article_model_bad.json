@@ -259,7 +259,7 @@
     {
       "why": "exposure of a burst that is not there",
       "base": "article_model_climb",
-      "set": {"/climb/exposure/1/burst": 2}
+      "set": {"/climb/exposure/1/burst": 3}
     },
     {
       "why": "a survey counted as a burst",

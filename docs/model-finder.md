@@ -164,6 +164,15 @@ A burst is a short average, so each of these is read with the scatter of the fra
   turned back only from a quarter of its bound; as appeared or gone only when the response there changed
   by more than a peak may.
 
+**A change during the burst.** A burst's average mixes what came before a change with what came after,
+and a change near the end hardly shows in it. So the parts of the burst are also held against each other. At
+the end of every frame length the time at the level is divided in two, with two frames or more on each side.
+The response is worked out from the longer part, and the power that it does not explain in the shorter part
+is compared, at every gauge in third-octave bands, with what it does not explain in its own part. The step is
+**abrupt** when the shorter part leaves more than its scatter allows, with a chance of one in a hundred for
+the whole burst, and a tenth of the response's power on top. The reason names the gauge, the band and about
+how many frames had passed. A burst that ran fewer than 16 frames is not judged.
+
 The first burst has bounds twice as wide on the resonances and no direction to agree with. It is compared with a
 survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
 one before it is not judged on direction either.

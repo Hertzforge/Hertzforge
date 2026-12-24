@@ -11,7 +11,7 @@ use hertzforge_channel_table::{Channel, ChannelRole};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
     Burst, BurstKind, BurstLaw, BurstOutcome, Ending, FinderConfig, FinderState, Hold, ModelFinder,
-    PlanPart, ProtectionSet, Stated, Verdict,
+    NarrowDips, PlanPart, ProtectionSet, Reason, Stated, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -733,4 +733,175 @@ fn the_plan_is_ready_before_anything_is_driven() {
         .unwrap();
     assert!((top.response_percent - 75.0).abs() < 1e-9);
     assert!((top.full_level_s / top.time_s - 0.5625).abs() < 0.05);
+}
+
+/// Step a run of `c` on until `due`, then make its change.
+fn changed_when(c: &Case, cfg: FinderConfig, due: impl Fn(&ModelFinder) -> bool) -> ModelFinder {
+    let (backend, switch) = c.watched_backend();
+    let mut f = c.finder_on(cfg, backend);
+    while !f.idle() {
+        if due(&f) {
+            switch.store(true, Ordering::Relaxed);
+        }
+        f.step(1.7e9).unwrap();
+    }
+    f
+}
+
+#[test]
+fn a_change_late_in_a_burst_is_called_abrupt_in_that_burst() {
+    let mut c = case(Family::Unchanged);
+    // Only the switch makes the change: a resonance lower by 5 percent.
+    c.after = Some((changed(&c.structure, 0.05, 0.0), f64::INFINITY));
+    let f = changed_when(&c, c.config(), |f| {
+        f.bursts().len() == 3
+            && f.playing_at()
+                .is_some_and(|(db, frames)| db == 0.0 && frames >= 26)
+    });
+    assert!(
+        matches!(f.state(), FinderState::Held(Hold::Abrupt(_))),
+        "{:?}",
+        f.state()
+    );
+    assert_eq!(f.bursts().len(), 4, "no burst was played after it");
+    let b = f.bursts().last().unwrap();
+    assert_eq!(b.outcome, BurstOutcome::Completed);
+    let within = b.within.unwrap();
+    assert!(within.ratio > 1.0, "{within:?}");
+    let reasons = &b.verdict.as_ref().unwrap().reasons;
+    let during = |r: &Reason| matches!(r, Reason::ChangedDuring { .. });
+    assert!(reasons.iter().any(during), "{reasons:?}");
+}
+
+fn narrow() -> NarrowDips {
+    NarrowDips {
+        least_shift: 0.01,
+        carried_share: 1.0,
+        growth_cap_db: 12.0,
+    }
+}
+
+/// The drive's power within 4 percent of the last level's resonances, all drives together.
+fn at_resonances(f: &ModelFinder, b: &Burst, df: f64) -> f64 {
+    let list = &f.levels().last().unwrap().response.resonances;
+    list.iter()
+        .flat_map(|r| {
+            let line = |by: f64| (by * r.f_hz / df).round() as usize;
+            line(0.96)..=line(1.04)
+        })
+        .map(|l| b.drive.trace(l))
+        .sum()
+}
+
+#[test]
+fn the_last_burst_puts_drive_back_at_the_resonances_under_the_limits() {
+    let c = case(Family::PowerLaw);
+    let mut cfg = c.config();
+    let plain = {
+        let mut f = c.finder(cfg.clone());
+        run(&mut f);
+        f
+    };
+    let is_last = |b: &&Burst| b.kind == BurstKind::NarrowDips;
+    assert_eq!(plain.bursts().iter().filter(is_last).count(), 0);
+    cfg.narrow_dips = Some(narrow());
+    let mut f = c.finder(cfg);
+    let rows = &f.plan().rows;
+    assert_eq!(rows[rows.len() - 2].what, PlanPart::NarrowDips(0.0));
+    run(&mut f);
+    done(&f);
+    let (last, before) = match f.bursts() {
+        [.., before, last] => (last, before),
+        _ => panic!("no bursts"),
+    };
+    assert_eq!(last.kind, BurstKind::NarrowDips);
+    assert_eq!(last.outcome, BurstOutcome::Completed);
+    assert_eq!(last.asked_db, before.asked_db);
+    assert_eq!(f.levels().len(), plain.levels().len() + 1);
+    // The structure softens, so no resonance is put above where it was found.
+    assert!(!f.placed().is_empty());
+    for p in f.placed() {
+        assert!(p.to_hz < 1.002 * p.from_hz, "{p:?}");
+        assert!((0.01..=0.04).contains(&p.shift), "{p:?}");
+    }
+    let df = c.grid.df();
+    let (now, then) = (at_resonances(&f, last, df), at_resonances(&f, before, df));
+    assert!(now > 1.15 * then, "{now} against {then}");
+    assert!(!last.shaping.lines(Shaper::WidenedDips).is_empty());
+    assert!(last.worst_expected.unwrap().over_db <= 0.0);
+    let (m, _folder) = stored(&f, "narrow");
+    let climb = m.header().climb.as_ref().unwrap();
+    let kind = climb.bursts.last().unwrap().kind;
+    assert_eq!(
+        kind,
+        hertzforge_article_model::header::ClimbBurstKind::NarrowDips
+    );
+}
+
+#[test]
+fn a_last_burst_that_is_cut_leaves_nothing_and_is_not_tried_again() {
+    let mut c = jumps(3.0, f64::INFINITY);
+    c.name = "last cut".into();
+    let mut cfg = c.config();
+    cfg.narrow_dips = Some(narrow());
+    let f = changed_when(&c, cfg, |f| {
+        f.bursts().len() == 6
+            && f.playing_at()
+                .is_some_and(|(db, frames)| db == 0.0 && frames >= 18)
+    });
+    done(&f);
+    let last = f.bursts().last().unwrap();
+    assert_eq!(f.bursts().len(), 7);
+    assert_eq!(last.kind, BurstKind::NarrowDips);
+    assert!(matches!(last.outcome, BurstOutcome::Cut { .. }));
+    assert!(last.level.is_none(), "it is not in the model");
+    assert_eq!(f.levels().len(), 7, "the survey and the six levels");
+    assert!(f.closing().is_some());
+}
+
+#[test]
+fn there_is_no_last_burst_after_an_abrupt_step() {
+    let c = case(Family::BreakIn);
+    let mut cfg = c.config();
+    cfg.narrow_dips = Some(narrow());
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    while matches!(f.state(), FinderState::Held(_)) {
+        f.continue_with("the joint has settled").unwrap();
+        run(&mut f);
+    }
+    done(&f);
+    let last = f.bursts().last().unwrap();
+    assert_eq!((last.kind, last.asked_db), (BurstKind::Ladder, 0.0));
+}
+
+#[test]
+fn the_budget_leaves_the_last_burst_out_and_the_climb_stays_complete() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    let mut f = c.finder(cfg.clone());
+    run(&mut f);
+    let spent = f.exposure_s();
+    cfg.narrow_dips = Some(narrow());
+    cfg.exposure_budget_s = Some(1.15 * spent);
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    done(&f);
+    assert_eq!(f.bursts().len(), 6);
+    assert!(f.notes().iter().any(|n| n.contains("exposure budget")));
+}
+
+#[test]
+fn the_last_burst_needs_every_protection() {
+    let c = case(Family::Unchanged);
+    for off in 0..3 {
+        let mut cfg = c.config();
+        cfg.narrow_dips = Some(narrow());
+        match off {
+            0 => cfg.protections.measured_limit = None,
+            1 => cfg.protections.widened_dips = None,
+            _ => cfg.protections.neighbor_bound = None,
+        }
+        assert!(cfg.validate(&c.grid.loop_config(), &c.table()).is_err());
+    }
 }

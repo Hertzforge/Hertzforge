@@ -70,6 +70,8 @@ pub struct ShapeInput<'a> {
     pub band: (usize, usize),
     pub neighbor_bound: Option<NeighborBound>,
     pub widened_dips: Option<WidenedDips>,
+    /// Each line's own share of the shift, in place of the one of the dips.
+    pub dip_widths: Option<&'a [f64]>,
     /// The last burst's drive at the level it reached, and how far one line may grow
     /// from it, dB. `None` for the first burst, which has no burst before it.
     pub last: Option<(&'a HermitianStack, f64)>,
@@ -148,7 +150,8 @@ fn dip_factors(
     let parts = pool::par_map(input.band, |range| {
         let mut part = Vec::with_capacity(range.len());
         for line in range {
-            let reach = (line as f64 * w.shift).ceil() as usize;
+            let reach =
+                (line as f64 * input.dip_widths.map_or(w.shift, |s| s[line])).ceil() as usize;
             let (mut factor, mut by) = (1.0f64, None);
             for beside in line.saturating_sub(reach).max(lo)..(line + reach + 1).min(hi) {
                 let h = input.response.line(beside);
@@ -235,6 +238,7 @@ mod tests {
             band: (1, target.len()),
             neighbor_bound: None,
             widened_dips: None,
+            dip_widths: None,
             last: None,
         }
     }
