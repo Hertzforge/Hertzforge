@@ -1032,6 +1032,8 @@ fn a_drive_over_its_abort_level_ends_the_run_at_once() {
         "{:?}",
         f.state()
     );
+    // The frame it was read over is one the article was driven for.
+    assert!(f.exposure_s() > 0.0);
 }
 
 #[test]
@@ -1688,9 +1690,9 @@ fn a_climb_ended_with_a_reason_keeps_it_in_the_model() {
         .any(|n| n.contains("the joint has to be looked at")));
 }
 
-/// A run that is aborted `after` samples into a frame of its first burst, and whether
-/// anything was driven after that.
-fn aborted_inside(after: usize) -> (ModelFinder, f32) {
+/// A run that is aborted `after` samples into a frame of its first burst, the most that was
+/// driven after that, and the seconds of the frame its burst counts.
+fn aborted_inside(after: usize) -> (ModelFinder, f32, f64) {
     let c = case(Family::Unchanged);
     let (ask, driven) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0.0)));
     let station = Aborting {
@@ -1705,20 +1707,24 @@ fn aborted_inside(after: usize) -> (ModelFinder, f32) {
         f.step(0.0).unwrap();
     }
     assert!(f.stopped_at().is_none());
+    let (time_s, exposure_s) = (f.playing().unwrap().time_s, f.exposure_s());
     ask.store(true, Ordering::SeqCst);
     f.step(0.0).unwrap();
     let most = *driven.lock().unwrap();
-    (f, most)
+    assert!(f.exposure_s() > exposure_s, "what it drove is counted");
+    let more_s = f.bursts().last().unwrap().time_s - time_s;
+    (f, most, more_s)
 }
 
 #[test]
 fn an_abort_inside_a_frame_stops_the_drives_there() {
     for after in [256, 1024] {
-        let (f, driven) = aborted_inside(after);
+        let (f, driven, more_s) = aborted_inside(after);
         assert!(matches!(f.state(), FinderState::Aborted(Trip::Station(_))));
         let at = f.stopped_at().expect("a frame was playing");
         assert!(at.inside_a_frame(), "{at:?}");
         assert_eq!((at.samples, at.of), (after, 2048));
+        assert_eq!(more_s, after as f64 / 2048.0, "the part it played counts");
         assert_eq!(driven, 0.0, "nothing is driven after the stop");
         assert!(f.idle());
         assert_eq!(f.bursts().last().unwrap().outcome, BurstOutcome::Stopped);

@@ -1086,24 +1086,30 @@ impl ModelFinder {
         };
         match self.player()?.play(&p.factor) {
             Ok(chunk) => {
-                self.count(&mut p, &chunk);
+                self.count(&mut p, chunk.seconds, &chunk.mean_square);
                 self.playing = Some(p);
             }
-            Err(trip) => {
-                self.playing = Some(p);
-                self.finish_stopped();
-                self.state = FinderState::Aborted(trip);
-            }
+            Err(trip) => self.tripped(p, trip),
         }
         Ok(())
     }
 
-    /// Add a chunk to the exposure of its play and of the run.
-    fn count(&mut self, p: &mut Playing, chunk: &Chunk) {
-        let share = chunk.mean_square.iter().zip(&self.reference_ms);
+    /// A trip while `p` played: what the frame had driven by then counts, and the run ends.
+    fn tripped(&mut self, mut p: Playing, trip: Trip) {
+        if let Some(c) = self.player.as_mut().and_then(Player::take_cut_short) {
+            self.count(&mut p, c.seconds, &c.mean_square);
+        }
+        self.playing = Some(p);
+        self.finish_stopped();
+        self.state = FinderState::Aborted(trip);
+    }
+
+    /// Add `seconds` of drive to the exposure of its play and of the run.
+    fn count(&mut self, p: &mut Playing, seconds: f64, mean_square: &[f64]) {
+        let share = mean_square.iter().zip(&self.reference_ms);
         let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
-        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
-        p.time_s += chunk.seconds;
+        let ceiling_s = seconds * share / self.cfg.ceiling_share.powi(2);
+        p.time_s += seconds;
         p.ceiling_s += ceiling_s;
         self.exposure_s += ceiling_s;
     }
@@ -1121,13 +1127,11 @@ impl ModelFinder {
         let chunk = match self.player()?.play(&p.factor) {
             Ok(chunk) => chunk,
             Err(trip) => {
-                self.playing = Some(p);
-                self.finish_stopped();
-                self.state = FinderState::Aborted(trip);
+                self.tripped(p, trip);
                 return Ok(None);
             }
         };
-        self.count(&mut p, &chunk);
+        self.count(&mut p, chunk.seconds, &chunk.mean_square);
         let heard = self.read(&mut p, chunk, frames);
         self.playing = Some(p);
         heard.map(Some)
@@ -1556,15 +1560,14 @@ impl ModelFinder {
         let s = self.cfg.survey;
         let target = self.cfg.ceiling_db() - s.below_ceiling_db;
         let mut p = self.playing.take().expect("playing");
-        let Some(chunk) = self.play(&p.factor)? else {
-            return Ok(());
+        let chunk = match self.player()?.play(&p.factor) {
+            Ok(chunk) => chunk,
+            Err(trip) => {
+                self.tripped(p, trip);
+                return Ok(());
+            }
         };
-        let share = chunk.mean_square.iter().zip(&self.reference_ms);
-        let share = share.map(|(m, r)| m / r).sum::<f64>() / self.reference_ms.len() as f64;
-        let ceiling_s = chunk.seconds * share / self.cfg.ceiling_share.powi(2);
-        self.exposure_s += ceiling_s;
-        self.survey_time.0 += chunk.seconds;
-        self.survey_time.1 += ceiling_s;
+        self.count(&mut p, chunk.seconds, &chunk.mean_square);
         if !chunk.overloads.is_empty() {
             let channels = chunk.overloads;
             self.stop_drives()?;
