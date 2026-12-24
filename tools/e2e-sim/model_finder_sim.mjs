@@ -26,7 +26,12 @@
 //    judged, the run holds for a person, and the climb is ended there. Then a test so small that its
 //    limit is in the noise: the run ends by name before its climb, says what to do, stores no model.
 //    Then a climb short of drive, one short of budget, and an article still on its way back at the end.
-// 4. A hardware station, emulated by the shell's own mock control service: the screen says
+// 4. What only a fault shows: a debug build of the control service, whose simulated gauges a file
+//    changes while it runs. An article different at the end, surveyed again: stopped, still
+//    different, then back; a gauge set aside; a limit gauge that never read and one that fell quiet
+//    in the climb; a run whose folder is deleted under it; a structure that does not fit its channels.
+//    The project is still open after the page is reloaded.
+// 5. A hardware station, emulated by the shell's own mock control service: the screen says
 //    Simulator Only in the service's words, and does not offer to start.
 //
 // Every state is taken in both themes, the dark one from a second screen that only watches:
@@ -172,7 +177,7 @@ const row = (index, role, node, direction, description) => ({
 const ROWS = [row(1, 'control', 1, 'X+', 'Base'), row(2, 'monitor', 2, 'X+', 'Cover'), row(3, 'drive', 5, 'Z+', 'Shaker')];
 
 /** Put a structure and its channel table on the service from a connection of its own, then let go. */
-async function station(port, plant, speed) {
+async function station(port, plant, speed, table = ROWS, then = null) {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
 	const pending = new Map();
 	let id = 0;
@@ -198,9 +203,11 @@ async function station(port, plant, speed) {
 	await call('session.claim', { name: 'Station setup' });
 	await call('station.select', { kind: 'sim', simulator: { plant, speed } });
 	const { revision } = await call('channels.get');
-	await call('channels.set', { revision, channels: ROWS });
+	await call('channels.set', { revision, channels: table });
+	const said = then ? await call(then).catch((e) => e.message) : null;
 	await call('session.release');
 	ws.close();
+	return said;
 }
 
 const KEY = 'hertzforge.acquire.model_finder.setup.v1';
@@ -256,6 +263,14 @@ if (!exe) {
 	const target = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 	exe = path.join(target, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
 }
+// a debug build beside it: only that one can be told that a simulated gauge has failed
+let debugExe = flag('--debug-exe');
+if (!debugExe) {
+	console.log('building the control service (debug)');
+	execFileSync('cargo', ['build', '-q', '-p', 'sds-control', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+	const target = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
+	debugExe = path.join(target, 'debug', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
+}
 const [servicePort, analysisPort, shellPort] = [await freePort(), await freePort(), await freePort()];
 const ENV = { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT, PYTHONPATH: path.join(ROOT, 'src') };
 const service = start('sds-control', exe, ['--simulate', '--port', String(servicePort)], { env: ENV });
@@ -270,7 +285,8 @@ await waitFor('the analysis service', () => new Promise((resolve) => {
 }));
 start('shell', process.execPath, [path.join(ROOT, 'ui', 'node_modules', 'vite', 'bin', 'vite.js'), 'dev', '--host', '127.0.0.1', '--port', String(shellPort), '--strictPort'], { cwd: path.join(ROOT, 'ui') });
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok);
-const url = (theme) => `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&analysis=ws://127.0.0.1:${analysisPort}/&theme=${theme}#acquire`;
+let controlPort = servicePort;
+const url = (theme) => `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${controlPort}/&analysis=ws://127.0.0.1:${analysisPort}/&theme=${theme}#acquire`;
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !args.includes('--headed') });
 const contexts = {};
@@ -667,7 +683,149 @@ try {
 	check('an article not back within the time allowed is told apart from a changed one, and it is no alarm', (await attr(light, 'mf-closing', 'data-verdict')) === 'coming_back' && (await light.locator('[data-testid="mf-closing"] [data-mark]').getAttribute('data-mark')) === 'returning' && /does not show that the climb changed it/.test(await text(light, 'mf-closing')), await text(light, 'mf-closing'));
 	await both('end_coming_back');
 
-	// ---- 4: a hardware station -------------------------------------------------------------------------
+	// ---- 4: what only a fault shows -------------------------------------------------------------------
+	await light.close();
+	await dark.close();
+	const faultVar = 'HERTZFORGE_SIM_FAULT_FILE';
+	check('a service as released has no way to be given a fault', !fs.readFileSync(exe).includes(faultVar) && fs.readFileSync(debugExe).includes(faultVar));
+	const faultFile = path.join(DATA_ROOT, 'fault.json');
+	/** The gauge on input `input`, counted from zero, reads `gain` of what it should from now on. */
+	const fault = (input, gain) => {
+		fs.writeFileSync(`${faultFile}.new`, JSON.stringify({ input, gain }));
+		fs.renameSync(`${faultFile}.new`, faultFile);
+	};
+	const sound = () => fs.rmSync(faultFile, { force: true });
+	controlPort = await freePort();
+	const faulty = start('sds-control (debug)', debugExe, ['--simulate', '--port', String(controlPort)], { env: { ...ENV, [faultVar]: faultFile } });
+	await waitFor('the debug control service', () => faulty.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
+	const article = structure('Bracket-steady', 0, 0);
+	const faultRun = async (title, over = {}) => {
+		await station(controlPort, article, 4);
+		await reopen(draftOf({ title, ...over }));
+	};
+	const inClosing = (p) => until(p, 'the closing survey', async () => (await attr(p, 'mf-run', 'data-part')) === 'closing_survey', 180_000, 25);
+	const shut = async () => {
+		await light.close();
+		await dark.close();
+		sound();
+	};
+	const toClosing = (p) => tid(p, 'mf-closing').scrollIntoViewIfNeeded();
+
+	await faultRun('Bracket Model, Different at the End');
+	await inClosing(light);
+	fault(1, 1.5);
+	await finished(light);
+	check('an article different at the end says what was measured and that a later survey will show whether it recovers', (await attr(light, 'mf-closing', 'data-verdict')) === 'different' && /Completed, Different at the End/.test(await text(light, 'mf-end')) && /survey it again/.test(await text(light, 'mf-end-next')) && /Different at the End of the Run/.test(await text(light, 'mf-closing')) && /closing surveys ran .*did not see it coming back/.test(await text(light, 'mf-closing')) && /low-level survey later will show/i.test(await text(light, 'mf-closing')), await text(light, 'mf-closing'));
+	check('Survey Again says what it plays and its exposure before it plays', /\d.*%?.*(s|min)/.test(await text(light, 'mf-again')) && /exposure|ceiling/.test(await text(light, 'mf-again')) && /drives come on/.test(await text(light, 'mf-again')), await text(light, 'mf-again'));
+	check('a screen that only watches may not survey again', (await tid(dark, 'mf-survey-again').count()) === 0 || (await attr(dark, 'mf-survey-again', 'aria-disabled')) === 'true');
+	await both('end_different', toClosing);
+	const again = async (count) => {
+		await tid(light, 'mf-survey-again').click();
+		await until(light, 'the survey playing', async (p) => (await state(p)) === 'running', 60_000, 25);
+		if (count) await until(light, 'the later reading', async (p) => (await state(p)) === 'finished' && Number(await attr(p, 'mf-closing', 'data-again')) === count, 120_000);
+	};
+	await again(0);
+	check('while it plays the page says so, with Stop and Abort in reach', (await tid(light, 'mf-again-now').isVisible()) && (await stopInReach(light)) && (await tid(light, 'act-abort').isEnabled()) && (await attr(dark, 'act-stop', 'aria-disabled')) !== 'true', await text(light, 'mf-playing'));
+	await both('survey_again_live', (p) => p.locator('.climb .scroll').evaluate((e) => (e.scrollTop = 0)));
+	await tid(light, 'act-stop').click();
+	await until(light, 'the stopped survey', async (p) => (await state(p)) === 'finished' && Number(await attr(p, 'mf-closing', 'data-again')) === 1, 60_000);
+	const readings = (p) => p.locator('[data-testid="mf-closing-again"]').evaluateAll((els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+	check('a survey that was stopped is Not Measured, and the run keeps its own end', /Not Measured/.test((await readings(light))[0]) && (await attr(light, 'mf-end', 'data-outcome')) === 'completed', (await readings(light))[0]);
+	await again(2);
+	check('still different, it says after how long, beside the reading at the end', /Still Different After \d+ min/.test((await readings(light))[1]) && /Different at the End of the Run/.test(await text(light, 'mf-closing-first')), (await readings(light))[1]);
+	await both('still_different', toClosing);
+	await tid(light, 'mf-open-model').click();
+	await until(light, 'the model on its page', (p) => tid(p, 'model-page').isVisible(), 60_000);
+	check('the model\'s page has the reading it was stored with and both later surveys', (await attr(light, 'model-closing', 'data-state')) === 'different' && (await light.locator('[data-testid="model-again"]').count()) === 2, await text(light, 'model-climb'));
+	await light.evaluate(() => (location.hash = '#acquire'));
+	await until(light, 'the run again', (p) => tid(p, 'mf-closing').isVisible(), 30_000);
+	sound();
+	await again(3);
+	check('found back, it says so, and the first reading stays', (await attr(light, 'mf-closing', 'data-verdict')) === 'came_back' && /Came Back After \d+ min/.test((await readings(light))[2]) && (await attr(light, 'mf-closing-first', 'data-verdict')) === 'different', (await readings(light))[2]);
+	check('there is nothing left to survey, and it is not offered', !(await tid(light, 'mf-survey-again').isVisible()));
+	await both('came_back', toClosing);
+	const page2 = async (p) => {
+		await tid(p, 'mf-open-model').click();
+		await until(p, 'the model with its last survey', async () => (await p.locator('[data-testid="model-again"]').count()) === 3, 60_000);
+		await tid(p, 'model-climb').scrollIntoViewIfNeeded();
+	};
+	await both('model_page_again', page2);
+	check('opened again, the model is given the survey and not added twice', (await light.locator('[data-testid^="object-"]').count()) === 1 && /Came Back After/.test(await text(light, 'model-climb')), await text(light, 'model-climb'));
+	await tid(light, 'model-report').click();
+	await until(light, 'the report of the model', () => light.getByRole('heading', { name: 'Article Model Report' }).isVisible(), 60_000);
+	await until(light, 'the closing reading and the later surveys in the report', async (p) => {
+		const said = await Promise.all(p.frames().map((f) => f.locator('body').innerText().catch(() => '')));
+		return said.some((t) => /At the end of the run: ✕ Different at the End/.test(t) && /✓ Came Back After/.test(t));
+	}, 30_000);
+	check('the report has the closing reading and each later survey', true);
+	await shot(light, 'report_again', 'light');
+	await light.evaluate(() => (location.hash = '#signals'));
+	await until(light, 'the project tree', (p) => p.locator('[data-testid^="object-"]').first().isVisible(), 30_000);
+	const objects = await light.locator('[data-testid^="object-"]').allTextContents();
+	await light.reload();
+	await until(light, 'the project after the reload', async (p) => objects.length > 0 && (await p.locator('[data-testid^="object-"]').count()) === objects.length, 30_000);
+	check('the project is still open after the page is reloaded', true, `${objects.length} objects`);
+	await shot(light, 'reloaded', 'light');
+	await shut();
+	const nothing = await station(controlPort, article, 4, ROWS, 'model_finder.survey_again');
+	check('the service refuses a survey there is no use for', /model_finder.survey_again: /.test(nothing), nothing);
+
+	await faultRun('Bracket Model, a Gauge Off');
+	await inClosing(light);
+	fault(1, 0.1);
+	await finished(light);
+	check('a gauge that fell quiet in the closing survey is set aside and named', /A Gauge Was Set Aside/.test(await text(light, 'mf-set-aside')) && /Cover/.test(await text(light, 'mf-set-aside')) && (await attr(light, 'mf-closing', 'data-verdict')) === 'not_judged_setup', await text(light, 'mf-closing'));
+	await both('gauge_set_aside', toClosing);
+	await shut();
+
+	fault(1, 0);
+	await faultRun('Bracket Model, a Dead Limit Gauge');
+	await finished(light);
+	check('a limit gauge that reads nothing ends the run before the climb and is named', (await attr(light, 'mf-end', 'data-reason')) === 'limit_gauge' && /Cover|[Gg]auge 2/.test(await text(light, 'mf-end')) && (await steps(light)).every((v) => !v), await text(light, 'mf-end'));
+	await both('limit_gauge_dead');
+	await shut();
+
+	await faultRun('Bracket Model, a Limit Gauge Falls');
+	await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
+	fault(1, 0.1);
+	await until(light, 'the hold', async (p) => ['held', 'finished'].includes(await state(p)), 120_000);
+	check('a limit gauge that falls in the climb holds the run and is named', (await attr(light, 'mf-hold', 'data-what')) === 'limit_gauge' && /Cover|[Gg]auge 2/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
+	await both('hold_limit_gauge');
+	await tid(light, 'mf-hold-why').fill('The gauge came off');
+	await tid(light, 'mf-release-end_climb').click();
+	await finished(light);
+	check('released, the climb is over, and the end says which gauge', /read far too low there/.test(await text(light, 'mf-end-depends')) && (await attr(light, 'mf-end', 'data-reason')) === 'limit_gauge' && (await tid(light, 'mf-model').isVisible()), await text(light, 'mf-end'));
+	await both('end_limit_gauge');
+	await shut();
+
+	await faultRun('Bracket Model, Its Folder Deleted');
+	await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
+	const runFolder = [...fs.readdirSync(DATA_ROOT, { recursive: true })].map(String).filter((f) => path.basename(f) === 'run.json').map((f) => path.join(DATA_ROOT, path.dirname(f))).sort((a, b) => fs.statSync(b).birthtimeMs - fs.statSync(a).birthtimeMs)[0];
+	fs.renameSync(runFolder, path.join(DATA_ROOT, 'deleted'));
+	await finished(light);
+	check('a run whose folder is deleted ends, says so, and keeps the time driven', (await attr(light, 'mf-end', 'data-reason')) === 'record_incomplete' && (await tid(light, 'mf-no-model').isVisible()) && !(await tid(light, 'act-open-analysis').isVisible()) && !/^0 s/.test(await text(light, 'run-driven')), `${await text(light, 'mf-end')} ${await text(light, 'run-driven')}`);
+	await both('record_incomplete');
+	await shut();
+
+	// a structure with two gauges on a table that has three
+	const wide = [ROWS[0], ROWS[1], { ...row(3, 'monitor', 7, 'X+', 'Far Cover') }, { ...ROWS[2], index: 4 }];
+	await station(controlPort, article, 4, wide);
+	const setupOn = async (p) => {
+		await p.evaluate(([key, d]) => localStorage.setItem(key, JSON.stringify(d)), [KEY, draftOf({ drives: { 4: DRAFT.drives[3] } })]);
+		await p.reload();
+	};
+	light = await openScreen(contexts.light, url('light'), false);
+	await setupOn(light);
+	await light.close();
+	light = await openScreen(contexts.light, url('light'), true);
+	await until(light, 'the finding on the structure', async (p) => /structure/i.test(await text(p, 'mf-ready')) || /\d error/.test(await text(p, 'mf-ready')), 60_000);
+	const found = (await tid(light, 'model-finder-screen').innerText()).replace(/\s+/g, ' ');
+	check('a structure that does not fit its channels is said in words of the article', /structure/i.test(found) && !/\bplant\b(?! file)/i.test(found), await text(light, 'mf-ready'));
+	await shot(light, 'structure_unknown', 'light');
+	dark = light;
+	controlPort = servicePort;
+
+	// ---- 5: a hardware station -------------------------------------------------------------------------
 	const reference = { kind: 'inline', freqs_hz: [60, 100, 140], n: 1, re: [0.001, 0.001, 0.001], im: [0, 0, 0] };
 	for (const theme of ['light', 'dark']) {
 		const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

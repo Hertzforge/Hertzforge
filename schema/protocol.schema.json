@@ -1647,7 +1647,7 @@
             "notes": {"type": "array", "items": {"type": "string"}},
             "closing": {"description": "How the closing survey read when the model was stored; null when the model does not say.",
               "type": ["object", "null"], "required": ["state", "label", "mark", "message"], "additionalProperties": false,
-              "properties": {"state": {"type": "string"}, "label": {"type": "string"}, "mark": {"enum": ["pass", "returning", "warn", "unknown"]}, "message": {"type": "string"}}},
+              "properties": {"state": {"type": "string"}, "label": {"type": "string"}, "mark": {"enum": ["pass", "returning", "warn", "fail", "unknown"]}, "message": {"type": "string"}}},
             "again": {"description": "The surveys a person took of the article after the climb, from its run's log, oldest first. The model does not change with them.",
               "type": "array", "items": {"type": "object", "required": ["when", "by", "label", "mark", "message"], "additionalProperties": false,
               "properties": {"when": {"type": "string"}, "by": {"type": "string"}, "label": {"type": "string"}, "mark": {"enum": ["pass", "warn", "fail", "unknown"]}, "message": {"type": "string"}}}}

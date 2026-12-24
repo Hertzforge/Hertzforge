@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { FinderCheck, FinderRun, FinderState } from '$lib/protocol/modelFinder';
 import FinderAhead from './FinderAhead.svelte';
 import FinderBefore from './FinderBefore.svelte';
-import { lostWords, repeatWords, verdictMark } from './finderWords';
+import { endWords, lostWords, repeatWords, setAsideWords, verdictMark } from './finderWords';
 import FinderEndCard from './FinderEndCard.svelte';
 import FinderHere from './FinderHere.svelte';
 import FinderHoldCard from './FinderHoldCard.svelte';
@@ -35,6 +35,24 @@ function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
 	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
+
+describe('the end of a run whose article read different', () => {
+	const done = { outcome: 'completed', reason: null } as const;
+	it('is no plain Completed, and sends the person to a later survey, until one finds it back', () => {
+		expect(endWords(done, [], undefined, { verdict: 'different' })).toMatchObject({ title: 'Completed, Different at the End', next: expect.stringContaining('survey it again') });
+		expect(endWords(done, [{ hold: 'not_judged', action: 'continue' }], undefined, { verdict: 'different' }).next).toContain('survey it again');
+		expect(endWords(done, [], undefined, { verdict: 'came_back' }).title).toBe('Completed');
+	});
+});
+
+describe('a gauge set aside', () => {
+	it('is told against the others: as predicted when they are, else by how far', () => {
+		const said = (others_db: number) => setAsideWords({ channel: 2, under_db: 19.8, others_db, silent: false }, (c) => `${c}, Cover`);
+		expect(said(-0.2)).toBe('2, Cover reads 19.8 dB under what the opening survey predicts; the others read as it predicts.');
+		expect(said(3)).toContain('the others read about 3.0 dB under it.');
+		expect(said(-3)).toContain('the others read about 3.0 dB over it.');
+	});
+});
 
 describe('the panels', () => {
 	it("say simulator only in the service's own words, and nothing where it may run", () => {
@@ -249,6 +267,8 @@ describe('the panels', () => {
 		const b = [{ asked_db: -6, headroom: [{}] }, { asked_db: 0, headroom: [{}] }, { asked_db: 3, headroom: [] }] as never;
 		expect(lostWords([{ mode: 1, level_db: 0 }, { mode: 2, level_db: -6 }], b)).toMatch(/^Resonance 2 was not found at 0 dB/);
 		expect(lostWords([{ mode: 1, level_db: 0 }], b)).toBeNull();
+		// under a fallen gauge the article is not said to have moved
+		expect(lostWords([{ mode: 1, level_db: -6 }], b, 'limit_gauge')).toMatch(/^Resonance 1 was not found at 0 dB.*\. A limit gauge read far too low there, which can hide them\.$/);
 		expect(verdictMark({ verdict: null, outcome: { what: 'refused' } as never }).word).toBe('Not Played');
 	});
 

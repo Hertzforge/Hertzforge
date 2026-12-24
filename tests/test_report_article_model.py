@@ -137,7 +137,10 @@ def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
     later = [{'verdict': 'current', 'size': None, 'label': 'Came Back After 25 min', 'by': 'Shell',
               'message': 'It matches the opening one.', 'started_unix': 1794241500.0}]
     (said,) = section._climb(changed, later)
-    first = said['text'].index('At the end of the climb: △ Different at the End of the Climb.')
+    header['surveys']['gates'].update(current_below=0.0, changed_above=0.0)
+    (large,) = section._climb(changed)
+    assert 'At the end of the run: ✕ Different' in large['text'], 'marked by its size'
+    first = said['text'].index('At the end of the run: △ Different at the End of the Run.')
     since = said['text'].index('by Shell: ✓ Came Back After 25 min. It matches the opening one.')
     assert first < since
 

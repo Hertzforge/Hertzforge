@@ -259,13 +259,13 @@ ABRUPT = ('The response jumped between levels here. Do not rely on the model bet
 #: how the closing survey read when the model was stored: a word, a mark, and
 #: what was measured. None says why
 CLOSING = {
-    'unchanged': ('Unchanged by the Climb', 'pass',
+    'unchanged': ('Unchanged by This Run', 'pass',
                   'The closing survey matched the opening one.'),
     'not_back': ('Not Back Within the Time Allowed', 'returning',
                  'The article was still coming back when the closing surveys ended.'),
-    'different': ('Different at the End of the Climb', 'warn',
-                  'The closing surveys did not match and did not see it coming back. '
-                  'A low-level survey later will show whether it recovers.'),
+    'different': ('Different at the End of the Run', 'warn',
+                  ('The closing surveys did not match the opening one and did not see it coming '
+                   'back. A low-level survey later will show whether it recovers.')),
     'not_judged': ('Not Judged', 'unknown',
                    'The closing survey could not be compared with the opening one.')}
 
@@ -313,15 +313,20 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
               for burst in held['bursts'] if burst.get('verdict', {}).get('step') == 'abrupt']
     return {'ended': held['ended'], 'ended_words': _words(ENDED, held['ended']),
             'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None,
-            'notes': list(held.get('notes', ())), 'closing': _closing(held.get('closing_state')),
+            'notes': list(held.get('notes', ())), 'closing': _closing(model, held.get('closing_state')),
             'again': [_again(survey, model.header['provenance']['measured'].get('utc_offset_s'))
                       for survey in later]}
 
 
-def _closing(state: str | None) -> dict[str, str] | None:
+def _closing(model: ArticleModel, state: str | None) -> dict[str, str] | None:
+    from ..io.article_model import _judged
+
     if state is None:
         return None
     label, mark, message = CLOSING.get(state, (state, 'unknown', ''))
+    surveys = model.header['surveys']
+    if state == 'different' and _judged(surveys['closing_reading'], surveys['gates']) == 'changed':
+        mark = 'fail'  # by its size, as the run's own page marks it
     return {'state': state, 'label': label, 'mark': mark, 'message': message}
 
 

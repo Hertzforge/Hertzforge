@@ -76,9 +76,9 @@ describe('the article model page', () => {
 	});
 
 	it('keeps the closing reading the model was stored with beside each later survey', async () => {
-		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, notes: [], closing: { state: 'different', label: 'Different at the End of the Climb', mark: 'warn', message: 'It did not match.' }, again: [{ when: '2026-12-24 10:00 UTC', by: 'Shell', label: 'Came Back After 25 min', mark: 'pass', message: 'It matches the opening one.' }] };
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, notes: [], closing: { state: 'different', label: 'Different at the End of the Run', mark: 'warn', message: 'It did not match.' }, again: [{ when: '2026-12-24 10:00 UTC', by: 'Shell', label: 'Came Back After 25 min', mark: 'pass', message: 'It matches the opening one.' }] };
 		const { html, text } = await page({ read: { ...goldenAnswer('read'), climb } });
-		expect(text).toMatch(/At the end of the climb .*Different at the End of the Climb .*Surveyed again 2026-12-24 10:00 UTC, by Shell .*Came Back After 25 min/);
+		expect(text).toMatch(/At the end of the run .*Different at the End of the Run .*Surveyed again 2026-12-24 10:00 UTC, by Shell .*Came Back After 25 min/);
 		expect(html).toContain('data-state="different"');
 		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, closing: null, again: [] } } })).html).not.toContain('model-closing');
 	});

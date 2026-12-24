@@ -194,7 +194,7 @@ def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[di
     lines += [said['abrupt_words']] if said['abrupt'] else []
     lines += [_sentence(note) for note in said['notes']]
     if said['closing']:
-        lines.append(_survey('At the end of the climb', said['closing']))
+        lines.append(_survey('At the end of the run', said['closing']))
     lines += [_survey(f'Surveyed again {row["when"]}{" by " * bool(row["by"])}{row["by"]}', row)
               for row in said['again']]
     if not lines:

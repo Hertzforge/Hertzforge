@@ -387,6 +387,7 @@ export class ModelFinderStore {
 	}
 	/** A run let past a hold does not read as a plain Completed in the header either. */
 	get outcomeWords(): Record<string, string> {
+		if (this.now?.closing?.verdict === 'different') return { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Different at the End' };
 		return this.now?.released.some((r) => r.action === 'continue') ? { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Hold Released' } : FINDER_OUTCOME_WORDS;
 	}
 	readonly stateWords = FINDER_CHIP_WORDS;

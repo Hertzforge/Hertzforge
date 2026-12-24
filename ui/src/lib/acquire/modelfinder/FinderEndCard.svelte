@@ -29,11 +29,13 @@
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
-	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress) : null);
+	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress, s.closing) : null);
 	const passed = $derived(limitsPassed(s?.bursts ?? []));
-	const depends = $derived(s ? [dependsWords(s.resonances, s.closing), lostWords(s.resonances, s.bursts)].filter(Boolean).join(' ') : '');
+	const depends = $derived(s ? [dependsWords(s.resonances, s.closing), lostWords(s.resonances, s.bursts, s.end?.reason)].filter(Boolean).join(' ') : '');
 	const label = (channel: number) => { const g = s?.plan.gauges.find((x) => x.channel === channel)?.label; return g ? `${channel}, ${g}` : `Channel ${channel}`; };
 	const opening = $derived(m ? modelOpener.at(m.folder) : 'idle');
+	/** The folder went away during the run: there is nothing to open, show or delete. */
+	const lost = $derived(s?.end?.reason === 'record_incomplete' && /\bis gone\b/.test(s.end.message));
 	let copied = $state<string | null>(null);
 	async function copy(text: string) {
 		try {
@@ -68,7 +70,7 @@
 	<section class="aq-panel end" aria-labelledby="mf-end-t" data-testid="mf-end" data-outcome={s.end.outcome} data-reason={s.end.reason ?? ''}>
 		<h2 id="mf-end-t">{said.title}</h2>
 		<p>{s.end.message}</p>
-		<p data-testid="mf-end-next"><strong>What to do next.</strong> {said.next}</p>
+		{#if !surveying}<p data-testid="mf-end-next"><strong>What to do next.</strong> {said.next}</p>{/if}
 		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}{s.end.by ? ` by ${s.end.by}` : ''}. {stoppedWords(s.end.stopped_at) ?? ''}</p>
 		{#if s.released.length}
 			<div class="closing" data-testid="mf-end-released">
@@ -124,7 +126,7 @@
 		{/if}
 		{#if finder.record}
 			<RunRecordLine record={finder.record} ended actions={false} />
-			<RunOpenActions record={finder.record} {opener} />
+			{#if !surveying && !lost}<RunOpenActions record={finder.record} {opener} />{/if}
 		{/if}
 	</section>
 {/if}

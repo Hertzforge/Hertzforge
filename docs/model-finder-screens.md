@@ -57,7 +57,9 @@ and the list says which that is.
 - **Ceiling** is a percent of the highest test, by amplitude. A setup may ask for 75 percent at
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
-  on any line beyond the step, and the exposure budget. Without a budget of its own a run may spend
+  on any line beyond the step, and the exposure budget. **Limit Gauge Drop**, 3 to 20 dB and usually
+  10, is how far a limit gauge may read under its prediction before the run holds: a gauge that came
+  off protects nothing. Without a budget of its own a run may spend
   three times the plan's exposure, and the screen says that number. A climb whose highest level is no
   higher than the surveys is warned of.
 - **What the Run Does** draws the planned level against time. The region over the ceiling is shaded.
@@ -144,6 +146,7 @@ cannot release a hold. Stop ends the run where it is. The clock goes on through 
 | A level was not reached | Goes to the closing survey |
 | The opening surveys differ | Accepts them and climbs |
 | An input overloaded, or a survey went over a limit | Plays the part again |
+| A limit gauge reads far under its prediction | Goes to the closing survey. No higher level is played |
 
 ## The End
 
@@ -178,6 +181,9 @@ Under how the run ended the card says what to do next. A run that ends short of 
 | The gauges did not follow the drives | Check the wiring and the sensitivities, or lower the noise |
 | A limit is too near the noise | Lower that gauge's noise, or raise its limit (a control's comes from the tests) if the article allows it |
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
+| A limit gauge does not answer in an opening survey | Check that gauge, its cable and its input. No level was played. A person may turn its limit off, and the run records who |
+| A limit gauge fell far under its prediction in the climb | Check that gauge and its mounting. The model holds the levels measured |
+| The run's folder is not complete: it was deleted, or could not be written | Note what the article has seen from the screen. No model is stored. Check the disk, and start again |
 | The survey did not reach its level | Check the amplifier gains, the wiring and the sensitivities |
 | A drive could not be worked out | Check that every drive moves the control gauges |
 | A result could not be worked out | Check for a dead or overloaded gauge, and start again |
@@ -195,11 +201,27 @@ the exposure budget. The card says how many were taken and how long after the cl
 |---|---|
 | Unchanged by This Run | The last survey matches the opening one |
 | Not Back Within the Time Allowed | It does not match yet. It was still getting nearer, or the budget ended the wait. This is not an alarm. Let the article rest and check the model again |
-| Drifted, Changed by This Run | It does not match, and did not come nearer in all the time allowed |
-| Not Judged | An input or a drive changed, or the averages scatter as much as the difference |
+| Different at the End of the Run | It does not match, and the closing surveys did not see it coming back. The mark is a triangle for a small difference and a cross for a large one |
+| Not Judged | A gauge was set aside, an input or a drive changed, or the averages scatter as much as the difference |
 
-Each has a shape of its own. An article that recovers slowly can still read Drifted or Changed. Let it
-rest, check the model again and look at the resonances by level before you take Changed to mean damage.
+Each has a shape of its own. A verdict says what was measured and never why. An article that recovers
+slowly can still read Different: a low-level survey later shows whether it recovers.
+
+A gauge that fell quiet while the others did not is set aside: the card names it, says how far it fell,
+and compares the others. Check the gauge before you trust the reading.
+
+### Survey Again
+
+While the last reading is not Unchanged, a finished run offers **Survey Again**. It plays one low-level
+survey and compares it with the opening one. The card says beforehand its level, its time and what the
+article will have seen, and the drives come on as soon as you press it. Stop and Abort work as in the
+run. Only a person in control may press it.
+
+![A run that read different at its end, and three surveys taken again: stopped, still different, and back](screenshots/model-finder-survey-again-light.png)
+
+Each survey is added under the reading the run ended with, which stays: **Came Back After N min**,
+**Still Different After N min**, or **Not Measured** when it was stopped. The stored model does not
+change. Its page and its report show the same readings once you press Show the Model again.
 
 ## What the Screens Do Not Do
 

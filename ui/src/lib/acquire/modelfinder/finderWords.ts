@@ -124,19 +124,23 @@ export const NEXT_WORDS: Record<FinderOutcome, string> = {
 const SHORT_OF_PLAN = (done: number, planned: number) => ({ title: `Completed, ${done} of ${planned} Levels Reached`, next: 'The model holds the levels measured. Read under Steps what kept the climb down before you climb again.' });
 
 /** How a run ended and what to do next, in plain words. A run that a person let past a hold is never a plain "Completed". */
-export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = [], progress?: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'>): { title: string; next: string } {
+export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = [], progress?: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'>, closing?: Pick<FinderClosing, 'verdict'> | null): { title: string; next: string } {
 	const short = end.outcome === 'completed' && progress && progress.levels_done < progress.levels_planned ? SHORT_OF_PLAN(progress.levels_done, progress.levels_planned) : undefined;
 	let named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
 	if (end.reason === 'limit_gauge' && end.outcome === 'failed') named = LIMIT_GAUGE_DEAD;
 	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
 	const said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
 	const past = released.filter((r) => r.action === 'continue');
+	if (end.outcome === 'completed' && closing?.verdict === 'different' && !past.length) return { title: `${said.title}, Different at the End`, next: DIFFERENT_NEXT };
 	if (end.outcome !== 'completed' || !past.length) return said;
 	return {
 		title: `${said.title}, After ${past.length} ${past.length === 1 ? 'Hold Was' : 'Holds Were'} Released`,
-		next: past.some((r) => r.hold === 'abrupt') ? 'Look at the article and its mounting, and find out what changed, before you use the model.' : said.next
+		next: past.some((r) => r.hold === 'abrupt') ? 'Look at the article and its mounting, and find out what changed, before you use the model.' : closing?.verdict === 'different' ? DIFFERENT_NEXT : said.next
 	};
 }
+
+/** After a run whose article read different at the end. */
+const DIFFERENT_NEXT = 'Let the article rest, then survey it again below. Until a survey finds it back, look at the article and its mounting before you use the model or run a higher level.';
 
 const HELD_FOR: Record<FinderHoldWhat, string> = {
 	abrupt: 'the step was abrupt',
@@ -168,14 +172,14 @@ export function limitsPassed(bursts: Pick<FinderBurst, 'n' | 'headroom' | 'highe
 }
 
 /** The resonances the highest level measured did not show, in a sentence; null when it showed them all. */
-export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>[], bursts: Pick<FinderBurst, 'asked_db' | 'headroom'>[]): string | null {
+export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>[], bursts: Pick<FinderBurst, 'asked_db' | 'headroom'>[], reason?: NonNullable<FinderRun['end']>['reason']): string | null {
 	const levels = bursts.filter((b) => b.headroom.length > 0).map((b) => b.asked_db);
 	if (!levels.length) return null;
 	const top = Math.max(...levels);
 	const lost = resonances.filter((r) => r.level_db === null || r.level_db < top - 0.01).map((r) => r.mode);
 	if (!lost.length) return null;
 	const one = lost.length === 1;
-	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band.`;
+	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' ? '. A limit gauge read far too low there, which can hide them' : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
 }
 
 /** How far the article's resonances depend on level, in a sentence; null when none was followed. */
@@ -240,7 +244,7 @@ export function closingHelp(c: Pick<FinderReading, 'verdict'>): string | null {
 
 /** One gauge that a survey left out, and what to look at. */
 export const setAsideWords = (a: FinderSetAside, name: (channel: number) => string): string =>
-	a.silent ? `${name(a.channel)} reads only its noise floor.` : `${name(a.channel)} reads ${a.under_db.toFixed(1)} dB under what the opening survey predicts; the others read ${a.others_db.toFixed(1)} dB under it at most.`;
+	a.silent ? `${name(a.channel)} reads only its noise floor.` : `${name(a.channel)} reads ${a.under_db.toFixed(1)} dB under what the opening survey predicts; the others ${Math.abs(a.others_db) < 1 ? 'read as it predicts' : `read about ${Math.abs(a.others_db).toFixed(1)} dB ${a.others_db < 0 ? 'over' : 'under'} it`}.`;
 export const SET_ASIDE_HELP = 'It is left out of the comparison. Check the gauge, its cable and its mounting before you trust the reading.';
 
 /** What Survey Again plays and what it adds to the exposure, said before it is pressed. */
