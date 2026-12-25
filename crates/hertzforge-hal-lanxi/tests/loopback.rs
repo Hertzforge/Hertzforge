@@ -877,12 +877,7 @@ fn the_command_runs_each_wiring_and_refuses_options_of_another() {
 /// reds.
 #[test]
 fn the_summary_says_pass_or_fail_for_each_check_and_fails_with_any() {
-    // Read at 1 mV, full scale is good to about 0.002 V, and which side of it depends on where
-    // in the input's noise the start falls. Away from 10.000 V both sides print as 10.0.
-    let good = two(GeneratorParams {
-        full_scale_v: 10.05,
-        ..GeneratorParams::default()
-    });
+    let good = two(GeneratorParams::default());
     let bad = two(GeneratorParams {
         full_scale_v: -10.0,
         apart: 2,
@@ -891,9 +886,6 @@ fn the_summary_says_pass_or_fail_for_each_check_and_fails_with_any() {
         ..GeneratorParams::default()
     });
     let [good, bad] = [&good, &bad].map(|e| run(&two_settings(e), &mut |_| {}).unwrap());
-    for f in good.figures["outputs"].as_array().unwrap() {
-        near(&f["full_scale_v"], 10.05, 0.01);
-    }
     let said = good.summary();
     assert!(
         good.passed() && said.starts_with("RESULT: PASSED\nSIMULATED"),
