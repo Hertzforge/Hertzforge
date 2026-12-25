@@ -116,7 +116,7 @@ describe('the end of a run whose article read different', () => {
 		for (const n of [0, 1, 3]) expect(stop('closing_survey', n)).not.toContain('was not played');
 		// the card gives both to the words
 		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
-		const now = { ...DONE, closing: null, end: { ...DONE.end!, outcome: 'operator_stop' as const, part: 'closing_survey' as const, left_out: { ...ABORTED.end!.left_out!, part: 'closing_survey' as const, burst: null, asked_db: null, highest: null } }, surveys: DONE.surveys.filter((s) => s.part !== 'closing_survey') };
+		const now = { ...DONE, closing: null, end: { ...DONE.end!, outcome: 'operator_stop' as const, part: 'closing_survey' as const, left_out: { ...(golden('event_model_finder_aborted').data as FinderRun).end!.left_out!, part: 'closing_survey' as const, burst: null, asked_db: null, highest: null } }, surveys: DONE.surveys.filter((s) => s.part !== 'closing_survey') };
 		const card = (over: Partial<FinderRun>) => words(render(FinderEndCard, { props: { finder: finder({ ...now, ...over }), opener, modelOpener: opener } }).body);
 		expect(card({})).toContain('stopped before it was finished');
 		expect(card({ surveys: DONE.surveys })).toContain('did not match the opening one');
