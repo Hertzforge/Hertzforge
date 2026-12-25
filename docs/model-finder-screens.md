@@ -56,6 +56,10 @@ and the list says which that is.
 
 - **Ceiling** is a percent of the highest test, by amplitude. A setup may ask for 75 percent at
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
+- **Ceiling for This Article** is there only on a station that is not armed without one, which no station
+  that may run Model Finder is today. A person types the highest level the climb may play, their name and
+  why. It starts empty in every run, and Arm and Start say what is missing until it is set. A screen that
+  does not hold control can read it and not change it.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
   on any line beyond the step, and the exposure budget. **Gauge Drop**, 3 to 20 dB and usually
   10, is how far a control or a limit gauge may read under its prediction before the run holds: a limit gauge that came

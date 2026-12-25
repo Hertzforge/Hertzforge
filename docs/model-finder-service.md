@@ -28,6 +28,25 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 The bursts are shaped to the test of the series with the highest response. All tests of the series
 are on one frame and cover one band.
 
+## The Ceiling for the Article
+
+A person may type the ceiling for the article: `model_finder.set_ceiling` with the name they typed
+(`operator`). The climb plays no level above it, whatever the ladder, a prediction, a level tried again
+or a survey taken again asks for. On the simulator it is optional. A station that is not the simulator is
+refused first, `simulator_only`; behind that, it is not armed without one, `ceiling_not_typed`.
+
+- It holds for this run, and for the design, part number, unit and setup it was typed for. A new
+  `configure` drops it.
+- Once the run is armed it can only be lowered. A higher one is refused `ceiling_raise`: end the run and
+  type it in a new one. A burst over a lowered ceiling comes down at the next frame. One lowered under
+  the level of the surveys stops the run.
+- Two checks hold it, each without the other: the plan of every burst and survey, and the last step before
+  a level is given to the drives, which ends the run rather than play one over it.
+- The state, the record and the stored model have each ceiling typed, by whom, at which seat, when and
+  why, and the highest level played.
+
+Model Finder reports what it played; it does not certify any level as safe for another signal.
+
 ## The States
 
 | State | What It Means | What Can Be Done |
@@ -354,9 +373,9 @@ simulated devices, `arm`, `start`, `release` and `survey_again` are refused `sim
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 
-The reason is that two over-test experiments, each scored on two machines, failed. In the first, on simulated structures with steep, lightly damped
+The reason is that the four things `docs/model-finder.md` asks for are not all true yet. Two over-test experiments also failed. In the first, on simulated structures with steep, lightly damped
 resonances, a burst stood 10 dB or more over a limit for 12 and for 36 seconds. In the second, with a later engine, a burst on such a structure stood
-6 dB or more over for 10 seconds against a line of 8, on both machines, and the dose went over its line. `docs/model-finder.md`
+6 dB or more over for 10 seconds against a line of 8, and the dose went over its line. `docs/model-finder.md`
 states what must be true before the gate can change, and what is not proven. The gate is one function, `model_finder::simulator_only` in
 `crates/sds-control/src/model_finder/mod.rs`, called by every one of those verbs and again on the
 station once it is opened.
