@@ -8,6 +8,7 @@
 use crate::config::FinderConfig;
 use crate::inside::{Excess, Guard, Inside, Known, Watched, DOWN_DB, DOWN_S};
 use crate::live::StoppedAt;
+use crate::watch::WorstLine;
 use crate::words;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
@@ -266,6 +267,11 @@ impl Player {
         self.stopped.get_or_insert(StoppedAt { samples: of, of });
     }
 
+    /// Bring the drives to zero now. What was heard stays.
+    pub fn halt(&mut self) {
+        self.plant.suspend();
+    }
+
     /// Bring the drives to zero and stop the station's outputs. The next chunk starts
     /// a new signal, from zero, with its own seed.
     pub fn stop(&mut self, next_seed: u64) {
@@ -296,6 +302,9 @@ impl Player {
     /// The next chunk is at another level: no frame may straddle the change.
     pub fn level_changes(&mut self) {
         self.overlap = None;
+        if let Some(watch) = &self.inside {
+            held(watch).level_changes();
+        }
     }
 
     /// Whether a frame length is watched as it is played, how far over a limit one frame
@@ -310,6 +319,19 @@ impl Player {
     /// The excess the watch inside a frame length met since the drives came on.
     pub fn excess(&self) -> Option<Excess> {
         self.inside.as_ref().and_then(|w| held(w).excess())
+    }
+
+    /// The drives are at zero before a frame length is over: the watch reads what there is.
+    pub fn last_look(&self) {
+        if let Some(watch) = &self.inside {
+            held(watch).last_look();
+        }
+    }
+
+    /// The line one frame alone read nearest to its margin at this level, and how far over the
+    /// margin it was, dB.
+    pub fn highest_inside(&self) -> Option<(WorstLine, f64)> {
+        self.inside.as_ref().and_then(|w| held(w).highest())
     }
 
     /// Whether the run has that watch.

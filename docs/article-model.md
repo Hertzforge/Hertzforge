@@ -853,9 +853,11 @@ What a hold does not follow:
   the service cannot see that. The record of the run that raised the hold stays in that run's folder.
 
 **When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
-the register cannot be written, the ledger alone has it, and the hold is entered in the register at the
+the register cannot be written, the ledger alone has it. The service tries again every two seconds and once more when it is
+shut down, and the hold is entered in the register at the
 next load of any stored model on that setup, also after a restart. While the register cannot be
-written, the service starts nothing from any stored model, since it could not keep a hold. A register
+written, the service starts nothing from any stored model, since it could not keep a hold: it writes a file there
+and reads it back before each start. A register
 that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
 another name when the new one is started.
 

@@ -387,6 +387,15 @@ fn an_abort_inside_a_frame_stops_within_a_block_and_nothing_is_driven_after_it()
         assert!(read <= BLOCK, "{read} samples were read after the abort");
         assert_eq!((written, largest), (0, 0.0), "driven after the abort");
         assert!(v["model"].is_null());
+        // The burst it broke off: who ended it, how long it was, and the most that was read.
+        let last = v["bursts"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["outcome"]["what"], "stopped", "{last}");
+        let time_s = last["time_s"].as_f64().unwrap();
+        let said = last["outcome"]["message"].as_str().unwrap();
+        let who = format!("It was aborted by Test after {time_s:.1} s, before its level");
+        assert!(time_s > 0.0 && said.starts_with(&who), "{said}");
+        assert!(last["highest"]["over_db"].is_number(), "{last}");
+        assert!(last["verdict"].is_null());
     }
 }
 
@@ -1544,6 +1553,194 @@ fn a_survey_again_is_refused_while_the_register_can_not_be_written() {
     std::fs::remove_file(&folder).unwrap();
     survey_again(&b).unwrap();
     b.until("finished");
+}
+
+/// The register's files under the bench's data root.
+fn registers(b: &Bench) -> usize {
+    let files = std::fs::read_dir(b.dir.0.join("model_holds"));
+    files.map_or(0, |all| {
+        let names = all.map(|f| f.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.ends_with(".json")).count()
+    })
+}
+
+/// A run whose hold the register could not take, a file being where its folder was.
+fn not_kept(name: &str) -> (Bench, PathBuf) {
+    let folder = std::env::temp_dir()
+        .join(format!("sds-finder-{}-{name}", std::process::id()))
+        .join("model_holds");
+    let broken = folder.clone();
+    let stop = move |run: &FinderRun| {
+        let _ = std::fs::remove_dir_all(&broken);
+        std::fs::write(&broken, "not a folder").unwrap();
+        run.end(OPERATOR_STOP, "Test");
+    };
+    let act = cut_then(|v| v["part"] == "closing_survey", 8 * N_PTS, stop);
+    let b = Bench::started(name, configuration(), act);
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(said.contains("could not be written"), "{said}");
+    assert_eq!(open_holds(&b).len(), 1);
+    (b, folder)
+}
+
+/// Nobody arms anything: the hold is written by itself once it can be.
+#[test]
+fn a_hold_that_could_not_be_written_is_tried_until_it_is() {
+    let (b, folder) = not_kept("tried-again");
+    // Through more than one try that fails.
+    std::thread::sleep(Duration::from_secs(5));
+    std::fs::remove_file(&folder).unwrap();
+    let due = Instant::now() + Duration::from_secs(20);
+    while registers(&b) == 0 {
+        assert!(Instant::now() < due, "it was not tried again");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(open_holds(&b).len(), 1);
+    next_run_waits(&b, "tried-again-next");
+}
+
+/// The end of the service is one more try, and what it could not write is said.
+#[test]
+fn a_shutdown_writes_a_hold_that_waits_or_says_that_it_is_lost() {
+    let (b, folder) = not_kept("shut-down");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let shut_down = || {
+        let service = crate::server::Service::with_options(crate::server::ServiceOptions {
+            data_root: b.dir.0.clone(),
+            simulate: true,
+            ..Default::default()
+        });
+        runtime.block_on(service.shutdown())
+    };
+    let said = shut_down().unwrap();
+    assert!(said.contains("is lost with the service"), "{said}");
+    std::fs::remove_file(&folder).unwrap();
+    assert_eq!(shut_down(), None);
+    assert_eq!(registers(&b), 1);
+}
+
+/// The register is proved again before the first drive, however long ago the run was armed, and
+/// before a survey that is taken again.
+#[test]
+fn nothing_is_driven_while_the_register_can_not_be_written() {
+    let b = Bench::new("unproved", configuration(), |_| Box::new(|_, _| {}));
+    b.run.arm(b.arm_context()).unwrap();
+    let folder = b.dir.0.join("model_holds");
+    let break_it = |folder: &Path| {
+        let _ = std::fs::remove_dir_all(folder);
+        std::fs::write(folder, "not a folder").unwrap();
+    };
+    break_it(&folder);
+    let refused = b.run.start("Test".into()).unwrap_err();
+    assert_eq!(refused.reason, Some("model_hold_not_recorded"));
+    assert_eq!(b.run.view().state, "armed");
+    assert_eq!(*b.seen.drive.lock().unwrap(), 0.0);
+    std::fs::remove_file(&folder).unwrap();
+    b.run.start("Test".into()).unwrap();
+    b.run.end("aborted", "Test");
+    ended(&b.run);
+
+    let (b, _) = different_at_the_end("unproved-again");
+    let folder = b.dir.0.join("model_holds");
+    break_it(&folder);
+    let refused = survey_again(&b).unwrap_err();
+    assert_eq!(refused.reason, Some("model_hold_not_recorded"));
+    std::fs::remove_file(&folder).unwrap();
+}
+
+/// A person aborts as a gauge rises far over its limit, a block or two into it, before the
+/// drives have come down for it.
+#[test]
+fn an_abort_as_a_gauge_passes_its_limit_leaves_the_hold() {
+    let b = Bench::started("abort-as-it-rises", configuration(), |run| {
+        let run = Arc::downgrade(run);
+        let mut since = 0;
+        Box::new(move |_, x| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            let second = v.json["bursts"].as_array().is_some_and(|b| b.len() == 1);
+            if v.json["part"] != "climb" || !second {
+                return;
+            }
+            since += x.len() / 2;
+            if since >= 9 * BLOCK {
+                x.chunks_mut(2).for_each(|c| c[1] *= 300.0);
+            }
+            if since == 10 * BLOCK {
+                run.end("aborted", "Test");
+            }
+        })
+    });
+    let v = b.until("finished");
+    assert_eq!(v["end"]["outcome"], "aborted", "{}", v["end"]);
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(said.starts_with("Aborted by Test"), "{said}");
+    let last = v["bursts"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["outcome"]["what"], "cut", "{last}");
+    assert!(said.contains("over its limit"), "{said}");
+    assert_eq!(open_holds(&b).len(), 1, "{said}");
+    assert!(
+        last["highest"]["over_db"].as_f64().unwrap() > 10.0,
+        "{last}"
+    );
+    next_run_waits(&b, "abort-as-it-rises-next");
+}
+
+/// A stop in the last frame length of a level or of a survey leaves no level and no closing
+/// reading, and the record says what was broken off.
+#[test]
+fn a_stop_at_the_end_of_a_level_or_a_survey_says_what_was_left_out() {
+    // Blocks from the start of the part to the end of a play of it, on a run that goes on.
+    let blocks_of = |part: &'static str| {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = count.clone();
+        let b = Bench::started(&format!("whole-{part}"), configuration(), |run| {
+            let run = Arc::downgrade(run);
+            Box::new(move |_, _| {
+                let Some(run) = run.upgrade() else { return };
+                let v = run.view();
+                let burst = v.json["bursts"].as_array().is_some_and(|b| !b.is_empty());
+                if v.json["part"] == part && !(part == "climb" && burst) {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        });
+        b.until("finished");
+        count.load(Ordering::SeqCst)
+    };
+    for part in ["climb", "closing_survey"] {
+        let whole = blocks_of(part);
+        let b = Bench::started(&format!("stopped-{part}"), configuration(), |run| {
+            let run = Arc::downgrade(run);
+            let mut n = 0;
+            Box::new(move |_, _| {
+                let Some(run) = run.upgrade() else { return };
+                if run.view().json["part"] == part {
+                    n += 1;
+                    if n == whole - 5 {
+                        run.end(OPERATOR_STOP, "Test");
+                    }
+                }
+            })
+        });
+        let v = b.until("finished");
+        assert_eq!(v["end"]["outcome"], OPERATOR_STOP, "{}", v["end"]);
+        let said = v["end"]["message"].as_str().unwrap();
+        if part == "climb" {
+            let last = v["bursts"].as_array().unwrap().last().unwrap();
+            assert_eq!(last["outcome"]["what"], "stopped", "{last}");
+            let said = last["outcome"]["message"].as_str().unwrap();
+            assert!(said.starts_with("It was stopped by Test after"), "{said}");
+            assert!(said.contains("not in the model"), "{said}");
+        } else {
+            assert!(
+                said.contains("The closing survey was not finished"),
+                "{said}"
+            );
+            assert!(v["closing"]["verdict"].is_null(), "{}", v["closing"]);
+        }
+    }
 }
 
 /// A run whose ending breaks down has kept its hold before.

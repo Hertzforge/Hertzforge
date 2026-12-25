@@ -801,8 +801,9 @@ folder read-only, the service's register keeps the hold, also when the service i
 person's acknowledgment is taken when the register has it, and the run says which files it was recorded
 in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
 register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
-is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
-could be written nowhere is kept for as long as the service runs. One that only the ledger took is entered
+is an acknowledgment, whether or not a hold is open; the service tries again each time, and every two
+seconds while a hold waits. A hold that could be written nowhere is kept for as long as the service runs, and tried
+once more when it is shut down. It is lost when the service is killed before then. One that only the ledger took is entered
 in the register at the next load of a stored model on the setup, also after a restart. Compare is still
 offered.
 

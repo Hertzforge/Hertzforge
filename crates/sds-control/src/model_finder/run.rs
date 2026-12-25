@@ -31,8 +31,8 @@ use hertzforge_article_model::ledger::{
 };
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_model_finder::{
-    refusal, words, BurstRefusal, Decided, Ending, FinderError, FinderState, Hold, ModelFinder,
-    Prediction, Refusal, Stated, StoppedAt, Trip,
+    refusal, words, BurstOutcome, BurstRefusal, Decided, Ending, FinderError, FinderState, Hold,
+    ModelFinder, Prediction, Refusal, Stated, StoppedAt, Trip,
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
@@ -775,6 +775,11 @@ impl FinderRun {
             }
             match cmds.recv_timeout(POLL) {
                 Ok(Cmd::Start { by, reply }) => {
+                    // It may have been armed for long: a hold has to have a place now.
+                    if let Err(e) = live.on_setup.gate(&[]) {
+                        let _ = reply.send(Err(e));
+                        continue;
+                    }
                     self.shared.add_log_data(
                         "operator",
                         format!("started by {by}"),
@@ -1171,6 +1176,21 @@ impl FinderRun {
         }
     }
 
+    /// Who or what ended what was playing, in words after "It was".
+    fn broken_off_by(&self, live: &Live) -> String {
+        let own = matches!(
+            live.finder.state(),
+            FinderState::Aborted(Trip::Kinematic { .. } | Trip::DriveRms { .. })
+        );
+        match self.requested() {
+            _ if own => "ended by a protection of the run".into(),
+            Some(r) if r.outcome == "aborted" => format!("aborted by {}", r.by),
+            _ if live.lost.is_some() => "stopped because the run's record is incomplete".into(),
+            Some(r) => format!("stopped by {}", r.by),
+            None => "ended by a fault".into(),
+        }
+    }
+
     /// The end a person or the service asked for.
     fn asked_end(&self, live: &mut Live, r: &EndRequest) -> End {
         if r.outcome == "aborted" {
@@ -1298,7 +1318,15 @@ impl FinderRun {
         let hands = view::hands(m.bursts());
         while live.bursts.len() < m.bursts().len() {
             let k = live.bursts.len();
-            let line = view::burst_json(m, f, k, hands[k].0);
+            let mut line = view::burst_json(m, f, k, hands[k].0);
+            if m.bursts()[k].outcome == BurstOutcome::Stopped {
+                line["outcome"]["message"] = Value::from(format!(
+                    "It was {} after {:.1} s, before its level was measured. The level is not in \
+                     the model.",
+                    self.broken_off_by(live),
+                    m.bursts()[k].time_s
+                ));
+            }
             let spectra = view::burst_spectra(m, f, k, hands[k].0);
             let (name, d, arrays, record) = records::burst_result(f, &line, &spectra);
             live.record.put_result(&name, d, arrays, record);
@@ -1440,6 +1468,18 @@ impl FinderRun {
         }
         if live.left_open {
             end.message = format!("{} {STAYS_OPEN}", end.message);
+        }
+        if let Some((part, time_s)) = live.finder.broken_off() {
+            let which = match part {
+                FinderState::ClosingSurvey => "closing",
+                FinderState::OpeningSurvey(2) => "second opening",
+                _ => "first opening",
+            };
+            end.message = format!(
+                "{} The {which} survey was not finished: it had driven for {time_s:.1} s. It is \
+                 not in the model.",
+                end.message
+            );
         }
         let recorded = !live.origin.holds.waits();
         if live.left_open && !recorded {

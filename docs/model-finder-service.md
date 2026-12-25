@@ -106,6 +106,19 @@ is counted at the ceiling.
 ended it and `end.part` the part it was in. `end.hold` names the hold the run leaves open, and says whether the register has it:
 `burst_over_limit` there is a burst that was cut on a limit when the run ended before a later one was played to its end. After an abort `end.stopped_at` says how far into its frame the station was.
 
+**What was broken off.** A stop takes the drives down in the frame length that is playing, and an abort ends it. That frame is counted
+in the time and the exposure and nothing is measured on it: it would read the article low. So a burst or a survey that did not run to its
+planned end is never a level's or a survey's finished reading. It is left out of the model, and the record says so:
+
+- **A burst** is in `bursts` with `outcome.what` `stopped`. Its `outcome.message` says who stopped or aborted it, or that a protection or a fault
+  did, and after how many seconds. `time_s` is its true length and `highest` the reading nearest to its limit, up to the last block of samples the run was given.
+  `reached_db` is the entry level it was at, and `verdict` is null.
+- **A burst that had passed its limit** by then is `cut` instead and leaves its hold, whoever ended the run. A reading is past its limit when it is over by more
+  than its scatter: about 10 dB for one frame length alone, less for more of them, and less when the drive shows that the article changed.
+- **A burst cut on a limit by itself**, with no stop, can leave a level of what it measured before the cut. It is `cut` in the record, with its length, and
+  not completed.
+- **A survey** gives no reading. `end.message` names it and its length, and its time and exposure are counted.
+
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
 does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
@@ -200,9 +213,16 @@ under its data root, in `model_holds/`, in one register with the holds of the ru
 - The next Model Finder run that uses one of those channels holds as `earlier_hold` after its start and before any
   drive. So does a MIMO Random run in Step or Start at Level from a stored model, after its check.
 - The other way too: a hold that a check of a stored model raised holds the next Model Finder run on its channels.
-- While the register cannot be written, `arm`, `release` and `survey_again` are refused `model_hold_not_recorded`: a hold
-  that could not be kept would not be met. A hold raised in a run is held all the same, and `end.message` says that it was not
-  written. The service keeps it in memory and writes it as soon as it can, so it is lost only when the service itself is closed before then.
+- Before anything is driven the service proves that the register can be written: it writes a file there and reads it back. It does so at `arm`,
+  again at `start`, at `release` and at `survey_again`. While it cannot, they are refused `model_hold_not_recorded`, and nothing is driven. The next
+  `start` of a run that is still armed tries again.
+- A register that fails later, in a run, cannot undo a hold. The run is held all the same, and `end.message` says that the hold was not
+  written. The service keeps it in memory, tries to write it every two seconds for as long as it runs, and once more when it is shut down.
+  The log of the shutdown names a hold that could not be written then.
+- **What remains.** A service that is killed, or a computer that loses its power, while a hold waits in memory loses that hold. The next
+  run does not know of it. After a crash, before the next run, look at the last run's folder under the records: a `run.json` that is not `complete`, or a log
+  with `held`, `A hold was raised` or `the hold is not in the service's register of holds yet`, means that a person has to look at the article and its gauges first.
+  Check too that the disk of the data root has room and can be written.
 - A survey taken again is not held for an open hold. It plays a survey only, and it is how a person looks. One that is cut on a
   limit, or overloads an input, leaves a hold of its own.
 
@@ -231,7 +251,9 @@ What is not watched:
 
 - **A fall within the margin.** With 10 dB, a control gauge may read up to 10 dB low without a hold. The article is then driven up to 10 dB
   harder than the levels say and the exposure is counted up to ten times too low. A limit gauge may let the article go as
-  much over its limit. A lower margin narrows this; it can hold for a resonance that moves far.
+  much over its limit. In one simulated climb of seven levels a control gauge fell 9 dB once: no hold was raised, every level was played, and 10.35 s of
+  exposure were counted against 11.58 s in the same climb with a sound gauge. The margin can be set from 3 to 20 dB. A lower one
+  narrows this; it can hold for a resonance that moves far.
 - **A fall inside a burst** is seen when that burst ends, not before. The limits are watched all through it by the gauges that work.
 - **A fall in part of the band.** With one gauge alone, a fall over less than half the lines is not named.
 - **Gauges that fall together.** A shared cable or supply that fails reads like an article that answers less. The step's verdict may still hold it.

@@ -16,6 +16,7 @@ use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::{FinderConfig, ModelFinder, SeriesReference};
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::engine::{DriveFactor, DriveSynth};
+use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::LoopConfig;
 use hertzforge_sdm::law::Tolerances;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
@@ -970,6 +971,8 @@ pub struct Aborting {
     /// The largest drive written after the stop.
     pub driven_after: Arc<Mutex<f32>>,
     pub stopped: Arc<AtomicBool>,
+    /// Asked for a controlled stop on this ramp instead, when there is one.
+    pub ramp: Arc<Mutex<Option<Arc<DriveRamp>>>>,
 }
 
 impl Aborting {
@@ -1010,6 +1013,10 @@ impl Backend for Aborting {
             return refused;
         }
         if self.ask.load(Ordering::SeqCst) && self.after == 0 {
+            if let Some(ramp) = self.ramp.lock().unwrap().as_ref() {
+                ramp.request_stop();
+                return self.inner.read_input(out);
+            }
             self.stopped.store(true, Ordering::SeqCst);
             self.inner.emergency_stop()?;
             return self.refused().expect("just stopped");

@@ -325,6 +325,7 @@ A host reads the engine between two steps, and reading changes nothing in the ru
 | `second_survey()`, `closing_survey()` | What those surveys measured. The first survey is the first level |
 | `end_climb_because(reason)` | Ends the climb at a hold and keeps the reason in the model's notes |
 | `stopped_at()` | After an abort: how many samples of its frame the station had returned |
+| `broken_off()` | After a stop or an abort in a survey: which survey, and its seconds of drive. It gave no reading. A burst that was broken off is in `bursts()` as stopped, with its length and no level |
 
 **A stop at once, and how to test it.** The engine plays a whole frame length in one call. An abort that has to act inside a
 frame must act on the station, from the host: the station's own stop, and an error to the engine's next read.
@@ -334,6 +335,10 @@ a test has to place the abort by samples and not by time: a station that sets th
 samples have been read. The test asserts that the stop came inside the frame, within one block of the signal,
 and that nothing is driven after it. The crate's own test does this with a station of its own
 (`an_abort_inside_a_frame_stops_the_drives_there`).
+
+**A controlled stop inside a frame.** The host asks for it on `drive_ramp()`, from any thread. The drives come down in the
+frame that is playing, and that frame is counted in the time and the exposure and measures nothing, also when it would have been the last
+of its level or survey.
 
 ## What Is Not Proven
 

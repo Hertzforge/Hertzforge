@@ -1075,3 +1075,9 @@ hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_cut_at_its_fi
 hertzforge-model-finder  tests/run.rs  an_excess_is_cut_inside_the_frame_length_it_comes_in  envelope  the frame watch cuts before the frame is over
 hertzforge-model-finder  tests/run.rs  the_drives_of_a_burst_fall_before_the_outputs_are_stopped  stop-ramp  the drives fall smoothly at the end of a burst and at a cut
 hertzforge-model-finder  src/inside.rs  a_line_far_over_brings_the_ramp_down_before_the_frame_is_over  envelope  a line far over brings the drives down inside the frame
+hertzforge-model-finder  tests/run.rs  a_stop_in_the_last_frame_length_leaves_no_reading_behind  envelope  a frame the drives came down in is no level, so the next burst is not worked out from it
+hertzforge-model-finder  tests/run.rs  an_aborted_burst_keeps_its_highest_reading_and_a_reading_over_the_limit_its_hold  authority  a reading over the limit before an abort leaves its hold
+sds-control             src/model_finder/run_tests.rs  a_hold_that_could_not_be_written_is_tried_until_it_is  authority  a hold the register could not take is written as soon as it can be
+sds-control             src/model_finder/run_tests.rs  a_shutdown_writes_a_hold_that_waits_or_says_that_it_is_lost  authority  a shutdown tries a hold that waits once more
+sds-control             src/model_finder/run_tests.rs  nothing_is_driven_while_the_register_can_not_be_written  arm-gate  no climb and no survey starts while a hold could not be kept
+sds-control             src/model_finder/run_tests.rs  an_abort_as_a_gauge_passes_its_limit_leaves_the_hold  authority  an abort in the block a gauge passes its limit in leaves the hold
