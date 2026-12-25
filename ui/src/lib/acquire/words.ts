@@ -260,7 +260,8 @@ export const LOG_WORDS: Record<LogKind, string> = {
 	record: 'Recording',
 	seat: 'Seat',
 	agent_note: 'Agent',
-	sequence: 'Sequence'
+	sequence: 'Sequence',
+	model: 'Stored Model'
 };
 
 // ---------------------------------------------------------------------------------------------

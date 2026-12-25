@@ -43,6 +43,7 @@ const SCRIPTS = [
 	['twr', 'twr_sim.mjs', []],
 	['mimo_random', 'mimo_sim.mjs', []],
 	['mimo_model', 'mimo_model_sim.mjs', []],
+	...['random', 'mixed', 'twr'].map((t) => [`stored_model_${t}`, 'stored_model_sim.mjs', ['--type', t]]),
 	['mimo_views', 'mimo_views.mjs', []],
 	['mimo_sine', 'mimo_sine_sim.mjs', p],
 	['mimo_mixed', 'mimo_mixed_sim.mjs', []],
