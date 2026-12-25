@@ -548,3 +548,24 @@ export function holdWords(mode: LadderMode, fixedLadder: boolean, isLast: boolea
 	if (mode !== 'manual' || !fixedLadder) return null;
 	return isLast ? 'until stopped' : 'until stepped';
 }
+
+/**
+ * What the run will do with this schedule, in a sentence or two. Only a run that has no end of its
+ * own is said to go on until it is stopped. A time at full level of 0 means something else in each
+ * place: the test type with the fixed ladder holds full level with no end, and every other refuses
+ * an automatic schedule that has none.
+ */
+export function scheduleWords(mode: LadderMode, fixedLadder: boolean, fullLevelS: number): string {
+	const none = fullLevelS === 0;
+	if (mode === 'auto') {
+		if (!none) return 'The run steps up through the levels, holds each for its dwell, holds full level for its time, and ends complete.';
+		return fixedLadder
+			? 'The run steps up through the levels, holds each for its dwell, and holds full level until you stop it: the time at full level is 0, so the run has no end of its own.'
+			: 'The time at full level is 0, so this run cannot start: it would end as soon as it reached full level. Give full level a time above 0.';
+	}
+	const moves = 'The run starts at the first level and moves only when you step it, between the first and the last level';
+	if (fixedLadder) return `${moves}, until stopped.`;
+	return none
+		? `${moves}. It ends when you stop it. The time at full level is 0: give it a time before you hand the ladder to automatic.`
+		: `${moves}. It ends when you stop it or, once you hand the ladder to automatic, after its time at full level.`;
+}

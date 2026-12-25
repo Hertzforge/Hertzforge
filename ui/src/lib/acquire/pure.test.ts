@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type { ChannelRow, NiDevice, RandomState, RefusalReason } from '$lib/protocol/types';
 import { primaryAction, runActions, type RunContext } from './actions';
-import { byField, defaultSetup, fromConfig, holdWords, itemKey, localErrors, toConfig } from './setup';
+import { byField, defaultSetup, fromConfig, holdWords, itemKey, localErrors, scheduleWords, toConfig } from './setup';
 import { bindUnbound, newRow, rowFindings, tableChanges } from './table';
 import { clock, db, levelReadout, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, stationWords, toRefusal, tripFacts } from './words';
 
@@ -265,5 +265,23 @@ describe('what a level holds for', () => {
 		expect(holdWords('manual', false, true)).toBeNull();
 		expect(holdWords('auto', true, false)).toBeNull();
 		expect(holdWords('auto', true, true)).toBeNull();
+	});
+
+	it('says a run goes on until stopped only where nothing else ends it', () => {
+		// a set time: the run ends by itself
+		for (const fixed of [true, false]) {
+			expect(scheduleWords('auto', fixed, 60)).toContain('holds full level for its time, and ends complete');
+			expect(scheduleWords('auto', fixed, 60)).not.toContain('stop');
+		}
+		// none: with the fixed ladder there is no end, and elsewhere the service refuses the schedule
+		expect(scheduleWords('auto', true, 0)).toContain('holds full level until you stop it: the time at full level is 0');
+		expect(scheduleWords('auto', false, 0)).toContain('cannot start');
+		// by hand
+		expect(scheduleWords('manual', true, 60)).toContain('until stopped');
+		expect(scheduleWords('manual', false, 60)).toContain('after its time at full level');
+		expect(scheduleWords('manual', false, 60)).not.toContain('until stopped');
+		expect(scheduleWords('manual', false, 0)).toContain('give it a time');
+		// a field left empty is not a time of 0
+		expect(scheduleWords('auto', true, NaN)).not.toContain('is 0');
 	});
 });
