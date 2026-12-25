@@ -484,3 +484,27 @@ async fn the_shutdown_ends_a_model_finder_run_with_its_ramp() {
     assert_eq!(end["state"], "finished", "{end}");
     ended_safely(&end).await;
 }
+
+/// The start of Model Finder does not arm it, and a person answers its holds: a sequence
+/// that names it is refused as it is loaded, not when its series, approved, comes to the step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sequence_with_a_model_finder_step_is_refused_before_anything_is_driven() {
+    let mut b = Bench::new("sequence", 0.05, 0.0).await;
+    let sequence = json!({"format": "hertzforge-sequence/1", "name": "find the model",
+                          "steps": [{"step": "run", "module": "model_finder", "setup": config()}]});
+    let e = b
+        .person
+        .refused("sequence.load", json!({ "sequence": sequence }))
+        .await;
+    assert_eq!(e["reason"], "bad_sequence", "{e}");
+    let problems = e["detail"]["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{e}");
+    assert_eq!(problems[0]["step"], 0, "{e}");
+    assert_eq!(problems[0]["reason"], "module_not_carried_out", "{e}");
+    let said = problems[0]["message"].as_str().unwrap();
+    assert!(said.contains("run Model Finder by itself"), "{said}");
+    let e = b.person.refused("sequence.start", json!({})).await;
+    assert_eq!(e["reason"], "no_sequence", "{e}");
+    let now = b.person.ok("model_finder.status", json!({})).await;
+    assert_eq!(now["state"], "none", "{now}");
+}

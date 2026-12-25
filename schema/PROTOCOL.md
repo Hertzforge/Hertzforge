@@ -2666,8 +2666,10 @@ its own), `confirm_provider_unreachable`, `unknown_confirmation`, `confirmation_
 recipe that waits, such as `setup.mimo_geometry`, with what it waits on),
 `confirm_digest_mismatch` and `confirm_parameter_unknown`. The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
-`setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
-`{"step","reason","message"}`, `step` null for the file as a whole.
+`setup_file_unreadable`, `bad_hook`, `after_end_of_setup`, `no_run_step` and
+`module_not_carried_out` (a run step of `model_finder`, which is armed before it is started and may
+hold for a person: run it by itself); each problem is `{"step","reason","message"}`, `step` null
+for the file as a whole.
 
 **Methods.**
 

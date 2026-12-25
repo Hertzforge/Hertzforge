@@ -796,7 +796,16 @@ pub fn parse(
                 );
                 let module = need("module", &mut out);
                 if let Some(m) = module.as_deref() {
-                    if crate::seat_protected::of_module(m).is_none() {
+                    if m == "model_finder" {
+                        // Its start does not arm it, and its holds are a person's to answer.
+                        out.push(Problem::at(
+                            at,
+                            "module_not_carried_out",
+                            "A sequence cannot run Model Finder, which is armed before it is \
+                             started and may hold for a person. Take the step out and run Model \
+                             Finder by itself, from its own screen.",
+                        ));
+                    } else if crate::seat_protected::of_module(m).is_none() {
                         out.push(Problem::at(
                             at,
                             "unknown_module",

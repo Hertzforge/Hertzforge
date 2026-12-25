@@ -3242,7 +3242,7 @@
                             "confirm_unpinned", "no_run_to_confirm", "confirm_criteria_unused",
                             "confirm_provider_unreachable", "confirmation_unavailable",
                             "confirm_digest_mismatch", "confirm_parameter_unknown",
-                            "confirm_folder_outside"]},
+                            "confirm_folder_outside", "module_not_carried_out"]},
         "message": {"type": "string", "minLength": 1}
       }
     },

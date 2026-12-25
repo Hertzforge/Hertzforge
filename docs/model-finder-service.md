@@ -305,6 +305,9 @@ are stored.
 | `stop`, `abort` | May at every level, while it holds the seat |
 | `release`, `set_ceiling`, `set_protection`, `survey_again` | Refused `person_only`, at every level |
 
+A sequence file cannot hold a Model Finder step. One that does is refused `bad_sequence` when it is loaded, with
+`module_not_carried_out` for that step, because Model Finder is armed before it is started and may hold for a person.
+
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap,
 the drop a gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
