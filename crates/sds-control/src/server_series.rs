@@ -2406,12 +2406,13 @@ fn revision(r: Result<crate::series::Tailored, String>) -> Outcome {
     }
 }
 
-/// The warnings of a setup's answer, in words.
+/// The warnings of a setup's answer that keep a test from starting, in words.
 fn warning_words(answer: &Value) -> String {
     [&answer["warnings"], &answer["validation"]["warnings"]]
         .into_iter()
         .filter_map(Value::as_array)
         .flatten()
+        .filter(|w| !seat::NOT_A_CHECK.iter().any(|n| w["reason"] == *n))
         .filter_map(|w| w["message"].as_str())
         .collect::<Vec<_>>()
         .join("; ")

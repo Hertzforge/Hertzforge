@@ -300,6 +300,12 @@ struct Bench {
     structure: (String, String),
     /// The ceiling of a limit channel at a fifth gauge.
     ceiling: Option<f64>,
+    /// Seconds of samples a run may be ahead of its record's writer, and that writer's
+    /// pause before each write. The simulator here does not wait for the wall clock: it
+    /// makes a minute of samples in a second or two, so with the station's own few seconds
+    /// whether a sample is lost is the disk's luck. This holds more than a whole run.
+    buffer_s: f64,
+    write_delay: Duration,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
@@ -321,6 +327,8 @@ impl Bench {
             schema: Schema::load(),
             structure,
             ceiling,
+            buffer_s: 600.0,
+            write_delay: Duration::ZERO,
             at: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
@@ -418,6 +426,8 @@ impl Bench {
         let mut o = options(scanner, 0.0, LONG, Duration::from_secs(5));
         o.mimo_driver = None;
         o.data_root = self.dir.clone();
+        o.record.stream_buffer_s = self.buffer_s;
+        o.record.write_delay = self.write_delay;
         let svc = Service::with_options(o);
         svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
         svc.set_confirm_provider(Arc::new(Judge {
@@ -1524,6 +1534,8 @@ async fn a_setup_whose_pre_run_checks_warn_starts_nothing() {
     assert_eq!(s["stop"]["rule"], "before_failed", "{s}");
     let why = s["stop"]["why"][0].as_str().unwrap();
     assert!(why.contains("alarm band is wider"), "{why}");
+    // What is no check, such as a row being a drive, is not among the reasons.
+    assert!(!why.contains("is a drive output"), "{why}");
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["state"], "configured", "nothing started: {run}");
     assert!(!b.prepared().join("model.ledger.json").exists());
@@ -1589,41 +1601,11 @@ async fn a_run_is_judged_by_the_pass_conditions_the_series_was_signed_with() {
 }
 
 /// A judged limit gauge is read from the run's recorded inputs, so a series that asks for it
-/// records them, though the prepared setup and its tailored revision both had it off. On a computer held up the recording can
-/// lose a block, and the judgment says so: only that is tried again.
+/// records them, though the prepared setup and its tailored revision both had it off. The
+/// writer is slow, far behind the run, and the record is whole all the same.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_judged_limit_gauge_is_recorded_though_the_setups_had_the_recording_off() {
-    for _ in 0..4 {
-        if judged_with_the_recording_off().await {
-            return;
-        }
-    }
-    panic!("the recorded inputs had a gap every time");
-}
-
-/// One run of it, judged: false where the recorded inputs had a gap.
-async fn judged_with_the_recording_off() -> bool {
-    // A limit far above what the gauge reads.
-    let b = Bench::on("recorded", &["step"], &five_gauges(), Some(1000.0)).await;
-    let off = json!({"streams": false});
-    let mut series = b.given();
-    series["tests"][0]["recipes"] = json!([{"name": "run.pass_conditions", "version": 1,
-                "parameters": {"lines_percent": 90, "alarms": "recorded"}}]);
-    series["tests"][0]["setup"]["record"] = off.clone();
-    b.write("series.json", &series);
-    let path = b.prepared().join("revisions/1.json");
-    let mut revision: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    revision["setup"]["record"] = off;
-    b.write("revisions/1.json", &revision);
-
-    let (mut c, _a) = b.service(0).await;
-    under_way(&b, &mut c).await;
-    let s = rests(&mut c).await;
-    let why = s["stop"]["why"].to_string();
-    if s["stop"]["rule"] == "run_not_judged" && why.contains("the recorded inputs have a gap") {
-        return false;
-    }
+    let (mut c, s) = judged_with_the_recording_off("recorded", 600.0).await;
     assert_eq!(s["state"], "completed", "{s}");
     let record = entries(&mut c).await;
     let ran = record
@@ -1636,7 +1618,48 @@ async fn judged_with_the_recording_off() -> bool {
         .find(|k| k["criterion"] == "limit gauge inside its limit")
         .unwrap_or_else(|| panic!("{checks:?}"));
     assert_eq!(limit["result"], "pass", "{limit}");
-    true
+}
+
+/// A writer so far behind that samples were lost leaves a limit gauge that cannot be read
+/// through: the run is not a pass, and the series waits for a person with the reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_recording_lost_samples_is_not_judged_and_the_series_stops() {
+    let (_c, s) = judged_with_the_recording_off("lost", 0.0).await;
+    assert_ne!(s["state"], "completed", "{s}");
+    assert_eq!(s["stop"]["rule"], "run_not_judged", "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(why.contains("the recorded inputs have a gap"), "{why}");
+}
+
+/// One test of it on a slow disk, with room for `buffer_s` seconds of samples: the client
+/// and where the series rests.
+async fn judged_with_the_recording_off(name: &str, buffer_s: f64) -> (Client, Value) {
+    // A limit far above what the gauge reads.
+    let mut b = Bench::on(name, &["step"], &five_gauges(), Some(1000.0)).await;
+    b.buffer_s = buffer_s;
+    b.write_delay = Duration::from_millis(3);
+    let off = json!({"streams": false});
+    // With 16 frames a loop the pre-run checks warn of a 3 dB margin, and nothing that warns
+    // is started.
+    let quiet = |setup: &mut Value| {
+        setup["record"] = off.clone();
+        setup["channels"]["limits"][0]["abort_margin_db"] = json!(4.5);
+    };
+    let mut series = b.given();
+    series["tests"][0]["recipes"] = json!([{"name": "run.pass_conditions", "version": 1,
+                "parameters": {"lines_percent": 90, "alarms": "recorded"}}]);
+    quiet(&mut series["tests"][0]["setup"]);
+    b.write("series.json", &series);
+    let path = b.prepared().join("revisions/1.json");
+    let mut revision: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    quiet(&mut revision["setup"]);
+    b.write("revisions/1.json", &revision);
+
+    let (mut c, _a) = b.service(0).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    (c, s)
 }
 
 /// The status once what waits to be signed can be read.
