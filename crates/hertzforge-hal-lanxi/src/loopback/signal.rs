@@ -89,6 +89,14 @@ pub(super) fn find(take: &Take, input: usize, voice: usize) -> Result<Found, Str
     let chips: Vec<f64> = (0..CHIPS)
         .map(|n| chip(n * VOICES[voice].0 % CHIPS))
         .collect();
+    // The sum over each chip is one up to its end less one up to its start, so only where the
+    // pattern changes is there anything left of them. Nothing is read from the module while
+    // this looks, and it loses samples that wait for too long.
+    let at_chip = |n: usize| n.checked_sub(1).and_then(|n| chips.get(n)).unwrap_or(&0.0);
+    let turns: Vec<(usize, f64)> = (0..=CHIPS)
+        .map(|n| (CHIP * n, at_chip(n) - at_chip(n + 1)))
+        .filter(|(_, by)| *by != 0.0)
+        .collect();
     // Sums up to each sample, so that a stretch of any length is one subtraction.
     let to = v.len().min(from + 2 * 65_536 + long);
     let up_to = |of: &dyn Fn(f64) -> f64| -> Vec<f64> {
@@ -110,8 +118,7 @@ pub(super) fn find(take: &Take, input: usize, voice: usize) -> Result<Found, Str
         if own <= least {
             continue;
         }
-        let part = |n: usize| sum[at + CHIP * (n + 1)] - sum[at + CHIP * n];
-        let both: f64 = chips.iter().enumerate().map(|(n, c)| c * part(n)).sum();
+        let both: f64 = turns.iter().map(|(k, by)| by * sum[at + k]).sum();
         let likeness = both / (own * long as f64).sqrt();
         if likeness.abs() > best.0.abs() {
             best = (likeness, from + at);
