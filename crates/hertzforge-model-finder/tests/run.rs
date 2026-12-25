@@ -72,6 +72,7 @@ fn stated() -> Stated {
             dirty: None,
         },
         parent_model: None,
+        typed: None,
     }
 }
 

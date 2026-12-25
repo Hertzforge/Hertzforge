@@ -20,6 +20,8 @@ use std::path::Path;
 /// The most gauges stored with every pair's cross spectrum. Over it, the gauges that
 /// are not controls keep their autospectra alone.
 const FULL_GAUGES: usize = 24;
+/// What the record says of a burst a person took down by lowering the ceiling.
+const LOWERED: &str = "A person lowered the ceiling under the level it was playing.";
 const LB_TO_KG: f64 = 0.45359237;
 const LBF_TO_N: f64 = 4.4482216152605;
 const IN_TO_M: f64 = 0.0254;
@@ -37,6 +39,8 @@ pub struct Stated {
     pub run: Option<Run>,
     pub software: Software,
     pub parent_model: Option<String>,
+    /// The ceiling a person typed for the article; its highest level is filled in here.
+    pub typed: Option<ClimbTypedCeiling>,
 }
 
 /// One channel row of the identity, as the channel table has it.
@@ -173,6 +177,7 @@ impl Reason {
 
 struct Writer<'a> {
     run: &'a ModelFinder,
+    typed: Option<&'a ClimbTypedCeiling>,
     blocks: Blocks,
     band: (usize, usize),
     lines: usize,
@@ -397,10 +402,13 @@ impl Writer<'_> {
                 BurstOutcome::Cut { stage_db, .. } => (ClimbOutcome::Cut, Some(*stage_db)),
                 BurstOutcome::Refused(_) => (ClimbOutcome::Refused, None),
                 BurstOutcome::Overloaded(_) => (ClimbOutcome::Overloaded, None),
-                BurstOutcome::Stopped => (ClimbOutcome::Stopped, None),
+                BurstOutcome::Stopped | BurstOutcome::Lowered { .. } => {
+                    (ClimbOutcome::Stopped, None)
+                }
             };
             let reasons: Vec<String> = match (&b.outcome, &b.verdict) {
                 (BurstOutcome::Refused(why), _) => why.iter().map(ToString::to_string).collect(),
+                (BurstOutcome::Lowered { .. }, _) => vec![LOWERED.to_owned()],
                 (_, Some(v)) => v.reasons.iter().map(|r| r.words(&gauges)).collect(),
                 _ => Vec::new(),
             };
@@ -509,12 +517,20 @@ impl Writer<'_> {
                     Ending::FarOver(_)
                     | Ending::GaugeFell(_)
                     | Ending::EndedAtHold
+                    | Ending::CeilingLowered
                     | Ending::Stopped
                     | Ending::Failed(_),
                 )
                 | None => ClimbEnd::Stopped,
             },
             closing_state: self.run.closing().map(Closing::state),
+            typed_ceiling: self.typed.cloned().map(|t| ClimbTypedCeiling {
+                highest_share: self
+                    .run
+                    .highest_played()
+                    .map(|db| cfg.ceiling_share * 10f64.powf(db / 20.0)),
+                ..t
+            }),
             notes: Some(self.run.notes().to_vec()).filter(|n| !n.is_empty()),
         })
     }
@@ -575,6 +591,7 @@ impl ModelFinder {
         };
         let mut w = Writer {
             run: self,
+            typed: stated.typed.as_ref(),
             blocks: Blocks::new(),
             band,
             lines: band.1 - band.0,

@@ -17,6 +17,7 @@ use crate::plan::{burst_s, entry_frames, frames_s, survey_entry_s, Plan};
 use crate::player::{merge, Chunk, Player, Trip};
 use crate::refusal::{self, BurstRefusal, Ending, Refusal};
 use crate::shape::{moved_worst, shape, ShapeInput, Shaper, Shaping};
+use crate::typed::{TypedCeiling, ROUNDING_DB};
 use crate::verdict::{judge, Reason, Step, StepVerdict, Verdict};
 use crate::watch::{averages, referred, scatter_ratio, worst_line, Dose, DoseSum, WorstLine};
 use crate::within::{self, Within};
@@ -195,6 +196,9 @@ pub enum BurstOutcome {
     Refused(Vec<BurstRefusal>),
     /// An input was overloaded.
     Overloaded(Vec<u32>),
+    /// A person lowered the ceiling under the level it was at, this many dB under the one it
+    /// asked for, and the drives came down. The level is not in the model.
+    Lowered { stage_db: f64 },
     /// Stopped by a person or by an absolute protection.
     Stopped,
 }
@@ -416,6 +420,10 @@ enum Wait {
 struct Playing {
     /// The drive at the level asked for, over the whole grid.
     drive: HermitianStack,
+    /// The level that drive is for, against the highest reference, dB, and the ceiling a
+    /// person typed as it stood when the play began.
+    asks_db: f64,
+    under_db: f64,
     /// Levels under it in turn, dB, the last 0 unless the burst was held.
     stages: Vec<f64>,
     stage: usize,
@@ -469,6 +477,10 @@ impl Playing {
     fn db(&self) -> f64 {
         self.stages[self.stage]
     }
+    /// The level now played, against the highest reference, dB.
+    fn level_db(&self) -> f64 {
+        self.asks_db + self.db()
+    }
     fn reached(&self) -> Vec<f64> {
         self.stages[..=self.stage].to_vec()
     }
@@ -499,6 +511,7 @@ enum Heard {
     Complete,
     Cut(WorstLine, CutOn),
     Overloaded(Vec<u32>),
+    Lowered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -583,6 +596,10 @@ pub struct ModelFinder {
     surveys_again: Vec<SurveyAgain>,
     // The climb.
     rungs: Vec<Rung>,
+    /// The ceiling a person typed, and what it was at this step against the highest
+    /// reference, dB; infinite without one.
+    typed: Option<Arc<TypedCeiling>>,
+    top_db: f64,
     tries: usize,
     last: Option<(HermitianStack, f64)>,
     last_way: Vec<(u32, i8)>,
@@ -633,6 +650,8 @@ impl ModelFinder {
                 .map(|d| cfg.survey.start_vrms.min(survey_most(d)))
                 .collect(),
             rungs: rungs.collect(),
+            typed: cfg.typed_share.map(|s| Arc::new(TypedCeiling::new(s))),
+            top_db: cfg.typed_share.map_or(f64::INFINITY, |s| 20.0 * s.log10()),
             band,
             df_hz,
             factory,
@@ -827,7 +846,8 @@ impl ModelFinder {
         if self.ending.is_some() || self.over() {
             return Vec::new();
         }
-        let rungs = self.rungs.iter().skip(usize::from(self.pending.is_some()));
+        let planned = self.planned();
+        let rungs = planned.iter().skip(usize::from(self.pending.is_some()));
         rungs
             .map(|r| Upcoming {
                 asked_db: r.asked_db,
@@ -856,8 +876,9 @@ impl ModelFinder {
     /// between two bursts: one in progress will change the model, and so may a hold. It
     /// is worked out once and played as it was shown.
     pub fn next_burst(&mut self) -> Result<Option<Prediction>, FinderError> {
+        self.look_at_ceiling();
         let between = self.state == FinderState::Climb && self.playing.is_none();
-        let Some(&rung) = self.rungs.first().filter(|_| between) else {
+        let Some(&rung) = self.planned().first().filter(|_| between) else {
             return Ok(None);
         };
         let ready = match self.made_ready.take() {
@@ -881,7 +902,7 @@ impl ModelFinder {
             .as_ref()
             .map(|(r, ready)| (ready.drive.clone(), r.asked_db));
         let mut all = vec![next];
-        for &rung in &self.rungs[1..] {
+        for &rung in &self.planned()[1..] {
             let r = self.worked_out(rung, last.as_ref(), false)?;
             all.push(r.predicted);
             last = Some((r.drive, rung.asked_db));
@@ -955,6 +976,11 @@ impl ModelFinder {
 
     /// Open the station and arm the run. The drives stay at zero.
     pub fn start(&mut self) -> Result<(), FinderError> {
+        if self.station != StationClass::HertzforgeSim && self.typed.is_none() {
+            return Err(FinderError::BadState(
+                "on hardware a run needs the ceiling a person typed for the article".into(),
+            ));
+        }
         let Some(backend) = self.backend.take() else {
             return Err(FinderError::BadState("the run was started before".into()));
         };
@@ -969,6 +995,23 @@ impl ModelFinder {
         self.player = Some(player.map_err(FinderError::Station)?);
         self.state = FinderState::Noise;
         Ok(())
+    }
+
+    /// The ceiling a person typed, for a host that lowers it while the run goes on. The next
+    /// step meets it: a burst over it is taken down, and no later one passes it.
+    pub fn typed_ceiling(&self) -> Option<Arc<TypedCeiling>> {
+        self.typed.clone()
+    }
+
+    /// The highest level the climb has driven the article to, dB under the ceiling: what was
+    /// asked of the drive, not what the article made of it.
+    pub fn highest_played(&self) -> Option<f64> {
+        let played = self.bursts.iter().filter(|b| b.time_s > 0.0);
+        let played = played.flat_map(|b| b.stages_db.iter().map(|s| b.asked_db + s));
+        let now = self.playing.as_ref().filter(|p| p.time_s > 0.0);
+        let now = now.zip(self.pending.as_ref());
+        let now = now.map(|(p, (rung, ..))| rung.asked_db + p.db());
+        played.chain(now).reduce(f64::max)
     }
 
     /// The drives' ramp, on which any thread may ask for a controlled stop. The run
@@ -1264,6 +1307,7 @@ impl ModelFinder {
     /// One frame length of drive, or the work between two bursts. `unix` is the host's
     /// clock, kept as the time of what starts now.
     pub fn step(&mut self, unix: f64) -> Result<&FinderState, FinderError> {
+        self.look_at_ceiling();
         if self.again.is_some() {
             return self.again_step(unix).map(|()| &self.state);
         }
@@ -1468,7 +1512,8 @@ impl ModelFinder {
     /// Play a chunk; a trip ends the run and gives `None`.
     fn play(&mut self, factor: &DriveFactor) -> Result<Option<Chunk>, FinderError> {
         self.player()?.guard(None, Known::default());
-        match self.player()?.play(factor) {
+        // Only silence is played here.
+        match self.player()?.play(factor, f64::NEG_INFINITY) {
             Ok(c) => Ok(Some(c)),
             Err(trip) => {
                 self.finish_stopped();
@@ -1544,6 +1589,58 @@ impl ModelFinder {
         Ok(())
     }
 
+    // ---- the ceiling a person typed ------------------------------------------------------
+
+    /// Take the typed ceiling as it stands now, once for each step, for the plan and for the
+    /// output alike.
+    fn look_at_ceiling(&mut self) {
+        let Some(typed) = &self.typed else {
+            return;
+        };
+        let db = typed.db();
+        if db != self.top_db {
+            self.top_db = db;
+            self.made_ready = None;
+        }
+        if let Some(p) = self.player.as_mut() {
+            p.set_top(db);
+        }
+    }
+
+    /// The levels still to come. None is over the ceiling a person typed: the first that is
+    /// comes down to it, when that is a step worth playing, and the rest are left out.
+    fn planned(&self) -> Vec<Rung> {
+        let top = self.top_db - self.cfg.ceiling_db();
+        let mut last = self.last.as_ref().map(|(_, db)| *db);
+        let mut out = Vec::with_capacity(self.rungs.len());
+        for &rung in &self.rungs {
+            if rung.asked_db > top {
+                if last.is_none_or(|db| top - db >= self.cfg.least_step_db) {
+                    out.push(Rung {
+                        asked_db: top,
+                        ..rung
+                    });
+                }
+                break;
+            }
+            last = Some(rung.asked_db);
+            out.push(rung);
+        }
+        out
+    }
+
+    /// The overall response `drive` is predicted to give, against the highest reference, dB.
+    fn predicted_db(&self, hand: &InHand, drive: &HermitianStack) -> f64 {
+        let response = guards::predict_limits(&hand.response, drive, self.band);
+        self.overall_db(&response, hand.response.rows())
+    }
+
+    /// Whether a person lowered the ceiling under the level of the burst that is playing.
+    fn lowered(&self) -> bool {
+        let p = self.playing.as_ref();
+        p.is_some_and(|p| self.top_db < p.under_db && p.level_db() > self.top_db + ROUNDING_DB)
+    }
+
     // ---- a play, whatever it is for ------------------------------------------------------
 
     fn begin(
@@ -1552,11 +1649,22 @@ impl ModelFinder {
         stages: Vec<f64>,
         unix: f64,
     ) -> Result<(), FinderError> {
+        let mut asks_db = self.cfg.ceiling_db()
+            + match &self.pending {
+                Some((rung, ..)) => rung.asked_db,
+                None => -self.cfg.survey.below_ceiling_db,
+            };
+        if let (Some(_), Some(hand)) = (&self.typed, &self.hand) {
+            // Whichever is higher: what was asked for, or what the drive is predicted to do.
+            asks_db = asks_db.max(self.predicted_db(hand, &drive));
+        }
         let first = at_level(&drive, stages[0]);
         let factor = self.player()?.factor(&first).map_err(numbers)?;
         self.playing = Some(Playing {
             factor,
             drive,
+            asks_db,
+            under_db: self.top_db,
             stages,
             stage: 0,
             settling: true,
@@ -1596,7 +1704,7 @@ impl ModelFinder {
         let Some(p) = self.playing.take() else {
             return Ok(());
         };
-        match self.player()?.play(&p.factor) {
+        match self.player()?.play(&p.factor, f64::NEG_INFINITY) {
             Ok(chunk) => self.only_count(p, chunk),
             Err(trip) => self.tripped(p, trip),
         }
@@ -1774,7 +1882,7 @@ impl ModelFinder {
             let known = self.known_at(&p.target());
             self.player()?.guard(guard, known);
         }
-        let chunk = match self.player()?.play(&p.factor) {
+        let chunk = match self.player()?.play(&p.factor, p.level_db()) {
             Ok(chunk) => chunk,
             Err(trip) => {
                 self.tripped(p, trip);
@@ -2206,7 +2314,8 @@ impl ModelFinder {
                 self.hold(Hold::Overloaded(channels));
                 return Ok(());
             }
-            Heard::Complete => {}
+            // A survey is not lowered: the run ends in place of it.
+            Heard::Complete | Heard::Lowered => {}
         }
         let mut p = self.playing.take().expect("playing");
         self.cut = None;
@@ -2389,7 +2498,7 @@ impl ModelFinder {
         let s = self.cfg.survey;
         let target = self.cfg.ceiling_db() - s.below_ceiling_db;
         let mut p = self.playing.take().expect("playing");
-        let chunk = match self.player()?.play(&p.factor) {
+        let chunk = match self.player()?.play(&p.factor, p.level_db()) {
             Ok(chunk) => chunk,
             Err(trip) => {
                 self.tripped(p, trip);
@@ -2855,7 +2964,11 @@ impl ModelFinder {
             Some(r) if repeats > 0 => r.frames,
             _ => self.cfg.burst.frames,
         };
-        let Some(heard) = self.listen(frames)? else {
+        let heard = match self.lowered() {
+            true => Some(Heard::Lowered),
+            false => self.listen(frames)?,
+        };
+        let Some(heard) = heard else {
             return Ok(());
         };
         if matches!(heard, Heard::Going) {
@@ -2864,6 +2977,9 @@ impl ModelFinder {
         let mut p = self.playing.take().expect("playing");
         if let Heard::Overloaded(channels) = &heard {
             self.decide(Hold::Overloaded(channels.clone()));
+            self.stop_drives()?;
+        } else if p.time_s == 0.0 {
+            // Lowered before its first frame: the drives are at zero.
             self.stop_drives()?;
         } else if !self.end_play(&mut p)? {
             return Ok(());
@@ -2905,7 +3021,14 @@ impl ModelFinder {
     }
 
     fn start_burst(&mut self, unix: f64) -> Result<(), FinderError> {
-        let Some(&rung) = self.rungs.first() else {
+        let Some(&rung) = self.planned().first() else {
+            if !self.rungs.is_empty() {
+                self.note(
+                    "The climb ended at the ceiling: a person lowered it, and the levels over it \
+                     are not played.",
+                );
+                self.ending = Some(Ending::CeilingLowered);
+            }
             self.next_part();
             return Ok(());
         };
@@ -3026,6 +3149,14 @@ impl ModelFinder {
                 last: last.map(|(g, db)| (g, (rung.asked_db - db).max(0.0) + growth)),
             },
         );
+        if self.typed.is_some() {
+            // A drive may be predicted to give more than was asked of it, though never more
+            // than the ceiling.
+            let over = self.predicted_db(hand, &drive) - self.top_db;
+            if over > 0.0 {
+                drive = at_level(&drive, -over);
+            }
+        }
         let predicted = self.prediction(hand, &drive, &shaping, rung);
         let refused = predicted.refused.clone();
         Ok(Ready {
@@ -3279,7 +3410,7 @@ impl ModelFinder {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
         // Against the response in hand, before this burst is worked into it.
         let fell = p.acc.as_ref().map(|e| self.gauges_fell(e));
-        let fell = fell.filter(|_| !matches!(heard, Heard::Overloaded(_)));
+        let fell = fell.filter(|_| !matches!(heard, Heard::Overloaded(_) | Heard::Lowered));
         let fell = self.take_fallen(&mut p, &fell.unwrap_or_default());
         if let Some(fell) = fell {
             self.decide(Hold::GaugeFell(fell));
@@ -3296,6 +3427,7 @@ impl ModelFinder {
         let outcome = match (heard, p.held) {
             (Heard::Cut(on, from), _) => BurstOutcome::Cut { stage_db, on, from },
             (Heard::Overloaded(channels), _) => BurstOutcome::Overloaded(channels),
+            (Heard::Lowered, _) => BurstOutcome::Lowered { stage_db },
             (_, Some(projected)) => BurstOutcome::Held {
                 stage_db,
                 projected,
@@ -3424,7 +3556,7 @@ impl ModelFinder {
                     self.rungs[0].kind = BurstKind::Retry;
                 }
             }
-            BurstOutcome::Refused(_) | BurstOutcome::Stopped => {}
+            BurstOutcome::Refused(_) | BurstOutcome::Stopped | BurstOutcome::Lowered { .. } => {}
         }
         match verdict {
             Some(v) if v.verdict == Verdict::Abrupt => self.hold(Hold::Abrupt(v.reasons)),
@@ -3644,5 +3776,199 @@ mod tests {
             matches!(said[..], [BurstRefusal::ResponseLimit { channel: 1, .. }]),
             "{said:?}"
         );
+    }
+
+    // ---- the ceiling a person typed ----
+
+    fn typed_case() -> Case {
+        let recipe = Recipe {
+            family: Family::PowerLaw,
+            target: Target::Own,
+            controls: 2,
+            drives: 2,
+            limit_gauge: false,
+            modes: 6,
+            seed: 22,
+        };
+        Case::new(recipe, Grid::quick())
+    }
+
+    /// A finder whose ceiling a person typed, and the configuration it was given.
+    fn typed(c: &Case) -> ModelFinder {
+        let mut cfg = c.config();
+        cfg.typed_share = Some(cfg.ceiling_share);
+        c.finder(cfg)
+    }
+
+    fn share_at(f: &ModelFinder, db: f64) -> f64 {
+        f.cfg.ceiling_share * 10f64.powf(db / 20.0)
+    }
+
+    /// Run until a burst is playing at the level it asked for.
+    fn into_burst(f: &mut ModelFinder, burst: usize) {
+        while !(f.bursts.len() == burst
+            && f.pending.is_some()
+            && f.playing
+                .as_ref()
+                .is_some_and(|p| p.db() == 0.0 && p.time_s > 0.0))
+        {
+            assert!(!f.idle(), "{:?}", f.state);
+            f.step(1.7e9).unwrap();
+        }
+    }
+
+    /// Run on, and give the highest level any step had on the drives.
+    fn highest_from_here(f: &mut ModelFinder) -> f64 {
+        let mut most = f64::NEG_INFINITY;
+        while !f.idle() {
+            f.step(1.7e9).unwrap();
+            if let Some(p) = f.playing.as_ref() {
+                most = most.max(p.level_db());
+            }
+        }
+        most
+    }
+
+    /// The output's own check, with a plan that has gone wrong: a burst over the ceiling is
+    /// begun behind the planner's back.
+    #[test]
+    fn the_output_refuses_a_level_over_the_typed_ceiling_whatever_was_planned() {
+        let c = typed_case();
+        let mut f = typed(&c);
+        run(&mut f);
+        let driven = f.driven_s;
+        let rung = Rung {
+            asked_db: 3.0,
+            kind: BurstKind::Ladder,
+        };
+        f.top_db = f64::INFINITY;
+        let Ready {
+            drive,
+            shaping,
+            law,
+            ..
+        } = f.ready(rung).unwrap();
+        let top = f.cfg.ceiling_db();
+        f.player().unwrap().set_top(top);
+        f.pending = Some((rung, shaping, law));
+        f.begin(drive, vec![0.0], 1.7e9).unwrap();
+        let p = f.playing.take().unwrap();
+        let said = f.player().unwrap().play(&p.factor, p.level_db());
+        let Err(Trip::OverCeiling {
+            asked_db,
+            ceiling_db,
+        }) = said
+        else {
+            panic!("a level over the ceiling was played");
+        };
+        assert!(asked_db >= ceiling_db + 3.0 - 1e-9);
+        assert_eq!(f.driven_s, driven);
+        // One that is not a number is no level.
+        let said = f.player().unwrap().play(&p.factor, f64::NAN);
+        assert!(matches!(said, Err(Trip::OverCeiling { .. })));
+    }
+
+    /// The plan's own check, with an output that would let anything by: what is planned and
+    /// what is begun are looked at before the output is.
+    #[test]
+    fn the_plan_has_no_level_over_the_typed_ceiling_whatever_the_ladder_asks() {
+        let c = typed_case();
+        let mut f = typed(&c);
+        while !(f.state == FinderState::Climb && f.playing.is_none()) {
+            f.step(1.7e9).unwrap();
+        }
+        // A protection, a repeat and a half step all ask through the ladder.
+        for kind in [BurstKind::Ladder, BurstKind::HalfStep, BurstKind::Retry] {
+            let rung = |asked_db| Rung { asked_db, kind };
+            f.rungs = vec![rung(4.0), rung(6.0)];
+            f.made_ready = None;
+            assert_eq!(f.planned().len(), 1);
+            assert_eq!(f.planned()[0].asked_db, 0.0);
+            assert!(f.upcoming().iter().all(|u| u.asked_db <= 0.0));
+            assert_eq!(f.next_burst().unwrap().unwrap().asked_db, 0.0);
+            f.start_burst(1.7e9).unwrap();
+            let p = f.playing.take().unwrap();
+            assert!(p.asks_db <= f.top_db + ROUNDING_DB, "{}", p.asks_db);
+            f.pending = None;
+        }
+    }
+
+    /// The drive itself, when it is asked for more than the ceiling: what it is predicted to
+    /// give is brought down to it.
+    #[test]
+    fn a_drive_predicted_over_the_typed_ceiling_is_brought_down_to_it() {
+        let c = typed_case();
+        let mut f = typed(&c);
+        run(&mut f);
+        f.typed_ceiling().unwrap().lower(share_at(&f, -6.0));
+        f.look_at_ceiling();
+        let rung = Rung {
+            asked_db: 0.0,
+            kind: BurstKind::Ladder,
+        };
+        let over = |f: &ModelFinder| {
+            let ready = f.ready(rung).unwrap();
+            f.predicted_db(f.hand.as_ref().unwrap(), &ready.drive) - f.top_db
+        };
+        assert!(over(&f) < 1e-6, "{}", over(&f));
+        f.typed = None;
+        assert!(over(&f) > 1.0, "{}", over(&f));
+    }
+
+    #[test]
+    fn lowering_the_typed_ceiling_takes_a_louder_burst_down_and_ends_the_climb_under_it() {
+        let c = typed_case();
+        let mut f = typed(&c);
+        into_burst(&mut f, 2);
+        let asked = f.pending.as_ref().unwrap().0.asked_db;
+        f.typed_ceiling().unwrap().lower(share_at(&f, asked - 2.0));
+        let top = f.cfg.ceiling_db() + asked - 2.0;
+        assert!(highest_from_here(&mut f) <= top + ROUNDING_DB);
+        assert!(
+            matches!(f.bursts[2].outcome, BurstOutcome::Lowered { .. }),
+            "{:?}",
+            f.bursts[2].outcome
+        );
+        assert_eq!(f.bursts[2].level, None);
+        assert_eq!(f.state, FinderState::Done(Ending::CeilingLowered));
+        assert!(f.bursts[3..]
+            .iter()
+            .all(|b| b.asked_db <= asked - 2.0 + 1e-9));
+        assert!(
+            !f.closings().is_empty(),
+            "the closing survey is still taken"
+        );
+    }
+
+    #[test]
+    fn a_survey_again_is_held_to_the_typed_ceiling() {
+        let c = typed_case();
+        let mut f = typed(&c);
+        run(&mut f);
+        f.typed_ceiling().unwrap().lower(share_at(&f, -40.0));
+        f.look_at_ceiling();
+        let drive = f.bursts[0].drive.clone();
+        f.begin(drive, vec![0.0], 1.7e9).unwrap();
+        let p = f.playing.take().unwrap();
+        let said = f.player().unwrap().play(&p.factor, p.level_db());
+        assert!(matches!(said, Err(Trip::OverCeiling { .. })));
+    }
+
+    /// The engine's own look at the rule, behind the service's.
+    #[test]
+    fn on_hardware_no_run_starts_without_a_typed_ceiling() {
+        let c = typed_case();
+        for share in [None, Some(1.0)] {
+            let mut cfg = c.config();
+            cfg.typed_share = share;
+            let lc = c.grid.loop_config();
+            let station = StationClass::NiReal;
+            let f = ModelFinder::new(cfg, c.table(), lc, c.backend(), station);
+            let mut f = f.unwrap();
+            // The simulator is no such station, so with a ceiling something else may refuse it.
+            let said = f.start();
+            let rule = matches!(&said, Err(FinderError::BadState(w)) if w.contains("ceiling"));
+            assert_eq!(rule, share.is_none(), "{said:?}");
+        }
     }
 }
