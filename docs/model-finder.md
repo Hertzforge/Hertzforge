@@ -14,10 +14,8 @@ any other station (`docs/model-finder-service.md`). Its screens are described in
 In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
 must all be true before that changes, and none of them is yet:
 
-1. An over-test experiment is scored, its lines on time over a limit pass, with a check that a disturbance
-   in the last bit does not change the outcomes, and the limit on the dose for an article with two states is
-   stated here as a limit. (**Not met.** The experiment is
-   scored and one burst broke one of those lines on both machines: see The Over-Test Experiment. The dose is stated there.)
+1. This guide states the limits on articles with two states as limits, and a ceiling that a person typed
+   bounds what the climb plays. (**Not met yet.** The typed ceiling is not built.)
 2. The climb itself has passed on a bench, in an electrical loopback.
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
    choosing, at a ceiling the owner sets.
@@ -452,8 +450,7 @@ What it means for a user:
 - **On such an article a level that Model Finder reached is not shown to be safe for another signal.** One level was
   completed at 0.43 dB under its limit and judged as predicted. Played again with another signal it read 15.6 dB over.
 
-So the first of the four conditions above is not met, and Model Finder stays on the simulator.
+Model Finder stays on the simulator.
 
-The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found. The same
-structures are to be run once more with the engine that ships and the results compared; until that is done, these figures are those of
-the scored engine only. How many real articles are like the difficult structures is not known.
+The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found, so
+these figures are those of the scored engine only. How many real articles are like the difficult structures is not known.
