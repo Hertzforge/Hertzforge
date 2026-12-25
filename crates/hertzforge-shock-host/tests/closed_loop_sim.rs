@@ -613,7 +613,7 @@ fn a_set_delay_moves_what_is_read_until_the_next_arm() {
             .build();
         let class = hertzforge_module_abi::StationClass::HertzforgeSim;
         let mut f = BackendPulseFirer::new(Late { inner, holds }, table, class).unwrap();
-        let mut play = |f: &mut BackendPulseFirer<Late>| {
+        let play = |f: &mut BackendPulseFirer<Late>| {
             let heard = f.fire(&drive, 0.0, &mut FireControl::none());
             heard.unwrap().unwrap()
         };
