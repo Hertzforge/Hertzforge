@@ -229,19 +229,22 @@ series is loaded, by a create that fails when the folder is there, so no series 
   `state` file with its `sha256`) or `resumed` (`data`: who, `by`).
 - `state-<n>.json`: the runner's whole state, written before the line that names it. The one before
   is deleted after that line is written, so one stands.
+- `in-use.lock`: locked by the control service that has the series loaded, and empty. The system lets go of
+  it when that service ends, however it ends. Another service refuses to take the series up, `series_in_use`.
 - `summary.json`: its `name`, `design`, `unit`, the `state` it was last written in, whether
   it was `put_down`, its `outcome` in words and `at_unix`, for the list of saved series. No rule reads it and the record does not cover it.
 
 A state is saved before a step is carried out and after it answers. When it cannot be written the step
-is not carried out and the series stops.
+is not carried out and the series stops. A stop is not held up by any of this: it reaches the run first.
 
 On Windows a backup or a virus scanner can keep a file from being written while it copies it. A save, and
 taking a series up again, waits up to half a second in all for such a file. If it is still held then, a
-person's act is refused `record_not_written` with the system's own reason and nothing is done; do it again
+person's act is refused `record_not_written` with the system's own reason and nothing is done to the
+series or to a run it holds; do it again
 once the other program has let go. A series taken up is refused `record_unreadable` in the same way.
 
-Before a line is added, the file must still be the one the series wrote: with one that was edited,
-shortened or removed meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
+Lines are only ever added at the end. Before one is, the file must still be the one the series wrote: with one
+that was edited, shortened, removed or written to by another program meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
 against its hash; an edited one is refused `record_altered`. A last line cut short by the service's
 end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
 out every hash again, or puts back a whole earlier copy of the folder, is not found out.

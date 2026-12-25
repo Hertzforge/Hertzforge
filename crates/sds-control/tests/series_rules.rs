@@ -380,6 +380,8 @@ fn golden_folder(name: &str, folder: &std::path::Path) {
             .into_iter()
             .flatten()
             .map(|e| e.unwrap())
+            // The lock of the service that has it loaded is no part of the record.
+            .filter(|e| e.file_name() != "in-use.lock")
             .map(|e| {
                 (
                     e.file_name().into_string().unwrap(),
@@ -858,7 +860,7 @@ fn an_abort_goes_on_only_through_a_check() {
     assert_eq!(go(&mut r, &mut s), Next::Ended);
     assert_eq!(
         r.outcome().unwrap(),
-        "Ended: 1 of 2 tests completed. 1 ended early."
+        "Ended: 1 of 2 tests completed. 1 ended by its protection."
     );
     let after_run = s.keys().iter().position(|k| k == "run A").unwrap() + 1;
     assert_eq!(s.keys()[after_run], "after A");
@@ -2301,6 +2303,10 @@ fn a_series_says_what_became_of_each_test() {
         ),
         (
             ended("aborted"),
+            "Ended: 0 of 1 test completed. 1 ended by its protection.",
+        ),
+        (
+            ended("error"),
             "Ended: 0 of 1 test completed. 1 ended early.",
         ),
     ] {
@@ -2495,6 +2501,167 @@ fn a_series_is_put_down_by_a_person_and_never_while_it_runs() {
     );
 }
 
+/// The number beside a verdict is the one it was made on, whichever of the two readings that is.
+#[test]
+fn a_check_says_which_reading_its_verdict_was_made_on() {
+    let read = |gauge: f64| {
+        let mut e = entry(When::Before, "changed", 0.02);
+        e["reading"]["worst_gauge"] = json!({"channel": 2, "center_hz": 630.0, "value": gauge});
+        let Outcome::Checked {
+            model_hash, entry, ..
+        } = checked(e)
+        else {
+            unreachable!()
+        };
+        let o = Outcome::Checked {
+            model_hash,
+            entry,
+            shown: json!({"gauges": [{"channel": 2, "label": "2X+"}]}),
+        };
+        let r = run(&series(&["A"]), Script::default().with("before A", o)).0;
+        let stop = r.stopped().unwrap().clone();
+        assert_eq!(stop.rule, Rule::BeforeChanged);
+        // The status and the record have the same.
+        let kept = r.decisions().iter().find(|d| d.rule == "before_changed");
+        assert_eq!(kept.unwrap().saw["decided"], stop.saw["decided"]);
+        (stop.saw["decided"].clone(), stop.why.join(" "))
+    };
+    let (on, why) = read(0.12);
+    assert_eq!(
+        (&on["value"], &on["gauge"], &on["channel"], &on["center_hz"]),
+        (&json!(0.12), &json!("2X+"), &json!(2), &json!(630.0))
+    );
+    assert!(why.contains("12.0 percent") && why.contains("2X+"), "{why}");
+    let (on, why) = read(0.01);
+    assert_eq!(
+        (&on["value"], &on["gauge"], &on["channel"], &on["center_hz"]),
+        (&json!(0.02), &Value::Null, &Value::Null, &json!(400.0))
+    );
+    assert!(!why.contains("2X+"), "{why}");
+}
+
+/// Carry `r` on to the run of A, ask for a stop while it is under way, and answer `how`.
+fn stopped_beside(how: &str, by: &Actor) -> Runner {
+    let mut s = Script::default().with("run A", ended(how));
+    let mut r = started(&series(&["A"]));
+    drive(&mut r, &mut s).unwrap();
+    sign(&mut r, Phase::Setups);
+    while r.stopped().is_none() {
+        let Next::Act(act) = r.begin() else {
+            panic!("{:?}", r.state())
+        };
+        if matches!(*act, Act::RunTest { .. }) {
+            r.stop(by, 20.0);
+        }
+        r.answer(s.carry_out(&act), 21.0).unwrap();
+    }
+    r
+}
+
+/// What ended a run decides, never who asked for something beside it.
+#[test]
+fn a_run_its_protection_ended_is_never_called_stopped_by_a_person() {
+    for by in [person(), agent("Bench Agent")] {
+        let mut r = stopped_beside("aborted", &by);
+        assert_eq!(r.end_of(0), TestEnd::EndedByProtection);
+        let stop = r.stopped().unwrap().clone();
+        assert_eq!(stop.asked_by, None);
+        assert!(!stop.why[0].contains("request"), "{:?}", stop.why);
+        let last = stop.why.last().unwrap();
+        assert!(
+            last.contains(by.name()) && last.contains("also asked"),
+            "{last}"
+        );
+        r.release(&person(), Choice::End, "x", 22.0).unwrap();
+        let said = r.outcome().unwrap();
+        assert!(said.contains("ended by its protection"), "{said}");
+        assert!(!said.contains("stopped by"), "{said}");
+    }
+    // A run a person's stop did end says so.
+    let r = stopped_beside("operator_stop", &person());
+    assert_eq!(r.end_of(0), TestEnd::StoppedByPerson);
+    assert_eq!(r.stopped().unwrap().asked_by, Some(person()));
+}
+
+/// The channel table is under both signatures: another one takes them back, and putting the old
+/// one back does not make them stand again.
+#[test]
+fn a_channel_table_that_is_not_the_signed_one_voids_every_signature() {
+    let table = |g: f64| {
+        json!([{"channel": 1, "gauge": "1X+", "enabled": true, "role": "control", "units": "g",
+                "sensitivity_mv_per_eu": 100.0, "range": 50.0, "polarity": "positive",
+                "interface": "single_ended", "physical": null, "limit": false,
+                "abort": {"accel_g": g, "velocity_ips": null, "displacement_mil": null}}])
+    };
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    assert!(r.set_table(table(40.0), 9.0));
+    sign(&mut r, Phase::Series);
+    r.start(&person(), 11.0).unwrap();
+    let mut s = Script::default();
+    drive(&mut r, &mut s).unwrap();
+    sign(&mut r, Phase::Setups);
+    assert!(
+        !r.set_table(table(40.0), 12.0),
+        "the same table is no change"
+    );
+    assert_eq!(r.state(), State::Running);
+    assert!(r.set_table(table(50.0), 13.0));
+    let d = r.decisions().last().unwrap();
+    assert_eq!(d.rule, "table_changed");
+    assert!(d.did.contains("was 40 g and is 50 g"), "{}", d.did);
+    assert!(r.signatures().iter().all(|s| s.void));
+    assert!(r.set_table(table(40.0), 14.0));
+    assert_eq!(r.state(), State::Unsigned);
+    // The step under way keeps the table it was given with.
+    assert!(matches!(
+        r.begin(),
+        Next::Sign {
+            phase: Phase::Series,
+            ..
+        }
+    ));
+    assert_eq!(s.count("run A"), 0);
+    // Shown and signed again, it goes on to its end.
+    sign(&mut r, Phase::Series);
+    if r.state() == State::Ready {
+        r.start(&person(), 15.0).unwrap();
+    }
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+}
+
+/// What a person may send in each state: the board's buttons are held to this file, and the
+/// service's answers are too (`series_service.rs`).
+#[test]
+fn what_a_series_takes_in_each_state_is_in_its_file() {
+    let mut seen: Vec<Value> = vec![json!({"state": "none", "takes": ["build", "load"]})];
+    let mut at = |name: &str, r: &Runner, on_station: bool| {
+        seen.push(json!({"state": name, "takes": r.takes(on_station)}));
+    };
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    at("unsigned", &r, false);
+    sign(&mut r, Phase::Series);
+    at("ready", &r, false);
+    r.start(&person(), 11.0).unwrap();
+    at("running", &r, true);
+    let mut s = Script::default().with("before A", check(When::Before, "changed"));
+    drive(&mut r, &mut s).unwrap();
+    at("waiting_for_signature", &r, false);
+    go(&mut r, &mut s);
+    assert_eq!(r.state(), State::Stopped);
+    at("stopped", &r, false);
+    at("stopped_held", &r, true);
+    r.propose(&agent("Bench Agent"), Choice::End, "x", 20.0)
+        .unwrap();
+    at("stopped_proposal", &r, true);
+    r.release(&person(), Choice::GoOn, "x", 21.0).unwrap();
+    assert_eq!(go(&mut r, &mut s), Next::Completed);
+    at("completed", &r, false);
+    let mut r = Runner::new(&series(&["A"])).unwrap();
+    r.decline(&person(), None, "", 9.0).unwrap();
+    at("ended", &r, false);
+    golden("series_takes.json", &json!(seen));
+}
+
 /// The library decides and nothing else: no clock, file, socket, thread or service in it.
 #[test]
 fn the_rules_reach_nothing_outside_themselves() {
@@ -2520,7 +2687,7 @@ fn the_rules_reach_nothing_outside_themselves() {
             assert!(!text.contains(word), "{}: {word}", path.display());
         }
     }
-    assert_eq!(read, 9);
+    assert_eq!(read, 10);
 }
 
 // ---- the protocol's examples --------------------------------------------------------------
@@ -2551,6 +2718,8 @@ fn the_golden_frames_are_what_the_runner_says() {
             t["levels"] = json!([[-3.0, 10.0], [0.0, 60.0]]);
         }
         s["check_s"] = json!(40.0);
+        s["run_id"] = Value::Null;
+        s["takes"] = json!(r.takes(false));
         s
     };
     let kept = std::env::temp_dir().join(format!("sds-control-folder-{}", std::process::id()));
@@ -2732,7 +2901,13 @@ fn every_value_of_the_policy_is_in_the_words_signed() {
     name_policy(&mut raw);
     let of = |raw: &Value| {
         let g = Runner::new(raw).map(|r| r.given().clone());
-        g.map(|g| (sheet::policy(&g), g.terms(), sheet::whole(&g, vec![])))
+        g.map(|g| {
+            (
+                sheet::policy(&g),
+                g.terms(),
+                sheet::whole(&g, &json!([]), vec![]),
+            )
+        })
     };
     let was = of(&raw).unwrap();
     let mut all = Vec::new();
@@ -2898,10 +3073,10 @@ fn a_term_left_out_is_read_as_the_cautious_one_and_said() {
         .map(|t| t["value"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(values, ["person", "person", "required", "step"]);
-    let sheet = sds_control::series::sheet::whole(r.given(), vec![]);
+    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), vec![]);
     assert_eq!(sheet["unsaid"].as_array().unwrap().len(), 4, "{sheet}");
     let r = Runner::new(&series(&["A"])).unwrap();
-    let sheet = sds_control::series::sheet::whole(r.given(), vec![]);
+    let sheet = sds_control::series::sheet::whole(r.given(), r.table(), vec![]);
     assert_eq!(sheet["unsaid"], json!([]));
 }
 
@@ -3174,7 +3349,11 @@ fn the_series_is_read_whole_with_both_curves_of_a_test() {
     go(&mut r, &mut s);
     let v = r.read_whole();
     assert_eq!(v["signatures"].as_array().unwrap().len(), 2);
-    assert_eq!(v["signatures"][0]["digest"], v["digest"]);
+    let signed = json!({"series": v["digest"], "table": r.table()});
+    assert_eq!(
+        v["signatures"][0]["digest"],
+        sds_control::series::signing::first_digest(&signed)
+    );
     assert_eq!(v["model"]["content_hash"], MODEL);
     assert_eq!(v["tests"][0]["revision"], "B-t1");
     assert_eq!(v["stops"][0]["rule"], "before_changed");
@@ -3246,7 +3425,7 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     kept.save(&r, 3.0).unwrap();
     let path = folder.join(RECORD);
     let whole = std::fs::read_to_string(&path).unwrap();
-    let reason = || SeriesRecord::open(&folder).map(|_| ()).unwrap_err().reason;
+    let reason = || SeriesRecord::look(&folder).map(|_| ()).unwrap_err().reason;
 
     // Any line changed, taken out or put in another order.
     let lines: Vec<&str> = whole.lines().collect();
@@ -3277,21 +3456,25 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     std::fs::write(folder.join("state-3.json"), before).unwrap();
     std::fs::write(&path, lines[..3].join("\n") + "\n").unwrap();
     assert_eq!(
-        SeriesRecord::open(&folder).unwrap().state["given"],
+        SeriesRecord::look(&folder).unwrap().state["given"],
         r.save()["given"]
     );
     std::fs::remove_file(folder.join("state-3.json")).unwrap();
 
     // A line cut short as the service stopped is no edit, and the next takes its place.
     std::fs::write(&path, format!("{whole}{{\"at_unix\":")).unwrap();
-    let mut opened = SeriesRecord::open(&folder).unwrap();
+    // One that is loaded is not taken up a second time, and is once it is let go.
+    let e = SeriesRecord::open(&folder, None).map(|_| ()).unwrap_err();
+    assert_eq!(e.reason, "series_in_use", "{}", e.message);
+    drop(kept);
+    let mut opened = SeriesRecord::open(&folder, None).unwrap();
     assert_eq!(opened.state, r.save());
     assert_eq!(opened.prepared, root);
     let back = Runner::restore(&opened.state, 4.0).unwrap();
     opened.record.save(&back, 4.0).unwrap();
     let again = std::fs::read_to_string(&path).unwrap();
     assert!(again.starts_with(&whole) && again.lines().count() == 5);
-    SeriesRecord::open(&folder).unwrap();
+    SeriesRecord::look(&folder).unwrap();
 
     std::fs::write(&path, "").unwrap();
     assert_eq!(reason(), "record_unreadable");
@@ -3305,14 +3488,14 @@ fn a_series_file_that_is_not_the_records_is_found_when_it_is_taken_up() {
     let r = Runner::new(&series(&["A"])).unwrap();
     let record = SeriesRecord::create(&dir, &r, &dir, 1.0).unwrap();
     let folder = record.folder().to_path_buf();
-    assert!(SeriesRecord::open(&folder).is_ok());
+    assert!(SeriesRecord::look(&folder).is_ok());
     let mut other = series(&["A"]);
     other["on_drifted"] = json!("person");
     std::fs::write(folder.join("series.json"), other.to_string()).unwrap();
-    let e = SeriesRecord::open(&folder).err().unwrap();
+    let e = SeriesRecord::look(&folder).err().unwrap();
     assert_eq!(e.reason, "record_altered", "{}", e.message);
     std::fs::remove_file(folder.join("series.json")).unwrap();
-    assert!(SeriesRecord::open(&folder).is_err());
+    assert!(SeriesRecord::look(&folder).is_err());
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -3346,7 +3529,9 @@ fn a_record_changed_while_the_series_is_loaded_takes_no_more_lines() {
     record.save(&r, 4.0).unwrap();
     let folder = record.folder().to_path_buf();
     // Read back, it is held to the same.
-    let mut again = SeriesRecord::open(&folder).unwrap().record;
+    let mut again = SeriesRecord::open(&folder, Some(record.in_use()))
+        .unwrap()
+        .record;
     again.save(&r, 5.0).unwrap();
     std::fs::write(&file, &whole).unwrap();
     assert!(again.save(&r, 6.0).is_err());

@@ -27,7 +27,7 @@ NAME = re.compile(r'"([a-z][a-z0-9_]*)"')
 #: the control service's files that belong to another module alone
 OTHERS = re.compile(
     r'(?:server_)?(?:mimo_shock|mimo_sine|mimo_twr|mimo_mixed|shock|srs|sine|explorer|recorder|'
-    r'playback|modal_test|calibrate|prerun|sequence|notes|pulse)\w*(?:/|\.rs$)')
+    r'playback|modal_test|calibrate|prerun|sequence|series|notes|pulse)\w*(?:/|\.rs$)')
 
 #: a refusal whose reason is worked out: the file under `crates/sds-control/src`
 #: and the expression, and where its names are written: a file under `crates/`,

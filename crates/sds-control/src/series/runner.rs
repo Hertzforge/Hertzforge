@@ -10,7 +10,9 @@ use super::tailored::{self, Prediction, Tailored};
 use crate::sequence::Problem;
 use hertzforge_article_model::check::Alarms;
 use hertzforge_article_model::header::{Reading, Source};
-use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
+use hertzforge_article_model::ledger::{
+    ActionKind, CheckKind, Entry, Finding, Pattern, SetupState, Verdict,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -98,10 +100,6 @@ pub enum Outcome {
     Tailored {
         revision: Tailored,
     },
-    /// The channel table has a channel of the test elsewhere than it was signed at.
-    Replaced {
-        why: String,
-    },
     /// Specify gave no revision, or it cannot be read.
     NoRevision {
         why: String,
@@ -137,6 +135,11 @@ pub enum Outcome {
         folder: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reached: Option<Reached>,
+    },
+    /// The run of a check ended before the check was read: `how` is its outcome.
+    CheckEnded {
+        how: String,
+        why: String,
     },
     /// Nobody was in control when the step was due. Nothing was driven.
     Unattended {
@@ -343,7 +346,7 @@ pub struct Decision {
     pub kind: Option<String>,
     pub test: Option<String>,
     /// A rule's name, or `signed_series`, `signed_setups`, `started`, `stop_asked`,
-    /// `released`, `declared_untouched`, `proposed`, `put_aside`, `declined`, `put_down`,
+    /// `release_given`, `release_not_done`, `released`, `table_changed`, `declared_untouched`, `proposed`, `put_aside`, `declined`, `put_down`,
     /// `series_completed`, `series_ended`.
     pub rule: String,
     pub by: Actor,
@@ -416,6 +419,12 @@ struct Memory {
     /// What the last check read.
     #[serde(default)]
     last_read: Option<Read>,
+    /// What a protection of the article ended last beside a test, until a check is read.
+    #[serde(default)]
+    tripped: Option<String>,
+    /// The channel table, as far as the signatures cover it ([`super::table`]).
+    #[serde(default)]
+    table: Value,
 }
 
 /// A check's reading, as far as a later one is compared with it.
@@ -489,6 +498,8 @@ impl Runner {
                 ends: vec![TestEnd::default(); n],
                 before: vec![None; n],
                 last_read: None,
+                tripped: None,
+                table: Value::Null,
             },
             given,
         })
@@ -537,7 +548,7 @@ impl Runner {
             _ => return None,
         }
         let declined = self.m.decisions.iter().rfind(|d| d.rule == "declined");
-        if let Some(d) = declined.filter(|_| !self.signed_series()) {
+        if let Some(d) = declined.filter(|_| !self.m.started) {
             return Some(format!(
                 "Ended: {} did not sign the series. Nothing was driven.",
                 d.by.name()
@@ -547,27 +558,85 @@ impl Runner {
         let article = read
             .filter(|v| matches!(v, Verdict::Drifted | Verdict::Changed))
             .map(words);
-        Some(ending::sentence(&self.ends(), self.m.completed, article))
+        let mut said = ending::sentence(&self.ends(), self.m.completed, article);
+        if let Some(what) = &self.m.tripped {
+            said += &format!(" A protection of the article ended {what}.");
+        }
+        Some(said)
     }
 
     pub fn model_report(&self) -> Option<&ModelReport> {
         self.m.model.as_ref()
     }
 
-    /// Who gave the first signature.
-    /// Where each channel of `test` was when a person last signed its exact revision.
-    pub fn signed_places(&self, test: &str) -> Option<&Value> {
-        let signed = self.m.signatures.iter().rev();
-        signed
-            .filter(|s| s.phase == Phase::Setups)
-            .filter_map(|s| s.sheet["tests"].as_array())
-            .find_map(|tests| tests.iter().find(|t| t["test"] == test))
-            .map(|t| &t["places"])
-            .filter(|p| p.is_array())
+    /// The channel table the signatures cover.
+    pub fn table(&self) -> &Value {
+        &self.m.table
     }
 
+    /// The channel table as it is now. When it is not the one that was signed, no signature
+    /// stands from here on, also when it is put back: a person reads the series and signs it
+    /// again before anything more is driven. `true` when it was changed. A step under way keeps
+    /// the table it was given with.
+    pub fn set_table(&mut self, table: Value, at_unix: f64) -> bool {
+        if self.m.under_way || self.m.ended || self.m.completed || self.m.table == table {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.m.table, table);
+        if self.m.signatures.iter().all(|s| s.void) {
+            return true;
+        }
+        for s in &mut self.m.signatures {
+            s.void = true;
+        }
+        self.m.untouched = None;
+        let changes = super::table::changes(&was, &self.m.table);
+        let words = format!(
+            "The channel table is not as it was signed: {}. The signatures no longer stand, and \
+             nothing more is driven until the series is read and signed again.",
+            changes.join("; ")
+        );
+        self.record(
+            at_unix,
+            self.m.stop.as_ref().map(|s| s.step),
+            "table_changed",
+            Actor::Rules,
+            json!({"was": was, "now": self.m.table}),
+            words.clone(),
+            None,
+        );
+        if let Some(stop) = &mut self.m.stop {
+            stop.why.push(words);
+        }
+        let sign = self.at(Step::Sign);
+        if self.m.steps[sign].done == Mark::Done {
+            let left = self.tests_to_run();
+            if !left.is_empty() {
+                self.m.steps[sign].done = Mark::Pending;
+                self.m.steps[sign].detail = String::new();
+            }
+            // What becomes of a test that has run is for the release to say.
+            let ran = self.m.stop.as_ref().map(|s| self.m.steps[s.step].at);
+            for i in left.into_iter().filter(|i| ran != Some(Step::Run(*i))) {
+                self.redo_check_before(i);
+            }
+        }
+        true
+    }
+
+    /// Say something more at the stop, once.
+    pub fn say_at_stop(&mut self, words: &str) {
+        if let Some(stop) = &mut self.m.stop {
+            if !stop.why.iter().any(|w| w == words) {
+                stop.why.push(words.to_owned());
+            }
+        }
+    }
+
+    /// Who gave the first signature that stands.
     fn first_signer(&self) -> Option<&str> {
-        let first = self.m.signatures.iter().find(|s| s.phase == Phase::Series);
+        let mut standing = self.m.signatures.iter().rev().filter(|s| !s.void);
+        let first = standing.find(|s| s.phase == Phase::Series);
         first.map(|s| s.by.as_str())
     }
 
@@ -578,7 +647,7 @@ impl Runner {
             .m
             .signatures
             .iter()
-            .filter(|s| s.phase == Phase::Setups);
+            .filter(|s| s.phase == Phase::Setups && !s.void);
         let same = second
             .next_back()
             .filter(|s| signing::same_name(first, &s.by))?;
@@ -594,7 +663,7 @@ impl Runner {
         self.m
             .signatures
             .iter()
-            .any(|s| s.stands_for_series(&self.given))
+            .any(|s| s.stands_for_series(&self.given, &self.m.table))
     }
 
     /// Whether the last second signature covers test `i` as it is kept.
@@ -607,7 +676,7 @@ impl Runner {
             .find(|s| s.phase == Phase::Setups);
         match (last, &self.m.model, &self.m.kept[i]) {
             (Some(s), Some(model), Some(kept)) => {
-                s.covers_setup(&self.given, &model.content_hash, i, kept)
+                s.covers_setup(&self.given, &self.m.table, &model.content_hash, i, kept)
             }
             _ => false,
         }
@@ -638,12 +707,12 @@ impl Runner {
             State::Ended
         } else if self.m.completed {
             State::Completed
+        } else if self.m.stop.is_some() {
+            State::Stopped
         } else if !self.signed_series() {
             State::Unsigned
         } else if !self.m.started {
             State::Ready
-        } else if self.m.stop.is_some() {
-            State::Stopped
         } else if self
             .current()
             .is_some_and(|i| self.m.steps[i].at == Step::Sign)
@@ -705,8 +774,10 @@ impl Runner {
     /// called while a signature is waited for.
     fn to_sign(&self) -> Result<(Phase, String, Value), String> {
         if !self.signed_series() {
-            let digest = signing::series_digest(&self.given);
-            return Ok((Phase::Series, digest, self.given.raw.clone()));
+            let covered = signing::series_covered(&self.given, &self.m.table);
+            let mut shown = self.given.raw.clone();
+            shown["channel_table"] = self.m.table.clone();
+            return Ok((Phase::Series, signing::first_digest(&covered), shown));
         }
         let (digest, shown) = self.setups_to_sign()?;
         Ok((Phase::Setups, digest, shown))
@@ -723,8 +794,9 @@ impl Runner {
     /// The tests a signature given now is about: all of them at the first, those still to run
     /// at the second.
     pub fn to_show(&self) -> Vec<usize> {
-        if self.signed_series() {
-            self.tests_to_run()
+        let left = self.tests_to_run();
+        if (self.signed_series() || self.m.started) && !left.is_empty() {
+            left
         } else {
             (0..self.given.tests.len()).collect()
         }
@@ -851,12 +923,32 @@ impl Runner {
         {
             revision.setup = self.given.tests[i].as_run(revision.setup.take());
         }
-        let saw = serde_json::to_value(&outcome).unwrap_or(Value::Null);
+        let mut saw = serde_json::to_value(&outcome).unwrap_or(Value::Null);
+        if let Outcome::Checked { entry, shown, .. } = &outcome {
+            saw["decided"] = decided(entry, shown);
+        }
         let how = match &outcome {
-            Outcome::Ended { how, .. } => Some(how.clone()),
+            Outcome::Ended { how, .. } | Outcome::CheckEnded { how, .. } => Some(how.clone()),
             Outcome::Failed { .. } => None,
             _ => Some(String::new()),
         };
+        // A stop asked for beside what ended a run did not end it.
+        let by_itself = how
+            .as_deref()
+            .is_some_and(|h| !h.is_empty() && !ending::by_request(h));
+        // A check whose burst a limit ended is read too, and its entry says so.
+        let limit = |f: &Finding| f.pattern == Pattern::LimitReached;
+        let limited = matches!(&outcome,
+            Outcome::Checked { entry, .. } if entry.sorting.iter().any(limit));
+        let tripped = how.as_deref() == Some(ending::PROTECTION) || limited;
+        if tripped && !matches!(step, Step::Run(_)) {
+            self.m.tripped = Some(match step.test() {
+                Some(i) => format!("the last check of {}", self.given.tests[i].name),
+                None => "the measuring of its model".to_owned(),
+            });
+        } else if matches!(outcome, Outcome::Checked { .. }) {
+            self.m.tripped = None;
+        }
         let asked_by = self.m.stop_asked.clone();
         let mut does = self.judge(step, outcome)?;
         self.m.under_way = false;
@@ -870,19 +962,24 @@ impl Runner {
             let judged = !self.given.tests[i].recipes.is_empty();
             self.m.ends[i] = TestEnd::of(rule, how.as_deref(), judged, asked_by.as_ref());
         }
-        // A step that ended because somebody asked says who, whoever's call stopped it.
-        let asked = asked_by.filter(|_| {
-            matches!(
+        // A step that ended because somebody asked says who, whoever's call stopped it. One that
+        // stops for what it found says that first.
+        let caused = !by_itself
+            && matches!(
                 does,
                 Does::Stops(
                     Rule::RunEnded | Rule::StepFailed | Rule::BeforeFailed | Rule::ModelEnded,
                     _
                 )
-            )
-        });
-        if let (Some(by), Does::Stops(_, why)) = (&asked, &mut does) {
-            why.insert(0, asked_words(by));
+            );
+        if let (Some(by), Does::Stops(_, why)) = (&asked_by, &mut does) {
+            if caused {
+                why.insert(0, asked_words(by));
+            } else {
+                why.push(format!("{} had also asked for a stop.", by.name()));
+            }
         }
+        let asked = asked_by.filter(|_| caused);
         match does {
             Does::Quietly(part) => self.m.part = part,
             Does::Part(rule, did, part) => {
@@ -939,6 +1036,12 @@ impl Runner {
             }
             // The test has not begun, so it can be left out.
             (Step::CheckBefore(_), Outcome::Failed { why }) => stops(Rule::BeforeFailed, why),
+            (Step::CheckBefore(_), Outcome::CheckEnded { how, why }) => {
+                stops(Rule::BeforeFailed, check_ended_words(&how, &why))
+            }
+            (Step::CheckAfter(_), Outcome::CheckEnded { how, why }) => {
+                stops(Rule::StepFailed, check_ended_words(&how, &why))
+            }
             (_, Outcome::Failed { why }) => stops(Rule::StepFailed, why),
             (_, Outcome::Unattended { why }) => stops(Rule::SeatLost, why),
             (Step::Model, Outcome::Model(m)) => self.judge_model(m),
@@ -994,9 +1097,6 @@ impl Runner {
                     Rule::RevisionChanged,
                     format!("The revision cannot be read: {why}"),
                 )
-            }
-            (Step::CheckBefore(_), Outcome::Replaced { why }) if self.m.part == Part::First => {
-                stops(Rule::RevisionChanged, why)
             }
             (Step::CheckBefore(i), Outcome::Tailored { revision })
                 if self.m.part == Part::First =>
@@ -1459,7 +1559,10 @@ impl Runner {
                 Some(v)
             })
             .collect();
-        Ok((digest, json!({"model": self.model(), "tests": tests})))
+        Ok((
+            digest,
+            json!({"model": self.model(), "channel_table": self.m.table, "tests": tests}),
+        ))
     }
 
     fn setups_covered(&self) -> Result<(String, Value), String> {
@@ -1469,7 +1572,7 @@ impl Runner {
             .map(|i| self.m.kept[i].as_ref().map(|k| (i, k)))
             .collect::<Option<_>>()
             .ok_or("A test has no tailored revision.")?;
-        let covered = signing::setups_covered(&self.given, self.model(), &kept)?;
+        let covered = signing::setups_covered(&self.given, &self.m.table, self.model(), &kept)?;
         Ok((signing::setups_digest(&covered), covered))
     }
 
@@ -1498,11 +1601,10 @@ impl Runner {
         let Signer { who: by, seat } = by.into();
         let person = by.person("Signing a series")?.trim().to_owned();
         let (phase, wanted, covered) = match self.state() {
-            State::Unsigned => (
-                Phase::Series,
-                signing::series_digest(&self.given),
-                Value::Null,
-            ),
+            State::Unsigned => {
+                let covered = signing::series_covered(&self.given, &self.m.table);
+                (Phase::Series, signing::first_digest(&covered), covered)
+            }
             State::WaitingForSignature => {
                 let (digest, covered) = self
                     .setups_covered()
@@ -1541,6 +1643,7 @@ impl Runner {
             at_unix,
             digest: wanted.clone(),
             covered,
+            void: false,
             sheet,
         });
         let (rule, step) = match phase {
@@ -1563,6 +1666,10 @@ impl Runner {
         self.seat_of_last(&seat);
         if let Some(at) = step {
             self.finish(at, did);
+            // Each test is checked under the signature it runs under.
+            for i in self.tests_to_run() {
+                self.redo_check_before(i);
+            }
         }
         Ok(())
     }
@@ -1747,10 +1854,12 @@ impl Runner {
             return StopAnswer::AfterThisStep;
         }
         let at = self.current();
-        let did = if self.m.under_way {
-            "Stops after the step under way"
-        } else {
-            "Stops"
+        let did = match at.map(|i| self.m.steps[i].at) {
+            Some(Step::Run(_)) if self.m.under_way => {
+                "The test under way ramps down, and no further step begins"
+            }
+            _ if self.m.under_way => "The step under way is ended, and no further step begins",
+            _ => "Stops",
         };
         self.record(
             at_unix,
@@ -1794,6 +1903,47 @@ impl Runner {
             by.clone(),
             Value::Null,
             "Stops the release under way: the series stays stopped".to_owned(),
+            None,
+        );
+    }
+
+    /// A person's release is taken and has yet to be carried out: `first` is done to the held run
+    /// before. The stop stands until [`Runner::release_with`] is done too. Refused as that is.
+    pub fn release_given(
+        &mut self,
+        by: &Signer,
+        choice: Choice,
+        reason: &str,
+        proposal: Option<u64>,
+        first: &str,
+        at_unix: f64,
+    ) -> Result<(), Refused> {
+        self.clone()
+            .release_with(by, choice, reason, proposal, at_unix)?;
+        let reason = reason.trim();
+        self.record(
+            at_unix,
+            self.m.stop.as_ref().map(|s| s.step),
+            "release_given",
+            by.who.clone(),
+            json!({"choice": choice.name(), "proposal": proposal}),
+            format!("Is to release the stop: {}. First {first}", choice.title()),
+            (!reason.is_empty()).then(|| reason.to_owned()),
+        );
+        self.seat_of_last(&by.seat);
+        Ok(())
+    }
+
+    /// A release that was given was not carried out: the stop stands, and `what` says what was
+    /// done and what was not.
+    pub fn release_not_done(&mut self, what: &str, at_unix: f64) {
+        self.record(
+            at_unix,
+            self.m.stop.as_ref().map(|s| s.step),
+            "release_not_done",
+            Actor::Rules,
+            Value::Null,
+            what.to_owned(),
             None,
         );
     }
@@ -2111,6 +2261,31 @@ impl Runner {
         }
     }
 
+    /// The acts a person in control may send as the series stands, by their methods' names, for a
+    /// screen: each is refused by its state while it is not here. `on_station` is whether the
+    /// series has the station, running or with a run held. A stop is anybody's. Loading,
+    /// building, signing, starting and any release but `end` also need the simulator.
+    pub fn takes(&self, on_station: bool) -> Vec<&'static str> {
+        let state = self.state();
+        let mut takes = vec!["build"];
+        if !on_station && state != State::Running {
+            takes.extend(["load", "unload"]);
+        }
+        match state {
+            State::Unsigned | State::WaitingForSignature => takes.extend(["sign", "decline"]),
+            State::Ready => takes.push("start"),
+            State::Running => takes.push("stop"),
+            State::Stopped => {
+                takes.push("release");
+                if self.stopped().is_some_and(|s| !s.proposals.is_empty()) {
+                    takes.push("put_aside");
+                }
+            }
+            State::Completed | State::Ended => {}
+        }
+        takes
+    }
+
     /// The series for the Series board.
     pub fn status(&self) -> Value {
         let stopped_at = self.m.stop.as_ref().map(|s| s.step);
@@ -2174,7 +2349,7 @@ impl Runner {
                 .find(|d| d.rule == "started").map(|d| &d.by),
             "signatures": self.m.signatures.iter()
                 .map(|s| json!({"phase": s.phase, "by": s.by, "seat": s.seat, "at_unix": s.at_unix,
-                                "digest": s.digest}))
+                                "digest": s.digest, "void": s.void}))
                 .collect::<Vec<_>>(),
         })
     }
@@ -2224,6 +2399,13 @@ fn alarm_words(a: Alarms) -> impl Iterator<Item = String> {
     .into_iter()
     .filter(|(is, _)| *is)
     .map(|(_, w)| w.to_owned())
+}
+
+fn check_ended_words(how: &str, why: &str) -> String {
+    format!(
+        "The check's run {} before the check was read. {why}",
+        ending::how_words(how)
+    )
 }
 
 fn asked_words(by: &Actor) -> String {
@@ -2310,6 +2492,18 @@ fn reading_words(e: &Entry, shown: &Value) -> String {
          {hz:.0} Hz",
         percent(worst(r))
     )
+}
+
+/// The number the verdict was made on, with the gauge it is of by its name; null when nothing was
+/// read. The board and the report show this one beside the verdict.
+fn decided(e: &Entry, shown: &Value) -> Value {
+    let Some(d) = e.judgment().decided() else {
+        return Value::Null;
+    };
+    let gauge = d.channel.map(|c| gauge_words(shown, c));
+    let mut v = json!(d);
+    v["gauge"] = json!(gauge);
+    v
 }
 
 /// A gauge by its name, or by its channel where the module gave none.

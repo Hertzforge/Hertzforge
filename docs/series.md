@@ -224,9 +224,21 @@ A series with a test the service cannot show this way cannot be signed: `not_sho
 has changed by the time it is signed, for example because the channel table was edited, the signature is
 refused `not_what_is_signed` and the sheet is made again. The sheet is kept with the signature.
 
-A setup holds its reference and its limits by channel, and a person signs them by the place of each gauge.
-So where each channel was is kept too (`places`), and before each test the channel table is compared with
-it: a channel that is elsewhere now stops the series (`revision_changed`) with nothing driven.
+**The channel table is signed too** (`table`). While a series runs, every channel that is on can end it at
+its own abort lines, whether or not a test uses it. So the sheet has a line for each channel that is on or
+that a test uses: its gauge, the acceleration, velocity and displacement it ends a run at or that it has no
+abort line, its sensitivity, range, polarity and input. All of it is under both digests. The alarm and abort
+lines about each test's reference and its limits are with the test. The columns no run reads are not under
+them, for example a sensor's bias voltage or its make, model and calibration date, and an edit of one of
+those leaves the signatures as they are. The checks before a run still read them: a bias voltage that cannot
+be right stops the series before its next step.
+
+**A change of the channel table after a signature** takes both signatures back, whether the series waits,
+is stopped or holds a run. Nothing more is driven: the entry `table_changed` says what was changed, channel
+by channel with both values, and a person reads the series and signs it again, first the series and then the
+tests still to run. Putting the table back does not bring a signature back (`void`). The service compares the
+table each time it is edited, before every step, right before a run starts, before its check is played and
+before the test goes on from it.
 
 **A signature can be declined** (`series.decline`), with a name and, if the person likes, a reason. The first one
 declined ends the series and nothing is driven. The second one stops it: for the whole, or for one test,
@@ -240,15 +252,20 @@ states an envelope is refused `envelope_not_held`, because the runner does not h
 **What is already known to stop it.** Before either signature the service judges everything it can
 without a measurement, by the rules it applies when a test's turn comes: every error and warning of each
 test's setup on the channel table as it is (a limit margin too near for its frames, for example), and
-whether a stored model is the one named and can start each test. What it finds is shown with the test and
+whether a stored model is the one named and can start each test; whether each test's issued reference is
+the one its setup plays at the gauges the table has now; whether a hold stands on a test's channels or on
+its model that no person has answered (`open_hold`); and whether somebody can judge each run. For that it
+reads the pass conditions, and asks the analysis service whether it has each recipe, by its digest and
+parameters, as a sequence does. No article has a test that nobody could count. What it finds is shown with the test and
 the reason (`to_sign.would_stop`), and the signature is refused `would_stop` until it is put right: in the
 setup, and the series built and loaded again, or in the channel table, which is judged again as it is
-edited. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
+edited; while there is something, the service looks again every 5 seconds, so a hold answered or an analysis
+service that is back clears it. A hold is answered on the MIMO Random screen: load the model there, start,
+and acknowledge the check with your name. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
 a gauge the model does not know is judged at the second signature, when the choice is made.
 
 What only a measurement can tell is said on the sheet (`later`): whether the article still answers as its
-model, whether every gauge and drive works, and the drive a test needs. An earlier check of the model that
-still waits for a person is said there too: it stops the series at its first check, where a person answers it.
+model, whether every gauge and drive works, and the drive a test needs.
 
 ## The States of a Series
 
@@ -268,13 +285,16 @@ A step is `pending`, `running`, `done`, `stopped` or `left_out`.
 
 Each test is counted once, by how its last run ended: completed and passed, ran to its end and did not
 pass, ran to its end and was not judged, started higher than it was allowed, stopped by a person, stopped
-by an agent, ended early, its end not known, did not leave its check, left out by a person, or not run.
+by an agent, ended by its protection, ended early, its end not known, did not leave its check, left out by a person, or not run.
 Only the first is a completed test. A person who releases a stop with Go On takes on what was found; it
 does not make the test completed.
 
 The status (`outcome`, `tests`), the record's last entry (`series_completed` or `series_ended`) and the
 report say it in the same words, for example "Ended: 0 of 2 tests completed. 1 stopped by a person, 1 did
-not leave its check." When the last check did not read Current, they add it: "The article reads Drifted."
+not leave its check." What ended a run decides, never who asked for something beside it: a run that a
+protection ended is never called stopped by a person, and the stop's reasons say the trip first and who had
+also asked for a stop after it. The same holds for a reading: a check that was read is judged and recorded,
+whatever stopped its run in the same moment. When a protection ended the run of a check, the words add that. When the last check did not read Current, they add it: "The article reads Drifted."
 
 ## The Steps
 
@@ -294,12 +314,12 @@ its own decision.
 ## The Two Signatures
 
 **The first**, before the article is measured, covers the whole object above: the series, the
-policy, every untailored setup and reference, the most each test may do at its start, and what a
-Drifted or Compared Only check does.
+policy, every untailored setup and reference, the most each test may do at its start, what a
+Drifted or Compared Only check does, and the channel table.
 
 **The second**, before the first test, covers for each test the revision, the hashes of its
 specification and derivation, the model and the level read, the controls, the start mode, and the
-exact setup. It also covers the digest of the sequence those setups make.
+exact setup. It also covers the digest of the sequence those setups make, and the channel table.
 
 A signature names a digest. The person signs the digest that was shown, and another one is refused.
 It also names the person: their own name, typed at signing, is kept with the seat the station knew them
@@ -329,13 +349,13 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `tailored_refused` | tailor | The revision does what no acceptance allows (below) | Stops | `end`, `leave_out`, `again` |
 | `not_tailored` | tailor | Specify gave no revision | Stops | `end`, `leave_out`, `again` |
 | `revision_as_signed` | check_before | The revision read now is the signed one | Goes on to the check | |
-| `revision_changed` | check_before | It is not, it cannot be read, or the channel table has a channel of the test elsewhere than it was signed at | Stops | `end`, `leave_out`, `tailor_again`, `again` |
+| `revision_changed` | check_before | It is not, or it cannot be read | Stops | `end`, `leave_out`, `tailor_again`, `again` |
 | `before_current` | check_before | Current | Runs the test in its signed start mode, or in Step where a rule above or after the last test says so | |
 | `before_drifted_step` | check_before | Drifted, and the series says `step` | Runs the test in Step | |
 | `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_compared_step` | check_before | Compared Only on another unit or a re-mounted setup, and the series says `step` | Runs the test in Step | |
 | `before_compared` | check_before | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `end`, `leave_out`, `again`, `go_on` |
-| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, the change is at one gauge, or a resonance has come or gone; or the run holds for a person for another reason, such as an earlier hold on this setup that nobody has answered | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, the change is at one gauge, or a resonance has come or gone; or the run holds for a person for another reason, such as a hold raised on this setup since the signature | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_changed` | check_before | Changed | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_setup_fault` | check_before | Not Judged (Setup) | Stops | `end`, `leave_out`, `again` |
 | `before_burst_again` | check_before | Not Judged (Burst), the first time | Has the check repeated, once | |
@@ -440,13 +460,18 @@ outside the policy and who accepted that, the start mode and the setup's digest.
 | `end` | The series ends |
 
 Only a person releases a stop. Every release but `resume` needs a reason and the person's name, kept as
-a signature's is. A release that is not offered at that stop is refused. The releases of a stop are
+a signature's is; `resume` needs the name when it carries the word that nothing was touched. A release that is not offered at that stop is refused. The releases of a stop are
 always listed from the most cautious to the least: `end`, `leave_out`, `tailor_again`, `again`, `resume`,
 `go_on`.
 
 **Stopping.** Anybody may ask for a stop, an agent included, at any time. With nothing under way the
 series stops at once. Otherwise no further step begins, and the service gives a test under way its
-controlled stop. A stop asked for while a release is still being carried out wins over the release.
+controlled stop. A stop asked for while a release is still being carried out wins over the release. A stop
+reaches the run before it is written down, and never waits for a file. When it comes together with a trip or
+a check's reading, the trip and the reading are what the series records.
+
+**A check that takes too long.** A check has 400 s from its start to its reading, ten times what its burst
+plays, and 30 s at a hold that is not its own. Then its run is ended and the series stops.
 
 **The seat.** Each step is carried out as a call of the person who last signed, started or released the
 series, through the module's own methods. Before each step the service looks who is in control:
@@ -463,18 +488,34 @@ A test under way while nobody is in control gets the module's own controlled sto
 **A held run.** A test rests at its review hold while the rules decide on its check, and it stays there
 at a stop whose `go_on` takes it further. Any other release stops it first. Going on at a check the
 module itself holds for a person gives the module that person's reason (`mimo_random.model.acknowledge`),
-which its ledger records.
+which its ledger records with that person's typed name, the seat beside it. The register of holds has both
+too, and an agent can give neither.
+
+**A release** is refused before anything is done, or it is carried out in this order. The service checks the
+name, the seat, the choice and whether somebody asked for a stop. Where the held run is to be ended or
+acknowledged first, the entry `release_given` is written before that is done; then the seat and the stop are
+looked at again. When something fails after that, the series stays stopped, and the reply and the entry
+`release_not_done` say what was done and what was not, for example that the held run was ended and its hold is
+still open. `released` is written only for a release that was carried out.
 
 Stopping a held run does not answer its hold. Where a check left one open (docs/mimo-random.md,
-"A hold nobody answered"), the next check before a test holds the run again, even one that reads
-Current. The series stops there by `before_alarm` and says which hold is open, and a person who goes
-on with a reason answers it.
+"A hold nobody answered"), no series on that setup or that model is signed until a person has answered it.
+One raised after the signature stops the series at the next check before a test, even one that reads
+Current, by `before_alarm`; a person who goes on with a reason and a name answers it.
 
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
 stops as well, and a test that had been checked and not started is checked again. On Windows a backup or a
 virus scanner may still hold the record's files: the service waits up to half a second for them, then
-refuses and says which file is held. Try again once the other program has let go.
+refuses and says which file is held. Try again once the other program has let go. When a run's check
+left a hold that the restart kept from the series, the stop names it.
+
+The channel table is one of the things signed, and a service that has just started has the table it was
+last given. When that is another one than was signed, the series' signatures are void: put the table back
+before the series is taken up again, or sign what is shown.
+
+**One service has a series.** A second control service on the same data folder refuses to take up a series
+that another live one has loaded, `series_in_use`. A service that has died holds nothing.
 
 ## What an Agent May Do
 
@@ -491,6 +532,8 @@ nothing: it is an entry of the record (`proposed`), it stands beside the stop, a
 puts it aside (`put_aside`). A release that takes one names it, and must be the release proposed. The
 person still gives a reason and a name of their own. A proposal for a release the stop does not offer is
 refused `not_offered`, the same one again `already_proposed`, and a stop takes at most 20.
+
+Where these are said for an agent: `docs/agent-seat.md`, "A Test Series".
 
 An agent may never build, load, sign, decline, start, release or put down a series, or put a proposal aside. Each is refused
 `person_only`, whatever level it was handed.
@@ -509,7 +552,8 @@ explained beside the list.
 
 **The bar** gives the series' state, the time since it started, the tests completed, the stops so far and
 the step under way. Below them it says how that step is going: "At -6 dB, full level in 8 s, then 20 s to
-run; about 4 min left in the series", or how long a low-level check takes, with an alarm in words. The
+run; about 4 min left in the series", or how long a low-level check takes, with an alarm in words. Once a
+stop is asked for it says what is stopping, and gives no time left. The
 times are the setups' own and leave out what a person takes. When the connection is lost it says so,
 with what was last known. **Stop the Series** is beside it with what a stop does, for anybody at the screen,
 whether or not they hold the station. While a test plays, **Abort the Run** (Cmd or Ctrl and period)
@@ -558,8 +602,11 @@ the most cautious first and each with what it will do. None is chosen until the 
 the button waits for that, for the reason and for the name (`resume` needs neither). A stop made by a
 restart of the control service says so.
 
-What a check found is given as a share of the response: the worst third-octave band beside its gates, the
-worst gauge, every gauge by itself, and what the check gave the article. A test that ended early has the
+What a check found is given as a share of the response. The first number is the one the verdict was made
+on: the larger of two readings, all gauges together and the one gauge that reads the most, each in its
+worst third-octave band. It says which of the two it was, with the gauge and the band, and the other stands
+under it, labeled as the other. The record, the model's ledger and the report give the same number. Then
+come its gates, every gauge by itself, and what the check gave the article. A test that ended early has the
 level it ended at, its time at full level, its folder, and what running it again adds.
 
 An agent's proposal stands under the reasons in a dashed frame with a mark of its own and the words "An
@@ -575,6 +622,9 @@ the reason a person gave; what the step answered opens under the entry.
 
 **The report.** When a series is over, Make the Report has the analysis service make its report into the
 open project and shows it in Report ("The Report of a Series").
+
+**The buttons.** The status names the acts the service takes as the series stands (`takes`), and the board
+offers those and no others. A button that waits says why.
 
 **On a hardware station** the board says Simulator Only with the service's reason, and does not offer
 to start.
@@ -599,11 +649,12 @@ station fault in the middle of a test. What the board shows with a real station 
 itself. It holds:
 
 - who signed, at which seat and when, and whether both signatures are by the same person;
-- what was signed, in the words that were shown: the policy with its limits, the terms, the gates, what
+- what was signed, in the words that were shown: the channel table, the policy with its limits, the terms, the gates, what
   always stops a series, and for each test its levels, times, alarm and abort lines and pass conditions;
 - each test's reference as issued and as tailored, with the largest change at each control gauge, and as a
   figure when the gauges read in g. The two spectra are put into the project beside the report;
-- each step, each check with its worst band and the gates it was judged by, each run with the level and
+- each step, each check with the number its verdict was made on, whose it is, the other reading and the gates
+  it was judged by, each run with the level and
   time it reached when it ended early, and each pass condition with what was asked and measured;
 - each stop with what was proposed, its release, reason and name, and every decision.
 
@@ -630,7 +681,7 @@ One entry for each decision, in order and never changed: its number, the time, t
 the rule, who acted (`the rules`, or a person or an agent by name), what the step answered, what was
 done, and the reason a person gave. Signatures, starts, stops, releases and the end are entries too.
 Their names, beside the rules above, are `signed_series`, `signed_setups`, `started`,
-`stop_asked`, `released`, `declared_untouched`, `declined`, `put_down`, `proposed`, `put_aside`, `series_completed`
+`stop_asked`, `release_given`, `released`, `release_not_done`, `table_changed`, `declared_untouched`, `declined`, `put_down`, `proposed`, `put_aside`, `series_completed`
 and `series_ended`. An entry
 of a person who signed, released or put a proposal aside has their name and their seat.
 
@@ -648,6 +699,8 @@ The library reads no file and knows no person. The control service makes sure:
 - that `issued` is the reference in the untailored setup, at every gauge and line it controls
   (`issued_not_the_reference`);
 - that the run it takes on is the one that was checked, on the setup in the step, by its digest;
+- that the channel table and the station are the ones signed, before a run starts and before anything of it
+  is driven;
 - that the run would start no higher than the rules allow, before it goes on from its hold;
 - that the module read the level of the model the test was tailored to.
 

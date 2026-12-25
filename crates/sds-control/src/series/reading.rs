@@ -83,7 +83,7 @@ impl Runner {
             .iter()
             .map(|s| {
                 json!({"phase": s.phase, "by": s.by, "seat": s.seat, "at_unix": s.at_unix,
-                       "digest": s.digest})
+                       "digest": s.digest, "void": s.void})
             })
             .collect();
         json!({

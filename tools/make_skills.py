@@ -189,6 +189,9 @@ REASONS: dict[str, tuple[str, str]] = {
         '`session.state` shows it in `suspended`.'),
         ('Drive nothing more. Tell the person what you saw. Go on only when the person hands '
         'you the seat again.')),
+    'stopped_meanwhile': (
+        'Somebody asked for a stop while a person\'s release was being carried out.',
+        'Read `series.status` again. Propose only against the stop it shows now.'),
     'walk_away_lapsed': (
         ('The terms of a walk-away series no longer hold: the setting changed, or its '
         'notification channel stopped delivering.'),

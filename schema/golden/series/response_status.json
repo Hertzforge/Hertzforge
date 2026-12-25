@@ -85,9 +85,10 @@
     "stop": null,
     "to_sign": {
       "phase": "setups",
-      "digest": "47574025937dcaf866960e22235478eaa959ba7f3f5c5d25662ee36855837f96",
+      "digest": "09969412ba6d1c06513a2b6548cc1eccd175e813e97202eb2ac4aae95de0c7f7",
       "shown": {
         "model": "aaaa",
+        "channel_table": null,
         "tests": [
           {
             "test": "A",
@@ -231,10 +232,19 @@
         "by": "A. Engineer",
         "seat": "Station 1",
         "at_unix": 10.0,
-        "digest": "1bf55368004040d61a742df1124ba2f903da27b9d2087632c08ef86eca7f40bc"
+        "digest": "bf6fe0fdce4df4b4b53170db3f28b6ed0f998250e3a50c23094f4d47892c5280",
+        "void": false
       }
     ],
     "folder": "20261223T120000Z_Bracket__vertical",
-    "check_s": 40.0
+    "check_s": 40.0,
+    "run_id": null,
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "sign",
+      "decline"
+    ]
   }
 }

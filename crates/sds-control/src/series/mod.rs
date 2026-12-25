@@ -21,6 +21,7 @@ pub mod rules;
 pub mod runner;
 pub mod sheet;
 pub mod signing;
+pub mod table;
 pub mod tailored;
 
 pub use ending::TestEnd;

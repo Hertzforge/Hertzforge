@@ -902,7 +902,7 @@ impl Given {
             out.push(problem(
                 None,
                 "envelope_not_held",
-                "The test series states an envelope (series.envelope), and the runner does not \
+                "The test series states an envelope, and the runner does not \
                  hold its tests to one yet.",
             ));
         }

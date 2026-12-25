@@ -161,7 +161,7 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed.
-The control service sends `2.1` and the analysis service `1.4`. `1.1` added sequences,
+The control service sends `2.2` and the analysis service `1.4`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
@@ -171,8 +171,11 @@ service's `1.2` added the `mimo_random.model.*` methods and event. Its `2.0` cha
 the name the person typed, where it was the seat's, which `acknowledged.seat` now has; and a `path`
 that is not a full path is refused. Beside that it added the `random.model.*`, `mixed.model.*` and
 `twr.model.*` methods and events. No release had `1.2`: after `v0.1.54`, which had `1.1`, comes `2.0`. Its
-`2.1` added a series of tests: the `series.*` methods and events, `run.judge`, and the alarm end in a
-Random run's log.
+`2.2` added the `series.*` methods, `run.judge` and the `series.changed` event, and changed nothing
+that was there. The methods are `series.build`, `series.load`, `series.sign`, `series.decline`,
+`series.unload`, `series.start`, `series.status`, `series.stop`, `series.release`, `series.record`,
+`series.list`, `series.read`, `series.propose` and `series.put_aside`. It also added the entry of a
+Random run's log that says an alarm ended.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -2148,7 +2151,7 @@ plain words: it never names a protocol method.
 | `start_at_level_refused` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` (or the start that uses it) with mode `start_at_level` on another unit, a setup that is not the model's own, or a manual schedule | `identity` |
 | `refresh_not_built` | `refused` | `mimo_random.model.load` or `mimo_random.model.check` with `refresh` | |
 | `acknowledgment_awaited` | `refused` | `mimo_random.model.check`, `random.model.check`, `mixed.model.check` or `twr.model.check` while the last check's reading waits for a person: another check does not take its place; or `proceed`, `override` or `exclude` while the run holds at `earlier_hold` | |
-| `no_name` | `refused` | `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, or a load with `untouched`, without the name a person typed for it in `operator`, or with one that has no letter that can be read | |
+| `no_name` | `refused` | `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, or a load with `untouched`, without the name a person typed for it in `operator`, or with one that has no letter that can be read; or a decision on a series (`series.sign`, `series.decline`, `series.unload`, `series.release`, `series.put_aside`) without a person's name | |
 | `check_playing` | `refused` | `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge` while a check burst plays: there is no reading to acknowledge yet | |
 | `no_check_left` | `refused` | `mimo_random.model.check`, `random.model.check`, `mixed.model.check` or `twr.model.check` in a run that has played its three check bursts; a person may acknowledge with a reason, and the run identifies in its own way | |
 | `model_simulated` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
@@ -2179,6 +2182,37 @@ plain words: it never names a protocol method.
 | `law_check_running` | `refused` | `laws.check` while another check runs | |
 | `law_check_not_recorded` | `refused` | The check ran but its record could not be written | |
 | `law_not_checked` | `refused` | `mimo_random.start`, `shock.arm`, `srs.arm`, `sine.arm`, `mixed.arm` or `twr.arm` on a hardware station with a law file that has no passed check for its exact file (the simulator runs any law; built-in laws are cleared), for `mixed.arm` also no passed mixed check in its role, or for `twr.arm` a passed check of an earlier check version; run `laws.check` first | `twr.arm` with an earlier check: `tool_version`, `current`; `mixed.arm`: `role` (`floor` or `tones`) |
+| `series_simulator_only` | `refused` | A call that would move a series on, while a hardware station is selected: a series runs on the simulator only. Ending, declining and putting one down are still taken | |
+| `sequence_running` | `refused` | A call that would move a series on, or build one, while a sequence is under way | |
+| `series_running` | `refused` | A call that arms, starts, sets up or changes something while a series is under way or holds a run; or a call of the series itself that has to wait for it to stop | |
+| `no_series` | `refused` | No series is loaded | |
+| `bad_plan` | `refused` | `series.build`: the plan is not one a series can be made of. Nothing was written | `problems` |
+| `bad_series` | `refused` | `series.load`: the folder is not a series this program runs | `problems` |
+| `series_in_use` | `refused` | `series.load`: another service that is running holds this series. Nothing was taken up | |
+| `record_altered` | `refused` | `series.load` with `resume`: the saved record or state is not what the service wrote | |
+| `record_unreadable` | `refused` | The saved series cannot be read. The message gives the system's reason | |
+| `record_not_written` | `refused` | What was asked could not be written to the series' record. On a release that had begun, the message says what was done | |
+| `nothing_to_sign` | `refused` | `series.sign` or `series.decline` while the series waits for no signature | |
+| `not_shown` | `refused` | `series.sign`: what would be signed cannot be shown | |
+| `not_what_is_signed` | `refused` | `series.sign`: what is to be signed has changed since it was shown | |
+| `would_stop` | `refused` | `series.sign`: the service already knows of something that would stop the series. The message names each and what to put right | `would_stop` |
+| `same_person` | `refused` | `series.sign`: the second signature under the first one's name, where the policy asks for two people | |
+| `no_such_test` | `refused` | `series.decline` or `series.read` of a test the series does not have | |
+| `not_signed` | `refused` | `series.start` without the first signature | |
+| `already_started` | `refused` | `series.start` of a series that was started before | |
+| `not_running` | `refused` | `series.stop` while nothing runs | |
+| `not_stopped` | `refused` | A release or a proposal while the series is not stopped | |
+| `not_offered` | `refused` | A release that the stop does not offer | |
+| `no_reason` | `refused` | A release, a proposal or a declaration without its reason in words | |
+| `not_proposed` | `refused` | `series.release` or `series.put_aside` naming no standing proposal | |
+| `run_held` | `refused` | `series.release` with `go_on` while the test's run still waits for a person at its own hold | |
+| `stopped_meanwhile` | `refused` | Somebody asked for a stop while a release was being carried out. The series stays stopped, and the message says what was done | |
+| `person_only` | `refused` | An act that is a person's alone, from an agent | |
+| `agent_only` | `refused` | `series.propose` or `run.note` from a person | |
+| `reason_too_long` | `refused` | `series.propose` with a reason of more than 2000 characters | |
+| `already_proposed` | `refused` | `series.propose` while the same agent's proposal still stands | |
+| `proposal_limit` | `refused` | `series.propose` at a stop that has 20 proposals | |
+| `no_run` | `refused` | `run.judge` of a module that has no recorded run | |
 | `shutting_down` | `refused` | The control service is shutting down (see "Shutting Down"): `random.arm`, `random.start`, `random.proceed`, `random.level`, `random.mode`, `sim.start`, `shock.arm`, `start`, `proceed`, `fire`, `level`, `train` and `burst`, `srs.arm`, `start`, `proceed`, `fire` and `level`, `sine.arm`, `start`, `proceed`, `level`, `mode`, `resume`, `reverse`, `jog`, `goto` and `adjust`, `mixed.arm`, `start`, `proceed`, `level`, `mode`, `resume`, `part` and `adjust`, `twr.arm`, `start`, `proceed`, `iterate`, `play` and `level`, `explorer.start`, `steer` and `sweep`, and `recorder.start`, `arm` and `record` are refused | |
 
 `errors` and `warnings` are lists of items, `{"reason","message"}` plus whichever of `channel`
@@ -2242,8 +2276,7 @@ a reloaded page.
 
 **Heartbeat.** The service sends a WebSocket ping every `heartbeat_s` (5 s). Any inbound frame
 shows a connection is alive, and browsers answer pings on their own, so a client sends nothing
-for it. After three pings with nothing inbound, a connection is treated as gone at the next
-heartbeat. A service that was itself held up sent no ping, and holds no client silent for it.
+for it. After three heartbeats with nothing inbound, the connection is treated as gone.
 
 **When the controlling client goes.**
 
@@ -2662,20 +2695,20 @@ A series here is a signed list of tests on one article, with a policy for tailor
 
 | Method | Class | Params | Refused |
 |---|---|---|---|
-| `series.build` | person_only | `{"plan"}` | `person_only`, `not_controller`, `bad_plan` with its `problems`, `record_not_written` |
-| `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
-| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `would_stop`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
-| `series.decline` | person_only | `{"operator", "test", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `no_such_test`, `record_not_written` |
-| `series.unload` | person_only | `{"operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `series_running`, `record_not_written` |
-| `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.build` | person_only | `{"plan"}` | `person_only`, `not_controller`, `series_simulator_only`, `sequence_running`, `bad_plan` with its `problems`, `record_not_written` |
+| `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `series_in_use`, `record_altered`, `record_unreadable`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_reason`, `series_running`, `stopped_meanwhile`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `would_stop`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.decline` | person_only | `{"operator", "test", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `series_running`, `stopped_meanwhile`, `nothing_to_sign`, `no_such_test`, `record_not_written` |
+| `series.unload` | person_only | `{"operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `series_running`, `stopped_meanwhile`, `record_not_written` |
+| `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `series_running`, `stopped_meanwhile`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.status` | read | `{}` | |
 | `series.stop` | stop | `{}` | `no_series`, `not_running` |
-| `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `stopped_meanwhile`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.release` | person_only | `{"choice", "reason", "operator", "proposal", "untouched"}` | `person_only`, `not_controller`, `no_series`, `series_running`, `not_stopped`, `not_offered`, `no_reason`, `no_name`, `not_proposed`, `run_held`, `stopped_meanwhile`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.record` | read | `{"after"}`, an entry's number (0) | `no_series` |
 | `series.list` | read | `{}` | `record_unreadable` |
 | `series.read` | read | `{"test"}`, or `{}` for the series whole | `no_series`, `no_such_test` |
-| `series.propose` | note | `{"choice", "reason"}` | `agent_only`, `no_series`, `not_stopped`, `not_offered`, `no_reason`, `reason_too_long`, `already_proposed`, `proposal_limit`, `record_not_written` |
-| `series.put_aside` | person_only | `{"proposal", "operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `not_proposed`, `record_not_written` |
+| `series.propose` | note | `{"choice", "reason"}` | `agent_only`, `no_series`, `stopped_meanwhile`, `not_stopped`, `not_offered`, `no_reason`, `reason_too_long`, `already_proposed`, `proposal_limit`, `record_not_written` |
+| `series.put_aside` | person_only | `{"proposal", "operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `stopped_meanwhile`, `not_proposed`, `record_not_written` |
 | `run.judge` | read | `{"folder"}` or `{"module"}`, and `parameters` | `no_run` |
 
 Every method but `series.build`, `series.record`, `series.read`, `series.list` and `run.judge` answers the status, which the event `series.changed` also carries at
@@ -2699,12 +2732,17 @@ is refused each by name, `person_only`, and a person who does not hold the seat 
   release on to the run.
 
 `series.stop` may be anybody's and is refused only when nothing runs; a test under way gets its
-controlled stop. One asked for while a release is still stopping a held run, or going on with it, wins:
-the release is refused `stopped_meanwhile` and the series stays stopped.
+controlled stop before the stop is written down. One asked for while a release is still stopping a held run
+wins: the release is refused `stopped_meanwhile` and the series stays stopped. Once a hold is being
+acknowledged, the stop is taken right after the release.
+
+**What a refusal means.** A refusal says that nothing was done, except for `series.release` on a held run:
+the entry `release_given` is written before the run is ended or acknowledged, and a refusal after that says in
+its `message` what was done and what was not. The series then stays stopped and its hold open.
 
 **Who signs.** `operator` is the person's own name, as they type it. It is required to sign, to put a
-proposal aside and to release a stop, but for `resume`, which then carries the seat's name
-(`no_name`). The record keeps it as `by`, and the service adds `seat`, the station's name for the seat
+proposal aside and to release a stop, but for `resume` without `untouched`, which then carries the
+seat's name (`no_name`). The record keeps it as `by`, and the service adds `seat`, the station's name for the seat
 the person holds: a client cannot say that one. The service cannot know that the name typed is the
 person's.
 
@@ -2735,8 +2773,9 @@ that was edited is refused `record_altered`.
 
 - `state`: `none` (no series is loaded: every other member null, empty or 0), `unsigned`, `ready`,
   `running`, `waiting_for_signature`, `stopped`, `completed` or `ended`.
-- `name`; `digest`, what the first signature signs; `signatures`, each `{"phase", "by", "seat",
-  "at_unix", "digest"}`, `phase` `series` or `setups`.
+- `name`; `digest`, the series' own; `signatures`, each `{"phase", "by", "seat",
+  "at_unix", "digest", "void"}`, `phase` `series` or `setups`, `void` once the channel table was changed after
+  it: it stands for nothing from then on.
 - `step`, the place of the step under way or waited at, and `steps`, in order: `{"index", "step", "by",
   "state", "test", "detail"}`. `step` is `model`, `tailor`, `sign`, `check_before`, `run` or
   `check_after`; `by` who acts, `person`, `run`, `rule` or `code`; `state` `pending`, `running`, `done`,
@@ -2744,14 +2783,23 @@ that was edited is refused `record_altered`.
 - `same_person`, the words that both signatures are by one person, or null. Where the policy's
   `two_people` is not `not_required`, a second signature under the first one's name is refused
   `same_person`; capitals and spaces do not tell two names apart.
+- `takes`, the acts the service takes from a person in control as the series stands, by their methods'
+  names after `series.`: one that is not there is refused. On a hardware station `build`, `load`, `sign`,
+  `start` and every release but `end` are refused as well.
+- `run_id`, the station's run that the series made for the step under way or holds, or null.
+- `outcome`, what the series came to, in the words of its record, null while it goes on.
+- `untouched`, a person's word that nobody has touched the setup since the model was measured,
+  `{"by", "reason"}`, or null.
 - `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
 - `model`, the content hash of the article model in use.
 - `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms", "would_stop",
   "sheet", "not_shown"}`. `would_stop` is what the service already knows, with nothing measured, that
   would stop the series, each `{"test", "reason", "message"}`, `test` null for the whole series: every
-  error and warning `mimo_random.setup` gives for a test's setup, and a stored model that is not the one
-  named or that a test cannot start from. While there is any, `series.sign` is refused `would_stop`
-  with the list in `detail`. It is judged again when the channel table or the station changes. `sheet` is what a person reads: every test still to run with its specification, level in
+  error and warning `mimo_random.setup` gives for a test's setup, a stored model that is not the one
+  named or that a test cannot start from, a hold on a test's channels or model that nobody answered
+  (`open_hold`), and a recipe nobody can judge a run by (the reasons of `sequence.load`). While there is any, `series.sign` is refused `would_stop`
+  with the list in `detail`. It is judged again when the channel table or the station changes, and every 5 seconds while there is any.
+  `sheet` is what a person reads: the channel table with what each channel ends a run at (`table`); every test still to run with its specification, level in
   engineering units, band, times, alarm and abort lines, limits, drives, start and pass conditions; the
   policy and its limits; what always stops the series; what only a measurement can tell; the check's gates; the terms the file does not
   state; and the author's own text apart, as notes. The service makes its words from the values it
@@ -2763,7 +2811,10 @@ that was edited is refused `record_altered`.
   test at its start, `{"term", "value", "test", "words"}`, `test` null for a term of the whole series.
   `words` are the ones being signed: a client shows them as they are and writes none of its own.
   `series.sign` sends the `digest` back.
-- `stop`, while stopped: `{"rule", "step", "test", "why", "saw", "choices", "proposals"}`. `rule` is a rule of
+- `stop`, while stopped: `{"rule", "step", "test", "why", "asked_by", "saw", "choices", "proposals"}`.
+  `asked_by` is who asked for the stop that ended the step, null when nobody did. For a check, `saw.decided`
+  is the reading its verdict was made on, `{"by", "value", "center_hz", "channel", "gauge"}`, `channel` and `gauge` null when it is
+  all gauges together (`modelDecided`). `rule` is a rule of
   `docs/series.md`, `why` its reasons in words, `saw` what the step answered, whole, `choices` the releases
   that may be sent, the most cautious first, and `proposals` what agents propose, `{"seq", "by",
   "at_unix", "choice", "reason"}`.

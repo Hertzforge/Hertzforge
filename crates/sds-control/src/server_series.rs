@@ -28,14 +28,16 @@ use crate::series::{
     When,
 };
 use crate::series_parts::SeriesParts;
-use crate::series_record::{settled, SeriesRecord};
+use crate::series_record::{settled, Opened, SeriesRecord};
 use crate::session::ConnId;
 use hertzforge_article_model::ledger::{Entry, Ledger};
 use hertzforge_article_model::ArticleModel;
 use hertzforge_mimo_random::service::CHECK_BURST_S;
 use serde_json::{json, Map, Value};
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -57,6 +59,10 @@ const MODULE: &str = "mimo_random";
 const LOOK: Duration = Duration::from_millis(100);
 /// How long a run's record may take to end after the run, and a held run to stop.
 const ENDS: Duration = Duration::from_secs(30);
+/// How long a check may take from its start to its reading: ten times what its burst plays.
+const CHECKS: Duration = Duration::from_secs(10 * CHECK_BURST_S as u64);
+/// How often what would stop a series that waits to be signed is looked at again.
+const AHEAD: Duration = Duration::from_secs(5);
 /// The most saved series a status names.
 const SAVED: usize = 50;
 /// The folders looked into for prepared series, at most.
@@ -66,11 +72,26 @@ const LOOKED: usize = 5000;
 #[derive(Default)]
 pub(super) struct Slot {
     loaded: Option<Loaded>,
+    /// Another time than [`CHECKS`] for a check, given by a test.
+    check_limit: Option<Duration>,
+    /// The most a run may start in whatever the rules allow, given by a test.
+    start_limit: Option<Start>,
 }
 
 struct Loaded {
     runner: Runner,
-    record: SeriesRecord,
+    /// Written on threads that may wait and never with the slot locked: where both are held,
+    /// the record is locked first.
+    record: Arc<Mutex<SeriesRecord>>,
+    /// The record's folder.
+    folder: PathBuf,
+    /// The writes of the record that nobody waits for.
+    writing: usize,
+    /// While a person's act is written: who asked for a stop since. It is taken once the act
+    /// is in the record or refused.
+    acting: Option<Vec<Actor>>,
+    /// Somebody looks at `ahead` again from time to time.
+    watched: bool,
     /// The folder it was prepared in.
     prepared: PathBuf,
     /// The person whose connection its calls are made on.
@@ -108,6 +129,44 @@ struct Held {
 }
 
 impl Loaded {
+    fn new(runner: Runner, record: SeriesRecord, prepared: PathBuf, levels: Vec<Value>) -> Loaded {
+        Loaded {
+            runner,
+            folder: record.folder().to_owned(),
+            record: Arc::new(Mutex::new(record)),
+            writing: 0,
+            acting: None,
+            watched: false,
+            prepared,
+            owner: None,
+            lease: None,
+            pages: Vec::new(),
+            working: false,
+            held: None,
+            stop: watch::channel(false).0,
+            releasing: None,
+            sheet: None,
+            ahead: None,
+            levels,
+        }
+    }
+
+    /// Take the stops asked for while a person's act was written. The act came first.
+    /// `true` when one of them is news to the record.
+    fn take_stops(&mut self, now: f64) -> bool {
+        let had = self.runner.decisions().len();
+        for by in self.acting.take().unwrap_or_default() {
+            if self.runner.stop(&by, now) == StopAnswer::NotRunning
+                && self.releasing.is_some()
+                && self.runner.stopped().is_some()
+            {
+                self.runner.stop_release(&by, now);
+                self.releasing = Some(true);
+            }
+        }
+        self.runner.decisions().len() > had
+    }
+
     /// Whether only the series may act on the station.
     fn guards(&self) -> bool {
         let at_check = self.held.as_ref().is_some_and(|h| h.live)
@@ -137,13 +196,111 @@ fn by_rule(r: Refused) -> MethodError {
 }
 
 fn no_series() -> MethodError {
-    refused("no_series", "No series is loaded (series.load).")
+    refused(
+        "no_series",
+        "No series is loaded. Load one on the Series board first.",
+    )
 }
 
 fn not_recorded(why: String) -> MethodError {
     refused(
         "record_not_written",
         format!("The series' record could not be written, so nothing was done: {why}."),
+    )
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Why a check has no reading.
+enum NoCheck {
+    /// Its run ended before one was taken.
+    Ended {
+        how: String,
+        why: String,
+    },
+    Failed(String),
+}
+
+impl From<String> for NoCheck {
+    fn from(why: String) -> NoCheck {
+        NoCheck::Failed(why)
+    }
+}
+
+/// What a release does to the held run before it is carried out.
+#[derive(Debug, Clone, Copy)]
+enum First {
+    End,
+    Acknowledge,
+}
+
+impl First {
+    fn words(self) -> &'static str {
+        match self {
+            First::End => "the held run is ended.",
+            First::Acknowledge => "the check it holds at is acknowledged.",
+        }
+    }
+}
+
+/// A series read and checked, of which nothing is written yet.
+struct Ready {
+    runner: Runner,
+    levels: Vec<Value>,
+    source: Source,
+}
+
+enum Source {
+    /// The folder of the saved series, and the one this was prepared in.
+    Prepared(PathBuf, PathBuf),
+    /// Taken up again, and by whom.
+    Saved(Box<Opened>, Actor),
+}
+
+impl Ready {
+    fn written(self) -> Result<Loaded, String> {
+        let now = now_unix();
+        let (record, prepared) = match self.source {
+            Source::Prepared(root, prepared) => (
+                SeriesRecord::create(&root, &self.runner, &prepared, now)?,
+                prepared,
+            ),
+            Source::Saved(opened, by) => {
+                let Opened {
+                    mut record,
+                    prepared,
+                    ..
+                } = *opened;
+                record.save_after(Some(("resumed", json!({"by": by}))), &self.runner, now)?;
+                (record, prepared)
+            }
+        };
+        Ok(Loaded::new(self.runner, record, prepared, self.levels))
+    }
+}
+
+fn stopped_meanwhile(more: &str) -> MethodError {
+    refused(
+        "stopped_meanwhile",
+        format!(
+            "Somebody asked for a stop while the release was being carried out, so the series \
+             stays stopped. Release it again if it is to go on. {more}"
+        )
+        .trim_end(),
+    )
+}
+
+/// A hold that stands on what a test uses (`why`), as what would stop the series.
+fn open_hold(why: &str) -> (String, String) {
+    (
+        "open_hold".to_owned(),
+        format!(
+            "An earlier hold still waits for a person: {} Answer it on the MIMO Random screen: \
+             load the model there, start, and acknowledge the check with your name.",
+            why.trim()
+        ),
     )
 }
 
@@ -261,10 +418,7 @@ fn signer(
             who: Actor::Person(name.to_owned()),
             ..seat
         }),
-        _ if required => Err(refused(
-            "no_name",
-            "Say who you are: type your own name (\"operator\").",
-        )),
+        _ if required => Err(refused("no_name", "Say who you are: type your own name.")),
         _ => Ok(seat),
     }
 }
@@ -280,6 +434,12 @@ fn rest_words(
         State::WaitingForSignature => (
             "waits for a signature",
             "Every test is tailored. A person reads the exact setups and signs them.".to_owned(),
+        ),
+        State::Unsigned => (
+            "waits for a signature",
+            "The channel table is not as it was signed. A person reads the series and signs it \
+             again."
+                .to_owned(),
         ),
         State::Stopped => ("stopped", why.unwrap_or_default()),
         State::Completed => ("is complete", "Every step is done.".to_owned()),
@@ -310,10 +470,7 @@ fn untouched_of(params: &Map<String, Value>) -> Result<Option<String>, MethodErr
 
 impl Service {
     fn series_slot(&self) -> std::sync::MutexGuard<'_, Slot> {
-        match self.series.lock() {
-            Ok(s) => s,
-            Err(p) => p.into_inner(),
-        }
+        lock(&self.series)
     }
 
     /// Give the service what finds models and tailors tests, in place of the stand-in.
@@ -322,6 +479,20 @@ impl Service {
             Ok(mut p) => *p = parts,
             Err(p) => *p.into_inner() = parts,
         }
+    }
+
+    /// How long a check of a series may take, for a test.
+    pub fn set_series_check_limit(&self, most: Duration) {
+        self.series_slot().check_limit = Some(most);
+    }
+
+    /// A lower start than the rules allow, for a test: a run in a higher one does not go on.
+    pub fn set_series_start_limit(&self, most: Start) {
+        self.series_slot().start_limit = Some(most);
+    }
+
+    fn series_check_limit(&self) -> Duration {
+        self.series_slot().check_limit.unwrap_or(CHECKS)
     }
 
     fn series_parts(&self) -> Arc<dyn SeriesParts> {
@@ -352,7 +523,7 @@ impl Service {
                     s["to_sign"]["sheet"] = sheet;
                     s["to_sign"]["not_shown"] = not_shown;
                 }
-                s["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
+                s["folder"] = json!(l.folder.file_name().map(|n| n.to_string_lossy()));
                 let levels = l
                     .levels
                     .iter()
@@ -362,6 +533,8 @@ impl Service {
                     t["levels"] = levels;
                 }
                 s["check_s"] = json!(CHECK_BURST_S);
+                s["run_id"] = json!(l.held.as_ref().map(|h| &h.run_id));
+                s["takes"] = json!(l.runner.takes(l.guards()));
                 s
             }
             None => json!({
@@ -370,6 +543,7 @@ impl Service {
                 "stop": null, "to_sign": null, "started_unix": null, "started_by": null,
                 "signatures": [], "folder": null, "given": null,
                 "tests": [], "outcome": null, "same_person": null, "check_s": CHECK_BURST_S,
+                "run_id": null, "takes": ["build", "load"],
             }),
         }
     }
@@ -466,21 +640,23 @@ impl Service {
             }),
             _ => Err(refused(
                 "not_controller",
-                format!("{what} takes the seat: claim it first (session.claim)."),
+                format!(
+                    "{what} is done by the person in control of the station. Take control first."
+                ),
             )),
         }
     }
 
     /// Wait for the task that carried steps out to finish when the series no longer runs: it
-    /// may still be stopping a held run.
+    /// may still be stopping a held run, or writing the record.
     async fn series_at_rest(&self) -> Result<(), MethodError> {
         let until = Instant::now() + 2 * ENDS;
         loop {
-            let ending = self
-                .series_slot()
-                .loaded
-                .as_ref()
-                .is_some_and(|l| l.working && l.runner.state() != State::Running);
+            let ending = self.series_slot().loaded.as_ref().is_some_and(|l| {
+                l.writing > 0
+                    || l.acting.is_some()
+                    || (l.working && l.runner.state() != State::Running)
+            });
             if !ending {
                 return Ok(());
             }
@@ -496,7 +672,7 @@ impl Service {
     /// `series.load`: the series prepared in a folder (`path`), or one that was saved
     /// (`resume`, its folder's name).
     pub(super) async fn series_load(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
@@ -507,19 +683,19 @@ impl Service {
         if let Some(l) = self.series_slot().loaded.as_ref().filter(|l| l.guards()) {
             // One stopped at a check keeps its run held, and a stop is refused to it.
             let message = if l.runner.stopped().is_some() {
-                "A series is stopped with its test's run held. Release it (series.release), for \
-                 example with \"end\", before loading another."
+                "A series is stopped with its test's run held. Release the stop first, for example \
+                 with End the Series, and then load another."
             } else {
-                "A series is under way; stop it (series.stop) before loading another."
+                "A series is under way. Stop it with Stop the Series, and then load another."
             };
             return Err(refused("series_running", message));
         }
         self.series_may_run().await?;
         let path = protocol::named_str(params, "path")?.map(str::to_owned);
         let resume = protocol::named_str(params, "resume")?.map(str::to_owned);
-        let loaded = match (path, resume) {
+        let ready = match (path, resume) {
             (Some(path), None) => self.series_new(&path).await?,
-            (None, Some(name)) => self.series_resumed(&name, &by.who).await?,
+            (None, Some(name)) => self.series_resumed(&name, by.who).await?,
             _ => {
                 return Err(MethodError::bad_params(
                     "path",
@@ -529,7 +705,16 @@ impl Service {
             }
         };
         self.series_person(conn, "Loading a series").await?;
-        self.series_slot().loaded = Some(loaded);
+        // Nothing is written before here, and nothing is refused after it.
+        let svc = self.clone();
+        read(move || {
+            let loaded = ready.written()?;
+            svc.series_slot().loaded = Some(loaded);
+            Ok(())
+        })
+        .await
+        .and_then(|r| r)
+        .map_err(not_recorded)?;
         self.series_show().await;
         self.series_changed();
         Ok(self.series_status())
@@ -537,7 +722,8 @@ impl Service {
 
     /// Work out what a person is shown of what waits to be signed. `false` when it is not what
     /// was shown before.
-    async fn series_show(&self) -> bool {
+    async fn series_show(self: &Arc<Self>) -> bool {
+        self.series_retable().await;
         let of = |s: &Slot| {
             let r = &s.loaded.as_ref()?.runner;
             Some((r.clone(), r.due()?))
@@ -545,13 +731,8 @@ impl Service {
         let Some((runner, digest)) = of(&self.series_slot()) else {
             return true;
         };
-        let (ahead, open) = self.series_ahead(&runner).await;
-        let sheet = self.series_sheet(&runner).await.map(|mut s| {
-            if let Some(lines) = s["model"].as_array_mut() {
-                lines.extend(open.map(Value::from));
-            }
-            s
-        });
+        let ahead = self.series_ahead(&runner).await;
+        let sheet = self.series_sheet(&runner).await;
         let mut slot = self.series_slot();
         if of(&slot).map(|(_, d)| d).as_ref() != Some(&digest) {
             return false;
@@ -559,22 +740,164 @@ impl Service {
         let Some(l) = slot.loaded.as_mut() else {
             return false;
         };
+        let watch = !ahead.is_empty() && !std::mem::replace(&mut l.watched, true);
         l.ahead = Some((digest.clone(), ahead));
         let now = Some((digest, sheet));
         let same = l.sheet == now;
         l.sheet = now;
+        drop(slot);
+        if watch {
+            tokio::spawn(Service::series_watch(Arc::downgrade(self)));
+        }
         same
+    }
+
+    /// Look again at what would stop the series for as long as there is something: a hold is
+    /// answered on another screen, and the analysis service comes back, without a word here.
+    ///
+    /// Boxed, because what it looks with starts it.
+    fn series_watch(of: Weak<Service>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            loop {
+                tokio::time::sleep(AHEAD).await;
+                let Some(svc) = of.upgrade() else { return };
+                let stops = |s: &Slot| {
+                    let l = s.loaded.as_ref()?;
+                    let digest = l.runner.due()?;
+                    let (_, a) = l.ahead.as_ref().filter(|(d, _)| *d == digest)?;
+                    Some(a.clone())
+                };
+                let was = stops(&svc.series_slot()).filter(|a| !a.is_empty());
+                if was.is_some() {
+                    svc.series_look_ahead().await;
+                    if stops(&svc.series_slot()) != was {
+                        svc.series_changed();
+                    }
+                } else {
+                    if let Some(l) = svc.series_slot().loaded.as_mut() {
+                        l.watched = false;
+                    }
+                    return;
+                }
+            }
+        })
+    }
+
+    /// The channel table as the signatures cover it: every row that is on, and every other one a
+    /// test names.
+    async fn series_table(&self, runner: &Runner) -> Value {
+        let mut used: Vec<u64> = Vec::new();
+        for t in &runner.given().tests {
+            let lists = t.setup["channels"].as_object().into_iter().flatten();
+            let named = lists.filter_map(|(_, v)| v.as_array()).flatten();
+            used.extend(named.filter_map(|c| c["channel"].as_u64()));
+        }
+        let inner = self.inner.lock().await;
+        let rows = inner.table.table.channels.iter();
+        let rows = rows.filter(|c| c.enabled || used.contains(&u64::from(c.index)));
+        let rows: Value = rows.map(table_row).collect();
+        // As a file gives it back, so that a restart does not change it.
+        settled(rows.clone()).unwrap_or(rows)
+    }
+
+    /// Hold the series to the channel table as it is now ([`Runner::set_table`]).
+    async fn series_retable(self: &Arc<Self>) {
+        let runner = self.series_slot().loaded.as_ref().map(|l| l.runner.clone());
+        let Some(runner) = runner else { return };
+        let table = self.series_table(&runner).await;
+        let said = {
+            let mut slot = self.series_slot();
+            let Some(l) = slot.loaded.as_mut().filter(|l| l.acting.is_none()) else {
+                return;
+            };
+            let had = l.runner.decisions().len();
+            l.runner.set_table(table, now_unix());
+            l.runner.decisions().len() > had
+        };
+        if said {
+            if let Err(e) = self.series_save().await {
+                eprintln!("series record: {e}");
+            }
+        }
+    }
+
+    /// Why a step may not drive now though it is signed: another kind of station, or another
+    /// channel table. Asked right before and right after a run is started.
+    async fn series_not_as_signed(&self) -> Result<(), String> {
+        self.series_may_run().await.map_err(|e| e.message)?;
+        let runner = self.series_slot().loaded.as_ref().map(|l| l.runner.clone());
+        let Some(runner) = runner else {
+            return Err("No series is loaded.".into());
+        };
+        if self.series_table(&runner).await == *runner.table() {
+            Ok(())
+        } else {
+            Err("The channel table is not as it was signed, so nothing more was driven.".into())
+        }
+    }
+
+    /// Write the series as it is now, after whatever is being written.
+    async fn series_save(self: &Arc<Self>) -> Result<(), String> {
+        let record = self.series_slot().loaded.as_ref().map(|l| l.record.clone());
+        let Some(record) = record else { return Ok(()) };
+        let svc = self.clone();
+        read(move || {
+            let mut kept = lock(&record);
+            let runner = {
+                let slot = svc.series_slot();
+                match slot.loaded.as_ref() {
+                    Some(l) if Arc::ptr_eq(&l.record, &record) => l.runner.clone(),
+                    // Put down or taken up again meanwhile, with all of it written.
+                    _ => return Ok(()),
+                }
+            };
+            kept.save(&runner, now_unix())
+        })
+        .await
+        .and_then(|r| r)
+    }
+
+    /// [`Self::series_save`] with nobody waiting for it: what it writes has been done already.
+    fn series_save_later(self: &Arc<Self>) {
+        let record = match self.series_slot().loaded.as_mut() {
+            Some(l) => {
+                l.writing += 1;
+                l.record.clone()
+            }
+            None => return,
+        };
+        let svc = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = svc.series_save().await {
+                eprintln!("series record: {e}");
+            }
+            if let Some(l) = svc.series_slot().loaded.as_mut() {
+                if Arc::ptr_eq(&l.record, &record) {
+                    l.writing -= 1;
+                }
+            }
+        });
     }
 
     /// The channel table or the station changed: judge again what would stop the series, so a
     /// person who has put it right can sign. The sheet somebody may have read stays as it was
     /// read, and [`Self::series_sign`] tells them when it no longer holds; one that could not
     /// be shown was read by nobody and is made again.
-    pub(super) async fn series_station_changed(&self) {
+    pub(super) async fn series_station_changed(self: &Arc<Self>) {
+        {
+            let _one = self.series_acts.lock().await;
+            self.series_retable().await;
+        }
+        self.series_look_ahead().await;
+        self.series_changed();
+    }
+
+    async fn series_look_ahead(self: &Arc<Self>) {
         let of = |s: &Slot| {
             let l = s.loaded.as_ref()?;
-            let unread = !matches!(l.sheet, Some((_, Ok(_))));
-            Some((l.runner.clone(), l.runner.due()?, unread))
+            let digest = l.runner.due()?;
+            let unread = !matches!(&l.sheet, Some((d, Ok(_))) if *d == digest);
+            Some((l.runner.clone(), digest, unread))
         };
         let Some((runner, digest, unread)) = of(&self.series_slot()) else {
             return;
@@ -582,22 +905,27 @@ impl Service {
         if unread {
             self.series_show().await;
         } else {
-            let (ahead, _) = self.series_ahead(&runner).await;
+            let ahead = self.series_ahead(&runner).await;
             let mut slot = self.series_slot();
             if of(&slot).map(|(_, d, _)| d).as_ref() != Some(&digest) {
                 return;
             }
+            let mut watch = false;
             if let Some(l) = slot.loaded.as_mut() {
+                watch = !ahead.is_empty() && !std::mem::replace(&mut l.watched, true);
                 l.ahead = Some((digest, ahead));
             }
+            drop(slot);
+            if watch {
+                tokio::spawn(Service::series_watch(Arc::downgrade(self)));
+            }
         }
-        self.series_changed();
     }
 
     /// What is known before anything is measured that would stop the series, each
-    /// `{"test", "reason", "message"}`; and, in words, a check of its model that still waits
-    /// for a person. [`Self::series_begin`] judges by the same rules when a test's turn comes.
-    async fn series_ahead(&self, runner: &Runner) -> (Vec<Value>, Option<String>) {
+    /// `{"test", "reason", "message"}`. [`Self::series_begin`] judges by the same rules when a
+    /// test's turn comes.
+    async fn series_ahead(&self, runner: &Runner) -> Vec<Value> {
         let given = runner.given();
         let mut out = Vec::new();
         let hash = match (runner.model_hash(), &given.model) {
@@ -638,14 +966,29 @@ impl Service {
                 }
             }
         }
-        let mut open = None;
         for i in runner.to_show() {
             let (test, kept) = (&given.tests[i], runner.kept(i));
             let raw = kept.map_or(&test.setup, |k| &k.tailored.setup);
             let named = |(reason, message): (String, String)| json!({"test": test.name, "reason": reason, "message": message});
+            if let Some(why) = self.series_not_the_issued(test).await {
+                out.push(named((why.0.to_owned(), why.1)));
+            }
+            for (reason, message) in self.series_not_judged(test).await {
+                out.push(named((reason.to_owned(), message)));
+            }
             let (found, checked) = self.series_setup_stops(raw).await;
             out.extend(found.into_iter().map(named));
-            let (Some((setup, ctx)), Some(folder)) = (checked, &folder) else {
+            let Some((setup, ctx)) = checked else {
+                continue;
+            };
+            let (root, of, on) = (self.opts.data_root.clone(), setup.clone(), ctx.clone());
+            let held = read(move || crate::mimo::adapter::held_on(&root, None, &of, &on)).await;
+            out.extend(
+                held.unwrap_or_else(|e| vec![e])
+                    .into_iter()
+                    .map(|w| named(open_hold(&w))),
+            );
+            let Some(folder) = &folder else {
                 continue;
             };
             let asked = params([
@@ -687,16 +1030,61 @@ impl Service {
                 let word = |k: &str| refusal[k].as_str().unwrap_or_default().to_owned();
                 out.push(named((word("reason"), word("message"))));
             }
+            // Those of the model, wherever it was measured.
             let ledger = &seen["ledger"];
-            if !ledger["open_hold"].is_null() || !ledger["problem"].is_null() {
-                open = Some(
-                    "An earlier check of this model still waits for a person, so the first check \
-                     of this series stops it for a person too."
-                        .to_owned(),
-                );
+            let holds = ledger["open_holds"].as_array().into_iter().flatten();
+            let whys = holds.filter_map(|h| h["why"].as_str());
+            for w in whys.chain(ledger["problem"].as_str()) {
+                let hold = named(open_hold(w));
+                if !out.contains(&hold) {
+                    out.push(hold);
+                }
             }
         }
-        (out, open)
+        out
+    }
+
+    /// Why nobody could judge a run of `test` by its recipes: found now, and not once the
+    /// article has had the run.
+    async fn series_not_judged(
+        &self,
+        test: &crate::series::given::Test,
+    ) -> Vec<(&'static str, String)> {
+        let provider = self.confirm_provider();
+        let mut out = Vec::new();
+        for r in &test.recipes {
+            let step = r.step();
+            if r.name == judgment::RECIPE {
+                if let Err(e) = judgment::Terms::read(&r.parameters) {
+                    out.push((
+                        "confirm_parameter_unknown",
+                        format!("Its pass conditions cannot be read: {e}"),
+                    ));
+                }
+                continue;
+            }
+            let found = match provider.as_ref().filter(|p| p.knows(&step.name)) {
+                Some(p) => p.check(&step).await,
+                None => Err("nothing here carries it out".into()),
+            };
+            let nobody = |why: String| {
+                format!(
+                    "Nobody can judge its run by the recipe {}: {why}",
+                    step.name
+                )
+            };
+            match found {
+                // The run is this series' own, and is still to come.
+                Ok(found) => out.extend(
+                    found
+                        .into_iter()
+                        .filter(|(reason, _)| *reason != "no_run_to_confirm")
+                        .map(|(reason, why)| (reason, nobody(why))),
+                ),
+                Err(why) => out.push(("no_confirm_provider", nobody(format!("{why}.")))),
+            }
+        }
+        out
     }
 
     /// What `mimo_random.setup` would say of `raw` that keeps a series from starting it, each
@@ -756,7 +1144,6 @@ impl Service {
             })
             .await
             .map_err(bad)?;
-            let places = self.series_places(raw).await;
             let shown = sheet::Shown {
                 setup: &setup,
                 curves: &curves.map_err(bad)?,
@@ -766,39 +1153,9 @@ impl Service {
                     u.map_or_else(String::new, |(_, u)| u.clone())
                 },
             };
-            let mut test = sheet::of_test(given, i, kept, &shown);
-            test["places"] = places;
-            tests.push(test);
+            tests.push(sheet::of_test(given, i, kept, &shown));
         }
-        Ok(sheet::whole(runner.given(), tests))
-    }
-
-    /// Where the channel table has each channel of `setup` now. A setup holds its reference and
-    /// its limits by channel, and a person signs them by place.
-    async fn series_places(&self, setup: &Value) -> Value {
-        let inner = self.inner.lock().await;
-        let used = setup["channels"]
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.values());
-        let mut used: Vec<u64> = used
-            .filter_map(Value::as_array)
-            .flatten()
-            .filter_map(|c| c["channel"].as_u64())
-            .collect();
-        used.sort_unstable();
-        used.dedup();
-        let rows = &inner.table.table.channels;
-        used.into_iter()
-            .map(|c| {
-                let row = rows.iter().find(|r| u64::from(r.index) == c);
-                let at = row.and_then(|r| {
-                    let node = r.analysis.node?;
-                    Some(format!("{node}{}", r.analysis.direction.as_str()))
-                });
-                json!({"channel": c, "place": at})
-            })
-            .collect()
+        Ok(sheet::whole(runner.given(), runner.table(), tests))
     }
 
     /// A series is carried out on the simulator, and never beside a sequence.
@@ -813,7 +1170,7 @@ impl Service {
         if self.sequence_runs() {
             return Err(refused(
                 "sequence_running",
-                "A sequence is under way; stop it (sequence.stop) first.",
+                "A sequence is under way. Stop it first.",
             ));
         }
         Ok(())
@@ -829,6 +1186,7 @@ impl Service {
         use crate::series_build::{self as build, Model, Plan};
         MethodError::only_params(params, &["plan"])?;
         self.series_person(conn, "Building a series").await?;
+        self.series_may_run().await?;
         let mut raw = params.get("plan").cloned().unwrap_or(Value::Null);
         let one = |step, reason, message: String| {
             not_built(&[Problem {
@@ -930,7 +1288,7 @@ impl Service {
         Ok(json!({"path": path}))
     }
 
-    async fn series_new(&self, path: &str) -> Result<Loaded, MethodError> {
+    async fn series_new(&self, path: &str) -> Result<Ready, MethodError> {
         let prepared = crate::series_build::folder_named(&self.opts.data_root, path);
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
         if !seat_protected::inside_roots(&prepared, &roots) {
@@ -966,33 +1324,17 @@ impl Service {
             .await
             .and_then(|r| r)
             .map_err(|e| one("series_unreadable", format!("It cannot be read: {e}.")))?;
-        let runner = Runner::new(&raw).map_err(|p| bad_series(&p))?;
+        let mut runner = Runner::new(&raw).map_err(|p| bad_series(&p))?;
         let problems = self.series_problems(&runner).await;
         if !problems.is_empty() {
             return Err(bad_series(&problems));
         }
         let levels = self.series_levels(&runner).await;
-        let (root, at) = (self.series_root(), prepared.clone());
-        let (runner, record) = read(move || {
-            let record = SeriesRecord::create(&root, &runner, &at, now_unix());
-            (runner, record)
-        })
-        .await
-        .map_err(not_recorded)?;
-        Ok(Loaded {
+        runner.set_table(self.series_table(&runner).await, now_unix());
+        Ok(Ready {
             runner,
-            record: record.map_err(not_recorded)?,
-            prepared,
-            owner: None,
-            lease: None,
-            pages: Vec::new(),
-            working: false,
-            held: None,
-            stop: watch::channel(false).0,
-            releasing: None,
-            sheet: None,
-            ahead: None,
             levels,
+            source: Source::Prepared(self.series_root(), prepared),
         })
     }
 
@@ -1011,7 +1353,7 @@ impl Service {
         all
     }
 
-    async fn series_resumed(&self, name: &str, by: &Actor) -> Result<Loaded, MethodError> {
+    async fn series_resumed(&self, name: &str, by: Actor) -> Result<Ready, MethodError> {
         let mut parts = Path::new(name).components();
         if !matches!(
             (parts.next(), parts.next()),
@@ -1019,38 +1361,62 @@ impl Service {
         ) {
             return Err(MethodError::bad_params(
                 "resume",
-                "\"resume\" is the name of a saved series' folder (series.list has them).",
+                "\"resume\" is the name of a saved series' folder, as the list of saved series has it.",
             ));
         }
         let folder = self.series_root().join(name);
-        let opened = read(move || SeriesRecord::open(&folder))
-            .await
-            .map_err(|e| refused("record_unreadable", e))?
-            .map_err(|e| refused(e.reason, e.message))?;
+        // This service's own hold on it, when it is the one loaded.
+        let mine = {
+            let slot = self.series_slot();
+            let l = slot.loaded.as_ref().filter(|l| l.folder == folder);
+            l.map(|l| l.record.clone())
+        };
+        let opened = read(move || {
+            let mine = mine.map(|r| lock(&r).in_use());
+            SeriesRecord::open(&folder, mine)
+        })
+        .await
+        .map_err(|e| refused("record_unreadable", e))?
+        .map_err(|e| refused(e.reason, e.message))?;
         let now = now_unix();
         let mut runner = Runner::restore(&opened.state, now).map_err(|p| bad_series(&p))?;
         runner.interrupted(now);
+        runner.set_table(self.series_table(&runner).await, now);
+        // The reading of a check that the restart cut off is not in the series: its hold is.
+        for why in self.series_open_holds(&runner, &opened.prepared).await {
+            runner.say_at_stop(&why);
+        }
         let levels = self.series_levels(&runner).await;
-        let mut record = opened.record;
-        record
-            .append("resumed", json!({"by": by}), now)
-            .and_then(|()| record.save(&runner, now))
-            .map_err(not_recorded)?;
-        Ok(Loaded {
+        Ok(Ready {
             runner,
-            record,
-            prepared: opened.prepared,
-            owner: None,
-            lease: None,
-            pages: Vec::new(),
-            working: false,
-            held: None,
-            stop: watch::channel(false).0,
-            releasing: None,
-            sheet: None,
-            ahead: None,
             levels,
+            source: Source::Saved(Box::new(opened), by),
         })
+    }
+
+    /// The holds that stand on what the tests still to run use, in words.
+    async fn series_open_holds(&self, runner: &Runner, prepared: &Path) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for i in runner.to_show() {
+            let kept = runner.kept(i);
+            let raw = kept.map_or(&runner.given().tests[i].setup, |k| &k.tailored.setup);
+            let Ok((setup, _, _, ctx)) = self.mimo_check(raw).await else {
+                continue;
+            };
+            let (root, parts) = (self.opts.data_root.clone(), self.series_parts());
+            let (at, hash) = (prepared.to_owned(), runner.model_hash().map(str::to_owned));
+            let found = read(move || {
+                let model = hash.and_then(|h| parts.model(&at, &h).ok());
+                crate::mimo::adapter::held_on(&root, model.as_deref(), &setup, &ctx)
+            });
+            for w in found.await.unwrap_or_else(|e| vec![e]) {
+                let (_, words) = open_hold(&w);
+                if !out.contains(&words) {
+                    out.push(words);
+                }
+            }
+        }
+        out
     }
 
     /// What the runner cannot see for itself: that this service carries the tests out, and
@@ -1075,45 +1441,53 @@ impl Service {
                 );
                 continue;
             }
-            let curves = match self.series_setup(&t.setup).await {
-                Ok((setup, names)) => read(move || {
-                    crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c))
-                })
-                .await
-                .and_then(|r| r),
-                Err(e) => Err(e),
-            };
-            match curves {
-                Err(e) => say(
-                    "setup_not_read",
-                    format!("{}'s setup cannot be read: {e}.", t.name),
-                ),
-                Ok(curves) => {
-                    let same = curves.len() == t.issued.len()
-                        && curves.iter().all(|c| {
-                            t.issued.iter().any(|w| {
-                                w.gauge == c.gauge
-                                    && w.frequency_hz == c.frequency_hz
-                                    && w.psd
-                                        .iter()
-                                        .zip(&c.psd)
-                                        .all(|(a, b)| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()))
-                            })
-                        });
-                    if !same {
-                        say(
-                            "issued_not_the_reference",
-                            format!(
-                                "{}'s issued reference is not the one its setup plays, gauge by \
-                                 gauge and line by line.",
-                                t.name
-                            ),
-                        );
-                    }
-                }
+            if let Some((reason, message)) = self.series_not_the_issued(t).await {
+                say(reason, message);
             }
         }
         out
+    }
+
+    /// Whether the reference `t`'s setup plays, at the gauges the channel table has now, is not
+    /// the issued one.
+    async fn series_not_the_issued(
+        &self,
+        t: &crate::series::given::Test,
+    ) -> Option<(&'static str, String)> {
+        let curves = match self.series_setup(&t.setup).await {
+            Ok((setup, names)) => read(move || {
+                crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c))
+            })
+            .await
+            .and_then(|r| r),
+            Err(e) => Err(e),
+        };
+        let curves = match curves {
+            Ok(c) => c,
+            Err(e) => {
+                let message = format!("{}'s setup cannot be read: {e}.", t.name);
+                return Some(("setup_not_read", message));
+            }
+        };
+        let same = curves.len() == t.issued.len()
+            && curves.iter().all(|c| {
+                t.issued.iter().any(|w| {
+                    w.gauge == c.gauge
+                        && w.frequency_hz == c.frequency_hz
+                        && w.psd
+                            .iter()
+                            .zip(&c.psd)
+                            .all(|(a, b)| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()))
+                })
+            });
+        (!same).then(|| {
+            let message = format!(
+                "{}'s issued reference is not the one its setup plays, gauge by gauge and line by \
+                 line.",
+                t.name
+            );
+            ("issued_not_the_reference", message)
+        })
     }
 
     /// A setup as a run reads it, and each channel's gauge by the channel table.
@@ -1166,39 +1540,86 @@ impl Service {
     ) -> Result<(), MethodError> {
         self.series_person(conn, what).await?;
         let lease = self.inner.lock().await.session.lease_of(conn.id);
-        let work = {
-            let mut slot = self.series_slot();
-            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
-            if l.releasing == Some(true) {
-                return Err(refused(
-                    "stopped_meanwhile",
-                    "Somebody asked for a stop while the release was being carried out, so the \
-                     series stays stopped. Release it again if it is to go on.",
-                ));
-            }
-            let now = now_unix();
-            let mut after = l.runner.clone();
-            act(&mut after, now).map_err(by_rule)?;
-            l.record.save(&after, now).map_err(not_recorded)?;
-            l.runner = after;
-            l.owner = Some(conn.clone());
-            l.lease = lease;
-            l.pages.clear();
-            let work = l.runner.state() == State::Running && !l.working;
-            if work {
-                l.working = true;
-                l.stop.send_replace(false);
-            }
-            work
-        };
-        if work {
-            let svc = self.clone();
-            tokio::spawn(async move { svc.series_work().await });
-        } else {
+        let (svc, page) = (self.clone(), conn.clone());
+        let work = self
+            .series_commit(act, move |s| {
+                s.loaded
+                    .as_mut()
+                    .is_some_and(|l| svc.series_goes_on(l, &page, lease))
+            })
+            .await?;
+        if !work {
             self.series_show().await;
         }
         self.series_changed();
         Ok(())
+    }
+
+    /// Whose act it was, and the task that carries steps out when the series runs now.
+    fn series_goes_on(
+        self: &Arc<Self>,
+        l: &mut Loaded,
+        conn: &Conn,
+        lease: Option<String>,
+    ) -> bool {
+        l.owner = Some(conn.clone());
+        l.lease = lease;
+        l.pages.clear();
+        let work = l.runner.state() == State::Running && !l.working;
+        if work {
+            l.working = true;
+            l.stop.send_replace(false);
+            let svc = self.clone();
+            tokio::spawn(async move { svc.series_work().await });
+        }
+        work
+    }
+
+    /// Do `act` to the loaded series and write it, or neither; then `then`. Refused, nothing was
+    /// done. The slot is free while the record is written, so a stop never waits for it: one
+    /// asked for meanwhile is taken right after the act. A caller that goes away changes nothing.
+    async fn series_commit<T: Send + 'static>(
+        self: &Arc<Self>,
+        act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
+        then: impl FnOnce(&mut Slot) -> T + Send + 'static,
+    ) -> Result<T, MethodError> {
+        let (record, after) = {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            if l.releasing == Some(true) {
+                return Err(stopped_meanwhile(""));
+            }
+            let mut after = l.runner.clone();
+            act(&mut after, now_unix()).map_err(by_rule)?;
+            l.acting = Some(Vec::new());
+            (l.record.clone(), after)
+        };
+        let svc = self.clone();
+        read(move || {
+            let mut kept = lock(&record);
+            let saved = kept.save(&after, now_unix());
+            let mut slot = svc.series_slot();
+            let ours = slot.loaded.as_mut();
+            let Some(l) = ours.filter(|l| Arc::ptr_eq(&l.record, &record)) else {
+                return Err("the series was put down meanwhile".to_owned());
+            };
+            if saved.is_ok() {
+                l.runner = after;
+            }
+            let done = saved.map(|()| then(&mut slot));
+            let stopped = slot
+                .loaded
+                .as_mut()
+                .is_some_and(|l| l.take_stops(now_unix()));
+            drop(slot);
+            if stopped {
+                svc.series_save_later();
+            }
+            done
+        })
+        .await
+        .and_then(|r| r)
+        .map_err(not_recorded)
     }
 
     /// `series.sign`.
@@ -1287,7 +1708,7 @@ impl Service {
 
     /// `series.unload`: a person puts the series down. It stays saved as it is.
     pub(super) async fn series_unload(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
@@ -1298,8 +1719,8 @@ impl Service {
         let _one = self.series_acts.lock().await;
         self.series_at_rest().await?;
         {
-            let mut slot = self.series_slot();
-            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            let slot = self.series_slot();
+            let l = slot.loaded.as_ref().ok_or_else(no_series)?;
             if l.guards() {
                 return Err(refused(
                     "series_running",
@@ -1311,12 +1732,9 @@ impl Service {
                     },
                 ));
             }
-            let now = now_unix();
-            let mut after = l.runner.clone();
-            after.put_down(&by, reason, now).map_err(by_rule)?;
-            l.record.save(&after, now).map_err(not_recorded)?;
-            slot.loaded = None;
         }
+        self.series_commit(|r, now| r.put_down(&by, reason, now), |s| s.loaded = None)
+            .await?;
         self.series_changed();
         Ok(self.series_status())
     }
@@ -1342,8 +1760,8 @@ impl Service {
         match test {
             None => {
                 let mut v = l.runner.read_whole();
-                v["folder"] = json!(l.record.folder().file_name().map(|n| n.to_string_lossy()));
-                v["path"] = json!(l.record.folder().to_string_lossy());
+                v["folder"] = json!(l.folder.file_name().map(|n| n.to_string_lossy()));
+                v["path"] = json!(l.folder.to_string_lossy());
                 Ok(v)
             }
             Some(t) => l.runner.curves(t).ok_or_else(|| {
@@ -1354,7 +1772,7 @@ impl Service {
 
     /// `series.propose`: an agent's proposal at a stop. A person decides on it.
     pub(super) async fn series_propose(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
@@ -1377,11 +1795,12 @@ impl Service {
         let reason = protocol::named_str(params, "reason")?.unwrap_or("");
         let _one = self.series_acts.lock().await;
         self.series_note(|r, now| r.propose(&by, choice, reason, now))
+            .await
     }
 
     /// `series.put_aside`: a person's no to a proposal. The stop stays.
     pub(super) async fn series_put_aside(
-        &self,
+        self: &Arc<Self>,
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
@@ -1395,22 +1814,15 @@ impl Service {
         let _one = self.series_acts.lock().await;
         self.series_person(conn, "Putting a proposal aside").await?;
         self.series_note(|r, now| r.put_aside(&by, proposal, reason, now))
+            .await
     }
 
     /// Write something into the record that carries nothing on.
-    fn series_note(
-        &self,
+    async fn series_note(
+        self: &Arc<Self>,
         act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
     ) -> Result<Value, MethodError> {
-        {
-            let mut slot = self.series_slot();
-            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
-            let now = now_unix();
-            let mut after = l.runner.clone();
-            act(&mut after, now).map_err(by_rule)?;
-            l.record.save(&after, now).map_err(not_recorded)?;
-            l.runner = after;
-        }
+        self.series_commit(act, |_| ()).await?;
         self.series_changed();
         Ok(self.series_status())
     }
@@ -1480,7 +1892,7 @@ impl Service {
     }
 
     /// `series.stop`: anybody's, at any time. A run under way gets its controlled stop.
-    pub(super) async fn series_stop(&self, conn: &Conn) -> Result<Value, MethodError> {
+    pub(super) async fn series_stop(self: &Arc<Self>, conn: &Conn) -> Result<Value, MethodError> {
         let by = match &conn.agent {
             Some(c) => Actor::Agent(c.name.clone()),
             None => {
@@ -1488,32 +1900,36 @@ impl Service {
                 Actor::Person(inner.session.client_name(conn.id, &conn.peer))
             }
         };
-        {
+        // The run is told first. A stop is taken whether or not it can be recorded, and it does
+        // not wait for that.
+        let new = {
             let mut slot = self.series_slot();
             let l = slot.loaded.as_mut().ok_or_else(no_series)?;
             let now = now_unix();
             let said = l.runner.decisions().len();
-            match l.runner.stop(&by, now) {
-                // The person's release has yet to stop or go on with the held run. The series
-                // is stopped, and it stays so.
-                StopAnswer::NotRunning if l.releasing.is_some() => {
-                    l.runner.stop_release(&by, now);
-                    l.releasing = Some(true);
-                }
-                StopAnswer::NotRunning => {
-                    return Err(refused("not_running", "No series is under way."))
-                }
-                StopAnswer::Stopped => {}
-                StopAnswer::AfterThisStep => {
-                    l.stop.send_replace(true);
-                }
-            }
-            // A stop is taken whether or not it can be recorded.
-            if l.runner.decisions().len() > said {
-                if let Err(e) = l.record.save(&l.runner, now) {
-                    eprintln!("series record: {e}");
+            if let Some(asked) = l.acting.as_mut() {
+                asked.push(by);
+            } else {
+                match l.runner.stop(&by, now) {
+                    // The person's release has yet to stop or go on with the held run. The
+                    // series is stopped, and it stays so.
+                    StopAnswer::NotRunning if l.releasing.is_some() => {
+                        l.runner.stop_release(&by, now);
+                        l.releasing = Some(true);
+                    }
+                    StopAnswer::NotRunning => {
+                        return Err(refused("not_running", "No series is under way."))
+                    }
+                    StopAnswer::Stopped => {}
+                    StopAnswer::AfterThisStep => {
+                        l.stop.send_replace(true);
+                    }
                 }
             }
+            l.runner.decisions().len() > said
+        };
+        if new {
+            self.series_save_later();
         }
         self.series_changed();
         Ok(self.series_status())
@@ -1555,62 +1971,176 @@ impl Service {
                 .iter()
                 .try_for_each(|why| r.declare_untouched(&by, why, now))
         };
-        // Refused before anything is done to a held run.
+        // Refused before anything is done to a held run, or written.
         let (rule, held) = {
-            let mut slot = self.series_slot();
-            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            let slot = self.series_slot();
+            let l = slot.loaded.as_ref().ok_or_else(no_series)?;
             act(&mut l.runner.clone(), now_unix()).map_err(by_rule)?;
-            l.releasing = Some(false);
             (
                 l.runner.stopped().map(|s| s.rule),
                 l.held.clone().filter(|h| h.live),
             )
         };
-        let ready = self
-            .series_release_held(conn, choice, &reason, &by, rule, held)
-            .await;
-        let done = match ready {
-            Ok(()) => self.series_act(conn, "Releasing a stop", act).await,
-            Err(e) => Err(e),
+        let first = self
+            .series_release_first(conn, choice, rule, held.as_ref())
+            .await?;
+        if let Some(l) = self.series_slot().loaded.as_mut() {
+            l.releasing = Some(false);
+        }
+        let done = match first {
+            None => self.series_act(conn, "Releasing a stop", act).await,
+            Some(first) => {
+                let given = |r: &mut Runner, now: f64| {
+                    act(&mut r.clone(), now)?;
+                    r.release_given(&by, choice, &reason, proposal, first.words(), now)
+                };
+                match self.series_commit(given, |_| ()).await {
+                    Ok(()) => {
+                        self.series_release_held(conn, first, &reason, &by, act)
+                            .await
+                    }
+                    Err(e) => Err(e),
+                }
+            }
         };
         if let Some(l) = self.series_slot().loaded.as_mut() {
             l.releasing = None;
         }
+        self.series_changed();
         done?;
         Ok(self.series_status())
     }
 
-    /// What a release does to the run held at the stop, before the release is carried out.
-    async fn series_release_held(
+    /// What a release does first to the run held at the stop.
+    async fn series_release_first(
         self: &Arc<Self>,
         conn: &Conn,
         choice: Choice,
-        reason: &str,
-        by: &Signer,
         rule: Option<Rule>,
-        held: Option<Held>,
-    ) -> Result<(), MethodError> {
+        held: Option<&Held>,
+    ) -> Result<Option<First>, MethodError> {
         let Some(h) = held else {
-            return Ok(());
+            return Ok(None);
         };
-        match self.series_run_status(conn, &h).await {
-            None => self.series_run_over(&h.run_id),
-            Some(_) if choice != Choice::GoOn => self.series_end_held(conn).await?,
+        Ok(match self.series_run_status(conn, h).await {
+            None => {
+                self.series_run_over(&h.run_id);
+                None
+            }
+            Some(_) if choice != Choice::GoOn => Some(First::End),
             Some(_) if rule == Some(Rule::RunHeld) => {
                 return Err(refused(
                     "run_held",
-                    "The run is still at its hold. Go on with it (mimo_random.proceed) or \
-                     stop it (mimo_random.stop) first.",
+                    "The test is still held. Take it on or stop it on the MIMO Random screen \
+                     first.",
                 ))
             }
-            Some(st) if st["model"]["waiting"] == "acknowledge" => {
-                let p = params([("reason", json!(reason)), ("operator", json!(by.who.name()))]);
-                self.series_call(conn, "mimo_random.model.acknowledge", &p)
-                    .await?;
+            Some(st) if st["model"]["waiting"] == "acknowledge" => Some(First::Acknowledge),
+            Some(_) => None,
+        })
+    }
+
+    /// Carry a release out that is in the record already: `first` to the held run, then the
+    /// release (`act`). When one of them fails, the series stays stopped, and the record and the
+    /// reply say what was done and what was not.
+    async fn series_release_held(
+        self: &Arc<Self>,
+        conn: &Conn,
+        first: First,
+        reason: &str,
+        by: &Signer,
+        act: impl Fn(&mut Runner, f64) -> Result<(), Refused>,
+    ) -> Result<(), MethodError> {
+        const NOTHING: &str = "Nothing was done to the held run, and its hold is still open.";
+        const ENDED: &str = "The held run was ended. Its hold is still open, and the series stays \
+                             stopped.";
+        self.series_still_released(conn)
+            .await
+            .map_err(|e| self.series_not_released(e, NOTHING))?;
+        let lease = self.inner.lock().await.session.lease_of(conn.id);
+        match first {
+            First::End => {
+                if let Err(e) = self.series_end_held(conn).await {
+                    let said =
+                        "The held run was asked to stop and is not known to have ended. Its \
+                                hold is still open, and the series stays stopped.";
+                    return Err(self.series_not_released(e, said));
+                }
+                self.series_still_released(conn)
+                    .await
+                    .map_err(|e| self.series_not_released(e, ENDED))?;
             }
-            Some(_) => {}
+            First::Acknowledge => {
+                // From here a stop is taken after the release, not instead of it.
+                {
+                    let mut slot = self.series_slot();
+                    let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+                    if l.releasing == Some(true) {
+                        return Err(stopped_meanwhile(NOTHING));
+                    }
+                    l.acting = Some(Vec::new());
+                }
+                let p = params([
+                    ("reason", json!(reason)),
+                    ("operator", json!(by.who.name())),
+                ]);
+                if let Err(e) = self
+                    .series_call(conn, "mimo_random.model.acknowledge", &p)
+                    .await
+                {
+                    if let Some(l) = self.series_slot().loaded.as_mut() {
+                        l.take_stops(now_unix());
+                    }
+                    return Err(self.series_not_released(e, NOTHING));
+                }
+            }
+        }
+        let done = {
+            let mut slot = self.series_slot();
+            let l = slot.loaded.as_mut().ok_or_else(no_series)?;
+            if l.releasing == Some(true) {
+                Err(stopped_meanwhile(ENDED))
+            } else {
+                let done = act(&mut l.runner, now_unix()).map_err(by_rule);
+                let work = done.is_ok() && self.series_goes_on(l, conn, lease);
+                l.take_stops(now_unix());
+                done.map(|()| work)
+            }
+        };
+        self.series_save_later();
+        let work = done?;
+        if !work {
+            // Signed again first, or over: nothing goes on from this hold.
+            if let Err(e) = self.series_end_held(conn).await {
+                eprintln!("series: the held run: {}", e.message);
+            }
+            self.series_show().await;
         }
         Ok(())
+    }
+
+    /// Whether the release under way may go on: the person still has the seat, and nobody asked
+    /// for a stop since.
+    async fn series_still_released(&self, conn: &Conn) -> Result<(), MethodError> {
+        self.series_person(conn, "Releasing a stop").await?;
+        match self.series_slot().loaded.as_ref().map(|l| l.releasing) {
+            Some(Some(true)) => Err(stopped_meanwhile("")),
+            Some(_) => Ok(()),
+            None => Err(no_series()),
+        }
+    }
+
+    /// `e`, with what was done of the release that it ended, which the record gets too.
+    fn series_not_released(self: &Arc<Self>, mut e: MethodError, said: &str) -> MethodError {
+        e.message = format!("{} {said}", e.message);
+        // A stop that somebody asked for is in the record as that.
+        if e.reason != Some("stopped_meanwhile") {
+            if let Some(l) = self.series_slot().loaded.as_mut() {
+                l.runner.release_not_done(&e.message, now_unix());
+            }
+            self.series_save_later();
+        }
+        e
     }
 
     // ---- carrying steps out -------------------------------------------------------------
@@ -1682,24 +2212,29 @@ impl Service {
     /// Carry the series on until it needs a person or is over.
     async fn series_work(self: Arc<Self>) {
         let (conn, unwritten) = loop {
-            let (act, stop) = {
+            self.series_retable().await;
+            let next = {
                 let mut slot = self.series_slot();
                 let Some(l) = slot.loaded.as_mut() else {
                     return;
                 };
-                let now = now_unix();
                 let next = l.runner.begin();
                 let Some(conn) = l.owner.clone() else {
                     l.working = false;
                     return;
                 };
-                let Next::Act(act) = next else {
-                    break (conn, l.record.save(&l.runner, now).err());
-                };
-                // Under way on disk before it is carried out.
-                let act = l.record.save(&l.runner, now).map(|()| act);
-                (act, l.stop.subscribe())
+                match next {
+                    Next::Act(act) => Ok((act, l.stop.subscribe())),
+                    _ => Err(conn),
+                }
             };
+            // Under way on disk before it is carried out.
+            let saved = self.series_save().await;
+            let (act, stop) = match next {
+                Ok(due) => due,
+                Err(conn) => break (conn, saved.err()),
+            };
+            let act = saved.map(|()| act);
             self.series_changed();
             let outcome = match act {
                 Ok(act) => self.series_attended(&act, stop).await,
@@ -1736,7 +2271,7 @@ impl Service {
     }
 
     /// Give the runner a step's outcome, record it, and note it in a run that is live.
-    async fn series_answer(&self, outcome: Outcome) {
+    async fn series_answer(self: &Arc<Self>, outcome: Outcome) {
         let (name, new) = {
             let mut slot = self.series_slot();
             let Some(l) = slot.loaded.as_mut() else {
@@ -1751,14 +2286,14 @@ impl Service {
                     eprintln!("series: {}", r.message);
                 }
             }
-            if let Err(e) = l.record.save(&l.runner, now) {
-                eprintln!("series record: {e}");
-            }
             (
                 l.runner.given().name.clone(),
                 l.runner.decisions()[had..].to_vec(),
             )
         };
+        if let Err(e) = self.series_save().await {
+            eprintln!("series record: {e}");
+        }
         let inner = self.inner.lock().await;
         for d in new {
             sequence_note_module(
@@ -1813,8 +2348,19 @@ impl Service {
     }
 
     fn series_hold_run(&self, held: Option<Held>) {
-        if let Some(l) = self.series_slot().loaded.as_mut() {
+        let id = |h: &Option<Held>| h.as_ref().map(|h| h.run_id.clone());
+        let other = {
+            let mut slot = self.series_slot();
+            let Some(l) = slot.loaded.as_mut() else {
+                return;
+            };
+            let other = id(&l.held) != id(&held);
             l.held = held;
+            other
+        };
+        // A screen tells the test's own run from the one before it by this.
+        if other {
+            self.series_changed();
         }
     }
 
@@ -1854,7 +2400,7 @@ impl Service {
             if Instant::now() >= until {
                 return Err(refused(
                     "run_held",
-                    "The run did not stop. Stop it (mimo_random.stop) first.",
+                    "The held test did not stop. Stop it on the MIMO Random screen first.",
                 ));
             }
             tokio::time::sleep(LOOK).await;
@@ -1906,16 +2452,6 @@ impl Service {
             }
             Act::ReadRevision { test } => {
                 let i = place(test);
-                let signed = self.series_slot().loaded.as_ref().and_then(|l| {
-                    let setup = &l.runner.kept(i)?.tailored.setup;
-                    Some((setup.clone(), l.runner.signed_places(test)?.clone()))
-                });
-                if let Some((setup, was)) = signed {
-                    let why = moved_words(&was, &self.series_places(&setup).await);
-                    if let Some(why) = why {
-                        return Outcome::Replaced { why };
-                    }
-                }
                 read(move || revision(parts.revision(&at, i))).await
             }
             Act::Predict {
@@ -1995,7 +2531,8 @@ impl Service {
                         entry,
                         shown,
                     },
-                    Err(why) => failed(why),
+                    Err(NoCheck::Ended { how, why }) => Outcome::CheckEnded { how, why },
+                    Err(NoCheck::Failed(why)) => failed(why),
                 })
             }
             Act::RunTest {
@@ -2021,7 +2558,7 @@ impl Service {
         load: &Load<'_>,
         most: Start,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<(Entry, Value), String> {
+    ) -> Result<(Entry, Value), NoCheck> {
         let digest = crate::approvals::digest(MODULE, load.setup);
         if let Some(h) = self
             .series_held()
@@ -2032,7 +2569,9 @@ impl Service {
                 return self.series_entry(conn, h, "before_test", stop).await;
             }
         }
-        let held = self.series_begin(conn, load, most, true, digest).await?;
+        let held = self
+            .series_begin(conn, load, most, true, digest, stop)
+            .await?;
         self.series_entry(conn, held, "before_test", stop).await
     }
 
@@ -2044,7 +2583,7 @@ impl Service {
         load: &Load<'_>,
         most: Start,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<(Entry, Value), String> {
+    ) -> Result<(Entry, Value), NoCheck> {
         if let Some(h) = self.series_held().filter(|h| h.test == load.test) {
             self.series_hold_run(None);
             let (st, _) = self
@@ -2059,16 +2598,20 @@ impl Service {
             });
             if let Some(c) = after.filter(|_| st["run_id"] == h.run_id.as_str()) {
                 let shown = check_shown(&st, &c);
-                return ledger_entry(&st, &c).await.map(|e| (e, shown));
+                return Ok((ledger_entry(&st, &c).await?, shown));
             }
         }
         let digest = crate::approvals::digest(MODULE, load.setup);
         let held = self
-            .series_begin(conn, load, most.min(Start::Step), false, digest)
+            .series_begin(conn, load, most.min(Start::Step), false, digest, stop)
             .await?;
         let entry = self.series_entry(conn, held, "before_test", stop).await;
-        self.series_end_held(conn).await.map_err(|e| e.message)?;
-        self.series_hold_run(None);
+        match self.series_end_held(conn).await {
+            Ok(()) => self.series_hold_run(None),
+            // What was read stands, whatever becomes of the run after it.
+            Err(e) if entry.is_ok() => eprintln!("series: the held run: {}", e.message),
+            Err(e) => return Err(e.message.into()),
+        }
         entry
     }
 
@@ -2080,7 +2623,12 @@ impl Service {
         most: Start,
         check_after: bool,
         setup_digest: String,
+        stop: &watch::Receiver<bool>,
     ) -> Result<Held, String> {
+        let asked = || (*stop.borrow()).then_some("The check was stopped before it began.");
+        if let Some(why) = asked() {
+            return Err(why.into());
+        }
         self.series_hold_run(None);
         let setup = params([("setup", load.setup.clone())]);
         let (answer, _) = self
@@ -2132,6 +2680,10 @@ impl Service {
                 answer["model"]["level"]["index"], load.level
             ));
         }
+        self.series_not_as_signed().await?;
+        if let Some(why) = asked() {
+            return Err(why.into());
+        }
         self.series_call(conn, "mimo_random.start", &Map::new())
             .await
             .map_err(|e| words("mimo_random.start", &e))?;
@@ -2158,8 +2710,13 @@ impl Service {
         held: Held,
         kind: &str,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<(Entry, Value), String> {
+    ) -> Result<(Entry, Value), NoCheck> {
         let mut asked = false;
+        let until = Instant::now() + self.series_check_limit();
+        // Since when it holds for something other than this check.
+        let mut rests: Option<Instant> = None;
+        // Why the run was ended from here.
+        let mut ending: Option<Option<String>> = None;
         loop {
             let (st, _) = self
                 .series_call(conn, "mimo_random.status", &Map::new())
@@ -2167,38 +2724,68 @@ impl Service {
                 .map_err(|e| words("mimo_random.status", &e))?;
             if st["run_id"] != held.run_id.as_str() {
                 self.series_run_over(&held.run_id);
-                return Err("The run that was checking is no longer the module's.".into());
+                return Err(NoCheck::Failed(
+                    "The run that was checking is no longer the module's.".into(),
+                ));
             }
             let model = &st["model"];
+            // A reading that was taken comes first, whatever ended the run since.
             if let Some(c) = model["checks"].as_array().and_then(|c| c.get(held.taken)) {
                 self.series_hold_run(Some(Held {
                     taken: held.taken + 1,
+                    live: ending.is_none(),
                     ..held.clone()
                 }));
                 if c["kind"] != kind {
-                    return Err(format!("The run answered a check of kind {}.", c["kind"]));
+                    return Err(format!("The run answered a check of kind {}.", c["kind"]).into());
                 }
-                return ledger_entry(&st, c).await.map(|e| (e, check_shown(&st, c)));
+                return Ok((ledger_entry(&st, c).await?, check_shown(&st, c)));
             }
             if st["end"].is_object() || st["state"] == "finished" {
                 self.series_run_over(&held.run_id);
-                return Err(format!(
-                    "The run ended \"{}\" before its check was read: {}",
-                    st["end"]["outcome"].as_str().unwrap_or("?"),
-                    st["end"]["message"].as_str().unwrap_or("")
-                ));
+                if let Some(Some(why)) = ending {
+                    return Err(NoCheck::Failed(why));
+                }
+                return Err(NoCheck::Ended {
+                    how: st["end"]["outcome"].as_str().unwrap_or("?").to_owned(),
+                    why: ended_words(&st).await,
+                });
             }
-            if *stop.borrow() {
-                self.series_end_held(conn).await.map_err(|e| e.message)?;
-                return Err("The check was stopped.".into());
-            }
-            if st["state"] == "review" && matches!(st["phase"].as_str(), Some("gate_failed")) {
-                return Err("The run's identification did not pass its gates.".into());
+            if ending.is_some() {
+                return Err(NoCheck::Failed("The check's run did not end.".into()));
             }
             // A loaded model says it waits for its check from the start; the run takes one
             // only once it holds for it, after its noise is measured.
-            if st["phase"] == "model_check" && model["waiting"] == "check" && !asked {
+            let due = st["phase"] == "model_check" && model["waiting"] == "check";
+            let now = Instant::now();
+            rests = (st["state"] == "review" && !due && !asked).then(|| rests.unwrap_or(now));
+            let because = if *stop.borrow() {
+                Some(None)
+            } else if st["state"] == "review" && st["phase"] == "gate_failed" {
+                Some(Some(
+                    "The run's identification did not pass its gates.".to_owned(),
+                ))
+            } else if now >= until || rests.is_some_and(|t| now >= t + ENDS) {
+                Some(Some(format!(
+                    "The check was not read in the time it has: its run was {}, and it was ended.",
+                    st["phase"].as_str().unwrap_or("?").replace('_', " ")
+                )))
+            } else {
+                None
+            };
+            if because.is_some() {
+                // Looked at once more after it: the reading may have been taken meanwhile.
+                self.series_end_held(conn).await.map_err(|e| e.message)?;
+                ending = because;
+                continue;
+            }
+            if due && !asked {
                 asked = true;
+                if let Err(why) = self.series_not_as_signed().await {
+                    ending = Some(Some(why));
+                    self.series_end_held(conn).await.map_err(|e| e.message)?;
+                    continue;
+                }
                 self.series_call(conn, "mimo_random.model.check", &Map::new())
                     .await
                     .map_err(|e| words("mimo_random.model.check", &e))?;
@@ -2297,15 +2884,20 @@ impl Service {
                         folder: folder(&st),
                     };
                 }
+                let limit = self.series_slot().start_limit;
+                let start = limit.map_or(start, |l| start.min(l));
                 match mode(&st) {
                     Some(m) if m <= start => {}
                     m => {
                         return not_started(format!(
-                            "The run would start in {}, and the rules allow {}.",
-                            m.map_or("an unknown mode", Start::name),
-                            start.name()
-                        ))
+                        "The run would start as \"{}\", and the rules allow \"{}\" at the most.",
+                        m.map_or("a way that is not known", Start::title),
+                        start.title()
+                    ))
                     }
+                }
+                if let Err(why) = self.series_not_as_signed().await {
+                    return not_started(why);
                 }
                 // An acknowledgment is a check of its own in the ledger, already judged.
                 held.taken = st["model"]["checks"].as_array().map_or(0, Vec::len);
@@ -2495,7 +3087,7 @@ fn judged(folder: &Path, asked: &Map<String, Value>) -> Value {
 /// The module's words on the end of its run, with a control it counts from 0 by its gauge's
 /// name, and the frequency of the worst line where the record holds the spectrum judged.
 async fn ended_words(st: &Value) -> String {
-    let said = st["end"]["message"].as_str().unwrap_or("").to_owned();
+    let said = without_the_drivers_own(st["end"]["message"].as_str().unwrap_or(""));
     let Some((n, rest)) = said.strip_prefix("Control ").and_then(|r| {
         let end = r.find(|c: char| !c.is_ascii_digit())?;
         Some((r[..end].parse::<usize>().ok()?, r[end..].to_owned()))
@@ -2520,6 +3112,20 @@ async fn ended_words(st: &Value) -> String {
     format!("{who}{rest}{at}")
 }
 
+/// A message without what a driver put in brackets for whoever works on it
+/// (`[boundary: armed_ok=false ...]`): the run's own record keeps that.
+fn without_the_drivers_own(said: &str) -> String {
+    let mut out = said.to_owned();
+    while let Some(from) = out.find(" [") {
+        let to = out[from..].find(']').map(|n| from + n);
+        match to.filter(|to| out[from..*to].contains('=')) {
+            Some(to) => out.replace_range(from..=to, ""),
+            None => break,
+        }
+    }
+    out
+}
+
 /// How far a run that ended early came. `None` when its record does not say.
 async fn reached(st: &Value) -> Option<Reached> {
     let folder = PathBuf::from(st["record"]["folder"].as_str()?);
@@ -2539,6 +3145,28 @@ async fn reached(st: &Value) -> Option<Reached> {
     })
     .await
     .ok()?
+}
+
+/// One row of the channel table as the signatures cover it ([`crate::series::table`]).
+fn table_row(c: &hertzforge_channel_table::Channel) -> Value {
+    let place = c
+        .analysis
+        .node
+        .map(|n| format!("{n}{}", c.analysis.direction.as_str()));
+    json!({
+        "channel": c.index,
+        "gauge": place.unwrap_or_else(|| c.description.clone()),
+        "enabled": c.enabled,
+        "role": crate::table::role_name(c.role),
+        "interface": c.interface,
+        "units": crate::table::unit_name(&c.units),
+        "sensitivity_mv_per_eu": c.sensitivity_mv_per_eu,
+        "range": c.range_max,
+        "polarity": c.polarity,
+        "abort": c.abort,
+        "physical": c.physical,
+        "limit": c.limit,
+    })
 }
 
 /// The number of an entry in the record.
@@ -2575,40 +3203,6 @@ fn name_of(names: &[(u32, String)], channel: u32) -> String {
         .iter()
         .find(|(c, _)| *c == channel)
         .map_or_else(|| format!("channel {channel}"), |(_, n)| n.clone())
-}
-
-/// Which channels are not where they were signed at, or none.
-fn moved_words(signed: &Value, now: &Value) -> Option<String> {
-    let at = |v: &Value| v.as_str().unwrap_or("no place").to_owned();
-    let is_at = |v: &Value| match v.as_str() {
-        Some(p) => format!("is at {p}"),
-        None => "has no row with a node and a direction now".to_owned(),
-    };
-    let moved: Vec<String> = signed
-        .as_array()?
-        .iter()
-        .filter_map(|s| {
-            let here = now
-                .as_array()?
-                .iter()
-                .find(|n| n["channel"] == s["channel"])?;
-            (here["place"] != s["place"]).then(|| {
-                format!(
-                    "channel {} was signed at {} and {}",
-                    s["channel"],
-                    at(&s["place"]),
-                    is_at(&here["place"])
-                )
-            })
-        })
-        .collect();
-    (!moved.is_empty()).then(|| {
-        format!(
-            "The channel table is not as it was when the tests were signed: {}. Put it back, or \
-             have the test tailored and signed again.",
-            moved.join("; ")
-        )
-    })
 }
 
 fn revision(r: Result<crate::series::Tailored, String>) -> Outcome {
@@ -2688,17 +3282,22 @@ fn check_shown(st: &Value, check: &Value) -> Value {
 /// judge the entry itself.
 async fn ledger_entry(st: &Value, check: &Value) -> Result<Entry, String> {
     let path = PathBuf::from(st["model"]["ledger"].as_str().unwrap_or_default());
-    let seq = check["ledger_seq"]
-        .as_u64()
-        .ok_or("The check could not be written to the model's ledger.")?;
-    let ledger = read(move || Ledger::read(&path))
-        .await?
-        .map_err(|e| format!("The model's ledger cannot be read: {e}"))?;
-    ledger
-        .entries
-        .into_iter()
-        .find(|e| e.seq == seq)
-        .ok_or_else(|| format!("The model's ledger has no entry {seq}."))
+    let find = async {
+        let seq = check["ledger_seq"]
+            .as_u64()
+            .ok_or("The check could not be written to the model's ledger.")?;
+        let ledger = read(move || Ledger::read(&path))
+            .await?
+            .map_err(|e| format!("The model's ledger cannot be read: {e}"))?;
+        let mut entries = ledger.entries.into_iter();
+        entries
+            .find(|e| e.seq == seq)
+            .ok_or_else(|| format!("The model's ledger has no entry {seq}."))
+    };
+    find.await.map_err(|e: String| {
+        let read = check["verdict"].as_str().unwrap_or("nothing");
+        format!("The check read {}. {e}", read.replace('_', " "))
+    })
 }
 
 /// Wait one look, or less when a stop is asked meanwhile.
@@ -2713,21 +3312,6 @@ async fn look(stop: &mut watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_gauge_moved_or_gone_from_the_table_is_named_with_where_it_was() {
-        let table = |second: Value| json!([{"channel": 1, "place": "1X+"}, {"channel": 2, "place": second}]);
-        let signed = table(json!("2X+"));
-        assert_eq!(moved_words(&signed, &signed), None);
-        let said = |now: Value| moved_words(&signed, &table(now)).unwrap();
-        assert!(said(json!("7X+")).contains("channel 2 was signed at 2X+ and is at 7X+."));
-        let gone = said(Value::Null);
-        assert!(
-            gone.contains("channel 2 was signed at 2X+ and has no row"),
-            "{gone}"
-        );
-        assert!(!gone.contains("channel 1"), "{gone}");
-    }
 
     #[test]
     fn a_person_is_told_when_the_record_lacks_the_end_of_the_series() {

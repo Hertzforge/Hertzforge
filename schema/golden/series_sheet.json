@@ -3,7 +3,18 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:7ca8042e462298ad932171e8b995af502c5d6134efb745cf607d170ef49787b0 is read. Nothing is driven before the second signature."
+    "The stored model sha256:fee2272036e72c75b2b61b23dbd5fee07ca95688cdeb2bab14f733378e249b5c is read. Nothing is driven before the second signature."
+  ],
+  "table": [
+    "1X+ (channel 1): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
+    "2X+ (channel 2): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
+    "3X+ (channel 3): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
+    "4X+ (channel 4): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
+    "5Z+ (channel 5): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
+    "6Z+ (channel 6): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
+    "7Z+ (channel 7): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
+    "8Z+ (channel 8): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
+    "9X+ (channel 9): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded."
   ],
   "tests": [
     {
@@ -43,7 +54,7 @@
         {
           "name": "Exposes the Article To",
           "words": [
-            "44 s at its levels in one run, and two low-level checks of about 40 s. Run again, all of it again.",
+            "44 s at its levels in one run, and two low-level checks, each about 40 s at its level and a few seconds more to step up to it. Run again, all of it again.",
             "The checks stay under 10 percent of each drive's ceiling."
           ]
         },
@@ -98,44 +109,6 @@
           "name": "Pass condition as written",
           "text": "within 3 dB"
         }
-      ],
-      "places": [
-        {
-          "channel": 1,
-          "place": "1X+"
-        },
-        {
-          "channel": 2,
-          "place": "2X+"
-        },
-        {
-          "channel": 3,
-          "place": "3X+"
-        },
-        {
-          "channel": 4,
-          "place": "4X+"
-        },
-        {
-          "channel": 5,
-          "place": "5Z+"
-        },
-        {
-          "channel": 6,
-          "place": "6Z+"
-        },
-        {
-          "channel": 7,
-          "place": "7Z+"
-        },
-        {
-          "channel": 8,
-          "place": "8Z+"
-        },
-        {
-          "channel": 9,
-          "place": "9X+"
-        }
       ]
     },
     {
@@ -175,7 +148,7 @@
         {
           "name": "Exposes the Article To",
           "words": [
-            "44 s at its levels in one run, and two low-level checks of about 40 s. Run again, all of it again.",
+            "44 s at its levels in one run, and two low-level checks, each about 40 s at its level and a few seconds more to step up to it. Run again, all of it again.",
             "The checks stay under 10 percent of each drive's ceiling."
           ]
         },
@@ -226,44 +199,6 @@
           "name": "Pass condition as written",
           "text": "within 3 dB"
         }
-      ],
-      "places": [
-        {
-          "channel": 1,
-          "place": "1X+"
-        },
-        {
-          "channel": 2,
-          "place": "2X+"
-        },
-        {
-          "channel": 3,
-          "place": "3X+"
-        },
-        {
-          "channel": 4,
-          "place": "4X+"
-        },
-        {
-          "channel": 5,
-          "place": "5Z+"
-        },
-        {
-          "channel": 6,
-          "place": "6Z+"
-        },
-        {
-          "channel": 7,
-          "place": "7Z+"
-        },
-        {
-          "channel": 8,
-          "place": "8Z+"
-        },
-        {
-          "channel": 9,
-          "place": "9X+"
-        }
       ]
     }
   ],
@@ -304,7 +239,7 @@
     ]
   },
   "gates": [
-    "A check reads Current while the response differs from the model's by less than 5 percent in the worst third-octave band, and Changed above 10 percent. Between them it reads Drifted.",
+    "A check reads Current while the response differs from the model's by less than 5 percent, and Changed above 10 percent. Between them it reads Drifted. The difference is the larger of two: the worst third-octave band of all gauges together, and the worst of any one gauge.",
     "A model measured with a repeat sets its own gates from it, up to twice as wide. The record of each check states the gates it was judged by."
   ],
   "stops": [

@@ -1029,6 +1029,7 @@ pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
             "already_proposed",
             "proposal_limit",
             "record_not_written",
+            "stopped_meanwhile",
         ],
     ),
     ("run.judge", &["no_run"]),

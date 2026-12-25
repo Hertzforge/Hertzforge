@@ -43,8 +43,8 @@
 //! - [`sequence`]: a series' sequence file, its checks, its digest and the
 //!   providers its confirmation and instrument steps need.
 //! - [`series`]: a signed test series run by rules: its steps, its two signatures
-//!   and the rule for every outcome (docs/series.md). It carries nothing out, and no
-//!   method reaches it yet.
+//!   and the rule for every outcome (docs/series.md). It carries nothing out:
+//!   the `series.*` methods do, on the simulator only.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,

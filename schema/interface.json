@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "2.1",
+  "interface": "2.2",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -6389,7 +6389,8 @@
           "proposal_limit",
           "reason_too_long",
           "record_not_written",
-          "seat_folder"
+          "seat_folder",
+          "stopped_meanwhile"
         ]
       },
       {

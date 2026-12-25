@@ -1760,7 +1760,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded",
-               "person_only", "no_series", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "would_stop", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
+               "person_only", "no_series", "series_in_use", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "would_stop", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
                "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
                "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
                "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",
@@ -3226,7 +3226,7 @@
       "description": "A person's alone (person_only).",
       "properties": {
         "path": {"type": "string", "minLength": 1, "description": "The folder a series was prepared in, in the service's data folder."},
-        "resume": {"type": "string", "minLength": 1, "description": "A saved series: its folder's name, as the status's saved lists it."}
+        "resume": {"type": "string", "minLength": 1, "description": "A saved series: its folder's name, as series.list lists it in saved."}
       },
       "oneOf": [{"required": ["path"]}, {"required": ["resume"]}]
     },
@@ -3369,25 +3369,18 @@
     "seriesSheet": {
       "type": "object",
       "description": "What a person reads before signing, in words the service makes from the values it enforces (docs/series.md, What a Signature Shows).",
-      "required": ["article", "model", "tests", "policy", "gates", "stops", "later", "agent", "unsaid", "notes_are", "notes"],
+      "required": ["article", "model", "table", "tests", "policy", "gates", "stops", "later", "agent", "unsaid", "notes_are", "notes"],
       "additionalProperties": false,
       "properties": {
         "article": {"$ref": "#/$defs/seriesWords"},
         "model": {"$ref": "#/$defs/seriesWords"},
+        "table": {"$ref": "#/$defs/seriesWords", "description": "The channel table the signature is given on, one line for each channel: what it ends a run at, and how it is read. No signature stands once it is changed."},
         "tests": {
           "type": "array", "minItems": 1,
           "items": {
-            "type": "object", "required": ["test", "rows", "notes", "places"], "additionalProperties": false,
+            "type": "object", "required": ["test", "rows", "notes"], "additionalProperties": false,
             "properties": {
               "test": {"type": "string", "minLength": 1},
-              "places": {
-                "type": "array",
-                "description": "Where the channel table has each channel of the test. A test does not run on a table that has one elsewhere than it was signed at.",
-                "items": {
-                  "type": "object", "required": ["channel", "place"], "additionalProperties": false,
-                  "properties": {"channel": {"type": "integer", "minimum": 0}, "place": {"type": ["string", "null"]}}
-                }
-              },
               "rows": {
                 "type": "array", "minItems": 1,
                 "items": {
@@ -3426,13 +3419,14 @@
       "oneOf": [{"$ref": "#/$defs/seriesWhole"}, {"$ref": "#/$defs/seriesCurves"}]
     },
     "seriesSignature": {
-      "type": "object", "required": ["phase", "by", "seat", "at_unix", "digest"],
+      "type": "object", "required": ["phase", "by", "seat", "at_unix", "digest", "void"],
       "additionalProperties": false,
       "properties": {
         "phase": {"$ref": "#/$defs/seriesPhase"},
         "by": {"type": "string", "minLength": 1, "description": "The person's own name."},
         "seat": {"type": ["string", "null"], "description": "The station's name for the seat they held; null in a series signed before it was kept."},
         "at_unix": {"type": "number"},
+        "void": {"type": "boolean", "description": "The channel table was changed since, so it stands for nothing, also when the table is put back."},
         "digest": {"$ref": "#/$defs/seriesDigest"}
       }
     },
@@ -3591,7 +3585,7 @@
       "type": "object",
       "required": ["state", "name", "digest", "step", "steps", "runs", "stops", "model", "stop",
                    "to_sign", "started_unix", "started_by", "signatures", "untouched", "folder",
-                   "given", "tests", "outcome", "same_person", "check_s"],
+                   "given", "tests", "outcome", "same_person", "check_s", "run_id", "takes"],
       "additionalProperties": false,
       "properties": {
         "tests": {
@@ -3603,7 +3597,7 @@
                          "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}}},
               "test": {"type": "string", "minLength": 1},
               "end": {"enum": ["not_run", "completed", "not_passed", "not_judged", "started_above", "stopped_by_person",
-                               "stopped_by_agent", "ended_early", "end_not_known", "did_not_leave_check", "left_out"]},
+                               "stopped_by_agent", "ended_by_protection", "ended_early", "end_not_known", "did_not_leave_check", "left_out"]},
               "words": {"type": "string", "minLength": 1}
             }
           }
@@ -3641,6 +3635,12 @@
         "model": {"type": ["string", "null"]},
         "folder": {"type": ["string", "null"], "description": "The series' own folder, in series/ of the service's data folder."},
         "check_s": {"type": "number", "minimum": 0, "description": "About how long a low-level check plays, seconds."},
+        "run_id": {"type": ["string", "null"], "description": "The station's run that the series made for the step under way or holds; null when there is none."},
+        "takes": {
+          "description": "The acts a person in control may send as the series stands, by their methods' names after series.; one that is not here is refused. On a hardware station build, load, sign, start and every release but end are refused as well.",
+          "type": "array",
+          "items": {"enum": ["build", "load", "unload", "sign", "decline", "start", "stop", "release", "put_aside"]}
+        },
         "untouched": {
           "description": "A person's word that nobody has touched the setup since the model was measured, or null.",
           "oneOf": [
@@ -3768,6 +3768,7 @@
           "oneOf": [
             {"$ref": "#/$defs/seriesRule"},
             {"enum": ["signed_series", "signed_setups", "started", "stop_asked", "released",
+                      "release_given", "release_not_done", "table_changed",
                       "declared_untouched", "proposed", "put_aside", "declined", "put_down",
                       "series_completed", "series_ended"]}
           ]

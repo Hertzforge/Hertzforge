@@ -142,6 +142,13 @@
             "action": {
               "kind": "recorded"
             }
+          },
+          "decided": {
+            "by": "value",
+            "value": 0.3,
+            "center_hz": 400.0,
+            "channel": null,
+            "gauge": null
           }
         },
         "did": "Stops for a person. The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz.",
@@ -310,6 +317,13 @@
             "action": {
               "kind": "recorded"
             }
+          },
+          "decided": {
+            "by": "value",
+            "value": 0.02,
+            "center_hz": 400.0,
+            "channel": null,
+            "gauge": null
           }
         },
         "did": "The check read Current: the response differs from the model's by 2.0 percent in the worst third-octave band, at 400 Hz.",

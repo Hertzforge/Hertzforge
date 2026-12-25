@@ -1,0 +1,85 @@
+[
+  {
+    "state": "none",
+    "takes": [
+      "build",
+      "load"
+    ]
+  },
+  {
+    "state": "unsigned",
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "sign",
+      "decline"
+    ]
+  },
+  {
+    "state": "ready",
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "start"
+    ]
+  },
+  {
+    "state": "running",
+    "takes": [
+      "build",
+      "stop"
+    ]
+  },
+  {
+    "state": "waiting_for_signature",
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "sign",
+      "decline"
+    ]
+  },
+  {
+    "state": "stopped",
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "release"
+    ]
+  },
+  {
+    "state": "stopped_held",
+    "takes": [
+      "build",
+      "release"
+    ]
+  },
+  {
+    "state": "stopped_proposal",
+    "takes": [
+      "build",
+      "release",
+      "put_aside"
+    ]
+  },
+  {
+    "state": "completed",
+    "takes": [
+      "build",
+      "load",
+      "unload"
+    ]
+  },
+  {
+    "state": "ended",
+    "takes": [
+      "build",
+      "load",
+      "unload"
+    ]
+  }
+]

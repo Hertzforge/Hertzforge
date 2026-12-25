@@ -255,6 +255,10 @@ class SyncClient:
         """`series.read` (`Client.series_read`)."""
         return self._run(self.client.series_read(test))
 
+    def series_list(self) -> dict[str, Any]:
+        """`series.list` (`Client.series_list`)."""
+        return self._run(self.client.series_list())
+
     def series_propose(self, choice: str, reason: str) -> dict[str, Any]:
         """`series.propose` (`Client.series_propose`)."""
         return self._run(self.client.series_propose(choice, reason))

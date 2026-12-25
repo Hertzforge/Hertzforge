@@ -130,6 +130,9 @@ pub struct Signature {
     pub digest: String,
     #[serde(default)]
     pub covered: Value,
+    /// The channel table was changed since, so it stands for nothing.
+    #[serde(default)]
+    pub void: bool,
     /// What the person was shown of it in words.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub sheet: Value,
@@ -145,9 +148,19 @@ pub struct Kept {
     pub outside: Vec<String>,
 }
 
-/// The digest the first signature covers: everything the series was given with.
+/// The series' own digest: everything it was given with.
 pub fn series_digest(given: &Given) -> String {
     crate::approvals::digest("series", &given.raw)
+}
+
+/// What the first signature covers: the series, and the channel table it was read beside.
+pub fn series_covered(given: &Given, table: &Value) -> Value {
+    json!({"series": series_digest(given), "table": table})
+}
+
+/// The digest of [`series_covered`].
+pub fn first_digest(covered: &Value) -> String {
+    crate::approvals::digest("series_and_table", covered)
 }
 
 /// What the second signature says of one test.
@@ -199,12 +212,14 @@ pub fn sequence_of(given: &Given, kept: &[(usize, &Value)]) -> Result<Sequence, 
 /// What the second signature covers, for the tests still to run.
 pub fn setups_covered(
     given: &Given,
+    table: &Value,
     model: &str,
     kept: &[(usize, &Kept)],
 ) -> Result<Value, String> {
     let setups: Vec<(usize, &Value)> = kept.iter().map(|(i, k)| (*i, &k.tailored.setup)).collect();
     Ok(json!({
         "series": series_digest(given),
+        "table": table,
         "model": model,
         "sequence": sequence_of(given, &setups)?.digest,
         "tests": kept.iter().map(|(i, k)| setup_entry(given, *i, k)).collect::<Vec<_>>(),
@@ -217,17 +232,31 @@ pub fn setups_digest(covered: &Value) -> String {
 }
 
 impl Signature {
-    /// Whether this is the first signature and stands for `given`.
-    pub fn stands_for_series(&self, given: &Given) -> bool {
-        self.phase == Phase::Series && !self.by.is_empty() && self.digest == series_digest(given)
+    /// Whether this is the first signature and stands for `given` on `table`.
+    pub fn stands_for_series(&self, given: &Given, table: &Value) -> bool {
+        self.phase == Phase::Series
+            && !self.void
+            && !self.by.is_empty()
+            && self.digest == first_digest(&self.covered)
+            && self.covered == series_covered(given, table)
     }
 
-    /// Whether this is the second signature and covers test `i` as `kept` on `model`.
-    pub fn covers_setup(&self, given: &Given, model: &str, i: usize, kept: &Kept) -> bool {
+    /// Whether this is the second signature and covers test `i` as `kept` on `model` and
+    /// `table`.
+    pub fn covers_setup(
+        &self,
+        given: &Given,
+        table: &Value,
+        model: &str,
+        i: usize,
+        kept: &Kept,
+    ) -> bool {
         self.phase == Phase::Setups
+            && !self.void
             && !self.by.is_empty()
             && self.digest == setups_digest(&self.covered)
             && self.covered["series"] == series_digest(given)
+            && self.covered["table"] == *table
             && self.covered["model"] == model
             && self.covered["tests"]
                 .as_array()

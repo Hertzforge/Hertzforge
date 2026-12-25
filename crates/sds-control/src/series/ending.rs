@@ -6,6 +6,14 @@ use super::rules::Rule;
 use super::signing::Actor;
 use serde::{Deserialize, Serialize};
 
+/// The outcome of a run that a protection of the article ended.
+pub(super) const PROTECTION: &str = "aborted";
+
+/// Whether a run's outcome says that a stop or an abort somebody asked for ended it.
+pub(super) fn by_request(how: &str) -> bool {
+    how.starts_with("operator_")
+}
+
 /// How a test ended.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +29,8 @@ pub enum TestEnd {
     StartedAbove,
     StoppedByPerson,
     StoppedByAgent,
+    /// A limit was crossed, whoever asked for a stop beside it.
+    EndedByProtection,
     EndedEarly,
     EndNotKnown,
     /// It was held at its check, or its start was refused.
@@ -29,13 +39,14 @@ pub enum TestEnd {
 }
 
 impl TestEnd {
-    pub const ALL: [TestEnd; 11] = [
+    pub const ALL: [TestEnd; 12] = [
         TestEnd::Completed,
         TestEnd::NotPassed,
         TestEnd::NotJudged,
         TestEnd::StartedAbove,
         TestEnd::StoppedByPerson,
         TestEnd::StoppedByAgent,
+        TestEnd::EndedByProtection,
         TestEnd::EndedEarly,
         TestEnd::EndNotKnown,
         TestEnd::DidNotLeaveCheck,
@@ -58,11 +69,12 @@ impl TestEnd {
             (Some(Rule::RunAbove), _) => TestEnd::StartedAbove,
             (Some(Rule::RunHeld | Rule::RunNotStarted), _) => TestEnd::DidNotLeaveCheck,
             (Some(Rule::RunEnded), None) => TestEnd::EndNotKnown,
+            // What ended the run decides, never who asked for something beside it.
             (Some(Rule::RunEnded), Some(how)) => match asked_by {
-                Some(Actor::Agent(_)) => TestEnd::StoppedByAgent,
-                Some(_) => TestEnd::StoppedByPerson,
-                None if how.starts_with("operator_") => TestEnd::StoppedByPerson,
-                None => TestEnd::EndedEarly,
+                Some(Actor::Agent(_)) if by_request(how) => TestEnd::StoppedByAgent,
+                _ if by_request(how) => TestEnd::StoppedByPerson,
+                _ if how == PROTECTION => TestEnd::EndedByProtection,
+                _ => TestEnd::EndedEarly,
             },
             _ => TestEnd::NotRun,
         }
@@ -77,6 +89,7 @@ impl TestEnd {
             TestEnd::StartedAbove => "Started higher than it was allowed",
             TestEnd::StoppedByPerson => "Stopped by a person",
             TestEnd::StoppedByAgent => "Stopped by an agent",
+            TestEnd::EndedByProtection => "Ended by its protection",
             TestEnd::EndedEarly => "Ended early",
             TestEnd::EndNotKnown => "Its end is not known",
             TestEnd::DidNotLeaveCheck => "Did not leave its check",
@@ -98,6 +111,8 @@ impl TestEnd {
             TestEnd::StartedAbove => "started higher than it was allowed",
             TestEnd::StoppedByPerson => "stopped by a person",
             TestEnd::StoppedByAgent => "stopped by an agent",
+            TestEnd::EndedByProtection if many => "ended by their protection",
+            TestEnd::EndedByProtection => "ended by its protection",
             TestEnd::EndedEarly => "ended early",
             TestEnd::EndNotKnown => "whose end is not known",
             TestEnd::DidNotLeaveCheck if many => "did not leave their check",

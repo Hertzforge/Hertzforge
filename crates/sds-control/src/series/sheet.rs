@@ -29,7 +29,7 @@ pub struct Shown<'a> {
 }
 
 /// A number as short as it can be written without losing what it is.
-fn num(x: f64) -> String {
+pub(super) fn num(x: f64) -> String {
     let r = (x * 1e9).round() / 1e9;
     if r == 0.0 && x != 0.0 {
         format!("{x:e}")
@@ -236,8 +236,8 @@ pub fn of_test(given: &Given, i: usize, kept: Option<&Kept>, shown: &Shown<'_>) 
         "Exposes the Article To",
         vec![
             format!(
-                "{} at its levels in one run{}, and two low-level checks of about {}. Run again, all \
-                 of it again.",
+                "{} at its levels in one run{}, and two low-level checks, each about {} at its \
+                 level and a few seconds more to step up to it. Run again, all of it again.",
                 time(whole),
                 match s.control.level_ramp_s {
                     0.0 => String::new(),
@@ -615,8 +615,10 @@ fn gates() -> Vec<String> {
     let g = Gates::default();
     vec![
         format!(
-            "A check reads Current while the response differs from the model's by less than {} in \
-             the worst third-octave band, and Changed above {}. Between them it reads Drifted.",
+            "A check reads Current while the response differs from the model's by less than {}, \
+             and Changed above {}. Between them it reads Drifted. The difference is the larger \
+             of two: the worst third-octave band of all gauges together, and the worst of any \
+             one gauge.",
             percent(g.current_below),
             percent(g.changed_above)
         ),
@@ -679,7 +681,7 @@ fn later(given: &Given) -> Vec<&'static str> {
 }
 
 /// The whole of what a person reads, around the tests' own sheets.
-pub fn whole(given: &Given, tests: Vec<Value>) -> Value {
+pub fn whole(given: &Given, table: &Value, tests: Vec<Value>) -> Value {
     let model = match &given.model {
         ModelFrom::Find {
             setup,
@@ -726,6 +728,7 @@ pub fn whole(given: &Given, tests: Vec<Value>) -> Value {
     json!({
         "article": [format!("{}, unit {}", given.design, given.unit)],
         "model": model,
+        "table": super::table::words(table),
         "tests": tests,
         "policy": policy(given),
         "gates": gates(),

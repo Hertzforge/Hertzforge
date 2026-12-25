@@ -1817,6 +1817,27 @@ fn setup_channels(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -
     channels_of(ctx.kind, ctx.selection.devices(), used, table)
 }
 
+/// What stands on the station's channels that `setup` uses, and on the measurement of `model`,
+/// one sentence for each hold no person has answered, or what keeps that from being known.
+pub fn held_on(
+    root: &Path,
+    model: Option<&Path>,
+    setup: &MimoSetup,
+    ctx: &StartContext,
+) -> Vec<String> {
+    let on = place_of(root, Some(setup), ctx);
+    let model = model.and_then(|m| hertzforge_article_model::ArticleModel::read(m).ok());
+    let met = model.map_or(on.clone(), |m| on.of_model(&m)).met(None);
+    let whys = met.open.iter().map(|h| {
+        let v = model::open_hold_json(h);
+        v["why"]
+            .as_str()
+            .unwrap_or("A check of this setup held.")
+            .to_owned()
+    });
+    whys.chain(met.problem).collect()
+}
+
 /// What is held on the setup of a run that uses no stored model; `set` is the folder of the
 /// identification set it was given, when it was.
 fn setup_hold(

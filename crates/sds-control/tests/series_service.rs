@@ -13,11 +13,12 @@ use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::mimo::adapter::{self, AdapterOptions};
 use sds_control::seat::Level;
 use sds_control::sequence::{Answer, ConfirmProvider, ConfirmStep, Verdict};
-use sds_control::series::given::policy_sha256;
+use sds_control::series::given::{policy_sha256, Start};
 use sds_control::series::{Actor, Runner};
-use sds_control::series_record::{Opened, SeriesRecord};
+use sds_control::series_record::{held_for_a_test, Opened, SeriesRecord, IN_USE};
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
+use sds_control::stored_model::fault_injection::{self, At};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -265,9 +266,26 @@ const RECIPE: &str = "random.within_tolerance";
 struct Judge {
     asked: AtomicUsize,
     fails: usize,
+    /// It is not there, as an analysis service that has not started is not.
+    away: Arc<AtomicBool>,
 }
 
 impl ConfirmProvider for Judge {
+    fn check<'a>(&'a self, step: &'a ConfirmStep) -> Answer<'a, Vec<(&'static str, String)>> {
+        Box::pin(async move {
+            Ok(if self.away.load(Ordering::SeqCst) {
+                vec![(
+                    "confirm_provider_unreachable",
+                    "The analysis service does not answer.".to_owned(),
+                )]
+            } else if step.run.is_none() {
+                // What a sequence is told of a recipe with no run named: a series' is to come.
+                vec![("no_run_to_confirm", "It names no run.".to_owned())]
+            } else {
+                Vec::new()
+            })
+        })
+    }
     fn knows(&self, name: &str) -> bool {
         name == RECIPE
     }
@@ -310,8 +328,18 @@ struct Bench {
     /// Raised, the simulator's next read of a MIMO Random run fails. With it a run takes a
     /// quarter of its own time.
     fault: Option<Arc<AtomicBool>>,
+    /// Nobody answers for the recipes.
+    away: Arc<AtomicBool>,
+    /// The first gauge's acceleration abort line on the channel table.
+    line: Option<f64>,
+    /// The highest start the service lets a run go on in, when not the one the rules allow.
+    start_limit: Option<Start>,
+    /// How long a check may take, when not the service's own time.
+    check_limit: Option<Duration>,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
+    /// Where an agent connects.
+    agents: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
 
 impl Bench {
@@ -334,7 +362,12 @@ impl Bench {
             buffer_s: 600.0,
             write_delay: Duration::ZERO,
             fault: None,
+            away: Arc::default(),
+            line: None,
+            start_limit: None,
+            check_limit: None,
             at: std::sync::Mutex::new(None),
+            agents: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
         b.prepare(starts, &hash);
@@ -343,6 +376,7 @@ impl Bench {
 
     fn rows(&self) -> Value {
         let mut table = rows();
+        table[0]["abort"]["accel_g"] = json!(self.line);
         if self.ceiling.is_some() {
             let mut limit = table[0].clone();
             limit["index"] = json!(9);
@@ -397,6 +431,54 @@ impl Bench {
             self.write(&name, &revision);
         }
         self.write("series.json", &series);
+    }
+
+    /// Give every setup and the revision made from it a title of this test's own, by which a
+    /// run is held.
+    fn titled(&self, title: &str) {
+        let mut series = self.given();
+        for (i, t) in series["tests"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            t["setup"]["title"] = json!(title);
+            let name = format!("revisions/{}.json", i + 1);
+            let text = std::fs::read_to_string(self.prepared().join(&name)).unwrap();
+            let mut revision: Value = serde_json::from_str(&text).unwrap();
+            revision["setup"]["title"] = json!(title);
+            self.write(&name, &revision);
+        }
+        self.write("series.json", &series);
+    }
+
+    /// Every hold in the register, answered or not.
+    fn holds(&self) -> Vec<Value> {
+        let Ok(files) = std::fs::read_dir(self.dir.join("model_holds")) else {
+            return Vec::new();
+        };
+        files
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .flat_map(|p| {
+                let v: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+                v["holds"].as_array().unwrap().clone()
+            })
+            .collect()
+    }
+
+    /// Who closed holds, as the register keeps them.
+    fn answers(&self) -> Vec<Value> {
+        let files = std::fs::read_dir(self.dir.join("model_holds")).unwrap();
+        files
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .flat_map(|p| {
+                let v: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+                v["answers"].as_array().cloned().unwrap_or_default()
+            })
+            .collect()
     }
 
     fn prepare(&self, starts: &[&str], hash: &str) {
@@ -467,7 +549,14 @@ impl Bench {
         svc.set_confirm_provider(Arc::new(Judge {
             asked: AtomicUsize::new(0),
             fails,
+            away: self.away.clone(),
         }));
+        if let Some(most) = self.check_limit {
+            svc.set_series_check_limit(most);
+        }
+        if let Some(most) = self.start_limit {
+            svc.set_series_start_limit(most);
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let agents = listener.local_addr().unwrap();
         tokio::spawn(server::serve_as_agent(
@@ -478,6 +567,7 @@ impl Bench {
         let a = Client::connect(agents).await;
         let at = serve(svc).await;
         *self.at.lock().unwrap() = Some(at);
+        *self.agents.lock().unwrap() = Some(agents);
         let mut c = Client::connect(at).await;
         c.ok("session.claim", json!({"name": "R. Person"})).await;
         select(&mut c, &self.structure).await;
@@ -586,12 +676,13 @@ async fn set_rows(c: &mut Client, rows: Value) {
 }
 
 async fn once_free(c: &mut Client, method: &str, to: Value) {
-    // A series that has just stopped keeps the station until what it did has wound up.
+    // A series that has just stopped keeps the station until what it did has wound up. How long
+    // that is belongs to the computer: only a service that never lets go fails here.
     let start = std::time::Instant::now();
     loop {
         let r = c.call(method, to.clone()).await;
         let Some(e) = r.get("error") else { return };
-        let winding_up = e["reason"] == "series_running" && start.elapsed().as_secs() < 10;
+        let winding_up = e["reason"] == "series_running" && start.elapsed() < LONG;
         assert!(winding_up, "{method} failed: {e}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -615,6 +706,18 @@ async fn rests(c: &mut Client) -> Value {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// The run waits for a person to do `what`. Asked for: the events of a run before it say so too.
+async fn run_waits(c: &mut Client, what: &str) {
+    for _ in 0..600 {
+        let s = c.ok("mimo_random.status", json!({})).await;
+        if s["model"]["waiting"] == what {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the run never waited to {what}");
 }
 
 async fn sign(c: &mut Client, status: &Value, more: Value) {
@@ -646,12 +749,12 @@ async fn under_way(b: &Bench, c: &mut Client) {
 /// rests a moment before that.
 async fn written(folder: &Path) -> Opened {
     for _ in 0..100 {
-        if let Ok(o) = SeriesRecord::open(folder) {
+        if let Ok(o) = SeriesRecord::look(folder) {
             return o;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    SeriesRecord::open(folder).unwrap_or_else(|e| panic!("{e:?}"))
+    SeriesRecord::look(folder).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 async fn entries(c: &mut Client) -> Vec<Value> {
@@ -848,42 +951,502 @@ async fn a_structure_changed_between_the_tests_stops_the_series_at_the_check() {
     b.assert_events(&c);
 }
 
-/// A setup holds its reference by channel: on a table with two gauges changed over, the check
-/// finds each place as the model has it, and the levels signed for one would go to the other.
+/// The channel table protects the article and is signed. Changed while the series is stopped, it
+/// takes both signatures back, and putting it back does not bring them back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed() {
-    let b = Bench::new("places", &["step", "step"]).await;
+async fn a_channel_table_changed_after_the_signatures_takes_them_back() {
+    let mut b = Bench::new("table", &["step", "step"]).await;
+    b.line = Some(400.0);
     let (mut c, _a) = b.service(0).await;
-    under_way(&b, &mut c).await;
-    let s = rests(&mut c).await;
-    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
-    let set = |over: bool| {
+    let s = b.load(&mut c).await;
+    let shown = s["to_sign"]["sheet"]["table"].to_string();
+    assert!(
+        shown.contains("1X+ (channel 1): ends a run over acceleration 400 g")
+            && shown.contains("2X+ (channel 2): no abort line"),
+        "{shown}"
+    );
+    let first = s["to_sign"]["digest"].clone();
+    let table = |line: Option<f64>, over: bool| {
         let mut r = rows();
+        r[0]["abort"]["accel_g"] = json!(line);
         if over {
             (r[0]["node"], r[1]["node"]) = (json!(2), json!(1));
         }
         r
     };
-    set_rows(&mut c, set(true)).await;
+    // Before the first signature another table is another digest.
+    set_rows(&mut c, table(Some(500.0), false)).await;
+    let old = json!({"digest": first, "operator": PERSON});
+    let e = c.refused("series.sign", old).await;
+    assert_eq!(e["reason"], "not_what_is_signed", "{e}");
+    set_rows(&mut c, table(Some(400.0), false)).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
+    let ran = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
+
+    // The line is taken off, then another gauge is changed over with it off, then all is as signed.
+    set_rows(&mut c, table(None, false)).await;
+    let s = c.ok("series.status", json!({})).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    let void = |s: &Value| {
+        let all = s["signatures"].as_array().unwrap().iter();
+        all.map(|s| s["void"].as_bool().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(void(&s), [true, true], "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(
+        why.contains("its acceleration abort line was 400 g and is none"),
+        "{why}"
+    );
+    set_rows(&mut c, table(Some(400.0), false)).await;
+    let record = entries(&mut c).await;
+    let said: Vec<&str> = record
+        .iter()
+        .filter(|e| e["rule"] == "table_changed")
+        .map(|e| e["did"].as_str().unwrap())
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
     let go = json!({"choice": "go_on", "reason": "The gauge was read again", "operator": PERSON});
     c.ok("series.release", go).await;
     let s = rests(&mut c).await;
-    assert_eq!(s["stop"]["rule"], "revision_changed", "{s}");
-    assert_eq!(s["stop"]["test"], "Life 2");
-    let why = s["stop"]["why"][0].as_str().unwrap();
-    assert!(
-        why.contains("channel 1 was signed at 1X+ and is at 2X+; channel 2 was signed at 2X+"),
-        "{why}"
-    );
-    let ran = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
-    set_rows(&mut c, set(false)).await;
-    let again = json!({"choice": "again", "reason": "The table was put back", "operator": PERSON});
-    c.ok("series.release", again).await;
-    let s = rests(&mut c).await;
-    assert_ne!(s["stop"]["rule"], "revision_changed", "{s}");
+    assert_eq!(s["state"], "unsigned", "{s}");
     let now = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
-    assert_ne!(ran, now, "Life 2 ran only once the table was put back");
+    assert_eq!(ran, now, "nothing is driven before it is signed again");
+
+    // With two gauges changed over the test would drive each level at the other's place.
+    set_rows(&mut c, table(Some(400.0), true)).await;
+    let s = c.ok("series.status", json!({})).await;
+    let ahead = s["to_sign"]["would_stop"].to_string();
+    assert!(ahead.contains("issued_not_the_reference"), "{ahead}");
+    set_rows(&mut c, table(Some(400.0), false)).await;
+    let s = c.ok("series.status", json!({})).await;
+    sign_only(&mut c, &s).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    let again = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
+    assert_eq!(ran, again);
+    sign_only(&mut c, &s).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["test"], "Life 2", "{s}");
+    let last = c.ok("mimo_random.status", json!({})).await["run_id"].clone();
+    assert_ne!(ran, last, "signed again, Life 2 ran");
     b.assert_events(&c);
+}
+
+/// A trip in the check burst of a series leaves its hold, whoever asked for a stop beside it, and
+/// the next series on that setup cannot be signed until a person has answered it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_trip_in_a_series_check_burst_leaves_a_hold_the_next_series_meets() {
+    let mut b = Bench::new("burst-trip", &["step"]).await;
+    b.line = Some(0.001);
+    b.titled("Series trip in the burst");
+    let (mut c, mut a) = b.service(9).await;
+    let gate = fault_injection::hold("Series trip in the burst", At::Trip, false);
+    under_way(&b, &mut c).await;
+    tokio::task::block_in_place(|| gate.reached());
+    a.ok("series.stop", json!({})).await;
+    drop(gate);
+    let s = rests(&mut c).await;
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+    assert_eq!(s["stop"]["rule"], "before_setup_fault", "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(
+        why.contains("Kinematic abort") && why.contains("also asked for a stop"),
+        "{s}"
+    );
+    assert_eq!(s["stop"]["asked_by"], Value::Null, "{s}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["end"]["outcome"], "aborted", "{run}");
+    let holds = b.holds();
+    assert!(holds.len() == 1 && holds[0]["open"] == true, "{holds:?}");
+    assert_eq!(
+        b.ledger().last().unwrap()["action"]["kind"],
+        "stopped_for_person"
+    );
+    let end = json!({"choice": "end", "reason": "The gauge is looked at", "operator": PERSON});
+    let s = c.ok("series.release", end).await;
+    let outcome = s["outcome"].as_str().unwrap();
+    assert!(
+        outcome.contains("A protection of the article ended"),
+        "{outcome}"
+    );
+
+    // On a table without the line: the hold is of the setup, not of what tripped.
+    set_rows(&mut c, rows()).await;
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
+    let sign = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
+    let e = c.refused("series.sign", sign).await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+}
+
+/// A test that changed the article leaves a hold, found by the check after it, and the next series
+/// on that setup waits for a person who answers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_article_its_own_test_changed_is_held_for_a_person() {
+    let b = Bench::new("worn", &["step"]).await;
+    // It softens under the test and stays soft for longer than the check after it takes.
+    let mut worn = softening(StandardPlant::Modal4x4.build());
+    let s = worn.softening.as_mut().unwrap();
+    (s.fraction, s.smoothing) = (0.1, 0.02);
+    let worn = structure_file(&b.dir, "worn", &worn);
+    let (mut c, _a) = b.service(9).await;
+    select(&mut c, &worn).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "after_changed_during", "{s}");
+    let last = b.ledger().last().unwrap().clone();
+    assert_eq!(
+        (&last["kind"], &last["verdict"]),
+        (&json!("after_test"), &json!("changed"))
+    );
+    let holds = b.holds();
+    assert!(holds.len() == 1 && holds[0]["open"] == true, "{holds:?}");
+    // Going on takes the series to its end, and leaves the hold to whoever tests next.
+    let go_on = json!({"choice": "go_on", "reason": "It is looked at", "operator": PERSON});
+    c.ok("series.release", go_on).await;
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
+}
+
+/// A reading that holds is what the series stops for, also when somebody stops it as it is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_as_the_check_is_read_does_not_hide_the_reading() {
+    for method in ["series.stop", "mimo_random.stop"] {
+        let title = format!("Series read beside {method}");
+        let b = Bench::new(&format!("read-{}", method.len()), &["step"]).await;
+        b.titled(&title);
+        let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+        let (mut c, mut a) = b.service(9).await;
+        select(&mut c, &moved).await;
+        let gate = fault_injection::hold(&title, At::Result, false);
+        under_way(&b, &mut c).await;
+        tokio::task::block_in_place(|| gate.reached());
+        // Anybody may stop the series. The run's own stop is for whoever is in control.
+        let who = if method == "series.stop" {
+            &mut a
+        } else {
+            &mut c
+        };
+        who.ok(method, json!({})).await;
+        drop(gate);
+        let s = rests(&mut c).await;
+        assert_eq!(s["stop"]["rule"], "before_changed", "{method}: {s}");
+        assert_eq!(
+            s["stop"]["saw"]["entry"]["verdict"], "changed",
+            "{method}: {s}"
+        );
+        assert_eq!(b.holds().len(), 1, "{method}");
+    }
+}
+
+/// A release writes down what it is about to do before it does it: with a record that cannot be
+/// written nothing is done to the held run, and a release that fails later says what was done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_release_refused_did_nothing_or_says_what_it_did() {
+    let (b, mut c, _a) = held_at_a_change("order").await;
+    let s = c.ok("series.status", json!({})).await;
+    let record = b.folder(&s).join("record.jsonl");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    let had = entries(&mut c).await.len();
+    let go = json!({"choice": "go_on", "reason": "The bolt is the new one", "operator": PERSON});
+    let end = json!({"choice": "end", "reason": "Not today", "operator": PERSON});
+    for release in [go.clone(), again(), end] {
+        held_for_a_test::hold(&record, u32::MAX);
+        let e = c.refused("series.release", release.clone()).await;
+        held_for_a_test::hold(&record, 0);
+        assert_eq!(e["reason"], "record_not_written", "{release}: {e}");
+        let now = c.ok("mimo_random.status", json!({})).await;
+        assert_eq!(
+            (&now["run_id"], &now["state"], &now["model"]["waiting"]),
+            (&run["run_id"], &json!("review"), &json!("acknowledge")),
+            "{release}: {now}"
+        );
+        assert_eq!(b.holds()[0]["open"], true, "{release}");
+        assert_eq!(entries(&mut c).await.len(), had, "{release}");
+    }
+    // Carried out, it is a person's typed name that closes the hold, with the seat beside it.
+    c.ok("series.release", go).await;
+    rests(&mut c).await;
+    let hold = &b.holds()[0];
+    assert_eq!(hold["open"], false, "{hold}");
+    let by = b.answers()[0]["by"].as_str().unwrap().to_owned();
+    assert!(by.contains(PERSON) && by.contains("R. Person"), "{by}");
+    let record = entries(&mut c).await;
+    let given = record
+        .iter()
+        .position(|e| e["rule"] == "release_given")
+        .unwrap();
+    let done = record.iter().position(|e| e["rule"] == "released").unwrap();
+    assert!(given < done, "{record:?}");
+    assert_eq!(record[done]["by"], json!({"person": PERSON}));
+    assert_eq!(record[done]["seat"], "R. Person");
+    let ledger = b.ledger();
+    let accepted = ledger
+        .iter()
+        .find(|e| e["action"]["kind"] == "accepted_by_person")
+        .unwrap();
+    assert!(accepted.to_string().contains(PERSON), "{accepted}");
+}
+
+/// One live service has a series. One that has put it down or died does not keep it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_another_live_service_has_loaded_is_not_taken_up() {
+    let b = Bench::new("two-services", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    let s = b.load(&mut c).await;
+    let resume = json!({"resume": s["folder"]});
+    let record = std::fs::read_to_string(b.folder(&s).join("record.jsonl")).unwrap();
+    let (mut other, _b) = b.service(9).await;
+    let e = other.refused("series.load", resume.clone()).await;
+    assert_eq!(e["reason"], "series_in_use", "{e}");
+    let now = std::fs::read_to_string(b.folder(&s).join("record.jsonl")).unwrap();
+    assert_eq!(record, now, "nothing was written by the one refused");
+    // The same service may take its own up again.
+    c.ok("series.load", resume.clone()).await;
+    let down = json!({"operator": PERSON, "reason": "It goes on at the other one"});
+    c.ok("series.unload", down).await;
+    other.ok("series.load", resume.clone()).await;
+    let e = c.refused("series.load", resume).await;
+    assert_eq!(e["reason"], "series_in_use", "{e}");
+}
+
+/// Every file of the series' folder, held as a copy made by the system holds it on Windows.
+#[cfg(windows)]
+fn held_files(folder: &Path) -> Vec<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let files = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path());
+    let files = files.filter(|p| p.extension().is_some_and(|e| e == "json" || e == "jsonl"));
+    files
+        .filter_map(|p| {
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true).share_mode(FILE_SHARE_READ).open(p).ok()
+        })
+        .collect()
+}
+
+/// Time from a stop to a run whose drive is at zero, with every file of the series' folder held
+/// by another program or free.
+async fn stop_to_zero(held: bool) -> (Duration, Duration) {
+    let mut b = Bench::new(if held { "stop-held" } else { "stop-free" }, &["step"]).await;
+    b.fault = Some(Arc::default());
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let folder = b.folder(&c.ok("series.status", json!({})).await);
+    if held {
+        held_for_a_test::hold(&folder, u32::MAX);
+    }
+    // Connected now: one that read nothing until here has answered no heartbeat.
+    let agents = b.agents.lock().unwrap().unwrap();
+    let mut a = Client::connect(agents).await;
+    #[cfg(windows)]
+    let really = if held {
+        held_files(&folder)
+    } else {
+        Vec::new()
+    };
+    let from = std::time::Instant::now();
+    a.ok("series.stop", json!({})).await;
+    let answered = from.elapsed();
+    // Read, not waited for: a seat claimed and the status are answered meanwhile too.
+    loop {
+        let st = c.ok("mimo_random.status", json!({})).await;
+        if st["state"] == "finished" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let zero = from.elapsed();
+    held_for_a_test::hold(&folder, 0);
+    #[cfg(windows)]
+    drop(really);
+    rests(&mut c).await;
+    (answered, zero)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_reaches_the_run_whatever_holds_the_record() {
+    let (free, free_zero) = stop_to_zero(false).await;
+    let (held, held_zero) = stop_to_zero(true).await;
+    println!(
+        "answered {free:?} free, {held:?} held; at zero {free_zero:?} free, {held_zero:?} held"
+    );
+    // The record is given up only after half a second.
+    assert!(held < Duration::from_millis(250), "{held:?}");
+    assert!(
+        held_zero < free_zero + Duration::from_millis(300),
+        "{free_zero:?} {held_zero:?}"
+    );
+}
+
+/// A check whose reading does not come ends its run in a time that is known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_that_is_not_read_in_its_time_is_ended() {
+    let mut b = Bench::new("slow", &["step"]).await;
+    b.fault = Some(Arc::default());
+    b.check_limit = Some(Duration::from_secs(1));
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "before_failed", "{s}");
+    let why = s["stop"]["why"][0].as_str().unwrap();
+    assert!(why.contains("not read in the time it has"), "{why}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["state"], "finished", "{run}");
+}
+
+/// A run that would start higher than the checks allow is ended where it holds, before it leaves
+/// its identification.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_would_start_higher_than_allowed_never_leaves_its_hold() {
+    let mut b = Bench::new("too-high", &["step"]).await;
+    b.start_limit = Some(Start::Compare);
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_not_started", "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(why.contains("the rules allow"), "{why}");
+    assert_eq!(s["runs"]["done"], 0, "{s}");
+    let played = c
+        .of_topic("mimo_random.status")
+        .iter()
+        .any(|e| e.data()["phase"] == "engaged");
+    assert!(!played, "the test was driven");
+}
+
+/// Every act in every state, against what the status says is taken: the board offers the acts of
+/// `takes` and no others, and a refusal does nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_act_is_refused_in_each_state_that_does_not_take_it() {
+    async fn held_to(b: &Bench, c: &mut Client, wanted: &str) -> Value {
+        let s = c.ok("series.status", json!({})).await;
+        b.schema.assert_valid(&s, Some("seriesStatus"));
+        let golden: Value =
+            serde_json::from_str(include_str!("../../../schema/golden/series_takes.json")).unwrap();
+        let row = golden.as_array().unwrap().iter();
+        let row = row.clone().find(|r| r["state"] == wanted).unwrap();
+        let mut s = s;
+        // The status says a series rests a moment before its last step is written.
+        for _ in 0..100 {
+            if s["takes"] == row["takes"] {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            s = c.ok("series.status", json!({})).await;
+        }
+        assert_eq!(s["takes"], row["takes"], "{wanted}: {s}");
+        assert!(
+            wanted.starts_with(s["state"].as_str().unwrap()),
+            "{wanted}: {s}"
+        );
+        let digest = s["to_sign"]["digest"].as_str().unwrap_or("0").to_owned();
+        let name = json!({"operator": PERSON, "reason": "x"});
+        for (act, params) in [
+            ("load", json!({"path": b.prepared()})),
+            ("sign", json!({"digest": digest, "operator": PERSON})),
+            ("decline", name.clone()),
+            ("unload", name),
+            ("start", json!({})),
+            ("stop", json!({})),
+            (
+                "release",
+                json!({"choice": "end", "reason": "x", "operator": PERSON}),
+            ),
+            (
+                "put_aside",
+                json!({"proposal": 1, "reason": "x", "operator": PERSON}),
+            ),
+        ] {
+            if s["takes"].as_array().unwrap().iter().any(|t| t == act) {
+                continue;
+            }
+            let e = c.refused(&format!("series.{act}"), params).await;
+            assert!(e["reason"].is_string(), "{wanted}: {act}: {e}");
+            let now = c.ok("series.status", json!({})).await;
+            assert_eq!(
+                (&now["state"], &now["takes"], &now["stops"]),
+                (&s["state"], &s["takes"], &s["stops"]),
+                "{wanted}: {act} was refused and did something"
+            );
+        }
+        s
+    }
+    let b = Bench::new("acts", &["step"]).await;
+    b.titled("Series acts");
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let (mut c, mut a) = b.service(9).await;
+    select(&mut c, &moved).await;
+    held_to(&b, &mut c, "none").await;
+    b.load(&mut c).await;
+    let s = held_to(&b, &mut c, "unsigned").await;
+    sign_only(&mut c, &s).await;
+    held_to(&b, &mut c, "ready").await;
+    c.ok("series.start", json!({})).await;
+    rests(&mut c).await;
+    let s = held_to(&b, &mut c, "waiting_for_signature").await;
+    // Held as its check is read, so that it runs for as long as this looks at it.
+    let gate = fault_injection::hold("Series acts", At::Result, false);
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(&mut c, &s, untouched).await;
+    tokio::task::block_in_place(|| gate.reached());
+    held_to(&b, &mut c, "running").await;
+    drop(gate);
+    rests(&mut c).await;
+    held_to(&b, &mut c, "stopped_held").await;
+    let end = json!({"choice": "end", "reason": "It changed"});
+    a.ok("series.propose", end).await;
+    let s = held_to(&b, &mut c, "stopped_proposal").await;
+    let made = &s["stop"]["proposals"][0]["seq"];
+    c.ok(
+        "series.put_aside",
+        json!({"proposal": made, "operator": PERSON}),
+    )
+    .await;
+    held_to(&b, &mut c, "stopped_held").await;
+    let end = json!({"choice": "end", "reason": "x", "operator": PERSON});
+    c.ok("series.release", end).await;
+    held_to(&b, &mut c, "ended").await;
+    c.ok("series.unload", json!({"operator": PERSON})).await;
+    held_to(&b, &mut c, "none").await;
+    b.assert_events(&c);
+}
+
+/// No article has a test nobody could judge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recipe_nobody_can_judge_by_refuses_the_signature() {
+    let b = Bench::new("no-judge", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    b.away.store(true, Ordering::SeqCst);
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(
+        ahead[0]["reason"], "confirm_provider_unreachable",
+        "{ahead}"
+    );
+    assert!(
+        ahead[0]["message"].as_str().unwrap().contains(RECIPE),
+        "{ahead}"
+    );
+    let sign = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
+    let e = c.refused("series.sign", sign.clone()).await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+    // Back, it is seen without anybody asking.
+    b.away.store(false, Ordering::SeqCst);
+    let back = |e: &support::Event| {
+        e.topic() == "series.changed" && e.data()["to_sign"]["would_stop"] == json!([])
+    };
+    c.wait_for("the service to see it", Duration::from_secs(30), back)
+        .await;
+    c.ok("series.sign", sign).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1071,15 +1634,26 @@ async fn an_agent_may_read_and_stop_and_a_restart_leaves_the_rest_to_a_person() 
     r.sign(&person, &digest, 1.0).unwrap();
     r.start(&person, 2.0).unwrap();
     assert_eq!(r.status()["state"], "running");
-    let between = SeriesRecord::create(&b.dir.join("series"), &r, &b.prepared(), 3.0).unwrap();
-    let between = between.folder().file_name().unwrap().to_str().unwrap();
+    let record = SeriesRecord::create(&b.dir.join("series"), &r, &b.prepared(), 3.0).unwrap();
+    let between = record.folder().to_owned();
+    // The service ended.
+    drop(record);
+    let between = between.file_name().unwrap().to_str().unwrap();
     let s = c.ok("series.load", json!({"resume": between})).await;
     assert_eq!(s["state"], "stopped", "{s}");
     let why = s["stop"]["why"][0].as_str().unwrap();
     assert!(why.contains("restarted between two steps"), "{why}");
 
     // And the one that was stopped goes on where a person says, to its end.
-    let s = c.ok("series.load", json!({"resume": name})).await;
+    // The service it was stopped in still has it here, so this takes up its copy.
+    let e = c.refused("series.load", json!({"resume": name})).await;
+    assert_eq!(e["reason"], "series_in_use", "{e}");
+    let folder = {
+        let ended = b.dir.join("series").join("ended");
+        copy(&folder, &ended);
+        ended
+    };
+    let s = c.ok("series.load", json!({"resume": "ended"})).await;
     assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
     // What was proposed still stands, and is taken only as it was proposed.
     assert_eq!(s["stop"]["proposals"][0]["seq"], proposed, "{s}");
@@ -1202,32 +1776,56 @@ async fn a_stop_asked_while_a_release_is_carried_out_wins() {
     assert_eq!(e["reason"], "not_running", "{e}");
 }
 
-/// Stopping a held run does not answer its hold, so the next check holds the run again though it
-/// reads Current. The way on is a person's, and it is offered at the check.
+/// Stopping a held run does not answer its hold, and a series the service knows it would stop
+/// for it is not signed. A person answers it with their name, and the series is seen to be free.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_earlier_hold_nobody_answered_stops_the_series_until_a_person_answers_it() {
-    let (b, mut c, _a) = held_at_a_change("earlier").await;
+async fn an_earlier_hold_nobody_answered_refuses_the_signature_until_a_person_answers_it() {
+    let (b, mut c, mut a) = held_at_a_change("earlier").await;
     let end =
         json!({"choice": "end", "reason": "The article is put right first", "operator": PERSON});
     c.ok("series.release", end).await;
+    assert_eq!(b.holds()[0]["open"], true);
     select(&mut c, &b.structure).await;
-    under_way(&b, &mut c).await;
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
+    assert_eq!(ahead[0]["test"], "Life 1", "{ahead}");
+    let signed = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
+    let e = c.refused("series.sign", signed.clone()).await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+
+    // Where it is answered: at a check of the model, by a name.
+    c.ok("mimo_random.setup", json!({"setup": b.setup(true)}))
+        .await;
+    let model = json!({"path": b.prepared().join("model"), "mode": "step",
+                       "identity": identity("SN 1"),
+                       "content_hash": b.given()["model"]["stored"]["content_hash"]});
+    c.ok("mimo_random.model.load", model).await;
+    c.ok("mimo_random.start", json!({})).await;
+    run_waits(&mut c, "check").await;
+    c.ok("mimo_random.model.check", json!({})).await;
+    run_waits(&mut c, "acknowledge").await;
+    let answer = json!({"reason": "The bolt was tightened, and it reads as before",
+                        "operator": PERSON});
+    a.refused("mimo_random.model.acknowledge", answer.clone())
+        .await;
+    c.ok("mimo_random.model.acknowledge", answer).await;
+    c.ok("mimo_random.stop", json!({})).await;
+    run_until(&mut c, "the end", |d| d["state"] == "finished").await;
+    loop {
+        let s = c.ok("series.status", json!({})).await;
+        if s["to_sign"]["would_stop"] == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    c.ok("series.sign", signed).await;
+    c.ok("series.start", json!({})).await;
     let s = rests(&mut c).await;
-    assert_eq!(s["stop"]["rule"], "before_alarm", "{s}");
-    let why = s["stop"]["why"].to_string();
-    assert!(why.contains("The check read Current"), "{why}");
-    assert!(why.contains("an earlier hold still awaits"), "{why}");
-    let run = c.ok("mimo_random.status", json!({})).await;
-    assert_eq!(run["model"]["waiting"], "acknowledge", "{run}");
-    let checks = b.ledger().len();
-    let go = json!({"choice": "go_on", "reason": "The bolt was tightened, and it reads as before",
-                    "operator": PERSON});
-    c.ok("series.release", go).await;
+    let untouched = json!({"untouched": {"reason": "Nothing was moved since the survey"}});
+    sign(&mut c, &s, untouched).await;
     let s = rests(&mut c).await;
-    assert_eq!(s["state"], "completed", "the test ran: {s}");
-    let ledger = b.ledger();
-    let accepted = &ledger[checks]["action"];
-    assert_eq!(accepted["kind"], "accepted_by_person", "{accepted}");
+    assert_eq!(s["state"], "completed", "{s}");
     b.schema.assert_valid(&s, Some("seriesStatus"));
 }
 
@@ -1240,7 +1838,7 @@ async fn a_load_refused_by_a_series_stopped_with_a_run_held_says_what_ends_it() 
     assert_eq!(e["reason"], "series_running", "{e}");
     let said = e["message"].as_str().unwrap();
     assert!(
-        said.contains("series.release") && !said.contains("series.stop"),
+        said.contains("Release the stop first") && !said.contains("Stop the Series"),
         "{said}"
     );
     let end = json!({"choice": "end", "reason": "Not today", "operator": PERSON});
@@ -1258,6 +1856,9 @@ fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for f in std::fs::read_dir(from).unwrap() {
         let f = f.unwrap();
+        if f.file_name() == IN_USE {
+            continue;
+        }
         copy_file(&f.path(), &to.join(f.file_name())).unwrap();
     }
 }
@@ -1466,7 +2067,7 @@ async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until
                 copy_file(&f.path(), &at.join(f.file_name())).ok();
             }
             // A copy made while the service was writing is no state a kill leaves.
-            if let Ok(o) = SeriesRecord::open(&at) {
+            if let Ok(o) = SeriesRecord::look(&at) {
                 let state = o.state.to_string();
                 if taken.last() != Some(&state) {
                     taken.push(state);
@@ -1486,7 +2087,7 @@ async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until
     run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
     let in_test = b.dir.join("series").join("in-test");
     copy(&folder, &in_test);
-    SeriesRecord::open(&in_test).unwrap_or_else(|e| panic!("{e:?}"));
+    SeriesRecord::look(&in_test).unwrap_or_else(|e| panic!("{e:?}"));
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");
     written(&folder).await;
@@ -1584,10 +2185,52 @@ async fn a_series_is_never_carried_out_on_a_hardware_station() {
             json!({"digest": s["to_sign"]["digest"], "operator": PERSON}),
         ),
         ("series.start", json!({})),
+        (
+            "series.build",
+            json!({"plan": plan(&b, &b.given()["model"]["content_hash"])}),
+        ),
     ] {
         let e = c.refused(method, params).await;
         assert_eq!(e["reason"], "series_simulator_only", "{method}: {e}");
     }
+    let made = std::fs::read_dir(b.prepared()).unwrap().flatten();
+    let made: Vec<_> = made
+        .filter(|e| e.path().join("series.json").exists())
+        .collect();
+    assert!(made.is_empty(), "a build that was refused left {made:?}");
+    // Nor is a stop released into one, whatever is chosen but to end it.
+    let sim = json!({"kind": "sim", "simulator": {"plant": {"path": b.structure.0,
+                                                            "sha256": b.structure.1}}});
+    c.ok("station.select", sim).await;
+    let person = Actor::Person("R. Person".into());
+    let mut r = Runner::new(&b.given()).unwrap();
+    let digest = r.status()["to_sign"]["digest"].as_str().unwrap().to_owned();
+    r.sign(&person, &digest, 1.0).unwrap();
+    r.start(&person, 2.0).unwrap();
+    let saved = SeriesRecord::create(&b.dir.join("series"), &r, &b.prepared(), 3.0).unwrap();
+    let name = saved
+        .folder()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    drop(saved);
+    let s = c.ok("series.load", json!({"resume": name})).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["BenchIn", "BenchOut"]}),
+    )
+    .await;
+    for choice in ["leave_out", "tailor_again", "again", "resume", "go_on"] {
+        let release = json!({"choice": choice, "reason": "x", "operator": PERSON});
+        let e = c.refused("series.release", release).await;
+        assert_eq!(e["reason"], "series_simulator_only", "{choice}: {e}");
+    }
+    let end = json!({"choice": "end", "reason": "Not on this station", "operator": PERSON});
+    let s = c.ok("series.release", end).await;
+    assert_eq!(s["state"], "ended", "{s}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1890,7 +2533,7 @@ async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_si
         ("Drives", "V rms"),
         (
             "Exposes the Article To",
-            "two low-level checks of about 40 s",
+            "two low-level checks, each about 40 s at its level",
         ),
         ("Passes If", RECIPE),
         ("Starts", "Start From the Model"),
