@@ -547,6 +547,7 @@ pub struct ModelFinder {
     /// A cut the run goes on from by itself, until it has played past it. When the run ends
     /// before that, it is a hold.
     cut: Option<Decided>,
+    broken_off: Option<(FinderState, f64)>,
     /// The controls that fell in the climb, by their place. Nothing is counted from them.
     fallen: Vec<usize>,
     /// A person took an abrupt step as the model: the next burst grows by the step alone.
@@ -655,6 +656,7 @@ impl ModelFinder {
             rest: 0,
             decided: None,
             cut: None,
+            broken_off: None,
             fallen: Vec::new(),
             accepted: false,
             most: None,
@@ -902,6 +904,12 @@ impl ModelFinder {
         self.player.as_ref()?.stopped_at()
     }
 
+    /// The survey that was playing when the run was stopped, by the state the run was in, and
+    /// its seconds of drive. It gave no result.
+    pub fn broken_off(&self) -> Option<(&FinderState, f64)> {
+        self.broken_off.as_ref().map(|(part, s)| (part, *s))
+    }
+
     /// The hold the run has decided on and no person has answered, from the moment it is
     /// decided. A run that ends before it comes to its hold still has it.
     pub fn decided(&self) -> Option<&Decided> {
@@ -971,6 +979,10 @@ impl ModelFinder {
     /// Bring the drives to zero now and end the run.
     pub fn abort(&mut self, why: &str) {
         if self.again.is_some() {
+            if let Some(p) = self.player.as_mut() {
+                p.halt();
+            }
+            self.last_reading();
             self.keep_cut();
             return self.end_again(Err(format!("It was ended: {why}.")));
         }
@@ -983,9 +995,12 @@ impl ModelFinder {
             if playing {
                 p.stopped_between();
             }
-            p.stop(0);
+            p.halt();
         }
         self.finish_stopped();
+        if let Some(p) = self.player.as_mut() {
+            p.stop(0);
+        }
         self.state = FinderState::Aborted(Trip::Host(why.into()));
     }
 
@@ -1334,8 +1349,39 @@ impl ModelFinder {
         Ok(true)
     }
 
+    /// Whether a controlled stop was asked for.
+    fn stopping(&self) -> bool {
+        let ramp = self.player.as_ref().map(Player::ramp);
+        ramp.is_some_and(|r| r.stop_requested().is_some())
+    }
+
+    /// What the watch inside a frame length read of a play that ends early, up to the last
+    /// sample there is of it.
+    fn last_reading(&mut self) {
+        let Some(mut p) = self.playing.take() else {
+            return;
+        };
+        if let Some(player) = &self.player {
+            player.last_look();
+            if let Some((at, past)) = player.highest_inside() {
+                if p.highest.is_none_or(|(_, was)| past > was) {
+                    let reading = WorstMeasured {
+                        at,
+                        frames: 1,
+                        stage_db: p.db(),
+                    };
+                    p.highest = Some((reading, past));
+                }
+            }
+        }
+        let met = self.player.as_ref().and_then(Player::excess);
+        self.met(&mut p, met);
+        self.playing = Some(p);
+    }
+
     /// Keep what a stopped burst was, so that its exposure is not lost.
     fn finish_stopped(&mut self) {
+        self.last_reading();
         let cut = self.cut.as_ref().map(|c| c.hold.clone());
         self.keep_cut();
         if self.again.is_some() {
@@ -1344,6 +1390,8 @@ impl ModelFinder {
         self.look_at_stopped();
         self.ending = Some(Ending::Stopped);
         let Some((rung, shaping, _)) = self.pending.take() else {
+            let part = self.state.clone();
+            self.broken_off = self.playing.as_ref().map(|p| (part, p.time_s));
             return self.set_aside();
         };
         if let Some(p) = self.playing.take() {
@@ -1544,23 +1592,27 @@ impl ModelFinder {
     /// One more chunk of what is playing, for the ramp of a stop, which is no longer
     /// than a chunk.
     fn play_out(&mut self) -> Result<(), FinderError> {
-        let Some(mut p) = self.playing.take() else {
+        let Some(p) = self.playing.take() else {
             return Ok(());
         };
         match self.player()?.play(&p.factor) {
-            Ok(chunk) => {
-                self.count(&mut p, chunk.seconds, &chunk.mean_square);
-                self.met(&mut p, chunk.excess);
-                // An input past its range is that beside a stop as well.
-                let first = self.decided.is_none() && self.cut.is_none();
-                if first && !chunk.overloads.is_empty() {
-                    self.decide(Hold::Overloaded(chunk.overloads));
-                }
-                self.playing = Some(p);
-            }
+            Ok(chunk) => self.only_count(p, chunk),
             Err(trip) => self.tripped(p, trip),
         }
         Ok(())
+    }
+
+    /// A frame length that a stop took the drives down in. It is not what the article gives at
+    /// its level, so nothing is measured on it.
+    fn only_count(&mut self, mut p: Playing, chunk: Chunk) {
+        self.count(&mut p, chunk.seconds, &chunk.mean_square);
+        self.met(&mut p, chunk.excess);
+        // An input past its range is that beside a stop as well.
+        let first = self.decided.is_none() && self.cut.is_none();
+        if first && !chunk.overloads.is_empty() {
+            self.decide(Hold::Overloaded(chunk.overloads));
+        }
+        self.playing = Some(p);
     }
 
     /// A trip while `p` played: what the frame had driven by then counts, and the run ends.
@@ -1568,8 +1620,6 @@ impl ModelFinder {
         if let Some(c) = self.player.as_mut().and_then(Player::take_cut_short) {
             self.count(&mut p, c.seconds, &c.mean_square);
         }
-        let met = self.player.as_ref().and_then(Player::excess);
-        self.met(&mut p, met);
         self.playing = Some(p);
         self.finish_stopped();
         self.state = FinderState::Aborted(trip);
@@ -1730,6 +1780,10 @@ impl ModelFinder {
                 return Ok(None);
             }
         };
+        if self.stopping() {
+            self.only_count(p, chunk);
+            return Ok(None);
+        }
         self.count(&mut p, chunk.seconds, &chunk.mean_square);
         // Known to the run before anything is worked out of it.
         if let Some(met) = chunk.excess {
@@ -2341,6 +2395,10 @@ impl ModelFinder {
                 return Ok(());
             }
         };
+        if self.stopping() {
+            self.only_count(p, chunk);
+            return Ok(());
+        }
         self.count(&mut p, chunk.seconds, &chunk.mean_square);
         if !chunk.overloads.is_empty() {
             let channels = chunk.overloads;

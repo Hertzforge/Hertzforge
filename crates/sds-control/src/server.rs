@@ -2033,7 +2033,18 @@ impl Service {
     /// nothing driving and every station released; connections are served throughout,
     /// so each screen sees the run end and keeps Stop and Abort. The result says what
     /// was stopped, for the log.
+    /// A hold that the register of holds could not take is tried once more at the end.
     pub async fn shutdown(&self) -> Option<String> {
+        let said = self.end_runs().await;
+        let root = self.opts.data_root.clone();
+        let lost = tokio::task::spawn_blocking(move || crate::mimo::holds::last_try(&root)).await;
+        match lost.ok().flatten() {
+            Some(lost) => Some(said.map_or(lost.clone(), |said| format!("{said}; {lost}"))),
+            None => said,
+        }
+    }
+
+    async fn end_runs(&self) -> Option<String> {
         self.closing.store(true, Ordering::SeqCst);
         drop(self.drive_gate.write().await);
         let mixed = self.inner.lock().await.mixed.clone();

@@ -19,8 +19,9 @@ use hertzforge_article_model::{sha256, ArticleModel};
 use hertzforge_capture::write_atomic;
 use hertzforge_channel_table::{Channel, ChannelTable};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 /// The simulator's kind.
 const SIM: &str = "sim";
@@ -40,8 +41,76 @@ pub struct Holds {
 /// stored model. The lock is held over every change of the register too.
 static WAITING: Mutex<Vec<(Holds, Held)>> = Mutex::new(Vec::new());
 
+/// Whether the holds that wait are being tried again. It changes under their lock.
+static TRYING: AtomicBool = AtomicBool::new(false);
+/// How long between two tries.
+const AGAIN: Duration = Duration::from_secs(2);
+
 fn waiting() -> MutexGuard<'static, Vec<(Holds, Held)>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Try the holds of `all` that `of` names, and keep those that still cannot be written.
+fn write_out(all: &mut Vec<(Holds, Held)>, of: impl Fn(&Holds) -> bool) {
+    // A data root that is not there now, on a disk that is away, is not made anew.
+    all.retain(|(h, held)| !of(h) || !h.root.is_dir() || h.add(held).is_err());
+}
+
+/// Try the holds that wait again and again until each one is written. Called under their lock.
+fn keep_trying(all: &[(Holds, Held)]) {
+    if all.is_empty() || TRYING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let again = || loop {
+        std::thread::sleep(AGAIN);
+        let mut all = waiting();
+        write_out(&mut all, |_| true);
+        if all.is_empty() {
+            TRYING.store(false, Ordering::SeqCst);
+            return;
+        }
+    };
+    let name = "holds that wait".to_owned();
+    if std::thread::Builder::new().name(name).spawn(again).is_err() {
+        TRYING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The service with the data root `root` is about to end: its holds that wait are tried once
+/// more. Answers in words what is lost with it, when anything is.
+pub fn last_try(root: &Path) -> Option<String> {
+    let mut all = waiting();
+    write_out(&mut all, |h| h.root == root);
+    let lost: Vec<&str> = (all.iter().filter(|(h, _)| h.root == root))
+        .map(|(_, held)| held.run_uid())
+        .collect();
+    (!lost.is_empty()).then(|| {
+        format!(
+            "the hold of {} could not be written to {} and is lost with the service: look at the \
+             article before the next run",
+            lost.join(" and "),
+            root.join(FOLDER).display()
+        )
+    })
+}
+
+/// Write a file of the register, and read it again: it is kept only when it is there as it was
+/// written.
+fn write_verified(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic(path, bytes).map_err(|e| e.to_string())?;
+    read_back(path, bytes)
+}
+
+fn read_back(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let read =
+        std::fs::read(path).map_err(|e| format!("what was written could not be read: {e}"))?;
+    match read == bytes {
+        true => Ok(()),
+        false => Err(format!(
+            "{} does not read as it was written",
+            path.display()
+        )),
+    }
 }
 
 fn refused(message: String) -> MethodError {
@@ -135,6 +204,7 @@ impl Before {
             if let Err(e) = of.write(was) {
                 let open = was.holds.iter().filter(|h| h.open);
                 waiting.extend(open.map(|h| (of.clone(), h.clone())));
+                keep_trying(waiting);
                 result = Err(e);
             }
         }
@@ -306,12 +376,16 @@ impl Holds {
         std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
         let mut new = Register::new(&self.key);
         new.lost = Some(format!("{why} It is kept as {}.", to.display()));
-        self.write(&new)?;
+        if let Err(e) = self.write(&new) {
+            // The next try has to find it.
+            std::fs::rename(&to, &path).ok();
+            return Err(e);
+        }
         Ok(new)
     }
 
     fn write(&self, r: &Register) -> Result<(), String> {
-        write_atomic(&self.path(), r.to_text()?.as_bytes()).map_err(|e| e.to_string())
+        write_verified(&self.path(), r.to_text()?.as_bytes())
     }
 
     /// Put a hold in the register, open.
@@ -378,12 +452,14 @@ impl Holds {
         }
     }
 
-    /// Keep a hold. One that cannot be written waits, and [`Holds::gate`] refuses every start.
+    /// Keep a hold. One that cannot be written waits, [`Holds::gate`] refuses every start, and it
+    /// is tried again until it is written.
     pub fn raise(&self, held: Held) -> Result<(), String> {
         let mut all = waiting();
         let written = self.add(&held);
         if written.is_err() {
             all.push((self.clone(), held));
+            keep_trying(&all);
         }
         written
     }
@@ -428,8 +504,10 @@ impl Holds {
         )
     }
 
-    /// Whether a file could be put in the register's folder, or that folder be made.
+    /// Whether a file of a register's size can be written to its folder and read again, or to
+    /// where that folder will be made.
     fn can_write(&self) -> Result<(), String> {
+        const PROBE_BYTES: usize = 16 * 1024;
         static PROBE: AtomicU64 = AtomicU64::new(0);
         let folder = self.root.join(FOLDER);
         let there = folder.symlink_metadata().is_ok();
@@ -439,8 +517,9 @@ impl Holds {
         let n = PROBE.fetch_add(1, Ordering::Relaxed);
         let name = format!("probe-{}-{n}", std::process::id());
         let probe = if there { &folder } else { &self.root }.join(name);
-        write_atomic(&probe, b"").map_err(|e| e.to_string())?;
-        std::fs::remove_file(&probe).map_err(|e| e.to_string())
+        let written = write_verified(&probe, &[b' '; PROBE_BYTES]);
+        let removed = std::fs::remove_file(&probe).map_err(|e| e.to_string());
+        written.and(removed)
     }
 
     /// A person's word closes every hold of the measurement and of the setup, `beside` among
@@ -519,4 +598,41 @@ pub fn free_name(path: &Path) -> PathBuf {
         .map(|n| path.with_extension(format!("unusable-{n}.json")))
         .find(|p| p.symlink_metadata().is_err())
         .unwrap_or_else(|| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder that takes a file and does not keep it is no place for a hold.
+    #[test]
+    fn a_file_that_is_not_there_as_written_is_not_kept() {
+        let dir = std::env::temp_dir().join(format!("sds-holds-{}", std::process::id()));
+        let file = dir.join("kept");
+        assert_eq!(write_verified(&file, b"words"), Ok(()));
+        std::fs::write(&file, b"wor").unwrap();
+        assert!(read_back(&file, b"words").is_err());
+        std::fs::remove_file(&file).unwrap();
+        assert!(read_back(&file, b"words").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A register that cannot be read may have held anything. While no new one can be started
+    /// in its place it stays where it is, for the next try to find.
+    #[test]
+    fn a_register_is_not_put_aside_when_no_new_one_can_be_written() {
+        let dir = std::env::temp_dir().join(format!("sds-holds-aside-{}", std::process::id()));
+        let of = Holds::of_finder(&dir, "a run", Vec::new());
+        let path = of.path();
+        // Where the new file would be written first.
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let in_the_way = dir.join(FOLDER).join(format!(".{name}.tmp"));
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(of.usable().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert!(of.usable().unwrap().lost.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

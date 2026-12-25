@@ -1878,6 +1878,7 @@ fn aborted_inside(after: usize) -> (ModelFinder, f32, f64) {
         after,
         driven_after: driven.clone(),
         stopped: Arc::default(),
+        ramp: Arc::default(),
     };
     let mut f = c.finder_on(c.config(), Box::new(station));
     while f.playing().is_none_or(|p| p.frames == 0) {
@@ -1906,6 +1907,174 @@ fn an_abort_inside_a_frame_stops_the_drives_there() {
         assert!(f.idle());
         assert_eq!(f.bursts().last().unwrap().outcome, BurstOutcome::Stopped);
     }
+}
+
+/// The most a level of `f` is from the same one of `whole`, dB, at any gauge and drive on the
+/// lines of the band.
+fn furthest_from(f: &ModelFinder, whole: &ModelFinder) -> f64 {
+    let (lo, hi) = whole.config().series[0].spec.band;
+    let mut most = 0.0f64;
+    for (a, b) in f.levels().iter().zip(whole.levels()) {
+        let (a, b) = (&a.measured.est.auto, &b.measured.est.auto);
+        let gauges = a.len() / whole.loop_config().nbins();
+        for (x, y) in a.iter().zip(b).take(hi * gauges).skip(lo * gauges) {
+            most = most.max((10.0 * (x / y).log10()).abs());
+        }
+    }
+    most
+}
+
+/// A stop asked for inside the last frame length of a survey or a burst takes the drives down
+/// in it. That frame would read the article low by as much, so what was playing is left out.
+#[test]
+fn a_stop_in_the_last_frame_length_leaves_no_reading_behind() {
+    let c = case(Family::Unchanged);
+    type Done = fn(&ModelFinder) -> bool;
+    let ended: [(&str, Done); 4] = [
+        ("first survey", |f| f.opening().len() == 1),
+        ("second survey", |f| f.opening().len() == 2),
+        ("burst", |f| f.levels().len() == 2),
+        ("closing survey", |f| f.closing().is_some()),
+    ];
+    for (name, done) in ended {
+        let mut whole = c.finder(c.config());
+        let mut steps = 0;
+        while !done(&whole) {
+            whole.step(1.7e9).unwrap();
+            steps += 1;
+        }
+        for after in [128, 1024] {
+            let (ask, ramp) = (Arc::new(AtomicBool::new(false)), Arc::default());
+            let station = Aborting {
+                inner: c.backend(),
+                ask: ask.clone(),
+                after,
+                driven_after: Arc::default(),
+                stopped: Arc::default(),
+                ramp: Arc::clone(&ramp),
+            };
+            let mut f = c.finder_on(c.config(), Box::new(station));
+            for _ in 1..steps {
+                f.step(1.7e9).unwrap();
+            }
+            assert!(!done(&f), "{name}");
+            let (time_s, surveys) = (f.playing_s(), f.unfinished().len());
+            assert!(time_s > 0.0, "{name}");
+            *ramp.lock().unwrap() = f.drive_ramp();
+            ask.store(true, Ordering::SeqCst);
+            while !f.idle() {
+                f.step(1.7e9).unwrap();
+            }
+            let off = furthest_from(&f, &whole);
+            assert!(!done(&f) && off == 0.0, "{name}: stored {off:.1} dB off");
+            assert_eq!(*f.state(), FinderState::Done(Ending::Stopped), "{name}");
+            if name == "burst" {
+                let b = f.bursts().last().unwrap();
+                assert_eq!((&b.outcome, b.level), (&BurstOutcome::Stopped, None));
+                // As long as it was played: the frames before, the last and its ramp.
+                assert!(b.time_s > time_s, "{} after {time_s}", b.time_s);
+                assert!(f.broken_off().is_none());
+            } else {
+                let (_, s) = f.broken_off().expect("a survey was playing");
+                assert!(s > time_s, "{name}: {s} after {time_s}");
+                let first = usize::from(name != "first survey");
+                assert_eq!(f.unfinished().len(), surveys + first, "{name}");
+            }
+        }
+    }
+}
+
+/// The same in the search for the survey's level: the frame reads low, and that is no reason
+/// to end the run as one whose survey does not reach its level.
+#[test]
+fn a_stop_in_the_search_for_the_surveys_level_ends_the_run_as_stopped() {
+    let c = case(Family::Unchanged);
+    let searching = |f: &ModelFinder| f.playing_s() > 0.0 || f.survey_steps() > 0;
+    for more in 0..6 {
+        let (ask, ramp) = (Arc::new(AtomicBool::new(false)), Arc::default());
+        let station = Aborting {
+            inner: c.backend(),
+            ask: ask.clone(),
+            after: 0,
+            driven_after: Arc::default(),
+            stopped: Arc::default(),
+            ramp: Arc::clone(&ramp),
+        };
+        let mut f = c.finder_on(c.config(), Box::new(station));
+        until(&mut f, searching);
+        for _ in 0..more {
+            f.step(1.7e9).unwrap();
+        }
+        let (steps, rows) = (f.survey_steps(), f.levels().len());
+        assert_eq!(rows, 0);
+        *ramp.lock().unwrap() = f.drive_ramp();
+        ask.store(true, Ordering::SeqCst);
+        f.step(1.7e9).unwrap();
+        assert_eq!(
+            f.survey_steps(),
+            steps,
+            "{more}: a ramp was read as a level"
+        );
+        run(&mut f);
+        assert_eq!(*f.state(), FinderState::Done(Ending::Stopped), "{more}");
+    }
+}
+
+/// A burst that is aborted keeps its true length and the highest reading there was, up to the
+/// last sample of it. One past the margin leaves its hold.
+#[test]
+fn an_aborted_burst_keeps_its_highest_reading_and_a_reading_over_the_limit_its_hold() {
+    let c = jumps(20.0, f64::INFINITY);
+    let mut cfg = c.config();
+    cfg.protections.measured_limit.as_mut().unwrap().frame_db = Some(5.0);
+    let (mut held, mut not_held, mut last) = (0, 0, f64::NEG_INFINITY);
+    // As the article jumps, and later and later after that.
+    for after in (256..=1792).step_by(256) {
+        let (backend, switch) = c.watched_backend();
+        let ask = Arc::new(AtomicBool::new(false));
+        let station = Aborting {
+            inner: backend,
+            ask: ask.clone(),
+            after,
+            driven_after: Arc::default(),
+            stopped: Arc::default(),
+            ramp: Arc::default(),
+        };
+        let mut f = c.finder_on(cfg.clone(), Box::new(station));
+        until(&mut f, |f| {
+            f.bursts().len() == 2 && f.playing().is_some_and(|p| p.frames > 0)
+        });
+        let time_s = f.playing_s();
+        switch.store(true, Ordering::SeqCst);
+        ask.store(true, Ordering::SeqCst);
+        f.step(1.7e9).unwrap();
+        assert!(matches!(f.state(), FinderState::Aborted(_)), "{after}");
+        let b = f.bursts().last().unwrap();
+        let played = b.time_s - time_s;
+        assert!((played - after as f64 / 2048.0).abs() < 1e-9, "{played}");
+        assert_eq!(b.level, None);
+        let over = b.highest.expect("it was read").at.over_db;
+        match f.decided().map(|d| &d.hold) {
+            Some(Hold::BurstOverLimit(at)) => {
+                held += 1;
+                assert!(
+                    over >= at.over_db - 1e-9 && at.over_db > 0.0,
+                    "{after}: {over}"
+                );
+                assert!(matches!(b.outcome, BurstOutcome::Cut { .. }));
+            }
+            None => {
+                not_held += 1;
+                assert_eq!(b.outcome, BurstOutcome::Stopped);
+                // Far enough over for one frame alone is over.
+                assert!(over < 10.0, "{after}: {over:.1} dB over and no hold");
+                assert!(over >= last - 1e-9, "{after}: {over} after {last}");
+                last = over;
+            }
+            other => panic!("{after}: {other:?}"),
+        }
+    }
+    assert!(held > 0 && not_held > 0, "{held} held, {not_held} not");
 }
 
 #[test]

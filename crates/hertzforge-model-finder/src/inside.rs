@@ -105,6 +105,8 @@ pub(crate) struct Inside {
     explains: bool,
     done: usize,
     excess: Option<Excess>,
+    /// The line that read nearest to the margin for one frame alone, and how far over it, dB.
+    highest: Option<(WorstLine, f64)>,
 }
 
 impl Inside {
@@ -131,6 +133,7 @@ impl Inside {
             explains: false,
             done: of,
             excess: None,
+            highest: None,
             set,
         }))
     }
@@ -151,6 +154,34 @@ impl Inside {
         self.done = self.heard.len();
         self.known = Known::default();
         self.excess = None;
+        self.highest = None;
+    }
+
+    /// The drives go to another level: what was read is of the one before.
+    pub fn level_changes(&mut self) {
+        self.highest = None;
+    }
+
+    pub fn highest(&self) -> Option<(WorstLine, f64)> {
+        self.highest
+    }
+
+    /// Finish the look there is and take one more, of all that was heard since it began.
+    pub fn last_look(&mut self) {
+        if self.guard.is_none() {
+            return;
+        }
+        self.look(self.heard.len());
+        if self.since > 0 {
+            self.begin_look();
+            self.look(self.heard.len());
+        }
+    }
+
+    fn begin_look(&mut self) {
+        (self.since, self.end) = (0, self.at);
+        self.explains = !self.known.response.is_empty() && self.sure >= self.set.nfft;
+        self.done = if self.explains { 0 } else { self.set.drives };
     }
 
     /// A new frame length begins, with these drives. When the output was fed between the
@@ -194,13 +225,17 @@ impl Inside {
         }
         let of = self.heard.len();
         if self.since * LOOKS >= n && self.done >= of {
-            (self.since, self.end) = (0, self.at);
-            self.explains = !self.known.response.is_empty() && self.sure >= n;
-            self.done = if self.explains { 0 } else { drives };
+            self.begin_look();
         }
         // A look is over by half the time to the next one.
         let blocks = (n / LOOKS / 2).div_ceil(frames.max(1)).max(1);
-        for _ in 0..of.div_ceil(blocks) {
+        self.look(of.div_ceil(blocks));
+    }
+
+    /// The next `transforms` of the present look, or as many as it has left.
+    fn look(&mut self, transforms: usize) {
+        let (of, drives) = (self.heard.len(), self.set.drives);
+        for _ in 0..transforms {
             if self.done >= of {
                 break;
             }
@@ -259,6 +294,10 @@ impl Inside {
             gauge,
             line,
         };
+        let past = 10.0 * (most.0 / guard.alone).log10();
+        if most.0 > 0.0 && self.highest.is_none_or(|(_, was)| past > was) {
+            self.highest = Some((worst(most), past));
+        }
         match (&mut self.excess, cuts) {
             (Some(e), _) => {
                 let now = worst(most);
@@ -350,6 +389,25 @@ mod tests {
         // At rest, everything starts again.
         inside.lock().unwrap().clear();
         assert_eq!(inside.lock().unwrap().excess(), None);
+    }
+
+    /// The drives went to zero between two looks: what was heard since the last one is read, and
+    /// a look that had begun is finished.
+    #[test]
+    fn the_last_look_reads_what_no_look_had() {
+        let (inside, _) = watch();
+        let quiet = tone(40, 0.01, 2 * N);
+        assert_eq!(hear(&inside, &quiet, None), None);
+        let before = inside.lock().unwrap().highest().expect("it was read").1;
+        // Less than the time from one look to the next.
+        let loud = tone(40, 1e7, N / LOOKS - BLOCK);
+        assert_eq!(hear(&inside, &loud, None), None);
+        inside.lock().unwrap().last_look();
+        let met = inside.lock().unwrap().excess().expect("over");
+        assert!(met.at.over_db > met.margin_db, "{met:?}");
+        assert!(inside.lock().unwrap().highest().unwrap().1 > before);
+        inside.lock().unwrap().level_changes();
+        assert_eq!(inside.lock().unwrap().highest(), None);
     }
 
     #[test]
