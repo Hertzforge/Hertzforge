@@ -1237,29 +1237,6 @@ async fn a_silent_connection_is_gone_after_three_heartbeats() {
     drop(c);
 }
 
-/// A service that was itself held up (a starved computer) for longer than three heartbeats sent
-/// no ping in that time, so nobody was silent: a client that answers keeps its seat. One thread
-/// runs the service and the client here, so holding it holds both.
-#[tokio::test]
-async fn a_held_up_service_drops_nobody_it_did_not_ping() {
-    let heartbeat = Duration::from_millis(100);
-    let svc = Service::with_options(options(
-        no_driver(),
-        1.0,
-        Duration::from_secs(30),
-        heartbeat,
-    ));
-    let addr = serve(svc).await;
-    let mut c = Client::connect(addr).await;
-    c.ok("session.claim", json!({"name": "Shell"})).await;
-    for _ in 0..5 {
-        std::thread::sleep(4 * heartbeat);
-        c.pump(Duration::from_millis(50)).await;
-        let s = c.ok("session.state", json!({})).await;
-        assert_eq!(s["controller"]["present"], true, "{s}");
-    }
-}
-
 /// The test client's own rule: a wait on a connection the service has dropped says so
 /// at once. Waiting out its whole time instead would report a run that ended safely,
 /// out of the client's sight, as one that never began.

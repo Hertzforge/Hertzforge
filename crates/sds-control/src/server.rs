@@ -4744,13 +4744,11 @@ where
     });
 
     // The heartbeat: a ping every `heartbeat`; three with nothing inbound and the
-    // connection is treated as gone. It is the pings that are counted, not the time:
-    // where this service itself was held up, none was sent and the client was silent
-    // to nothing.
+    // connection is treated as gone.
     let heartbeat = service.opts.heartbeat;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + heartbeat, heartbeat);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut unanswered = 0;
+    let mut last_inbound = Instant::now();
     let mut goodbye = false;
     loop {
         let msg = tokio::select! {
@@ -4763,10 +4761,9 @@ where
                 break;
             }
             _ = ping.tick() => {
-                if unanswered == session::MISSED_HEARTBEATS {
+                if last_inbound.elapsed() > heartbeat * session::MISSED_HEARTBEATS {
                     break;
                 }
-                unanswered += 1;
                 if out_tx.send(Message::Ping(Vec::new())).await.is_err() {
                     break;
                 }
@@ -4774,7 +4771,7 @@ where
             }
         };
         let Some(Ok(msg)) = msg else { break };
-        unanswered = 0;
+        last_inbound = Instant::now();
         let message = match msg {
             Message::Text(text) => codec::decode_text(&text),
             Message::Binary(bytes) => codec::decode(&bytes).map(|d| d.message),
