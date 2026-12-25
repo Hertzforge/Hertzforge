@@ -7539,10 +7539,10 @@ MODEL_FINDER_EARLIER_HOLD = {
     'hold': {'what': 'earlier_hold',
              'message': 'An earlier run on these channels was held and no person has acknowledged '
                         'it. Nothing is driven until a person releases this run.',
-             'reasons': ["An earlier hold still awaits a person's acknowledgment: a check on "
+             'reasons': [("An earlier hold still awaits a person's acknowledgment: a check on "
                          'serial SN 1 of the model in /home/operator/hertzforge/models/bracket '
                          'held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading '
-                         'is over the upper gate.'],
+                         'is over the upper gate.')],
              'part': 'noise', 'since_unix': _MF_START - 5, 'actions': ['continue']},
 }
 
