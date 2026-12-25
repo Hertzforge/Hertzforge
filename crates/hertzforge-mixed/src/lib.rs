@@ -42,6 +42,7 @@ pub use service::display::{
 };
 #[cfg(feature = "service")]
 pub use service::held::{burst_plan, check_times};
+#[cfg(feature = "service")]
 pub use service::run::line_grid;
 #[cfg(feature = "service")]
 pub use service::status::{
