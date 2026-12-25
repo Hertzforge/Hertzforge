@@ -2943,7 +2943,7 @@ fn fallback_config(reference: hertzforge_reference::Reference) -> MimoMixedConfi
         identification: None,
         gates: Default::default(),
         caps: Default::default(),
-        protections: Default::default(),
+        protections: crate::config::default_protections(),
         frf_mode: hertzforge_mimo_random::config::FrfMode::Hold,
         crest_factor: 3.0,
         drive_clip_sigma: None,

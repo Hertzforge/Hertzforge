@@ -1,35 +1,23 @@
-//! The frequency response update mode on the simulator's 4 x 4 modal structure.
+//! The FRF updated during the run, on the simulator's 4 x 4 modal structure.
 //!
-//! With `FrfMode::Update { blend: 1.0 }` the response handed to the law after a
-//! loop is the loop's own H1 estimate, so on a linear structure measured with
-//! little noise it should agree with the identification's. These tests read the
-//! response the law sees (the `Frf` quantity) at engage, when it is the
-//! identification's, and again after loops at full level, and compare the two
-//! per band line.
+//! With `FrfMode::Update` the controller hands the law each loop's own spectra and
+//! averages nothing. On a linear structure measured with little noise, the FRF the
+//! laws' shared routine makes of them (`FrfUpdater`) should agree with the
+//! identification's: these tests take the spectra of a run, make the FRF as a law
+//! does, and compare the two per band line.
 mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::StandardPlant;
-use hertzforge_mimo_random::{FrfMode, MimoConfig, MimoQuantity, MimoRandomService, MimoState};
+use hertzforge_mimo_laws::{BuiltinMimoLaw, FrfUpdateSettings, FrfUpdater, PseudoInverseLaw};
+use hertzforge_mimo_random::{FrfMode, MimoConfig, MimoError, MimoRandomService, MimoState};
+use hertzforge_sdm::law::{MimoControlLaw, MimoSetup};
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
+use std::sync::Arc;
 
-/// The response the law sees now, rebuilt from the `Frf` quantity's magnitude and
-/// phase: band lines by controls by drives.
-fn law_frf(svc: &MimoRandomService, n_c: usize, n_d: usize) -> Vec<Vec<C64>> {
-    let (lo, hi) = svc.band();
-    let mut out = vec![vec![C64::new(0.0, 0.0); n_c * n_d]; hi - lo];
-    for i in 0..n_c {
-        for k in 0..n_d {
-            let s = svc
-                .quantity(&MimoQuantity::Frf(i, k))
-                .expect("the response the law sees");
-            let (mag, ph) = (&s.traces[0].y, &s.traces[1].y);
-            for (l, row) in out.iter_mut().enumerate() {
-                row[i * n_d + k] = C64::from_polar(mag[l], ph[l].to_radians());
-            }
-        }
-    }
-    out
+/// The band's lines of `h`, one row each.
+fn band_rows(h: &MatrixStack, band: (usize, usize)) -> Vec<Vec<C64>> {
+    (band.0..band.1).map(|l| h.line(l).to_vec()).collect()
 }
 
 /// Per band line, `||a - b||_F / ||b||_F`, sorted.
@@ -47,18 +35,18 @@ fn relative_distances(a: &[Vec<C64>], b: &[Vec<C64>]) -> Vec<f64> {
     d
 }
 
-/// Engage, then run loops until `full_loops` loops at full level have updated the
-/// response. Returns the identification's response (read at engage) and the
-/// response in force at the end.
+/// Engage, then run loops until `full_loops` loops at full level. Returns the
+/// identification's response and the one the laws' shared update makes of the spectra
+/// the law was handed, replacing the identification's over as many loops as there
+/// were.
 fn engage_and_update(
     svc: &mut MimoRandomService,
-    n_c: usize,
-    n_d: usize,
     full_loops: u64,
 ) -> (Vec<Vec<C64>>, Vec<Vec<C64>>) {
+    svc.keep_for_record(true);
     let st = svc.run_auto(0).expect("the run engages");
     assert_eq!(st, MimoState::Engaged, "{:?}", svc.log().events());
-    let ident = law_frf(svc, n_c, n_d);
+    let ident = svc.frf_law().expect("identified").clone();
     let mut at_full = 0;
     while svc.state().is_running() && at_full < full_loops {
         svc.loop_tick().expect("a loop");
@@ -72,17 +60,38 @@ fn engage_and_update(
         "the run stopped: {:?}",
         svc.log().events()
     );
-    (ident, law_frf(svc, n_c, n_d))
+    let calls = svc.take_kept().law_calls;
+    let loops: Vec<_> = calls
+        .iter()
+        .filter_map(|c| c.loop_spectra.as_ref())
+        .collect();
+    assert!(loops.len() as u64 >= full_loops, "{} loops", loops.len());
+    assert!(
+        calls.iter().all(|c| !c.seed || c.loop_spectra.is_none()),
+        "the seed has no loop behind it"
+    );
+    let settings = FrfUpdateSettings {
+        updates: loops.len() as u32,
+        ..FrfUpdateSettings::default()
+    };
+    let mut u = FrfUpdater::new(&ident, svc.band(), settings);
+    for l in loops {
+        u.update(l).expect("the update");
+    }
+    (
+        band_rows(&ident, svc.band()),
+        band_rows(u.frf(), svc.band()),
+    )
 }
 
 fn update_config(cfg: &mut MimoConfig) {
-    cfg.frf_mode = FrfMode::Update { blend: 1.0 };
+    cfg.frf_mode = FrfMode::Update;
 }
 
 /// Engaging suspends the backend and restarts it cold. The lag the drive records
 /// are aligned by is measured once, at identification; if the restart changes
 /// the drive-to-response timing, every loop's response carries a pure delay
-/// against the identification's, and a response updated at blend 1 differs
+/// against the identification's, and a response updated from them differs
 /// from the identification by a phase that grows with frequency (an 8-sample
 /// delay on the simulator before its stop discarded the queued drive).
 #[test]
@@ -92,7 +101,7 @@ fn an_updated_response_keeps_the_identifications_timing_after_engaging() {
     let (mut cfg, table) = physical_config(&p, &grid, 0.5);
     update_config(&mut cfg);
     let mut svc = service(cfg, table, &p, &grid, "frf-update-timing");
-    let (ident, updated) = engage_and_update(&mut svc, 4, 4, 4);
+    let (ident, updated) = engage_and_update(&mut svc, 4);
     let d = relative_distances(&updated, &ident);
     let median = d[d.len() / 2];
     let p90 = d[d.len() * 9 / 10];
@@ -107,11 +116,10 @@ fn an_updated_response_keeps_the_identifications_timing_after_engaging() {
 }
 
 /// A reference whose drive is nearly fully coherent: one strong drive direction
-/// and three about 1e-5 of it on every band line, so the update's truncated H1
-/// (relative 1e-3) drops three of the four drive directions. The response the
-/// law sees must keep the response in force there, not zero and not a blend
-/// toward zero: at blend 1 it stays near the identification on every line and is
-/// never singular where the identification is not.
+/// and three about 1e-5 of it on every band line, with loops of fewer frames than
+/// drives. The updated response stays near the identification on every line and is
+/// never singular where the identification is not: a direction the drive did not
+/// excite keeps the response it had, not zero.
 #[test]
 fn an_updated_response_keeps_the_response_in_unexcited_drive_directions() {
     let grid = Grid::standard();
@@ -123,7 +131,7 @@ fn an_updated_response_keeps_the_response_in_unexcited_drive_directions() {
     let r = response_of(&h, &x, &grid);
     cfg.reference = reference(r, &grid);
     let mut svc = service(cfg, table, &p, &grid, "frf-update-unexcited");
-    let (ident, updated) = engage_and_update(&mut svc, 4, 4, 4);
+    let (ident, updated) = engage_and_update(&mut svc, 4);
     let d = relative_distances(&updated, &ident);
     let median = d[d.len() / 2];
     let p90 = d[d.len() * 9 / 10];
@@ -190,4 +198,63 @@ fn smallest_over_largest(h: &[Vec<C64>]) -> Vec<f64> {
         .iter()
         .map(|c| 1.0 / c)
         .collect()
+}
+
+/// With the FRF held the law is handed no spectra, and a law that asked for them
+/// runs all the same.
+#[test]
+fn a_held_response_hands_the_law_no_spectra() {
+    let grid = Grid::standard();
+    let p = StandardPlant::Modal4x4.build();
+    let (cfg, table) = physical_config(&p, &grid, 0.5);
+    let mut svc = service(cfg, table, &p, &grid, "frf-held");
+    svc.keep_for_record(true);
+    svc.run_auto(3).expect("the run engages");
+    let calls = svc.take_kept().law_calls;
+    assert!(
+        calls.iter().filter(|c| !c.seed).count() >= 2,
+        "{} calls",
+        calls.len()
+    );
+    assert!(calls.iter().all(|c| c.loop_spectra.is_none()));
+}
+
+/// A law that does not take the loops' spectra.
+struct Plain(Arc<dyn hertzforge_random_laws::MimoLawFactory>);
+
+impl hertzforge_random_laws::MimoLawFactory for Plain {
+    fn identity(&self) -> hertzforge_law_host::LawIdentity {
+        self.0.identity()
+    }
+    fn params(&self) -> &[hertzforge_law_host::Param] {
+        self.0.params()
+    }
+    fn build(
+        &self,
+        s: &MimoSetup,
+        _: hertzforge_random_laws::LawBudgets,
+    ) -> Result<Box<dyn MimoControlLaw + Send>, hertzforge_random_laws::ChoiceError> {
+        Ok(Box::new(
+            PseudoInverseLaw::with_params(s, &[]).expect("the law builds"),
+        ))
+    }
+}
+
+/// Run with the FRF updated, such a law would hold the identification's FRF while the
+/// operator believed it was being updated, so the run is refused before any drive.
+#[test]
+fn an_update_is_refused_for_a_law_that_does_not_take_the_spectra() {
+    let grid = Grid::standard();
+    let p = StandardPlant::Modal4x4.build();
+    let (mut cfg, table) = physical_config(&p, &grid, 0.5);
+    update_config(&mut cfg);
+    let inner = hertzforge_mimo_random::law::builtin_factory(&cfg.law, 4).unwrap();
+    let mut svc =
+        service(cfg, table, &p, &grid, "frf-refused").with_law_factory(Arc::new(Plain(inner)));
+    match svc.run_auto(0) {
+        Err(MimoError::Law(words)) => {
+            assert!(words.contains("does not measure the FRF"), "{words}")
+        }
+        other => panic!("{other:?}"),
+    }
 }

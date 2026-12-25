@@ -1,7 +1,7 @@
 //! A built-in law as a law file: [`LawFile`] implements the SDK's
 //! [`RandomMimoLaw`] over any [`BuiltinMimoLaw`], so a law file crate is one
-//! line, `export_mimo_law!(LawFile<TheLaw>)`, and the law file runs exactly the
-//! code the controller runs natively. Its manifest is built from the law's
+//! line, `export_mimo_law!(LawFile<WithFrfUpdate<TheLaw>>, loop_spectra)`, and the
+//! law file runs exactly the code the controller runs natively. Its manifest is built from the law's
 //! [`LawSpec`], the same declaration the controller's catalog entry is built
 //! from.
 

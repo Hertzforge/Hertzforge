@@ -135,16 +135,21 @@ fn a_response_far_over_the_prediction_ends_the_burst_at_its_first_step() {
 
 #[test]
 fn the_update_mode_never_touches_a_held_model() {
-    let (mut svc, h) = at_sysid("held-bits", FrfMode::Update { blend: 0.5 });
+    let (mut svc, h) = at_sysid("held-bits", FrfMode::Update);
     svc.begin_check_burst(&h, &[0.05; 4]).unwrap();
     let b = recorded(burst(&mut svc));
     svc.adopt_model(h, None, &b).unwrap();
     assert!(svc.model_held());
     let before = svc.frf_law().unwrap().clone();
+    svc.keep_for_record(true);
     run_to_full(&mut svc);
     for _ in 0..3 {
         svc.loop_tick().unwrap();
     }
+    // The law measures the FRF from the spectra it is handed; a held model hands it none.
+    let calls = svc.take_kept().law_calls;
+    assert!(calls.iter().filter(|c| !c.seed).count() >= 3);
+    assert!(calls.iter().all(|c| c.loop_spectra.is_none()));
     let after = svc.frf_law().unwrap();
     let bits = |m: &MatrixStack| -> Vec<(u64, u64)> {
         m.data()

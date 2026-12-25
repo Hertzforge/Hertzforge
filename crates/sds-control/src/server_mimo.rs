@@ -434,6 +434,7 @@ impl Service {
                 };
                 let shape = run.setup.shape();
                 let n = run.setup.controlled();
+                let frf_update = run.setup.control.frf_update;
                 let (lid, lp) = (id.clone(), p.clone());
                 let (info, report) = self
                     .with_catalog(move |cat| {
@@ -447,6 +448,7 @@ impl Service {
                             info.clone(),
                             shape,
                             n,
+                            frf_update,
                             &mut r,
                         );
                         Ok((info, r))

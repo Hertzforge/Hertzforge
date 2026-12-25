@@ -18,9 +18,11 @@ use hertzforge_mimo_random::config::{
 /// The envelope abort's lines (or bands) out when a setup names neither a count nor
 /// a percent: a percent of those judged on a control, so the same default reads
 /// sensibly on two thousand lines and on thirty bands.
-pub const DEFAULT_LINES_OUT_PERCENT: f64 = 10.0;
+pub const DEFAULT_LINES_OUT_PERCENT: f64 =
+    hertzforge_mimo_random::config::DEFAULT_ENVELOPE_ABORT_PERCENT;
 use hertzforge_random::RunMode;
-use hertzforge_sdm::law::MimoShape;
+use hertzforge_random_laws::FRF_UPDATES;
+use hertzforge_sdm::law::{MimoInput, MimoShape};
 use serde_json::{json, Map, Value};
 
 /// The most complex values an inline reference may carry; a larger reference
@@ -93,8 +95,9 @@ pub const DEFAULT_LAW_BUDGET: f64 = 0.25;
 pub const DEFAULT_LAW_MISSES: u32 = 3;
 /// The soft start's depth when the setup gives none, dB (single-output Random's).
 pub const DEFAULT_SOFT_START_DB: f64 = 9.0;
-/// The FRF update's blend weight when the FRF is updated during the run.
-pub const DEFAULT_FRF_BLEND: f64 = 0.5;
+/// The frames per drive an updated FRF should be averaged over before it has replaced
+/// the identification's: with fewer, its scatter goes into the drive.
+const FRF_FRAMES_PER_DRIVE: u64 = 5;
 
 /// A real matrix, row-major.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,11 +174,9 @@ pub struct Identification {
 /// The loop's own settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Control {
-    /// `true`: the FRF is re-estimated during the run; `false`: held from
-    /// identification.
+    /// `true`: the law is given each loop's own spectra and measures the FRF from
+    /// them, by its own settings; `false`: the FRF is held from identification.
     pub frf_update: bool,
-    /// Under update, the weight of each loop's estimate against identification's.
-    pub frf_blend: f64,
     pub level_ramp_s: f64,
     pub shutdown_ramp_s: f64,
     pub max_loops_out: u32,
@@ -535,12 +536,21 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
         ],
         p,
     )?;
+    // A setup from before the laws averaged the FRF. Taken as an unknown key it would
+    // be refused without saying where the setting went.
+    if s.get("control").and_then(|c| c.get("frf_blend")).is_some() {
+        return Err(bad(
+            "setup.control.frf_blend",
+            "The control law now averages the FRF during the run, so \"frf_blend\" is no \
+             longer a setting; remove it, and set the law's \"frf_updates\" instead: the \
+             loops that replace the FRF from System ID.",
+        ));
+    }
     closed_at(
         s,
         "control",
         &[
             "frf",
-            "frf_blend",
             "level_ramp_s",
             "shutdown_ramp_s",
             "max_loops_out",
@@ -1282,13 +1292,6 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             LawSetup { id, params }
         }
     };
-    check_law(
-        &law,
-        (ctx.law)(&law.id),
-        MimoShape::of(controlled, drives.len()),
-        controlled,
-        &mut report,
-    );
 
     // Identification.
     let i = match opt(s, "identification") {
@@ -1392,6 +1395,23 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         ));
     }
     let max_lines_out = whole(&c, "max_lines_out", p)?.map(|n| n.min(u32::MAX as u64) as u32);
+    check_law(
+        &law,
+        (ctx.law)(&law.id),
+        MimoShape::of(controlled, drives.len()),
+        controlled,
+        frf_update,
+        &mut report,
+    );
+    if frf_update {
+        check_frf_updates(
+            &law,
+            (ctx.law)(&law.id),
+            estimation.frames_per_loop,
+            drives.len(),
+            &mut report,
+        );
+    }
     let max_lines_out_percent = number(&c, "max_lines_out_percent", p)?;
     if max_lines_out.is_some() && max_lines_out_percent.is_some() {
         return Err(bad(
@@ -1410,7 +1430,6 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         level_ramp_s: number(&c, "level_ramp_s", p)?.unwrap_or(3.0),
         shutdown_ramp_s: number(&c, "shutdown_ramp_s", p)?.unwrap_or(3.0),
         max_loops_out: whole(&c, "max_loops_out", p)?.unwrap_or(5) as u32,
-        frf_blend: number(&c, "frf_blend", p)?.unwrap_or(DEFAULT_FRF_BLEND),
         cap_up_db: number(&c, "cap_up_db", p)?.unwrap_or(DEFAULT_CAP_UP_DB),
         cap_down_db: number(&c, "cap_down_db", p)?.unwrap_or(DEFAULT_CAP_DOWN_DB),
         law_budget: number(&c, "law_budget", p)?.unwrap_or(DEFAULT_LAW_BUDGET),
@@ -1429,7 +1448,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             ));
         }
     }
-    let checks: [(&str, bool, &str); 9] = [
+    let checks: [(&str, bool, &str); 8] = [
         (
             "max_lines_out",
             control.max_lines_out.is_none_or(|n| n >= 1),
@@ -1453,11 +1472,6 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             "soft_start_db",
             (0.0..=30.0).contains(&control.soft_start_db),
             "The soft start is from 0 (none) to 30 dB below the lowest scheduled level.",
-        ),
-        (
-            "frf_blend",
-            control.frf_blend > 0.0 && control.frf_blend <= 1.0,
-            "The FRF update's blend is above 0 and at most 1.",
         ),
         (
             "cap_up_db",
@@ -1636,13 +1650,14 @@ fn station_word(kind: &str) -> &'static str {
 }
 
 /// Check the law choice: it exists, it is a multiple-output law, it admits the
-/// test's shape, and every parameter is one it declares, of the right kind and in
-/// range.
+/// test's shape, it measures the FRF when `frf_update` asks for that, and every
+/// parameter is one it declares, of the right kind and in range.
 pub fn check_law(
     law: &LawSetup,
     info: Option<LawInfo>,
     shape: MimoShape,
     controls: usize,
+    frf_update: bool,
     report: &mut Report,
 ) {
     let Some(info) = info else {
@@ -1676,6 +1691,16 @@ pub fn check_law(
             ),
         ));
     }
+    if frf_update && !m.needs(MimoInput::LoopSpectra) {
+        report.errors.push(Item::field(
+            "law_holds_frf",
+            "setup.control.frf",
+            format!(
+                "\"{}\" does not update the FRF during the run; hold the FRF from System ID, or choose another law.",
+                info.name
+            ),
+        ));
+    }
     for (key, value) in &law.params {
         let field = format!("setup.law.params.{key}");
         let Some(spec) = m.law.params.iter().find(|p| &p.key == key) else {
@@ -1693,6 +1718,48 @@ pub fn check_law(
                 format!("{}: {why}", spec.label),
             ));
         }
+    }
+}
+
+/// Warn when the FRF would replace the identification's over too few frames for its
+/// drives. Only for a law that declares the shared setting (`frf_updates`); another's
+/// averaging is its own.
+fn check_frf_updates(
+    law: &LawSetup,
+    info: Option<LawInfo>,
+    frames_per_loop: usize,
+    drives: usize,
+    report: &mut Report,
+) {
+    let Some(m) = info.and_then(|i| i.mimo) else {
+        return;
+    };
+    let Some(default) = m.law.params.iter().find_map(|p| match &p.kind {
+        ParamKind::Integer(k) if p.key == FRF_UPDATES => Some(k.default),
+        _ => None,
+    }) else {
+        return;
+    };
+    let updates = law
+        .params
+        .get(FRF_UPDATES)
+        .and_then(Value::as_i64)
+        .unwrap_or(default)
+        .max(1) as u64;
+    let (frames, need) = (
+        updates * frames_per_loop as u64,
+        FRF_FRAMES_PER_DRIVE * drives as u64,
+    );
+    if frames < need {
+        report.warnings.push(Item::field(
+            "frf_updates_too_few",
+            format!("setup.law.params.{FRF_UPDATES}"),
+            format!(
+                "{updates} update{} of {frames_per_loop} frames replace the FRF from System ID with one averaged over {frames} frames, few for {drives} drives, so its scatter goes into the drive. Set at least {} updates, or average more frames per loop.",
+                if updates == 1 { "" } else { "s" },
+                need.div_ceil(frames_per_loop.max(1) as u64)
+            ),
+        ));
     }
 }
 
@@ -1838,7 +1905,6 @@ pub fn setup_json(s: &MimoSetup) -> Value {
             "max_lines_out": s.control.max_lines_out,
             "max_lines_out_percent": s.control.max_lines_out_percent.map(num),
             "abort_on": if s.control.abort_on_bands { "bands" } else { "lines" },
-            "frf_blend": num(s.control.frf_blend),
             "cap_up_db": num(s.control.cap_up_db),
             "cap_down_db": num(s.control.cap_down_db),
             "law_budget": num(s.control.law_budget),

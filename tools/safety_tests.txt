@@ -709,6 +709,7 @@ hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_floor_envelope_names_the_floor_and_ramps_to_zero  envelope  a MIMO Mixed floor outside its abort lines ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_floor_envelope_counts_a_percent_of_the_lines_judged  envelope  a MIMO Mixed floor ends the run at the percent, or the count, of its lines the setup allows out
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_floor_not_equalized_names_the_floor_and_ramps_to_zero  envelope  a MIMO Mixed floor that never equalizes ends the run, named, to zero
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_band_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed band outside its abort band ends the run, named, to zero
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_input_overload_names_the_control_and_ramps_to_zero  overload  a MIMO Mixed control at the end of its range ends the run, named, to zero

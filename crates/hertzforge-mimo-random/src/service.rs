@@ -38,8 +38,8 @@ use hertzforge_random::service::law::{LawClock, MonotonicClock};
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::{LawBudgets, MimoLawFactory};
 use hertzforge_sdm::law::{
-    DiagnosticValue, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs, MimoSetup,
-    MimoShape,
+    DiagnosticValue, LoopSpectra, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs,
+    MimoSetup, MimoShape,
 };
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
@@ -306,18 +306,10 @@ pub struct MimoRandomService {
     /// The virtual limits' rows (one per limit, by the controls), empty with none.
     virtual_rows: Option<MatrixStack>,
     virtual_trace: VirtualLimitTrace,
-    /// The FRF the law sees (control space by law drives), held or updated.
+    /// The identification's FRF in the law's space (control space by law drives). A
+    /// law that updates it during the run starts from this one and keeps its own.
     frf_law: Option<MatrixStack>,
-    frf_law_ident: Option<MatrixStack>,
-    /// The physical FRF of the controls in force (the update mode's; the
-    /// identification's until a loop updates it): `frf_law` before the
-    /// transformations, kept so a drive direction a loop did not excite keeps it.
-    frf_c_in_force: Option<MatrixStack>,
     coherence: Vec<f64>,
-    /// The multiple coherence the law sees while the FRF is updated: that of the
-    /// loop's own estimate, the one the updated FRF's H1 comes from. `None` holds
-    /// the identification's.
-    coherence_law: Option<Vec<f64>>,
     condition: Vec<f64>,
     gate: Option<GateReport>,
     prediction: Option<Prediction>,
@@ -396,6 +388,8 @@ pub struct KeptLawCall {
     pub multiple_coherence: Vec<f64>,
     pub last_drive: Option<HermitianStack>,
     pub response_drive_csd: Option<MatrixStack>,
+    /// The loop's own spectra, while the FRF is updated during the run.
+    pub loop_spectra: Option<LoopSpectra>,
     /// The law's output as it returned it, or the words of a call that returned none.
     pub outcome: Result<MimoLoopOutputs, String>,
 }
@@ -646,10 +640,7 @@ impl MimoRandomService {
             virtual_rows,
             virtual_trace,
             frf_law: None,
-            frf_law_ident: None,
-            frf_c_in_force: None,
             coherence: Vec::new(),
-            coherence_law: None,
             condition: Vec::new(),
             gate: None,
             prediction: None,
@@ -756,8 +747,10 @@ impl MimoRandomService {
     pub fn identification_loaded(&self) -> bool {
         self.ident_loaded
     }
-    /// The frequency response the law is handed now, in the law's space (controls by
-    /// drives when no response or drive transformation is set). Read only.
+    /// The frequency response the law is handed, the identification's, in the law's
+    /// space (controls by drives when no response or drive transformation is set). A
+    /// law that updates the FRF during the run works from its own, not this one. Read
+    /// only.
     pub fn frf_law(&self) -> Option<&MatrixStack> {
         self.frf_law.as_ref()
     }
@@ -2057,12 +2050,9 @@ impl MimoRandomService {
         self.live.condition = Vec::new();
         self.live.coherence = Vec::new();
         self.coherence = set.coherence.clone();
-        self.coherence_law = None;
         self.condition = set.condition.clone();
-        self.frf_c_in_force = Some(h_c.clone());
         self.frf_c = Some(h_c);
         self.frf_l = Some(h_l);
-        self.frf_law_ident = Some(frf_law.clone());
         self.frf_law = Some(frf_law);
         self.noise = Some(set.noise.clone());
         self.lag_frames = set.lag_frames;
@@ -2494,6 +2484,13 @@ impl MimoRandomService {
                 self.n_r, self.n_u
             )));
         }
+        if self.cfg.frf_mode == FrfMode::Update && !law.needs().contains(&MimoInput::LoopSpectra) {
+            return Err(MimoError::Law(
+                "the law does not measure the FRF during the run; hold the FRF from System ID, \
+                 or choose a law that updates it"
+                    .into(),
+            ));
+        }
         self.law_needs = law.needs().to_vec();
         self.law_bands = law
             .control_bands()
@@ -2541,7 +2538,7 @@ impl MimoRandomService {
             let _ = resp.scale_lines(&vec![k; self.lines]);
         }
         let t0 = Instant::now();
-        let out = self.call_law(0, &resp, f64::from(2 * set.frames as u32), None);
+        let out = self.call_law(0, &resp, f64::from(2 * set.frames as u32), None, None);
         let took_s = t0.elapsed().as_secs_f64();
         let out = match out {
             Ok(o) => o,
@@ -2591,7 +2588,7 @@ impl MimoRandomService {
         let it = self.prediction.as_ref().map(|p| p.iterations).unwrap_or(0) + 1;
         let dof = 2.0 * self.cfg.estimation.frames_per_loop as f64;
         let out = self
-            .call_law(u64::from(it), &pred, dof, None)
+            .call_law(u64::from(it), &pred, dof, None, None)
             .map_err(|m| {
                 MimoError::Law(format!("the iterated prediction failed: {}", m.words()))
             })?;
@@ -2900,6 +2897,7 @@ impl MimoRandomService {
         response: &HermitianStack,
         dof: f64,
         csd: Option<&MatrixStack>,
+        loop_spectra: Option<LoopSpectra>,
     ) -> Result<MimoLoopOutputs, Miss> {
         let frf = match self.frf_law.clone() {
             Some(f) => f,
@@ -2946,10 +2944,7 @@ impl MimoRandomService {
         };
         let tolerances = self.cfg.reference.tolerances.clone();
         let reference = self.reference.clone();
-        let coherence = self
-            .coherence_law
-            .clone()
-            .unwrap_or_else(|| self.coherence.clone());
+        let coherence = self.coherence.clone();
         let inputs = MimoLoopInputs {
             reference: &reference,
             tolerances: &tolerances,
@@ -2965,6 +2960,7 @@ impl MimoRandomService {
             sysid_response: sysid_response.as_ref(),
             sysid_drive: sysid_drive.as_ref(),
             sysid_noise: sysid_noise.as_ref(),
+            loop_spectra: loop_spectra.as_ref(),
         };
         let clock = self.law_clock.clone();
         // The first solve has its own budget; every call after it has the loop's.
@@ -3001,6 +2997,7 @@ impl MimoRandomService {
                 multiple_coherence: coherence.clone(),
                 last_drive: last_drive.clone(),
                 response_drive_csd: csd_owned.clone(),
+                loop_spectra: loop_spectra.clone(),
                 outcome: match &r {
                     Ok(o) => Ok(o.clone()),
                     Err(m) => Err(m.words()),
@@ -3258,7 +3255,7 @@ impl MimoRandomService {
                 )
             })
             .collect();
-        let trip = |judged| abort_count(p.envelope_abort_lines, p.envelope_abort_percent, judged);
+        let trip = |judged| p.envelope_abort_count(judged);
         let time_s = self.loop_count as f64 * self.loop_cfg.segment_seconds();
         if let Some(t) = tolerance_loop(time_s, &counts, trip) {
             self.ls.tolerance.push(t);
@@ -3501,54 +3498,28 @@ impl MimoRandomService {
             return Ok(false);
         }
         self.check_start(&raw)?;
-        // 6. The FRF the law sees.
-        let g_cd_full = {
-            let mut c = est.g_cd(self.n_c);
-            for v in c.data_mut() {
-                *v *= to_full;
-            }
-            c
-        };
-        let mode = if self.held {
-            FrfMode::Hold
+        // 6. What the law measures the FRF from, when it is updated during the run:
+        // this loop's own spectra, averaged with nothing. The controller's estimate
+        // above is averaged over loops for its own judgments; how the FRF is averaged
+        // is the law's. A run that holds a stored model updates nothing.
+        let loop_spectra = if !self.held && self.cfg.frf_mode == FrfMode::Update {
+            self.loop_spectra(&raw, raw_resp, to_full)
         } else {
-            self.cfg.frf_mode
+            None
         };
-        if let FrfMode::Update { blend } = mode {
-            let mut g_dd = est.g_dd.clone();
-            let _ = g_dd.scale_lines(&vec![to_full; self.lines]);
-            if let Ok(h) = pool::h1_frf(
-                &g_cd_full,
-                &g_dd,
-                Regularization::Truncated { rcond: 1e-3 },
-                self.band,
-            ) {
-                self.update_frf(&h, &g_dd, blend);
-            }
-            // The coherence of the same estimate, so a law that weighs the updated
-            // FRF by it reads the two from one measurement. Every term is at full
-            // level, and the drive SDM is inverted as the H1 above inverts it.
-            if let Ok(g_vd) = self.csd_to_control(&g_cd_full) {
-                if let Ok(c) = pool::multiple_coherence(
-                    &resp,
-                    &g_vd,
-                    &g_dd,
-                    Regularization::Truncated { rcond: 1e-3 },
-                    self.band,
-                ) {
-                    self.coherence_law = Some(c);
-                }
-            }
-        }
         // 7. The law.
         if !self.law_retired && drive_is_heard {
             let csd = if self.law_needs.contains(&MimoInput::ResponseDriveCsd) {
-                self.csd_to_law(&g_cd_full).ok()
+                let mut c = est.g_cd(self.n_c);
+                for v in c.data_mut() {
+                    *v *= to_full;
+                }
+                self.csd_to_law(&c).ok()
             } else {
                 None
             };
             let idx = self.loop_count;
-            match self.call_law(idx, &resp, dof, csd.as_ref()) {
+            match self.call_law(idx, &resp, dof, csd.as_ref(), loop_spectra) {
                 Ok(out) => match self.accept(out) {
                     Ok(()) => {
                         self.ls.unheard_drive = behind;
@@ -3565,70 +3536,27 @@ impl MimoRandomService {
         Ok(self.state.is_running())
     }
 
-    /// The update mode's FRF from the loop's H1 `h` (physical, at full level) and
-    /// the drive SDM it came from: `(1 - blend) H_id + blend H1` in the drive
-    /// directions the loop excited, and the FRF in force kept as it is in the
-    /// directions the H1's truncation dropped.
-    ///
-    /// The truncated H1 is exactly zero in a dropped direction: the loop's drive
-    /// did not excite it, so the estimate says nothing there. Blending that zero
-    /// in would halve the response in that direction every loop at a blend of
-    /// 0.5, and at a blend of 1 hand the law a singular FRF wherever the drive is
-    /// nearly coherent. So per line `H = (1 - blend) H_id + blend H1 + (H_prev -
-    /// (1 - blend) H_id)(I - P)`, `P` the projector onto the excited directions,
-    /// which is `H_prev` on each dropped direction and the blend on the others. It
-    /// is built on the physical FRF in force and carried to the law's space by
-    /// the transformations, as the identification is; a line with no direction
-    /// dropped is the blend alone.
-    fn update_frf(&mut self, h: &MatrixStack, g_dd: &HermitianStack, blend: f64) {
-        let (Some(h_id), Some(h_prev), Some(base)) = (
-            self.frf_c.as_ref(),
-            self.frf_c_in_force.as_ref(),
-            self.frf_law_ident.clone(),
-        ) else {
-            return;
-        };
-        let Ok(h_law) = self.frf_to_law(h) else {
-            return;
-        };
-        let mut held = h_prev.clone();
-        for (a, b) in held.data_mut().iter_mut().zip(h_id.data()) {
-            *a -= *b * (1.0 - blend);
+    /// The spectra of the loop `raw`, in the law's spaces at full level (`to_full`
+    /// takes a power there), `response` its control response already in both. `None`
+    /// when a transformation cannot be applied; the law then keeps the FRF it has.
+    fn loop_spectra(
+        &self,
+        raw: &Estimate,
+        response: HermitianStack,
+        to_full: f64,
+    ) -> Option<LoopSpectra> {
+        let mut cross = raw.g_cd(self.n_c);
+        for v in cross.data_mut() {
+            *v *= to_full;
         }
-        let Ok((held, lines_dropped)) = pool::h1_unexcited_part(
-            g_dd,
-            Regularization::Truncated { rcond: 1e-3 },
-            &held,
-            self.band,
-        ) else {
-            return;
-        };
-        let held_law = if lines_dropped > 0 {
-            match self.frf_to_law(&held) {
-                Ok(x) => Some(x),
-                Err(_) => return,
-            }
-        } else {
-            None
-        };
-        let mut m = base;
-        for (a, b) in m.data_mut().iter_mut().zip(h_law.data()) {
-            *a = *a * (1.0 - blend) + *b * blend;
-        }
-        let mut phys = h_id.clone();
-        for (a, b) in phys.data_mut().iter_mut().zip(h.data()) {
-            *a = *a * (1.0 - blend) + *b * blend;
-        }
-        if let Some(k) = held_law {
-            for (a, b) in m.data_mut().iter_mut().zip(k.data()) {
-                *a += *b;
-            }
-            for (a, b) in phys.data_mut().iter_mut().zip(held.data()) {
-                *a += *b;
-            }
-        }
-        self.frf_law = Some(m);
-        self.frf_c_in_force = Some(phys);
+        let mut drive = raw.g_dd.clone();
+        drive.scale_lines(&vec![to_full; self.lines]).ok()?;
+        Some(LoopSpectra {
+            response,
+            response_drive: self.csd_to_law(&cross).ok()?,
+            drive: self.reduce_drive(&drive).ok()?,
+            frames: raw.frames,
+        })
     }
 
     fn after_loop(&mut self) {
@@ -3875,7 +3803,7 @@ impl MimoRandomService {
             "article_mass_lb": c.article_mass_lb,
             "frf": match c.frf_mode {
                 FrfMode::Hold => serde_json::json!({"mode": "hold"}),
-                FrfMode::Update { blend } => serde_json::json!({"mode": "update", "blend": blend}),
+                FrfMode::Update => serde_json::json!({"mode": "update"}),
             },
             "estimation": c.estimation,
             "identification": c.identification,
@@ -4058,16 +3986,6 @@ struct EnvelopeLimits {
     abort_lower: f64,
     alarm_upper: f64,
     alarm_lower: f64,
-}
-
-/// The lines (or bands) out that abort the run: `percent` of the `judged` ones,
-/// rounded up and at least 1, else the fixed `lines`.
-fn abort_count(lines: usize, percent: Option<f64>, judged: usize) -> usize {
-    match percent {
-        // A hair off before rounding up, so 10 % of 120 is 12, not 13 from 12.000000000000002.
-        Some(p) => ((p / 100.0 * judged as f64 - 1e-9).ceil() as usize).max(1),
-        None => lines,
-    }
 }
 
 /// A judged loop's envelope as a share of what it judged, from each control's
@@ -4438,12 +4356,21 @@ mod tests {
         assert_eq!(envelope_counts(&band, |_| 3.1, |_| 1.0, none, 1.0).3, 0);
     }
 
+    fn count(lines: usize, percent: Option<f64>, judged: usize) -> usize {
+        let p = crate::config::Protections {
+            envelope_abort_lines: lines,
+            envelope_abort_percent: percent,
+            ..Default::default()
+        };
+        p.envelope_abort_count(judged)
+    }
+
     /// Mutation: share the abort counts over the alarm's, pick the control with the
     /// fewest lines out as the nearest to its abort, or take the trip from the count
     /// of all controls' lines judged, in `tolerance_loop`.
     #[test]
     fn the_share_outside_counts_every_control_and_marks_the_nearest_to_its_abort() {
-        let trip = |judged| abort_count(10, Some(10.0), judged);
+        let trip = |judged| count(10, Some(10.0), judged);
         let t = tolerance_loop(
             12.5,
             &[(3, 5, 0.0, 100), (10, 20, 0.0, 100), (0, 0, 0.0, 0)],
@@ -4460,15 +4387,15 @@ mod tests {
 
     #[test]
     fn a_percent_of_the_judged_lines_rounds_up_and_is_at_least_one() {
-        assert_eq!(abort_count(10, Some(10.0), 120), 12);
-        assert_eq!(abort_count(10, Some(10.0), 121), 13);
-        assert_eq!(abort_count(10, Some(10.0), 25), 3);
-        assert_eq!(abort_count(10, Some(10.0), 3), 1);
-        assert_eq!(abort_count(10, Some(10.0), 0), 1);
-        assert_eq!(abort_count(10, Some(100.0), 30), 30);
-        assert_eq!(abort_count(10, Some(0.5), 2000), 10);
+        assert_eq!(count(10, Some(10.0), 120), 12);
+        assert_eq!(count(10, Some(10.0), 121), 13);
+        assert_eq!(count(10, Some(10.0), 25), 3);
+        assert_eq!(count(10, Some(10.0), 3), 1);
+        assert_eq!(count(10, Some(10.0), 0), 1);
+        assert_eq!(count(10, Some(100.0), 30), 30);
+        assert_eq!(count(10, Some(0.5), 2000), 10);
         // a fixed count ignores how many were judged
-        assert_eq!(abort_count(7, None, 2000), 7);
+        assert_eq!(count(7, None, 2000), 7);
     }
 
     #[test]

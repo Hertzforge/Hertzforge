@@ -555,11 +555,12 @@ fn each_law_declares_what_it_reports() {
 // -------------------------------------------------------------------------
 
 #[test]
-fn the_closed_loop_carries_its_correction_across_an_frf_update() {
-    // The estimate changes at loop 10 (the controller's FRF update): the law
-    // forms its inverse and its coordinates again and carries the factor over
-    // from the drive in force, so the drive does not jump and the loop goes on
-    // converging. On a 6 x 4 plant the reduced coordinates themselves rotate.
+fn the_closed_loop_starts_again_from_an_updated_frf() {
+    // The estimate changes at loop 10. The law forms its inverse again and starts
+    // from the drive the new estimate asks for, as a fresh law seeded with it would,
+    // then corrects from the loop's error. It used to carry the correction it had
+    // made to the old estimate; on a structure whose modes had moved, that correction
+    // was wrong for the new one and held the drive several dB off.
     for (nc, nd, seed) in [(4usize, 4usize, 700u64), (6, 4, 701)] {
         let plant = well_conditioned(seed, nc, nd, LINES);
         let reference = reachable_reference(&plant, seed, BAND);
@@ -570,6 +571,7 @@ fn the_closed_loop_carries_its_correction_across_an_frf_update() {
         s2.frf = second;
         s2.setup.reference = s.setup.reference.clone();
         let mut law = PseudoInverseLaw::with_params(&s.setup, &[]).expect("builds");
+        let mut fresh = PseudoInverseLaw::with_params(&s2.setup, &[]).expect("builds");
         let mut response = s.sysid_response.clone();
         let mut last = s.sysid_drive.clone();
         let mut outputs = Vec::new();
@@ -583,48 +585,33 @@ fn the_closed_loop_carries_its_correction_across_an_frf_update() {
                 law.iterate(&inputs)
             }
             .expect("runs");
+            if l == 10 {
+                fresh.seed(&inputs).expect("seeds");
+                let want = fresh.iterate(&inputs).expect("runs").drive;
+                for line in BAND.0..BAND.1 {
+                    let d = line_rel(&out.drive, &want, line);
+                    assert!(
+                        d < 1e-9,
+                        "{nc} x {nd}, line {line}: {d:e} from a fresh start"
+                    );
+                }
+            }
             last = out.drive.clone();
             response = run.respond(&last, l + 1);
             outputs.push(out);
         }
         let run = Run { outputs };
         assert_psd("FRF update", &run);
-        let before = worst_db(&s, &run.outputs[9].drive);
-        let jump = run.scalar(10, "correction_db");
         let last_db = worst_db(&s, run.last());
-        // What starting over would have done: the new estimate's seed drive,
-        // against the drive in force.
-        let mut fresh = PseudoInverseLaw::with_params(&s2.setup, &[]).expect("builds");
-        let csd = cross(&s2.plant, &s2.sysid_drive);
-        let restart = fresh
-            .seed(&s2.inputs(&s2.sysid_response, &s2.sysid_drive, &csd, 0, &[]))
-            .expect("seeds")
-            .drive;
-        let mut restart_jump: f64 = 0.0;
-        for line in BAND.0..BAND.1 {
-            let (a, b) = (run.outputs[9].drive.diagonal(line), restart.diagonal(line));
-            for (x, y) in a.iter().zip(&b) {
-                restart_jump = restart_jump.max((10.0 * (y / x).log10()).abs());
-            }
-        }
-        println!(
-            "{nc} x {nd}, FRF updated at loop 10: {before:.3} dB before, a {jump:.3} dB drive \
-             change at the update (starting over: {restart_jump:.3} dB), {last_db:.3} dB after \
-             {LOOPS} loops"
-        );
-        assert!(
-            jump < 0.5 * restart_jump,
-            "the update did not carry the correction: {jump} dB against {restart_jump} dB"
-        );
+        println!("{nc} x {nd}, FRF updated at loop 10: {last_db:.3} dB after {LOOPS} loops");
         assert!(last_db < 0.5, "{last_db} dB after the update");
     }
 }
 
 #[test]
-fn the_lcurve_law_with_redesign_follows_an_frf_update_and_without_it_holds() {
-    // The estimate changes at loop 10. With redesign the drive from then on is
-    // exactly the design a fresh law makes from the new estimate; before it, and
-    // with redesign off throughout, it is the seed's design.
+fn the_lcurve_law_follows_an_frf_update_and_holds_without_one() {
+    // The estimate changes at loop 10. The drive from then on is exactly the design
+    // a fresh law makes from the new estimate; before it, it is the seed's design.
     let (nc, nd, seed) = (6usize, 4usize, 710u64);
     let plant = well_conditioned(seed, nc, nd, LINES);
     let reference = reachable_reference(&plant, seed, BAND);
@@ -648,13 +635,12 @@ fn the_lcurve_law_with_redesign_follows_an_frf_update_and_without_it_holds() {
             .drive
     };
     let (first, second) = (fresh(&s), fresh(&s2));
-    for redesign in [false, true] {
-        let params = [("redesign".to_string(), ParamVal::Toggle(redesign))];
-        let mut law = LCurveTikhonovLaw::build(&s.setup, &params).expect("builds");
+    for updates in [false, true] {
+        let mut law = LCurveTikhonovLaw::build(&s.setup, &[]).expect("builds");
         let mut response = s.sysid_response.clone();
         let mut last = s.sysid_drive.clone();
         for l in 0..=15u64 {
-            let run = if l < 10 { &s } else { &s2 };
+            let run = if updates && l >= 10 { &s2 } else { &s };
             let csd = cross(&run.plant, &last);
             let inputs = run.inputs(&response, &last, &csd, l, &[]);
             let out = if l == 0 {
@@ -665,11 +651,11 @@ fn the_lcurve_law_with_redesign_follows_an_frf_update_and_without_it_holds() {
             .expect("runs");
             last = out.drive.clone();
             response = run.respond(&last, l + 1);
-            let want = if redesign && l >= 10 { &second } else { &first };
+            let want = if updates && l >= 10 { &second } else { &first };
             for line in BAND.0..BAND.1 {
                 assert!(
                     line_rel(&last, want, line) < 1e-12,
-                    "redesign {redesign}, loop {l}, line {line}"
+                    "updates {updates}, loop {l}, line {line}"
                 );
             }
         }

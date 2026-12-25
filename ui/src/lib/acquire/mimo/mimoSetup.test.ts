@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
 import type { LawEntry, LawParam, MimoValidation } from '$lib/protocol/mimo';
+import { appliedParams, frfUpdateParams, lawWireParams } from '../law/lawForm';
 import { fromMimoSetup } from './mimoOpen';
 import {
 	assignRole,
@@ -256,6 +257,16 @@ describe('the law form from its manifest', () => {
 		expect(v.notch).toBe(false);
 	});
 
+	it('leaves out the settings of the FRF update while the FRF is held', () => {
+		const updates = { key: 'frf_updates', label: 'Updates', help: '', kind: 'integer', unit: 'loops', min: 1, max: 100, step: 1, default: 30, applies_with: 'frf_update' } as LawParam;
+		const law = { ...LAW, params: [...LAW.params, updates] };
+		expect(appliedParams(law, false).map((p) => p.key)).toEqual(LAW.params.map((p) => p.key));
+		expect(appliedParams(law, true).map((p) => p.key)).toEqual([...LAW.params.map((p) => p.key), 'frf_updates']);
+		expect(frfUpdateParams(law).map((p) => p.key)).toEqual(['frf_updates']);
+		// Held or not, the setup carries them: the service knows which apply.
+		expect(lawWireParams(law, lawValues(law, {}, 1))).toHaveProperty('frf_updates', 30);
+	});
+
 	it('says what is out of the manifest range', () => {
 		expect(lawParamError(LAW.params[1], 1.5)).toBe('From 0 to 1.');
 		expect(lawParamError(LAW.params[2], 2.5)).toBe('Enter a whole number.');
@@ -319,6 +330,16 @@ describe('virtual limits', () => {
 });
 
 describe('the setup on the wire', () => {
+	it('opens a setup from before the laws averaged the FRF, without what is no longer a setting', () => {
+		const { rows, d } = bench();
+		const s = toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!;
+		const old = { ...s, law: { id: LAW.id, params: { convergence: 0.6, tf_update_blend: 1 } }, control: { ...s.control, frf: 'update', frf_blend: 0.5 } } as unknown as typeof s;
+		const again = toWireSetup(fromMimoSetup(old).draft, { rows, space: PHYSICAL, reference: s.reference, law: LAW })!;
+		expect(again.control!.frf).toBe('update');
+		expect(again.control).not.toHaveProperty('frf_blend');
+		expect(again.law!.params).toEqual({ convergence: 0.6 });
+	});
+
 	it('carries each role\'s settings, the space, and only the parameters the law declares', () => {
 		const { rows, d } = bench();
 		d.limits['5'] = { ceiling: 0.2, abort_margin_db: 4 };

@@ -102,6 +102,26 @@ pub mod __mimo_bindings {
     });
 }
 
+/// The generated bindings of the `random-mimo-measured` world, which a law file may
+/// export beside `random-mimo`. Not a stable API: use [`mimo`] and
+/// [`export_mimo_law!`].
+#[doc(hidden)]
+#[allow(missing_docs)]
+pub mod __mimo_spectra_bindings {
+    wit_bindgen::generate!({
+        path: "../../wit/control-law",
+        world: "random-mimo-measured",
+        pub_export_macro: true,
+        export_macro_name: "__export_random_mimo_measured",
+        default_bindings_module: "hertzforge_law_sdk::__mimo_spectra_bindings",
+        additional_derives: [PartialEq],
+        with: {
+            "hertzforge:control-law/types@0.1.0": hertzforge_law_sdk::__bindings::hertzforge::control_law::types,
+            "hertzforge:control-law/mimo-types@0.1.0": hertzforge_law_sdk::__mimo_bindings::hertzforge::control_law::mimo_types,
+        },
+    });
+}
+
 /// The generated bindings of the `shock-classical` world. Not a stable API:
 /// use [`shock`]. The shared `types` interface is the one [`__bindings`]
 /// generated.
@@ -559,8 +579,30 @@ macro_rules! export_sine_law {
 /// Export a [`RandomMimoLaw`] as this crate's law. Use it once, at the crate
 /// root of a `cdylib` law crate. A law crate exports one law: either this or
 /// [`export_law!`].
+///
+/// `export_mimo_law!(MyLaw, loop_spectra)` also exports the `random-mimo-spectra`
+/// interface, so the operator can have the FRF updated during the run and each loop's
+/// own spectra then come with it, in [`mimo::MimoLoopInputs::loop_spectra`]. A law
+/// exported without it runs with the FRF held.
 #[macro_export]
 macro_rules! export_mimo_law {
+    ($law:ty, loop_spectra) => {
+        $crate::export_mimo_law!($law);
+
+        impl $crate::__mimo_spectra_bindings::exports::hertzforge::control_law::random_mimo_spectra::Guest
+            for __HertzforgeMimoLawExport
+        {
+            fn measured(
+                spectra: $crate::__mimo_spectra_bindings::exports::hertzforge::control_law::random_mimo_spectra::LoopSpectra,
+            ) -> Result<(), String> {
+                $crate::mimo::__measured(spectra)
+            }
+        }
+
+        $crate::__mimo_spectra_bindings::__export_random_mimo_measured!(
+            __HertzforgeMimoLawExport with_types_in $crate::__mimo_spectra_bindings
+        );
+    };
     ($law:ty) => {
         #[doc(hidden)]
         pub struct __HertzforgeMimoLawExport;

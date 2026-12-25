@@ -46,10 +46,10 @@
 //! curvature can fall at a small parameter that inverts directions the
 //! estimate does not hold accurately.
 //!
-//! By default the drive is designed once, at the seed, from the identification,
-//! and returned unchanged on every later loop. With `redesign` it is designed
-//! again every loop from the plant estimate the core hands it, so with the FRF
-//! updated it follows the plant. Either way the law has no error correction.
+//! The drive is designed at the seed, from the identification, and returned
+//! unchanged until the plant estimate changes, when it is designed again. So with
+//! the FRF held it is one drive for the run, and with the FRF updated it follows
+//! the plant. Either way the law has no error correction.
 
 use crate::pinv::ALL_SHAPES;
 use crate::spec::{DiagDecl, DiagKind, LawSpec, ParamDecl, ParamKindDecl, ParamVal};
@@ -72,9 +72,6 @@ pub struct LCurveConfig {
     /// With buzz cross terms, pairs under this identification coherence are
     /// left independent.
     pub coherence_floor: f64,
-    /// Design again every loop from the plant estimate, so with the FRF updated
-    /// the drive follows the plant. Off: designed once and held.
-    pub redesign: bool,
 }
 
 impl Default for LCurveConfig {
@@ -82,7 +79,6 @@ impl Default for LCurveConfig {
         LCurveConfig {
             cross_terms: "reference".into(),
             coherence_floor: 0.0,
-            redesign: false,
         }
     }
 }
@@ -93,7 +89,6 @@ impl LCurveConfig {
         match key {
             "cross_terms" => self.cross_terms = v.choice(key)?.to_string(),
             "coherence_floor" => self.coherence_floor = v.number(key)?,
-            "redesign" => self.redesign = v.toggle(key)?,
             other => return Err(LawError(format!("parameter `{other}` is not declared"))),
         }
         Ok(())
@@ -104,8 +99,8 @@ impl LCurveConfig {
 pub struct LCurveTikhonovLaw {
     band: (usize, usize),
     buzz: Option<f64>,
-    redesign: bool,
-    designed: Option<MimoLoopOutputs>,
+    /// The last design, and the in-band FRF it was made from.
+    designed: Option<(Vec<C64>, MimoLoopOutputs)>,
     /// The buzz reference from the seed, kept when the law designs again.
     buzzed: Option<HermitianStack>,
 }
@@ -126,7 +121,6 @@ impl LCurveTikhonovLaw {
         Ok(LCurveTikhonovLaw {
             band: setup.band,
             buzz,
-            redesign: cfg.redesign,
             designed: None,
             buzzed: None,
         })
@@ -287,31 +281,31 @@ impl MimoControlLaw for LCurveTikhonovLaw {
     fn seed(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
         // At the seed the measured response is the identification's: the buzz
         // reference takes only its coherence and phase.
-        let out = match self.buzz {
-            Some(floor) => {
-                let buzzed = buzz_reference(inputs.reference, inputs.response, self.band, floor)?;
-                let out = self.design(&buzzed, inputs.frf)?;
-                if self.redesign {
-                    self.buzzed = Some(buzzed);
-                }
-                out
-            }
-            None => self.design(inputs.reference, inputs.frf)?,
+        self.buzzed = match self.buzz {
+            Some(floor) => Some(buzz_reference(
+                inputs.reference,
+                inputs.response,
+                self.band,
+                floor,
+            )?),
+            None => None,
         };
-        if !self.redesign {
-            self.designed = Some(out.clone());
-        }
-        Ok(out)
+        self.designed = None;
+        self.iterate(inputs)
     }
 
     fn iterate(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
-        if self.redesign {
-            let g = self.buzzed.as_ref().unwrap_or(inputs.reference);
-            return self.design(g, inputs.frf);
+        let (_, nc, nd) = inputs.frf.dims();
+        let used = &inputs.frf.data()[self.band.0 * nc * nd..self.band.1 * nc * nd];
+        if let Some((from, out)) = &self.designed {
+            if from == used {
+                return Ok(out.clone());
+            }
         }
-        self.designed
-            .clone()
-            .ok_or_else(|| LawError("iterate was called before seed".into()))
+        let g = self.buzzed.as_ref().unwrap_or(inputs.reference);
+        let out = self.design(g, inputs.frf)?;
+        self.designed = Some((used.to_vec(), out.clone()));
+        Ok(out)
     }
 }
 
@@ -319,14 +313,13 @@ impl BuiltinMimoLaw for LCurveTikhonovLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "Tikhonov at the L-curve corner",
-            version: "1.0.0",
+            version: "1.1.0",
             author: "Brandon Zwink",
             summary: "Tikhonov regularization with its parameter at the corner of the L-curve \
                       on each line (Hansen 1992; Hansen and O'Leary 1993), applied to the \
                       reference's own spectral matrix or to the buzz-test reference. Designed \
-                      once from the identification and held, or, with redesign on, designed \
-                      again every loop from the plant estimate, so with the FRF updated it \
-                      follows the plant. No error correction either way.",
+                      from the identification and held, and again whenever the FRF is updated, \
+                      so it then follows the plant. No error correction either way.",
             params: vec![
                 ParamDecl {
                     key: "cross_terms",
@@ -350,14 +343,6 @@ impl BuiltinMimoLaw for LCurveTikhonovLaw {
                         step: 0.01,
                         default: 0.0,
                     },
-                },
-                ParamDecl {
-                    key: "redesign",
-                    label: "Redesign every loop",
-                    help: "Design again every loop from the plant estimate. With the FRF \
-                           updated the drive follows the plant (closed loop); with it held each \
-                           loop gives the same drive. Off: designed once and held.",
-                    kind: ParamKindDecl::Toggle(false),
                 },
             ],
             diagnostics: vec![DiagDecl {

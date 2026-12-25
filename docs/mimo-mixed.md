@@ -142,6 +142,13 @@ Limit channels with their ceilings and abort margins, the floor's envelope and d
 (the loops and the dB a divergence is counted from), the loops to settle before the checks, the
 overload share, the loop's ramps, soft start and caps, and the run record's words.
 
+The floor's envelope abort stops the run when too many of one control's lines are outside its abort
+lines in one loop. As in MIMO Random, that is a percent of the lines judged, 10 % by default,
+rounded up and at least 1, or a fixed count. The lines judged are those no tone or band occupies,
+once each has enough averages to read. The trip's message gives both numbers, as in "the floor on
+control 2 was outside its abort lines on 46 of 446 clean lines". A setup saved with a count keeps
+its count. MIMO Mixed judges lines only, never bands.
+
 ### Prediction and Budget
 
 Before identification there is no model, so this section says the prediction comes after it. Once

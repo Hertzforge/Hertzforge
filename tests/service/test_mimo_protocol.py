@@ -244,7 +244,7 @@ def test_the_setup_extensions_are_checked(validate):
     setup['channels']['drives'][0].update({'peak_v': 6, 'shaker': None, 'moving_mass_lb': 12.5})
     setup['channels']['limits'] = [{'channel': 5, 'ceiling': 0.2}]
     setup['control'].update(
-        {'frf_blend': 0.5, 'cap_up_db': 3.5, 'law_budget': 0.25, 'law_misses': 3})
+        {'cap_up_db': 3.5, 'law_budget': 0.25, 'law_misses': 3})
     validate(setup, 'mimoSetup')
     bad = copy.deepcopy(setup)
     bad['control']['cap_up_db'] = 7

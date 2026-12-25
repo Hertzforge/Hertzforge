@@ -143,7 +143,7 @@ impl BuiltinMimoLaw for ShapeConstrainedLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "shape-constrained (SVD)",
-            version: "1.1.0",
+            version: "1.2.0",
             author: "Hertzforge",
             summary: "Holds the drive on each line to the m directions the plant responds to \
                       most (its leading right singular vectors), so the drive stays where the \

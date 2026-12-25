@@ -1297,20 +1297,45 @@ pub fn resonance_gains(
             below.min(above)
         })
         .collect();
+    // Each control's ratio, the worst control kept on each line. The window's sizes
+    // are kept sorted and only the lines that enter and leave it are moved: sorted
+    // afresh on every line, a wide band took longer than a loop lasts.
     let mut ratio = vec![1.0f64; nb];
-    let mut window: Vec<f64> = Vec::new();
     for c in 0..nc {
+        let of = |line: usize| size[line * nc + c];
+        let mut window: Vec<f64> = Vec::new();
+        // The lines the window holds, `from..to`.
+        let (mut from, mut to) = (0, 0);
         for i in 0..nb {
             let k = half[i];
             if 2 * k + 1 < MIN_WINDOW_LINES || !specified[i * nc + c] {
                 continue;
             }
-            window.clear();
-            window.extend((i - k..=i + k).map(|j| size[j * nc + c]));
-            window.sort_by(|a, b| a.total_cmp(b));
+            let (first_line, end) = (i - k, i + k + 1);
+            if first_line >= to || end <= from {
+                window.clear();
+                (from, to) = (first_line, first_line);
+            }
+            let slot = |w: &[f64], x: f64| w.partition_point(|y| y.total_cmp(&x).is_lt());
+            while to < end {
+                window.insert(slot(&window, of(to)), of(to));
+                to += 1;
+            }
+            while from > first_line {
+                from -= 1;
+                window.insert(slot(&window, of(from)), of(from));
+            }
+            while from < first_line {
+                window.remove(slot(&window, of(from)));
+                from += 1;
+            }
+            while to > end {
+                to -= 1;
+                window.remove(slot(&window, of(to)));
+            }
             let base = window[k];
             if base > 0.0 && base.is_finite() {
-                let rt = size[i * nc + c] / base;
+                let rt = of(i) / base;
                 if rt.is_finite() {
                     ratio[i] = ratio[i].max(rt);
                 }
@@ -2217,7 +2242,7 @@ impl BuiltinMimoLaw for BroydenCongruenceLaw {
         ]);
         LawSpec {
             name: "Broyden congruence",
-            version: "1.0.0",
+            version: "1.1.0",
             author: "N. Hunter",
             summary: "N. Hunter's law, from his note \"The Broyden Congruence Law, Step by Step\" \
                       (2026), used with his permission. It specifies autospectra only. The \

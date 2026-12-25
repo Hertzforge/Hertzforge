@@ -16,6 +16,7 @@
 	import Findings from '../Findings.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
 	import { db } from '../words';
+	import { appliedParams } from '../law/lawForm';
 	import { controlOf, lawParamDescriptor } from './mimoSetup';
 	import MimoModelCheck from './MimoModelCheck.svelte';
 	import MimoSetupHold from './MimoSetupHold.svelte';
@@ -38,7 +39,7 @@
 	const physical = $derived((s?.shape?.space ?? mimo.space.kind) === 'physical');
 	const moreControls = $derived(s?.shape?.shape === 'more_controls_than_drives');
 	const law = $derived(mimo.law);
-	const descriptors = $derived((law?.params ?? []).map(lawParamDescriptor).filter((x) => x !== null));
+	const descriptors = $derived(appliedParams(law, mimo.setup.frf === 'update').map(lawParamDescriptor).filter((x) => x !== null));
 	const canEdit = $derived(review && mimo.isController);
 	let overrideOpen = $state(false);
 	/** Controls marked to exclude at a failed gate, and the operator's reason. */

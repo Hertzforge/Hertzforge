@@ -44,29 +44,29 @@ FAIL_AMPLITUDE = 0.03    # -30 dB on one gauge, calls 3 and 4, for the channel c
 BASE = 'df:1.0\ndrive_rms_limit:none'
 RMS = 'df:1.0\ndrive_rms_limit:{rms}'
 # (parameters, channel that fails or -1). The first six are the comparison asked
-# for; the rest reach the options those do not.
+# for; the rest reach the options those do not. Every update has a weight of 1: the port
+# replaces the FRF with the one it is given, which its caller has averaged.
 CASES = [
     (BASE, -1),
     (BASE + '\ndrive_reduction:0.70', -1),
     (BASE + '\ndrive_reduction:0.70\ngain_correction:False', -1),
-    (BASE + '\ndrive_reduction:0.70\nuse_tf_update:True', -1),
+    (BASE + '\ndrive_reduction:0.70\nuse_tf_update:True\ntf_update_blend:1.0', -1),
     (BASE + '\ncontrol_to_cross_terms:True', -1),
-    (BASE + '\ncontrol_to_cross_terms:True\nuse_tf_update:True', -1),
+    (BASE + '\ncontrol_to_cross_terms:True\nuse_tf_update:True\ntf_update_blend:1.0', -1),
     (BASE + '\nkappa_rule:knee', -1),
     (BASE + '\nkappa_rule:lcurve', -1),
     (BASE + '\nkappa_rule:knee\ndrive_reduction:0.5', -1),
     (RMS, -1),
     (RMS + '\nkappa_rule:knee', -1),
-    (RMS + '\nuse_tf_update:True', -1),
+    (RMS + '\nuse_tf_update:True\ntf_update_blend:1.0', -1),
     (BASE + '\ncondition_number:300', -1),
     (BASE + '\nregularization:none\nconstrained_solve:False', -1),
     (BASE + '\nuse_buzz:True', -1),
     (BASE + '\nlimit_channel_indices:1,2,30', -1),
-    (BASE + '\nlimit_channel_indices:1,2,30\nuse_tf_update:True', -1),
-    (BASE + '\nuse_tf_update:True\nmin_coherence:0.8\nhold_capped_bands:True', -1),
-    (BASE + '\nuse_tf_update:True\ntf_update_blend:0.1\nn_e_seed:10', -1),
-    (BASE + '\nuse_tf_update:True', 5),
-    (BASE + '\nuse_buzz:True\nuse_tf_update:True\nmin_coherence:0.8', -1),
+    (BASE + '\nlimit_channel_indices:1,2,30\nuse_tf_update:True\ntf_update_blend:1.0', -1),
+    (BASE + '\nuse_tf_update:True\ntf_update_blend:1.0\nmin_coherence:0.8\nhold_capped_bands:True', -1),
+    (BASE + '\nuse_tf_update:True\ntf_update_blend:1.0', 5),
+    (BASE + '\nuse_buzz:True\nuse_tf_update:True\ntf_update_blend:1.0\nmin_coherence:0.8', -1),
 ]
 
 

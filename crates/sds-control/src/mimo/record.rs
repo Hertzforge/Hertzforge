@@ -177,7 +177,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                                "condition_limit": num(i.condition_limit), "review": i.review,
                                "start_vrms": num(i.start_vrms)},
             "control": {"frf": if c.frf_update { "update" } else { "hold" },
-                        "frf_blend": num(c.frf_blend), "level_ramp_s": num(c.level_ramp_s),
+                        "level_ramp_s": num(c.level_ramp_s),
                         "shutdown_ramp_s": num(c.shutdown_ramp_s),
                         "max_loops_out": c.max_loops_out, "max_lines_out": c.max_lines_out,
                         "max_lines_out_percent": c.max_lines_out_percent.map(num),
@@ -985,16 +985,18 @@ pub fn snapshot_results(
 /// One control-law call as a record of `law_calls`: the inputs that change from call
 /// to call (the response, the transfer function and the multiple coherence it was
 /// given, the drive in force, the response-to-drive cross spectrum when the law takes
-/// it) and the drive it returned, all in the law's own space at full level; NaN where
-/// a call returned none or an input was not given. The reference, its tolerances and
-/// the identification are their own results.
+/// it), the loop's own spectra when the FRF is updated, and the drive it returned, all
+/// in the law's own space at full level; NaN where a call returned none or an input was
+/// not given. `(with_csd, with_spectra)` say which optional arrays this run's calls
+/// have, the same for every call. The reference, its tolerances and the identification
+/// are their own results.
 pub fn law_call_result(
     seq: u64,
     c: &KeptLawCall,
     band: (usize, usize),
     df: f64,
     names: &Names,
-    with_csd: bool,
+    (with_csd, with_spectra): (bool, bool),
     law: Option<Value>,
 ) -> (Described, Value) {
     let lb = band.1 - band.0;
@@ -1050,6 +1052,29 @@ pub fn law_call_result(
                 .map_or_else(|| nan(n_r * n_u * lb), |m| cross_file(m, band)),
         ));
     }
+    if with_spectra {
+        let s = c.loop_spectra.as_ref();
+        arrays.push(c16s(
+            "loop_response",
+            vec![tri(n_r), lb],
+            &rrec::psd_unit(cu),
+            herm_or(s.map(|s| &s.response), n_r),
+        ));
+        arrays.push(c16s(
+            "loop_response_drive",
+            vec![n_r, n_u, lb],
+            &format!("{cu}*{du}/Hz"),
+            s.map(|s| &s.response_drive)
+                .filter(|m| m.dims().1 == n_r && m.dims().2 == n_u)
+                .map_or_else(|| nan(n_r * n_u * lb), |m| cross_file(m, band)),
+        ));
+        arrays.push(c16s(
+            "loop_drive",
+            vec![tri(n_u), lb],
+            &rrec::psd_unit(du),
+            herm_or(s.map(|s| &s.drive), n_u),
+        ));
+    }
     let mut d = described("mimo_law_calls", band, df, names.controlled());
     d.insert("convention".into(), Value::from("file"));
     d.insert(
@@ -1063,7 +1088,11 @@ pub fn law_call_result(
     );
     d.insert(
         "packed".into(),
-        json!({"arrays": ["response", "last_drive", "drive"],
+        json!({"arrays": if with_spectra {
+                   json!(["response", "last_drive", "drive", "loop_response", "loop_drive"])
+               } else {
+                   json!(["response", "last_drive", "drive"])
+               },
                "how": "each line's upper triangle, row by row: (0,0), (0,1), ..., (1,1), ..."}),
     );
     d.insert("records".into(), json!({"index": "seq"}));
@@ -1087,6 +1116,13 @@ pub fn law_call_result(
         "response_drive_csd_given".into(),
         Value::from(c.response_drive_csd.is_some()),
     );
+    if with_spectra {
+        // Null on a call with no loop behind it: the seed and an iterated prediction.
+        line.insert(
+            "loop_frames".into(),
+            json!(c.loop_spectra.as_ref().map(|s| s.frames)),
+        );
+    }
     match &c.outcome {
         Ok(o) => {
             line.insert(

@@ -58,8 +58,8 @@ fn every_law_gives_the_same_bits_on_one_thread_and_on_several() {
 
 #[test]
 fn an_frf_changing_every_loop_gives_the_same_bits_too() {
-    // A changed plant estimate re-forms each line's coordinates (the threaded
-    // refresh), carrying the drive in force into them.
+    // A changed plant estimate forms each line's coordinates and starting drive
+    // again (the threaded refresh).
     let mut s = Synthetic::random(0xF00D, 12, 6, 256);
     s.frf = perturbed(&s.plant, 9, 0.05);
     let law = BuiltinMimo::PseudoInverse;

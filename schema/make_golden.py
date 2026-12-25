@@ -744,7 +744,7 @@ MIMO_SETUP = {
     'backend': {'kind': 'sim'},
 }
 
-MIMO_LAW_REF = {'id': 'pinv_closed', 'name': 'pseudo-inverse, closed loop', 'version': '1.1.0',
+MIMO_LAW_REF = {'id': 'pinv_closed', 'name': 'pseudo-inverse, closed loop', 'version': '1.2.0',
                 'sha256': None}
 
 MIMO_SHAPE = {'controls': 2, 'drives': 2, 'space': 'physical', 'dofs': None, 'shape': 'square',
@@ -806,7 +806,7 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
      'world': 'mimo',
      'builtin': True,
      'name': 'pseudo-inverse, closed loop',
-     'version': '1.1.0',
+     'version': '1.2.0',
      'author': 'Hertzforge',
      'summary': 'Starts from the regularized pseudo-inverse drive, then each loop corrects a '
                 "lower-triangular factor of the reference from the measured error (Smallwood's "
@@ -889,7 +889,44 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                          'plant.',
                  'kind': 'choice',
                  'options': ['none', 'reference'],
-                 'default': 'none'}],
+                 'default': 'none'},
+                {'key': 'frf_updates',
+                 'label': 'Updates to replace the System ID FRF',
+                 'help': "Each loop's measurement is averaged into the FRF the law works from. "
+                         "After this many loops the measured FRF has replaced System ID's "
+                         'completely, and from then on it is a running average over about this '
+                         'many loops. Fewer follow the structure sooner; more average out more '
+                         'noise.',
+                 'kind': 'integer',
+                 'unit': 'loops',
+                 'min': 1,
+                 'max': 10000,
+                 'step': 1,
+                 'default': 30,
+                 'applies_with': 'frf_update'},
+                {'key': 'frf_min_drive_percent',
+                 'label': 'Minimum drive',
+                 'help': 'Every shaker keeps at least this much of the mean drive power on each '
+                         'frequency line, so its FRF can be measured. 0 turns it off.',
+                 'kind': 'number',
+                 'unit': '%',
+                 'min': 0,
+                 'max': 50,
+                 'step': 0.5,
+                 'default': 1,
+                 'applies_with': 'frf_update'},
+                {'key': 'frf_max_correlation',
+                 'label': 'Maximum shaker correlation',
+                 'help': "At most this much of any shaker's power may be predictable from the "
+                         'other shakers, as a multiple coherence, so the shakers can be told '
+                         'apart. 1 turns it off.',
+                 'kind': 'number',
+                 'unit': '',
+                 'min': 0,
+                 'max': 1,
+                 'step': 0.01,
+                 'default': 0.99,
+                 'applies_with': 'frf_update'}],
      'diagnostics': [{'key': 'condition',
                       'label': 'Condition number',
                       'unit': '',
@@ -923,9 +960,20 @@ LAW_PINV_CLOSED = {'id': 'pinv_closed',
                               'commands, kept from growing, or a row brought down to 10 dB over '
                               'its target. Rows held loop after loop are directions the FRF '
                               'estimate holds and the structure does not follow.',
+                      'layout': 'scalar'},
+                     {'key': 'frf_updates',
+                      'label': 'FRF updates',
+                      'unit': '',
+                      'help': 'The loops averaged into the FRF the law works from so far.',
+                      'layout': 'scalar'},
+                     {'key': 'frf_raised_lines',
+                      'label': 'Lines raised for the FRF',
+                      'unit': '',
+                      'help': 'The lines where the minimum drive or the maximum shaker '
+                              'correlation changed the drive on this loop.',
                       'layout': 'scalar'}],
      'shapes': ['square', 'more_controls_than_drives', 'fewer_controls_than_drives'],
-     'needs': []}
+     'needs': ['loop_spectra']}
 
 #: A law file imported from the operator's folder, not yet checked.
 LAW_IMPORTED = {
@@ -1193,7 +1241,7 @@ MIMO_TEXT_GOLDENS = {
                       'drive_transform': None,
                       'dof_bands': [{'alarm_db': [2, 2], 'abort_db': [4, 4]},
                                     {'alarm_db': [3, 3], 'abort_db': [6, 6]}]},
-            'control': {'frf': 'update', 'frf_blend': 0.25, 'level_ramp_s': 3,
+            'control': {'frf': 'update', 'level_ramp_s': 3,
                         'shutdown_ramp_s': 3, 'max_loops_out': 5, 'cap_up_db': 2,
                         'cap_down_db': 4, 'law_budget': 0.2, 'law_misses': 2},
         }},

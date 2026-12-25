@@ -5,6 +5,6 @@
 
 use hertzforge_law_sdk::export_mimo_law;
 use hertzforge_mimo_laws::law_file::LawFile;
-use hertzforge_mimo_laws::ShapeConstrainedLaw;
+use hertzforge_mimo_laws::{ShapeConstrainedLaw, WithFrfUpdate};
 
-export_mimo_law!(LawFile<ShapeConstrainedLaw>);
+export_mimo_law!(LawFile<WithFrfUpdate<ShapeConstrainedLaw>>, loop_spectra);

@@ -217,7 +217,7 @@ impl BuiltinMimoLaw for MinimumDriveLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "minimum drive",
-            version: "1.2.0",
+            version: "1.3.0",
             author: "Hertzforge",
             summary: "Takes the cross terms of the reference from the drive that needs the least \
                       power to produce its autospectra: on each line the drive minimizing the \

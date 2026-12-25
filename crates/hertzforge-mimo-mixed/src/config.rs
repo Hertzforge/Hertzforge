@@ -18,6 +18,7 @@ use crate::band::{classify, BandStatement};
 use hertzforge_breakpoints::{BreakpointRow, BreakpointTable};
 use hertzforge_mimo_random::config::{
     Caps, DriveSpec, Estimation, FrfMode, Gates, Identification, LimitSpec, Protections,
+    DEFAULT_ENVELOPE_ABORT_PERCENT,
 };
 use hertzforge_mixed::{
     BandWidth, ConfigError, FloorPart, LawPick, MixedConfig, MixedIdentification, MixedLawChoice,
@@ -549,8 +550,9 @@ pub struct MimoMixedConfig {
     /// The floor's change caps (MIMO Random's).
     #[serde(default)]
     pub caps: Caps,
-    /// Protections (MIMO Random's).
-    #[serde(default)]
+    /// Protections (MIMO Random's); [`default_protections`] when not given. Given
+    /// with a count of lines and no percent, the floor aborts on the count.
+    #[serde(default = "default_protections")]
     pub protections: Protections,
     /// Whether the model is updated during the run. Only `Hold` is built
     /// (`frf_update_not_built`).
@@ -594,6 +596,17 @@ pub const DEFAULT_ABORT_OVER_PEAK_DB: f64 = 1.0;
 /// under two control ticks is refused, so the old default of zero would
 /// refuse a setup that never named the field.
 pub const DEFAULT_LEVEL_RAMP_S: f64 = 0.5;
+
+/// The protections of a setup that gives none: MIMO Random's, with its setup's
+/// percent of the floor's judged lines out before an abort. A floor law that holds
+/// band averages leaves the lines inside a band free to scatter, so a fixed count
+/// ends a run whose level is right once there are enough lines.
+pub fn default_protections() -> Protections {
+    Protections {
+        envelope_abort_percent: Some(DEFAULT_ENVELOPE_ABORT_PERCENT),
+        ..Protections::default()
+    }
+}
 
 fn default_level_ramp() -> f64 {
     DEFAULT_LEVEL_RAMP_S
@@ -1193,23 +1206,19 @@ impl MimoMixedConfig {
         if !(self.article_mass_lb.is_finite() && self.article_mass_lb >= 0.0) {
             return Err(bad_config("article_mass_lb", "zero or more"));
         }
-        if matches!(self.frf_mode, FrfMode::Update { .. }) {
+        if matches!(self.frf_mode, FrfMode::Update) {
             return Err(MimoMixedConfigError::FrfUpdateNotBuilt);
         }
-        // The floor judges its envelope on lines against a fixed count and has no
-        // change-cap divergence check of MIMO Random's kind: these three would be
-        // taken and do nothing.
+        // The floor judges its envelope on lines and has no change-cap divergence
+        // check of MIMO Random's kind: these two would be taken and do nothing.
         if self.protections.envelope_bands.is_some() {
             return Err(bad_config(
                 "protections.envelope_bands",
                 "MIMO Mixed judges its floor's envelope on lines; bands are MIMO Random's",
             ));
         }
-        if self.protections.envelope_abort_percent.is_some() {
-            return Err(bad_config(
-                "protections.envelope_abort_percent",
-                "MIMO Mixed's floor aborts on a count of lines; a percent of them is MIMO Random's",
-            ));
+        if let Some(e) = self.protections.envelope_percent_error() {
+            return Err(bad_config("protections.envelope_abort_percent", e));
         }
         if self.protections.cap_divergence_lines
             != hertzforge_mimo_random::config::DEFAULT_CAP_DIVERGENCE_LINES
