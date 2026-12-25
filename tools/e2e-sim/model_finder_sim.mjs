@@ -813,6 +813,42 @@ try {
 	await both('end_limit_gauge');
 	await shut();
 
+	const controlFalls = async () => {
+		await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
+		fault(0, 0.1);
+		await until(light, 'the hold', async (p) => ['held', 'finished'].includes(await state(p)), 120_000);
+	};
+	await faultRun('Bracket Model, a Control Gauge Falls');
+	await controlFalls();
+	check('a control gauge that falls in the climb holds the run, is named, and is suspected and not the article', (await attr(light, 'mf-hold', 'data-what')) === 'control_gauge' && /Control gauge 1 read \d+ dB under/.test(await text(light, 'mf-hold-reasons')) && /its cable or its mounting, not the article/.test(await text(light, 'mf-hold-gauge')), await text(light, 'mf-hold'));
+	await both('hold_control_gauge');
+	await tid(light, 'act-stop').click();
+	await finished(light);
+	check('stopped at the hold, the end says it stays open and what that stops', (await attr(light, 'mf-end-hold', 'data-what')) === 'control_gauge' && (await attr(light, 'mf-end-hold', 'data-recorded')) === 'true' && /holds until a person acknowledges it/.test(await text(light, 'mf-end-hold')), await text(light, 'mf-end-hold'));
+	await both('end_hold_open');
+	await shut();
+	await faultRun('Bracket Model, After a Control Gauge Fell');
+	await until(light, 'the earlier hold', async (p) => (await state(p)) === 'held', 60_000);
+	check('the next run holds for it before it drives', (await attr(light, 'mf-hold', 'data-what')) === 'earlier_hold' && /[Cc]ontrol gauge/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
+	await tid(light, 'mf-hold-why').fill('The gauge was put back');
+	await tid(light, 'mf-release-continue').click();
+	await controlFalls();
+	await tid(light, 'mf-hold-why').fill('It came off again');
+	await tid(light, 'mf-release-continue').click();
+	await finished(light);
+	check('released, the climb ended by that name, and the gauge is set aside', (await attr(light, 'mf-end', 'data-reason')) === 'control_gauge' && /A Control Gauge Read Far Too Low/.test(await text(light, 'mf-end')) && /Control gauge 1/.test(await text(light, 'mf-end')) && (await tid(light, 'mf-set-aside').isVisible()) && !(await tid(light, 'mf-end-hold').isVisible()), await text(light, 'mf-end'));
+	await both('end_control_gauge');
+	const register = path.join(DATA_ROOT, 'model_holds');
+	fs.renameSync(register, `${register}.aside`);
+	fs.writeFileSync(register, 'not a folder');
+	await tid(light, 'mf-survey-again').click();
+	await until(light, 'the refusal', (p) => tid(p, 'refusal').isVisible(), 30_000);
+	check('while the register of holds cannot be written a survey is refused, and the screen says what to do', (await attr(light, 'refusal', 'data-reason')) === 'model_hold_not_recorded' && /The Register of Holds Cannot Be Written/.test(await text(light, 'refusal')) && /has room/.test(await text(light, 'refusal')) && (await state(light)) === 'finished', await text(light, 'refusal'));
+	await shot(light, 'register_refused', 'light');
+	fs.rmSync(register);
+	fs.renameSync(`${register}.aside`, register);
+	await shut();
+
 	await faultRun('Bracket Model, Its Folder Deleted');
 	await until(light, 'the first burst', async (p) => (await attr(p, 'mf-now', 'data-what')) === 'burst', 120_000, 25);
 	const runFolder = [...fs.readdirSync(DATA_ROOT, { recursive: true })].map(String).filter((f) => path.basename(f) === 'run.json').map((f) => path.join(DATA_ROOT, path.dirname(f))).sort((a, b) => fs.statSync(b).birthtimeMs - fs.statSync(a).birthtimeMs)[0];

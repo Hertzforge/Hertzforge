@@ -57,9 +57,10 @@ and the list says which that is.
 - **Ceiling** is a percent of the highest test, by amplitude. A setup may ask for 75 percent at
   most. **Set Above 75%** raises it on the applied setup. It is a person's act and asks why.
 - **Climb** has the levels in dB from the ceiling, the length of a burst, how far the drive may grow
-  on any line beyond the step, and the exposure budget. **Limit Gauge Drop**, 3 to 20 dB and usually
-  10, is how far a limit gauge may read under its prediction before the run holds: a gauge that came
-  off protects nothing. Without a budget of its own a run may spend
+  on any line beyond the step, and the exposure budget. **Gauge Drop**, 3 to 20 dB and usually
+  10, is how far a control or a limit gauge may read under its prediction before the run holds: a limit gauge that came
+  off protects nothing, and a control gauge that came off makes the next level too high. A setup saved with the older
+  name, Limit Gauge Drop, opens with its value. Without a budget of its own a run may spend
   three times the plan's exposure, and the screen says that number. A climb whose highest level is no
   higher than the surveys is warned of.
 - **What the Run Does** draws the planned level against time. The region over the ceiling is shaded.
@@ -149,10 +150,18 @@ cannot release a hold. Stop ends the run where it is. The clock goes on through 
 | The closing survey went over a limit | Takes the closing survey again, from its lowest level up |
 | An earlier hold on these channels was not acknowledged | Acknowledges it and starts the run. Nothing has been driven |
 | A limit gauge reads far under its prediction | Goes to the closing survey. No higher level is played |
+| A control gauge reads far under its prediction | Goes to the closing survey. No higher level is played |
+
+When a gauge fell, the card names it by its channel and says how far. Suspect the gauge, its cable or its mounting, not
+the article: with the drives at zero, check that it is firmly attached, that its cable is whole and seated at both ends,
+and that its input and sensitivity are right. A control gauge matters as much as a limit gauge, since every level is shaped to what it
+reads. The level at which it fell is not in the model.
 
 In the closing survey there is no climb left to end, so the card offers only Continue. Stop then ends the run
 and stores the levels measured, and nothing says whether the article changed. A run that is stopped at any hold leaves
 that hold open on its channels: the next run there, by Model Finder or from a stored model, holds until a person acknowledges it.
+The end card says **A Hold Stays Open**, and why. It says so too of a burst that was cut on a response limit when the run ended
+before a later one was played to its end: nobody was waited for there, and the next run holds all the same.
 A closing survey that stayed under its level, because the next step up would have passed a limit, says by how much in the
 Steps list and in its message.
 
@@ -194,6 +203,7 @@ Under how the run ended the card says what to do next. A run that ends short of 
 | A control gauge does not answer | Check that gauge, its cable and its sensitivity |
 | A limit gauge does not answer in an opening survey | Check that gauge, its cable and its input. No level was played. A person may turn its limit off, and the run records who |
 | A limit gauge fell far under its prediction in the climb | Check that gauge and its mounting. The model holds the levels measured |
+| A control gauge fell far under its prediction in the climb | Suspect that gauge, its cable or its mounting, not the article. The model holds the levels measured before it fell |
 | The run's folder is not complete: it was deleted, or could not be written | Note what the article has seen from the screen. No model is stored. Check the disk, and start again |
 | The survey did not reach its level | Check the amplifier gains, the wiring and the sensitivities |
 | A drive could not be worked out | Check that every drive moves the control gauges |
@@ -233,6 +243,14 @@ run. Only a person in control may press it.
 Each survey is added under the reading the run ended with, which stays: **Came Back After N min**,
 **Still Different After N min**, or **Not Measured** when it was stopped. The stored model does not
 change. Its page and its report show the same readings once you press Show the Model again.
+
+### When a Hold Cannot Be Recorded
+
+The control service keeps every open hold in a register, in the folder `model_holds` of its data folder. While it cannot
+write there, Arm, a hold's release and Survey Again are refused as **The Register of Holds Cannot Be Written**, since a hold that is not kept would not be met.
+A run that raised a hold then ends with **A Hold Stays Open and Could Not Be Recorded**. Check that the disk is there and has
+room, and that the folder may be written. Leave the control service running until then: it writes the hold as soon as it
+can, and loses it when it is closed before.
 
 ## What the Screens Do Not Do
 
