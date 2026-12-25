@@ -1625,13 +1625,18 @@ mod tests {
         let base = std::env::temp_dir().join(format!("ledger-unread-{}", std::process::id()));
         let dir = base.join("bracket");
         m.copy_to(&dir).unwrap();
-        std::fs::write(dir.join(HEADER_FILE), "{").unwrap();
-        let e = append(&dir, m.content_hash(), &l.entries[0]).unwrap_err();
-        let aside = set_aside(&dir, m.content_hash()).unwrap_err();
+        // Not a header, and not a file that can be read as text.
+        let tried = [&b"{"[..], b"\xff"].map(|header| {
+            std::fs::write(dir.join(HEADER_FILE), header).unwrap();
+            let e = append(&dir, m.content_hash(), &l.entries[0]).unwrap_err();
+            (e, set_aside(&dir, m.content_hash()).unwrap_err())
+        });
         let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
         std::fs::remove_dir_all(&base).unwrap();
-        assert!(e.contains("cannot be read now"), "{e}");
-        assert!(aside.contains("cannot be read now"), "{aside}");
+        for (e, aside) in tried {
+            assert!(e.contains("cannot be read now"), "{e}");
+            assert!(aside.contains("cannot be read now"), "{aside}");
+        }
         assert!(!begun);
     }
 
