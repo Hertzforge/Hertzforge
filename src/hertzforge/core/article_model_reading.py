@@ -56,11 +56,14 @@ PATTERNS = {
     'gauge_not_judged': 'A gauge could be judged on too few lines',
     'over_prediction': 'A gauge read far over what the model predicts, so the burst was ended: that '
                        'gauge or its setup',
+    'limit_reached': 'A response reached a limit of the test, so the burst was ended: that gauge, '
+                     'the setup or the limit',
     'unsorted': 'The change fits none of the known patterns'}
 
 #: how a model was made
 MADE = {'model_finder': 'By Model Finder',
         'stored_from_test': 'Stored from a test',
+        'refreshed': 'A refresh, kept from a check after a run',
         'converted': 'Converted from a saved identification',
         'computed': "Worked out from a structure's definition, not measured"}
 
