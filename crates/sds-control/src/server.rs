@@ -745,6 +745,10 @@ struct Inner {
     /// The ceiling a person last set by hand, percent: no agent's configuration goes over
     /// it until a person configures or clears.
     model_finder_ceiling: Option<f64>,
+    /// The hardware a test's simulator stands in for, behind the gate that keeps the Model
+    /// Finder on the simulator. No build but this crate's own unit tests has it.
+    #[cfg(test)]
+    model_finder_stands_in: Option<hertzforge_module_abi::StationClass>,
     model_finder_log_sent: (String, u64),
     sim: SimSlot,
     /// The last `random.state` sent, and how much of the current run's log.
@@ -1492,6 +1496,8 @@ impl Service {
                 model_finder: None,
                 model_finder_runs: 0,
                 model_finder_ceiling: None,
+                #[cfg(test)]
+                model_finder_stands_in: None,
                 model_finder_log_sent: (String::new(), 0),
                 sim: SimSlot::default(),
                 state_key: String::new(),

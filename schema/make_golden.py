@@ -7737,6 +7737,25 @@ MODEL_FINDER_FAILED = {
 
 _MF_GAUGE_FELL = 'Control gauge 1 read 20 dB under what the levels before predict.'
 
+#: `model_finder.status` while a run on a station that needs a ceiling a person typed is held,
+#: after the person lowered it once.
+MODEL_FINDER_TYPED_CEILING = {
+    **MODEL_FINDER_HELD,
+    'ceiling': {
+        'percent': 75.0,
+        'changed': {'by': 'A. Person at Control Room (controller)', 'at_unix': _MF_START - 60,
+                    'reason': 'The ceiling for this article.'},
+        'needed': True,
+        'typed': {
+            'for': {'design': 'Bracket', 'part_number': 'B-1', 'unit': '0007',
+                    'setup_sha256': 'sha256:' + '3c' * 32},
+            'given': [{'percent': 75.0, 'by': 'A. Person', 'seat': 'Control Room (controller)',
+                       'reason': 'The ceiling for this article.', 'at_unix': _MF_START - 60},
+                      {'percent': 60.0, 'by': 'A. Person', 'seat': 'Control Room (controller)',
+                       'reason': 'Lowered while it was held.', 'at_unix': _MF_START + 140}],
+            'highest_percent': 53.125}},
+}
+
 #: `model_finder.status` while a control gauge that fell holds the run.
 MODEL_FINDER_GAUGE_HELD = {
     **MODEL_FINDER_HELD,
@@ -7916,6 +7935,11 @@ MODEL_FINDER_TEXT_GOLDENS = {
         'type': 'request', 'id': 222, 'method': 'model_finder.set_ceiling',
         'params': {'ceiling_percent': 90, 'reason': 'The qualification level is the one in doubt.'},
     },
+    'request_model_finder_type_ceiling': {
+        'type': 'request', 'id': 234, 'method': 'model_finder.set_ceiling',
+        'params': {'ceiling_percent': 50, 'reason': 'The ceiling for this article.',
+                   'operator': 'A. Person'},
+    },
     'request_model_finder_set_protection': {
         'type': 'request', 'id': 223, 'method': 'model_finder.set_protection',
         'params': {'protection': 'widened_dips', 'on': False,
@@ -7988,6 +8012,10 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_next': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 404, 'data': MODEL_FINDER_NEXT,
+    },
+    'event_model_finder_typed_ceiling': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 421,
+        'data': MODEL_FINDER_TYPED_CEILING,
     },
     'event_model_finder_earlier_hold': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 396,

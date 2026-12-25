@@ -2,6 +2,7 @@
 //! test that measures how a test article answers its drives at rising levels and stores
 //! what it learned as an article model.
 //!
+//! - [`ceiling`]: the ceiling a person types for an article, and the rule that asks for it;
 //! - [`config`]: the configuration as sent, its checks, and the engine's setup;
 //! - [`view`]: what the engine holds, as the protocol says it;
 //! - [`run`]: the run and its thread, which steps the engine and writes the record;
@@ -12,6 +13,9 @@
 //! touch it.
 
 pub mod caller;
+pub mod ceiling;
+#[cfg(test)]
+mod ceiling_tests;
 pub mod config;
 #[cfg(debug_assertions)]
 #[doc(hidden)]

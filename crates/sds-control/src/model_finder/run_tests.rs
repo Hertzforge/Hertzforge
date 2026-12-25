@@ -16,6 +16,7 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_model_finder::Trip;
+use hertzforge_module_abi::StationClass;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ const BLOCK: usize = 256;
 const N_PTS: usize = 1024;
 
 /// One control, one limit gauge and one drive.
-fn table() -> ChannelTable {
+pub(super) fn table() -> ChannelTable {
     let row = |index: u32, role: &str, node: u32, direction: &str| {
         let drive = role == "drive";
         json!({"index": index, "enabled": true, "description": role, "role": role,
@@ -50,7 +51,7 @@ fn table() -> ChannelTable {
 }
 
 /// Two modes that do not change with level.
-fn plant() -> Value {
+pub(super) fn plant() -> Value {
     json!({
         "kind": "modal", "name": "Two Modes",
         "outputs": (1..=2).map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
@@ -62,7 +63,7 @@ fn plant() -> Value {
     })
 }
 
-fn configuration() -> Value {
+pub(super) fn configuration() -> Value {
     let freqs: Vec<f64> = (16..=44).map(|k| f64::from(k) * 4.0).collect();
     let n = freqs.len();
     json!({
@@ -216,6 +217,7 @@ impl Bench {
             table,
             source: "SIM",
             class: "simulator",
+            needs_ceiling: false,
         };
         let first = configured_view("finder-test", &c);
         let (notify, _) = tokio::sync::mpsc::unbounded_channel();
@@ -259,6 +261,7 @@ impl Bench {
             .collect();
         let plant = crate::sim_plant::PlantFile::load(&path, &sha).unwrap();
         ArmContext {
+            class: StationClass::HertzforgeSim,
             table: self.run.table.clone(),
             plant: Some(Arc::new(plant)),
             data_root: self.dir.0.clone(),
@@ -309,7 +312,7 @@ impl Bench {
 }
 
 /// Wait for the record: it closes after the run has finished.
-fn closed(state: &Value) {
+pub(super) fn closed(state: &Value) {
     let manifest = Path::new(state["record"]["folder"].as_str().unwrap()).join("run.json");
     let end = Instant::now() + Duration::from_secs(60);
     while !std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("\"complete\": true")) {
@@ -2046,4 +2049,15 @@ fn a_stop_or_an_abort_does_not_hide_a_trip() {
     assert_eq!(b.run.trip_end(&own).outcome, "tripped");
     let station = Trip::Station("emergency stop".into());
     assert_eq!(b.run.trip_end(&station).outcome, "aborted");
+}
+
+/// The run asks for itself, whoever arms it.
+#[test]
+fn a_run_opens_no_hardware_station_without_a_typed_ceiling() {
+    let b = Bench::new("no-ceiling", configuration(), |_| Box::new(|_, _| {}));
+    let mut ctx = b.arm_context();
+    ctx.class = StationClass::NiReal;
+    let e = b.run.arm(ctx).unwrap_err();
+    assert_eq!(e.reason, Some("ceiling_not_typed"));
+    assert_eq!(b.run.view().state, "configured");
 }

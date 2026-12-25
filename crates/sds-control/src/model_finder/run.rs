@@ -8,6 +8,7 @@
 //! ends any way at all leaves nothing playing.
 
 use super::caller::{Over, Stored};
+use super::ceiling::{self, For, Given, InForce};
 use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
@@ -35,6 +36,7 @@ use hertzforge_model_finder::{
     refusal, words, BurstOutcome, BurstRefusal, Decided, Ending, FinderError, FinderState, Hold,
     ModelFinder, Prediction, Refusal, Stated, StoppedAt, Trip,
 };
+use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
 use hertzforge_station::{BackendKind, SimPlantSpec, StationBackend, StationSpec};
@@ -139,6 +141,8 @@ struct EndRequest {
 
 /// What an arm needs from the service.
 pub struct ArmContext {
+    /// The selected station's class, as the ceiling's rule sees it.
+    pub class: StationClass,
     pub table: ChannelTable,
     /// The plant the simulator holds, if any.
     pub plant: Option<Arc<crate::sim_plant::PlantFile>>,
@@ -182,6 +186,8 @@ pub struct FinderRun {
     publishing: Arc<Mutex<()>>,
     /// Response limits a configuration before this one had, and who took each out.
     pub limits_out: Vec<(u32, String)>,
+    /// The ceiling a person typed for this run, as it stands.
+    typed: Mutex<Option<InForce>>,
     /// Put around the simulator as the run opens it, so that a test can act on what the
     /// run reads and watch what it drives.
     #[cfg(test)]
@@ -204,6 +210,8 @@ pub struct Configured {
     pub table: ChannelTable,
     pub source: &'static str,
     pub class: &'static str,
+    /// The station needs a ceiling a person typed for the article.
+    pub needs_ceiling: bool,
 }
 
 /// `ceiling` of the state.
@@ -214,12 +222,19 @@ fn ceiling_json(r: &Ready, o: &Overrides) -> Value {
 
 /// The view a configured run starts from.
 pub fn configured_view(run_id: &str, c: &Configured) -> FinderView {
+    let mut ceiling = ceiling_json(&c.ready, &c.overrides);
+    if c.needs_ceiling {
+        ceiling["needed"] = Value::from(true);
+    }
+    if let Some(t) = &c.overrides.typed {
+        ceiling["typed"] = InForce::new(t.clone()).json();
+    }
     let facts = Facts::of(&c.ready, &c.table);
     let mut v = json!({
         "run_id": run_id, "title": c.wire.title, "source": c.source, "station_class": c.class,
         "state": "configured", "part": null, "plan": c.check["plan"],
         "identity": {"design": c.wire.stated.design, "unit": c.wire.stated.unit},
-        "ceiling": ceiling_json(&c.ready, &c.overrides),
+        "ceiling": ceiling,
         "protections": protections_json(&c.overrides),
         "hold": null, "released": [], "model": null, "model_problem": null, "record": null, "end": null,
     });
@@ -250,6 +265,7 @@ fn part_words(part: &Value) -> Option<&'static str> {
 
 impl FinderRun {
     pub fn new(id: String, shared: Arc<Shared<FinderView>>, c: Configured) -> FinderRun {
+        let typed = c.overrides.typed.clone().map(InForce::new);
         FinderRun {
             facts: Facts::of(&c.ready, &c.table),
             id,
@@ -270,6 +286,7 @@ impl FinderRun {
             surveying: AtomicBool::new(false),
             publishing: Arc::new(Mutex::new(())),
             limits_out: Vec::new(),
+            typed: Mutex::new(typed),
             #[cfg(test)]
             around: Mutex::new(None),
             #[cfg(test)]
@@ -302,6 +319,7 @@ impl FinderRun {
         if v.is_live() && self.requested().is_some() {
             v.set("stopping");
         }
+        self.put_ceiling(&mut v);
         // One the record's writer has told of since `v` was read.
         let told = &now.json["record"]["problem"];
         let record = &v.json["record"];
@@ -311,6 +329,87 @@ impl FinderRun {
         if *now != v {
             self.shared.publish(&self.id, v);
         }
+    }
+
+    /// The typed ceiling as it stands now, into the state.
+    fn put_ceiling(&self, v: &mut FinderView) {
+        if let Some(t) = lock(&self.typed).as_ref() {
+            v.json["ceiling"]["typed"] = t.json();
+        }
+    }
+
+    /// Whether `class` may play this run, by the ceiling typed for it: `table` is the channel
+    /// table as it is now.
+    pub fn ceiling_rule(
+        &self,
+        class: StationClass,
+        table: &ChannelTable,
+    ) -> Result<(), MethodError> {
+        let now = For::of(&self.wire, table);
+        ceiling::rule(class, self.overrides.typed.as_ref(), &now)
+    }
+
+    /// The ceiling typed again while the run is on. A lower one holds from the next frame and
+    /// waits for nothing. None raises it.
+    pub fn type_ceiling(&self, given: Given) -> Result<(), MethodError> {
+        if self.requested().is_some() {
+            return Err(refuse("ending", "The run is ending."));
+        }
+        let by = given.by.to_string();
+        let under = {
+            let mut typed = lock(&self.typed);
+            let Some(t) = typed.as_mut() else {
+                return Err(wrong_state("set_ceiling", self.view().state));
+            };
+            let from = t.percent();
+            if given.percent > from {
+                return Err(refuse(
+                    ceiling::RAISE,
+                    format!(
+                        "The ceiling is {from} percent, and it is not raised once the run is \
+                         armed. Press Stop, set up a new run and type the higher ceiling there. \
+                         It can be lowered at any time."
+                    ),
+                ));
+            }
+            let Some(engine) = t.engine.clone() else {
+                return Err(wrong_state("set_ceiling", self.view().state));
+            };
+            let cfg = &self.ready.finder;
+            let survey = cfg.ceiling_db() - cfg.survey.below_ceiling_db;
+            // The surveys cannot be played any lower, so the run stops. Its drives ramp down,
+            // and the engine is held to this one once they are at zero.
+            let under = 20.0 * (given.percent / 100.0).log10() < survey;
+            if !under {
+                engine.lower(given.percent / 100.0);
+            }
+            self.log_ceiling(&given);
+            t.given.push(given);
+            under
+        };
+        if under {
+            self.shared.add_log(
+                "note",
+                "the new ceiling is under the level a survey is played at, so the run stops",
+            );
+            self.end(OPERATOR_STOP, &by);
+        }
+        self.publish((*self.view()).clone());
+        Ok(())
+    }
+
+    fn log_ceiling(&self, g: &Given) {
+        self.shared.add_log_data(
+            "operator",
+            format!(
+                "ceiling lowered to {} percent by {}: {}",
+                g.percent, g.by, g.reason
+            ),
+            Some(
+                json!({"action": "set_ceiling", "ceiling_percent": g.percent, "by": g.by.name,
+                       "seat": g.by.seat, "reason": g.reason}),
+            ),
+        );
     }
 
     pub fn mark_starting(&self) {
@@ -590,6 +689,9 @@ impl FinderRun {
         let on_setup = Holds::on(&ctx.data_root, channels.clone());
         on_setup.gate(&[])?;
         let (built, spec) = self.station(&ctx)?;
+        // As the service saw the station, and as it was built.
+        self.ceiling_rule(ctx.class, &ctx.table)?;
+        self.ceiling_rule(built.station, &ctx.table)?;
         let table = ctx.table;
         let station = built.backend;
         let caps = station.caps();
@@ -636,6 +738,9 @@ impl FinderRun {
             .start()
             .map_err(|e| arm_refused(format!("The station refused to arm: {e}.")))?;
         *lock(&self.ramp) = finder.drive_ramp();
+        if let Some(t) = lock(&self.typed).as_mut() {
+            t.engine = finder.typed_ceiling();
+        }
 
         // The record, before any sample is driven: refused here, the arm is refused and
         // the station is released with the engine.
@@ -648,7 +753,7 @@ impl FinderRun {
                 run_uid: &run_uid,
                 wire: &self.wire,
                 check: &self.check,
-                ceiling: ceiling_json(&self.ready, &self.overrides),
+                ceiling: self.view().json["ceiling"].clone(),
                 protections: protections_json(&self.overrides),
                 table: &table,
                 revision: ctx.revision,
@@ -743,6 +848,7 @@ impl FinderRun {
                 dirty: build["dirty"].as_bool(),
             },
             parent_model: None,
+            typed: None,
         };
         Ok(Live {
             finder,
@@ -1179,7 +1285,10 @@ impl FinderRun {
     /// for reaches the engine as a trip of its station; a protection of the engine's own is
     /// never one.
     pub(super) fn trip_end(&self, trip: &Trip) -> End {
-        let own = matches!(trip, Trip::Kinematic { .. } | Trip::DriveRms { .. });
+        let own = matches!(
+            trip,
+            Trip::Kinematic { .. } | Trip::DriveRms { .. } | Trip::OverCeiling { .. }
+        );
         if let Trip::Station(all) = trip {
             self.shared
                 .add_log("note", format!("the station's fault: {all}"));
@@ -1194,7 +1303,9 @@ impl FinderRun {
     fn broken_off_by(&self, live: &Live) -> (&'static str, Option<String>, String) {
         let own = matches!(
             live.finder.state(),
-            FinderState::Aborted(Trip::Kinematic { .. } | Trip::DriveRms { .. })
+            FinderState::Aborted(
+                Trip::Kinematic { .. } | Trip::DriveRms { .. } | Trip::OverCeiling { .. }
+            )
         );
         match self.requested() {
             _ if own => (
@@ -1318,6 +1429,11 @@ impl FinderRun {
                 ),
                 &|r| r["action"] == Release::EndClimb.name(),
             ),
+            Ending::CeilingLowered => climb(
+                "climb_ended",
+                "ceiling_lowered",
+                "A person lowered the ceiling, and no level over it was played.".into(),
+            ),
             Ending::Stopped => match self.requested() {
                 Some(r) if r.outcome == "aborted" => aborted_end(&r),
                 Some(r) => stopped_end(&r, "the drives were ramped down"),
@@ -1337,6 +1453,11 @@ impl FinderRun {
     /// Take what the engine has finished since the last look: its bursts, its levels'
     /// spectra and its notes, into the state, the record and the log.
     fn keep(&self, live: &mut Live) {
+        if let Some(t) = lock(&self.typed).as_mut() {
+            let share = 100.0 * self.ready.finder.ceiling_share;
+            let highest = live.finder.highest_played();
+            t.highest_percent = highest.map(|db| share * 10f64.powf(db / 20.0));
+        }
         let (m, f) = (&live.finder, &self.facts);
         let hands = view::hands(m.bursts());
         while live.bursts.len() < m.bursts().len() {
@@ -1455,6 +1576,7 @@ impl FinderRun {
         v.json["released"] = live.released.clone().into();
         v.json["record"] = live.record_json();
         v.set(state);
+        self.put_ceiling(&mut v);
         v
     }
 
@@ -1564,6 +1686,7 @@ impl FinderRun {
             };
             end.hold = json!({"what": what, "part": part, "recorded": recorded});
         }
+        self.settle_ceiling();
         // The drives are at zero: the folder may be looked at from here.
         if live.lost.is_none()
             && matches!(live.origin.folder.join("run.json").try_exists(), Ok(false))
@@ -1716,6 +1839,7 @@ impl FinderRun {
         lock(&self.spectra).live = None;
         v.set("finished");
         v.json["part"] = Value::Null;
+        self.put_ceiling(&mut v);
         self.shared.publish(&self.id, v);
         self.surveying.store(false, Ordering::SeqCst);
     }
@@ -1754,6 +1878,7 @@ impl FinderRun {
         self.tell_again(&kept.finder, &v);
         let _ = reply.send(Ok(()));
         let failed = guarded(|| self.play_again(&mut kept, &v, ctx.sim_speed)).err();
+        self.settle_ceiling();
         let held = kept.finder.decided().cloned();
         if let Some(d) = &held {
             self.raise(&kept.origin, d);
@@ -1899,9 +2024,12 @@ impl FinderRun {
             );
         }
         let dir = live.origin.folder.join("model");
+        let mut stated = live.origin.stated.clone();
+        let offset = stated.measured.utc_offset_s;
+        stated.typed = lock(&self.typed).as_ref().map(|t| t.stored(offset));
         let model = live
             .finder
-            .store(&dir, &live.origin.stated)
+            .store(&dir, &stated)
             .map_err(|e| super::config::sentence(&e.to_string()))?;
         let h = model.header();
         let design = &live.origin.stated.design;
@@ -1918,6 +2046,13 @@ impl FinderRun {
             "band_hz": self.facts.band_hz().map(num), "df_hz": num(self.facts.df_hz),
             "stored_unix": num(now_unix()),
         }))
+    }
+
+    /// Hold the engine to the ceiling typed last, now that its drives are at zero.
+    fn settle_ceiling(&self) {
+        if let Some(t) = lock(&self.typed).as_ref() {
+            t.settle();
+        }
     }
 
     /// Whether `p` is on in this run.
@@ -2167,6 +2302,18 @@ fn trip_words(t: &Trip) -> String {
             limit_v,
         } => {
             format!("drive {channel} passed its abort level: {rms_v:.4} V rms against {limit_v:.4}")
+        }
+        Trip::OverCeiling {
+            asked_db,
+            ceiling_db,
+        } => {
+            let percent = |db: &f64| 100.0 * 10f64.powf(db / 20.0);
+            format!(
+                "a level of {:.1} percent was about to be played over the ceiling of {:.1} percent \
+                 that a person typed, and was not played",
+                percent(asked_db),
+                percent(ceiling_db)
+            )
         }
     })
 }

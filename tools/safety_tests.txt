@@ -1228,3 +1228,16 @@ sds-control             src/mimo/holds.rs                      a_hold_is_met_by_
 sds-control             src/mimo/holds.rs                      a_change_waits_for_another_service  arm-gate  a change of the register waits for another service that has it, so neither loses a hold
 sds-control             src/mimo/holds.rs                      a_hold_that_cannot_be_written_stops_the_drive_on_its_channels  arm-gate  nothing is armed on a channel of a hold that could be written nowhere
 sds-control             src/mimo/model.rs                      a_limit_gauge_that_is_a_monitor_here_is_the_same_setup  arm-gate  Start at Level is only for the model's own setup: a limit gauge watched as a monitor is, one that is a control in one of the two is not, and nobody's word makes it re-mounted
+sds-control  src/model_finder/ceiling_tests.rs  no_hardware_station_is_armed_without_a_ceiling_a_person_typed  arm-gate  behind the simulator gate, no hardware class arms Model Finder without a ceiling a person typed in this run
+sds-control  src/model_finder/ceiling_tests.rs  a_ceiling_typed_for_another_article_unit_or_setup_does_not_count  arm-gate  a typed ceiling holds for its own article, unit and setup
+sds-control  src/model_finder/ceiling_tests.rs  an_agent_of_any_level_neither_types_nor_lowers_the_ceiling  arm-gate  the typed ceiling is a person's
+sds-control  src/model_finder/ceiling_tests.rs  once_armed_the_ceiling_is_only_lowered_and_the_record_and_the_model_have_it  drive-ceiling  an armed run's ceiling is never raised, and a lower one holds
+sds-control  src/model_finder/ceiling_tests.rs  a_ceiling_lowered_under_the_survey_stops_the_run  drive-ceiling  a ceiling under the survey's level leaves nothing to play
+sds-control  src/model_finder/run_tests.rs  a_run_opens_no_hardware_station_without_a_typed_ceiling  arm-gate  the run asks for the typed ceiling itself, whoever arms it
+hertzforge-model-finder  src/engine.rs  the_output_refuses_a_level_over_the_typed_ceiling_whatever_was_planned  drive-ceiling  the last step before the drives plays no level over the typed ceiling, whatever was planned
+hertzforge-model-finder  src/engine.rs  the_plan_has_no_level_over_the_typed_ceiling_whatever_the_ladder_asks  drive-ceiling  no level over the typed ceiling is planned
+hertzforge-model-finder  src/engine.rs  a_drive_predicted_over_the_typed_ceiling_is_brought_down_to_it  drive-ceiling  a drive predicted over the typed ceiling is turned down
+hertzforge-model-finder  src/engine.rs  lowering_the_typed_ceiling_takes_a_louder_burst_down_and_ends_the_climb_under_it  drive-ceiling  a lowered ceiling takes a louder burst down
+hertzforge-model-finder  src/engine.rs  a_survey_again_is_held_to_the_typed_ceiling  drive-ceiling  a survey taken again plays no higher than the typed ceiling
+hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_typed_ceiling  arm-gate  the engine drives no hardware without a typed ceiling
+hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises

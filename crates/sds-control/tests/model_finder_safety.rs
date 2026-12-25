@@ -144,6 +144,11 @@ async fn model_finder_refuses_every_starting_verb_on_a_hardware_station() {
                 "model_finder.set_ceiling",
                 json!({"ceiling_percent": 100, "reason": "Test"}),
             ),
+            // Nor does a ceiling a person typed for the article open the gate.
+            (
+                "model_finder.set_ceiling",
+                json!({"ceiling_percent": 50, "reason": "Test", "operator": "A. Person"}),
+            ),
             (
                 "model_finder.set_protection",
                 json!({"protection": "measured_limit", "on": false, "reason": "Test"}),
@@ -195,6 +200,10 @@ async fn an_agent_is_refused_what_is_a_persons_in_model_finder() {
         (
             "model_finder.set_ceiling",
             json!({"ceiling_percent": 50, "reason": "Lower"}),
+        ),
+        (
+            "model_finder.set_ceiling",
+            json!({"ceiling_percent": 50, "reason": "Lower", "operator": "A. Person"}),
         ),
         (
             "model_finder.survey_again",
