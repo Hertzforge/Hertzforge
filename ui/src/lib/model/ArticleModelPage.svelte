@@ -127,6 +127,8 @@
 					<p class="say strong">{climb.abrupt_words}</p>
 				{/if}
 				<p class="say">{climb.ended_words}</p>
+				{#if climb.typed_words}<p class="say" data-testid="model-typed-ceiling">{climb.typed_words}</p>{/if}
+				{#if climb.means}<p class="sub" data-testid="model-means">{climb.means}</p>{/if}
 				{#if climb.left_out.length}<div class="survey" data-testid="model-left-out"><FinderMark mark="warn" word="Not Finished, Left Out" />{#each climb.left_out as words, i (i)}<p class="say">{words.replace(/^Not finished, left out: ([a-z])/, (_, c) => c.toUpperCase())}</p>{/each}<p class="sub">The model has no reading of it.</p></div>{/if}
 				{#if climb.abrupt.length || climb.notes.length}
 					<ul class="said">

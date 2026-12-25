@@ -260,6 +260,12 @@ ENDED = {'completed': 'Every level it could reach was measured.',
 #: service's `model_finder::run::LEFT_OUT`)
 LEFT_OUT = 'Not finished, left out: '
 
+#: what a climb's levels are worth to whoever uses the model
+MEANS = ('Model Finder reports what it played; it does not certify any level as safe for another '
+         'signal. On an article with two states at one drive level no protection can bound how far '
+         'or how long a response goes over its limit: the ceiling a person types bounds only what '
+         'the climb itself plays.')
+
 #: what an abrupt change means for whoever uses the model
 ABRUPT = ('The response jumped between levels here. Do not rely on the model between this level '
           'and the one below it, or above it, until what changed is known.')
@@ -314,8 +320,9 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
         how the closing survey read when the model was stored (`state`,
         `label`, `mark` and `message`; None when the model does not say); and
         `again`, each later survey's `when`, `by`, `label`, `mark` and
-        `message`. None for
-        a model no climb made.
+        `message`; `typed_words`, the ceiling a person typed for the article
+        and the highest level played (None when nobody typed one); and
+        `means`, what the climb does not say. None for a model no climb made.
     """
     held = model.header.get('climb')
     if held is None:
@@ -333,7 +340,21 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
             'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None, 'left_out': left_out,
             'notes': [note for note in notes if not note.startswith(LEFT_OUT)], 'closing': _closing(model, held.get('closing_state')),
             'again': [_again(survey, model.header['provenance']['measured'].get('utc_offset_s'))
-                      for survey in later]}
+                      for survey in later],
+            'typed_words': _typed(held.get('typed_ceiling')), 'means': MEANS}
+
+
+def _typed(held: Mapping[str, Any] | None) -> str | None:
+    """The ceilings a person typed, in order, and the highest level the climb
+    played, in percent of the highest test's response."""
+    if held is None:
+        return None
+    first, *lowered = held['typed']
+    words = f'Ceiling typed by {first["by"]}: {100 * first["share"]:.4g}% of the highest test'
+    words += ''.join(f', lowered to {100 * entry["share"]:.4g}% by {entry["by"]}' for entry in lowered)
+    top = held.get('highest_share')
+    return words + ('. No level was played.' if top is None
+                    else f'. Highest level played: {100 * top:.3g}%.')
 
 
 def _closing(model: ArticleModel, state: str | None) -> dict[str, str] | None:
