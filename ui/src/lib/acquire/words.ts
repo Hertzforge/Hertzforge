@@ -411,7 +411,7 @@ export const REGISTER_HELP = "Check that the data folder's disk is there and has
 
 /** The facts a refusal carries, in words. Only the facts the protocol names are shown. */
 export function refusalFacts(reason: string | null | undefined, detail: Record<string, unknown> | undefined): string[] {
-	if (reason === 'model_hold_not_recorded') return ['Nothing was played by this request.', REGISTER_HELP];
+	if (reason === 'model_hold_not_recorded') return ['Nothing was played by this request.', 'When another service is using the register, ask again in a moment.', REGISTER_HELP];
 	if (!detail) return [];
 	const out: string[] = [];
 	const has = (k: string) => detail[k] !== undefined && detail[k] !== null;
