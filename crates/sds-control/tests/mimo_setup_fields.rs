@@ -541,7 +541,11 @@ async fn virtual_control_takes_its_tolerance_bands_per_degree_of_freedom() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_prediction_over_a_ceiling_engages_only_on_its_own_acknowledgement() {
     let schema = Schema::load();
-    let svc = Service::with_options(real_options());
+    // The ceilings hold the loop back until the change cap ends the run, seven loops in. As
+    // fast as it goes, that is over before a status is sent.
+    let mut o = real_options();
+    o.sim_speed = 8.0;
+    let svc = Service::with_options(o);
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
     controller(&mut c, table(4, 0, 4)).await;
