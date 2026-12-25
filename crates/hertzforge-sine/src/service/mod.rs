@@ -112,6 +112,8 @@ struct PreviewAcc {
     nfft: usize,
     chunk: usize,
     probe: usize,
+    /// What the station holds, which the lag is searched after.
+    lead: usize,
     lag: Option<usize>,
     next: usize,
     sums: hertzforge_dsp::frf::CrossSpectra,
@@ -120,7 +122,7 @@ struct PreviewAcc {
 }
 
 impl PreviewAcc {
-    fn new(fs: f64, band: (f64, f64), burst_lo: f64) -> PreviewAcc {
+    fn new(fs: f64, band: (f64, f64), burst_lo: f64, lead: usize) -> PreviewAcc {
         // Blocks short enough to update about every second, fine enough to show the
         // burst's low edge with a few lines across a decade.
         let df = (burst_lo / 8.0).max(fs / 65_536.0);
@@ -131,7 +133,8 @@ impl PreviewAcc {
         PreviewAcc {
             nfft,
             chunk,
-            probe: chunk.max((2.0 * fs) as usize),
+            probe: chunk.max((2.0 * fs) as usize) + lead,
+            lead,
             lag: None,
             next: 0,
             sums: hertzforge_dsp::frf::CrossSpectra::new(nfft),
@@ -147,8 +150,9 @@ impl PreviewAcc {
             if have < self.probe {
                 return None;
             }
-            let (lag, ..) = measured_pipeline_lag(&drive[..have], resp, self.fs);
-            self.lag = Some(lag);
+            let lead = self.lead.min(have);
+            let (lag, _, _, diag) = measured_pipeline_lag(&drive[..have], &resp[lead..], self.fs);
+            self.lag = Some(if diag.applied { lead + lag } else { lag });
         }
         let lag = self.lag?;
         let mut grew = false;
@@ -2391,7 +2395,10 @@ impl SineService {
         // The Sim plant peaks at lag 0 and the shift is a no-op, which is why
         // every Sim gate passed while the hardware one held.
         let (drive, response) = {
-            let (lag, peak_r, searched, diag) = measured_pipeline_lag(&drive, &response, fs);
+            let lead = self.held_lead().min(response.len());
+            let (lag, peak_r, searched, diag) =
+                measured_pipeline_lag(&drive, &response[lead..], fs);
+            let lag = if diag.applied { lead + lag } else { lag };
             self.sysid_lag_frames = lag;
             self.log.push(EventKind::Note {
                 text: format!(
@@ -2540,7 +2547,7 @@ impl SineService {
             // `Backend::stop` is the CONTROLLED stop: the NI path tapers the last
             // sample out over its own ramp before it kills the task. An
             // `emergency_stop` here would be the wrong verb - nothing is wrong.
-            if let Err(e) = b.stop() {
+            if let Err(e) = b.pause() {
                 self.log.push(EventKind::Note {
                     text: format!("parking the device after sysID reported {e}"),
                 });
@@ -2653,10 +2660,44 @@ impl SineService {
         Ok(())
     }
 
-    /// Bring the device back up for the engaged run, from the parked state
-    /// `park_after_sysid` left it in.
+    /// The frames of its own buffer a station that holds the drive itself plays before the
+    /// first a run writes, 0 on any other. At a low rate they are more than the second the
+    /// lag is searched over, so the search starts after them.
+    fn held_lead(&self) -> usize {
+        self.backend
+            .as_ref()
+            .filter(|b| b.held_ahead(1) > 0)
+            .and_then(|b| b.caps().output_buffer)
+            .map_or(0, |o| o.min_lookahead_frames as usize)
+    }
+
+    /// The reserve an engaged run keeps queued behind a station that holds the drive
+    /// itself, frames: the burst was played with none, so its lag is without it. 0 on any
+    /// other station, where what the queue adds is left out as it always was.
+    fn held_reserve(&self) -> usize {
+        self.backend
+            .as_ref()
+            .filter(|b| b.held_ahead(1) > 0)
+            .map_or(0, |b| b.reserve_frames())
+    }
+
+    /// Arm the parked device, before the lead-in is written: a station whose output is
+    /// set up at the arm takes no drive until then ([`Backend::write_drive`]).
+    fn arm_for_engage(&mut self) -> Result<(), ServiceError> {
+        if !self.device_parked {
+            return Ok(());
+        }
+        self.backend
+            .as_mut()
+            .ok_or_else(|| ServiceError::BadState("not armed".into()))?
+            .arm()
+            .map_err(|e| ServiceError::Plant(format!("re-arm for engage: {e}")))
+    }
+
+    /// Bring the device back up for the engaged run, armed by
+    /// [`Self::arm_for_engage`].
     ///
-    /// Re-`arm` + `start`. What makes this safe to do is what the caller does
+    /// `start`. What makes this safe to do is what the caller does
     /// FIRST: `engage()` has already built the step and pushed a real-drive
     /// lead-in, so `NiBackend::start`'s own prefill has nothing left to top up
     /// with silence.
@@ -2668,9 +2709,6 @@ impl SineService {
             .backend
             .as_mut()
             .ok_or_else(|| ServiceError::BadState("not armed".into()))?;
-        backend
-            .arm()
-            .map_err(|e| ServiceError::Plant(format!("re-arm for engage: {e}")))?;
         backend
             .start()
             .map_err(|e| ServiceError::Plant(format!("re-start for engage: {e}")))?;
@@ -2702,10 +2740,11 @@ impl SineService {
         let n_in = self.n_input_slots().max(1);
         let fs = self.sample_rate_hz();
         let band = self.band;
+        let lead = self.held_lead();
         let mut acc = self
             .sysid_preview
             .is_some()
-            .then(|| PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0));
+            .then(|| PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0, lead));
         let backend = self
             .backend
             .as_mut()
@@ -3018,6 +3057,7 @@ impl SineService {
         // clock plays is the backend's own silence prefill, at the moment the loop
         // engages. Synthesize the lead-in FROM THE BUILT STEP first, so the
         // device's queue holds REAL DRIVE before `start` has anything to top up.
+        self.arm_for_engage()?;
         self.prefill_engage_leadin()?;
         self.unpark_for_engage()?;
         // Record the start level in the history.
@@ -3435,7 +3475,7 @@ impl SineService {
             // HERTZFORGE-SIM (the Sim plant peaks at lag 0, which is why the FRF
             // alignment is a no-op there), so every Sim fixture runs the exact
             // pre-fix arithmetic and this is a hardware-only behaviour change.
-            tracking_lag_frames: self.sysid_lag_frames,
+            tracking_lag_frames: self.sysid_lag_frames + self.held_reserve(),
             ring_blocks: self.ring_blocks(),
             block_frames: self
                 .configured
@@ -3454,6 +3494,9 @@ impl SineService {
         // named (bench S6a, 2026-12-04).
         let mut step = step;
         step.set_output_step_v(self.backend.as_ref().and_then(|b| b.output_step_v()));
+        if self.held_lead() > 0 {
+            step.allow_for_unheard_drive();
+        }
         self.step = Some(step);
         self.handles = Some(handles);
         Ok(())
@@ -3786,6 +3829,7 @@ impl SineService {
             .caps()
             .output_buffer
             .map_or(0, |o| o.min_lookahead_frames as usize);
+        let reserve = backend.reserve_frames();
         let mut engine = Engine::new(ecfg, &self.table, backend);
         // After a lead-in the tone is already playing. The engine then wrote
         // its device prefill (a lookahead of zeros) behind the lead-in and
@@ -3798,11 +3842,17 @@ impl SineService {
         if self.leadin_frames > 0 && lookahead > 0 {
             if let Some(step) = self.step.as_mut() {
                 let out_ch = out_channels.max(1);
-                let mut prefill: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
-                step.synthesize_leadin(lookahead, &mut prefill);
-                let mut queue: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
-                step.synthesize_leadin(lookahead, &mut queue);
-                engine.prefill_with(prefill);
+                if reserve < lookahead {
+                    // The lead-in filled the station's own buffer: there is no room for a
+                    // second one, and what is not taken would be a jump in the tone.
+                    engine.mark_output_prefilled();
+                } else {
+                    let mut prefill: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
+                    step.synthesize_leadin(lookahead, &mut prefill);
+                    engine.prefill_with(prefill);
+                }
+                let mut queue: Vec<f32> = Vec::with_capacity(reserve * out_ch);
+                step.synthesize_leadin(reserve, &mut queue);
                 engine.adopt_output_queue(queue.chunks(out_ch).map(<[f32]>::to_vec).collect());
             }
         }
@@ -5455,7 +5505,7 @@ mod preview_tests {
         let resp_full: Vec<f64> = (0..n)
             .map(|k| if k >= lag { 2.0 * drive[k - lag] } else { 0.0 })
             .collect();
-        let mut acc = PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0);
+        let mut acc = PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0, 0);
         let mut seen = Vec::new();
         let mut resp = Vec::new();
         for chunk in resp_full.chunks(1024) {

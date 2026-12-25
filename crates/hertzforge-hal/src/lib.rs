@@ -399,6 +399,19 @@ pub trait Backend: Send {
     /// hold the time between pulses from that moment.
     fn start(&mut self) -> Result<(), HalError>;
     fn stop(&mut self) -> Result<(), HalError>;
+    /// Bring the drive to zero, as [`Backend::stop`] does, between two plays of one run.
+    ///
+    /// `Ok(true)` when the station went on playing silence and the next `arm` and `start`
+    /// go on from it: what they play is then heard as late as what came before, to the
+    /// sample. A run measures that delay once, and on a station whose output is started
+    /// over a network it is another at every start. Such a station needs no `configure`
+    /// before the next `arm`, and one would lose the delay.
+    ///
+    /// `Ok(false)` when the station was stopped, which is what this does unless a backend
+    /// says otherwise. A run ends in [`Backend::stop`], after a pause too.
+    fn pause(&mut self) -> Result<bool, HalError> {
+        self.stop().map(|()| false)
+    }
     /// Pull the next block of input samples (channel-interleaved f32) into `out`.
     /// Returns [`InputRead`]: `Frames(n)` sample FRAMES written (n >= 1),
     /// `NoDataYet` (alive, keep polling), or `Ended` (clean end of stream).
@@ -421,6 +434,28 @@ pub trait Backend: Send {
     /// independently DMA-clocked AO buffer instead of running in input lockstep.
     fn output_space(&mut self) -> Option<usize> {
         None
+    }
+    /// Drive frames a run keeps queued behind the station's own output buffer, whatever
+    /// the station holds: the reserve that is ramped down when a run falls behind.
+    ///
+    /// The declared lookahead unless a backend says otherwise, which is right where that is
+    /// a few milliseconds. Every frame of it is dead time between a reading and the drive
+    /// that answers it, so a station whose own buffer is a large part of a second asks for
+    /// no more than the ramp takes.
+    fn reserve_frames(&self) -> usize {
+        let buffer = self.caps().output_buffer;
+        buffer.map_or(4, |b| b.min_lookahead_frames as usize)
+    }
+    /// The frames a station that holds the drive itself plays before the first a loop with
+    /// ticks of `block` frames writes: its buffer, a tick and the reserve. 0 on a station
+    /// whose reserve is its whole lookahead.
+    fn held_ahead(&self, block: usize) -> usize {
+        let buffer = self.caps().output_buffer;
+        let lookahead = buffer.map_or(0, |b| b.min_lookahead_frames as usize);
+        match self.reserve_frames() {
+            reserve if reserve < lookahead => lookahead + block.max(1) + reserve,
+            _ => 0,
+        }
     }
     /// Per-input overload flags, one per acquired input in frame order: `true`
     /// once a sample has reached [`INPUT_OVERLOAD_FRACTION`] of that input's
@@ -576,6 +611,12 @@ impl<T: Backend + ?Sized> Backend for Box<T> {
     fn stop(&mut self) -> Result<(), HalError> {
         (**self).stop()
     }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        (**self).pause()
+    }
+    fn reserve_frames(&self) -> usize {
+        (**self).reserve_frames()
+    }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         (**self).read_input(out)
     }
@@ -692,6 +733,12 @@ mod tests {
             fn take_stop_drive(&mut self) -> Vec<f32> {
                 vec![0.5, 0.25]
             }
+            fn pause(&mut self) -> Result<bool, HalError> {
+                Ok(true)
+            }
+            fn reserve_frames(&self) -> usize {
+                3277
+            }
             fn output_step_v(&self) -> Option<f64> {
                 Some(20.0 / 65_536.0)
             }
@@ -701,6 +748,15 @@ mod tests {
         }
 
         let mut boxed: Box<dyn Backend> = Box::new(Talkative);
+        assert!(
+            boxed.pause().unwrap(),
+            "the Box impl stopped an output that was to go on"
+        );
+        assert_eq!(
+            boxed.reserve_frames(),
+            3277,
+            "the Box impl swallowed the backend's reserve"
+        );
         assert_eq!(
             boxed.read_teds("Dev1/ai0").unwrap().map(|t| t.model_number),
             Some(3021),
@@ -962,5 +1018,74 @@ mod tests {
         }
         let boxed: Box<dyn Backend> = Box::new(SpacedBackend { space: 1, stops: 0 });
         assert_eq!(takes_generic(boxed), 1000.0);
+    }
+
+    /// What is ahead of a loop's first drive on a station that holds the drive itself, and
+    /// that no other station is told to expect any.
+    #[test]
+    fn a_reserve_under_the_lookahead_is_a_station_that_holds_the_drive() {
+        struct Holds(Option<u32>, Option<usize>);
+        impl Backend for Holds {
+            fn caps(&self) -> Caps {
+                Caps {
+                    output_buffer: self.0.map(|min_lookahead_frames| OutputBufferContract {
+                        min_lookahead_frames,
+                        underrun_policy: UnderrunPolicy::RampDownThenAbort,
+                    }),
+                    ..SpacedBackend { space: 1, stops: 0 }.caps()
+                }
+            }
+            fn reserve_frames(&self) -> usize {
+                let whole = self.0.map_or(4, |n| n as usize);
+                self.1.unwrap_or(whole)
+            }
+            fn open(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn close(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn configure(
+                &mut self,
+                _t: &ChannelTable,
+                _a: &AcquisitionConfig,
+            ) -> Result<ConfiguredActual, HalError> {
+                Err(HalError::NotConnected)
+            }
+            fn arm(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn start(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn stop(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
+                Ok(InputRead::NoDataYet)
+            }
+            fn write_drive(&mut self, _d: &[f32]) -> Result<usize, HalError> {
+                Ok(0)
+            }
+            fn poll_status(&mut self) -> BackendStatus {
+                BackendStatus::default()
+            }
+            fn emergency_stop(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+        }
+        for (lookahead, reserve, want) in [
+            (Some(16_384), Some(410), 16_384 + 512 + 410),
+            (Some(2048), None, 0),
+            (None, None, 0),
+        ] {
+            let station = Holds(lookahead, reserve);
+            assert_eq!(station.held_ahead(512), want, "{lookahead:?} {reserve:?}");
+        }
+        // The default: a stop, which says the output is not on any more.
+        let mut b = SpacedBackend { space: 1, stops: 0 };
+        assert_eq!(b.reserve_frames(), 4);
+        assert!(!b.pause().unwrap());
+        assert_eq!(b.stops, 1);
     }
 }

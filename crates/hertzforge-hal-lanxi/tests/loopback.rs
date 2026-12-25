@@ -866,12 +866,13 @@ fn the_summary_says_pass_or_fail_for_each_check_and_fails_with_any() {
     );
     assert_eq!(said.matches("  pass  ").count(), 10, "{said}");
     assert!(!said.contains("FAIL"), "{said}");
-    for wanted in [
-        "Output 1. Full scale 10.0",
-        "Output 2. Full scale 10.0",
-        "Samples from output 1 to output 2, by start: +0.000, +0.000. Moved 0.000.",
-    ] {
-        assert!(said.contains(wanted), "{wanted}: {said}");
+    let together = "Samples from output 1 to output 2, by start: +0.000, +0.000. Moved 0.000.";
+    assert!(said.contains(together), "{said}");
+    // Read from a signal of a millivolt, so its last digits are not the same every time.
+    for output in ["Output 1. Full scale ", "Output 2. Full scale "] {
+        let volts = said.split(output).nth(1).and_then(|s| s.split(' ').next());
+        let volts: f64 = volts.unwrap().parse().unwrap();
+        assert!((volts - 10.0).abs() < 0.01, "{output}: {said}");
     }
 
     let said = bad.summary();

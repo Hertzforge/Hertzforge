@@ -1043,7 +1043,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
             self.configured = false;
             self.backend.emergency_stop()
         } else {
-            self.backend.stop()
+            self.backend.pause().map(drop)
         };
         match played {
             Err(StreamError::Cancelled { .. }) if tripped.is_some() => {

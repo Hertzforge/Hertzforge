@@ -41,7 +41,8 @@ const SYSID_FRAMES: usize = 48;
 const PROBE_FRAMES: usize = 8;
 /// The identification preview sums at most this many blocks between two batches.
 const PREVIEW_BLOCKS_PER_BATCH: usize = 2;
-/// Longest pipeline lag the identification searches, seconds.
+/// Longest pipeline lag the identification searches, seconds, over what a station that
+/// holds the drive itself is known to hold.
 const MAX_LAG_S: f64 = 0.25;
 /// A floor line is judged against its envelope at this many degrees of freedom.
 pub(crate) const MIN_ENVELOPE_DOF: f64 = 16.0;
@@ -495,7 +496,8 @@ impl Runtime {
     pub(crate) fn park(&mut self) -> Result<(), MixedError> {
         self.engine = None;
         self.backend
-            .stop()
+            .pause()
+            .map(drop)
             .map_err(|e| MixedError::Plant(format!("parking the station: {e}")))
     }
 
@@ -582,7 +584,8 @@ impl Runtime {
         for p in psd.iter_mut().take(hi).skip(lo) {
             *p = vrms * vrms / width;
         }
-        let max_lag = (MAX_LAG_S * self.fs) as usize;
+        let max_lag =
+            (MAX_LAG_S * self.fs) as usize + self.backend.held_ahead(self.actual.block_frames);
         let need = frames * self.hop + self.nfft + max_lag;
         let ramp = SYSID_RAMP_S * self.fs;
         self.step.mode = StepMode::Identify;
@@ -604,6 +607,9 @@ impl Runtime {
         let preview_every = (self.fs as usize).max(4 * self.hop);
         let mut previewed = 0usize;
         let mut preview: Option<(usize, H1Sums)> = None;
+        // The first lag, found beside the loop: at a high rate the search takes longer than
+        // a block. The simulator waits for it, so a seeded run reads the same.
+        let mut finding: Option<std::thread::JoinHandle<usize>> = None;
         self.restart()?;
         loop {
             while self.step.ring.len() < 4 * self.batch_frames() + self.hop {
@@ -635,16 +641,24 @@ impl Runtime {
                 && self.ident_preview.is_some()
                 && drive.len() >= self.fs as usize + self.nfft + max_lag
             {
-                let (lag, sums) = preview.get_or_insert_with(|| {
-                    let lag = lag_of(&drive, &resp, self.fs, max_lag);
-                    (lag, H1Sums::new(resp.len(), self.nfft))
-                });
-                sums.add(&drive, &resp, *lag, PREVIEW_BLOCKS_PER_BATCH);
-                if drive.len() >= previewed + preview_every && sums.start > 0 {
-                    previewed = drive.len();
-                    let id = sums.ident(weights, self.band, trust, *lag);
-                    if let Some(sink) = self.ident_preview.as_mut() {
-                        sink(frf_of(&id));
+                if preview.is_none() {
+                    let search = finding.get_or_insert_with(|| {
+                        let (x, y, fs) = (drive.clone(), vec![resp[0].clone()], self.fs);
+                        std::thread::spawn(move || lag_of(&x, &y, fs, max_lag))
+                    });
+                    if self.sim || search.is_finished() {
+                        let found = finding.take().and_then(|f| f.join().ok());
+                        preview = found.map(|lag| (lag, H1Sums::new(resp.len(), self.nfft)));
+                    }
+                }
+                if let Some((lag, sums)) = preview.as_mut() {
+                    sums.add(&drive, &resp, *lag, PREVIEW_BLOCKS_PER_BATCH);
+                    if drive.len() >= previewed + preview_every && sums.start > 0 {
+                        previewed = drive.len();
+                        let id = sums.ident(weights, self.band, trust, *lag);
+                        if let Some(sink) = self.ident_preview.as_mut() {
+                            sink(frf_of(&id));
+                        }
                     }
                 }
             }
@@ -1510,17 +1524,25 @@ fn estimate_plant(
 /// The lag: the largest cross-correlation of the drive with the first control
 /// channel, over a second of record.
 fn lag_of(drive: &[f64], resp: &[Vec<f64>], fs: f64, max_lag: usize) -> usize {
+    use hertzforge_dsp::fft::{fft, ifft};
     let n = drive.len().saturating_sub(max_lag).min(fs as usize);
+    let y = &resp[0][..resp[0].len().min(n + max_lag)];
+    // Long enough that no lag searched wraps round.
+    let size = (n + max_lag).next_power_of_two();
+    let spectrum = |x: &[f64]| {
+        let mut z: Vec<(f64, f64)> = x.iter().map(|v| (*v, 0.0)).collect();
+        z.resize(size, (0.0, 0.0));
+        fft(&z)
+    };
+    let cross: Vec<(f64, f64)> = spectrum(&drive[..n])
+        .iter()
+        .zip(spectrum(y))
+        .map(|(x, y)| (x.0 * y.0 + x.1 * y.1, x.0 * y.1 - x.1 * y.0))
+        .collect();
     let mut best = (0usize, f64::MIN);
-    for l in 0..max_lag.min(drive.len()) {
-        let mut s = 0.0;
-        for i in 0..n {
-            if i + l < resp[0].len() {
-                s += drive[i] * resp[0][i + l];
-            }
-        }
-        if s > best.1 {
-            best = (l, s);
+    for (l, s) in ifft(&cross).iter().enumerate().take(max_lag) {
+        if s.0 > best.1 {
+            best = (l, s.0);
         }
     }
     best.0
@@ -1645,7 +1667,28 @@ impl H1Sums {
 
 #[cfg(test)]
 mod mixed_frf_convention_tests {
-    use super::estimate_plant;
+    use super::{estimate_plant, lag_of};
+
+    /// The search by transform finds what summing at every lag finds, to the last lag
+    /// searched and not past it, with a second channel that is not looked at.
+    ///
+    /// RED-MUTATION: take the padding out of the transform, and this reds.
+    #[test]
+    fn the_lag_is_found_to_the_end_of_its_search() {
+        let mut seed = 0x51_4D_00_u64;
+        let mut noise = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5
+        };
+        let x: Vec<f64> = (0..12_000).map(|_| noise()).collect();
+        let max_lag = 5000;
+        for lag in [0, 1, 1000, 1001, 4999] {
+            let y: Vec<f64> = (0..x.len())
+                .map(|k| if k < lag { 0.0 } else { 0.3 * x[k - lag] } + 0.2 * noise())
+                .collect();
+            assert_eq!(lag_of(&x, &[y, x.clone()], 1000.0, max_lag), lag);
+        }
+    }
 
     /// The identification's complex transfer function is kept in the file's
     /// convention, `conj(X) Y / |X|^2` with the standard (negative-exponent)

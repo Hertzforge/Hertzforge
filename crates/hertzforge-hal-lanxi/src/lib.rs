@@ -20,6 +20,7 @@
 //! `hertzforge-station` builds it, and nothing else may (deny.toml).
 
 pub mod backend;
+mod control_thread;
 pub mod emulator;
 mod link;
 pub mod look;

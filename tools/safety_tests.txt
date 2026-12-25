@@ -972,6 +972,12 @@ hertzforge-hal-lanxi    tests/outputs.rs                      whatever_is_lost_o
 hertzforge-hal-lanxi    tests/outputs.rs                      each_output_is_held_to_its_own_rows_limit drive-ceiling  each LAN-XI output is held to its own row's limit
 hertzforge-hal-lanxi    tests/outputs.rs                      a_module_measured_by_itself_is_not_driven_in_a_set arm-gate  a LAN-XI module measured by itself is not driven with others
 hertzforge-hal-lanxi    tests/outputs.rs                      the_outputs_of_one_module_and_of_a_set_play_their_own_rows_in_step checked-input  each LAN-XI output plays its own row, all from one sample
+hertzforge-hal-lanxi    tests/outputs.rs                      a_drive_that_ended_at_zero_is_silence_and_takes_no_more underrun  a LAN-XI drive that ran out at zero is ended if more of it comes
+hertzforge-hal-lanxi    tests/outputs.rs                      a_paused_output_is_ended_by_a_stop_an_abort_and_a_lost_module abort-to-zero  a LAN-XI output left on between two plays is still stopped, and is not played on after a loss
+hertzforge-sine         tests/tracking_delay_comp.rs           a_correction_not_heard_yet_is_not_made_again              divergence     the Sine level does not swing on a station that holds a second of drive
+hertzforge-sine         tests/tracking_delay_comp.rs           the_drive_holds_until_the_first_of_it_is_heard_in_full    divergence     Sine does not raise its drive on a response half heard
+hertzforge-sine         tests/notch_lookahead.rs               a_cut_not_heard_yet_is_not_made_again                     divergence     Sine's notch does not swing the drive on a station that holds a second of it
+sds-control             src/mimo/adapter.rs                    every_wrapper_passes_on_a_pause_and_the_reserve           abort-to-zero  an abort that comes while a run pauses its station is an abort, in every wrapper
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read

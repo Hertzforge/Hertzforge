@@ -20,8 +20,7 @@ use support::{options, serve, Client};
 use tokio::sync::Mutex;
 
 const FS: f64 = 65_536.0;
-/// Random searches one second for its loop's lag, and at a lower rate the samples a module
-/// has to have ahead of it are longer than that.
+/// The highest rate, at which the least is waiting to be heard.
 const RANDOM_FS: f64 = 131_072.0;
 const LONG: Duration = Duration::from_secs(60);
 /// A tick that is late by half a block ends a run, on an emulated station as on a real
@@ -66,6 +65,9 @@ async fn rigs(
     let mut o = options(LanxiOnly, 1.0, gone_after, heartbeat);
     // The controller, not the script the protocol's own tests run.
     o.mimo_driver = None;
+    o.shock_engine = None;
+    o.srs_engine = None;
+    o.twr_engine = None;
     let svc = Service::with_options(o);
     svc.start_background();
     let addr = serve(svc).await;
@@ -476,4 +478,312 @@ async fn a_mimo_random_loop_holds_every_control_on_one_module_and_on_two() {
             }
         }
     }
+}
+
+/// Set up a test of `module`, start it, accept its identification and follow it to its end.
+async fn ran(c: &mut Client, module: &str, config: Value) -> Value {
+    let (key, verb, state) = match module {
+        "mimo_random" => ("setup", "setup", "status"),
+        _ => ("config", "configure", "state"),
+    };
+    c.ok(&format!("{module}.{verb}"), json!({ key: config }))
+        .await;
+    c.ok_when_ready(&format!("{module}.start"), json!({}), LONG)
+        .await;
+    let until = Instant::now() + 2 * LONG;
+    loop {
+        let s = c.ok(&format!("{module}.{state}"), json!({})).await;
+        match s["state"].as_str().unwrap_or_default() {
+            "finished" => return s,
+            "awaiting_review" | "review" => {
+                c.ok(&format!("{module}.proceed"), json!({})).await;
+            }
+            _ => {}
+        }
+        assert!(Instant::now() < until, "{module}: {s}");
+        c.pump(Duration::from_millis(200)).await;
+    }
+}
+
+/// A test of `module` on one module with `n` inputs, each wired to its own output and, when
+/// there are more, faintly to the others. It completes, on an output that drove and is at
+/// zero, marked SIM. What it answered at its end, and the readings sent on the way.
+async fn completes(
+    module: &str,
+    n: u32,
+    config: impl Fn(Value) -> Value,
+    reference: Option<f64>,
+) -> (Value, Vec<Value>) {
+    let (e, mut c, end) = until_on_time(|| async {
+        let generator = GeneratorParams {
+            cross: if n > 1 { 0.3 } else { 0.0 },
+            ..GeneratorParams::default()
+        };
+        let (e, mut c, _) = rigs(1, n, generator, 4 * LONG).await;
+        let (_folder, sha) = match reference {
+            Some(fs) => import(&mut c, module, fs, n as usize).await,
+            None => (None, Value::Null),
+        };
+        let end = ran(&mut c, module, config(sha)).await;
+        (e, c, end)
+    })
+    .await;
+    assert_eq!(end["end"]["outcome"], "completed", "{module}: {end}");
+    assert_eq!(end["source"], "SIM", "{module}: {end}");
+    assert_eq!(end["station"]["class"], "lanxi_emulated", "{module}: {end}");
+    let out = at_zero(&e[0], &mut c).await;
+    assert!(
+        out.iter().any(|v| v.abs() > 0.01),
+        "{module}: it never drove"
+    );
+    // Between two plays it is paused, or each would be heard after a time of its own.
+    let told = e[0].commands();
+    let playing = told.iter().skip_while(|c| !c.ends_with("generator/start"));
+    let stops = playing.filter(|c| c.ends_with("generator/stop"));
+    assert_eq!(stops.count(), 1, "{module}: stopped between two plays");
+    let live = c.of_topic(&format!("{module}.live"));
+    let live = live.iter().map(|l| l.data().clone()).collect();
+    (end, live)
+}
+
+/// A second of three tones for each control to play back, given to the service.
+async fn import(c: &mut Client, module: &str, fs: f64, n: usize) -> (Option<Folder>, Value) {
+    let x = |k: usize| -> Vec<f64> {
+        let at = |i: usize| {
+            let t = i as f64 / fs;
+            let tone = |f: f64, a: f64| a * (std::f64::consts::TAU * f * t + k as f64).sin();
+            (std::f64::consts::PI * t).sin().powi(2)
+                * (tone(150.0, 0.4) + tone(420.0, 0.3) + tone(900.0, 0.2))
+        };
+        (0..fs as usize).map(at).collect()
+    };
+    if module == "twr" {
+        let text: String = x(0).iter().map(|v| format!("{v}\n")).collect();
+        let asked = json!({"text": text, "fs_hz": fs, "name": "field"});
+        let r = c.ok("twr.reference.import", asked).await;
+        return (None, r["reference"]["sha256"].clone());
+    }
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("sds-lanxi-ref-{}-{next}", std::process::id()));
+    let columns: Vec<(String, Vec<f64>)> = (0..n).map(|k| (format!("c{k}"), x(k))).collect();
+    let columns: Vec<(&str, &str, &[f64])> = columns
+        .iter()
+        .map(|(name, x)| (name.as_str(), "g", x.as_slice()))
+        .collect();
+    let dir = Folder(dir);
+    sds_control::mimo_twr::reference::write(&dir.0, fs, &columns).unwrap();
+    let asked = json!({"path": dir.0.display().to_string()});
+    let r = c.ok("mimo_twr.reference.import", asked).await;
+    let sha = r["reference"]["sha256"].clone();
+    (Some(dir), sha)
+}
+
+/// 1 g from 20 to 2000 Hz.
+fn flat() -> Value {
+    json!({"label": "flat", "alarm_db": [1.5, 1.5], "abort_db": [3, 3],
+           "rows": [{"freq_hz": 20, "quantity": "accel_g", "value": 1.0},
+                    {"freq_hz": 2000, "quantity": "accel_g", "value": 1.0}]})
+}
+
+/// An octave, up from 100 Hz.
+fn sweep(oct_per_min: f64) -> Value {
+    json!({"kind": "sweep", "band_hz": [100, 200], "start_hz": 100, "direction": "up",
+           "rate": {"law": "log", "oct_per_min": oct_per_min}, "end": {"sweeps": 1}})
+}
+
+fn sine(fs: f64, oct_per_min: f64) -> Value {
+    json!({"title": "Sine on LAN-XI", "profile": flat(), "acquisition": {"fs_hz": fs},
+           "test": sweep(oct_per_min),
+           "schedule": {"mode": "auto", "levels_db": [0], "full_level": {"sweeps": 1}},
+           "identification": {"review": false},
+           "limits": {"drive_vpk_ceiling": 2, "drive_vpk_abort": 3}})
+}
+
+/// The largest error of a sweep's readings once it is a third of the way up.
+fn worst_error(live: &[Value], of: impl Fn(&Value) -> f64) -> f64 {
+    let sweeping: Vec<&Value> = live
+        .iter()
+        .filter(|l| l["state"] == "running" && l["frequency_hz"].as_f64() > Some(126.0))
+        .collect();
+    assert!(sweeping.len() > 5, "{} readings", sweeping.len());
+    sweeping.into_iter().map(of).fold(0.0, f64::max)
+}
+
+/// A sweep whose response is heard a third of a second after its drive, and, at the lowest
+/// rate, 1.2 s after: the level stays where it is told to. A loop that corrects again before
+/// it has heard its last correction swings by decibels here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sine_sweep_holds_its_level_however_late_its_response_is_heard() {
+    let _one = ONE.lock().await;
+    for (fs, oct_per_min) in [(131_072.0, 8.0), (16_384.0, 2.0)] {
+        let (end, live) = completes("sine", 1, |_| sine(fs, oct_per_min), None).await;
+        let lag = end["identification"]["lag_frames"].as_f64().unwrap() / fs;
+        assert!(lag > if fs > 1e5 { 0.25 } else { 1.0 }, "{lag} s at {fs}");
+        let worst = worst_error(&live, |l| l["error_db"].as_f64().unwrap_or(99.0).abs());
+        println!("sine at {fs}: heard {lag:.2} s late, {worst:.2} dB at worst");
+        assert!(worst < 0.3, "{worst} dB at {fs}");
+    }
+}
+
+/// The second control is told to lead the first by 90 degrees. A delay that is not the one
+/// measured turns both by the frequency times what it is out by.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mimo_sine_sweep_holds_both_controls() {
+    let _one = ONE.lock().await;
+    for (fs, oct_per_min) in [(131_072, 8.0), (16_384, 2.0)] {
+        let config = |_| {
+            let control = |i: u32| {
+                json!({"channel": i, "profile": flat(),
+                       "phase": [{"freq_hz": 20, "phase_deg": 90 * (i - 1)}]})
+            };
+            let drive = |i: u32| json!({"channel": i, "ceiling_vpk": 2, "abort_vpk": 3});
+            json!({"title": "MIMO Sine on LAN-XI",
+                   "channels": {"controls": [control(1), control(2)],
+                                "drives": [drive(3), drive(4)]},
+                   "acquisition": {"fs_hz": fs}, "test": sweep(oct_per_min),
+                   "identification": {"resolution_hz": 1, "frames": 4, "review": false},
+                   "control": {"law": {"id": "matrix"}},
+                   "operator": "A. Operator", "article": "Plate", "notes": ""})
+        };
+        let (_, live) = completes("mimo_sine", 2, config, None).await;
+        let worst = |key: &'static str| {
+            worst_error(&live, move |l| {
+                let controls = l["controls"].as_array().unwrap().iter();
+                let error = |c: &Value| c[key].as_f64().unwrap_or(999.0).abs();
+                controls.map(error).fold(0.0, f64::max)
+            })
+        };
+        let (db, deg) = (worst("error_db"), worst("phase_error_deg"));
+        println!("mimo sine at {fs}: {db:.3} dB and {deg:.2} degrees at worst");
+        assert!(db < 0.5 && deg < 3.0, "{db} dB and {deg} degrees at {fs}");
+    }
+}
+
+/// Plays with a wait between them: each is heard as late as the one before it, or its record
+/// is cut in the wrong place and it fails its judgement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shocks_are_played_one_after_another_and_pass() {
+    let _one = ONE.lock().await;
+    let spacing = json!({"cooling_s": 0.05, "settling_s": 0, "compute_s": 0});
+    let limits = json!({"drive_vpk_ceiling": 3, "drive_vpk_abort": 3.5});
+    let schedule = json!({"mode": "auto", "levels_db": [-6, 0], "pulses": [1, 3],
+                          "advance": "on_pass", "max_pulses_per_level": 5});
+    let shock = json!({"title": "Shock on LAN-XI",
+        "pulse": {"shape": "half_sine", "amplitude_g": 5, "duration_ms": 11},
+        "acquisition": {"fs_hz": 65_536}, "schedule": schedule, "spacing": spacing,
+        "identification": {"duration_s": 2, "nfft": 8192, "review": false}, "limits": limits});
+    completes("shock", 1, |_| shock.clone(), None).await;
+    let srs = json!({"title": "SRS on LAN-XI", "target": {"kind": "flat", "accel_g": 5},
+        "bands": {"f_lo_hz": 100, "f_hi_hz": 2000, "bands_per_octave": 3, "q": 10},
+        "acquisition": {"fs_hz": 65_536}, "schedule": schedule, "spacing": spacing,
+        "identification": {"nfft": 16384, "review": false}, "limits": limits});
+    completes("srs", 1, |_| srs.clone(), None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mimo_shock_passes_on_both_controls() {
+    let _one = ONE.lock().await;
+    let config = |_| {
+        let drive = |i: u32| json!({"channel": i, "ceiling_vpk": 3, "abort_vpk": 3.5});
+        let pulse = |g: u32| {
+            json!({"shape": "half_sine", "amplitude_g": g, "duration_ms": 3,
+                   "polarity": "positive"})
+        };
+        json!({"title": "MIMO Shock on LAN-XI",
+               "channels": {"controls": [{"channel": 1}, {"channel": 2}],
+                            "drives": [drive(3), drive(4)], "limits": []},
+               "target": {"kind": "waveform", "pulses": [pulse(5), pulse(4)]},
+               "acquisition": {"fs_hz": 65_536, "record_len": 8192, "band_hz": [16, 2500]},
+               "schedule": {"mode": "auto", "levels_db": [-6, 0]},
+               "spacing": {"cooling_s": 0.2, "settling_s": 0, "compute_s": 0},
+               "identification": {"drive_vrms": 0.3, "frames": 24, "review": false},
+               "control": {"law": {"id": "inverse"}, "law_budget": 1}})
+    };
+    completes("mimo_shock", 2, config, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recorded_waveform_is_replicated_on_one_drive_and_on_two() {
+    let _one = ONE.lock().await;
+    let fs = 65_536.0;
+    let one = |sha| {
+        json!({"title": "TWR on LAN-XI", "reference": {"sha256": sha},
+               "identification": {"drive_vrms": 0.1, "duration_s": 2, "nfft": 4096,
+                                  "review": false},
+               "schedule": {"mode": "auto", "levels_db": [-6, 0]},
+               "run": {"schedule": "loop", "count": 2}, "limits": {"drive_vpk_ceiling": 3}})
+    };
+    completes("twr", 1, one, Some(fs)).await;
+    let two = |sha| {
+        let control = |i: &str| json!({"channel": i, "role": "control"});
+        let drive = |i: &str| json!({"channel": i, "role": "drive", "ceiling_vpk": 3});
+        json!({"title": "MIMO TWR on LAN-XI", "fs_hz": fs,
+               "channels": [control("1"), control("2"), drive("3"), drive("4")],
+               "reference": {"sha256": sha, "columns": [{"column": "c0", "channel": "1"},
+                                                        {"column": "c1", "channel": "2"}]},
+               "conditioning": {"remove_mean": true, "highpass_hz": 5.0, "fix_ends": true,
+                                "lead_in_s": 0.25, "lead_out_s": 0.25},
+               "identification": {"max_drive_vrms": 0.5}, "ladder": {"rungs_db": [-6, 0]},
+               "limits": {"max_peak_rise_db": 6.0, "first_drive_ratio": 2.0},
+               "band_hz": [20, 2000], "operator": "A. Operator", "notes": ""})
+    };
+    completes("mimo_twr", 2, two, Some(fs)).await;
+}
+
+/// The floor and the tones on it, on one drive and on four. At 16,384 Hz the drive is heard
+/// 1.3 s late.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mixed_test_holds_its_floor_and_its_tones() {
+    let _one = ONE.lock().await;
+    let one = |_| {
+        json!({"title": "Mixed Mode on LAN-XI",
+               "parts": [{"id": "floor", "kind": "floor",
+                          "breakpoints": [{"freq_hz": 20, "psd_g2_hz": 0.0005},
+                                          {"freq_hz": 1000, "slope_db_oct": 0}]},
+                         {"id": "t1", "kind": "tone", "amplitude_g": 0.5,
+                          "schedule": {"kind": "fixed", "freq_hz": 160}}],
+               "acquisition": {"fs_hz": 16_384, "n_pts": 4096, "n_avg": 2, "tick_ms": 10},
+               "schedule": {"mode": "auto", "levels": [{"db": -6, "dwell_s": 2}, {"db": 0}],
+                            "full_level_s": 5},
+               "exclusion_hz": 16,
+               "control": {"pretest": {"averages": 2}, "floor_settle_s": 10, "part_ramp_s": 1,
+                           "level_ramp_s": 1, "shutdown_ramp_s": 1},
+               "limits": {"drive_vpk_ceiling": 3, "drive_vpk_abort": 3.5}})
+    };
+    let (end, _) = completes("mixed", 1, one, None).await;
+    let lag = end["identification"]["lag_frames"].as_f64().unwrap();
+    assert!(lag > 18_000.0, "{lag} frames");
+    let four = |_| {
+        let mut v = support::mmix::floor_tones_band();
+        v["estimation"]["fs_hz"] = json!(131_072);
+        v["estimation"]["n_pts"] = json!(32_768);
+        v
+    };
+    completes("mimo_mixed", 4, four, None).await;
+}
+
+/// At every rate under the module's highest that a run may ask for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn random_closes_its_loop_at_the_lower_rates() {
+    let _one = ONE.lock().await;
+    for (fs, points) in [(65_536, 4096), (32_768, 2048), (16_384, 1024)] {
+        let config = |_| {
+            let mut v = mimo(2);
+            v["estimation"]["fs_hz"] = json!(fs);
+            v["estimation"]["n_pts"] = json!(points);
+            v
+        };
+        let (end, _) = completes("mimo_random", 2, config, None).await;
+        for e in end["control_error_db"].as_array().unwrap() {
+            assert!(e.as_f64().unwrap() < 1.5, "{fs}: {end}");
+        }
+    }
+    let one = |_| {
+        let mut v = random();
+        v["acquisition"]["fs_hz"] = json!(16_384);
+        v["acquisition"]["n_pts"] = json!(1024);
+        v
+    };
+    completes("random", 1, one, None).await;
 }

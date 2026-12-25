@@ -1286,7 +1286,7 @@ impl<B: Backend> BackendPulseFirer<B> {
 
         // 5: park. It runs on the cancel path too - a cancelled fire must not
         // leave a started task behind it.
-        let stopped = self.backend.stop().map_err(hal_err);
+        let stopped = self.backend.pause().map_err(hal_err);
         played?;
         stopped?;
         Ok(PulseRows {
@@ -1501,7 +1501,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             // 5: park. The record played whole; the watch is given its budget
             // to answer the blocks it still holds, unless the operator cancels.
             Ok(_) => {
-                self.backend.stop().map_err(hal_err)?;
+                self.backend.pause().map_err(hal_err)?;
                 let Some(end) = feed.finish(cancel) else {
                     return Err(ServiceError::Cancelled {
                         frames_done: record_frames,

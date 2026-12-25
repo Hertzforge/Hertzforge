@@ -1410,6 +1410,7 @@ pub enum StationPlan {
         sync: LanxiSync,
         inputs: Vec<String>,
         outputs: Vec<String>,
+        fs_hz: f64,
         acknowledged: bool,
     },
 }
@@ -1476,6 +1477,7 @@ impl StationPlan {
                 addresses,
                 sync,
                 inputs,
+                fs_hz,
                 acknowledged,
                 ..
             } => StationPlan::Lanxi {
@@ -1483,6 +1485,7 @@ impl StationPlan {
                 sync,
                 inputs,
                 outputs: Vec::new(),
+                fs_hz,
                 acknowledged,
             },
         }
@@ -1524,6 +1527,7 @@ impl StationPlan {
                 sync: *sync,
                 inputs,
                 outputs,
+                fs_hz,
                 acknowledged: *acknowledged,
             }),
         }
@@ -1814,6 +1818,7 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             sync,
             inputs,
             outputs,
+            fs_hz,
             acknowledged,
         } => {
             let answers = answers_for(addresses, &scanner.scan_lanxi(addresses))?;
@@ -1823,6 +1828,7 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
                 inputs: inputs.clone(),
                 outputs: outputs.clone(),
                 derive_inputs: inputs.len().max(1),
+                rate_hz: *fs_hz,
                 acknowledge_experimental: *acknowledged,
             };
             hertzforge_station::lanxi_station_from_answers(answers, &sel).map_err(build_refusal)
@@ -2044,6 +2050,7 @@ mod tests {
             sync: LanxiSync::default(),
             inputs: vec![format!("{at}/ai1")],
             outputs: vec![format!("{at}/ao1")],
+            fs_hz: 16_384.0,
             acknowledged,
         };
         assert!(plan(true).is_hardware());
@@ -2058,6 +2065,9 @@ mod tests {
         );
         let built = build(&plan(true).without_outputs(), &DriverScanner).expect("inputs only");
         assert_eq!(built.station, StationClass::LanxiReal);
+        // Shock, SRS and both Mixed Modes ask a station for the rate it states before it
+        // is configured. One of 0 was refused at the arm.
+        assert_eq!(built.backend.caps().sample_rate_hz, 16_384.0);
         assert!(
             e.commands().iter().all(|c| c.starts_with("GET ")),
             "only read from: {:?}",
