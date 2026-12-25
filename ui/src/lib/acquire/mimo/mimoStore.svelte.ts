@@ -727,7 +727,7 @@ export class MimoState {
 	}
 
 	/** A model another client loaded, or one loaded before a reload: the choice shown is the service's. */
-	private adoptModel(s: MimoStatus) {
+	protected adoptModel(s: MimoStatus) {
 		const m: MimoModelStatus | undefined = s.model;
 		if (!m || s.state !== 'configured' || !this.drafts || this.busy === 'Load Model') return;
 		const l = this.loadedModel;

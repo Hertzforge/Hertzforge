@@ -554,6 +554,19 @@ describe("the test's own screen", () => {
 		expect(note).toContain('Go to the Series Board');
 	});
 
+	it("a series' model does not become the choice in the setup a person is writing", async () => {
+		const { app } = await board(stopped());
+		const mimo = new HeldMimoState(app.acquire, { local: null });
+		const { model } = JSON.parse(at('schema/golden/event_mimo_random_model.json')).data;
+		const loaded = { state: 'configured', run_id: 'm-9', model } as unknown as MimoStatus;
+		mimo.inSeries = () => app.series.underWay;
+		mimo['adoptModel'](loaded);
+		expect(mimo.model.source).toBe('identify');
+		mimo.inSeries = () => false;
+		mimo['adoptModel'](loaded);
+		expect([mimo.model.source, mimo.model.path]).toEqual(['model', model.path]);
+	});
+
 	it("a refusal of the test's shown here can be closed", async () => {
 		const { app, html } = await board(stopped());
 		app.mimo.refusal = { title: 'Not Taken', message: 'No.' } as never;

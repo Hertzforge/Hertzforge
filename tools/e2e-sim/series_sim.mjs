@@ -652,6 +652,9 @@ try {
 	await shot(a, '20_builder_empty');
 	await tid(a, 'plan-to-mimo').click();
 	await until(a, 'the MIMO Random screen', (p) => tid(p, 'mimo-screen').isVisible());
+	// After a series' test, the screen stands at that run.
+	const back = a.getByRole('button', { name: 'Back to Setup' });
+	if (await back.isVisible()) await back.click();
 	await until(a, 'nothing missing before a run', async (p) => (await attr(p, 'mimo-ready', 'data-ready')) === 'true', 60_000);
 	await a.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
 	await tid(a, 'palette-input').fill('New Project');
