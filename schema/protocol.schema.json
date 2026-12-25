@@ -358,6 +358,19 @@
         "overlay_lines": {"$ref": "#/$defs/arrayRef"},
         "overlay_from": {"type": "integer", "minimum": 0},
         "element_values": {"allOf": [{"$ref": "#/$defs/elementValues"}, {"required": ["triangles", "owner"]}]},
+        "element_map": {
+          "type": "object", "required": ["label", "unit", "elements", "triangles", "owner", "values", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "label": {"type": "string"}, "unit": {"type": "string"},
+            "elements": {"type": "integer", "minimum": 0},
+            "triangles": {"$ref": "#/$defs/arrayRef"}, "owner": {"$ref": "#/$defs/arrayRef"},
+            "values": {"$ref": "#/$defs/arrayRef"},
+            "max": {"type": "number", "minimum": 0}, "stated": {"type": "boolean"},
+            "tolerance_db": {"type": "number", "exclusiveMinimum": 0},
+            "scores": {"type": "array", "items": {"type": "string"}}
+          }
+        },
         "element_colors": {
           "type": "object", "required": ["triangles", "triangle_colors", "lines", "line_colors"],
           "additionalProperties": false,

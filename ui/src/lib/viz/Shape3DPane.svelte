@@ -82,6 +82,7 @@
 	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 	import { fixedWideLines, wideLines } from './wideLines';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
+	import { ratioRgb, ratioSteps, ratioTicks } from './scales';
 	import { along, labeledEdges, niceTicks, type Point } from './axes';
 	import { colormap, colormapBytes, colormapGradient } from './colormap';
 	import { coincidentGroups, nodeCaption } from './coincident';
@@ -359,7 +360,9 @@
 	let colored = $state(true);
 	/** Elements colored by strain or stress (`view.element_values`): with the colormap on, they color the elements named and the rest of the surface is gray. */
 	const stress = $derived(view.element_values && chosenColors ? { ...chosenColors, triangles: view.element_values.triangles, owner: view.element_values.owner } : view.element_values);
-	const stressShown = $derived(colored && !!stress?.triangles.length && !colors);
+	/** Elements each held at one value's color (`view.element_map`), drawn as the stress is. */
+	const map = $derived(view.element_map);
+	const stressShown = $derived(colored && !!(stress ?? map)?.triangles.length && !colors);
 	/** The labeled axes about the model (the Plot axes): a box at the model's bounds, one edge per
 	 * axis ticked with values and titled with the unit. */
 	let bounds = $state(false);
@@ -897,6 +900,23 @@
 		showSample(Math.floor(position));
 	}
 
+	/** Color each face of a map (`element_map`) by its element's value: on the ratio scale with a tolerance, else on the colormap from 0. One that was not judged keeps the model's gray. */
+	function paintMap() {
+		if (!map || !stressColor) return;
+		const out = stressColor.array as Float32Array;
+		const rgb: [number, number, number] = [0, 0, 0];
+		for (let f = 0; f < map.owner.length; f++) {
+			const value = map.values[map.owner[f]];
+			const step = map.tolerance_db ? ratioRgb(value, map.tolerance_db) : null;
+			if (step) for (let c = 0; c < 3; c++) rgb[c] = step[c] / 255;
+			else if (map.tolerance_db || Number.isNaN(value)) rgb.fill(REST_GRAY);
+			else colormap(scaleAt(value, map.max, false), rgb);
+			for (let v = 0; v < 9; v++) out[9 * f + v] = srgbToLinear(rgb[v % 3]);
+		}
+		stressColor.needsUpdate = true;
+		dirty = true;
+	}
+
 	/** Write sample k's offsets and the moved nodes' colors. */
 	function showSample(k: number) {
 		if (!motion) return;
@@ -1038,7 +1058,7 @@
 		// the faces a little back, so the elements' edges drawn on them win the depth test
 		surface = new Mesh(
 			geometry,
-			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), true)
+			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: map ? 2 : 1, polygonOffsetUnits: map ? 2 : 1 }), true)
 		);
 		surface.frustumCulled = false;
 		scene.add(surface);
@@ -1312,9 +1332,10 @@
 			coloredLines.frustumCulled = false;
 			scene.add(coloredLines);
 		}
-		if (stress?.triangles.length) {
+		const flat = stress ?? map;
+		if (flat?.triangles.length) {
 			// each face its element's color: every corner its own vertex, riding its node's offset
-			const { triangles } = stress;
+			const { triangles } = flat;
 			const xyz = new Float32Array(3 * triangles.length);
 			for (let v = 0; v < triangles.length; v++) xyz.set(view.nodes.subarray(3 * triangles[v], 3 * triangles[v] + 3), 3 * v);
 			const g = new BufferGeometry();
@@ -1329,13 +1350,19 @@
 			stressMesh = new Mesh(
 				g,
 				displaced(
-					new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+					map
+						? // a map is read against its legend, so no light changes its colors; the elements' edges, in front of it, show the shape
+							new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+						: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
 				)
 			);
 			stressMesh.frustumCulled = false;
 			scene.add(stressMesh);
-			stressTensors = new Float32Array(stress.elements * COMPONENTS);
-			stressValues = new Float32Array(stress.elements);
+			if (stress) {
+				stressTensors = new Float32Array(stress.elements * COMPONENTS);
+				stressValues = new Float32Array(stress.elements);
+			}
+			paintMap();
 		}
 		const selectable = view.mark_sets?.find((set) => set.clicks);
 		if (selectable?.faces) {
@@ -1666,7 +1693,7 @@
 		const labels = view.arrows?.labels;
 		const writeLabels = recordLabels && !!labelAt && !!labels?.length;
 		// the legend of an element coloring belongs in the frame: without it the colors read as nothing
-		const writeLegend = stressShown && !!stress;
+		const writeLegend = stressShown;
 		if (!writeLabels && !writeLegend) return renderer.domElement.toDataURL('image/png');
 		// the labels and the legend are written over the canvas in the pane, so a frame draws them
 		// in itself, as the pane writes them: bold, in the text color, edged in the background's
@@ -1709,10 +1736,17 @@
 		g.textBaseline = 'alphabetic';
 		g.font = `600 ${size}px ${family}`;
 		g.textAlign = 'left';
-		g.strokeText(legendTitle, left, top - 0.4 * size);
-		g.fillText(legendTitle, left, top - 0.4 * size);
+		[legendTitle, ...(map?.scores ?? []).toReversed()].forEach((text, i) => {
+			const y = top - 0.4 * size - i * 1.4 * size;
+			g.strokeText(text, left, y);
+			g.fillText(text, left, y);
+		});
 		const rgb: [number, number, number] = [0, 0, 0];
-		const steps = 128;
+		const steps = map?.tolerance_db ? 0 : 128;
+		for (const { color, from, to } of map?.tolerance_db ? ratioSteps() : []) {
+			g.fillStyle = color;
+			g.fillRect(left + from * width, top, (to - from) * width, bar);
+		}
 		for (let i = 0; i < steps; i++) {
 			colormap((i + 0.5) / steps, rgb);
 			g.fillStyle = `rgb(${Math.round(rgb[0] * 255)} ${Math.round(rgb[1] * 255)} ${Math.round(rgb[2] * 255)})`;
@@ -1720,9 +1754,9 @@
 		}
 		g.fillStyle = ink;
 		g.font = `500 ${Math.round(0.9 * size)}px ${family}`;
-		legendTicks.forEach((text, i) => {
-			g.textAlign = i === 0 ? 'left' : i === legendTicks.length - 1 ? 'right' : 'center';
-			const x = left + (i * width) / (legendTicks.length - 1);
+		legendTicks.forEach(({ text, at }) => {
+			g.textAlign = at === 0 ? 'left' : at === 1 ? 'right' : 'center';
+			const x = left + at * width;
 			g.strokeText(text, x, bottom);
 			g.fillText(text, x, bottom);
 		});
@@ -1770,6 +1804,8 @@
 	$effect(() => {
 		void theme.version;
 		applyTheme();
+		// the colormap starts further in on the dark theme
+		paintMap();
 	});
 
 	$effect(() => {
@@ -2091,7 +2127,9 @@
 	}
 
 	const legendTitle = $derived(
-		stressShown && stress
+		stressShown && map
+			? `${map.label} (${map.unit})${map.stated ? ', stated scale' : ''}`
+			: stressShown && stress
 			? `${stress.label}${stress.unit ? ` (${stress.unit})` : ''}${stress.stated ? ', stated scale' : ''}`
 			: motion
 				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
@@ -2100,10 +2138,21 @@
 					: `Displacement (${display.unit})`
 	);
 
-	const legendTicks = $derived(
-		stressShown && stress
-			? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar)).map((v) => formatNumber(v, 3))
-			: [0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor, 3))
+	/** The legend's numbers, each at its place along the bar, 0 to 1. */
+	const legendTicks = $derived.by(() => {
+		if (stressShown && map?.tolerance_db) return ratioTicks(map.tolerance_db).map(({ value, at }) => ({ text: formatNumber(value, 3), at }));
+		const values =
+			stressShown && map
+				? legendValues(map.max, false)
+				: stressShown && stress
+					? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar))
+					: [0, 0.5, 1].map((t) => (motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor));
+		return values.map((v, i) => ({ text: formatNumber(v, 3), at: i / 2 }));
+	});
+	const legendBar = $derived(
+		stressShown && map?.tolerance_db
+			? `linear-gradient(to right, ${ratioSteps().map(({ color, from, to }) => `${color} ${100 * from}% ${100 * to}%`).join(', ')})`
+			: colormapGradient()
 	);
 </script>
 
@@ -2236,8 +2285,8 @@
 				Ghost
 			</button>
 			{/if}
-			{#if moves}
-			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
+			{#if moves || map}
+			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={map ? `Color the elements by ${map.label}` : stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
 			{/if}
 			{#if stressShown && stress?.choices && onelementcolor}
 				<select class="field colorby" data-testid="shape3d-element-color" aria-label="Color the elements by" title="Color the elements by" value={stress.choice} onchange={(e) => onelementcolor(e.currentTarget.value)}>
@@ -2336,10 +2385,11 @@
 			</div>
 		{:else if (moves || stressShown) && colored}
 		<div class="legend" aria-label="Color legend">
+			{#each stressShown ? (map?.scores ?? []) : [] as line, i (i)}<div class="ltitle" data-testid="shape3d-legend-score">{line}</div>{/each}
 			<div class="ltitle" data-testid="shape3d-legend-title">{legendTitle}</div>
-			<div class="bar" style:background={colormapGradient()}></div>
-			<div class="ticks num" data-testid="shape3d-legend-ticks">
-				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
+			<div class="bar" data-testid="shape3d-legend-colors" style:background={legendBar}></div>
+			<div class="ticks num" class:placed={stressShown && !!map?.tolerance_db} data-testid="shape3d-legend-ticks">
+				{#each legendTicks as t, i (i)}<span style:left="{100 * t.at}%">{t.text}</span>{/each}
 			</div>
 			{#if stressShown && stress?.choices && onelementmax}
 				<label class="maxrow" title="The top of the color scale; blank for the largest value shown">
@@ -2738,6 +2788,17 @@
 		margin-top: 3px;
 		font-size: var(--text-2xs);
 		color: var(--text-2);
+	}
+
+	/* marks that are not evenly spaced (a ratio's tolerance) stand at their place along the bar */
+	.ticks.placed {
+		position: relative;
+		height: 1.4em;
+	}
+
+	.ticks.placed span {
+		position: absolute;
+		transform: translateX(-50%);
 	}
 
 	.maxrow {

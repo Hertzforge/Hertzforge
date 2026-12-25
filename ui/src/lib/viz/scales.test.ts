@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandClass, bandWords, errorPosition, errorRgb, lightness, oklchToRgb, sequentialRgb, type RowBand, type ThemeKind } from './scales';
+import { bandClass, bandWords, errorPosition, errorRgb, lightness, oklchToRgb, RATIO_STEPS, ratioRgb, ratioSteps, ratioTicks, sequentialRgb, type RowBand, type ThemeKind } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
 const L = (db: number, theme: ThemeKind, b = band) => {
@@ -128,4 +128,49 @@ describe('the coherence scale is one hue, ordered by lightness', () => {
 			expect(Math.abs(Lseq(1, theme) - Lseq(0, theme))).toBeGreaterThan(55);
 		});
 	}
+});
+
+describe('the ratio scale', () => {
+	const within = ratioRgb(0, 3)!;
+
+	it('is gray within the tolerance, its edges included, red above and blue below', () => {
+		for (const db of [-3, -1, 1, 3]) expect(ratioRgb(db, 3)).toEqual(within);
+		expect(Math.max(...within) - Math.min(...within)).toBeLessThan(8);
+		const above = ratioRgb(3.01, 3)!;
+		const below = ratioRgb(-3.01, 3)!;
+		expect(above[0]).toBeGreaterThan(above[2] + 30);
+		expect(below[2]).toBeGreaterThan(below[0] + 30);
+		expect(ratioRgb(1.5, 1)).toEqual(above); // the tolerance sets the steps
+	});
+
+	it('darkens at each step away from 0 and holds the last color past the end', () => {
+		for (const sign of [1, -1]) {
+			const levels = [0, 4, 7, 10, 13, 16].map((db) => lightness(ratioRgb(sign * db, 3)!));
+			for (let k = 1; k < levels.length; k++) expect(levels[k]).toBeLessThan(levels[k - 1] - 4);
+			expect(ratioRgb(sign * Infinity, 3)).toEqual(ratioRgb(sign * 16, 3));
+		}
+	});
+
+	it('has no color for a ratio that is not a number', () => {
+		expect(ratioRgb(NaN, 3)).toBeNull();
+	});
+
+	it('draws a legend that covers the bar once and has the color each ratio is drawn in', () => {
+		const steps = ratioSteps();
+		expect(steps[0].from).toBe(0);
+		expect(steps.at(-1)!.to).toBe(1);
+		for (let k = 1; k < steps.length; k++) expect(steps[k].from).toBeCloseTo(steps[k - 1].to, 12);
+		for (const { color, from, to } of steps) {
+			const db = (from + to - 1) * RATIO_STEPS * 3;
+			expect(color).toBe(`rgb(${ratioRgb(db, 3)!.join(' ')})`);
+		}
+	});
+
+	it('marks the tolerance where the gray ends', () => {
+		const ticks = ratioTicks(3);
+		expect(ticks.map((t) => t.value)).toEqual([-18, -9, -3, 3, 9, 18]);
+		const gray = ratioSteps()[RATIO_STEPS - 1];
+		expect(ticks[2].at).toBeCloseTo(gray.from, 12);
+		expect(ticks[3].at).toBeCloseTo(gray.to, 12);
+	});
 });

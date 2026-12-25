@@ -35,11 +35,9 @@ MODES = Param('modes', 'Modes, blank for all', 'string', default='')
 UNITS = {'strain': '', 'stress': 'Pa'}
 
 
-def element_skin(geometry: Any, elements: Any) -> tuple[np.ndarray, np.ndarray]:
-    """The outside of a set of solid elements, as triangles of node rows
-    (u32 [T, 3]) and each triangle's element, as its index in `elements`
-    (u32 [T]): every face no second element of the set shares, fanned
-    from its first corner."""
+def outside_faces(geometry: Any, elements: Any) -> list[tuple[tuple[int, ...], int]]:
+    """The outside of a set of solid elements: every face no second element of the set
+    shares, as its corners' node rows and its element's index in `elements`."""
     from hertzforge.core.geometry import solid_faces
 
     where = {int(e): k for k, e in enumerate(np.asarray(geometry.elem_id))}
@@ -54,8 +52,19 @@ def element_skin(geometry: Any, elements: Any) -> tuple[np.ndarray, np.ndarray]:
                 del faces[key]
             else:
                 faces[key] = (corners, owner)
+    return list(faces.values())
+
+
+def element_skin(geometry: Any, elements: Any) -> tuple[np.ndarray, np.ndarray]:
+    """`outside_faces` as triangles of node rows (u32 [T, 3]), each face fanned from its
+    first corner, and each triangle's element, as its index in `elements` (u32 [T])."""
+    return fanned(outside_faces(geometry, elements))
+
+
+def fanned(faces: list[tuple[tuple[int, ...], int]]) -> tuple[np.ndarray, np.ndarray]:
+    """Faces with their owners as `element_skin` gives them."""
     triangles, owners = [], []
-    for corners, owner in faces.values():
+    for corners, owner in faces:
         for k in range(1, len(corners) - 1):
             triangles.append((corners[0], corners[k], corners[k + 1]))
             owners.append(owner)

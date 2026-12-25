@@ -328,6 +328,8 @@ def _shape(view: dict, system: Any) -> None:
             motion['value_unit'] = values[2]
     if 'element_values' in view:
         _element_values(view['element_values'], system, MOTION if motion is not None else None)
+    if 'element_map' in view:
+        _element_map(view['element_map'], system)
 
 
 #: what a clip's modal coordinates are in, in SI, when elements are colored by them
@@ -351,6 +353,22 @@ def _element_values(held: dict, system: Any, motion_unit: str | None = None) -> 
         # the system's length: the tensors take the length's scale back, so the sum is the
         # same stress
         held['shapes'] = (np.asarray(held['shapes']) * lengths[0]).astype(np.float32)
+
+
+def _element_map(held: dict, system: Any) -> None:
+    # a stress in the system's pressure; a ratio is in dB in every one
+    change = _change(held.get('unit'), system)
+    if change is not None:
+        held['values'] = np.asarray(_values(held['values'], change), dtype=np.float32)
+        held['max'] = abs(float(_values(held['max'], change)))
+        held['unit'] = change[2]
+
+
+def element_map_in(view: dict, name: str) -> dict:
+    """`element_values_in` for a view's `element_map`."""
+    if name != DEFAULT:
+        _element_map(view['element_map'], _system(name))
+    return view
 
 
 def element_values_in(view: dict, name: str) -> dict:

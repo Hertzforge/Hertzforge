@@ -574,6 +574,27 @@ smallest principal stress. Von Mises and the principal stresses are not linear i
 coordinates, so they are never summed mode by mode. `schema/golden/stress_scalars.json` holds the
 numbers the shell's formulas and the service's (`core.stress_scalars`) are both tested against.
 
+A `shape3d` may instead color elements by one value each that does not move (`element_map`), such as
+an rms stress, or the ratio of one stress to another:
+
+```
+"element_map":{"label":"RMS von Mises stress, 20 to 2000 Hz","unit":"MPa",
+          "elements":3,                            E, the elements colored
+          "triangles":{"$array":.. u32 [T,3]},     their outside faces, rows of `nodes`
+          "owner":{"$array":.. u32 [T]},           the element each face belongs to, 0 .. E-1
+          "values":{"$array":.. f32 [E]},          each element's value, in `unit`
+          "max":180.0,                             the top of the color scale, which starts at 0
+          "stated":true,                           optional: `max` was stated, not found
+          "tolerance_db":3.0,                      optional: `values` are a ratio in dB, and this
+                                                   much up or down is agreement
+          "scores":["RMS error 4.0 dB, mean +2.1 dB"]}
+                                                   optional: lines written over the legend
+```
+
+With `tolerance_db` the scale is flat steps as wide as the tolerance, to six of them each way: gray
+within it, red above, blue below. A value that is not a number is an element that was not judged,
+and it keeps the model's own gray. The colors take no light, so each one is a color of the legend.
+
 `max` holds one value for a motion and one per mode for `modes`. Von Mises and Tresca run from 0
 to `max`, a scalar that can be negative from −`max` to `max` with zero in the middle of the
 colormap, and a value past it is drawn at the end of the scale. It is the largest value over the
