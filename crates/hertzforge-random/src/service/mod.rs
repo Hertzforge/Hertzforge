@@ -1161,6 +1161,7 @@ impl RandomService {
             fs,
             hi as f64 * self.df_hz,
             self.loop_cfg.window_len(),
+            self.held_ahead(),
             false,
         );
         let lag = if lag < n.saturating_sub(nfft) { lag } else { 0 };
@@ -1327,6 +1328,12 @@ impl RandomService {
             ran += 1;
             self.publish_sysid_preview(&all_drive, &all_resp);
         }
+        // What follows takes longer than a station that holds the drive itself has left to
+        // play at a high rate. One that runs dry stops itself on a fault, and the run would
+        // go on from a restart, heard after a delay that is not the one measured here.
+        if let Some(p) = self.plant_loop.as_mut().filter(|p| p.held_ahead() > 0) {
+            p.pause();
+        }
         if all_drive.len() < min_record {
             self.log.push(EventKind::Note {
                 text: format!(
@@ -1465,6 +1472,7 @@ impl RandomService {
             self.loop_cfg.fs_hz,
             band_hi_hz,
             self.loop_cfg.window_len(),
+            self.held_ahead(),
             true,
         );
         // Instrumentation: the alignment is the single point where a
@@ -1792,6 +1800,7 @@ impl RandomService {
                     self.loop_cfg.fs_hz,
                     band.1 as f64 * df,
                     window,
+                    self.held_ahead(),
                     false,
                 );
                 if peak_r >= LAG_PEAK_FLOOR {
@@ -1964,6 +1973,12 @@ impl RandomService {
         })
     }
 
+    /// What the station holds ahead of the drive itself, frames
+    /// ([`engine::PlantLoop::held_ahead`]).
+    fn held_ahead(&self) -> usize {
+        self.plant_loop.as_ref().map_or(0, |p| p.held_ahead())
+    }
+
     /// Frames each identification level step drives at its new level before it
     /// is read: the station's output-to-input pipeline lag, bounded below by
     /// [`config::PRETEST_SETTLE_S`] of frames.
@@ -1980,7 +1995,8 @@ impl RandomService {
             .as_ref()
             .map(|p| p.pipeline_lag_frames())
             .unwrap_or(0);
-        let floor = (config::PRETEST_SETTLE_S * self.loop_cfg.fs_hz).ceil() as usize;
+        let floor =
+            self.held_ahead() + (config::PRETEST_SETTLE_S * self.loop_cfg.fs_hz).ceil() as usize;
         declared.max(floor)
     }
 
@@ -2229,7 +2245,7 @@ impl RandomService {
             // drain-and-halt and the AI cannot overrun while parked. The next
             // segment's arm/start restarts them (see PlantLoop::suspend).
             if let Some(p) = self.plant_loop.as_mut() {
-                p.suspend();
+                p.pause();
             }
             return Ok(false);
         }
@@ -2267,7 +2283,7 @@ impl RandomService {
             // tasks Running is what produced the -200279 AI overrun 11 ms
             // after Proceed (2026-08-02). Park the hardware with the run.
             if let Some(p) = self.plant_loop.as_mut() {
-                p.suspend();
+                p.pause();
             }
             return Ok(false);
         }
@@ -2299,7 +2315,7 @@ impl RandomService {
         // is only the task-restart gap itself. After a review hold `suspend()`
         // already ran at hold entry and this second call is a no-op.
         if let Some(p) = self.plant_loop.as_mut() {
-            p.suspend();
+            p.pause();
         }
         // Two windows of settle: the first is the restart transient itself,
         // the second may straddle it (the estimator's overlap reaches back).
@@ -4683,6 +4699,7 @@ fn measured_pipeline_lag(
     fs_hz: f64,
     band_hi_hz: f64,
     segment_frames: usize,
+    held: usize,
     scan_on_failure: bool,
 ) -> (usize, f64, usize) {
     let len = drive.len().min(resp.len());
@@ -4697,7 +4714,9 @@ fn measured_pipeline_lag(
     // too short to correlate 20-2000 Hz noise at all. Range is physical; the
     // WINDOW is what buys estimate quality and must not be traded for range.
     let _ = segment_frames;
-    let phys_cap = fs_hz.max(1.0) as usize;
+    // A station that holds the drive itself has that ahead of the queue: at a low rate it is
+    // more than a second of frames.
+    let phys_cap = held + fs_hz.max(1.0) as usize;
     // The |xcorr| main lobe of band-limited noise is ~fs / (2 * band_hi) frames
     // wide. The coarse stride must stay inside it or the pass can step over the
     // true peak entirely; half the lobe width gives margin.
@@ -4815,6 +4834,34 @@ fn measured_pipeline_lag(
         (best.0, best.1, searched)
     } else {
         (0, best.1, searched)
+    }
+}
+
+#[cfg(test)]
+mod pipeline_lag_tests {
+    use super::*;
+
+    /// A station that holds more than a second of drive is looked for past it, and one that
+    /// holds none is searched as far as it was.
+    ///
+    /// RED-MUTATION: leave `held` out of the cap, and this reds.
+    #[test]
+    fn the_search_goes_a_second_past_what_the_station_holds() {
+        let (fs, lag) = (4096.0, 6000);
+        let mut seed = 7u64;
+        let x: Vec<f64> = (0..20_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5
+            })
+            .collect();
+        let y: Vec<f64> = (0..x.len())
+            .map(|k| if k < lag { 0.0 } else { x[k - lag] })
+            .collect();
+        let found = |held| measured_pipeline_lag(&x, &y, fs, 2000.0, 512, held, false);
+        assert_eq!(found(5000).0, lag);
+        assert_eq!(found(0).0, 0);
+        assert!(found(0).2 <= fs as usize);
     }
 }
 

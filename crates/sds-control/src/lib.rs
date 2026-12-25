@@ -56,6 +56,8 @@ pub mod codec;
 pub mod confirm_recipes;
 pub mod explorer;
 pub mod interface;
+#[cfg(target_os = "macos")]
+mod keep_awake;
 pub mod laws;
 pub mod mimo;
 pub mod mimo_mixed;

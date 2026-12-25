@@ -558,6 +558,18 @@ pub trait PulseFirer {
     /// host-side record ignore it.
     fn set_quiet_frames(&mut self, _frames: usize) {}
 
+    /// How far back, in frames, the identification looks for the time a play is
+    /// heard after it was written: 0 where the output and the input begin
+    /// together, and a play's record is its response as it is read.
+    fn delay_search_frames(&self) -> usize {
+        0
+    }
+
+    /// Read every play from here on `frames` later, the delay the
+    /// identification measured, so sample `k` of a response is the answer to
+    /// sample `k` of its drive. At most [`Self::delay_search_frames`].
+    fn set_delay_frames(&mut self, _frames: usize) {}
+
     /// Fire ONE pulse.
     ///
     /// - `drive_g`: the absolute commanded waveform, g (level + drive-limit
@@ -663,6 +675,9 @@ pub struct BackendPulseFirer<B: Backend> {
     /// Quiet frames driven before and after each pulse, at the ADOPTED rate.
     /// Set by the service at arm through [`PulseFirer::set_quiet_frames`].
     quiet_frames: usize,
+    /// Frames a single-drive play is heard late, taken off what is read
+    /// ([`PulseFirer::set_delay_frames`]).
+    delay_frames: usize,
     /// Frames per write/read block, from what the backend CONFIGURED. Set in
     /// `arm()`; 1 until then.
     block_frames: usize,
@@ -751,6 +766,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             input_channels,
             input_roles,
             quiet_frames: 0,
+            delay_frames: 0,
             block_frames: 1,
             requested_block: None,
             requested_rate_hz: None,
@@ -955,7 +971,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         ctl: &mut FireControl<'_>,
     ) -> Result<PulseRows, ServiceError> {
         self.check_width(drive, n_drive)?;
-        self.shoot(drive, n_drive, 0, ctl)
+        self.shoot(drive, n_drive, 0, 0, ctl)
     }
 
     /// [`Self::fire_rows`] with a watch on the inputs as they arrive (see
@@ -1239,6 +1255,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         drive: &[f64],
         n_drive: usize,
         tail: usize,
+        late: usize,
         ctl: &mut FireControl<'_>,
     ) -> Result<PulseRows, ServiceError> {
         let q = self.quiet_frames;
@@ -1247,7 +1264,9 @@ impl<B: Backend> BackendPulseFirer<B> {
         let (record_frames, committed) = self.bring_up(drive, n_drive, tail, ctl)?;
 
         // 4: play the record and any tail behind it. Exactly `record_frames`
-        // are kept and reported to the observer; the tail is read and dropped.
+        // are kept and reported to the observer, from `late` on; what comes
+        // before them and the rest of the tail are read and dropped.
+        let mut early = late.min(tail);
         let mut rows: Vec<Vec<f64>> = (0..n_inputs)
             .map(|_| Vec::with_capacity(record_frames))
             .collect();
@@ -1266,11 +1285,13 @@ impl<B: Backend> BackendPulseFirer<B> {
             committed,
             cancel,
             |block, frames| {
-                let frames = frames.min(total - delivered);
+                let skip = early.min(frames);
+                early -= skip;
+                let frames = (frames - skip).min(total - delivered);
                 if frames == 0 {
                     return;
                 }
-                for f in 0..frames {
+                for f in skip..skip + frames {
                     let frame = &block[f * n_inputs..(f + 1) * n_inputs];
                     for (row, &v) in rows.iter_mut().zip(frame) {
                         row.push(v as f64);
@@ -1286,7 +1307,7 @@ impl<B: Backend> BackendPulseFirer<B> {
 
         // 5: park. It runs on the cancel path too - a cancelled fire must not
         // leave a started task behind it.
-        let stopped = self.backend.stop().map_err(hal_err);
+        let stopped = self.backend.pause().map_err(hal_err);
         played?;
         stopped?;
         Ok(PulseRows {
@@ -1501,7 +1522,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             // 5: park. The record played whole; the watch is given its budget
             // to answer the blocks it still holds, unless the operator cancels.
             Ok(_) => {
-                self.backend.stop().map_err(hal_err)?;
+                self.backend.pause().map_err(hal_err)?;
                 let Some(end) = feed.finish(cancel) else {
                     return Err(ServiceError::Cancelled {
                         frames_done: record_frames,
@@ -1891,6 +1912,19 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
         self.quiet_frames = frames;
     }
 
+    /// The tail, on a station that holds the drive itself: what is read late
+    /// has to come out of it.
+    fn delay_search_frames(&self) -> usize {
+        match self.backend.held_ahead(self.block_frames) {
+            0 => 0,
+            _ => self.restart_tail_frames(),
+        }
+    }
+
+    fn set_delay_frames(&mut self, frames: usize) {
+        self.delay_frames = frames.min(self.delay_search_frames());
+    }
+
     /// Open, configure, ADOPT the rate, consult the gate, verify bring-up, and
     /// PARK.
     ///
@@ -1905,6 +1939,8 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
     /// idle-starvation the baseline actually measured ("drive output accepted
     /// nothing after 0 frames"). Parked tasks cannot do either.
     fn arm(&mut self) -> Result<(), ServiceError> {
+        // A run is read as it comes until its own delay has been measured.
+        self.delay_frames = 0;
         // After a watched play's emergency stop, a fresh bring-up: closed
         // first (safe from any state on every backend), then opened as at the
         // first arm. A firer no watch has stopped never takes this branch.
@@ -2042,7 +2078,7 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
         // drops it, so the caller never sees the tail.
         let control_slot = self.control_slot;
         let tail = self.restart_tail_frames();
-        let mut shot = self.shoot(drive_g, 1, tail, ctl)?;
+        let mut shot = self.shoot(drive_g, 1, tail, self.delay_frames, ctl)?;
         Ok(Some(shot.rows.swap_remove(control_slot)))
     }
 

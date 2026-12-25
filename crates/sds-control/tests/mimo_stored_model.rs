@@ -319,6 +319,7 @@ impl Bench {
     }
 
     /// The register can be written, or a file is where its folder would be.
+    #[cfg(unix)]
     fn register_writable(&self, yes: bool) {
         let (folder, away) = (self.dir.join("model_holds"), self.dir.join("holds-away"));
         if yes {

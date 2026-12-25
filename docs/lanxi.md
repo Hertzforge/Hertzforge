@@ -36,7 +36,7 @@ The rest of this page is about such a build, except where it speaks of the emula
 |---|---|
 | Recorder | Runs |
 | Modal Test, impact mode | Runs |
-| Modal Test with shakers, Random, Sine, Shock, SRS, TWR, Mixed Mode, Explorer, Playback and every MIMO test | Refused on a module: no output has been measured. On the emulator, Random, Playback and MIMO Random have been run |
+| Modal Test with shakers, Random, Sine, Shock, SRS, TWR, Mixed Mode, Explorer, Playback and every MIMO test | Refused on a module: no output has been measured. On the emulator, all of them have been run but Explorer and Modal Test with shakers |
 | Station calibration, accelerometer calibration | Refused, on the emulator too: neither has been tried |
 | Several modules in one run | Runs, kept in step by PTP. How closely they keep time has not been measured |
 | Two LAN-XI Light modules (Types 3676 and 3677) in one run | Refused: the type works alone |
@@ -301,15 +301,30 @@ the table has no module in it.
 - The module has to have 18,000 samples before it starts, and Hertzforge keeps it that far ahead. A drive is
   therefore heard late, and more so because some waits on the computer as well: by 0.32 s in all at the
   highest rate and 1.2 s at the lowest. Use the highest rate the test allows.
-- Random needs 131,072 samples a second. It looks for the delay of its loop within one second, and finds
-  0.95 s at that rate on the emulator, which leaves a module 45 ms more to start its output in. At 65,536
-  the delay is longer than a second: the run does not find it and stops at the coherence check, before it
-  drives at test level.
-- MIMO Random looks for the delay as far back as the station can hold it. Its law acts once for each of its
-  drives that has been heard, and a new level is judged once that level has been heard. It has been run at
-  131,072 samples a second only.
-- On the emulator, Random and Playback with one drive have been run, and MIMO Random with two drives on one
-  module and with four on two modules. The other tests that drive have not.
+- A response past a limit is heard that much later as well, so an abort answers a drive that was sent a third
+  of a second before it, or more.
+- Every test measures the delay when it identifies the system, and looks for it as far back as the station
+  can hold the drive. The control laws of Random and MIMO Random act on a drive once it has been heard.
+- Sine's law is told what the drive in force will read once it is heard, from what it reads now and what the
+  drive has changed by since. The aborts, the limits and the plots have what was read. A sweep that
+  moves too far before its response arrives is refused, as on any station: 8 octaves a minute is
+  refused at 32,768 samples a second and below.
+- Between two plays of one run (the shots of a shock test, the plays of a waveform, the identification and
+  the test) the output is faded to zero and left on, playing silence, so that each play is heard as late
+  as the one before. An output that is stopped and started again is not. If the output is lost in between,
+  the next play is refused.
+- A record that ends at zero may be followed by silence. If more drive comes after the silence has begun, or
+  the drive runs out anywhere but at zero, the run is ended.
+- The tests run these on the emulator: Random, MIMO Random and Shock at all four rates, Sine and MIMO Sine at the
+  highest and the lowest, SRS, MIMO Shock, TWR, MIMO TWR and Playback at 65,536, Mixed Mode at 16,384 and MIMO
+  Mixed Mode at 131,072. The other rates are accepted and are not covered by a test. The structure is a wire for
+  each drive, some of them crossed, or a single resonance. Explorer and Modal Test with shakers have not been run.
+- Each start is heard a few milliseconds late by an amount of its own. Shock measures it when it identifies the
+  system, reads every pulse that much later, and says how late in the run's log. It looks back over four of the
+  station's blocks, or half an identification block if that is shorter.
+- On a Mac the thread that drives asks for the scheduling class macOS keeps for work a person is waiting on.
+  Without it, a Sine run at the highest rate on the emulator was late, and was ended for it, in 7 runs of 8
+  on one Mac, and with it in none of 8. Nothing like it is asked for on Windows or Linux.
 - A run that drives reads the inputs three blocks behind the module. A message may hold two blocks, and one
   that is held up on the network by less than the third changes nothing. One held up for longer ends the run
   as a scheduling fault. A limit that is passed is seen those three blocks later.

@@ -28,8 +28,9 @@
 //! 131,072 S/s and 1.1 s at 16,384, and more waits here. All of it is in the lookahead the
 //! caps state. A run that drives reads a little behind the module ([`crate::pace`]).
 
+use crate::control_thread;
 use crate::link::{put_back, reach, Link, Stream};
-use crate::output::{Driven, Output};
+use crate::output::{Driven, Output, ABORT_TAPER_MS};
 use crate::pace::Pace;
 use crate::plan::{plan_from_table, plan_outputs, LanXiInput, LanXiOutput};
 use crate::set::{wait_for, Member, NotYet, Sync};
@@ -144,9 +145,13 @@ pub struct LanXiBackend {
     /// With an output: when each tick is due.
     pace: Option<Pace>,
     stop_drive: Vec<f32>,
+    /// The output was left on by [`Backend::pause`], for the next run to go on from.
+    held: bool,
     /// Each module's inputs, as it is told to set them.
     setups: Vec<Value>,
     rate: u32,
+    /// What [`LanXiBackend::with_rate`] was given, 0 for nothing.
+    asked_rate_hz: f64,
     block_frames: usize,
     link: Option<Link>,
     settled: bool,
@@ -156,6 +161,8 @@ pub struct LanXiBackend {
     scratch: Vec<f64>,
     overloads: Vec<bool>,
     warnings: Vec<String>,
+    /// Said once ([`control_thread::raise`]).
+    class_refused: bool,
     faulted: bool,
 }
 
@@ -238,8 +245,10 @@ impl LanXiBackend {
             output: None,
             pace: None,
             stop_drive: Vec::new(),
+            held: false,
             setups: Vec::new(),
             rate: 0,
+            asked_rate_hz: 0.0,
             block_frames: 0,
             link: None,
             settled: false,
@@ -248,6 +257,7 @@ impl LanXiBackend {
             scratch: Vec::new(),
             overloads: Vec::new(),
             warnings: Vec::new(),
+            class_refused: false,
             faulted: false,
         }
     }
@@ -256,6 +266,14 @@ impl LanXiBackend {
     /// first.
     pub fn with_outputs(mut self, outputs: Vec<String>) -> Self {
         self.outputs = outputs;
+        self
+    }
+
+    /// With the rate a run is going to ask for. It is the rate the caps state until
+    /// `configure` sets one: a controller reads them before that, to ask for the rate
+    /// they state.
+    pub fn with_rate(mut self, rate_hz: f64) -> Self {
+        self.asked_rate_hz = rate_hz;
         self
     }
 
@@ -440,6 +458,51 @@ impl LanXiBackend {
                 Err(e) => return Err(failed(e.to_string())),
             }
         }
+    }
+
+    /// Arm a run that goes on from a pause. The outputs are on, so nothing is set up.
+    fn arm_held(&mut self) -> Result<(), HalError> {
+        let paused = self.output.as_ref().is_some_and(|o| o.is_paused());
+        if let Some(l) = self.link.as_ref().filter(|l| paused && !l.ending()) {
+            self.pos = l.shared.ring.complete();
+            if self.ready().is_ok() {
+                self.state = State::Armed;
+                return Ok(());
+            }
+        }
+        // Started again, it would be heard after another time than the run has measured.
+        let why = self.ready().err().map(|e| format!(": {e}"));
+        self.faulted = true;
+        self.held = false;
+        if let Some(o) = &self.output {
+            o.abort();
+        }
+        Err(HalError::Io(format!(
+            "a LAN-XI output was stopped between two plays, and how late the next is heard is \
+             not known; start the run again{}",
+            why.unwrap_or_default()
+        )))
+    }
+
+    /// Go on from a pause, and wait until the first sample is due. The input frame it is
+    /// due at.
+    fn resume_output(&mut self, output: &Output) -> Result<u64, HalError> {
+        let first = output
+            .resume()
+            .map_err(|why| HalError::Io(format!("starting the LAN-XI output: {why}")))?;
+        self.pos = self
+            .link
+            .as_ref()
+            .ok_or(HalError::NotConnected)?
+            .shared
+            .ring
+            .complete();
+        let left = first.saturating_sub(self.pos);
+        let limit = Duration::from_secs_f64(left as f64 / f64::from(self.rate)) + self.limits.quiet;
+        if self.wait_for(left, limit)? < left {
+            return Err(HalError::Io("the LAN-XI module sends no samples".into()));
+        }
+        Ok(first)
     }
 
     /// Wait for the output to be off, and say so if it is not.
@@ -633,6 +696,14 @@ impl LanXiBackend {
         let Some(mut pace) = self.pace.take() else {
             return self.wait_for(want, limit);
         };
+        if !control_thread::raise() && !self.class_refused {
+            self.class_refused = true;
+            self.warnings.push(
+                "macOS refused the class asked for the thread that drives: a busy Mac may stop \
+                 the run"
+                    .into(),
+            );
+        }
         let tick = loop {
             let ready = match self.ready() {
                 Ok(n) => n,
@@ -776,7 +847,10 @@ impl Backend for LanXiBackend {
                 min_lookahead_frames: o.lookahead() as u32,
                 underrun_policy: UnderrunPolicy::RampDownThenAbort,
             }),
-            sample_rate_hz: f64::from(self.rate),
+            sample_rate_hz: match self.rate {
+                0 => self.asked_rate_hz,
+                set => f64::from(set),
+            },
             delegated_response_observable: false,
             clock_groups: vec![],
         }
@@ -953,6 +1027,9 @@ impl Backend for LanXiBackend {
             )));
         }
         self.stop_drive.clear();
+        if self.held {
+            return self.arm_held();
+        }
         let on = self.output.as_ref().is_some_and(|o| !o.is_off());
         // A stream that ended since the last run, by a fault or an abort, begins anew.
         let ending = on || self.link.as_ref().is_some_and(Link::ending);
@@ -1010,6 +1087,11 @@ impl Backend for LanXiBackend {
         }
         self.ready()?;
         let first = match self.output.clone() {
+            Some(o) if self.held => Some(self.resume_output(&o).inspect_err(|_| {
+                self.faulted = true;
+                self.held = false;
+                o.abort();
+            })?),
             // A start that failed may have started it all the same.
             Some(o) => Some(self.start_output(&o).inspect_err(|_| {
                 self.faulted = true;
@@ -1032,10 +1114,39 @@ impl Backend for LanXiBackend {
         Ok(())
     }
 
+    fn pause(&mut self) -> Result<bool, HalError> {
+        if self.state == State::Stopped {
+            return Ok(self.held);
+        }
+        let Some(output) = self.output.clone().filter(|_| self.state == State::Running) else {
+            self.stop()?;
+            return Ok(false);
+        };
+        let Some(taper) = output.pause() else {
+            self.stop()?;
+            return Ok(false);
+        };
+        self.state = State::Stopped;
+        self.stop_drive.extend(taper);
+        output
+            .wait_paused(output.plays_for() + self.limits.quiet)
+            .map_err(|why| {
+                self.faulted = true;
+                self.held = false;
+                output.abort();
+                // What ended it says more.
+                let fault = self.ready().err();
+                fault.unwrap_or_else(|| HalError::Io(format!("pausing the LAN-XI output: {why}")))
+            })?;
+        self.held = true;
+        Ok(true)
+    }
+
     fn stop(&mut self) -> Result<(), HalError> {
-        if !matches!(self.state, State::Running | State::Armed) {
+        if !matches!(self.state, State::Running | State::Armed) && !self.held {
             return Ok(());
         }
+        self.held = false;
         self.state = State::Stopped;
         let Some(output) = self.output.clone().filter(|o| !o.is_off()) else {
             return Ok(());
@@ -1110,6 +1221,15 @@ impl Backend for LanXiBackend {
             self.faulted = true;
             return Err(e);
         }
+        if output.rested() && !drive.is_empty() {
+            self.faulted = true;
+            output.abort();
+            return Err(HalError::Io(
+                "the LAN-XI output: drive underrun: the drive had run out at zero, and more of \
+                 it came after"
+                    .into(),
+            ));
+        }
         let (n, held) = output.write(drive);
         for (d, held) in self.drives.iter().zip(held).filter(|(_, held)| *held > 0) {
             self.warnings.push(format!(
@@ -1131,6 +1251,11 @@ impl Backend for LanXiBackend {
 
     fn take_stop_drive(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.stop_drive)
+    }
+
+    /// The lookahead is a quarter of a second or more, and waits here and on the module.
+    fn reserve_frames(&self) -> usize {
+        (f64::from(self.rate) * ABORT_TAPER_MS / 1000.0).ceil() as usize
     }
 
     fn output_step_v(&self) -> Option<f64> {
@@ -1185,6 +1310,7 @@ impl Backend for LanXiBackend {
     /// Bring every output to zero and end the recording. Only they are waited for, on
     /// memory: other threads speak to the modules.
     fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.held = false;
         let output = self.output.clone().filter(|o| !o.is_off());
         if let Some(o) = &output {
             self.stop_drive.extend(o.abort());
@@ -1214,12 +1340,8 @@ mod tests {
     use crate::{Emulator, EmulatorParams, GeneratorParams};
     use hertzforge_channel_table::{Channel, ChannelRole, Interface};
 
-    /// The thread that sends the drive has failed with the output on. Nobody has to notice
-    /// for it to be stopped.
-    ///
-    /// RED-MUTATION: take `catch_unwind` or the call to `silence` out of `Link::spawn`.
-    #[test]
-    fn a_socket_thread_that_panics_stops_the_output_first() {
+    /// One emulated module with its output at 1 V on its input, and the run on it.
+    fn driving() -> (Emulator, LanXiBackend) {
         let e = Emulator::start(EmulatorParams {
             outputs: 1,
             generator: Some(GeneratorParams::default()),
@@ -1248,6 +1370,37 @@ mod tests {
         let space = b.output_space().unwrap();
         b.write_drive(&vec![1.0; space]).unwrap();
         b.start().unwrap();
+        (e, b)
+    }
+
+    /// The loop's thread gets the class that wakes it on time, and only where the loop
+    /// drives. What the class is worth is in [`crate::control_thread`].
+    ///
+    /// RED-MUTATION: take the call to `raise` out of `wait_for_tick`, and this reds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_thread_that_drives_is_woken_on_time() {
+        let raised = |read: bool| {
+            let ran = std::thread::spawn(move || {
+                let (_e, mut b) = driving();
+                if read {
+                    b.read_input(&mut [0.0; 512]).unwrap();
+                }
+                assert!(b.take_warnings().is_empty());
+                crate::control_thread::raised()
+            });
+            ran.join().unwrap()
+        };
+        assert_eq!((raised(false), raised(true)), (false, true));
+    }
+
+    /// The thread that sends the drive has failed with the output on. Nobody has to notice
+    /// for it to be stopped.
+    ///
+    /// RED-MUTATION: take `catch_unwind` or the call to `silence` out of `Link::spawn`.
+    #[test]
+    fn a_socket_thread_that_panics_stops_the_output_first() {
+        let (e, mut b) = driving();
         let until = Instant::now() + Duration::from_secs(10);
         let wait = |what: &str, there: &dyn Fn() -> bool| {
             while !there() {
