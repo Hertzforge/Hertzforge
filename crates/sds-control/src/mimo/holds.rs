@@ -726,7 +726,7 @@ mod tests {
             h.gate(&[]).unwrap_err(),
             h.begin(MODEL, "models/bracket").unwrap_err(),
         ] {
-            assert_eq!(e.reason.as_deref(), Some("model_hold_not_recorded"));
+            assert_eq!(e.reason, Some("model_hold_not_recorded"));
             assert!(e.message.contains("another service"), "{}", e.message);
         }
         theirs.holds.push(held("r-3", &h.channels));
