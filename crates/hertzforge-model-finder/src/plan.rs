@@ -240,6 +240,14 @@ fn weakened(cfg: &FinderConfig) -> Vec<String> {
             n.move_db,
             w.move_db,
         );
+        let off = |x: Option<f64>| x.unwrap_or(f64::INFINITY);
+        over("The quick cut", " dB", off(n.quick_db), off(w.quick_db));
+        over(
+            "The cut inside a frame",
+            " dB",
+            off(n.frame_db),
+            off(w.frame_db),
+        );
     }
     if let (Some(n), Some(w)) = (now.widened_dips, was.widened_dips) {
         over("The slack of the dips", " dB", n.slack_db, w.slack_db);

@@ -318,6 +318,41 @@ async fn a_closing_survey_near_a_limit_is_held_lower_and_says_so() {
     assert_eq!(last["stage_db"], c["stage_db"]);
 }
 
+/// An excess that began inside a frame length played on to the end of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_excess_inside_a_frame_is_cut_within_the_frame() {
+    let title = "Far Over In A Burst";
+    // In the second burst, at three places in a frame length, a third of it apart.
+    for wait in [97_500, 97_841, 98_182] {
+        let driven = sds_control::model_finder::fault_injection::input_after(title, 1, 300.0, wait);
+        let (plant, rows, mut config) = two_modes();
+        config["title"] = json!(title);
+        // Paced: unpaced, the station may run ahead of the disk.
+        let mut b = Bench::on("edge-in-frame", &plant, rows, 20.0, LONG).await;
+        let set = json!({"config": config});
+        let v = b.person.ok("model_finder.configure", set).await;
+        // As the service sets it, with nothing asked for.
+        let set = &v["state"]["protections"]["measured_limit"]["settings"];
+        assert_eq!((&set["quick_db"], &set["frame_db"]), (&json!(3), &json!(5)));
+        b.started().await;
+        let v = b
+            .until("the cut", |s| {
+                s["state"] == "held" || s["state"] == "finished"
+            })
+            .await;
+        let last = v["bursts"].as_array().unwrap().last().unwrap();
+        let ends = (&v["state"], &v["hold"], &v["end"]);
+        assert_eq!(last["n"], 2, "{ends:?}");
+        assert_eq!(last["outcome"]["what"], "cut", "{ends:?}");
+        let samples = driven.load(std::sync::atomic::Ordering::SeqCst);
+        let frame = config["estimation"]["n_pts"].as_u64().unwrap() as usize;
+        assert!(
+            (1..frame).contains(&samples),
+            "driven for {samples} samples"
+        );
+    }
+}
+
 /// A run whose folder went away under it ran on to its end and said it was completed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_whose_folder_is_deleted_ends_and_says_so() {

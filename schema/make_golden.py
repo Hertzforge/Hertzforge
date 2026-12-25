@@ -7201,7 +7201,7 @@ def _mf_protections(dips: dict | None = None) -> dict:
         'measured_limit': {'on': True, 'label': 'Limit on the Measured Response',
                            'settings': {'cut_db': 2.0, 'hold_db': 1.0, 'early_db': 2.5,
                                         'false_cut_percent': 1.0, 'move_shift_percent': 2.0,
-                                        'move_db': 3.0}, 'changed': None},
+                                        'move_db': 3.0, 'quick_db': 3.0, 'frame_db': 5.0}, 'changed': None},
         'widened_dips': {'on': dips is None, 'label': 'Widened Dips',
                          'settings': {'shift_percent': 4.0, 'slack_db': 3.0}, 'changed': dips},
         'neighbor_bound': {'on': True, 'label': 'Bound Against Neighboring Lines',

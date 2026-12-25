@@ -1,7 +1,7 @@
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 1,
-  "content_hash": "sha256:48df2b74746dfa55fbd1e96ccfbb184582e28b2a38f29458d54ddfb2bc115915",
+  "content_hash": "sha256:d0f6bab910879d48fe638c766c9dce5f9d1ce01a6cd19d0feb87e5d51d7e70f5",
   "binary": {
     "file": "model.bin",
     "bytes": 13336,
@@ -260,7 +260,9 @@
         "hold_db": 1,
         "early_db": 2.5,
         "move_shift": 0.02,
-        "move_db": 3
+        "move_db": 3,
+        "quick_db": 3,
+        "frame_db": 5
       },
       "widened_dips": {"shift": 0.02, "slack_db": 3},
       "growth_cap_db": 3

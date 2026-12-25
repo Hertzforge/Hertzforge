@@ -123,6 +123,14 @@ pub struct MeasuredLimit {
     /// resonances where they now are.
     pub move_shift: f64,
     pub move_db: f64,
+    /// The quick cut: the response to the drive's expected spectrum is read from fewer
+    /// frames than an entry level takes, twice the drives and two, and cuts from there when
+    /// it is this far over the limit, dB.
+    pub quick_db: Option<f64>,
+    /// The cut inside a frame length: the running spectrum is looked at there as well, and
+    /// cuts on a line past the margin one frame needs, and on one this far over its limit,
+    /// dB, that its drive does not explain.
+    pub frame_db: Option<f64>,
 }
 
 /// The widened dips.
@@ -164,6 +172,8 @@ impl Default for ProtectionSet {
                 hold_db: 1.0,
                 move_shift: 0.02,
                 move_db: 3.0,
+                quick_db: Some(3.0),
+                frame_db: Some(5.0),
             }),
             widened_dips: Some(WidenedDips {
                 shift: 0.04,
@@ -193,16 +203,6 @@ impl ProtectionSet {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Trial {
     pub repeat: Option<RepeatLevel>,
-    pub quick_cut: Option<QuickCut>,
-    pub frame_watch: Option<FrameWatch>,
-}
-
-/// The running spectrum is looked at inside a frame length as well, and cuts there: on a
-/// line past the margin one frame needs, and on one this far over its limit, dB, that its
-/// drive does not explain.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameWatch {
-    pub changed_db: f64,
 }
 
 /// A level is played again from rest with other signals before it is accepted: an article
@@ -216,13 +216,6 @@ pub struct RepeatLevel {
     pub from_db: f64,
     /// The frames of each at the level itself, after the entry levels.
     pub frames: usize,
-}
-
-/// The response to the drive's expected spectrum is read from fewer frames than an entry
-/// level takes, twice the drives and two, and cuts from there at a wider margin.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct QuickCut {
-    pub over_db: f64,
 }
 
 /// The bands a step's verdict is given by.
@@ -600,11 +593,16 @@ impl FinderConfig {
             "a closing survey enters at least 6 dB under its level, and its entry levels rise and \
              stay under 0 dB",
         )?;
-        let watch = self.trial.frame_watch;
-        need(
-            watch.is_none_or(|w| (3.0..=10.0).contains(&w.changed_db)),
-            "inside a frame length a line is cut at 3 to 10 dB over what its drive explains",
-        )?;
+        if let Some(m) = self.protections.measured_limit {
+            need(
+                m.frame_db.is_none_or(|x| (3.0..=10.0).contains(&x)),
+                "inside a frame length a line is cut at 3 to 10 dB over what its drive explains",
+            )?;
+            need(
+                m.quick_db.is_none_or(|x| (1.0..=10.0).contains(&x)),
+                "the quick cut is at 1 to 10 dB over the limit",
+            )?;
+        }
         need(
             self.growth_cap_db.is_finite() && self.growth_cap_db >= 0.0,
             "the growth cap is a number of dB, 0 or more",

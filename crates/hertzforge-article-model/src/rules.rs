@@ -309,7 +309,12 @@ fn climb(c: &Climb) -> Check {
         share(&format!("{at}.false_cut"), m.false_cut)?;
         not_negative(&format!("{at}.cut_db"), m.cut_db)?;
         not_negative(&format!("{at}.hold_db"), m.hold_db)?;
-        for (name, x) in [("early_db", m.early_db), ("move_db", m.move_db)] {
+        for (name, x) in [
+            ("early_db", m.early_db),
+            ("move_db", m.move_db),
+            ("quick_db", m.quick_db),
+            ("frame_db", m.frame_db),
+        ] {
             x.map_or(Ok(()), |x| not_negative(&format!("{at}.{name}"), x))?;
         }
         need(

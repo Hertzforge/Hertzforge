@@ -431,7 +431,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `ceiling_share` | number | yes | The highest level planned, as a share of the reference's rms response |
 | `ladder_db` | list | yes | The planned levels, dB against the ceiling |
 | `exposure_budget_s` | number | no | The most equivalent seconds at the ceiling the run could spend |
-| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`, and optionally `early_db`, `move_shift`, `move_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
+| `protections` | object | yes | `growth_cap_db`, and each protection that was on: `measured_limit` (`false_cut`, `cut_db`, `hold_db`, and optionally `early_db`, `move_shift`, `move_db`, `quick_db`, `frame_db`), `widened_dips` (`shift`, `slack_db`) and `neighbor_bound` (`octaves`, `over_db`). One that is absent was off |
 | `bursts` | list | yes | Every burst in the order played, the refused ones included |
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |

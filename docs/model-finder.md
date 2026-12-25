@@ -128,13 +128,20 @@ scatter of so many frames explains, or when the steadier reading below passes it
 that can last for the whole burst.
 
 **How fast it acts.** The engine plays one frame length of drive at a time and looks after each.
-A cut comes at the end of the frame length in which the excess is seen, so the article can be over
-the limit for about one frame length before the drives go to zero.
+A cut on these readings comes at the end of the frame length in which the excess is seen, so the article can be over
+the limit for about one frame length before the drives go to zero. A large excess is cut sooner:
 
-**Inside a frame length (off by default, for study).** With the frame watch on, the engine also looks eight
+**Inside a frame length (`frame_db`, 5 dB).** The engine also looks eight
 times in each frame length, at the latest frame of each gauge. A line about 10 dB over its limit brings the
 drives down there and then. So does a line 5 dB over, when it is as far over with the scatter of the drive
 taken out: the drive of that very frame is known, and so is what the article made of it at the level before.
+
+**On few frames (`quick_db`, 3 dB).** The response to the expected drive, below, needs eight frames or more. The same reading
+over the fewest frames that measure every drive (twice their number and two more) cuts at 3 dB over.
+
+**What these two cost.** Both are on in every run. They read few frames, so they also stop some climbs that would have
+been fine. On 42 simulated ordinary structures, used for development, 40 climbs reached the ceiling without them, 38 with the cut
+on few frames and 35 with both. The others end at a lower level, and the model says which.
 
 **How the drives come off.** At the end of a burst and at a cut the drives fall by 20 dB in a tenth of a second and are
 gone in 0.4 seconds. They do not stop in one step. A step leaves all that a lightly damped article held away from its
@@ -356,12 +363,17 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.
-- **A sudden change during a burst** is seen only at the end of a frame length, and at first only when
-  it is gross. Until then the article takes what the drive gives it. The frame watch sees a large one sooner and is off by default.
+- **A sudden change during a burst** is seen at first only when it is gross: inside a frame length from about 5 dB over a
+  limit, at its end with less. Until then the article takes what the drive gives it.
 - **No cut ends a ring-down.** With the drives off a resonance falls by 54.6 dB a second times its frequency and its damping
   ratio. At 40 Hz and 0.1 percent of damping that is 2.2 dB a second. What the article holds when the drives come off, it
   loses at that rate and no faster.
-- **The frame watch shortens an excess and does not bound it.** On 48 simulated structures of the difficult kinds, used for development,
+- **The time over a limit is bounded, the dose is not.** The cuts bound how long an excess lasts. They can not bound the dose
+  (seconds at the limit, each weighted by the fourth power of the amplitude over it) on an article that jumps to another state at
+  the same drive. It goes far over within one frame length, and what it then holds rings down at its own rate. On one such simulated
+  structure the dose of one burst was 87,387 and 846,008 seconds, with two of five random signals, against a line of 150. Do not run
+  Model Finder on an article that is known to jump between two states, unless it may take that.
+- **The cut inside a frame length shortens an excess and does not prevent it.** On 48 simulated structures of the difficult kinds, used for development,
   no burst stood 10 dB over a limit for more than 6 seconds, ring-down counted, against 8 before the watch and the fall of the drives. With four
   other random signals a structure with two responses still went to 28 dB over within one burst. Fewer of those climbs reach the
   ceiling: 6 of 48 in place of 11.

@@ -1192,7 +1192,10 @@ impl Writer {
         }
     }
 
+    /// Rewrite `run.json`. A folder that was deleted is made again by it, so the loss is
+    /// looked for first.
     fn write_manifest(&mut self) {
+        self.look_for_folder();
         self.pause();
         let path = self.status.folder.join("run.json");
         if let Err(e) =

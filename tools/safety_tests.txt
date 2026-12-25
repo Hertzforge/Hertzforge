@@ -713,6 +713,7 @@ sds-control             tests/model_finder_edges.rs            a_run_whose_folde
 sds-control  tests/model_finder_edges.rs  a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named  checked-input  a dead gauge is not said to be a changed article
 sds-control  tests/model_finder_edges.rs  a_closing_survey_over_a_limit_is_cut_and_holds_the_run  envelope  a closing survey over a limit is cut and waits for a person
 sds-control  tests/model_finder_edges.rs  a_closing_survey_near_a_limit_is_held_lower_and_says_so  envelope  a closing survey near a limit stays under its level
+sds-control  tests/model_finder_edges.rs  an_excess_inside_a_frame_is_cut_within_the_frame  envelope  a gross excess in a Model Finder burst brings the drives down before the frame length ends
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

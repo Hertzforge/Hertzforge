@@ -61,11 +61,11 @@ use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::level::{InHand, Measured};
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::watch::{worst_line, Dose, DoseSum};
+use hertzforge_model_finder::RepeatLevel;
 use hertzforge_model_finder::{
     Burst, BurstLaw, BurstOutcome, FinderConfig, FinderState, ModelFinder, ProtectionSet, Stated,
     Verdict,
 };
-use hertzforge_model_finder::{FrameWatch, QuickCut, RepeatLevel};
 use hertzforge_sdm::linalg::Regularization;
 use hertzforge_sdm::{HermitianStack, MatrixStack};
 use std::fmt::Write;
@@ -194,12 +194,13 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
                 })
             }
             "repeat_frames" => cfg.trial.repeat.as_mut().unwrap().frames = number() as usize,
+            // 0 turns either off. What ships has both on.
             "inside" => {
-                cfg.trial.frame_watch = Some(FrameWatch {
-                    changed_db: number(),
-                })
+                p.measured_limit.as_mut().unwrap().frame_db = Some(number()).filter(|x| *x > 0.0)
             }
-            "quick" => cfg.trial.quick_cut = Some(QuickCut { over_db: number() }),
+            "quick" => {
+                p.measured_limit.as_mut().unwrap().quick_db = Some(number()).filter(|x| *x > 0.0)
+            }
             other => panic!("there is no setting {other}"),
         }
     }

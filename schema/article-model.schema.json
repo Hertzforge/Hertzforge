@@ -628,7 +628,9 @@
                 "hold_db": {"$ref": "#/$defs/nonnegative"},
                 "early_db": {"$ref": "#/$defs/nonnegative"},
                 "move_shift": {"type": "number", "minimum": 0, "maximum": 1},
-                "move_db": {"$ref": "#/$defs/nonnegative"}
+                "move_db": {"$ref": "#/$defs/nonnegative"},
+                "quick_db": {"$ref": "#/$defs/nonnegative"},
+                "frame_db": {"$ref": "#/$defs/nonnegative"}
               }
             },
             "widened_dips": {
