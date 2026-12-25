@@ -15,12 +15,13 @@
 use super::seat_methods::sequence_note_module;
 use super::{Conn, Service};
 use crate::judgment;
+use crate::mimo::driver::StartContext;
 use crate::mimo::setup::{self, MimoSetup, SetupContext};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::seat::{self, Class};
 use crate::seat_protected;
 use crate::sequence::Problem;
-use crate::series::given::Start;
+use crate::series::given::{Allowed, ModelFrom, Start};
 use crate::series::runner::{Reached, RunReport, Word};
 use crate::series::{
     sheet, Act, Actor, Choice, Next, Outcome, Refused, Rule, Runner, Signer, State, StopAnswer,
@@ -88,6 +89,8 @@ struct Loaded {
     /// What a person is shown of what waits to be signed, by its digest, or why it cannot be
     /// shown.
     sheet: Option<(String, Result<Value, String>)>,
+    /// What is known now that would stop the series, by the digest of what waits to be signed.
+    ahead: Option<(String, Vec<Value>)>,
     /// Each test's levels with their times, for a screen.
     levels: Vec<Value>,
 }
@@ -344,6 +347,8 @@ impl Service {
                         Some(Err(why)) => (Value::Null, json!(why)),
                         None => (Value::Null, json!("It is being read.")),
                     };
+                    let ahead = l.ahead.as_ref().filter(|(d, _)| *d == digest);
+                    s["to_sign"]["would_stop"] = json!(ahead.map_or(&[][..], |(_, w)| w));
                     s["to_sign"]["sheet"] = sheet;
                     s["to_sign"]["not_shown"] = not_shown;
                 }
@@ -540,18 +545,190 @@ impl Service {
         let Some((runner, digest)) = of(&self.series_slot()) else {
             return true;
         };
-        let sheet = self.series_sheet(&runner).await;
+        let (ahead, open) = self.series_ahead(&runner).await;
+        let sheet = self.series_sheet(&runner).await.map(|mut s| {
+            if let Some(lines) = s["model"].as_array_mut() {
+                lines.extend(open.map(Value::from));
+            }
+            s
+        });
         let mut slot = self.series_slot();
         if of(&slot).map(|(_, d)| d).as_ref() != Some(&digest) {
             return false;
         }
-        let now = Some((digest, sheet));
         let Some(l) = slot.loaded.as_mut() else {
             return false;
         };
+        l.ahead = Some((digest.clone(), ahead));
+        let now = Some((digest, sheet));
         let same = l.sheet == now;
         l.sheet = now;
         same
+    }
+
+    /// The channel table or the station changed: judge again what would stop the series, so a
+    /// person who has put it right can sign. The sheet somebody may have read stays as it was
+    /// read, and [`Self::series_sign`] tells them when it no longer holds; one that could not
+    /// be shown was read by nobody and is made again.
+    pub(super) async fn series_station_changed(&self) {
+        let of = |s: &Slot| {
+            let l = s.loaded.as_ref()?;
+            let unread = !matches!(l.sheet, Some((_, Ok(_))));
+            Some((l.runner.clone(), l.runner.due()?, unread))
+        };
+        let Some((runner, digest, unread)) = of(&self.series_slot()) else {
+            return;
+        };
+        if unread {
+            self.series_show().await;
+        } else {
+            let (ahead, _) = self.series_ahead(&runner).await;
+            let mut slot = self.series_slot();
+            if of(&slot).map(|(_, d, _)| d).as_ref() != Some(&digest) {
+                return;
+            }
+            if let Some(l) = slot.loaded.as_mut() {
+                l.ahead = Some((digest, ahead));
+            }
+        }
+        self.series_changed();
+    }
+
+    /// What is known before anything is measured that would stop the series, each
+    /// `{"test", "reason", "message"}`; and, in words, a check of its model that still waits
+    /// for a person. [`Self::series_begin`] judges by the same rules when a test's turn comes.
+    async fn series_ahead(&self, runner: &Runner) -> (Vec<Value>, Option<String>) {
+        let given = runner.given();
+        let mut out = Vec::new();
+        let hash = match (runner.model_hash(), &given.model) {
+            (Some(h), _) => Some(h.to_owned()),
+            (None, ModelFrom::Stored { content_hash }) => Some(content_hash.clone()),
+            (None, ModelFrom::Find { .. }) => None,
+        };
+        let prepared = self
+            .series_slot()
+            .loaded
+            .as_ref()
+            .map(|l| l.prepared.clone());
+        let mut folder = None;
+        if let (Some(hash), Some(at)) = (hash, prepared) {
+            let parts = self.series_parts();
+            let found = read(move || {
+                let folder = parts.model(&at, &hash)?;
+                Ok::<_, String>((crate::series_parts::report(&folder, None)?, folder))
+            })
+            .await
+            .and_then(|r| r);
+            let mut say = |reason, message: String| {
+                out.push(json!({"test": null, "reason": reason, "message": message}));
+            };
+            match found {
+                Err(e) => say(
+                    "model_not_read",
+                    format!("The article model cannot be read: {e}."),
+                ),
+                Ok((report, at)) => {
+                    let wrong = given.not_the_model(&report);
+                    if wrong.is_empty() {
+                        folder = Some(at);
+                    }
+                    for w in wrong {
+                        say("model_not_the_one", w);
+                    }
+                }
+            }
+        }
+        let mut open = None;
+        for i in runner.to_show() {
+            let (test, kept) = (&given.tests[i], runner.kept(i));
+            let raw = kept.map_or(&test.setup, |k| &k.tailored.setup);
+            let named = |(reason, message): (String, String)| json!({"test": test.name, "reason": reason, "message": message});
+            let (found, checked) = self.series_setup_stops(raw).await;
+            out.extend(found.into_iter().map(named));
+            let (Some((setup, ctx)), Some(folder)) = (checked, &folder) else {
+                continue;
+            };
+            let asked = params([
+                ("path", json!(folder.display().to_string())),
+                ("identity", given.identity.clone()),
+            ]);
+            let root = self.opts.data_root.clone();
+            let level = kept.map(|k| k.tailored.level as usize);
+            let drives: Vec<u32> = setup.drives.iter().map(|d| d.channel).collect();
+            let seen = read(move || {
+                let mut asked = asked;
+                if let Some(level) = level {
+                    let path = asked["path"].as_str().unwrap_or_default();
+                    let model = ArticleModel::read(Path::new(path)).map_err(|e| e.to_string())?;
+                    let of = model.level(level).map_err(|e| e.to_string())?;
+                    if let Some(db) = of.reached.overall_db {
+                        asked.insert("level".into(), json!({"overall_db": db}));
+                    }
+                }
+                crate::mimo::adapter::preview_model(&root, &asked, &ctx, Ok((setup, None)))
+                    .map_err(|e| e.message)
+            })
+            .await
+            .and_then(|r| r);
+            let seen = match seen {
+                Ok(v) => v,
+                Err(e) => {
+                    out.push(named(("model_not_read".into(), e)));
+                    continue;
+                }
+            };
+            // A test starts no higher than the model lets it, and lower than this it does not.
+            let mode = test.start_mode.min(Start::Step).mode().name();
+            let refusal = &seen["modes"][mode]["refusal"];
+            let may_drop = kept.is_none()
+                && given.policy.classes.feasibility.state != Allowed::NotAllowed
+                && only_gauges_too_many(&seen["comparison"], &drives);
+            if !refusal.is_null() && !(refusal["reason"] == "model_mismatch" && may_drop) {
+                let word = |k: &str| refusal[k].as_str().unwrap_or_default().to_owned();
+                out.push(named((word("reason"), word("message"))));
+            }
+            let ledger = &seen["ledger"];
+            if !ledger["open_hold"].is_null() || !ledger["problem"].is_null() {
+                open = Some(
+                    "An earlier check of this model still waits for a person, so the first check \
+                     of this series stops it for a person too."
+                        .to_owned(),
+                );
+            }
+        }
+        (out, open)
+    }
+
+    /// What `mimo_random.setup` would say of `raw` that keeps a series from starting it, each
+    /// a reason and its words; and the setup as it was read, where there is nothing.
+    async fn series_setup_stops(
+        &self,
+        raw: &Value,
+    ) -> (
+        Vec<(String, String)>,
+        Option<(Arc<MimoSetup>, StartContext)>,
+    ) {
+        match self.mimo_check(raw).await {
+            Err(e) => {
+                let reason = e.reason.unwrap_or("setup_not_read").to_owned();
+                (vec![(reason, e.message)], None)
+            }
+            Ok((setup, _, v, ctx)) => {
+                let v = v.to_json();
+                let found = [&v["errors"], &v["warnings"]]
+                    .into_iter()
+                    .filter_map(Value::as_array)
+                    .flatten()
+                    .filter(|w| !seat::NOT_A_CHECK.iter().any(|n| w["reason"] == *n))
+                    .map(|w| {
+                        let word = |k: &str| w[k].as_str().unwrap_or_default().to_owned();
+                        (word("reason"), word("message"))
+                    })
+                    .collect::<Vec<_>>();
+                let checked = found.is_empty().then_some((setup, ctx));
+                (found, checked)
+            }
+        }
     }
 
     /// What a person reads before they sign: every test still to run, as its setup is read
@@ -704,7 +881,8 @@ impl Service {
         }
         let mut curves = Vec::new();
         for (i, t) in plan.tests.iter().enumerate() {
-            let read = match self.series_setup(&build::played(&t.setup)).await {
+            let played = build::played(&t.setup);
+            let read = match self.series_setup(&played).await {
                 Ok((setup, names)) => read(move || {
                     crate::series_predict::reference_curves(&setup, &|c| name_of(&names, c))
                 })
@@ -713,7 +891,17 @@ impl Service {
                 Err(e) => Err(e),
             };
             match read {
-                Ok(c) => curves.push(c),
+                Ok(c) => {
+                    curves.push(c);
+                    // What would stop the series later is not built into it.
+                    for (_, message) in self.series_setup_stops(&played).await.0 {
+                        problems.push(Problem {
+                            step: Some(i),
+                            reason: "would_stop",
+                            message: format!("{}: {message}", t.name),
+                        });
+                    }
+                }
                 Err(e) => problems.push(Problem {
                     step: Some(i),
                     reason: "setup_not_read",
@@ -801,6 +989,7 @@ impl Service {
             stop: watch::channel(false).0,
             releasing: None,
             sheet: None,
+            ahead: None,
             levels,
         })
     }
@@ -857,6 +1046,7 @@ impl Service {
             stop: watch::channel(false).0,
             releasing: None,
             sheet: None,
+            ahead: None,
             levels,
         })
     }
@@ -1046,6 +1236,23 @@ impl Service {
                 None => Value::Null,
             }
         };
+        let ahead = {
+            let slot = self.series_slot();
+            let l = slot.loaded.as_ref();
+            l.and_then(|l| l.ahead.clone()).map_or(vec![], |(_, w)| w)
+        };
+        if !ahead.is_empty() {
+            self.series_changed();
+            let said: Vec<String> = ahead.iter().map(stop_words).collect();
+            return Err(refused(
+                "would_stop",
+                format!(
+                    "This series would stop, so it is not signed until that is put right. {}",
+                    said.join(" ")
+                ),
+            )
+            .with_detail(json!({"would_stop": ahead})));
+        }
         self.series_act(conn, "Signing a series", |r, now| {
             r.sign_shown(&by, digest, sheet.clone(), now)?;
             untouched
@@ -2410,6 +2617,28 @@ fn revision(r: Result<crate::series::Tailored, String>) -> Outcome {
     }
 }
 
+/// One entry of `would_stop` in words, its test named.
+fn stop_words(w: &Value) -> String {
+    let message = w["message"].as_str().unwrap_or_default();
+    match w["test"].as_str() {
+        Some(test) => format!("{test}: {message}"),
+        None => message.to_owned(),
+    }
+}
+
+/// Whether a model cannot stand in for a test only because the test has gauges it does not
+/// know, which tailoring may leave out of the control.
+fn only_gauges_too_many(comparison: &Value, drives: &[u32]) -> bool {
+    let rows = |k: &str| comparison["identity"][k].as_array().map_or(&[][..], |r| r);
+    let test = rows("only_in_test");
+    let why = comparison["cannot_stand_in_because"].as_array();
+    !test.is_empty()
+        && why.is_some_and(|w| w.len() == test.len())
+        && !test
+            .iter()
+            .any(|r| drives.iter().any(|d| r["channel"] == *d))
+}
+
 /// The warnings of a setup's answer that keep a test from starting, in words.
 fn warning_words(answer: &Value) -> String {
     [&answer["warnings"], &answer["validation"]["warnings"]]
@@ -2593,6 +2822,21 @@ mod tests {
         let plain = "Stopped by A. Person.";
         assert_eq!(ended_words(&of(plain, Value::Null)).await, plain);
         std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn only_a_control_gauge_the_model_lacks_is_left_to_tailoring() {
+        let of = |rows: &[u32], why: usize| {
+            let rows: Vec<Value> = rows.iter().map(|c| json!({"channel": c})).collect();
+            let c = json!({"identity": {"only_in_test": rows},
+                           "cannot_stand_in_because": vec!["it differs"; why]});
+            only_gauges_too_many(&c, &[5, 6])
+        };
+        assert!(of(&[1, 2], 2));
+        assert!(!of(&[1, 5], 2), "a drive is not left out");
+        assert!(!of(&[1], 2), "something else is wrong too");
+        assert!(!of(&[], 1) && !of(&[], 0));
+        assert!(!only_gauges_too_many(&Value::Null, &[]));
     }
 
     #[test]

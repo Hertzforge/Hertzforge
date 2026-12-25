@@ -36,6 +36,8 @@
 		series.whyNot ??
 			(toSign.sheet === null
 				? `What cannot be shown cannot be signed. ${toSign.not_shown ?? ''}`.trim()
+				: toSign.would_stop.length
+					? 'It would stop, as listed at the top. Put that right first.'
 				: !draft.read
 					? 'Say that you have read what is shown.'
 					: (nameWanting(series.operator) ??
@@ -109,6 +111,13 @@
 		{:else}It says that these exact tests may be driven, as tailored to the article as measured. {twoPeople ? `Somebody other than ${signedFirst} gives it.` : 'The person who gave the first signature may give it too.'} Each test is read again before it runs, and one that is not as signed here stops the series.{/if}
 	</p>
 
+	{#if toSign.sheet && toSign.would_stop.length}
+		<div class="ahead" role="status" data-testid="sign-would-stop">
+			<p><MimoModelMark mark="warn" word="This Series Would Stop" /> The service knows this now, with nothing measured, so it cannot be signed yet.</p>
+			<ul>{#each toSign.would_stop as w, i (i)}<li><strong>{w.test ?? 'The whole series'}:</strong> {w.message}</li>{/each}</ul>
+			<p class="aq-small">To change a test's setup, put this series down at the end of the page, then build it again and load it. The channel table is judged again as soon as it is changed.</p>
+		</div>
+	{/if}
 	{#if toSign.sheet}
 		<SeriesSheet sheet={toSign.sheet} terms={toSign.terms} under={first ? undefined : revision} />
 	{:else}
@@ -189,6 +198,14 @@
 		font-size: var(--text-2xs);
 		color: var(--text-2);
 		overflow-wrap: anywhere;
+	}
+
+	.ahead {
+		margin: var(--sp-3) 0;
+		padding: var(--sp-3);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+		font-size: var(--text-sm);
 	}
 
 	ul.outside {

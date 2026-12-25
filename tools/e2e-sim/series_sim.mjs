@@ -37,6 +37,9 @@
 //    before the test, in words that say what to look at, and with all of it put back the test runs.
 // 9. The station faults with a test at full level: the drive goes to zero, the series waits, and the
 //    test runs again behind a new check.
+// 10. A test whose limit margin is so near that its check trips by scatter alone: the board says at the
+//    first signature that the series would stop, for which test and why, and takes no signature until the
+//    setup is put right. Before the second, the channel table is edited so that it warns, and put back.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>-<theme>.png` (prefix `series`), each in both themes.
 
@@ -489,6 +492,19 @@ const unit = prepare('unit', 'Bracket, Second Unit', ['step', 'step', 'step'], h
 const moved = prepare('moved', 'Bracket, Changed', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
 const checked = prepare('checked', 'Bracket, Checked', ['step'], hash, [OWN]);
 const faulted = prepare('faulted', 'Bracket, Faulted', ['step'], hash, [OWN]);
+/** Every setup of a prepared series, with a limit on the sum of its gauges at this margin. */
+const limited = (folder, db) => {
+	const dir = path.join(SERVICE_ROOT, folder);
+	const change = (file, of) => {
+		const v = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+		for (const s of of(v)) s.setup.channels.virtual_limits = [{ label: 'Sum of the Gauges', unit: 'g', weights: [1, 1], ceiling: 0.002, abort_margin_db: db }];
+		fs.writeFileSync(path.join(dir, file), JSON.stringify(v));
+	};
+	change('series.json', (v) => v.tests);
+	change('revisions/1.json', (v) => [v]);
+};
+const near = prepare('near', 'Bracket, Near Limit', ['step'], hash, [OWN]);
+limited(near, 3);
 const stopped = prepare('stopped', 'Bracket, Stopped', ['step'], hash, [OWN]);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
@@ -795,6 +811,51 @@ try {
 	await release(a, 'go_on', 'The gauge was quiet, and it is replaced');
 	await reached(a, 'completed', 240_000);
 	check('answered by a person, the test runs and the series completes', (await text(a, 'series-runs')) === '1 of 1', await text(a, 'series-outcome'));
+	}
+
+	// ---- 10: a series that would stop is not signed ---------------------------------------------------
+	if (part(10)) {
+	const ready = async () => {
+		await tid(a, 'sign-read').check();
+		await tid(a, 'sign-operator').fill(PERSON);
+	};
+	const off = () => attr(a, 'sign-act', 'aria-disabled');
+	await load(a, near);
+	await until(a, 'the first signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'series', 20_000);
+	await ready();
+	const said = await text(a, 'sign-would-stop');
+	check('a series that would stop says so before the first signature, with the test and the reason', /Life 1:.*scatter.*Sum of the Gauges/s.test(said), said);
+	check('and it cannot be signed', (await off()) === 'true' && /would stop/.test(await text(a, 'sign-why')), await text(a, 'sign-why'));
+	await tid(a, 'sign-act').click({ force: true });
+	await a.waitForTimeout(500);
+	check('pressing Sign the Series does nothing', (await stateOf(a)) === 'unsigned');
+	await tid(a, 'sign-would-stop').scrollIntoViewIfNeeded();
+	await shot(a, '35_would_stop');
+	await tid(a, 'sheet-later').scrollIntoViewIfNeeded();
+	check('what only a measurement can tell is said before signing', /the check before each test measures it/.test(await text(a, 'sheet-later')));
+	await shot(a, '36_known_once_measured');
+	limited(near, 4.5);
+	await tid(a, 'series-put-down').locator('summary').click();
+	await tid(a, 'unload-act').click();
+	await load(a, near);
+	await until(a, 'nothing that would stop it', async (p) => !(await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	await sign(a, 'series');
+	await reached(a, 'ready');
+	await tid(a, 'series-start').click();
+	await until(a, 'the second signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'setups', 60_000);
+	await restation(a, BRACKET, ROWS.map((r) => (r.index === 1 ? { ...r, iepe_bias_v: 10 } : r)));
+	await until(a, 'the channel table judged', (p) => tid(p, 'sign-would-stop').isVisible(), 20_000);
+	await ready();
+	check('a channel table that would stop the tests refuses the second signature too', (await off()) === 'true', await text(a, 'sign-would-stop'));
+	await tid(a, 'sign-would-stop').scrollIntoViewIfNeeded();
+	await shot(a, '37_would_stop_second');
+	await restation(a, BRACKET);
+	await until(a, 'the table judged again', async (p) => !(await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	await sign(a, 'setups', 'Nothing was moved since the model was measured');
+	await reached(a, 'running');
+	check('put right, both signatures are taken and the series runs', true);
+	await tid(a, 'series-stop-act').click();
+	await until(a, 'the stop', async (p) => (await stateOf(p)) === 'stopped', 60_000);
 	}
 	await tid(a, 'release').click();
 	await a.close();

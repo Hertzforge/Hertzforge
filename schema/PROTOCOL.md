@@ -2651,7 +2651,7 @@ A series here is a signed list of tests on one article, with a policy for tailor
 |---|---|---|---|
 | `series.build` | person_only | `{"plan"}` | `person_only`, `not_controller`, `bad_plan` with its `problems`, `record_not_written` |
 | `series.load` | person_only | `{"path"}`, the folder a series was prepared in, or `{"resume"}`, a saved series' folder name | `person_only`, `not_controller`, `bad_series` with its `problems`, `series_running`, `series_simulator_only`, `sequence_running`, `record_altered`, `record_unreadable`, `record_not_written` |
-| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
+| `series.sign` | person_only | `{"digest", "operator", "untouched"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `not_what_is_signed`, `not_shown`, `would_stop`, `same_person`, `series_simulator_only`, `sequence_running`, `record_not_written` |
 | `series.decline` | person_only | `{"operator", "test", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `nothing_to_sign`, `no_such_test`, `record_not_written` |
 | `series.unload` | person_only | `{"operator", "reason"}` | `person_only`, `not_controller`, `no_name`, `no_series`, `series_running`, `record_not_written` |
 | `series.start` | person_only | `{}` | `person_only`, `not_controller`, `no_series`, `not_signed`, `already_started`, `series_simulator_only`, `sequence_running`, `record_not_written` |
@@ -2733,10 +2733,14 @@ that was edited is refused `record_altered`.
   `same_person`; capitals and spaces do not tell two names apart.
 - `runs` `{"done", "of"}` and `stops`, how many times it has stopped for a person.
 - `model`, the content hash of the article model in use.
-- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms", "sheet",
-  "not_shown"}`. `sheet` is what a person reads: every test still to run with its specification, level in
+- `to_sign`, while a signature is waited for: `{"phase", "digest", "shown", "terms", "would_stop",
+  "sheet", "not_shown"}`. `would_stop` is what the service already knows, with nothing measured, that
+  would stop the series, each `{"test", "reason", "message"}`, `test` null for the whole series: every
+  error and warning `mimo_random.setup` gives for a test's setup, and a stored model that is not the one
+  named or that a test cannot start from. While there is any, `series.sign` is refused `would_stop`
+  with the list in `detail`. It is judged again when the channel table or the station changes. `sheet` is what a person reads: every test still to run with its specification, level in
   engineering units, band, times, alarm and abort lines, limits, drives, start and pass conditions; the
-  policy and its limits; what always stops the series; the check's gates; the terms the file does not
+  policy and its limits; what always stops the series; what only a measurement can tell; the check's gates; the terms the file does not
   state; and the author's own text apart, as notes. The service makes its words from the values it
   enforces. A test that cannot be shown leaves `sheet` null with the reason in `not_shown`, and
   `series.sign` is refused `not_shown`. A sheet that has changed since it was shown is refused
@@ -2761,7 +2765,8 @@ that was edited is refused `record_altered`.
 **Building one.** `series.build` makes a prepared series from a person's `plan` (`seriesPlan`,
 `docs/series.md`, "Building a Series") in a new folder of `prepared/` in the service's data folder and
 answers `{"path"}`, what `series.load` takes. A folder that is there is never written over. The plan is
-checked whole before a file is written: a member that is not known, a setup the station cannot read,
+checked whole before a file is written: a member that is not known, a setup the station cannot read or
+whose checks warn, which would stop the series,
 an article model that is not the one named, or anything `series.load` would refuse is `bad_plan`, with
 all of it in `problems`. It signs, loads and plays nothing.
 

@@ -1080,30 +1080,19 @@ impl Runner {
             .map_or("", |m| m.content_hash.as_str())
     }
 
+    /// The hash of the model the series uses, once it has one.
+    pub fn model_hash(&self) -> Option<&str> {
+        self.m.model.as_ref().map(|m| m.content_hash.as_str())
+    }
+
     fn judge_model(&mut self, m: ModelReport) -> Does {
-        let stored = match &self.given.model {
-            ModelFrom::Stored { content_hash } => Some(content_hash),
-            ModelFrom::Find { .. } => None,
-        };
-        let mut why = Vec::new();
-        if m.content_hash.is_empty() || stored.is_some_and(|h| *h != m.content_hash) {
-            why.push("It is not the model the series was signed with.".to_owned());
-        }
-        if m.design != self.given.design {
-            why.push(format!(
-                "It is of design {}, and the series is for {}.",
-                m.design, self.given.design
-            ));
-        }
-        if m.source != Source::Sim {
-            why.push("Its source is not the series' (SIM).".to_owned());
-        }
+        let stored = matches!(self.given.model, ModelFrom::Stored { .. });
+        let why = self.given.not_the_model(&m);
         if !why.is_empty() {
             return Does::Stops(Rule::ModelNotTheOne, why);
         }
         let own = m.unit.as_deref() == Some(self.given.unit.as_str());
-        let closing =
-            (stored.is_none() && m.closing != Some(Verdict::Current)).then_some(m.closing);
+        let closing = (!stored && m.closing != Some(Verdict::Current)).then_some(m.closing);
         let hash = m.content_hash.clone();
         self.m.model = Some(m);
         self.m.last_entry = 0;
@@ -2174,7 +2163,7 @@ impl Runner {
             }
             .map(|(phase, digest, shown)| {
                 json!({"phase": phase, "digest": digest, "shown": shown,
-                       "terms": self.given.terms(), "sheet": null, "not_shown": null})
+                       "terms": self.given.terms(), "would_stop": [], "sheet": null, "not_shown": null})
             }),
             // What the first signature covers, short enough to come with each status.
             "given": {"design": self.given.design, "unit": self.given.unit,

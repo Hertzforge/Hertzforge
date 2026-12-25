@@ -1760,7 +1760,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded",
-               "person_only", "no_series", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
+               "person_only", "no_series", "series_simulator_only", "bad_series", "bad_plan", "series_running", "sequence_running", "not_signed", "already_started", "nothing_to_sign", "not_what_is_signed", "not_shown", "would_stop", "same_person", "not_stopped", "not_offered", "no_reason", "not_running", "stopped_meanwhile", "run_held", "record_altered", "record_not_written", "record_unreadable",
                "bad_sequence", "sequence_unreadable", "no_sequence", "sequence_invalid", "sequence_bound", "not_approved", "no_name",
                "level_too_low", "stop_condition", "start_pending", "path_outside_data_root", "seat_folder",
                "agent_only", "already_proposed", "not_proposed", "proposal_limit", "reason_too_long", "no_such_test", "no_run",
@@ -3368,7 +3368,7 @@
     "seriesSheet": {
       "type": "object",
       "description": "What a person reads before signing, in words the service makes from the values it enforces (docs/series.md, What a Signature Shows).",
-      "required": ["article", "model", "tests", "policy", "gates", "stops", "agent", "unsaid", "notes_are", "notes"],
+      "required": ["article", "model", "tests", "policy", "gates", "stops", "later", "agent", "unsaid", "notes_are", "notes"],
       "additionalProperties": false,
       "properties": {
         "article": {"$ref": "#/$defs/seriesWords"},
@@ -3401,6 +3401,7 @@
         "policy": {"$ref": "#/$defs/seriesPolicyWords"},
         "gates": {"$ref": "#/$defs/seriesWords"},
         "stops": {"$ref": "#/$defs/seriesWords", "description": "What always stops the series for a person."},
+        "later": {"$ref": "#/$defs/seriesWords", "description": "What only a measurement can tell, so no signature rests on it."},
         "agent": {"$ref": "#/$defs/seriesWords"},
         "unsaid": {"$ref": "#/$defs/seriesWords", "description": "The terms the file does not state, with what is taken for each."},
         "notes_are": {"type": "string", "minLength": 1},
@@ -3654,8 +3655,20 @@
           "oneOf": [
             {"type": "null"},
             {
-              "type": "object", "required": ["phase", "digest", "shown", "terms", "sheet", "not_shown"], "additionalProperties": false,
+              "type": "object", "required": ["phase", "digest", "shown", "terms", "would_stop", "sheet", "not_shown"], "additionalProperties": false,
               "properties": {
+                "would_stop": {
+                  "type": "array",
+                  "description": "What is known before anything is measured that would stop the series: while there is any, series.sign is refused would_stop. test is null where it is of the whole series.",
+                  "items": {
+                    "type": "object", "required": ["test", "reason", "message"], "additionalProperties": false,
+                    "properties": {
+                      "test": {"type": ["string", "null"]},
+                      "reason": {"type": "string", "minLength": 1},
+                      "message": {"type": "string", "minLength": 1}
+                    }
+                  }
+                },
                 "sheet": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesSheet"}]},
                 "not_shown": {"type": ["string", "null"], "description": "Why there is no sheet: without one the series is not signed (not_shown)."},
                 "terms": {"$ref": "#/$defs/seriesTerms"},

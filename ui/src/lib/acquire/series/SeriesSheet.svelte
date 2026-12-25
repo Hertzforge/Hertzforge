@@ -58,6 +58,8 @@
 <ul data-testid="sheet-gates">{#each sheet.gates as g, i (i)}<li>{g}</li>{/each}</ul>
 <h3>Always Stops the Series</h3>
 <ul class="stops" data-testid="sheet-stops">{#each sheet.stops as g, i (i)}<li>{g}</li>{/each}</ul>
+<h3>Known Only Once Measured</h3>
+<ul data-testid="sheet-later">{#each sheet.later as g, i (i)}<li>{g}</li>{/each}</ul>
 <h3>What an Agent May Do</h3>
 <ul data-testid="sheet-agent">{#each sheet.agent as g, i (i)}<li>{g}</li>{/each}</ul>
 {@render notes(sheet.notes)}

@@ -83,7 +83,7 @@ impl Service {
 
     /// Parse `setup` and validate it with a fresh driver: the setup, its driver
     /// (configured) and the validation report.
-    async fn mimo_check(
+    pub(super) async fn mimo_check(
         &self,
         setup: &Value,
     ) -> Result<

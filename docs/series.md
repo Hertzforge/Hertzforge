@@ -237,6 +237,19 @@ not under way: it is no longer loaded, and is saved as it is.
 `unknown_member`, with every one named: what is signed must be understood by what enforces it. One that
 states an envelope is refused `envelope_not_held`, because the runner does not hold its tests to one yet.
 
+**What is already known to stop it.** Before either signature the service judges everything it can
+without a measurement, by the rules it applies when a test's turn comes: every error and warning of each
+test's setup on the channel table as it is (a limit margin too near for its frames, for example), and
+whether a stored model is the one named and can start each test. What it finds is shown with the test and
+the reason (`to_sign.would_stop`), and the signature is refused `would_stop` until it is put right: in the
+setup, and the series built and loaded again, or in the channel table, which is judged again as it is
+edited. The builder refuses the same setups. Where the policy lets tailoring choose which gauges control,
+a gauge the model does not know is judged at the second signature, when the choice is made.
+
+What only a measurement can tell is said on the sheet (`later`): whether the article still answers as its
+model, whether every gauge and drive works, and the drive a test needs. An earlier check of the model that
+still waits for a person is said there too: it stops the series at its first check, where a person answers it.
+
 ## The States of a Series
 
 | State | Meaning |

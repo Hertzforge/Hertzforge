@@ -89,12 +89,21 @@ export interface SeriesTerm {
 	words: string;
 }
 
+export interface SeriesWouldStop {
+	/** null: of the whole series. */
+	test: string | null;
+	reason: string;
+	message: string;
+}
+
 export interface SeriesToSign {
 	phase: SeriesPhase;
 	/** What `series.sign` sends back. */
 	digest: string;
 	shown: Record<string, unknown>;
 	terms: SeriesTerm[];
+	/** What is known before anything is measured that would stop the series: while there is any, it cannot be signed. */
+	would_stop: SeriesWouldStop[];
 	/** What a person reads of it, made by the service from the values it enforces; null while it cannot be shown, and then nothing can be signed. */
 	sheet: SeriesSheet | null;
 	/** Why it cannot be shown. */
@@ -127,6 +136,8 @@ export interface SeriesSheet {
 	gates: string[];
 	/** What always stops the series, whatever the terms say. */
 	stops: string[];
+	/** What only a measurement can tell. */
+	later: string[];
 	/** What an agent may do, and what it may not. */
 	agent: string[];
 	/** Terms the file did not state, with what is taken in their place. */

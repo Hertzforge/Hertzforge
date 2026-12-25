@@ -1557,30 +1557,134 @@ async fn a_series_is_never_carried_out_on_a_hardware_station() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_setup_whose_pre_run_checks_warn_starts_nothing() {
-    let b = Bench::new("warns", &["step"]).await;
-    // An alarm band wider than the abort band, in the signed setup and the tailored one.
-    let wider = |setup: &mut Value| {
-        setup["channels"]["controls"][0]["alarm_db"] = json!([7, 7]);
-    };
-    let mut series = b.given();
-    wider(&mut series["tests"][0]["setup"]);
-    b.write("series.json", &series);
-    let path = b.prepared().join("revisions/1.json");
-    let mut revision: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    wider(&mut revision["setup"]);
-    b.write("revisions/1.json", &revision);
-    let (mut c, _a) = b.service(9).await;
+    // Signed with nothing to warn of, and the channel table edited between two tests.
+    let b = Bench::new("warns", &["step", "step"]).await;
+    let (mut c, _a) = b.service(0).await;
     under_way(&b, &mut c).await;
     let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "run_recipe", "{s}");
+    set_rows(&mut c, warned()).await;
+    let go = json!({"choice": "go_on", "reason": "It was looked at", "operator": PERSON});
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
     assert_eq!(s["stop"]["rule"], "before_failed", "{s}");
+    assert_eq!(s["stop"]["test"], "Life 2");
     let why = s["stop"]["why"][0].as_str().unwrap();
-    assert!(why.contains("alarm band is wider"), "{why}");
+    assert!(why.contains("bias"), "{why}");
     // What is no check, such as a row being a drive, is not among the reasons.
     assert!(!why.contains("is a drive output"), "{why}");
     let run = c.ok("mimo_random.status", json!({})).await;
     assert_eq!(run["state"], "configured", "nothing started: {run}");
-    assert!(!b.prepared().join("model.ledger.json").exists());
+}
+
+/// The table with something to warn of that moves no channel.
+fn warned() -> Value {
+    let mut r = rows();
+    r[0]["iepe_bias_v"] = json!(10);
+    r
+}
+
+/// Nobody is asked to sign a series the service already knows it will stop: what it is, and
+/// in which test, is said with the sheet, and neither signature is taken until it is put right.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_would_stop_a_series_is_said_and_refuses_each_signature_until_it_is_put_right() {
+    let b = Bench::on("ahead", &["step", "step"], &five_gauges(), Some(50.0)).await;
+    let margin = |setup: &mut Value, db: f64| {
+        setup["channels"]["limits"][0]["abort_margin_db"] = json!(db);
+    };
+    // A limit margin so near that its measured check trips by scatter alone, in one test.
+    let mut series = b.given();
+    margin(&mut series["tests"][1]["setup"], 4.5);
+    b.write("series.json", &series);
+    let (mut c, _a) = b.service(9).await;
+    let s = b.load(&mut c).await;
+    let ahead = s["to_sign"]["would_stop"].as_array().unwrap();
+    assert_eq!(ahead.len(), 1, "{ahead:?}");
+    assert_eq!(ahead[0]["test"], "Life 1");
+    let said = ahead[0]["message"].as_str().unwrap();
+    assert!(said.contains("scatter"), "{said}");
+    assert!(s["to_sign"]["sheet"]["later"][0].is_string(), "{s}");
+    let sign_it = |s: &Value| json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
+    let e = c.refused("series.sign", sign_it(&s)).await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+    let words = e["message"].as_str().unwrap();
+    assert!(
+        words.contains("Life 1: ") && words.contains(said),
+        "{words}"
+    );
+    let s = c.ok("series.status", json!({})).await;
+    assert_eq!(
+        (&s["state"], &s["signatures"]),
+        (&json!("unsigned"), &json!([]))
+    );
+
+    // Put right in the setup and the revision made from it, it is signed.
+    margin(&mut series["tests"][0]["setup"], 4.5);
+    b.write("series.json", &series);
+    for n in [1, 2] {
+        let name = format!("revisions/{n}.json");
+        let text = std::fs::read_to_string(b.prepared().join(&name)).unwrap();
+        let mut revision: Value = serde_json::from_str(&text).unwrap();
+        margin(&mut revision["setup"], 4.5);
+        b.write(&name, &revision);
+    }
+    let s = b.load(&mut c).await;
+    assert_eq!(s["to_sign"]["would_stop"], json!([]), "{s}");
+    sign_only(&mut c, &s).await;
+    c.ok("series.start", json!({})).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "waiting_for_signature", "{s}");
+    assert_eq!(s["to_sign"]["would_stop"], json!([]), "{s}");
+
+    // The channel table now warns of a gauge both tests use. A table edited is judged again
+    // at once, so a person sees it put right before they sign.
+    let edited = |of: fn() -> Value| {
+        let mut r = of();
+        r.as_array_mut().unwrap().push(b.rows()[8].clone());
+        r
+    };
+    set_rows(&mut c, edited(warned)).await;
+    let s = c.ok("series.status", json!({})).await;
+    let tests: Vec<&Value> = s["to_sign"]["would_stop"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| &w["test"])
+        .collect();
+    assert_eq!(tests, ["Life 1", "Life 2"], "{s}");
+    let e = c.refused("series.sign", sign_it(&s)).await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+    set_rows(&mut c, edited(rows)).await;
+    let s = c.ok("series.status", json!({})).await;
+    assert_eq!(s["to_sign"]["would_stop"], json!([]), "{s}");
+    sign_only(&mut c, &s).await;
+    c.ok("series.stop", json!({})).await;
+    b.assert_events(&c);
+}
+
+/// A stored model that cannot stand in for a test is known before anything is signed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_model_the_tests_cannot_start_from_is_said_before_the_first_signature() {
+    let b = Bench::new("ahead-model", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    // A gauge reads the other way round than when the model was measured.
+    let mut turned = rows();
+    turned[0]["polarity"] = json!("negative");
+    set_rows(&mut c, turned).await;
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(ahead[0]["reason"], "model_mismatch", "{ahead}");
+    assert_eq!(ahead[0]["test"], "Life 1", "{ahead}");
+    let e = c
+        .refused(
+            "series.sign",
+            json!({"digest": s["to_sign"]["digest"], "operator": PERSON}),
+        )
+        .await;
+    assert_eq!(e["reason"], "would_stop", "{e}");
+    set_rows(&mut c, rows()).await;
+    let s = c.ok("series.status", json!({})).await;
+    assert_eq!(s["to_sign"]["would_stop"], json!([]), "{s}");
 }
 
 /// Every module's own judgment of a run, in a series and out of one.
@@ -2051,6 +2155,13 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
         (
             with(&|p| p["tests"][0]["setup"]["schedule"]["full_level_s"] = json!(0)),
             "Life 1",
+        ),
+        (
+            // The pre-run check would stop the series before Life 3, so it is not built.
+            with(&|p| {
+                p["tests"][2]["setup"]["channels"]["controls"][0]["alarm_db"] = json!([7, 7]);
+            }),
+            "Life 3: Channel 1's alarm band is wider",
         ),
         (
             with(&|p| p["tests"][0]["conditions"]["lines"] = json!(90)),

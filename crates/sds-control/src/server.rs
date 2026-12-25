@@ -2855,13 +2855,25 @@ impl Service {
 
             "station.list" => self.station_list(params).await,
             "station.addresses" => self.station_addresses(conn, params).await,
-            "station.select" => self.station_select(conn, params).await,
+            "station.select" => {
+                let r = self.station_select(conn, params).await;
+                self.series_station_changed().await;
+                r
+            }
             "channels.get" => {
                 let inner = self.inner.lock().await;
                 Ok(inner.table.get(&inner.ctx()))
             }
-            "channels.set" => self.channels_set(conn, params).await,
-            "channels.apply" => self.channels_apply(conn, params).await,
+            "channels.set" => {
+                let r = self.channels_set(conn, params).await;
+                self.series_station_changed().await;
+                r
+            }
+            "channels.apply" => {
+                let r = self.channels_apply(conn, params).await;
+                self.series_station_changed().await;
+                r
+            }
 
             "random.arm" => {
                 MethodError::only_params(params, &["override_ack"])?;

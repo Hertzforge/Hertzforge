@@ -3,7 +3,7 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:042b5e59095c90f836a9f637a2f052cd7d59e10af81a04be9c8349111859c93a is read. Nothing is driven before the second signature."
+    "The stored model sha256:7ca8042e462298ad932171e8b995af502c5d6134efb745cf607d170ef49787b0 is read. Nothing is driven before the second signature."
   ],
   "tests": [
     {
@@ -331,6 +331,11 @@
     "Somebody asks for a stop.",
     "Nobody is in control when a step is due.",
     "A person does not sign."
+  ],
+  "later": [
+    "Whether the article still answers as its model says: the check before each test measures it.",
+    "Whether every gauge and drive works and stands clear of the noise: the same check measures it.",
+    "Whether the drive each test needs stays under its limits: it is predicted from the model before the second signature, and measured only as the test climbs."
   ],
   "agent": [
     "An agent may read the series and its record, judge a finished run, ask for a stop, and propose one of a stop's releases for a person to take or put aside.",

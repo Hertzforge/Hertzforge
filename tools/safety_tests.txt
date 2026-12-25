@@ -921,6 +921,8 @@ sds-control             tests/series_service.rs                a_test_does_not_r
 sds-control             tests/series_service.rs                a_signature_can_be_declined_and_a_series_put_down  authority  a series a person declined or put down drives nothing, and only a person does either
 sds-control             tests/series_service.rs                a_station_fault_during_a_test_stops_the_series_for_a_person  run-thread-failure  a station fault in a test of a series takes the drive to zero, and nothing plays until a person releases the series
 sds-control             tests/series_service.rs                an_earlier_hold_nobody_answered_stops_the_series_until_a_person_answers_it  authority  a hold a person never answered stops a series before its test is driven, and only a person's release answers it
+sds-control             tests/series_service.rs                what_would_stop_a_series_is_said_and_refuses_each_signature_until_it_is_put_right  arm-gate  a series the service already knows it will stop cannot be signed
+sds-control             tests/series_service.rs                a_stored_model_the_tests_cannot_start_from_is_said_before_the_first_signature  arm-gate  a series whose model cannot start a test cannot be signed
 
 # ------------------------------------------------------------ LAN-XI protocol
 hertzforge-lanxi-proto  src/scale.rs                          a_sample_is_worth_its_share_of_the_range_and_headroom    checked-input  a LAN-XI sample is worth its share of the input range, whichever form the scale factor takes

@@ -333,6 +333,7 @@
           "words": "The test skips its start-up schedule and engages at 6 dB under full level with the stored model, compares the response with the model there, and falls back to its own schedule if more than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads Current, on the unit the model was measured on, with the setup declared untouched by a person. The runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode above the one signed."
         }
       ],
+      "would_stop": [],
       "sheet": null,
       "not_shown": null
     },

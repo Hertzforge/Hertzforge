@@ -334,6 +334,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	nothing_to_sign: 'Nothing Waits for a Signature',
 	not_what_is_signed: 'Not What Was Shown',
 	not_shown: 'It Cannot Be Shown',
+	would_stop: 'The Series Would Stop',
 	same_person: 'Another Person Must Sign',
 	not_stopped: 'The Series Is Not Stopped',
 	not_offered: 'Not Offered Here',

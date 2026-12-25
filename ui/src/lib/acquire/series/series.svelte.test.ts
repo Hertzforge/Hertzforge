@@ -34,7 +34,7 @@ const sheet = (): SeriesSheet => JSON.parse(at('schema/golden/series_sheet.json'
 /** The status with what a person reads filled in by the service, as it is while a signature waits. */
 const read = (name: string): SeriesStatus => {
 	const s = golden<SeriesStatus>(name);
-	return { ...s, to_sign: { ...s.to_sign!, sheet: sheet(), not_shown: null } };
+	return { ...s, to_sign: { ...s.to_sign!, would_stop: [], sheet: sheet(), not_shown: null } };
 };
 const first = () => read('response_load');
 /** The sheet's tests under the names the golden's revisions have. */
@@ -313,6 +313,24 @@ describe('the first signature', () => {
 		good.series.setOperator('Robin Person');
 		good.series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;
 		expect(good.html()).toMatch(/aria-disabled="false"[^>]*data-testid="sign-act"/);
+	});
+
+	it('cannot be given to a series the service knows will stop, and names the test and why', async () => {
+		const s = first();
+		s.to_sign = { ...s.to_sign!, would_stop: [{ test: 'Life 1', reason: 'limit_scatter', message: 'The abort margin is too near.' }, { test: null, reason: 'model_not_the_one', message: 'It is another model.' }] };
+		const { series, html } = await board(s);
+		series.setOperator('Robin Person');
+		series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;
+		const listed = words(part(html(), 'sign-would-stop'));
+		expect(listed).toContain('Life 1: The abort margin is too near.');
+		expect(listed).toContain('The whole series: It is another model.');
+		expect(words(part(html(), 'sign-why'))).toContain('It would stop');
+		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
+		expect((await board(first())).html()).not.toContain('data-testid="sign-would-stop"');
+	});
+
+	it('says what only a measurement can tell', async () => {
+		expect(words(part((await board(first())).html(), 'sheet-later'))).toContain('the check before each test measures it');
 	});
 
 	it('can be declined, and the series put down', async () => {

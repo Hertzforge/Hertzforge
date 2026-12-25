@@ -3,10 +3,12 @@
 //! (`hertzforge-test-series/1`) and the tailoring policy
 //! (`hertzforge-tailoring-policy/2`). Whatever changes in them changes here.
 
+use super::runner::ModelReport;
 use super::tailored::Curve;
 use crate::judgment;
 use crate::mimo::model::Mode;
 use crate::sequence::{ConfirmStep, Problem};
+use hertzforge_article_model::header::Source;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -784,6 +786,26 @@ fn problem(step: Option<usize>, reason: &'static str, message: impl Into<String>
 }
 
 impl Given {
+    /// Why the model `m` is not the one this series runs with, a sentence each.
+    pub fn not_the_model(&self, m: &ModelReport) -> Vec<String> {
+        let mut why = Vec::new();
+        let other =
+            matches!(&self.model, ModelFrom::Stored { content_hash: h } if *h != m.content_hash);
+        if m.content_hash.is_empty() || other {
+            why.push("It is not the model the series was signed with.".to_owned());
+        }
+        if m.design != self.design {
+            why.push(format!(
+                "It is of design {}, and the series is for {}.",
+                m.design, self.design
+            ));
+        }
+        if m.source != Source::Sim {
+            why.push("Its source is not the series' (SIM).".to_owned());
+        }
+        why
+    }
+
     /// The terms this series is signed with, each with its words.
     pub fn terms(&self) -> Value {
         let term = |test: Option<&str>, name: &str, value: &str| {

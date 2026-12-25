@@ -658,6 +658,26 @@ fn unsaid(given: &Given) -> Vec<String> {
     out
 }
 
+/// What no judgment made before a measurement can tell, so a signature does not rest on it.
+fn later(given: &Given) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if matches!(given.model, ModelFrom::Find { .. }) {
+        out.push(
+            "What the model of the article is, and whether these tests can run from it: it is \
+             measured after the first signature.",
+        );
+    }
+    out.extend([
+        "Whether the article still answers as its model says: the check before each test \
+         measures it.",
+        "Whether every gauge and drive works and stands clear of the noise: the same check \
+         measures it.",
+        "Whether the drive each test needs stays under its limits: it is predicted from the \
+         model before the second signature, and measured only as the test climbs.",
+    ]);
+    out
+}
+
 /// The whole of what a person reads, around the tests' own sheets.
 pub fn whole(given: &Given, tests: Vec<Value>) -> Value {
     let model = match &given.model {
@@ -710,6 +730,7 @@ pub fn whole(given: &Given, tests: Vec<Value>) -> Value {
         "policy": policy(given),
         "gates": gates(),
         "stops": stops,
+        "later": later(given),
         "agent": AGENT,
         "unsaid": unsaid(given),
         "notes_are": NOTES,
