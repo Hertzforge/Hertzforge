@@ -1004,8 +1004,14 @@ try {
 	await until(h, 'the notice', (p) => tid(p, 'series-simulator-only').isVisible());
 	check("with a hardware station the board says Simulator Only, in the service's words", (await text(h, 'series-simulator-only')).includes('A series runs on the simulator only, and a hardware station is selected.'));
 	await takeControl(h);
-	await load(h, whole);
-	await h.waitForTimeout(1000);
+	const loads = tid(h, `series-load-${whole}`);
+	await loads.waitFor();
+	const simulatorOnly = 'A series runs on the simulator only, and a hardware station is selected.';
+	check(
+		'Load waits there, and says why in words',
+		(await loads.getAttribute('aria-disabled')) === 'true' && (await loads.getAttribute('title')) === simulatorOnly && (await text(h, 'series-load-why')) === simulatorOnly,
+		await text(h, 'series-load-why')
+	);
 	{
 		const c = await connect(at.people);
 		const held = await c.call('series.status');
@@ -1025,9 +1031,12 @@ try {
 
 stopAll();
 fs.rmSync(DATA_ROOT, { recursive: true, force: true });
-console.log(`${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots in ${SHOTS}`);
+const count = `${results.filter((r) => r.ok).length} of ${results.length} checks passed; ${shots.length} screenshots in ${SHOTS}`;
 if (failed) {
+	// The count holds only the checks that were reached, so a run a step ended early never reads as a pass.
 	console.error(failed);
+	console.log(`FAILED before its end: ${count}`);
 	process.exit(1);
 }
+console.log(count);
 process.exit(0);
