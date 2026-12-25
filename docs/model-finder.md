@@ -14,8 +14,9 @@ any other station (`docs/model-finder-service.md`). Its screens are described in
 In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
 must all be true before that changes, and none of them is yet:
 
-1. An over-test experiment is scored, its lines on time over a limit pass on two machines, and the
-   limit on the dose for an article with two states is stated here as a limit. (**Not met.** The experiment is
+1. An over-test experiment is scored, its lines on time over a limit pass, with a check that a disturbance
+   in the last bit does not change the outcomes, and the limit on the dose for an article with two states is
+   stated here as a limit. (**Not met.** The experiment is
    scored and one burst broke one of those lines on both machines: see The Over-Test Experiment. The dose is stated there.)
 2. The climb itself has passed on a bench, in an electrical loopback.
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
