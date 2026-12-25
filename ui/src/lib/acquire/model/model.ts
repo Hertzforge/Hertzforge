@@ -679,6 +679,11 @@ export function endedEarly(m: ModelStatus | null | undefined): 'limit_reached' |
 	return because.includes('limit_reached') ? 'limit_reached' : because.includes('over_prediction') ? 'over_prediction' : null;
 }
 
+/** Why a run that no check could judge plays no other burst. One held under a quiet test is not repeated. */
+export function noMoreBursts(m: Pick<ModelStatus, 'bursts'> | null | undefined): string {
+	return (m?.bursts.left ?? 0) > 0 ? 'Another check burst would read no better' : 'No check burst is left, and none could be judged';
+}
+
 /** The gauges of the test that no check reads, or null. */
 export function notCheckedWords(m: ModelStatus | null | undefined): string | null {
 	const g = m?.not_checked ?? [];

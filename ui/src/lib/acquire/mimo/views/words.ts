@@ -2,7 +2,7 @@
 
 import type { MimoPhase, MimoStatus } from '$lib/protocol/mimo';
 import { formatDb } from '$lib/viz/format';
-import { endedEarly, onlyEarlierHold } from '../../model/model';
+import { endedEarly, noMoreBursts, onlyEarlierHold } from '../../model/model';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
 	idle: 'Setup not applied',
@@ -44,7 +44,7 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 		case 'check_burst':
 			return { mark: 'identify', text: words, tone: 'info' };
 		case 'model_check':
-			if (s.model?.waiting === 'identify') return { mark: 'hold', text: 'Held: no check burst is left, and none could be judged', tone: 'warn' };
+			if (s.model?.waiting === 'identify') return { mark: 'hold', text: `Held: ${noMoreBursts(s.model).replace(/^./, (c) => c.toLowerCase())}`, tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && onlyEarlierHold(s.model)) return { mark: 'hold', text: s.model.hold?.because.includes('ledger_unusable') ? "Held: the record of the stored model's earlier checks cannot be used" : 'Held: an earlier check of the stored model was not acknowledged', tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && endedEarly(s.model)) return { mark: 'hold', text: endedEarly(s.model) === 'limit_reached' ? 'Held: a response reached a limit during the check' : 'Held: a response read far over what the stored model predicts', tone: 'warn' };
 			if (s.model?.waiting === 'acknowledge' && s.model.mode === 'compare') return { mark: 'hold', text: 'Held: a gauge disagrees with the stored model', tone: 'warn' };

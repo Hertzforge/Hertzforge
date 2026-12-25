@@ -24,6 +24,7 @@ import {
 	previewParams,
 	previewWhy,
 	nextWords,
+	noMoreBursts,
 	readModelDraft,
 	readRecent,
 	refusedWords,
@@ -287,7 +288,7 @@ export class StoredModel {
 			case 'acknowledge':
 				return 'The check of the stored model holds the run for a person. Stop the run, or go on with a reason.';
 			case 'identify':
-				return 'No check burst is left, and none could be judged. Let the run identify instead, or stop it.';
+				return `${noMoreBursts(this.status?.model)}. Let the run identify instead, or stop it.`;
 			default:
 				return 'The run holds for the check of the stored model. Nothing plays until it is run.';
 		}

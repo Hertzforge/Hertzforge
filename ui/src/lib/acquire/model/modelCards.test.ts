@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { answerOf, bannerWords, noMoreBursts, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -108,6 +108,11 @@ describe('Compare on a changed article', () => {
 
 describe('answering a hold', () => {
 	const next = { levels: [-12, -6, 0], manual: false, review: false };
+	it('never says that no burst is left beside a count of two left', () => {
+		expect(noMoreBursts(copy({ bursts: { played: 3, left: 0 } }))).toBe('No check burst is left, and none could be judged');
+		expect(noMoreBursts(copy({ bursts: { played: 1, left: 2 } }))).toBe('Another check burst would read no better');
+	});
+
 	it('says that the drive starts, at what, and where it ends', () => {
 		const a = answerOf(copy({ mode: 'step', waiting: 'acknowledge', hold: { ...MODEL.hold!, because: ['changed'] } as never }), next);
 		expect(a.then).toMatch(/^The drive starts as soon as you confirm: -12, -6, then 0 dB\./);

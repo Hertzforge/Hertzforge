@@ -22,6 +22,11 @@
 //    person: no other check is offered, and the service refuses one. Nobody answers.
 // 5. On the structure as it was, the preview and the load say a hold is open, and the run waits
 //    after a quiet reading too, until a reason is given; it then goes on.
+// 6. A model of two levels: the preview says both and the one read, and the quieter one asked for is
+//    the one read. The same structure reads Current by it.
+// 7. On the structure in noise the burst reads Not Judged, and nothing starts from the model.
+// 8. On the moved structure a person goes on with a name and a reason; the check after that run reads
+//    Changed against the model, and the finished run is not held by it.
 //
 // Screenshots (1,440 by 900, both themes): `<type>_<name>_<theme>.png`.
 
@@ -180,7 +185,7 @@ async function fill(locator, value) {
 }
 
 // ---- the structure, and the same with one resonance moved ---------------------------------------
-function structure(name, second) {
+function structure(name, second, noise_rms = 0.0005) {
 	const mode = (f_hz, drive_shape, output_shape, q = 25) => ({ f_hz, q, drive_shape, output_shape, response: 'acceleration' });
 	const text = JSON.stringify({
 		kind: 'modal',
@@ -189,11 +194,53 @@ function structure(name, second) {
 		drives: [{ dof: '5Z+', unit: 'V' }],
 		modes: [mode(180, [1], [0.8, 0.5]), mode(second, [0.8], [0.7, -0.9]), mode(1100, [0.9], [-0.5, 1])],
 		residual: [2, 1],
-		noise_rms: 0.0005
+		noise_rms
 	});
 	const file = path.join(DATA_ROOT, `${name}.json`);
 	fs.writeFileSync(file, text);
 	return { path: file, sha256: createHash('sha256').update(text).digest('hex') };
+}
+
+/** The stored model with a second level 6 dB under its own, as a model of several levels has. */
+function withQuieterLevel(from, to) {
+	const sha = (data) => `sha256:${createHash('sha256').update(data).digest('hex')}`;
+	const bits = (n) => {
+		const b = Buffer.alloc(8);
+		b.writeDoubleBE(n + 0);
+		return b.toString('hex');
+	};
+	const canonical = (v) => {
+		if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+		if (typeof v === 'number') return `#${bits(v)}`;
+		if (v === null || typeof v !== 'object') return JSON.stringify(v);
+		return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+	};
+	const header = JSON.parse(fs.readFileSync(path.join(from, 'model.json'), 'utf-8'));
+	const parts = [fs.readFileSync(path.join(from, header.binary.file))];
+	let at = parts[0].length;
+	const level = structuredClone(header.levels[0]);
+	for (const name of ['response', 'drive', 'cross']) {
+		const block = level.random.matrices[name];
+		const quiet = Buffer.from(parts[0].subarray(block.offset, block.offset + block.length));
+		for (let i = 0; i < quiet.length; i += 8) quiet.writeDoubleLE(quiet.readDoubleLE(i) / 4, i);
+		const gap = Buffer.alloc((8 - (at % 8)) % 8);
+		parts.push(gap, quiet);
+		block.offset = at + gap.length;
+		at = block.offset + quiet.length;
+	}
+	level.reached.gauges = level.reached.gauges.map((g) => (g === null ? null : g / 2));
+	level.reached.overall_db -= 20 * Math.log10(2);
+	level.drive_rms_v = level.drive_rms_v.map((v) => v / 2);
+	delete level.asked_db;
+	header.levels.push(level);
+	const binary = Buffer.concat(parts);
+	header.binary.bytes = binary.length;
+	header.binary.sha256 = sha(binary);
+	delete header.content_hash;
+	header.content_hash = sha(canonical(header));
+	fs.mkdirSync(to);
+	fs.writeFileSync(path.join(to, header.binary.file), binary);
+	fs.writeFileSync(path.join(to, 'model.json'), JSON.stringify(header));
 }
 
 const row = (index, role, node, direction) => ({
@@ -329,9 +376,9 @@ async function startToCheck(p) {
 }
 
 /** Play the check of a run that then waits for a person: the reading stays on the screen. */
-async function runCheck(p) {
+async function runCheck(p, ms = 120_000) {
 	await tid(p, 'model-check-go').click();
-	await until(p, 'the reading', async () => (await tid(p, 'model-check').isVisible()) && (await attr(p, 'model-check', 'data-verdict')) !== '', 120_000);
+	await until(p, 'the reading', async () => (await tid(p, 'model-check').isVisible()) && (await attr(p, 'model-check', 'data-verdict')) !== '', ms);
 }
 
 /** The check's page, which a check opens for itself. */
@@ -565,6 +612,64 @@ try {
 	check('the reason is kept with the run', (await text(a, 'model-acknowledged')).includes('The mass was taken off again'));
 	await shot(a, 'acknowledged');
 	await stop(a);
+
+	// ---- 6: a model of several levels ---------------------------------------------------------------
+	const several = path.join(DATA_ROOT, 'bracket-two-levels');
+	withQuieterLevel(MODEL, several);
+	await card(a);
+	await fill(tid(a, 'model-path'), several);
+	await preview(a);
+	const levels = (await text(a, 'model-levels')).match(/-?\d+\.\d/g).map(Number);
+	check('every level of the model is said, and the one that is read', levels.length === 3 && Math.abs(levels[0] - levels[1] - 6) < 0.2 && levels[2] === levels[0], await text(a, 'model-levels'));
+	await tid(a, 'model-levels').scrollIntoViewIfNeeded();
+	await shot(a, 'card_levels');
+	await untouched(a);
+	await tid(a, 'model-level-off').uncheck();
+	await fill(tid(a, 'model-level'), String(levels[1]));
+	await load(a, 'Step');
+	const report = await text(a, 'model-report');
+	check('the level asked for is the one that is read', report.includes(`Level 2 of 2, the nearest to ${levels[1]} dB`), report.match(/Level read.{0,40}/)?.[0]);
+	await startToCheck(a);
+	await tid(a, 'model-check-go').click();
+	await until(a, 'the run going on from the quieter level', goesOn, 180_000);
+	await showCheck(a);
+	check('the same structure reads Current by its quieter level too', (await attr(a, 'model-check', 'data-verdict')) === 'current', await text(a, 'model-message'));
+	await shot(a, 'check_quieter_level');
+	await stop(a);
+	await leave(a);
+
+	// ---- 7: a response lost in noise ------------------------------------------------------------------
+	await station(servicePort, structure('bracket-noisy', 420, 0.3));
+	a = await openScreen(ctx, URL_);
+	await card(a);
+	await fill(tid(a, 'model-path'), MODEL);
+	await tid(a, 'model-level-off').check();
+	await untouched(a);
+	await load(a, 'Step');
+	await startToCheck(a);
+	// It is played once more before the run holds.
+	await runCheck(a, 300_000);
+	check('a burst lost in noise is Not Judged, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_burst' && /Not Judged \(Burst\)/.test(await text(a, 'model-verdict')), `${await text(a, 'model-verdict')}: ${await text(a, 'model-message')}`);
+	check('and nothing starts from the model', ['check', 'identify'].includes(await waiting(a)) && (await run(a)) === 'review', await waiting(a));
+	await shot(a, 'check_not_judged');
+	await stop(a);
+	await leave(a);
+
+	// ---- 8: a person goes on past a change, which is still there after the run --------------------------
+	await station(servicePort, structure('bracket-moved-again', 445));
+	a = await openScreen(ctx, URL_);
+	await card(a);
+	await untouched(a);
+	await tid(a, 'model-check-after').check({ force: true });
+	await load(a, 'Step');
+	await startToCheck(a);
+	await runCheck(a);
+	await goOn(a, 'The added mass is meant to be there');
+	await finished(a);
+	await showCheck(a);
+	check('the check after the run reads Changed against the model', (await attr(a, 'model-check', 'data-verdict')) === 'changed' && (await tid(a, 'model-against-before').isVisible()), `${await text(a, 'model-verdict')}: ${await text(a, 'model-message')}; ${await text(a, 'model-against-before')}`);
+	check('and the run that was finished is not held by it', !(await tid(a, 'model-acknowledge').isVisible()) && (await run(a)) === 'finished');
+	await shot(a, 'check_after_changed');
 	await leave(a);
 } catch (e) {
 	failed = e;

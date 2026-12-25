@@ -173,7 +173,7 @@
 		{/if}
 
 		{#if spent}
-			<div class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><p><strong data-testid="model-hold">No check burst is left: {because}.</strong> Stop the run and find out why the check gives no verdict, or let the run identify as it always does: the model is then only compared with what it finds.</p></div>
+			<div class="aq-notice warn aq-small" role="alert" data-testid="model-spent"><p><strong data-testid="model-hold">{m.bursts.left > 0 ? 'Another check burst would read no better' : 'No check burst is left'}: {because}.</strong> Stop the run and find out why the check gives no verdict, or let the run identify as it always does: the model is then only compared with what it finds.</p></div>
 		{:else if blocked}
 			<div class="aq-notice warn aq-small" role="alert" data-testid="model-blocked"><p><strong data-testid="model-hold">The run is held: {because}.</strong> {early === 'limit_reached' ? 'Look at that gauge, the setup and the limit before another burst.' : early ? 'Check the sensitivity in the channel table first, then the cable and the mounting of that gauge.' : earlierOnly ? 'Find out what the earlier holds were about before this run goes on.' : apart ? 'Look at that gauge first: its cable, its mounting and which way round it is.' : 'Look at the article, its fixture and the gauges first.'} Nothing is driven while the run holds.</p></div>
 		{:else if holding && setupFault}

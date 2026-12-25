@@ -552,7 +552,9 @@ describe('the words of a stored model', () => {
 		expect(at('model_check', 'check')).toEqual({ mark: 'hold', text: 'Held for the check of the stored model', tone: 'info' });
 		expect(at('model_check', 'acknowledge')).toEqual({ mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' });
 		expect(at('check_burst', null).mark).toBe('identify');
-		expect(at('model_check', 'identify').text).toMatch(/no check burst is left/);
+		const spent = (left: number) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: fresh({ waiting: 'identify', bursts: { played: 3 - left, left } }) } as MimoStatus).text;
+		expect(spent(0)).toBe('Held: no check burst is left, and none could be judged');
+		expect(spent(2)).toBe('Held: another check burst would read no better');
 		// Held only for what an earlier run left open, nothing is said to have changed.
 		const hold = (because: MimoModelHoldReason[]) => fresh({ waiting: 'acknowledge', hold: { because, message: 'Held.', recorded: true } });
 		const words = (because: MimoModelHoldReason[]) => mimoLevelStatus({ state: 'review', phase: 'model_check', model: hold(because) } as MimoStatus).text;

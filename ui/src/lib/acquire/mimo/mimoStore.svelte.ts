@@ -64,6 +64,7 @@ import {
 	type MimoSection,
 	type ReferenceMethod
 } from './mimoSetup';
+import { noMoreBursts } from '../model/model';
 import { StoredModel, type ModelHost } from '../model/storedModel.svelte';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo.setup.v1';
@@ -451,7 +452,7 @@ export class MimoState {
 					? s.model?.waiting === 'acknowledge'
 						? 'The check of the stored model holds the run for a person. Give a reason on the Predict page, or stop the run.'
 						: s.model?.waiting === 'identify'
-						? 'No check burst is left, and none could be judged. Let the run identify instead on the Predict page, or stop it.'
+						? `${noMoreBursts(this.status?.model)}. Let the run identify instead on the Predict page, or stop it.`
 						: 'The run holds for the check of the stored model. Run it on the Predict page.'
 				: s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
 					? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
