@@ -370,6 +370,14 @@ fn hal_err(e: HalError) -> TwrError {
     TwrError::Play(e.to_string())
 }
 
+/// What a trip says besides, when the station it stopped did not stop cleanly; the trip is
+/// still what ended the play.
+fn not_stopped(stopped: Result<(), HalError>) -> String {
+    stopped.err().map_or_else(String::new, |e| {
+        format!(" (and the station did not stop cleanly: {e})")
+    })
+}
+
 /// Default quiet frames appended AFTER each record so the plant rings down
 /// before the next play begins (the between-plays half; the grid's own pads
 /// handle ring-down WITHIN a play).
@@ -1143,23 +1151,22 @@ impl<B: Backend> BackendReferencePlayer<B> {
         if let Some(o) =
             overload.filter(|_| matches!(played, Ok(_) | Err(StreamError::Cancelled { .. })))
         {
-            stopped.map_err(hal_err)?;
             self.overload = Some(o);
-            return Err(TwrError::Aborted(o.to_string()));
+            return Err(TwrError::Aborted(format!("{o}{}", not_stopped(stopped))));
         }
         match played {
             Err(StreamError::Cancelled { .. }) if tripped.is_some() => {
-                stopped.map_err(hal_err)?;
+                let stopped = not_stopped(stopped);
                 let t = tripped.expect("checked");
                 self.watch_trip = Some(t);
                 if let Some(Loudness { rms, .. }) = t.read {
                     return Err(TwrError::Aborted(format!(
-                        "response rms {rms:.4} over the limit during the play"
+                        "response rms {rms:.4} over the limit during the play{stopped}"
                     )));
                 }
                 return Err(TwrError::Aborted(format!(
                     "response envelope abort during the play: |error| over the abort band for \
-                     {} consecutive samples (at sample {})",
+                     {} consecutive samples (at sample {}){stopped}",
                     t.samples, t.at_sample
                 )));
             }

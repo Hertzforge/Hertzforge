@@ -104,6 +104,45 @@ pub trait RunLog {
     fn line(&self, kind: &'static str, text: String, data: Option<Value>);
 }
 
+/// What a step of a check burst came to, as the module's controller says it.
+pub enum Part<E> {
+    /// The burst is over, and this is its result.
+    Over(E),
+    /// A protection of the test ended the run.
+    Tripped,
+    /// There is more to play.
+    On,
+    /// The step failed, in words. A stop or an abort that reached the station is one.
+    Failed(String),
+}
+
+/// What the run does with it.
+pub enum Do<E> {
+    /// Judge the result and write it down ([`Seat::over`]), whoever asks for the run's end.
+    Judge(E),
+    /// End the run by its trip, whoever asks for its end.
+    Trip,
+    /// End the run as it was asked to.
+    Leave,
+    On,
+    Fail(String),
+}
+
+impl<E> Part<E> {
+    /// The order is the same in every module: a result and a trip come before a stop or an
+    /// abort that arrived with them (`leaving`), so neither can take a hold away. Nothing is
+    /// driven while a result is judged: the burst ended before it was given.
+    pub fn then(self, leaving: bool) -> Do<E> {
+        match self {
+            Part::Over(end) => Do::Judge(end),
+            Part::Tripped => Do::Trip,
+            Part::On | Part::Failed(_) if leaving => Do::Leave,
+            Part::On => Do::On,
+            Part::Failed(words) => Do::Fail(words),
+        }
+    }
+}
+
 /// What the run does after a burst.
 pub enum Next {
     /// Take the model by this burst.
@@ -114,6 +153,8 @@ pub enum Next {
     Wait,
     /// It was the check after the run, and the run is over.
     Done,
+    /// The reading is written, and the run ends as it was asked to while the burst played.
+    Leave,
 }
 
 /// What a person's acknowledgment lets the run do.
@@ -368,15 +409,6 @@ impl Seat {
         }
     }
 
-    /// The burst after the run was cut short after `driven_s` seconds; nothing of it is kept.
-    pub fn after_not_played(&mut self, driven_s: f64) {
-        if let Some(m) = self.model.as_mut() {
-            m.cut_short(driven_s);
-            m.hold.not_played();
-            m.plays(None);
-        }
-    }
-
     /// Whether the burst that is playing is the one after the run.
     pub fn checking_after(&self) -> bool {
         let m = self.model.as_ref();
@@ -414,16 +446,22 @@ impl Seat {
         ))
     }
 
-    /// Judge a burst that is over and write it down.
-    pub fn over(&mut self, end: BurstEnd, log: &dyn RunLog) -> Next {
+    /// Judge a burst that is over and write it down. `leaving`: a stop or an abort has been
+    /// asked for, so nothing more is played and the model is not taken.
+    pub fn over(&mut self, end: BurstEnd, leaving: bool, log: &dyn RunLog) -> Next {
         let (Some(m), Some(run)) = (self.model.as_mut(), self.armed.as_ref()) else {
-            return Next::Wait;
+            return if leaving { Next::Leave } else { Next::Wait };
         };
+        if leaving {
+            m.leave();
+        }
         let ended = Instant::now();
         let after = m.hold.checking_after();
         let recorded = match &end {
             BurstEnd::Recorded(b) => Some(b.clone()),
-            BurstEnd::OverPrediction { .. } | BurstEnd::LimitReached { .. } => None,
+            BurstEnd::OverPrediction { .. }
+            | BurstEnd::LimitReached { .. }
+            | BurstEnd::Unread { .. } => None,
         };
         let (burst, take) = match end {
             BurstEnd::Recorded(b) => (Burst::Measured(Measured::of_burst(&b)), Some(b)),
@@ -472,6 +510,25 @@ impl Seat {
                 };
                 (Burst::Over(finding, exposure, peaks), None)
             }
+            BurstEnd::Unread {
+                why,
+                drive_rms,
+                response_rms,
+                drive_peak,
+                response_peak,
+                seconds,
+            } => {
+                let exposure = Exposure {
+                    seconds,
+                    drive_rms: vec![drive_rms],
+                    response_rms,
+                };
+                let peaks = Peaks {
+                    drive: vec![drive_peak],
+                    response: response_peak,
+                };
+                (Burst::Unread(why.into(), exposure, peaks), None)
+            }
         };
         match m.over(burst, take, run) {
             Decision::Take(b) => Next::Take(b),
@@ -504,7 +561,7 @@ impl Seat {
                 }
                 let shown = m.write(&out, run);
                 let seq = shown.as_ref().and_then(|w| w.shown["ledger_seq"].as_u64());
-                if let (Some(burst), Some(seq)) = (recorded, seq) {
+                if let (Some(burst), Some(seq), false) = (recorded, seq, leaving) {
                     if let Some((verdict, at_unix)) = m.last_verdict(seq) {
                         let kept = Kept {
                             burst,
@@ -522,7 +579,9 @@ impl Seat {
                     }
                 }
                 written(shown, log);
-                if after {
+                if leaving {
+                    Next::Leave
+                } else if after {
                     Next::Done
                 } else {
                     Next::Wait
@@ -645,14 +704,19 @@ impl Seat {
         }
     }
 
-    /// The run has ended. `driven_s` is what the last burst begun has driven, for a run that
-    /// ended while it played.
-    pub fn ended(&mut self, driven_s: f64) {
-        if let Some(m) = self.model.as_mut() {
-            m.cut_short(driven_s);
-            m.hold.ended();
-            m.plays(None);
+    /// The run has ended, and nothing is driven. `driven_s` is what the last burst begun has
+    /// driven, for a run that ended while it played. Answers what the run's end says of the
+    /// check, to be added to its words; empty when there is nothing.
+    pub fn ended(&mut self, driven_s: f64, log: &dyn RunLog) -> String {
+        let Some(m) = self.model.as_mut() else {
+            return String::new();
+        };
+        if let Some(run) = self.armed.as_ref() {
+            written(m.cut_short(driven_s, run), log);
         }
+        m.hold.ended();
+        m.plays(None);
+        m.leaves()
     }
 }
 

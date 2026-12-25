@@ -10,7 +10,7 @@
 
 use super::live::Ladder;
 use super::run::{lag_of, Ident, LimitCtl, Played, Runtime, MAX_LAG_S};
-use super::status::{MixedEventKind, MixedOutcome, MixedPhase, MixedState};
+use super::status::{MixedEventKind, MixedOutcome, MixedPhase, MixedState, MixedTripKind};
 use super::{MixedError, MixedService};
 use crate::{line_grid, MixedConfig};
 use hertzforge_dsp::check_burst::*;
@@ -57,6 +57,45 @@ pub(super) struct LimitWatch {
     band: (usize, usize),
     df: f64,
     pub(super) reached: Option<BurstLimit>,
+    /// What had been read when it was.
+    pub(super) read: Option<CutAt>,
+}
+
+/// The records of a burst up to where a limit was reached: the drive, then the model's
+/// channels.
+pub(super) struct CutAt {
+    drive_rms: f64,
+    drive_peak: f64,
+    response_rms: Vec<f64>,
+    response_peak: Vec<f64>,
+}
+
+impl Runtime {
+    pub(super) fn cut_at(
+        &self,
+        drive: &[f64],
+        controls: &[Vec<f64>],
+        limits: &[Vec<f64>],
+        monitors: &[Vec<f64>],
+    ) -> CutAt {
+        let channels = self.model_channels();
+        let first_monitor = channels.len() - monitors.len();
+        let of = |(k, c): (usize, &u32)| match self.controls.iter().position(|k| k == c) {
+            Some(i) => &controls[i][..],
+            None if k >= first_monitor => &monitors[k - first_monitor][..],
+            None => {
+                let i = self.limits.iter().position(|l| l.channel_index == *c);
+                i.map_or(&[][..], |i| &limits[i][..])
+            }
+        };
+        let records: Vec<&[f64]> = channels.iter().enumerate().map(of).collect();
+        CutAt {
+            drive_rms: record_rms(drive),
+            drive_peak: peak_of(drive),
+            response_rms: records.iter().map(|r| record_rms(r)).collect(),
+            response_peak: records.iter().map(|r| peak_of(r)).collect(),
+        }
+    }
 }
 
 impl LimitWatch {
@@ -219,6 +258,7 @@ impl Runtime {
             band: self.band,
             df: self.df,
             reached: None,
+            read: None,
         }
     }
 
@@ -473,7 +513,19 @@ impl MixedService {
         let played = rt.play_noise(run.vrms * gain, hops, &cancel, None, Some(&mut watch));
         run.seconds += (rt.step.frames - from) as f64 / rt.fs;
         self.burst_s = run.seconds;
+        let seconds = run.seconds;
+        let limited = watch.reached.zip(watch.read);
+        let limited = limited.map(|(limit, read)| BurstEnd::LimitReached {
+            limit,
+            drive_rms: read.drive_rms,
+            response_rms: read.response_rms,
+            drive_peak: read.drive_peak,
+            response_peak: read.response_peak,
+            seconds,
+        });
         if let Some(t) = rt.take_step_trip() {
+            // The station came down by an abort, or a fault, after a limit was reached.
+            let limited = limited.filter(|_| matches!(t.kind, MixedTripKind::Station { .. }));
             let part = t.part.map(|i| self.cfg.parts[i].id.clone());
             self.latch_trip(t.kind, part);
             if let Some(rt) = self.rt.as_mut() {
@@ -481,7 +533,7 @@ impl MixedService {
             }
             self.outcome = Some(MixedOutcome::Aborted);
             self.set_state(MixedState::Aborted);
-            return Ok(None);
+            return Ok(limited);
         }
         let played = match played {
             Ok(p) => p,
@@ -492,26 +544,8 @@ impl MixedService {
             }
         };
         let rt = self.rt.as_mut().ok_or_else(|| blocked("not armed"))?;
-        if let Some(limit) = watch.reached {
-            let channels = rt.model_channels();
-            let monitors = channels.len() - played.monitors.len();
-            let of = |(k, c): (usize, &u32)| match rt.controls.iter().position(|k| k == c) {
-                Some(i) => &played.controls[i][..],
-                None if k >= monitors => &played.monitors[k - monitors][..],
-                None => {
-                    let i = rt.limits.iter().position(|l| l.channel_index == *c);
-                    i.map_or(&[][..], |i| &played.limits[i][..])
-                }
-            };
-            let records: Vec<&[f64]> = channels.iter().enumerate().map(of).collect();
-            return Ok(Some(BurstEnd::LimitReached {
-                limit,
-                drive_rms: record_rms(&played.drive),
-                response_rms: records.iter().map(|r| record_rms(r)).collect(),
-                drive_peak: peak_of(&played.drive),
-                response_peak: records.iter().map(|r| peak_of(r)).collect(),
-                seconds: run.seconds,
-            }));
+        if limited.is_some() {
+            return Ok(limited);
         }
         let lag = lag_of(
             &played.drive,

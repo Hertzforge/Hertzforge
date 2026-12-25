@@ -9,7 +9,7 @@
 
 use crate::mimo::holds::{Before, Holds};
 use crate::mimo::model::{
-    answered, carried, closes_json, comparison_json, full_path, ledger_json, ledger_path,
+    action, answered, carried, closes_json, comparison_json, full_path, ledger_json, ledger_path,
     read_ledger, real_folder, record, set_aside, standing, turned, waiting_gate, ArmedRun,
     CheckResult, Exposure, Judged, LoadRequest, Mode as WireMode, Standing, Stated,
 };
@@ -46,11 +46,15 @@ mod refreshed;
 mod seat;
 mod store;
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod fault_injection;
+
 pub use burst::{BurstPlan, Bursts, Peaks};
 pub use desk::{CheckDesk, Kept, RECENT_CHECK};
 pub use seat::{
-    as_model, no_model, not_acknowledged, not_begun, not_taken, refusal, renewed, Armed, GoOn,
-    ModelCmd, ModelSlot, Next, Programmed, RunLog, Seat, Signed, BEGUN, LOAD_NOT_NOW,
+    as_model, no_model, not_acknowledged, not_begun, not_taken, refusal, renewed, Armed, Do, GoOn,
+    ModelCmd, ModelSlot, Next, Part, Programmed, RunLog, Seat, Signed, BEGUN, LOAD_NOT_NOW,
 };
 pub use store::{
     incomplete, not_written, one_drive, preview, response_of, store, InFront, OneDrive, Own,
@@ -1255,6 +1259,8 @@ pub enum Burst {
     Measured(Measured),
     /// A response read far over the model's prediction and ended it.
     Over(Finding, Exposure, Peaks),
+    /// It was played to its end and cannot be read, for this reason.
+    Unread(String, Exposure, Peaks),
 }
 
 /// A check written down: what the run says of it, and what kept the ledger from it.
@@ -1285,8 +1291,6 @@ pub struct ModelRun<B> {
     beside: Map<String, Value>,
     /// The comparisons of a start at level.
     starts: Vec<Value>,
-    /// What bursts that were cut short drove, seconds. No check holds it.
-    cut_short_s: f64,
     /// Who gave the last word, as they signed it.
     signed: Option<Signed>,
     answer: Option<Answered>,
@@ -1294,6 +1298,8 @@ pub struct ModelRun<B> {
     /// what is said of it when it is not in both.
     recorded: bool,
     unrecorded: String,
+    /// This run left a hold that no person has answered.
+    open: bool,
 }
 
 /// A person's word on the holds there were, as it was kept.
@@ -1335,10 +1341,10 @@ impl<B> ModelRun<B> {
             answer: None,
             recorded: true,
             unrecorded: String::new(),
+            open: false,
             signed: None,
             beside: Map::new(),
             starts: Vec::new(),
-            cut_short_s: 0.0,
         }
     }
 
@@ -1417,6 +1423,11 @@ impl<B> ModelRun<B> {
                 let why = finding.note.clone();
                 r.judgment.sorting = vec![finding];
                 (r, exposure, why, None)
+            }
+            Burst::Unread(why, exposure, peaks) => {
+                self.peaks = Some(peaks);
+                let r = self.loaded.not_judged(Verdict::NotJudgedBurst);
+                (r, exposure, None, Some(why))
             }
         };
         let earlier = self.loaded.earlier_hold(&run.run_uid);
@@ -1520,6 +1531,7 @@ impl<B> ModelRun<B> {
         if !matches!(released, Released::Take(_)) {
             answer.before = None;
         }
+        self.open = false;
         self.signed = Some(by.clone());
         self.answer = Some(answer);
         Ok(released)
@@ -1530,8 +1542,11 @@ impl<B> ModelRun<B> {
     pub fn take_back(&mut self) -> Result<(), String> {
         let answer = self.answer.take();
         match answer.and_then(|a| a.before) {
-            Some(before) => Holds::put_back(&before)
-                .map_err(|e| format!("The service's register of holds was not written: {e}")),
+            Some(before) => {
+                self.open = true;
+                Holds::put_back(&before)
+                    .map_err(|e| format!("The service's register of holds was not written: {e}"))
+            }
             None => Ok(()),
         }
     }
@@ -1728,6 +1743,7 @@ impl<B> ModelRun<B> {
             _ => None,
         };
         self.recorded = kept.anywhere();
+        self.open |= kept.register.is_some();
         self.unrecorded = if seq.is_some() {
             String::new()
         } else if self.recorded {
@@ -1736,7 +1752,8 @@ impl<B> ModelRun<B> {
                 .into()
         } else if kept.register.is_some() {
             " The hold could not be recorded, in the model's ledger or in the service's register \
-             of holds, and nothing starts from a stored model until it can be."
+             of holds. Until it can be, nothing starts from a stored model and nothing is driven \
+             on these channels. The service keeps it only while it runs."
                 .into()
         } else {
             " This could not be recorded in the model's ledger.".into()
@@ -1755,11 +1772,61 @@ impl<B> ModelRun<B> {
         })
     }
 
-    /// The burst that is playing, if one is, was cut short after `driven_s` seconds.
-    pub fn cut_short(&mut self, driven_s: f64) {
-        if self.hold.state() == State::Checking {
-            self.cut_short_s += driven_s;
+    /// A stop or an abort has been asked for: see [`Hold::leave`].
+    pub fn leave(&mut self) {
+        self.hold.leave();
+    }
+
+    /// The burst that is playing, if one is, was ended after `driven_s` seconds, before it
+    /// was read. It drove the test article all the same, so that is written down: the record
+    /// and the ledger say that nothing is known from it. The drive is at zero by now.
+    pub fn cut_short(&mut self, driven_s: f64, run: &ArmedRun) -> Option<Written> {
+        self.playing = Value::Null;
+        if self.hold.state() != State::Checking {
+            return None;
         }
+        let after = self.hold.checking_after();
+        self.hold.not_played();
+        if driven_s <= 0.0 {
+            return None;
+        }
+        let exposure = Exposure {
+            seconds: driven_s,
+            drive_rms: Vec::new(),
+            response_rms: Vec::new(),
+        };
+        self.last = Some((self.loaded.not_judged(Verdict::NotJudgedBurst), exposure));
+        self.peaks = None;
+        let words = "the burst was ended before it was read, so nothing is known from it";
+        let out = Outcome {
+            kind: if after {
+                CheckKind::AfterTest
+            } else {
+                CheckKind::BeforeTest
+            },
+            action: Action {
+                note: Some(words.into()),
+                ..action(ActionKind::Recorded)
+            },
+            repeat: false,
+            message: format!(
+                "The check burst was ended after {driven_s:.1} s, before it was read. What the \
+                 test article did in it was not judged."
+            ),
+        };
+        self.write(&out, run)
+    }
+
+    /// What the run's end says of a hold it leaves behind; empty when it leaves none.
+    pub fn leaves(&self) -> String {
+        if !self.open {
+            return String::new();
+        }
+        format!(
+            " Its check of the stored model leaves a hold: the next run on this setup that would \
+             use a stored model waits until a person acknowledges it with a reason.{}",
+            self.unrecorded
+        )
     }
 
     /// Show `value` beside the check that is written next.
@@ -1806,7 +1873,7 @@ impl<B> ModelRun<B> {
         }));
         v["bursts"] = json!({"played": played, "left": left});
         v["playing"] = self.playing.clone();
-        v["check_seconds"] = json!(self.cut_short_s + seconds.sum::<f64>());
+        v["check_seconds"] = json!(seconds.sum::<f64>());
         v["checks"] = Value::from(self.checks.clone());
         let by = self.hold.acknowledged().zip(self.signed.as_ref());
         v["acknowledged"] = json!(by.map(|((_, reason), by)| json!({

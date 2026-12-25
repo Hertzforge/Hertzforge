@@ -688,6 +688,8 @@ pub struct BoundaryTrace {
 pub struct SegmentResult {
     /// Interleaved per-input-channel response (`n_ch` per frame).
     pub interleaved: Vec<f64>,
+    /// Frames read, with the block a protection cut it at, which is not in `interleaved`.
+    pub frames_in: u64,
     /// Number of input channels in the interleave.
     pub n_ch: usize,
     /// Peak absolute drive sample emitted, over every output.
@@ -1638,6 +1640,7 @@ impl PlantLoop {
         };
         SegmentResult {
             interleaved: Vec::new(),
+            frames_in: 0,
             n_ch: self.n_ch,
             drive_peak: 0.0,
             drive_peaks: vec![0.0; self.n_out],
@@ -1809,6 +1812,7 @@ impl PlantLoop {
                 let drive_peak = step.drive_peak();
                 return SegmentResult {
                     interleaved: step.interleaved,
+                    frames_in: report.frames_in,
                     n_ch: self.n_ch,
                     drive_peak,
                     drive_peaks: step.drive_peaks,
@@ -1854,6 +1858,7 @@ impl PlantLoop {
             let drive_peak = step.drive_peak();
             return SegmentResult {
                 interleaved: step.interleaved,
+                frames_in: report.frames_in,
                 n_ch: self.n_ch,
                 drive_peak,
                 drive_peaks: step.drive_peaks,

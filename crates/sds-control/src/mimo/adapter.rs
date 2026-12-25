@@ -46,7 +46,7 @@ use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord
 use crate::sim_pace::Pace;
 use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
-use crate::stored_model::{self, Loaded, Signed, TestSetup};
+use crate::stored_model::{self, Do, Loaded, Part, Signed, TestSetup};
 use crate::table::{Item, Report};
 use crate::views::Role;
 use hertzforge_article_model::hold::{self, Decision, Released};
@@ -2356,8 +2356,10 @@ impl Actor {
         if self.svc.is_some() {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
         }
+        let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         self.svc = None;
         self.lock = None;
+        self.burst_ended(None, driven_s);
     }
 
     /// Call the service, contained. A panic ends the run: the station signal goes to
@@ -2374,9 +2376,12 @@ impl Actor {
             Ok(v) => Ok(Some(v)),
             Err(_) => {
                 self.shared.signal.store(ABORT, Ordering::SeqCst);
+                let trip = (self.svc.as_ref()).and_then(|s| s.trip().map(|t| t.kind.words()));
+                let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
                 let svc = self.svc.take();
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(svc)));
                 self.lock = None;
+                self.burst_ended(trip.as_deref(), driven_s);
                 self.finish_now(
                     "fault",
                     "The run failed while computing; the drive was taken to zero.".into(),
@@ -3432,28 +3437,45 @@ impl Actor {
             Ok(Some(r)) => r,
             _ => return,
         };
-        match r {
-            Ok(Some(end)) => self.burst_over(end),
-            Ok(None) => {
+        let mut failed = None;
+        let aborted = self.svc_state() == Some(MimoState::Aborted);
+        let came = match r {
+            Ok(Some(end)) => Part::Over(end),
+            _ if aborted && self.svc.as_ref().is_some_and(|s| s.trip().is_some()) => Part::Tripped,
+            Ok(None) if aborted => Part::Failed("the station ended the burst".into()),
+            Ok(None) => Part::On,
+            Err(e) => {
+                let words = e.to_string();
+                failed = Some(e);
+                Part::Failed(words)
+            }
+        };
+        #[cfg(debug_assertions)]
+        {
+            let after = self.model.as_ref().is_some_and(|m| m.hold.checking_after());
+            let run = lock(&self.shared.armed).clone();
+            stored_model::fault_injection::at(&self.setup.title, run.as_ref(), after, &came);
+        }
+        match came.then(self.leaving()) {
+            Do::Judge(end) => self.burst_over(end),
+            Do::Trip => self.finish_from_service(),
+            Do::Leave => self.leave(),
+            Do::On => {
                 let now = self.svc.as_ref().and_then(|s| s.burst_now());
                 if let (Some(m), Some(now)) = (self.model.as_mut(), now) {
                     m.plays(Some(&now));
                 }
-                if self.svc_state().is_some_and(|s| s == MimoState::Aborted) {
-                    self.finish_from_service();
+            }
+            Do::Fail(words) => {
+                if self.svc_state() == Some(MimoState::Stopped) {
+                    // The run itself had completed.
+                    self.shared.log_line(
+                        "model",
+                        format!("the check after the run was not finished: {words}"),
+                    );
+                } else if let Some(e) = failed {
+                    self.after_error(e);
                 }
-            }
-            Err(e) if self.svc_state() == Some(MimoState::Stopped) => {
-                // The run itself had completed.
-                self.shared.log_line(
-                    "model",
-                    format!("the check after the run was not finished: {e}"),
-                );
-                self.after_not_played();
-                self.finish_from_service();
-            }
-            Err(e) => {
-                self.after_error(e);
                 if self.svc_state().is_some_and(|s| s.is_terminal()) {
                     self.finish_from_service();
                 }
@@ -3461,14 +3483,22 @@ impl Actor {
         }
     }
 
-    /// The burst after the run could not be begun or finished.
-    fn after_not_played(&mut self) {
-        let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
-        if let Some(m) = self.model.as_mut() {
-            m.cut_short(driven_s);
-            m.hold.not_played();
-            m.plays(None);
-        }
+    /// Whether a stop or an abort was asked for from the socket's thread.
+    fn leaving(&self) -> bool {
+        lock(&self.shared.end_request).is_some()
+    }
+
+    /// End the run as it was asked to, from a check burst.
+    fn leave(&mut self) {
+        let request = lock(&self.shared.end_request).clone();
+        let aborted = request.as_ref().filter(|r| r.outcome == "operator_abort");
+        let by = aborted.map(|r| format!("aborted by {}", r.by));
+        let _ = self.call(|s| match by {
+            _ if s.state().is_terminal() => {}
+            Some(why) => s.abort_now(&why),
+            None => s.stop(),
+        });
+        self.finish_from_service();
     }
 
     /// Whether the check after the run is due or being played. It begins here, once,
@@ -3526,6 +3556,10 @@ impl Actor {
             _ => None,
         };
         let kept = recorded.clone().filter(|_| after);
+        let leaving = lock(&self.shared.end_request).is_some();
+        if leaving {
+            m.leave();
+        }
         match m.over(burst, recorded, &run) {
             Decision::Take(b) => {
                 self.take_model(&b);
@@ -3553,7 +3587,9 @@ impl Actor {
                 }
                 let w = m.write(&out, &run);
                 self.written(w);
-                if after {
+                if leaving {
+                    self.leave();
+                } else if after {
                     self.finish_from_service();
                 }
             }
@@ -3701,16 +3737,28 @@ impl Actor {
     }
 
     /// The run ends: a protection that ended it while a burst played is written and holds the
-    /// next run, and what a burst that was cut short drove is counted.
-    fn model_ended(&mut self, trip: Option<&str>) {
+    /// next run, and a burst that was cut short is written as one. Answers what the run's end
+    /// says of a hold it leaves.
+    fn model_ended(&mut self, trip: Option<&str>) -> String {
         let driven_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
+        self.burst_ended(trip, driven_s)
+    }
+
+    fn burst_ended(&mut self, trip: Option<&str>, driven_s: f64) -> String {
         let run = lock(&self.shared.armed).clone();
-        let Some(m) = self.model.as_mut() else { return };
-        let w = (trip.zip(run)).and_then(|(words, run)| m.tripped(words, driven_s, &run));
-        m.cut_short(driven_s);
+        let Some(m) = self.model.as_mut() else {
+            return String::new();
+        };
+        let mut w = None;
+        if let Some(run) = &run {
+            w = trip.and_then(|words| m.tripped(words, driven_s, run));
+            w = w.or_else(|| m.cut_short(driven_s, run));
+        }
         m.hold.ended();
         m.plays(None);
+        let leaves = m.leaves();
         self.written(w);
+        leaves
     }
 
     fn review_phase(&self) -> &'static str {
@@ -4244,8 +4292,13 @@ impl Actor {
                 None,
                 Some(0.0),
             ),
-            (_, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
-            (Some(t), None) => match &t.kind {
+            (None, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
+            // The station that was told to stop may say so as a fault of its own.
+            (Some(t), Some(r)) if matches!(t.kind, MimoTripKind::Plant { .. }) => {
+                (r.outcome, request_words(r), None, r.level_db)
+            }
+            // A protection that tripped is what ended the drive, whoever asked for a stop.
+            (Some(t), _) => match &t.kind {
                 MimoTripKind::Plant { message } => (
                     "fault",
                     format!("The station faulted: {message}; the drive was taken to zero."),
@@ -4273,7 +4326,8 @@ impl Actor {
             }
         };
         let _ = level;
-        if let (Some(t), None) = (&trip, &request) {
+        let echo = |t: &MimoTripKind| request.is_some() && matches!(t, MimoTripKind::Plant { .. });
+        if let Some(t) = trip.filter(|t| !echo(&t.kind)) {
             self.model_ended(Some(&t.kind.words()));
         }
         self.finish_now(outcome, message, trip_json.map(|t| (t, level_db)));
@@ -4290,7 +4344,7 @@ impl Actor {
         if self.ended {
             return;
         }
-        self.model_ended(None);
+        let message = format!("{message}{}", self.model_ended(None));
         // The last state the service reached, published before it goes.
         if self.svc.is_some() {
             self.publish();

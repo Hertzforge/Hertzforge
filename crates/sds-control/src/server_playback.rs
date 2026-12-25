@@ -288,7 +288,7 @@ impl Service {
                     "A simulation is running; stop it first.",
                 ));
             }
-            inner.table.arm_gate()?;
+            self.drive_gate(&inner)?;
             let tbl = inner.table.table.clone();
             let report = table::validate(&tbl, &inner.ctx());
             if !report.errors.is_empty() {

@@ -271,7 +271,12 @@ impl MimoRandomService {
         }
         let factor = self.ident_factor(&vrms);
         let (seg, drives) = self.play(&factor, None)?;
-        run.seconds += self.loop_cfg.segment_seconds();
+        // One that was cut drove for what was read of it.
+        run.seconds += if seg.faulted.is_some() || seg.watchdog_trip.is_some() {
+            seg.frames_in as f64 / self.loop_cfg.fs_hz
+        } else {
+            self.loop_cfg.segment_seconds()
+        };
         self.burst_s = run.seconds;
         let rms = Self::record_rms(&drives);
         if !self.segment_protections(&seg, &rms) {

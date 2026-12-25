@@ -297,12 +297,16 @@ impl RandomService {
         let v = run.vrms * 10f64.powf(step_db.unwrap_or(0.0) / 20.0);
         let psd: Vec<f64> = run.shape.iter().map(|p| p * v * v).collect();
         let from = self.burst_s;
-        self.burst_s = from + self.loop_cfg.segment_seconds();
-        let Some((drive, seg)) = self.sysid_segment(&psd, run.segments)? else {
-            // A protection cut the segment: it drove for what was read of it.
+        self.last_segment_frames = 0;
+        let played = self.sysid_segment(&psd, run.segments);
+        if !matches!(played, Ok(Some(_))) {
+            // A protection, a stop or an abort cut the segment: it drove for what was read of it.
             self.burst_s = from + self.last_segment_frames as f64 / self.loop_cfg.fs_hz;
+        }
+        let Some((drive, seg)) = played? else {
             return Ok(None);
         };
+        self.burst_s = from + self.loop_cfg.segment_seconds();
         run.segments += 1;
         run.seconds += self.loop_cfg.segment_seconds();
         let slots: Vec<usize> = self

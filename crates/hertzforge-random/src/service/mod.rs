@@ -4112,7 +4112,7 @@ impl RandomService {
         let seg = plant_loop.run_segment(leadin, drive);
         let ran_ms = started.elapsed().as_secs_f64() * 1e3;
         self.last_segment_end = Some(std::time::Instant::now());
-        self.last_segment_frames = seg.interleaved.len() / seg.n_ch.max(1);
+        self.last_segment_frames = seg.frames_in as usize;
         if !seg.driver_warnings.is_empty() {
             self.last_driver_warnings = seg.driver_warnings.clone();
         }

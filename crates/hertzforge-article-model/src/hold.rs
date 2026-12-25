@@ -315,6 +315,8 @@ pub struct Hold<B> {
     spent: bool,
     /// Where the run stood when the check after it began.
     before_after: State,
+    /// Somebody has asked for the run's end while its burst played.
+    leaving: bool,
 }
 
 fn action(kind: ActionKind) -> Action {
@@ -356,7 +358,20 @@ impl<B> Hold<B> {
             after_due: check_after,
             spent: false,
             before_after: State::Adopted,
+            leaving: false,
         }
+    }
+
+    /// A stop or an abort has been asked for, so nothing more is played and the model is not
+    /// taken. A reading that is there is judged and written all the same: a hold is raised by
+    /// what was measured, and no way of ending the run takes it away.
+    pub fn leave(&mut self) {
+        self.leaving = true;
+    }
+
+    /// Whether the run ends once its last reading is written.
+    pub fn leaves(&self) -> bool {
+        self.leaving
     }
 
     pub fn state(&self) -> State {
@@ -536,6 +551,19 @@ impl<B> Hold<B> {
         let no_ledger = r.earlier_hold.iter().any(|e| e.0 == NO_LEDGER);
         let only_earlier = !own && !reasons.is_empty() && !r.changed();
         let burst = match (next, burst) {
+            (Some(_), _) if self.leaving => {
+                self.state = State::Refused;
+                let words = "The model was checked, and the run ended before it took the model.";
+                return Decision::Write(Outcome {
+                    kind: CheckKind::BeforeTest,
+                    message: and_both(with(words, &r.gauges_short, &reasons), &both),
+                    action: Action {
+                        note: both,
+                        ..action(ActionKind::Recorded)
+                    },
+                    repeat: asked.repeat,
+                });
+            }
             (Some(mode), Some(burst)) => {
                 let (kind, message, why) = goes_on(r.verdict, mode, r.as_the_model);
                 self.state = State::Taking;
@@ -577,6 +605,9 @@ impl<B> Hold<B> {
             Verdict::NotJudgedBurst if r.too_quiet => {
                 "The burst could not be judged, and it is not played louder than the test. Another \
                  would read no better."
+            }
+            Verdict::NotJudgedBurst if self.leaving => {
+                "The burst could not be judged, and the run ended before another was played."
             }
             Verdict::NotJudgedBurst if !asked.repeat && left => {
                 (kind, again) = (ActionKind::BurstRepeated, true);
@@ -658,8 +689,9 @@ impl<B> Hold<B> {
             message = and_both(message, &both);
             note.push_str(&format!("; {b}"));
         }
-        self.spent = not_judged && !again && !ended_early && (!left || r.too_quiet);
-        if ended_early {
+        self.spent =
+            not_judged && !again && !ended_early && !self.leaving && (!left || r.too_quiet);
+        if ended_early && !self.leaving {
             message.push_str(if left {
                 " After that the check can be played again."
             } else {
@@ -751,6 +783,7 @@ impl<B> Hold<B> {
             if r.verdict == Verdict::NotJudgedBurst
                 && !r.too_quiet
                 && !repeat
+                && !self.leaving
                 && self.one_left().is_ok()
             {
                 self.burst = Some(Asked {

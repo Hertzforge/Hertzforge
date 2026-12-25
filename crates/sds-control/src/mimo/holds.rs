@@ -11,9 +11,11 @@ use hertzforge_article_model::holds::{Answer, Held, Register, Use};
 use hertzforge_article_model::{sha256, ArticleModel};
 use hertzforge_capture::write_atomic;
 use hertzforge_channel_table::ChannelTable;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 /// The register's folder under the data root.
 pub const FOLDER: &str = "model_holds";
@@ -28,11 +30,46 @@ pub struct Holds {
 }
 
 /// Holds that the register could not take. While there is one, nothing starts from any
-/// stored model. The lock is held over every change of the register too.
+/// stored model, and nothing is driven on its channels ([`Holds::may_drive`]). The lock is
+/// held over every change of the register too.
 static WAITING: Mutex<Vec<(Holds, Held)>> = Mutex::new(Vec::new());
 
 fn waiting() -> MutexGuard<'static, Vec<(Holds, Held)>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The register for one change of it: no other thread of this service and no other service on
+/// the same data root changes it meanwhile, or the later one would write over a hold.
+struct Alone {
+    waiting: MutexGuard<'static, Vec<(Holds, Held)>>,
+    _file: Option<File>,
+}
+
+/// The file in the register's folder that a service holds while it changes the register.
+const LOCK_FILE: &str = "in-use.lock";
+/// A change of the register takes milliseconds, so one waits this long for another at most.
+const LOCK_TRIES: u32 = 200;
+const LOCK_WAIT: Duration = Duration::from_millis(10);
+
+fn alone(root: &Path) -> Alone {
+    let waiting = waiting();
+    let folder = root.join(FOLDER);
+    std::fs::create_dir_all(&folder).ok();
+    let mut open = File::options();
+    let file = open.create(true).truncate(false).write(true);
+    let file = file.open(folder.join(LOCK_FILE)).ok();
+    // A disk that takes no locks, a folder that takes no file, or a service that hangs on to
+    // it: the register is written all the same.
+    let taken = |f: &File| {
+        (0..LOCK_TRIES).any(|n| {
+            if n > 0 {
+                std::thread::sleep(LOCK_WAIT);
+            }
+            !matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+        })
+    };
+    let _file = file.filter(taken);
+    Alone { waiting, _file }
 }
 
 fn refused(message: String) -> MethodError {
@@ -321,7 +358,7 @@ impl Holds {
     /// A run is armed with the model in `folder`: the register says so before anything is played,
     /// so a hold that only the ledger can take is found later.
     pub fn begin(&self, model: &str, folder: &str) -> Result<(), MethodError> {
-        let _all = waiting();
+        let _alone = alone(&self.root);
         let begun = || {
             let mut r = self.usable()?;
             r.uses.retain(|u| u.folder != folder);
@@ -338,7 +375,7 @@ impl Holds {
     /// The run with the model in `folder` went on, so its check left nothing to be found. When
     /// this cannot be written the ledger is looked at once more than it needs to be.
     pub fn went_on(&self, folder: &str) {
-        let _all = waiting();
+        let _alone = alone(&self.root);
         if let Ok(mut r) = self.read() {
             r.uses.retain(|u| u.folder != folder);
             self.write(&r).ok();
@@ -347,7 +384,8 @@ impl Holds {
 
     /// Keep a hold. One that cannot be written waits, and [`Holds::gate`] refuses every start.
     pub fn raise(&self, held: Held) -> Result<(), String> {
-        let mut all = waiting();
+        let mut alone = alone(&self.root);
+        let all = &mut alone.waiting;
         let written = self.add(&held);
         if written.is_err() {
             all.push((self.clone(), held));
@@ -355,11 +393,55 @@ impl Holds {
         written
     }
 
+    /// The hold that the run `run_uid` left is entry `seq` of its model's ledger. When this
+    /// cannot be written the hold stands without its place.
+    pub fn placed(&self, run_uid: &str, seq: u64) {
+        let mut alone = alone(&self.root);
+        let all = &mut alone.waiting;
+        let waits = all.iter_mut().filter(|(h, _)| h.root == self.root);
+        for (_, held) in waits.filter(|(_, held)| held.run_uid() == run_uid) {
+            held.seq = Some(seq);
+        }
+        if let Ok(mut r) = self.read() {
+            if let Some(h) = r.holds.iter_mut().find(|h| h.run_uid() == run_uid) {
+                h.seq = Some(seq);
+                self.write(&r).ok();
+            }
+        }
+    }
+
+    /// Refuse to drive the channels of this setup while a hold raised on any of them could be
+    /// written nowhere: the next service would not know of it. Each start tries it once more,
+    /// so it goes on as soon as a person has made the register's folder writable.
+    pub fn may_drive(&self) -> Result<(), MethodError> {
+        if !self.waits() {
+            return Ok(());
+        }
+        let mut alone = alone(&self.root);
+        let all = &mut alone.waiting;
+        while let Some(at) = all.iter().position(|(h, held)| {
+            h.root == self.root && held.channels.iter().any(|c| self.channels.contains(c))
+        }) {
+            let (holds, held) = &all[at];
+            if let Err(e) = holds.add(held) {
+                return Err(refused(format!(
+                    "{} Nothing is driven on this setup's channels until then: make {} \
+                     writable, and start again.",
+                    waits(held, &e),
+                    self.root.join(FOLDER).display()
+                )));
+            }
+            all.remove(at);
+        }
+        Ok(())
+    }
+
     /// A start from a stored model is refused while a hold waits to be written, whichever model
     /// it is of, and while the register could not take one that this start may raise. `beside`
     /// is what the ledger beside the folder has open, which the register then has too.
     pub fn gate(&self, beside: &[Held]) -> Result<(), MethodError> {
-        let mut all = waiting();
+        let mut alone = alone(&self.root);
+        let all = &mut alone.waiting;
         while let Some(at) = all.iter().position(|(h, _)| h.root == self.root) {
             let (holds, held) = &all[at];
             if let Err(e) = holds.add(held) {
@@ -414,7 +496,8 @@ impl Holds {
     /// them. Answers the registers as they were, for [`Holds::put_back`].
     pub fn close(&self, beside: Vec<Held>, answer: Answer) -> Result<Before, MethodError> {
         self.gate(&beside)?;
-        let mut all = waiting();
+        let mut alone = alone(&self.root);
+        let all = &mut alone.waiting;
         let mut before = Vec::new();
         let mut closed = || {
             let mut files = self.all()?;
@@ -446,7 +529,7 @@ impl Holds {
             Ok(()) => Ok(before),
             Err(e) => {
                 // All of them or none.
-                before.put_back(&mut all).ok();
+                before.put_back(all).ok();
                 Err(refused(self.cannot(&e)))
             }
         }
@@ -454,7 +537,10 @@ impl Holds {
 
     /// Nothing came of the acknowledgment: its holds are open again.
     pub fn put_back(before: &Before) -> Result<(), String> {
-        before.put_back(&mut waiting())
+        match before.0.first() {
+            Some((of, _)) => before.put_back(&mut alone(&of.root).waiting),
+            None => Ok(()),
+        }
     }
 }
 
@@ -476,4 +562,119 @@ pub fn free_name(path: &Path) -> PathBuf {
         .map(|n| path.with_extension(format!("unusable-{n}.json")))
         .find(|p| p.symlink_metadata().is_err())
         .unwrap_or_else(|| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hertzforge_article_model::Ledger;
+    use hertzforge_channel_table::{Channel, PhysicalChannelRef};
+
+    const MODEL: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn held(run: &str, channels: &[String]) -> Held {
+        let ledger = include_str!("../../../../schema/golden/model_ledger.json");
+        let mut entry = Ledger::parse(ledger).unwrap().entries.remove(0);
+        entry.run.run_uid = run.into();
+        Held {
+            model: MODEL.into(),
+            folder: "models/bracket".into(),
+            seq: None,
+            channels: channels.to_vec(),
+            open: true,
+            entry,
+        }
+    }
+
+    fn root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("holds-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn register(root: &Path, channels: &[&str]) -> Holds {
+        Holds {
+            root: root.to_owned(),
+            key: "0".repeat(64),
+            channels: channels.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+
+    fn runs(h: &Holds) -> Vec<String> {
+        let met = h.met(None);
+        assert!(met.problem.is_none(), "{:?}", met.problem);
+        met.open.iter().map(|h| h.run_uid().to_owned()).collect()
+    }
+
+    /// A hold is on the station's inputs and outputs, so a table that numbers the same ones
+    /// otherwise meets it, and one that gives their numbers to others does not.
+    #[test]
+    fn a_hold_is_met_by_the_same_channels_under_other_numbers() {
+        let table = |of: &[(u32, &str)]| {
+            let mut t = ChannelTable::new();
+            for (index, channel) in of {
+                let mut c = Channel::new(*index);
+                c.physical = Some(PhysicalChannelRef::new("Dev1", *channel));
+                t.channels.push(c);
+            }
+            let used: Vec<u32> = of.iter().map(|c| c.0).collect();
+            channels_of("bench", vec!["Dev1".into()], used, &t)
+        };
+        let root = root("numbers");
+        let first = table(&[(1, "ai0"), (2, "ai1"), (3, "ao0")]);
+        let mut h = register(&root, &[]);
+        h.channels.clone_from(&first);
+        h.raise(held("r-1", &first)).unwrap();
+        for (numbers, met) in [
+            (table(&[(7, "ai0"), (8, "ai1"), (9, "ao0")]), 1),
+            (table(&[(1, "ai4"), (2, "ai5"), (3, "ao1")]), 0),
+        ] {
+            assert_eq!(runs(&Holds::on(&root, numbers)).len(), met);
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Another service on the same data root that is changing the register is waited for, so
+    /// neither writes over the other's hold.
+    #[test]
+    fn a_change_waits_for_another_service() {
+        let root = root("two");
+        let h = register(&root, &["a"]);
+        h.raise(held("r-1", &h.channels)).unwrap();
+        let other = File::open(root.join(FOLDER).join(LOCK_FILE)).unwrap();
+        other.lock().unwrap();
+        let ours = {
+            let h = h.clone();
+            std::thread::spawn(move || h.raise(held("r-2", &h.channels)))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!ours.is_finished());
+        assert_eq!(runs(&h), ["r-1"]);
+        drop(other);
+        ours.join().unwrap().unwrap();
+        assert_eq!(runs(&h), ["r-1", "r-2"]);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A hold that could be written nowhere stops every drive on its channels, and on no
+    /// others, until it is written, which the next start tries.
+    #[test]
+    fn a_hold_that_cannot_be_written_stops_the_drive_on_its_channels() {
+        let root = root("nowhere");
+        let folder = root.join(FOLDER);
+        std::fs::write(&folder, "in the way").unwrap();
+        let h = register(&root, &["a", "b"]);
+        assert!(h.raise(held("r-1", &h.channels)).is_err());
+        let beside = register(&root, &["b", "c"]);
+        for _ in 0..2 {
+            let e = beside.may_drive().unwrap_err();
+            assert!(e.message.contains("Nothing is driven"), "{}", e.message);
+        }
+        register(&root, &["c"]).may_drive().unwrap();
+        std::fs::remove_file(&folder).unwrap();
+        beside.may_drive().unwrap();
+        assert_eq!(runs(&beside), ["r-1"]);
+        std::fs::remove_dir_all(root).ok();
+    }
 }

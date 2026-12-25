@@ -41,7 +41,7 @@ use crate::server::setup_channels;
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
-use crate::stored_model::{self, GoOn, ModelCmd, ModelRun, Next, Seat, LOAD_NOT_NOW};
+use crate::stored_model::{self, Do, GoOn, ModelCmd, ModelRun, Next, Part, Seat, LOAD_NOT_NOW};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst};
 use hertzforge_twr::schedule::TwrRunMode;
@@ -348,6 +348,7 @@ impl Actor {
             self.shared.signals.raise(true);
             let _ = guarded(|| self.engine.abort("the service dropped the run"));
         }
+        self.seat.ended(self.burst_s, &*self.shared);
         self.lock = None;
         // The record keeps what it has, `complete: false`: the run did not end.
         self.shared.detach_record();
@@ -744,10 +745,23 @@ impl Actor {
         // The identification is the streams' first shot, whatever came of it.
         self.name_shot(None);
         self.record_identification();
-        if self.interrupted() {
+        #[cfg(debug_assertions)]
+        stored_model::fault_injection::at(
+            &self.view.title,
+            self.seat.run(),
+            false,
+            &Part::Over(()),
+        );
+        // What was found comes before a stop or an abort that arrived with it: a trip ends the
+        // run as one, and a comparison that would hold is written.
+        let tripped = matches!(&r, Ok(Identified::Ended { end, .. }) if end.trip.is_some());
+        let leaving = self.leaving();
+        if !leaving || matches!(r, Ok(Identified::Done { .. })) {
+            self.keep_own();
+        }
+        if !tripped && self.interrupted() {
             return;
         }
-        self.keep_own();
         self.identified(r);
     }
 
@@ -764,7 +778,7 @@ impl Actor {
                 self.data.set_identification(self.engine.identification());
                 self.hold_message = message.clone();
                 // Only a reset is left: a check that could not be read is over.
-                self.seat.ended(self.burst_s);
+                self.seat.ended(self.burst_s, &*self.shared);
                 self.view.model = self.seat.json();
                 self.set(State::Held, "coherence_hold");
                 let ident = self.view.identification.as_ref();
@@ -988,31 +1002,47 @@ impl Actor {
         self.forward_log();
         self.name_shot_as(trec::burst_shot_label(self.burst_parts));
         self.burst_parts += 1;
-        if self.interrupted() {
-            return true;
-        }
-        match r {
-            Ok(BurstPart::On) => {
+        let mut stopped = None;
+        let came = match r {
+            Ok(BurstPart::Over(end)) => Part::Over(end),
+            Ok(BurstPart::On) => Part::On,
+            Ok(BurstPart::Stopped(why)) => {
+                let trip = matches!(&why, Identified::Ended { end, .. } if end.trip.is_some());
+                stopped = Some(why);
+                if trip {
+                    Part::Tripped
+                } else {
+                    Part::Failed("the check burst ended the run".into())
+                }
+            }
+            Err(e) => Part::Failed(e.message),
+        };
+        #[cfg(debug_assertions)]
+        stored_model::fault_injection::at(
+            &self.view.title,
+            self.seat.run(),
+            self.seat.checking_after(),
+            &came,
+        );
+        match (came.then(self.leaving()), stopped) {
+            (Do::Judge(end), _) => self.burst_over(end),
+            (Do::Leave, _) => {
+                self.interrupted();
+            }
+            (Do::On, _) => {
                 self.seat.plays(self.engine.burst_now());
                 self.show_model();
             }
-            Ok(BurstPart::Over(end)) => self.burst_over(end),
-            // The test was complete: a burst that could not be read holds nothing up.
-            Ok(BurstPart::Stopped(_)) if self.after.is_some() => {
-                self.seat.after_not_played(self.burst_s);
-                let words = "the check after the run could not be read, and nothing of it is kept";
-                self.shared.add_log_data("model", words, None);
-                self.end_completed();
-            }
-            Ok(BurstPart::Stopped(why)) => self.identified(Ok(why)),
-            Err(e) => self.identified(Err(e)),
+            (Do::Trip | Do::Fail(_), Some(why)) => self.identified(Ok(why)),
+            (Do::Trip, None) => {}
+            (Do::Fail(words), None) => self.end("fault", None, Some(words)),
         }
         true
     }
 
     /// A burst is over: judge it, write it down, and go on as its verdict says.
     fn burst_over(&mut self, end: BurstEnd) {
-        match self.seat.over(end, &*self.shared) {
+        match self.seat.over(end, self.leaving(), &*self.shared) {
             Next::Take(b) => {
                 self.take_model(&b);
             }
@@ -1027,6 +1057,9 @@ impl Actor {
                 self.show_model();
             }
             Next::Done => self.end_completed(),
+            Next::Leave => {
+                self.interrupted();
+            }
         }
     }
 
@@ -1083,6 +1116,11 @@ impl Actor {
         if !self.plan.cfg.review && self.view.phase == "awaiting_review" {
             self.proceed();
         }
+    }
+
+    /// Whether a stop or an abort was asked for from the socket's thread.
+    fn leaving(&self) -> bool {
+        self.shared.signals.aborting() || self.shared.signals.cancelled()
     }
 
     /// Ended by the operator's signal while a long call ran.
@@ -1881,11 +1919,6 @@ impl Actor {
         let after = self.after.take();
         // A stop during the check after the run ends the check: the test was complete.
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
-        if cut_short {
-            self.seat.after_not_played(self.burst_s);
-            let words = "the check after the run was stopped, and nothing of it is kept";
-            self.shared.add_log_data("model", words, None);
-        }
         let outcome = if cut_short { "completed" } else { outcome };
         let message = match &after {
             Some(a) if outcome == "completed" => Some(a.message.clone()),
@@ -1898,7 +1931,11 @@ impl Actor {
             "completed" | "operator_stop" | "safe_stop" => "stopped",
             _ => "aborted",
         };
-        let message = message.unwrap_or_else(|| outcome.replace('_', " "));
+        let mut message = message.unwrap_or_else(|| outcome.replace('_', " "));
+        if tripped {
+            self.seat.tripped(&message, self.burst_s, &*self.shared);
+        }
+        message.push_str(&self.seat.ended(self.burst_s, &*self.shared));
         // The controller's last lines before the end, so the end is the log's last.
         self.forward_log();
         let at_s = after.map_or_else(|| self.at_s(), |a| a.at_s);
@@ -1918,10 +1955,6 @@ impl Actor {
             frames_done,
             trip,
         });
-        if tripped {
-            self.seat.tripped(&message, self.burst_s, &*self.shared);
-        }
-        self.seat.ended(self.burst_s);
         self.view.model = self.seat.json();
         self.set(State::Finished, phase);
         let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then(|| {

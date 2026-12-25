@@ -501,6 +501,16 @@ pub enum BurstEnd {
         response_peak: Vec<f64>,
         seconds: f64,
     },
+    /// It was played to its end and cannot be read.
+    Unread {
+        /// Why, in words, without a stop at their end.
+        why: &'static str,
+        drive_rms: f64,
+        response_rms: Vec<f64>,
+        drive_peak: f64,
+        response_peak: Vec<f64>,
+        seconds: f64,
+    },
 }
 
 /// A limit of the test that a response reached during a burst.

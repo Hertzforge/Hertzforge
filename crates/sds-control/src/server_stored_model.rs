@@ -279,6 +279,21 @@ impl Service {
         }
     }
 
+    /// Whether a test may be armed to drive the setup in front: its channel table is applied,
+    /// and no hold raised on its channels is waiting to be written ([`Holds::may_drive`]).
+    pub(super) fn drive_gate(&self, inner: &super::Inner) -> Result<(), MethodError> {
+        inner.table.arm_gate()?;
+        let table = &inner.table.table;
+        let used = || table.channels.iter().filter(|c| c.enabled);
+        if !used().any(|c| c.role == ChannelRole::Drive) {
+            return Ok(());
+        }
+        let selection = inner.stations.selected();
+        let used = used().map(|c| c.index);
+        let channels = channels_of(selection.kind(), selection.devices(), used, table);
+        Holds::on(&self.opts.data_root, channels).may_drive()
+    }
+
     /// The service's register of holds, for the setup in front.
     async fn setup_place(&self) -> Holds {
         let inner = self.inner.lock().await;

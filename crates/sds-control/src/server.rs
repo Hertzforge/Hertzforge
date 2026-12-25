@@ -3989,7 +3989,7 @@ impl Service {
         run: &RandomRun,
         conn: &Conn,
     ) -> Result<ArmContext, MethodError> {
-        inner.table.arm_gate()?;
+        self.drive_gate(inner)?;
         let report = table::validate(&inner.table.table, &inner.ctx());
         if !report.errors.is_empty() {
             return Err(table_invalid(

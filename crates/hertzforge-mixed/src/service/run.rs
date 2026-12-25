@@ -760,9 +760,12 @@ impl Runtime {
                 stopping = true;
             }
             // A response that has reached a limit ends the noise as a stop does.
-            if !stopping && watch.as_mut().is_some_and(|w| w.look(&resp, &lresp)) {
-                self.step.random.go(0.0, ramp);
-                stopping = true;
+            if let Some(w) = watch.as_mut().filter(|_| !stopping) {
+                if w.look(&resp, &lresp) {
+                    w.read = Some(self.cut_at(&drive, &resp, &lresp, &mresp));
+                    self.step.random.go(0.0, ramp);
+                    stopping = true;
+                }
             }
             if !stopping && drive.len() >= need {
                 self.step.random.go(0.0, ramp);
@@ -776,7 +779,9 @@ impl Runtime {
         self.step.ring.clear();
         self.step.mode = StepMode::Silent;
         self.park()?;
-        if cancel.load(std::sync::atomic::Ordering::Acquire) && drive.len() < need {
+        // A limit that was reached first is what ended the noise, whoever asked for a stop since.
+        let limited = watch.is_some_and(|w| w.reached.is_some());
+        if cancel.load(std::sync::atomic::Ordering::Acquire) && drive.len() < need && !limited {
             return Err(MixedError::BadState(
                 "the identification was cancelled".into(),
             ));

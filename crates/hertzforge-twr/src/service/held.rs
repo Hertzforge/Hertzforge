@@ -329,11 +329,20 @@ impl<P: ReferencePlayer> TwrService<P> {
             return Ok(None);
         };
         run.seconds += drive.len() as f64 / fs;
-        // A quiet step may have no peak to find; the record the model is taken by must.
-        if step_db.is_none() {
-            self.lag_is_known()?;
-        }
         let response_peak: Vec<f64> = responses.iter().map(|r| peak_of(r)).collect();
+        // A quiet step may have no peak to find; the record the model is taken by must.
+        let no_peak = self.player.lag_provenance() == Some(crate::player::LagSource::DerivedNoPeak);
+        if step_db.is_none() && no_peak {
+            return Ok(Some(BurstEnd::Unread {
+                why: "the control's response has no peak above the noise, so its delay behind the \
+                      drive is not known",
+                drive_rms: record_rms(&drive),
+                response_rms: responses.iter().map(|r| record_rms(r)).collect(),
+                drive_peak: peak_of(&drive),
+                response_peak,
+                seconds: run.seconds,
+            }));
+        }
         let Some(found) = self.spectra_of(&drive, &responses) else {
             return Err(blocked("the station names no control channel"));
         };

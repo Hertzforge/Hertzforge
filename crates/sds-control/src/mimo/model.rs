@@ -1479,16 +1479,19 @@ impl Kept {
 }
 
 /// Keep an entry in the model's ledger, as [`append`] does, and a hold in the service's
-/// register too.
+/// register too. The register comes first and waits for nothing else, so whatever becomes of
+/// the ledger or of the run, the hold is there; it is then told the entry's place.
 pub fn record(dir: &Path, model: &str, holds: &Holds, entry: &Entry) -> Kept {
-    let ledger = append(dir, model, entry);
     let register = entry.opens_hold().then(|| {
-        let seq = ledger.as_ref().ok().map(|(seq, _)| *seq);
         holds.raise(Held {
             channels: holds.channels.clone(),
-            ..held_by(dir, model, seq, entry)
+            ..held_by(dir, model, None, entry)
         })
     });
+    let ledger = append(dir, model, entry);
+    if let (Some(_), Ok((seq, _))) = (&register, &ledger) {
+        holds.placed(&entry.run.run_uid, *seq);
+    }
     Kept { ledger, register }
 }
 

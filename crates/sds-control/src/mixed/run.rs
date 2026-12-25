@@ -23,7 +23,9 @@ use crate::sim_pace::Pace;
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
-use crate::stored_model::{self, GoOn, ModelCmd, ModelRun, Next, RunLog, Seat, LOAD_NOT_NOW};
+use crate::stored_model::{
+    self, Do, GoOn, ModelCmd, ModelRun, Next, Part, RunLog, Seat, LOAD_NOT_NOW,
+};
 use crate::table::unit_name;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst};
@@ -516,8 +518,10 @@ impl Actor {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
             let _ = svc.abort("the service released the run");
         }
+        let burst_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         self.svc = None;
         self.lock = None;
+        self.seat.ended(burst_s, &*self.shared);
         // The record keeps what it has, `complete: false`: the run did not end.
         self.shared.detach_record();
         self.keep = None;
@@ -1046,12 +1050,23 @@ impl Actor {
         let r = svc.run_sysid(0);
         svc.clear_ident_preview();
         self.forward_log_now();
-        if self.shared.signal.load(Ordering::SeqCst) == ABORT {
-            self.abort_now(&self.ender());
+        #[cfg(debug_assertions)]
+        stored_model::fault_injection::at(
+            &self.view.title,
+            self.seat.run(),
+            false,
+            &Part::Over(()),
+        );
+        // What was found comes before a stop or an abort that arrived with it: a trip ends the
+        // run as one, and a comparison that would hold is written.
+        if self.tripped() {
+            self.finish_from_controller();
             return;
         }
-        if self.shared.stop_asked.load(Ordering::SeqCst) {
-            self.end_stopped(self.stop_outcome(), None);
+        if r.is_ok() {
+            self.keep_own();
+        }
+        if self.interrupted() {
             return;
         }
         if let Err(e) = r {
@@ -1069,7 +1084,6 @@ impl Actor {
             }
             return;
         }
-        self.keep_own();
         self.identified();
     }
 
@@ -1266,6 +1280,24 @@ impl Actor {
         true
     }
 
+    /// Whether a stop or an abort was asked for from the socket's thread.
+    fn leaving(&self) -> bool {
+        self.shared.signal.load(Ordering::SeqCst) == ABORT
+            || self.shared.stop_asked.load(Ordering::SeqCst)
+    }
+
+    /// Whether a protection ended the controller. An abort takes the station down with its own
+    /// stop, and what the controller records of that is the abort's, not a trip.
+    fn tripped(&self) -> bool {
+        let aborting = self.shared.signal.load(Ordering::SeqCst) == ABORT;
+        let trip = (self.svc.as_ref())
+            .filter(|s| s.state() == MixedState::Aborted)
+            .and_then(|s| s.trip());
+        trip.is_some_and(|t| {
+            !(aborting && matches!(t.kind, hertzforge_mixed::MixedTripKind::Station { .. }))
+        })
+    }
+
     /// Whether a stop or an abort asked from the socket's thread ended the run.
     fn interrupted(&mut self) -> bool {
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
@@ -1288,26 +1320,44 @@ impl Actor {
             return;
         };
         let r = svc.check_burst_step();
-        let tripped = svc.state() == MixedState::Aborted && svc.trip().is_some();
-        let now = svc.burst_now();
+        let came = match r {
+            Ok(Some(end)) => Part::Over(end),
+            _ if self.tripped() => Part::Tripped,
+            Ok(None) => Part::On,
+            Err(e) => Part::Failed(e.to_string()),
+        };
+        let now = self.svc.as_ref().and_then(|s| s.burst_now());
         self.forward_log_now();
-        if self.interrupted() {
-            return;
-        }
-        match r {
-            _ if tripped => self.finish_from_controller(),
-            Err(e) => self.fault(&format!("the check burst failed: {e}")),
-            Ok(None) => {
+        #[cfg(debug_assertions)]
+        stored_model::fault_injection::at(
+            &self.view.title,
+            self.seat.run(),
+            self.seat.checking_after(),
+            &came,
+        );
+        match came.then(self.leaving()) {
+            Do::Judge(end) => {
+                self.burst_over(end);
+                // The station failed as it came down from a limit that was reached.
+                if self.tripped() {
+                    self.finish_from_controller();
+                }
+            }
+            Do::Trip => self.finish_from_controller(),
+            Do::Leave => {
+                self.interrupted();
+            }
+            Do::Fail(words) => self.fault(&format!("the check burst failed: {words}")),
+            Do::On => {
                 self.seat.plays(now);
                 self.show_model();
             }
-            Ok(Some(end)) => self.burst_over(end),
         }
     }
 
     /// A burst is over: judge it, write it down, and go on as its verdict says.
     fn burst_over(&mut self, end: BurstEnd) {
-        match self.seat.over(end, &*self.shared) {
+        match self.seat.over(end, self.leaving(), &*self.shared) {
             Next::Take(b) => {
                 self.take_model(&b);
             }
@@ -1324,6 +1374,9 @@ impl Actor {
                 self.show_model();
             }
             Next::Done => self.end("completed", "stopped", None, None, None),
+            Next::Leave => {
+                self.interrupted();
+            }
         }
     }
 
@@ -1986,7 +2039,8 @@ impl Actor {
         });
         // An abort the operator (or the service) raised takes the station down with
         // its own stop; whatever the core records of that is the abort's, not a trip.
-        if self.shared.signal.load(Ordering::SeqCst) == ABORT && self.stop.is_none() {
+        let aborting = self.shared.signal.load(Ordering::SeqCst) == ABORT;
+        if aborting && self.stop.is_none() && !self.tripped() {
             self.end("operator_abort", "aborted", None, None, None);
             return;
         }
@@ -2072,11 +2126,6 @@ impl Actor {
         // A stop during the check after the run ends the check: the test was complete.
         let burst_s = self.svc.as_ref().map_or(0.0, |s| s.check_burst_seconds());
         let cut_short = after.is_some() && matches!(outcome, "operator_stop" | "safe_stop");
-        if cut_short {
-            self.seat.after_not_played(burst_s);
-            let words = "the check after the run was stopped, and nothing of it is kept";
-            self.shared.add_log_data("model", words, None);
-        }
         let outcome = if cut_short { "completed" } else { outcome };
         let message = match &after {
             Some(a) if outcome == "completed" => message.or_else(|| a.message.clone()),
@@ -2145,7 +2194,8 @@ impl Actor {
         if tripped {
             self.seat.tripped(&message, burst_s, &*self.shared);
         }
-        self.seat.ended(burst_s);
+        let leaves = self.seat.ended(burst_s, &*self.shared);
+        let message = format!("{message}{leaves}");
         self.view.model = self.seat.json();
         self.view.end = Some(End {
             outcome,

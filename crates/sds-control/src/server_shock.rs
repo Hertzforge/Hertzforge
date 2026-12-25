@@ -337,7 +337,7 @@ impl Service {
     ) -> Result<ArmContext, MethodError> {
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
-            inner.table.arm_gate()?;
+            self.drive_gate(&inner)?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
