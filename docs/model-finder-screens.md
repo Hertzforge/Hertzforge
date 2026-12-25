@@ -14,11 +14,12 @@ plays, so a test can start from the model at once. With one drive that is the st
 Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random, for 4 by 4, 12 by 6,
 24 by 24 or 72 by 24, gauges by drives. For any other table the setup says which sizes there are.
 
-These structures answer the same at every level, so their resonance tracks are flat. To see an article
-change with level on the simulator, give it a structure file with `softening` from a project
-(`docs/plant-file.md`). A model remembers what it was measured on, and a test that would run on another
-simulated structure refuses it by name. Random and MIMO Random play a structure file; Mixed Mode and TWR
-do not.
+These structures answer the same at every level. The two resonances of the one-drive structure are very
+broad, so the frequency read for them can still move by some percent from level to level: that is the
+reading and not the article. To see an article change with level on the simulator, give it a structure
+file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
+and a test that would run on another simulated structure refuses it by name. Random and MIMO Random play
+a structure file; Mixed Mode and TWR do not.
 
 While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
 Ctrl and period aborts it from any of them.

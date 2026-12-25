@@ -546,9 +546,16 @@ async function fromModelFinder() {
 	await tid(a, 'model-preview').scrollIntoViewIfNeeded();
 	await shot(a, 'finder_preview');
 	const mode = SHIPPED && TYPE === 'random' ? 'start_at_level' : 'step';
-	await tid(a, `model-mode-${mode}`).click();
 	await fill(tid(a, 'model-serial'), 'SN 1');
 	await untouched(a);
+	if (mode === 'start_at_level') {
+		// it is offered once the service has compared the model with an applied setup nobody touched
+		await tid(a, 'act-apply').click();
+		await until(a, 'the setup applied', async () => !/Setup Not Applied/.test(await a.locator('body').innerText()), 30_000);
+		await preview(a);
+		await until(a, 'Start at Level to be offered', () => tid(a, 'model-mode-start_at_level').isEnabled(), 30_000);
+	}
+	await tid(a, `model-mode-${mode}`).click();
 	await load(a, mode === 'step' ? 'Step' : 'Start at Level');
 	check('it is the same unit on the same setup', /Same Setup/.test(await text(a, 'model-report')), await text(a, 'model-report'));
 	await top(a, 'model-report');
