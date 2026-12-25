@@ -71,6 +71,8 @@
 	const blocked = $derived(spent || (holding && m?.waiting === 'acknowledge'));
 	const because = $derived((m?.hold?.because ?? []).map((b) => HOLD_WORDS[b]).join('; '));
 	const earlierOnly = $derived(onlyEarlierHold(m));
+	/** The run waited at this reading, and a person has answered since: what the service said then is past. */
+	const answered = $derived(!!m?.acknowledged && !!c && m.acknowledged.at_unix >= c.at_unix);
 	/** One gauge stands apart and nothing else moved with it. */
 	const apart = $derived(!!m?.hold?.because.includes('one_gauge') && !!c && oneGaugeWords(c) === PATTERN_WORDS.one_gauge);
 	const early = $derived(endedEarly(m));
@@ -165,7 +167,7 @@
 				<p class="aq-small">Nothing is driven until the check has been run.</p>
 			{/if}
 			{#if c && !playing}
-				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${plainWords(c.message)}${onlyInRegister(m)}`}</p>
+				<p class="message" data-testid="model-message">{over && m.hold ? `The run was stopped at this reading. ${sentence(because)}` : `${answered ? 'Before the reason below was given: ' : ''}${plainWords(c.message)}${onlyInRegister(m)}`}</p>
 				{#if both}<p class="aq-small" data-testid="model-both">{both}</p>{/if}
 			{/if}
 		</div>

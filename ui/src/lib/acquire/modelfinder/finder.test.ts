@@ -168,6 +168,7 @@ describe('what a Model Finder run offers', () => {
 		const run = at('held', { ...HELD.hold!, actions: ['end_climb'] });
 		expect(releaseAction(ctx({ run }), 'continue', 'why', 'R. Example').visible).toBe(false);
 		expect(releaseAction(ctx({ run }), 'end_climb', ' ', 'R. Example')).toMatchObject({ enabled: false, reason: 'Say why, for the record.' });
+		expect(releaseAction(ctx({ run }), 'end_climb', 'why', ' ')).toMatchObject({ enabled: false, reason: 'Give your name.' });
 		expect(releaseAction(ctx({ run }), 'end_climb', 'why', 'R. Example').enabled).toBe(true);
 		expect(releaseAction(ctx({ run, controller: false }), 'end_climb', 'why', 'R. Example').enabled).toBe(false);
 		expect(releaseAction(ctx({ run: at('running') }), 'end_climb', 'why', 'R. Example').visible).toBe(false);
