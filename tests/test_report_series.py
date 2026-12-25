@@ -82,8 +82,12 @@ def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_relea
     assert about['Outcome'] == 'Completed: 1 of 1 test completed and passed.' and about['Unit'] == 'SN 7'
     assert 'No hardware was driven.' in said['The Series']
     first, second = rows(said['Signatures'])
+    # The first signature is on the series and the channel table together.
+    held = json.loads(next(folder.glob('state-*.json')).read_text(encoding='utf-8'))
+    signed = held['memory']['signatures'][0]
+    assert signed['covered']['series'] == about['Digest'] and 'table' in signed['covered']
     assert (first['By'], first['Seat'], first['Digest']) == (
-        'A. Engineer', 'Station 1', about['Digest'])
+        'A. Engineer', 'Station 1', signed['digest'])
     assert second['Signed'] == 'The exact tailored revisions'
     assert rows(said['The Article Model'])[0]['Hash'] == 'aaaa'
     (revision,) = rows(said['Tailored Revisions'])
@@ -94,7 +98,7 @@ def test_the_report_says_who_signed_what_was_decided_and_how_each_stop_was_relea
                                           'Check After']
     assert steps[2]['Rule'] == 'Second Signature' and steps[2]['Time'] == second['Time']
     assert steps[3]['Rule'] == 'The Article Had Changed Before the Test' and 'went on' in steps[3]['Outcome']
-    assert [(c['Check'], c['Verdict'], c['Difference in the Worst Band'], c['At (Hz)'],
+    assert [(c['Check'], c['Verdict'], c['Difference It Was Made On'], c['At (Hz)'],
              c['Current Under'], c['Changed Over']) for c in rows(said['Checks'])] == [
         ('Check Before', 'Changed', '30%', '400', '5%', '10%'),
         ('Check After', 'Current', '2%', '400', '5%', '10%')]
@@ -294,6 +298,37 @@ def test_what_was_signed_and_what_was_measured_are_in_it(folder):
     assert path not in whole
     # a recipe is named as the series names it; nothing else keeps a program's spelling
     assert not re.search(r'\b[a-z]+_[a-z_]+\b', whole.replace('random.within_tolerance', '')), 'an internal name shows'
+
+
+def test_the_number_beside_a_verdict_is_the_one_it_was_made_on(folder):
+    """One gauge can read far more than all of them together: the verdict is made on the larger."""
+    one = {'channel': 2, 'center_hz': 400.0, 'value': 0.12}
+    whole = {'center_hz': 500.0, 'value': 0.0201}
+
+    def alone(held, lines):
+        for line in lines:
+            for d in line['data'].get('decisions', []):
+                if (d.get('saw') or {}).get('outcome') == 'checked':
+                    d['saw']['entry']['reading'].update(worst_gauge=one, worst_third_octave=whole)
+                    d['saw']['decided'] = {'by': 'value', **one, 'gauge': '2X+'}
+
+    rewrite(folder, alone)
+    for r in rows(sections(folder)['Checks']):
+        assert (r['Difference It Was Made On'], r['Of'], r['At (Hz)']) == ('12%', '2X+ by itself', '400')
+        assert r['The Other Reading'] == '2.01% at 500 Hz, all gauges together'
+
+    def together(held, lines):
+        for line in lines:
+            for d in line['data'].get('decisions', []):
+                if (d.get('saw') or {}).get('outcome') == 'checked':
+                    d['saw']['entry']['reading']['worst_gauge'] = {**one, 'value': 0.01}
+                    d['saw']['decided'] = {'by': 'resonance', **whole, 'channel': None, 'gauge': None}
+
+    rewrite(folder, together)
+    r = rows(sections(folder)['Checks'])[0]
+    assert r['Of'] == 'All gauges together' and r['Difference It Was Made On'].startswith('2.01%')
+    assert 'resonance' in r['Difference It Was Made On']
+    assert r['The Other Reading'].startswith('1% at 400 Hz') and 'by itself' in r['The Other Reading']
 
 
 def test_the_report_names_each_rule_and_term_as_the_board_does():

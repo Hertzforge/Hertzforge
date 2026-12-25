@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -42,6 +43,7 @@ VERDICTS = {'current': 'Current', 'drifted': 'Drifted', 'changed': 'Changed',
             'not_judged': 'Not judged'}
 #: what a person or an agent did, beside the rules
 ACTS = frozenset({'signed_series', 'signed_setups', 'started', 'stop_asked', 'released',
+                  'release_given', 'release_not_done', 'table_changed',
                   'declared_untouched', 'proposed', 'put_aside', 'declined', 'put_down',
                   'series_completed', 'series_ended'})
 
@@ -101,6 +103,9 @@ RULES = {
     'started': 'Started',
     'stop_asked': 'Stop Asked For',
     'released': 'Stop Released',
+    'release_given': 'Release Given',
+    'release_not_done': 'Release Not Carried Out',
+    'table_changed': 'The Channel Table Changed',
     'declared_untouched': 'Setup Declared Untouched',
     'proposed': 'Proposed by an Agent',
     'put_aside': 'Proposal Put Aside',
@@ -117,8 +122,12 @@ TERMS = {
     'record_inputs': 'Recording of Its Inputs',
     'two_people': 'Who Gives the Second Signature',
 }
-_DIFFERENCE = ('The difference is the change of the response in its worst third-octave band, as '
-               'a share of the response. The verdict is made on it.')
+_DIFFERENCE = ('A difference is the change of the response in its worst third-octave band, as a '
+               'share of the response. It is read twice: for all gauges together, and for the '
+               'one gauge that reads the most. The verdict is made on the larger of the two, '
+               'which stands beside it; the other is shown as the other reading.')
+_BESIDES = {'resonance': ', and a resonance came or went, which reads Changed at any difference',
+            'gauge_not_judged': ', and a gauge could not be judged, so it does not read Current'}
 CONDITIONS = {'pass': 'Met', 'fail': 'Not met', 'not_judged': 'Not judged'}
 
 
@@ -226,6 +235,29 @@ def _percent(share: float | None) -> str | None:
     return None if share is None else f'{100 * share:.3g}%'
 
 
+def _in_words(words: str) -> str:
+    """The words of a term, its values by the names the board has for them."""
+    return re.sub(r'`([^`]*)`', lambda m: f'"{STARTS.get(m[1], m[1])}"', words)
+
+
+def _readings(saw: dict[str, Any]) -> tuple[str | None, str | None, str | None, str | None]:
+    """What a check's verdict was made on, what that is of and at which frequency, and the
+    other reading, each as it is written."""
+    entry, on = saw['entry'], saw.get('decided')
+    if not on:
+        return None, None, None, None
+    reading = entry['reading']
+    whole, one = reading['worst_third_octave'], reading.get('worst_gauge')
+    names = {g['channel']: g.get('label') for g in (saw.get('shown') or {}).get('gauges') or []}
+    alone = one and (names.get(one['channel']) or f'the gauge on channel {one["channel"]}')
+    if on.get('gauge'):
+        of, other = f'{on["gauge"]} by itself', (whole, 'all gauges together')
+    else:
+        of, other = 'All gauges together', (one, f'{alone} by itself, the most of any one gauge')
+    return (_percent(on['value']) + _BESIDES.get(on['by'], ''), of, f'{on["center_hz"]:g}',
+            other[0] and f'{_percent(other[0]["value"])} at {other[0]["center_hz"]:g} Hz, {other[1]}')
+
+
 def _name_of(folder: str | None) -> str | None:
     """A folder by its own name, however the station writes a path."""
     return PureWindowsPath(folder).name if folder else None
@@ -245,7 +277,7 @@ def _plain(value: Any) -> Any:
 
 
 def _same_person(signatures: Sequence[dict[str, Any]]) -> bool:
-    names = [s['by'].strip().casefold() for s in signatures]
+    names = [s['by'].strip().casefold() for s in signatures if not s.get('void')]
     return len(names) > 1 and len(set(names)) == 1
 
 
@@ -253,7 +285,7 @@ def _sheets(memory: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """What was shown at the first signature, and each test as it was last signed."""
     shown = [s['sheet'] for s in memory['signatures'] if s.get('sheet')]
     tests = {test['test']: test['rows'] for sheet in shown for test in sheet['tests']}
-    return (shown[0] if shown else {}), tests
+    return (shown[-1] if shown else {}), tests
 
 
 def _who(by: Any) -> str:
@@ -329,7 +361,7 @@ def curves(series: dict[str, Any]) -> list[dict[str, Any]]:
     kept = {}
     for d in series['decisions']:
         prediction = (d['saw'] or {}).get('prediction')
-        if prediction and d['rule'] not in ('revision_refused', 'tailored_refused'):
+        if prediction and d['rule'] != 'tailored_refused':
             kept[d['test']] = prediction
     out = []
     for test in series['given']['tests']:
@@ -450,8 +482,9 @@ def build(series: dict[str, Any]) -> Report:
 
     covers = {'series': 'The series, its terms and its policy',
               'setups': 'The exact tailored revisions'}
-    section('Signatures', _table(('Signed', 'By', 'Seat', 'Time', 'Digest'), [
-        (covers[s['phase']], s['by'], s['seat'], _time(s['at_unix']), s['digest'])
+    section('Signatures', _table(('Signed', 'By', 'Seat', 'Time', 'Stands', 'Digest'), [
+        (covers[s['phase']], s['by'], s['seat'], _time(s['at_unix']),
+         'No: the channel table was changed' if s.get('void') else 'Yes', s['digest'])
         for s in memory['signatures']]) if memory['signatures'] else 'Nobody signed it.',
         *(['Both signatures are by the same person.'] if _same_person(memory['signatures'])
           else []),
@@ -461,11 +494,13 @@ def build(series: dict[str, Any]) -> Report:
     if sheet:
         policy_rows = [(c['name'], c['who'], '; '.join(c['within']))
                        for c in sheet['policy']['changes']]
-        section('What Was Signed', 'What tailoring may change.',
+        section('What Was Signed', 'The channel table, with what ends a run.',
+                _table(('Channel',), [(line,) for line in sheet.get('table', ())]),
+                'What tailoring may change.',
                 _table(('Change', 'Allowed', 'Within'), policy_rows),
                 *sheet['policy']['always'], 'The terms.',
                 _table(('Term', 'Test', 'In Words'),
-                       [(TERMS.get(t['term'], t['term']), t['test'], t['words'].replace('`', ''))
+                       [(TERMS.get(t['term'], t['term']), t['test'], _in_words(t['words']))
                         for t in sheet.get('terms', ())]),
                 *sheet['gates'], 'What always stops the series.',
                 _table(('It Stops When',), [(line,) for line in sheet['stops']]))
@@ -504,11 +539,10 @@ def build(series: dict[str, Any]) -> Report:
         saw = d['saw'] or {}
         if d['kind'] in ('check_before', 'check_after') and saw.get('entry'):
             entry = saw['entry']
-            worst = (entry.get('reading') or {}).get('worst_third_octave') or {}
             gates = entry.get('gates') or {}
             checks.append((d['test'], STEPS[d['kind']],
                            VERDICTS.get(entry.get('verdict'), entry.get('verdict')),
-                           _percent(worst.get('value')), _number(worst.get('center_hz'), 'g'),
+                           *_readings(saw),
                            _percent(gates.get('current_below')),
                            _percent(gates.get('changed_above')), _title(d['rule']),
                            _time(d['at_unix'])))
@@ -530,8 +564,8 @@ def build(series: dict[str, Any]) -> Report:
                  _plain(c.get('measured')), CONDITIONS.get(c['result'], c['result']))
                 for r in verdicts for c in r.get('checks') or []]
     section('Checks', _table(
-        ('Test', 'Check', 'Verdict', 'Difference in the Worst Band', 'At (Hz)',
-         'Current Under', 'Changed Over', 'What Followed', 'Time'), checks)
+        ('Test', 'Check', 'Verdict', 'Difference It Was Made On', 'Of', 'At (Hz)',
+         'The Other Reading', 'Current Under', 'Changed Over', 'What Followed', 'Time'), checks)
         if checks else 'No check was made.',
         *([_DIFFERENCE] if checks else []))
     section('Runs', _table(
