@@ -368,7 +368,9 @@ and that nothing is driven after it. The crate's own test does this with a stati
 - **No cut ends a ring-down.** With the drives off a resonance falls by 54.6 dB a second times its frequency and its damping
   ratio. At 40 Hz and 0.1 percent of damping that is 2.2 dB a second. What the article holds when the drives come off, it
   loses at that rate and no faster.
-- **The time over a limit is bounded, the dose is not.** The cuts bound how long an excess lasts. They can not bound the dose
+- **Model Finder reports what it played. It does not certify a level for another signal.** See the article with two responses, above.
+- **The dose is not bounded on an article that jumps between two states.** The cuts limit how long an excess lasts; how well is
+  judged by an experiment that has not been scored yet. They can not bound the dose
   (seconds at the limit, each weighted by the fourth power of the amplitude over it) on an article that jumps to another state at
   the same drive. It goes far over within one frame length, and what it then holds rings down at its own rate. On one such simulated
   structure the dose of one burst was 87,387 and 846,008 seconds, with two of five random signals, against a line of 150. Do not run
