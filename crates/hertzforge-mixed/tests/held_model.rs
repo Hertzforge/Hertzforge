@@ -258,6 +258,48 @@ fn a_stop_ends_the_burst() {
     assert!(s.drive_is_zero() && !s.model_held());
 }
 
+/// A stop asked for at any moment after a limit was reached, while the noise comes down, ends
+/// the same burst with the same reading.
+#[test]
+fn a_stop_after_a_limit_was_reached_does_not_take_its_reading() {
+    let m = stored();
+    let limited = |stop_at: Option<f64>| {
+        let mut cfg = setup();
+        cfg.limits.limit_profiles = vec![LimitProfile {
+            channel_index: cfg.control.channels[0].channel_index,
+            kind: LimitKind::Response,
+            resp_ceiling: vec![1e-5; 4096],
+        }];
+        let mut s = armed(structure(300.0, 3.0), 11, cfg);
+        let last = std::sync::Arc::new(std::sync::Mutex::new(0.0f64));
+        let (seen, cancel) = (last.clone(), s.sysid_cancel_flag());
+        s.set_burst_pacer(Box::new(move |t| {
+            *seen.lock().unwrap() = t;
+            if stop_at.is_some_and(|at| t >= at) {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }));
+        let end = burst(&mut s, &m);
+        let t = *last.lock().unwrap();
+        (end, t)
+    };
+    let (Some(BurstEnd::LimitReached { response_rms, .. }), over) = limited(None) else {
+        panic!("the limit is reached");
+    };
+    for back in [0.0, 0.05, 0.1, 0.15, 0.2] {
+        let (
+            Some(BurstEnd::LimitReached {
+                response_rms: r, ..
+            }),
+            _,
+        ) = limited(Some(over - back))
+        else {
+            panic!("the reading is lost {back} s before the drive is at zero");
+        };
+        assert_eq!(r, response_rms);
+    }
+}
+
 #[test]
 fn a_held_model_is_not_changed_by_the_run_and_the_tone_comes_in_as_ever() {
     let m = stored();

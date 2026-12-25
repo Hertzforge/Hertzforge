@@ -135,3 +135,34 @@ async fn a_service_killed_at_any_stage_loses_no_hold() {
     assert_eq!(m["waiting"], Value::Null, "{m}");
     wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
 }
+
+/// Two services on one data root, both with the changed article: each one's hold is kept, and
+/// each one's is met by the other, which had loaded its model before there was any.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_services_on_one_data_root_keep_and_meet_each_others_holds() {
+    let b = Bench::new(&RANDOM, "two");
+    let original = b.original();
+    let moved = b.structure("moved", hertzforge_hal_sim::plants::modal_4x4_moved(), 1.0);
+    let hash = b.store(&original).await;
+    let (_p, mut same) = process(&b, &original).await;
+    same.done("model.load", b.load(&hash, "step")).await;
+    let (_q, mut one) = process(&b, &moved).await;
+    let (_r, mut two) = process(&b, &moved).await;
+    for c in [&mut one, &mut two] {
+        c.done("model.load", b.load(&hash, "step")).await;
+        start(c).await;
+    }
+    one.done("model.check", json!({})).await;
+    two.done("model.check", json!({})).await;
+    for c in [&mut one, &mut two] {
+        let m = reading(c).await;
+        assert_eq!(m["waiting"], "acknowledge", "{m}");
+    }
+    // A simulating service keeps its own under the data root.
+    let kept = b.registered_in(&b.dir.join(sds_control::SIMULATE_DATA_DIR));
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(b.actions(), ["stopped_for_person", "stopped_for_person"]);
+    let m = start_and_check(&mut same).await;
+    assert_eq!(m["checks"][0]["verdict"], "current", "{m}");
+    assert_eq!(m["hold"]["because"], json!(["earlier_hold"]), "{m}");
+}

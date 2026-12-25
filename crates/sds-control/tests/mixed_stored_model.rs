@@ -9,12 +9,14 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use support::stored_kinds::mixed::*;
 use support::stored_model::{self, identity, start_and_check, wait, Bench, Kind, Seated, FS};
-use support::{logged, record_log};
+use support::{logged, record_log, Event};
 
 /// What a run came to: seconds of the station's clock from the start to full level, and
 /// how far its last live frame at full level is from the reference, dB: the floor
-/// overall, the rms over its lines, and the tone.
+/// overall, the rms over its lines, and the tone; and the floor's first reading at the first
+/// level that drives, `(level dB, error dB)`.
 struct Outcome {
+    first: (f64, f64),
     to_full_s: f64,
     overall_db: f64,
     lines_db: f64,
@@ -44,7 +46,13 @@ async fn finish(c: &mut Seated) -> Outcome {
         .collect();
     let of = |k: usize| last.data()["parts"][k]["error_db"].as_f64().unwrap();
     let mean = errors.iter().map(|e| e * e).sum::<f64>() / errors.len() as f64;
+    let read = |e: &&&Event| e.data()["parts"][0]["error_db"].is_f64();
+    let first = live.iter().find(read).expect("a reading").data();
     Outcome {
+        first: (
+            first["level_db"].as_f64().unwrap(),
+            first["parts"][0]["error_db"].as_f64().unwrap(),
+        ),
         to_full_s: logged(&log, "to", "full_level")["frame"].as_f64().unwrap() / FS,
         overall_db: of(0),
         lines_db: mean.sqrt(),
@@ -106,6 +114,8 @@ async fn an_unchanged_structure_goes_on_to_full_level_from_the_model() {
             "{name}: {:.2} s to full level, {:.3} dB overall, {:.3} dB rms over the lines, tone {:.3} dB",
             run.to_full_s, run.overall_db, run.lines_db, run.tone_db
         );
+        println!("  first reading, level and error, dB: {:?}", run.first);
+        assert!(run.first.1.abs() <= 0.5, "{:?}", run.first);
         println!("  start checks {}", run.end["model"]["start_checks"]);
         // Two estimates of a level this short differ by a few tenths of a dB.
         assert!(run.overall_db.abs() <= 0.5);
@@ -296,4 +306,23 @@ async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
     stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
+    stored_model::a_stop_beside_a_decided_burst_leaves_its_hold(&MIXED, config).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification() {
+    let line = |rows: &mut Value| rows[0]["abort"]["accel_g"] = json!(5e-6);
+    stored_model::a_protection_cuts_a_burst_as_fast_as_the_tests_own_identification(
+        &MIXED, 1.0, line,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_rise_and_a_review() {
+    stored_model::a_stop_ends_a_rise_and_a_review(&MIXED).await;
 }

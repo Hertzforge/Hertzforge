@@ -14,6 +14,7 @@ use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::seat::Level;
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
+use sds_control::stored_model::fault_injection::{self, At};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -315,6 +316,7 @@ impl Bench {
         };
         let files = all.map(|f| f.unwrap().path());
         let mut files: Vec<PathBuf> = files
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
             .filter(|p| !p.display().to_string().contains(".unusable-"))
             .collect();
         files.sort();
@@ -377,8 +379,10 @@ async fn wait(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> Valu
 }
 
 /// What a run came to: seconds of the station's clock from the arm to full level, and
-/// the largest control error of its report, dB.
+/// the largest control error of its report, dB; and the level of the first loop it judged,
+/// with the rms of its error over the controls' lines, dB.
 struct Outcome {
+    first: (f64, f64),
     to_full_s: f64,
     error_db: f64,
     end: Value,
@@ -397,10 +401,37 @@ async fn finish(c: &mut Client) -> Outcome {
         .map(|x| x["error_db"].as_f64().unwrap().abs())
         .fold(0.0, f64::max);
     Outcome {
+        first: first_loop(&end),
         to_full_s,
         error_db,
         end,
     }
+}
+
+/// From the run's record.
+fn first_loop(end: &Value) -> (f64, f64) {
+    let results = Path::new(end["record"]["folder"].as_str().unwrap()).join("results");
+    let read = |f: &str| std::fs::read(results.join(f)).unwrap();
+    let about: Value = serde_json::from_slice(&read("control_spectra.json")).unwrap();
+    let lines = String::from_utf8(read("control_spectra.jsonl")).unwrap();
+    let line: Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
+    let errors = &about["arrays"][1];
+    assert_eq!(errors["name"], "error_db", "{about}");
+    let of = |v: &Value| v.as_u64().unwrap() as usize;
+    let (from, count) = (
+        of(&errors["offset"]),
+        of(&errors["shape"][0]) * of(&errors["shape"][1]),
+    );
+    let bytes = read("control_spectra.bin");
+    let squares: Vec<f64> = bytes[from..from + 8 * count]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b).powi(2))
+        .filter(|e| e.is_finite())
+        .collect();
+    let mean = squares.iter().sum::<f64>() / squares.len() as f64;
+    (line["level_db"].as_f64().unwrap(), mean.sqrt())
 }
 
 /// The run's record says its soft start went to `level`.
@@ -535,7 +566,10 @@ async fn a_stored_model_runs_as_well_as_an_identification_and_reaches_full_level
         stored[1].to_full_s
     );
     // Two estimates of a level this short differ by a few tenths of a dB.
+    println!("first loop, scratch: {:?}", scratch.first);
     for run in &stored {
+        println!("first loop, from the model: {:?}", run.first);
+        assert!(run.first.1 <= scratch.first.1 + 0.5, "{:?}", run.first);
         assert!(run.error_db <= scratch.error_db + 0.5, "{}", run.error_db);
     }
     assert!(stored[1].to_full_s < scratch.to_full_s);
@@ -1735,7 +1769,17 @@ async fn a_requested_end_of_a_check_burst_is_logged_as_one() {
         c.ok(&format!("mimo_random.{verb}"), json!({})).await;
         let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
         assert_eq!(end["end"]["outcome"], format!("operator_{verb}"), "{end}");
-        assert_requested_end(&record_log(&end).await, verb);
+        let log = record_log(&end).await;
+        assert_requested_end(&log, verb);
+        // What was driven of the segment that was cut, to the frame.
+        let drives = logged(&log, "to", "sys_id")["frame"].as_f64().unwrap();
+        let last = log.last().unwrap()["frame"].as_f64().unwrap();
+        let driven = end["model"]["check_seconds"].as_f64().unwrap();
+        let read = (last - drives) / FS;
+        assert!(
+            (driven - read).abs() < 1e-9,
+            "{driven} s written of {read} s"
+        );
         b.assert_statuses(&c);
     }
 }
@@ -1967,8 +2011,28 @@ async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() 
     assert_holds(&mut c, &m).await;
     end_by(&mut c, "stop").await;
     b.assert_statuses(&c);
+    let s = c.ok("mimo_random.status", json!({})).await;
+    let said = s["end"]["message"].as_str().unwrap();
+    assert!(said.contains("nothing is driven on these channels"), "{s}");
 
+    // Nothing at all drives these channels, a test without a model and another module included.
     let (mut c, _) = b.service_and_agent(&same, rows()).await;
+    let single = one_drive::Bench {
+        kind: &RANDOM,
+        dir: b.dir.clone(),
+        schema: Schema::load(),
+        speed: 0.0,
+    };
+    let mut o = single.service(&single.original()).await;
+    for e in [
+        c.refused("mimo_random.start", json!({})).await,
+        o.not_done("start", json!({})).await,
+        o.not_done("arm", json!({})).await,
+    ] {
+        assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+        let words = e["message"].as_str().unwrap();
+        assert!(words.contains("Nothing is driven"), "{words}");
+    }
     let r = c.ok("mimo_random.model.preview", preview_of(&step)).await;
     b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
     let waits = r["preview"]["ledger"]["not_recorded"].as_str().unwrap();
@@ -1993,6 +2057,8 @@ async fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() 
     // Once it can be written it is, and it is a hold like any other, though the model's folder
     // is still read-only. The other model has none.
     b.register_writable(true);
+    o.done("start", json!({})).await;
+    o.done("abort", json!({})).await;
     c.ok(
         "mimo_random.model.load",
         load_from(&b, &other, &other_hash, "step"),
@@ -3047,4 +3113,151 @@ async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it
     wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
     end_by(&mut c, "abort").await;
     b.assert_statuses(&c);
+}
+
+/// The rows, and a line of the first gauge that no burst passes under.
+fn with_a_kinematic_line() -> Value {
+    let mut rows = rows();
+    rows[0]["abort"]["accel_g"] = json!(0.001);
+    rows
+}
+
+/// A burst that a protection ended, or that has its result, leaves its hold whatever is asked
+/// for beside it: the run is held between the two on purpose, and the word sent meanwhile. The
+/// trip is in the run's end too, for a stop does not outrank it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    for (what, verb) in [
+        ("trip", None),
+        ("trip", Some("stop")),
+        ("trip", Some("abort")),
+        ("result", Some("stop")),
+        ("result", Some("abort")),
+    ] {
+        let title = format!("Many drives {what} beside {verb:?}");
+        let b = Bench::new(&format!("beside-{what}-{}", verb.unwrap_or("nothing")));
+        let same = structure_file(&b.dir, "bracket", &plain());
+        let hash = b.store(&same).await;
+        let trip = what == "trip";
+        let (structure, table) = if trip {
+            (same.clone(), with_a_kinematic_line())
+        } else {
+            let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+            (moved, rows())
+        };
+        let mut setup = setup();
+        setup["title"] = json!(title);
+        let (mut c, _) = b.service_with(&structure, table, setup).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        start(&mut c).await;
+        let at = if trip { At::Trip } else { At::Result };
+        let gate = verb.map(|_| fault_injection::hold(&title, at, false));
+        c.ok("mimo_random.model.check", json!({})).await;
+        if let (Some(gate), Some(verb)) = (gate, verb) {
+            tokio::task::block_in_place(|| gate.reached());
+            c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+            drop(gate);
+        }
+        let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        let end = &s["end"];
+        if trip {
+            assert_eq!(end["outcome"], "aborted", "{title}: {s}");
+            assert_eq!(end["trip"]["kind"], "kinematic", "{title}: {s}");
+        } else {
+            let asked = format!("operator_{}", verb.unwrap());
+            assert_eq!(end["outcome"], asked, "{title}: {s}");
+        }
+        let said = end["message"].as_str().unwrap();
+        assert!(said.contains("leaves a hold"), "{title}: {s}");
+        b.assert_statuses(&c);
+        let entries = b.ledger();
+        assert_eq!(entries.len(), 1, "{title}: {entries:?}");
+        assert_eq!(entries[0]["action"]["kind"], "stopped_for_person");
+        if trip {
+            assert_eq!(entries[0]["sorting"][0]["pattern"], "limit_reached");
+        }
+        drop(c);
+
+        let mut c = b.service(&same, rows()).await;
+        let r = c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        let open = &r["model"]["history"]["open_holds"];
+        assert_eq!(open.as_array().unwrap().len(), 1, "{title}: {r}");
+        let m = start_and_check(&mut c).await;
+        assert_eq!(because(&m), ["earlier_hold"], "{title}: {m}");
+        end_by(&mut c, "stop").await;
+    }
+}
+
+/// A channel's abort limit cuts a check burst no later into its drive than it cuts the test's
+/// own identification.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification() {
+    let b = Bench::new("as-fast");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&same).await;
+    for model in [false, true] {
+        let mut c = b.service(&same, with_a_kinematic_line()).await;
+        if model {
+            c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+            start(&mut c).await;
+            c.ok("mimo_random.model.check", json!({})).await;
+        } else {
+            c.ok("mimo_random.start", json!({})).await;
+        }
+        let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        assert_eq!(s["end"]["trip"]["kind"], "kinematic", "{s}");
+        let log = record_log(&s).await;
+        let drives = logged(&log, "to", "sys_id")["frame"].as_f64().unwrap();
+        let trip = log.iter().find(|l| l["kind"] == "trip").unwrap();
+        let cut = (trip["frame"].as_f64().unwrap() - drives) / FS;
+        println!("MIMO Random, model {model}: cut {cut:.4} s in");
+        assert!(cut <= 0.25, "{cut} s: {trip}");
+        if model {
+            assert_eq!(s["model"]["check_seconds"], cut, "{s}");
+        }
+    }
+}
+
+/// A stop or an abort at the first level on the model's drive leaves no hold, and one while a
+/// comparison waits for a person leaves the hold there was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_rise_and_a_review() {
+    let b = Bench::new("rise");
+    let original = softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &original);
+    let hash = b.store(&same).await;
+    let reversed = structure_file(&b.dir, "reversed", &with_gauge_gain(original, 1, -1.0));
+    let mut seen = 0;
+    for (mode, on, kept) in [("step", &same, false), ("compare", &reversed, true)] {
+        for verb in ["stop", "abort"] {
+            let mut c = b.service(on, rows()).await;
+            c.ok("mimo_random.model.load", b.load(&hash, mode)).await;
+            if kept {
+                c.ok("mimo_random.start", json!({})).await;
+                wait(&mut c, "the hold", |d| {
+                    d["model"]["waiting"] == "acknowledge" && d["state"] == "review"
+                })
+                .await;
+            } else {
+                start_and_check(&mut c).await;
+                wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+            }
+            c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+            let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+            assert_eq!(end["end"]["outcome"], format!("operator_{verb}"), "{end}");
+            let said = end["end"]["message"].as_str().unwrap();
+            assert_eq!(said.contains("leaves a hold"), kept, "{said}");
+            seen += 1;
+            let written = b.ledger();
+            assert_eq!(written.len(), seen, "{written:?}");
+            let held = written[seen - 1]["action"]["kind"] == "stopped_for_person";
+            assert_eq!(held, kept, "{written:?}");
+            b.assert_statuses(&c);
+        }
+    }
 }

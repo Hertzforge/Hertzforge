@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use support::stored_kinds::random::*;
 use support::stored_model::{
-    self, flat_limit, identity, rows_with_a_monitor, start_and_check, wait, Bench, Kind, Seated, FS,
+    self, flat_limit, identity, rows_with_a_monitor, start, start_and_check, wait, Bench, Kind,
+    Seated, FS,
 };
 use support::{logged, record_log};
 
@@ -374,4 +375,41 @@ async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
     stored_model::a_late_answer_makes_the_burst_no_longer_than_was_said(&RANDOM).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
+    stored_model::a_stop_beside_a_decided_burst_leaves_its_hold(&RANDOM, config).await;
+}
+
+/// A hold is in the service's register before the ledger is written, and does not wait for it:
+/// here another program keeps the model's folder for itself when the burst ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_is_registered_before_the_ledger_is_written() {
+    let b = Bench::new(&RANDOM, "first");
+    let hash = b.store(&b.original()).await;
+    let mut c = b.service(&stored_model::moved(&b, "moved", 0.95)).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    let kept = std::fs::File::open(b.model().join("model.json")).unwrap();
+    kept.lock().unwrap();
+    c.done("model.check", json!({})).await;
+    let began = std::time::Instant::now();
+    while b.registered().is_empty() {
+        assert!(began.elapsed().as_secs() < 60, "no hold");
+        c.pump(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(b.registered()[0]["seq"], Value::Null);
+    assert!(b.ledger().is_empty());
+    drop(kept);
+    let m = stored_model::reading(&mut c).await;
+    assert_eq!(m["checks"][0]["ledger_seq"], 1, "{m}");
+    assert_eq!(b.registered()[0]["seq"], 1);
+    c.done("stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_rise_and_a_review() {
+    stored_model::a_stop_ends_a_rise_and_a_review(&RANDOM).await;
 }

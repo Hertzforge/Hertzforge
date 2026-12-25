@@ -214,10 +214,11 @@ async fn a_model_is_read_onto_twrs_own_lines_or_refused() {
     runs[1].is_as_good_as(&runs[0]);
 }
 
-/// The test identifying on lines of its own.
-/// A control that answers nothing: the check is over, and only a reset is left.
+/// A control that answers nothing: neither the burst nor its repeat can be read. Both are
+/// written down, the run waits for a person, and a run that identifies for itself instead
+/// finds no delay either and is held until a reset.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_dead_control_ends_the_check_and_its_burst_is_counted() {
+async fn a_burst_that_cannot_be_read_is_written_down_and_waits_for_a_person() {
     let b = Bench::new(&TWR, "dead");
     let hash = b.store(&b.original()).await;
     let mut dead = softening(StandardPlant::Modal4x4.build(), 1.0);
@@ -231,20 +232,41 @@ async fn a_dead_control_ends_the_check_and_its_burst_is_counted() {
     c.done("model.load", b.load(&hash, "step")).await;
     start(&mut c).await;
     c.done("model.check", json!({})).await;
-    let held = wait(&mut c, "the hold", |d| d["state"] == "held").await;
-    assert_eq!(held["phase"], "coherence_hold", "{held}");
-    assert!(held["model"]["check_seconds"].as_f64().unwrap() > 1.0);
-    for (verb, params) in [
-        ("model.check", json!({})),
-        ("model.acknowledge", stored_model::signed("Go on")),
-    ] {
-        let e = c.not_done(verb, params).await;
-        assert_eq!(e["reason"], "wrong_state", "{verb}: {e}");
+    let held = wait(&mut c, "the second reading", |d| {
+        d["state"] == "review" && d["model"]["checks"].as_array().unwrap().len() == 2
+    })
+    .await;
+    let m = &held["model"];
+    for check in m["checks"].as_array().unwrap() {
+        assert_eq!(check["verdict"], "not_judged_burst", "{check}");
+        assert!(check["exposure"]["seconds"].as_f64().unwrap() > 1.0);
+        let words = check["message"].as_str().unwrap();
+        assert!(words.contains("delay behind the drive"), "{words}");
     }
+    assert_eq!(m["waiting"], "check", "{m}");
+    assert_eq!(m["bursts"]["left"], 1, "{m}");
+    assert_eq!(b.actions(), ["burst_repeated", "stopped_for_person"]);
+    b.assert_states(&c);
+    c.done("model.check", json!({})).await;
+    let held = wait(&mut c, "the last reading", |d| {
+        d["state"] == "review" && d["model"]["checks"].as_array().unwrap().len() == 3
+    })
+    .await;
+    assert_eq!(held["model"]["waiting"], "identify", "{held}");
+    let own = stored_model::signed("Let it identify");
+    c.done("model.acknowledge", own).await;
+    let held = wait(&mut c, "the test's own hold", |d| d["state"] == "held").await;
+    assert_eq!(held["phase"], "coherence_hold", "{held}");
     let log = c.done("log", json!({})).await.to_string();
     assert!(log.contains("delay behind the drive is not known"), "{log}");
+    drop(c);
+    let mut c = b.service(&dead).await;
+    let r = c.done("model.load", b.load(&hash, "step")).await;
+    let last = &r["model"]["history"]["last"];
+    assert_eq!(last["verdict"], "not_judged_burst", "{last}");
 }
 
+/// The test identifying on lines of its own.
 fn on_lines(nfft: usize, band: (f64, f64)) -> Value {
     let mut c = config();
     c["identification"]["nfft"] = json!(nfft);
@@ -434,4 +456,24 @@ async fn a_late_answer_makes_the_burst_no_longer_than_was_said() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compare_holds_for_a_person_when_one_gauge_disagrees() {
     stored_model::compare_holds_for_a_person_when_one_gauge_disagrees(&TWR).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
+    stored_model::a_stop_beside_a_decided_burst_leaves_its_hold(&TWR, auto).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_overload_cuts_a_burst_as_fast_as_the_tests_own_identification() {
+    stored_model::a_protection_cuts_a_burst_as_fast_as_the_tests_own_identification(
+        &TWR,
+        1.0e4,
+        |_| {},
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_rise_and_a_review() {
+    stored_model::a_stop_ends_a_rise_and_a_review(&TWR).await;
 }
