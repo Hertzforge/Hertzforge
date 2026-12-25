@@ -321,6 +321,11 @@ describe('the words of a reading', () => {
 
 	it('leaves the computer\'s own words out of a refusal', () => {
 		expect(plainWords('/x: Not a directory (os error 20)')).toBe('/x: that is a file or runs through one, not a folder');
+		// as Windows says the same four
+		expect(plainWords('The path could not be read: The system cannot find the path specified. (os error 3).')).toBe('The path could not be read: there is nothing at that path.');
+		expect(plainWords('C:\\m: Access is denied. (os error 5)')).toBe('C:\\m: this computer does not let the control service in there');
+		expect(plainWords('C:\\m: The media is write protected. (os error 19)')).toMatch(/nothing can be written there$/);
+		expect(plainWords('C:\\m: The directory name is invalid. (os error 267)')).toMatch(/not a folder$/);
 		expect(plainWords('An earlier check held its run 20261224-180441-f1507810 (entry 1).')).toMatch(/^An earlier check held its run of \S.*2026.* \(entry 1\)\.$/);
 		expect(plainWords('The disk failed (os error 5).')).toBe('The disk failed.');
 		expect(plainWords(`hash sha256:${'a'.repeat(64)}`)).toBe('hash sha256:aaaaaaaaaaaa...');
