@@ -338,8 +338,6 @@ struct Bench {
     check_limit: Option<Duration>,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
-    /// Where an agent connects.
-    agents: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
 
 impl Bench {
@@ -367,7 +365,6 @@ impl Bench {
             start_limit: None,
             check_limit: None,
             at: std::sync::Mutex::new(None),
-            agents: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
         b.prepare(starts, &hash);
@@ -531,7 +528,8 @@ impl Bench {
         let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
             "not installed on this test host".into(),
         )));
-        let mut o = options(scanner, 0.0, LONG, Duration::from_secs(5));
+        // A heartbeat no computer that is held up lasts out: these tests are of a series.
+        let mut o = options(scanner, 0.0, LONG, Duration::from_secs(60));
         o.mimo_driver = None;
         o.data_root = self.dir.clone();
         o.record.stream_buffer_s = self.buffer_s;
@@ -567,7 +565,6 @@ impl Bench {
         let a = Client::connect(agents).await;
         let at = serve(svc).await;
         *self.at.lock().unwrap() = Some(at);
-        *self.agents.lock().unwrap() = Some(agents);
         let mut c = Client::connect(at).await;
         c.ok("session.claim", json!({"name": "R. Person"})).await;
         select(&mut c, &self.structure).await;
@@ -1237,16 +1234,13 @@ fn held_files(folder: &Path) -> Vec<std::fs::File> {
 async fn stop_to_zero(held: bool) -> (Duration, Duration) {
     let mut b = Bench::new(if held { "stop-held" } else { "stop-free" }, &["step"]).await;
     b.fault = Some(Arc::default());
-    let (mut c, _a) = b.service(9).await;
+    let (mut c, mut a) = b.service(9).await;
     under_way(&b, &mut c).await;
     run_until(&mut c, "a level", |d| d["phase"] == "engaged").await;
     let folder = b.folder(&c.ok("series.status", json!({})).await);
     if held {
         held_for_a_test::hold(&folder, u32::MAX);
     }
-    // Connected now: one that read nothing until here has answered no heartbeat.
-    let agents = b.agents.lock().unwrap().unwrap();
-    let mut a = Client::connect(agents).await;
     #[cfg(windows)]
     let really = if held {
         held_files(&folder)
@@ -1279,7 +1273,6 @@ async fn a_stop_reaches_the_run_whatever_holds_the_record() {
     println!(
         "answered {free:?} free, {held:?} held; at zero {free_zero:?} free, {held_zero:?} held"
     );
-    // The record is given up only after half a second.
     assert!(held < Duration::from_millis(250), "{held:?}");
     assert!(
         held_zero < free_zero + Duration::from_millis(300),

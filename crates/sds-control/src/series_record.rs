@@ -10,13 +10,9 @@ use crate::series::Runner;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{File, TryLockError};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-/// How long a save, or taking a series up, waits in all for a file another program holds.
-const HELD_FOR: Duration = Duration::from_millis(500);
 
 /// The record's own format, in its first line.
 pub const FORMAT: &str = "hertzforge-series-record/1";
@@ -61,29 +57,20 @@ pub struct InUse(
 
 impl InUse {
     /// Take the series in `folder` for this service.
-    fn take(folder: &Path, until: Instant) -> Result<InUse, Unreadable> {
+    fn take(folder: &Path) -> Result<InUse, Unreadable> {
         let path = folder.join(IN_USE);
         let mut open = File::options();
         open.create(true).truncate(false).write(true);
-        let file =
-            while_held(&path, until, || open.open(&path)).map_err(|e| unreadable(&path, e))?;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(InUse(Some(Arc::new(file)))),
-                // A service that has just died or put the series down lets go in a moment.
-                Err(TryLockError::WouldBlock) if Instant::now() < until => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    return Err(Unreadable {
-                        reason: "series_in_use",
-                        message: "Another control service has this series loaded. Put it down \
-                                  there, or stop that service, before taking it up here."
-                            .to_owned(),
-                    })
-                }
-                Err(TryLockError::Error(_)) => return Ok(InUse(None)),
-            }
+        let file = free(&path, || open.open(&path)).map_err(|e| unreadable(&path, e))?;
+        match file.try_lock() {
+            Ok(()) => Ok(InUse(Some(Arc::new(file)))),
+            Err(TryLockError::WouldBlock) => Err(Unreadable {
+                reason: "series_in_use",
+                message: "Another control service has this series loaded. Put it down there, or \
+                          stop that service, before taking it up here."
+                    .to_owned(),
+            }),
+            Err(TryLockError::Error(_)) => Ok(InUse(None)),
         }
     }
 }
@@ -137,34 +124,14 @@ pub fn settled(v: Value) -> Result<Value, String> {
     Err("it has a number that does not read back as it is written".to_owned())
 }
 
-/// Whether `e` says that another program has the file open and does not share it. On Windows a
-/// backup or a virus scanner does so while it copies a file (os errors 32 and 33).
-fn is_held(e: &std::io::Error) -> bool {
-    cfg!(any(windows, debug_assertions)) && matches!(e.raw_os_error(), Some(32 | 33))
-}
-
-/// Do `act`, again and again until `until` while another program holds its file. Whatever else
-/// goes wrong is answered at once.
-fn while_held<T>(
-    path: &Path,
-    until: Instant,
-    mut act: impl FnMut() -> std::io::Result<T>,
-) -> std::io::Result<T> {
-    loop {
-        #[cfg(debug_assertions)]
-        let done = held_for_a_test::ask(path).and_then(|()| act());
-        #[cfg(not(debug_assertions))]
-        let done = {
-            let _ = path;
-            act()
-        };
-        match done {
-            Err(e) if is_held(&e) && Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            done => return done,
-        }
-    }
+/// Do `act` on the file at `path`. A file another program holds is an error like any other and is
+/// not waited for: nothing here may hold up a stop. A debug build can say one is held.
+fn free<T>(path: &Path, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    #[cfg(debug_assertions)]
+    held_for_a_test::ask(path)?;
+    #[cfg(not(debug_assertions))]
+    let _ = path;
+    act()
 }
 
 /// A JSON file, [`settled`].
@@ -175,8 +142,8 @@ pub fn read_json(path: &Path) -> Result<Value, String> {
     settled(v).map_err(words)
 }
 
-fn write_through(path: &Path, text: &str, until: Instant) -> std::io::Result<()> {
-    let mut f = while_held(path, until, || File::create(path))?;
+fn write_through(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = free(path, || File::create(path))?;
     f.write_all(text.as_bytes())?;
     f.sync_data()
 }
@@ -208,16 +175,15 @@ impl SeriesRecord {
             });
             match std::fs::create_dir(&folder) {
                 Ok(()) => break folder,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
                 Err(e) => return Err(words(e)),
             }
         };
-        let until = Instant::now() + HELD_FOR;
-        let started = InUse::take(&folder, until)
+        let started = InUse::take(&folder)
             .map_err(|e| e.message)
             .and_then(|in_use| {
                 let given = runner.given().raw.to_string();
-                write_through(&folder.join(GIVEN), &given, until).map_err(words)?;
+                write_through(&folder.join(GIVEN), &given).map_err(words)?;
                 let mut record = SeriesRecord::empty(folder.clone(), in_use);
                 let data = json!({"format": FORMAT, "name": runner.given().name, "source": "SIM",
                                   "digest": crate::series::signing::series_digest(runner.given()),
@@ -272,42 +238,41 @@ impl SeriesRecord {
         let text = runner.save().to_string();
         let file = format!("state-{}.json", self.lines + 1 + u64::from(first.is_some()));
         let path = self.folder.join(&file);
-        let until = Instant::now() + HELD_FOR;
-        write_through(&path, &text, until).map_err(|e| format!("{}: {e}", path.display()))?;
+        write_through(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
         let data =
             json!({"decisions": new, "state": {"file": file, "sha256": hex(text.as_bytes())}});
         let lines: Vec<(&str, Value)> = first.into_iter().chain([("saved", data)]).collect();
-        self.add(&lines, at_unix, until)?;
+        self.add(&lines, at_unix)?;
         self.decisions = runner.decisions().len();
         if let Some(old) = self.state.replace(path) {
             // One that stays is named by an earlier line, and nothing reads it.
             let _ = std::fs::remove_file(old);
         }
-        self.summarize(runner, at_unix, until);
+        self.summarize(runner, at_unix);
         Ok(())
     }
 
     /// One that cannot be written costs the list a line and the series nothing.
-    fn summarize(&self, runner: &Runner, at_unix: f64, until: Instant) {
+    fn summarize(&self, runner: &Runner, at_unix: f64) {
         let given = runner.given();
         let summary = json!({"name": given.name, "design": given.design, "unit": given.unit,
                              "state": runner.state().name(), "outcome": runner.outcome(),
                              "put_down": runner.decisions().last().is_some_and(|d| d.rule == "put_down"),
                              "at_unix": at_unix});
         let part = self.folder.join("summary.part");
-        let _ = write_through(&part, &summary.to_string(), until).and_then(|()| {
+        let _ = write_through(&part, &summary.to_string()).and_then(|()| {
             let to = self.folder.join(SUMMARY);
-            while_held(&to, until, || std::fs::rename(&part, &to))
+            free(&to, || std::fs::rename(&part, &to))
         });
     }
 
     /// Whether the file holds what was written to it and nothing of anybody else: a line added
     /// to another record would hide that it was changed. `true` when this service's last write
     /// was cut short and left something behind.
-    fn untouched(&self, path: &Path, until: Instant) -> Result<bool, String> {
-        let held = match while_held(path, until, || std::fs::read(path)) {
+    fn untouched(&self, path: &Path) -> Result<bool, String> {
+        let held = match free(path, || std::fs::read(path)) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
             // Not read is not changed.
             Err(e) => return Err(e.to_string()),
         };
@@ -324,13 +289,13 @@ impl SeriesRecord {
 
     /// One line. What a write cut short left behind is taken off first.
     pub fn append(&mut self, kind: &str, data: Value, at_unix: f64) -> Result<(), String> {
-        self.add(&[(kind, data)], at_unix, Instant::now() + HELD_FOR)
+        self.add(&[(kind, data)], at_unix)
     }
 
-    fn add(&mut self, new: &[(&str, Value)], at_unix: f64, until: Instant) -> Result<(), String> {
+    fn add(&mut self, new: &[(&str, Value)], at_unix: f64) -> Result<(), String> {
         let path = self.folder.join(RECORD);
         let words = |e: String| format!("{}: {e}", path.display());
-        let cut_short = self.untouched(&path, until).map_err(words)?;
+        let cut_short = self.untouched(&path).map_err(words)?;
         let (mut last, mut text) = (self.last.clone(), String::new());
         for (n, (kind, data)) in (self.lines + 1..).zip(new) {
             let body = json!({"n": n, "at_unix": at_unix, "kind": kind, "data": data,
@@ -343,10 +308,10 @@ impl SeriesRecord {
         let write = || -> std::io::Result<()> {
             if cut_short {
                 let mut open = File::options();
-                while_held(&path, until, || open.write(true).open(&path))?.set_len(self.bytes)?;
+                free(&path, || open.write(true).open(&path))?.set_len(self.bytes)?;
             }
             let mut open = File::options();
-            let mut f = while_held(&path, until, || open.create(true).append(true).open(&path))?;
+            let mut f = free(&path, || open.create(true).append(true).open(&path))?;
             f.write_all(text.as_bytes())?;
             f.sync_data()
         };
@@ -368,17 +333,15 @@ impl SeriesRecord {
     /// service's own hold on it, when it has the series loaded already.
     pub fn open(folder: &Path, mine: Option<InUse>) -> Result<Opened, Unreadable> {
         let path = folder.join(RECORD);
-        let until = Instant::now() + HELD_FOR;
         if !path.is_file() {
             return Err(unreadable(&path, "it is not there"));
         }
         let in_use = match mine {
             Some(m) => m,
-            None => InUse::take(folder, until)?,
+            None => InUse::take(folder)?,
         };
-        let until = Instant::now() + HELD_FOR;
-        let text = while_held(&path, until, || std::fs::read_to_string(&path))
-            .map_err(|e| unreadable(&path, e))?;
+        let text =
+            free(&path, || std::fs::read_to_string(&path)).map_err(|e| unreadable(&path, e))?;
         let mut record = SeriesRecord::empty(folder.to_path_buf(), in_use);
         let mut prepared = None;
         let mut state = None;
@@ -420,8 +383,8 @@ impl SeriesRecord {
             return Err(unreadable(&path, "it holds no saved series"));
         };
         let file = folder.join(named["file"].as_str().unwrap_or("?"));
-        let bytes = while_held(&file, until, || std::fs::read(&file)).map_err(|e| {
-            if is_held(&e) {
+        let bytes = free(&file, || std::fs::read(&file)).map_err(|e| {
+            if e.kind() != ErrorKind::NotFound {
                 return unreadable(&file, e);
             }
             altered(format!(
@@ -434,8 +397,8 @@ impl SeriesRecord {
         }
         let state: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
         let given = folder.join(GIVEN);
-        if let Err(e) = while_held(&given, until, || File::open(&given)) {
-            if is_held(&e) {
+        if let Err(e) = free(&given, || File::open(&given)) {
+            if e.kind() != ErrorKind::NotFound {
                 return Err(unreadable(&given, e));
             }
         }
@@ -509,7 +472,7 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         std::fs::remove_dir_all(&folder).ok();
         std::fs::create_dir_all(&folder).unwrap();
-        let in_use = InUse::take(&folder, Instant::now()).unwrap();
+        let in_use = InUse::take(&folder).unwrap();
         let mut r = SeriesRecord::empty(folder, in_use);
         line(&mut r).unwrap();
         r
@@ -524,39 +487,24 @@ mod tests {
         text.lines().count()
     }
 
-    /// A backup that copies the record for a moment costs the series nothing; one that keeps it
-    /// is said, nothing is written, and the next save goes on from there.
+    /// The system's own reason is said, nothing is written, and the next save goes on from there.
     #[test]
-    fn a_record_another_program_holds_is_waited_for_a_short_time_and_then_refused() {
+    fn a_record_another_program_holds_is_refused_at_once_with_the_systems_reason() {
         let mut r = record("held");
         let path = r.folder.join(RECORD);
-        hold(&path, 4);
-        line(&mut r).unwrap();
-        assert_eq!((left(&path), lines(&r)), (0, 2));
-
         hold(&path, u32::MAX);
-        let from = Instant::now();
         let e = line(&mut r).unwrap_err();
-        let took = from.elapsed();
-        hold(&path, 0);
         assert!(e.contains("os error 32") && !e.contains("changed"), "{e}");
-        assert!(took >= HELD_FOR && took < HELD_FOR * 10, "{took:?}");
-        assert_eq!(lines(&r), 2, "nothing was written");
+        assert_eq!(left(&path), u32::MAX - 1, "it was tried once");
+        hold(&path, 0);
+        assert_eq!(lines(&r), 1, "nothing was written");
         line(&mut r).unwrap();
-        assert_eq!(lines(&r), 3);
+        assert_eq!(lines(&r), 2);
         std::fs::remove_dir_all(&r.folder).ok();
     }
 
     #[test]
-    fn what_no_wait_can_mend_is_answered_at_once_and_not_called_a_change() {
-        let mut tries = 0;
-        let e = while_held(Path::new("none"), Instant::now() + HELD_FOR, || {
-            tries += 1;
-            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        });
-        assert!(e.is_err());
-        assert_eq!(tries, 1);
-
+    fn a_record_that_cannot_be_read_is_not_called_changed() {
         // A folder in the record's place cannot be read as a file on any system.
         let mut r = record("unread");
         let path = r.folder.join(RECORD);
@@ -587,7 +535,7 @@ mod tests {
         r.tried = "{\"n\":2, a whole line}\n".to_owned();
         for part in [5, r.tried.len()] {
             more(&r.tried[..part]);
-            assert_eq!(r.untouched(&path, Instant::now()), Ok(true));
+            assert_eq!(r.untouched(&path), Ok(true));
         }
         line(&mut r).unwrap();
         assert_eq!(lines(&r), 2);
@@ -597,17 +545,16 @@ mod tests {
     #[test]
     fn a_series_is_one_services_at_a_time() {
         let r = record("one-service");
-        let now = || Instant::now() + Duration::from_millis(20);
-        let e = InUse::take(&r.folder, now()).unwrap_err();
+        let e = InUse::take(&r.folder).unwrap_err();
         assert_eq!(e.reason, "series_in_use");
         assert!(e.message.contains("Another control service"));
         // Its own hold goes on to the record that takes this one's place.
         let kept = r.in_use();
         let folder = r.folder.clone();
         drop(r);
-        assert!(InUse::take(&folder, now()).is_err());
+        assert!(InUse::take(&folder).is_err());
         drop(kept);
-        InUse::take(&folder, now()).unwrap();
+        InUse::take(&folder).unwrap();
         std::fs::remove_dir_all(&folder).ok();
     }
 
@@ -615,7 +562,7 @@ mod tests {
     /// copy made by the system has it.
     #[cfg(windows)]
     #[test]
-    fn a_record_a_copy_holds_on_windows_is_waited_for() {
+    fn a_record_a_copy_holds_on_windows_is_refused() {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
         let mut r = record("copied");
@@ -626,30 +573,20 @@ mod tests {
         };
         let hold = || hold_file(&path);
         let file = hold();
-        let letting_go = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            drop(file);
-        });
-        line(&mut r).unwrap();
-        letting_go.join().unwrap();
-        assert_eq!(lines(&r), 2);
-
-        let file = hold();
         let e = line(&mut r).unwrap_err();
         assert!(e.contains("os error 32"), "{e}");
         drop(file);
         line(&mut r).unwrap();
-        assert_eq!(lines(&r), 3);
+        assert_eq!(lines(&r), 2);
 
         // The same for a state file, which a save tried again writes over.
         let state = r.folder.join("state-4.json");
         std::fs::write(&state, "{").unwrap();
         let file = hold_file(&state);
-        let short = || Instant::now() + Duration::from_millis(50);
-        let e = write_through(&state, "{}", short()).unwrap_err();
+        let e = write_through(&state, "{}").unwrap_err();
         assert_eq!(e.raw_os_error(), Some(32));
         drop(file);
-        write_through(&state, "{}", short()).unwrap();
+        write_through(&state, "{}").unwrap();
         assert_eq!(std::fs::read_to_string(&state).unwrap(), "{}");
         std::fs::remove_dir_all(&r.folder).ok();
     }

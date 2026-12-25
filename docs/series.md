@@ -506,8 +506,8 @@ Current, by `before_alarm`; a person who goes on with a reason and a name answer
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
 stops as well, and a test that had been checked and not started is checked again. On Windows a backup or a
-virus scanner may still hold the record's files: the service waits up to half a second for them, then
-refuses and says which file is held. Try again once the other program has let go. When a run's check
+virus scanner may still hold the record's files: taking the series up is then refused, with the file and
+the system's reason, and the series stays as it was. Try again once the other program has let go. When a run's check
 left a hold that the restart kept from the series, the stop names it.
 
 The channel table is one of the things signed, and a service that has just started has the table it was

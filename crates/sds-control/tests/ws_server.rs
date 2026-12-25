@@ -25,6 +25,7 @@ fn service() -> std::sync::Arc<Service> {
     let name = format!("sds-control-ws-server-{}-{n}", std::process::id());
     Service::with_options(ServiceOptions {
         data_root: std::env::temp_dir().join(name),
+        heartbeat: std::time::Duration::from_secs(60),
         ..ServiceOptions::default()
     })
 }

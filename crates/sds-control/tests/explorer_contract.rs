@@ -37,6 +37,7 @@ async fn explorer_methods_are_served() {
             "sds-control-explorer-contract-{}",
             std::process::id()
         )),
+        heartbeat: std::time::Duration::from_secs(60),
         ..ServiceOptions::default()
     });
     let conn = svc.connect("explorer contract".into());
