@@ -32,7 +32,8 @@ export const signed = (v: number, digits: number): string => `${v < 0 ? '-' : '+
 export const dbWords = (db: number | null | undefined): string => (typeof db === 'number' ? `${signed(db, 1)} dB` : 'Not stated');
 
 /** A time driven, in words: seconds under two minutes, then minutes and seconds. */
-export function timeWords(s: number, lowerBound = false): string {
+export function timeWords(s: number | null, lowerBound = false): string {
+	if (s === null) return 'an unknown time';
 	const words = s < 120 ? `${Number(s.toFixed(1))} s` : `${Math.floor(Math.round(s) / 60)} min ${Math.round(s) % 60} s`;
 	return lowerBound ? `at least ${words}` : words;
 }

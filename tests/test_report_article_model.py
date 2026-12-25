@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import re
 
 import pytest
 from test_article_model_project import GOLDEN, held
@@ -94,6 +95,7 @@ def test_the_resonances_are_a_row_a_level_with_the_change():
     assert table['rows'] == [
         ['1', '0', '-13.7', '96', 'First', '8.00', 'First'],
         ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', '8.50', '+0.50']]
+    assert table['headers'][-1] == 'Damping Change (Percentage Points)'
 
 
 def test_a_model_with_no_resonance_table_says_so():
@@ -153,6 +155,10 @@ def test_the_checks_give_each_verdict_by_word_and_mark():
     assert 'Its verdict is Drifted' in table['caption']
     assert 'Resonance 1 went from 96 to 95.4 Hz (-0.62%).' in said['text']
     assert said['text'].count('\n- ') == 4, 'a line a check'
+    # a reading and its gates in percent, as the Model Finder's screen has them
+    assert re.search(r'differs by \d+\.\d%, at [\d.]+ Hz\..*The gates are \d+\.\d% and \d+\.\d%\.',
+                     said['text'])
+    assert not re.search(r'reads 0\.\d', said['text'])
     assert 'has not been checked' in words(built(held(ledger=False)))
 
 

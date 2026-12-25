@@ -150,7 +150,7 @@ def _read(method: str, given: dict[str, Any], project: Any) -> dict[str, Any]:
         ledger = held.checks()
     else:
         ledger = _ledger_beside(model, given)
-    return {**head, 'newer': ledger['format_minor'] > article_model.FORMAT_MINOR,
+    return {**head, 'newer': article_model.newer_ledger(ledger),
             **reading.timeline(ledger)}
 
 
@@ -253,7 +253,7 @@ def checks(method: str, given: Mapping[str, Any]) -> dict[str, Any]:
                       f'{given["model"]}')
     last = article_model.last_own(ledger)
     out = {'path': given['path'], 'model': ledger['model'],
-           'newer': ledger['format_minor'] > article_model.LEDGER_MINOR,
+           'newer': article_model.newer_ledger(ledger),
            'verdict': article_model.last_verdict(ledger)}
     if method == 'article_model.verdict':
         return {**out, 'entry': last, 'checks': len(ledger['entries'])}

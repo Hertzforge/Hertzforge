@@ -7,6 +7,7 @@ import asyncio
 import copy
 import dataclasses
 import json
+import pathlib
 import shutil
 
 import numpy as np
@@ -174,6 +175,16 @@ def test_a_model_not_checked_has_no_verdict(tmp_path, validate):
     validate(last, 'articleModelVerdict')
     assert whole['newer'] and whole['own'] is None and len(whole['entries']) == 1
     assert last['verdict'] is None and last['entry'] is None and last['checks'] == 1
+
+
+@pytest.mark.parametrize('minor, newer', [(0, False), (1, True), (2, True)])
+def test_every_answer_on_a_ledger_says_alike_whether_it_is_newer(tmp_path, minor, newer):
+    folder = shutil.copytree(MODEL, tmp_path / 'model')
+    path = pathlib.Path(article_model.ledger_path(folder))
+    path.write_text(json.dumps({**article_model.read_ledger(LEDGER), 'format_minor': minor}))
+    asked = {'ledger': path, 'verdict': path, 'timeline': folder}
+    assert {name: request(f'article_model.{name}', {'path': str(of)})['newer']
+            for name, of in asked.items()} == dict.fromkeys(asked, newer)
 
 
 def test_a_spoiled_model_is_refused(tmp_path):

@@ -29,8 +29,8 @@
     "verdict": "current",
     "verdict_words": "Current",
     "found": [
-     "The worst third-octave band reads 0.021, at 100 Hz.",
-     "The gates are 0.063 and 0.147."
+     "The worst third-octave band differs by 2.1%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%."
     ],
     "action": "recorded",
     "action_words": "Recorded",
@@ -68,8 +68,8 @@
     "verdict": "current",
     "verdict_words": "Current",
     "found": [
-     "The worst third-octave band reads 0.025, at 100 Hz.",
-     "The gates are 0.063 and 0.147."
+     "The worst third-octave band differs by 2.5%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%."
     ],
     "action": "recorded",
     "action_words": "Recorded",
@@ -107,9 +107,9 @@
     "verdict": "drifted",
     "verdict_words": "Drifted",
     "found": [
-     "The worst third-octave band reads 0.090, at 100 Hz.",
-     "The worst gauge by itself, channel 3, reads 0.120, at 100 Hz.",
-     "The gates are 0.063 and 0.147.",
+     "The worst third-octave band differs by 9.0%, at 100 Hz.",
+     "The worst gauge by itself, channel 3, differs by 12.0%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%.",
      "Resonance 1 went from 96 to 95.4 Hz (-0.62%).",
      "A resonance moved: the article or its fixture (channel 1 at 201Z+, channel 3 at 103Y+; resonance 1).",
      "A gauge could be judged on too few lines (channel 2 at 102X+).",
@@ -155,8 +155,8 @@
     "verdict": "compared_only",
     "verdict_words": "Compared Only",
     "found": [
-     "The worst third-octave band reads 0.190, at 100 Hz.",
-     "The gates are 0.063 and 0.147.",
+     "The worst third-octave band differs by 19.0%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%.",
      "A resonance appeared at 150 Hz.",
      "A resonance appeared: the article or its fixture."
     ],

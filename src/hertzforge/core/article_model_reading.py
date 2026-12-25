@@ -264,7 +264,8 @@ CLOSING = {
     'unchanged': ('Unchanged by This Run', 'pass',
                   'The closing survey matched the opening one.'),
     'not_back': ('Not Back Within the Time Allowed', 'returning',
-                 'The article was still coming back when the closing surveys ended.'),
+                 ('No closing survey matched the opening one within the time or the exposure '
+                  'allowed. That does not say whether the article will come back.')),
     'different': ('Different at the End of the Run', 'warn',
                   ('The closing surveys did not match the opening one and did not see it coming '
                    'back. A low-level survey later will show whether it recovers.')),
@@ -439,6 +440,11 @@ def _check(entry: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _percent(share: float) -> str:
+    """A reading or a gate as the Model Finder's screen writes it."""
+    return f'{100.0 * share:.1f}%'
+
+
 def found(entry: Mapping[str, Any]) -> list[str]:
     """What a check found, a sentence for each thing: how far off it read,
     what the change looks like and how far it reaches."""
@@ -447,12 +453,13 @@ def found(entry: Mapping[str, Any]) -> list[str]:
     if reading is not None:
         worst, gauge = reading['worst_third_octave'], reading.get('worst_gauge')
         gates = entry['gates']
-        said.append(f'The worst third-octave band reads {worst["value"]:.3f}, at '
+        said.append(f'The worst third-octave band differs by {_percent(worst["value"])}, at '
                     f'{worst["center_hz"]:g} Hz.')
         if gauge is not None:
-            said.append(f'The worst gauge by itself, channel {gauge["channel"]}, reads '
-                        f'{gauge["value"]:.3f}, at {gauge["center_hz"]:g} Hz.')
-        said.append(f'The gates are {gates["current_below"]:g} and {gates["changed_above"]:g}.')
+            said.append(f'The worst gauge by itself, channel {gauge["channel"]}, differs by '
+                        f'{_percent(gauge["value"])}, at {gauge["center_hz"]:g} Hz.')
+        said.append(f'The gates are {_percent(gates["current_below"])} and '
+                    f'{_percent(gates["changed_above"])}.')
         said += [f'Resonance {row["mode"]} went from {row["f_before_hz"]:.5g} to '
                  f'{row["f_after_hz"]:.5g} Hz ({row["shift_percent"]:+.2f}%).'
                  for row in reading['resonance_shifts'] if row.get('moved')]

@@ -189,7 +189,7 @@
 						{:else}<p class="say">No resonance was found at two levels, so there is no change to draw.</p>{/if}
 						<div class="scroll">
 							<table class="mt" data-testid="model-resonances">
-								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Damping (%)</th><th class="r">Change</th></tr></thead>
+								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Damping (%)</th><th class="r">Damping Change (Percentage Points)</th></tr></thead>
 								<tbody>
 									{#each parts.resonances.tracks as t (t.mode)}
 										{#each t.points as p, i (p.level)}

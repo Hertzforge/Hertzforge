@@ -1664,6 +1664,12 @@ def _check_judged(entry: Mapping[str, Any]) -> None:
           'a resonance that appeared or went is "changed"')
 
 
+def newer_ledger(ledger: Mapping[str, Any]) -> bool:
+    """Whether a later version of the format wrote the ledger, so that it may
+    hold members this one does not know."""
+    return ledger['format_minor'] > LEDGER_MINOR
+
+
 def last_own(ledger: Mapping[str, Any]) -> dict[str, Any] | None:
     """The last entry made on the model's own unit and setup, or None when the
     model has not been checked."""

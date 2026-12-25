@@ -9,6 +9,7 @@ brought in.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 from typing import TYPE_CHECKING, Any
@@ -36,13 +37,21 @@ def sniff(path: str) -> bool:
 _SURVEY = {'label': str, 'message': str, 'verdict': str, 'started_unix': (int, float)}
 
 
+def _is_a_moment(unix: float) -> bool:
+    """Whether a clock reading can be written as a date, in any time zone."""
+    try:
+        return datetime.date.fromtimestamp(unix).year in range(2, 9999)
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
 def later_surveys(folder: str) -> list[dict[str, Any]]:
     """The surveys taken again after the run that made the model in `folder`,
     from the log of the run folder it lies in.
 
     The control service appends one line of kind `survey_again` for each. A
     folder that lies in no run, or a log that cannot be read, gives none: the
-    model stands without them.
+    model stands without them. So does an entry whose time is no date.
 
     Parameters
     ----------
@@ -70,7 +79,8 @@ def later_surveys(folder: str) -> list[dict[str, Any]]:
                 said = entry.get('data') if isinstance(entry, dict) else None
                 if (isinstance(said, dict) and entry.get('kind') == 'survey_again'
                         and all(isinstance(said.get(key), kind)
-                                for key, kind in _SURVEY.items())):
+                                for key, kind in _SURVEY.items())
+                        and _is_a_moment(said['started_unix'])):
                     out.append(said)
     except (OSError, UnicodeDecodeError):
         return []

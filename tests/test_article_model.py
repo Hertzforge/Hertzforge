@@ -263,6 +263,16 @@ def test_a_golden_model_is_one_the_writer_writes(tmp_path, name):
                               equal_nan=True)
 
 
+@pytest.mark.parametrize('name, minor', [
+    ('article_model', 0), ('article_model_partial', 0), ('article_model_climb', 1)])
+def test_a_model_is_written_as_the_oldest_version_that_holds_it(tmp_path, name, minor):
+    model = am.read(GOLDEN.with_name(name))
+    assert ('climb' in model.header) == bool(minor)
+    am.write(tmp_path / 'again', _taken_apart(model))
+    header = json.loads((tmp_path / 'again' / 'model.json').read_text(encoding='utf-8'))
+    assert header['format_minor'] == minor
+
+
 @pytest.mark.parametrize('name', ['article_model', 'article_model_partial', 'article_model_climb'])
 def test_an_edit_that_breaks_nothing_is_read(tmp_path, name):
     text, raw = _edited({'base': name, 'set': {'/provenance/software/version': '1'}})

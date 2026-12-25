@@ -6938,16 +6938,16 @@ def _article_model_timeline() -> dict:
     """The golden ledger's four checks in words."""
     said = [
         ('2026-12-23 04:26 UTC', 'Opening Survey, Repeated', 'Same unit and setup', 'Current',
-         'Recorded', ['The worst third-octave band reads 0.021, at 100 Hz.',
-                      'The gates are 0.063 and 0.147.']),
+         'Recorded', ['The worst third-octave band differs by 2.1%, at 100 Hz.',
+                      'The gates are 6.3% and 14.7%.']),
         ('2026-12-23 04:27 UTC', 'Closing Survey', 'Same unit and setup', 'Current',
-         'Recorded', ['The worst third-octave band reads 0.025, at 100 Hz.',
-                      'The gates are 0.063 and 0.147.']),
+         'Recorded', ['The worst third-octave band differs by 2.5%, at 100 Hz.',
+                      'The gates are 6.3% and 14.7%.']),
         ('2026-12-24 04:26 UTC', 'Before a Test', 'Same unit and setup', 'Drifted',
          'The test ran its own level ladder', [
-             'The worst third-octave band reads 0.090, at 100 Hz.',
-             'The worst gauge by itself, channel 3, reads 0.120, at 100 Hz.',
-             'The gates are 0.063 and 0.147.',
+             'The worst third-octave band differs by 9.0%, at 100 Hz.',
+             'The worst gauge by itself, channel 3, differs by 12.0%, at 100 Hz.',
+             'The gates are 6.3% and 14.7%.',
              'Resonance 1 went from 96 to 95.4 Hz (-0.62%).',
              ('A resonance moved: the article or its fixture (channel 1 at 201Z+, channel 3 at '
               '103Y+; resonance 1).'),
@@ -6955,8 +6955,8 @@ def _article_model_timeline() -> dict:
              'The change is in one third-octave band, at 100 Hz.']),
         ('2026-12-25 04:26 UTC', 'Before a Test', 'Another unit', 'Compared Only',
          'The test ran its own level ladder', [
-             'The worst third-octave band reads 0.190, at 100 Hz.',
-             'The gates are 0.063 and 0.147.', 'A resonance appeared at 150 Hz.',
+             'The worst third-octave band differs by 19.0%, at 100 Hz.',
+             'The gates are 6.3% and 14.7%.', 'A resonance appeared at 150 Hz.',
              'A resonance appeared: the article or its fixture.'])]
     checks = []
     for entry, (when, kind, setup, verdict, action, found) in zip(

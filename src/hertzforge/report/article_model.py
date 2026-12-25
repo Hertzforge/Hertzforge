@@ -299,7 +299,7 @@ def _resonances(tracks: Mapping[str, Any]) -> dict[str, Any]:
             'caption': 'Resonances against level, each change from the level before'
                        + (f'. No resonance table at {", ".join(without)}' if without else ''),
             'headers': ['Resonance', 'Level', 'Reached (dB)', 'Frequency (Hz)', 'Change',
-                        'Damping (%)', 'Damping Change'], 'rows': rows}
+                        'Damping (%)', 'Damping Change (Percentage Points)'], 'rows': rows}
 
 
 def _checks(said: Mapping[str, Any]) -> list[dict[str, Any]]:

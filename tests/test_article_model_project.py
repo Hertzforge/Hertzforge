@@ -94,6 +94,24 @@ def test_the_surveys_taken_after_the_run_come_with_the_model_and_are_kept(tmp_pa
     assert said['closing']['state'] == 'unchanged', 'the reading it was stored with stays'
 
 
+@pytest.mark.parametrize('when', [1e20, -1e13, float('nan'), float('inf'), 10 ** 400])
+def test_a_later_survey_whose_time_is_no_date_is_left_out(tmp_path, when):
+    good = survey('current', 'Came Back After 25 min')
+    run = in_a_run(tmp_path, {**good, 'started_unix': when}, good)
+    later = article_model_files.later_surveys(str(run / 'model'))
+    assert later == [good]
+    said = reading.climb(article_model.read(run / 'model'), later)
+    assert [row['label'] for row in said['again']] == ['Came Back After 25 min']
+
+
+def test_a_model_not_found_back_is_not_said_to_be_coming_back():
+    # the state is also that of a wait the exposure budget cut short
+    message = reading.CLOSING['not_back'][2]
+    assert 'coming back' not in message
+    assert 'the time or the exposure allowed' in message
+    assert 'does not say whether the article will come back' in message
+
+
 def test_a_model_outside_a_run_has_no_later_surveys(tmp_path):
     folder = folder_at(tmp_path)
     (tmp_path / 'log.jsonl').write_text('{"kind":"survey_again","data":{}}\n')
