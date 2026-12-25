@@ -67,6 +67,7 @@ pub type Signal = Arc<dyn Fn(u32, u64, f64) -> f64 + Send + Sync>;
 pub struct Wire {
     nodes: Arc<Mutex<Vec<Node>>>,
     said: Arc<Mutex<Vec<(SocketAddrV4, String)>>>,
+    obeyed: Arc<Mutex<Vec<(SocketAddrV4, String)>>>,
     cables: Arc<Mutex<Vec<Cable>>>,
 }
 
@@ -125,6 +126,12 @@ impl Wire {
     /// Every command to every module on the wire so far, in the order they came.
     pub fn commands(&self) -> Vec<(SocketAddrV4, String)> {
         self.said.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Those of [`Self::commands`] that were not refused.
+    pub fn obeyed(&self) -> Vec<(SocketAddrV4, String)> {
+        let all = self.obeyed.lock().unwrap_or_else(|e| e.into_inner());
+        all.clone()
     }
 
     /// Take every cable off, and put these on.
@@ -625,6 +632,15 @@ impl Emulator {
         self.module.lock().commands.clone()
     }
 
+    /// Those of [`Self::commands`] that were not refused. A start is refused, and sent again,
+    /// for as long as the module has not read its samples, so how often it is sent depends
+    /// on how busy the computer is, and how often it is obeyed does not.
+    pub fn obeyed(&self) -> Vec<String> {
+        let mut all = self.module.params.wire.obeyed();
+        all.retain(|(addr, _)| *addr == self.addr);
+        all.into_iter().map(|(_, command)| command).collect()
+    }
+
     /// The name of the state the module is in.
     pub fn state(&self) -> String {
         format!("{:?}", self.module.lock().state)
@@ -734,6 +750,12 @@ fn serve(module: &Arc<Module>, listener: &TcpListener) {
             continue;
         };
         let (status, body) = answer(module, &method, &path, &body);
+        // Before the answer goes out, so the next command comes after it.
+        if status.starts_with('2') {
+            let obeyed = &module.params.wire.obeyed;
+            let mut obeyed = obeyed.lock().unwrap_or_else(|e| e.into_inner());
+            obeyed.push((module.addr, format!("{method} {path}")));
+        }
         let slow = module.lock().slow;
         thread::sleep(slow);
         let _ = write!(
