@@ -2125,7 +2125,7 @@ fn a_series_that_cannot_be_run_by_rules_is_refused_by_name() {
             "bad_pass_conditions",
         ),
         ("/tests/0/issued", json!([]), "no_issued_reference"),
-        ("/tests/0/module", json!("model_finder"), "not_a_sequence"),
+        ("/tests/0/module", json!("no_module"), "not_a_sequence"),
         ("/tests/0/setup", json!(3), "not_a_sequence"),
     ] {
         let mut raw = series(&["A"]);
