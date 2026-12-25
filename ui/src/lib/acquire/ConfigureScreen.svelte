@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
 	 * Configure: the station every test type runs on, set once for all of them. The simulator,
-	 * NI-DAQmx devices or a DT9837A (the station picker), the models the simulator plays for the multiple-drive
+	 * NI-DAQmx devices, a DT9837A or a LAN-XI module (the station picker), the models the simulator plays for the multiple-drive
 	 * test types, what the simulator gives a Recorder run, and where runs are kept. The test types
 	 * show only their channel tables; they take the station from here.
 	 *
 	 * The choice is a draft until Use This Station, which sends the station and, on the simulator,
 	 * its models in one `station.select`. The service refuses a change while a run is live, and the
 	 * view says so; it can still be read then. Leaving with a draft not in use asks first. A
-	 * physical DT9837A is an experimental station: the first time one is used in this window the
+	 * physical DT9837A or LAN-XI module is an experimental station: the first time one is used in this window the
 	 * view asks the operator to confirm it, and the selection carries the acknowledgment.
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
@@ -19,6 +19,7 @@
 	import RecorderSimSource from './recorder/RecorderSimSource.svelte';
 	import { recorderRows } from './recorder/recorderSetup';
 	import { modelWords, SHOCK_PLANT_WORDS, SINE_STRUCTURE_WORDS, TWR_STRUCTURE_WORDS } from './simModels';
+	import Notices from './Notices.svelte';
 	import StationPanel from './StationPanel.svelte';
 	import ProjectPlant from './ProjectPlant.svelte';
 	import { onMount } from 'svelte';
@@ -70,6 +71,11 @@
 			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
 			return `DT9837A (${what}): ${names}. ${sel.inputs} ${sel.inputs === 1 ? 'input' : 'inputs'} and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}.`;
 		}
+		if (sel.kind === 'lanxi') {
+			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
+			const clock = sel.ptp ? ` Kept in step by PTP, on the clock of ${sel.ptp.master}.` : '';
+			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, ${sel.outputs || 'no'} ${sel.outputs === 1 ? 'output' : 'outputs'}.${clock}`;
+		}
 		return `NI-DAQmx: ${names}. ${sel.inputs} ${sel.inputs === 1 ? 'input' : 'inputs'} and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}
 
@@ -105,7 +111,7 @@
 
 	{#if acq.experimentalAsk}
 		<div class="leave" role="alertdialog" aria-labelledby="experimental-words" data-testid="experimental-confirm">
-			<span id="experimental-words">This station is experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.</span>
+			<span id="experimental-words">{draft.kind === 'lanxi' ? 'This station is experimental: it has been tried on its emulator only, never on a module. It reads inputs, and a run that drives is refused.' : 'This station is experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.'}</span>
 			<button class="btn ghost sm" data-testid="experimental-cancel" onclick={() => acq.cancelExperimental()}>Cancel</button>
 			<button class="btn primary sm" data-testid="experimental-confirm-use" disabled={acq.busy !== null} onclick={confirmExperimental}>Use the Experimental Station</button>
 		</div>
@@ -120,7 +126,8 @@
 	{/if}
 
 	<div class="body">
-		<StationPanel {acq} />
+		<Notices {acq} />
+		<StationPanel {acq} canClaim={canClaim && !locked} />
 
 		{#if draft.kind === 'sim'}
 			<section class="aq-panel" aria-labelledby="sim-models-title" data-testid="sim-models">
@@ -153,7 +160,7 @@
 					{#if useWhy}<span class="aq-muted aq-small">{useWhy}</span>{/if}
 					{#if canClaim && !locked}<button class="btn sm" data-testid="configure-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>{/if}
 					<button class="btn ghost sm" data-testid="station-revert" onclick={() => acq.revertStation()}>Put Back</button>
-					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || (draft.kind !== 'sim' && draft.devices.length === 0) || acq.busy !== null} onclick={use}>Use This Station</button>
+					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || !acq.draftComplete || acq.busy !== null} onclick={use}>Use This Station</button>
 				</div>
 			{/if}
 		</section>

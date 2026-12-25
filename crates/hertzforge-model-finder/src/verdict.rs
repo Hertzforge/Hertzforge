@@ -34,7 +34,7 @@ pub enum Reason {
         f_hz: f64,
     },
     ResonanceGone {
-        mode: u32,
+        mode: Option<u32>,
         f_hz: f64,
     },
     /// A resonance moved further than a step may move it.
@@ -399,7 +399,7 @@ pub fn judge<'a>(step: &Step<'a>, bands: &VerdictBands) -> StepVerdict {
     // The resonances of the list that the reading says nothing of.
     let unread = step.resonances.iter().filter(|r| {
         let gone = &step.reading.resonances_gone;
-        during.is_none() && moved(r.mode).is_none() && gone.iter().all(|g| g.mode != r.mode)
+        during.is_none() && moved(r.mode).is_none() && gone.iter().all(|g| g.mode != Some(r.mode))
     });
     let lost: Vec<(u32, f64)> = unread
         .filter_map(|r| unfitted_shift(step, r, shift_bound).map(|s| (r.mode, s)))
@@ -684,7 +684,7 @@ mod tests {
             said.resonance_shifts.clear();
             if gone {
                 said.resonances_gone.push(ResonanceGone {
-                    mode: 1,
+                    mode: Some(1),
                     f_hz: 200.0,
                 });
             }

@@ -15,9 +15,13 @@ pub const CHECK_BURST_S: f64 = 40.0;
 pub const CHECK_BURST_MIN_FRAMES: usize = 16;
 pub const CHECK_BURST_FRAMES_PER_DRIVE: usize = 4;
 /// The burst rises to its level in these steps, dB below it, one segment each. The
-/// response is looked at after each step before the next one.
+/// response is looked at after each step before the next one. On a station that holds a
+/// segment or more, a step is played until a segment is a response to it.
 pub const CHECK_BURST_STEPS_DB: [f64; 3] = [-20.0, -10.0, 0.0];
-/// A response this many dB over what the model predicts at a step ends the burst.
+/// A response this many dB over what the model predicts at a step and its own noise floor
+/// together ends the burst, whichever of the two is larger. The floor is what the channel,
+/// a control or a limit, read over the band with the drives off, right after the run was
+/// armed, so noise by itself does not end one.
 pub const CHECK_BURST_MARGIN_DB: f64 = 10.0;
 
 /// The level a start at level begins at, dB.
@@ -44,6 +48,13 @@ fn worst_share(
         }
     }
     (worst.0 as f64 / (band.1 - band.0).max(1) as f64, worst.1)
+}
+
+/// Whether a response ends the burst: see [`CHECK_BURST_MARGIN_DB`]. All three are rms over
+/// the band.
+fn over_prediction(measured: f64, predicted: f64, noise: f64) -> bool {
+    let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
+    measured > margin * predicted.hypot(noise)
 }
 
 /// What a burst recorded. Responses are the controls, then the limit channels.
@@ -91,8 +102,12 @@ pub(super) struct BurstRun {
     /// Each response's rms over the band at the burst's level, by the model.
     predicted: Vec<f64>,
     step: usize,
+    /// Segments left to play before one is a response to this step.
+    unheard: usize,
     acc: Option<Estimate>,
+    /// How long the drives played, and how long of it is in the record.
     seconds: f64,
+    recorded_s: f64,
 }
 
 /// One comparison of a loop's response with the model's prediction, on the way to
@@ -209,14 +224,16 @@ impl MimoRandomService {
             vrms: vrms.iter().map(|v| v * gain).collect(),
             predicted,
             step: 0,
+            unheard: self.burst_behind(),
             acc: None,
             seconds: 0.0,
+            recorded_s: 0.0,
         });
         Ok(())
     }
 
     /// Each column's rms over the band, from line-major spectral densities.
-    fn band_rms(&self, auto: &[f64], n: usize) -> Vec<f64> {
+    pub(super) fn band_rms(&self, auto: &[f64], n: usize) -> Vec<f64> {
         (0..n)
             .map(|i| {
                 let p: f64 = (self.band.0..self.band.1)
@@ -225,6 +242,13 @@ impl MimoRandomService {
                 (p * self.df_hz).sqrt()
             })
             .collect()
+    }
+
+    /// The segments of a step that play before one is a response to it: by the lag, and by
+    /// what the station says it holds, since the lag is not measured yet at the first step.
+    fn burst_behind(&self) -> usize {
+        let held = self.plant_loop.as_ref().map_or(0, |p| p.held_frames());
+        self.segments_behind(held.max(self.lag_frames))
     }
 
     /// The Welch frames a burst records.
@@ -246,7 +270,7 @@ impl MimoRandomService {
         // The station starts anew for a burst, and its first segment reaches the
         // responses sooner than the ones that follow without a gap. The lag is
         // measured on every rising step, so the record is read by the last one's.
-        if step_db.is_some() {
+        if step_db.is_some() && run.unheard == 0 {
             self.need_lag = true;
         }
         let factor = self.ident_factor(&vrms);
@@ -262,16 +286,10 @@ impl MimoRandomService {
         }
         let n = self.n_c + self.n_l;
         if let Some(step_db) = step_db {
-            run.step += 1;
             let measured = self.band_rms(&e.auto, n);
-            let floor = match &self.noise {
-                Some(g) => self.band_rms(&hertzforge_sdm::linalg::diagonals(g), self.n_c),
-                None => Vec::new(),
-            };
-            let margin = 10f64.powf(CHECK_BURST_MARGIN_DB / 20.0);
             let over = (0..n).find(|&i| {
-                let noise = floor.get(i).copied().unwrap_or(0.0);
-                measured[i] > margin * (run.predicted[i] * gain).hypot(noise)
+                let noise = self.noise_rms.get(i).copied().unwrap_or(0.0);
+                over_prediction(measured[i], run.predicted[i] * gain, noise)
             });
             // A step's response still holds the step before it, so the record starts
             // with the segment after the last one.
@@ -291,12 +309,20 @@ impl MimoRandomService {
                     seconds: run.seconds,
                 }));
             }
+            if run.unheard > 0 {
+                run.unheard -= 1;
+            } else {
+                run.step += 1;
+                if run.step < CHECK_BURST_STEPS_DB.len() {
+                    run.unheard = self.burst_behind();
+                }
+            }
             self.burst = Some(run);
             return Ok(None);
         }
         let acc = merge(run.acc.take(), e);
-        let step = CHECK_BURST_STEPS_DB.len() as f64 * self.loop_cfg.segment_seconds();
-        if acc.frames < self.burst_frames() || run.seconds - step < CHECK_BURST_S {
+        run.recorded_s += self.loop_cfg.segment_seconds();
+        if acc.frames < self.burst_frames() || run.recorded_s < CHECK_BURST_S {
             run.acc = Some(acc);
             self.burst = Some(run);
             return Ok(None);
@@ -524,6 +550,22 @@ impl MimoRandomService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_response_far_over_its_prediction_and_its_noise_ends_the_burst() {
+        // Ten dB is a factor of 3.16.
+        assert!(over_prediction(3.2, 1.0, 0.0));
+        assert!(!over_prediction(3.1, 1.0, 0.0));
+        // Noise by itself does not end one, however little the model predicts.
+        assert!(!over_prediction(1.0, 0.01, 1.0));
+        assert!(!over_prediction(3.1, 0.01, 1.0));
+        // A prediction under the floor turns nothing off.
+        assert!(over_prediction(3.2, 0.01, 1.0));
+        assert!(over_prediction(100.0, 0.99, 1.0));
+        // The two count together.
+        assert!(over_prediction(4.6, 1.01, 1.0));
+        assert!(!over_prediction(4.4, 1.01, 1.0));
+    }
 
     #[test]
     fn one_control_wrong_among_twelve_is_not_averaged_away() {

@@ -1,0 +1,26 @@
+[package]
+name = "hertzforge-hal-lanxi"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[features]
+# The loopback test may play its signal on a real module. No release is built with it.
+lanxi-hardware = []
+
+[dependencies]
+hertzforge-channel-table = { path = "../hertzforge-channel-table" }
+hertzforge-hal = { path = "../hertzforge-hal" }
+# Everything but the emulator uses it. The emulator is written without it, so a test
+# through both compares two readings of the guide.
+hertzforge-lanxi-proto = { path = "../hertzforge-lanxi-proto" }
+serde_json.workspace = true
+
+[dev-dependencies]
+# TEST-ONLY. `hertzforge_dsp::eu::volts_to_eu` is the system's one EU conversion;
+# the backend writes the formula out rather than depending on Layer 2 from a Layer 3
+# backend, and a bit-equality test keeps the two the same.
+hertzforge-dsp = { path = "../hertzforge-dsp" }
+# TEST-ONLY: the engine reads the backend as a run would.
+hertzforge-engine = { path = "../hertzforge-engine" }

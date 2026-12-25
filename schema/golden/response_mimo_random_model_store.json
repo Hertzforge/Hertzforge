@@ -6,6 +6,7 @@
    "path": "/home/operator/hertzforge/models/bracket",
    "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
    "ledger": "/home/operator/hertzforge/models/bracket.ledger.json",
+   "already_stored_at": [],
    "design": {
     "name": "Bracket",
     "part_number": "B-1",

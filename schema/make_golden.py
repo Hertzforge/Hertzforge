@@ -500,6 +500,22 @@ TEXT_GOLDENS = {
                       'outputs': [{'id': 'DT9837A-1/ao0', 'label': 'ao0'}],
                       'experimental': True},
                  ]},
+                {'kind': 'lanxi', 'title': 'LAN-XI', 'experimental': True, 'available': True,
+                 'unavailable': None, 'scanned_unix': 1793577600,
+                 'addresses': ['192.168.1.20', '192.168.1.21'],
+                 'devices': [
+                     {'id': '192.168.1.20', 'product': '3050-B-040', 'serial': '100123',
+                      'simulated': False, 'parent': None, 'slot': None, 'timing_family': None,
+                      'inputs': [{'id': f'192.168.1.20/ai{k}', 'label': f'ai{k}'}
+                                 for k in range(1, 5)],
+                      'outputs': [], 'experimental': True, 'firmware': '2.10.0.344',
+                      'sample_rates_hz': [131072, 65536, 32768, 16384], 'in_use': None},
+                 ],
+                 'unanswered': [
+                     {'address': '192.168.1.21',
+                      'message': 'no LAN-XI module answers at 192.168.1.21: the connection timed '
+                                 'out. Check that the module is on, and that this computer is on '
+                                 'its network.'}]},
             ],
             'selected': {'kind': 'ni', 'devices': ['cDAQ1Mod1', 'cDAQ1Mod2'],
                          'class': 'ni_real', 'source': 'HARDWARE', 'inputs': 4, 'outputs': 4,
@@ -1008,7 +1024,17 @@ MODEL_LEDGER = {
     'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
              'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
-    'last_own': MODEL_LEDGER_ENTRY, 'problem': None,
+    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+    'not_recorded': None,
+}
+
+#: An earlier check that held its run and that nobody has acknowledged since.
+MODEL_OPEN_HOLD = {
+    **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.199},
+    'why': 'the reading is over the upper gate',
+    'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+    'folder': '/home/operator/hertzforge/models/bracket',
 }
 
 MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '
@@ -1038,12 +1064,14 @@ MODEL_LOADED = {
                  'test': 'SN 1'},
         'differences': [], 'only_in_model': [], 'only_in_test': [], 'not_same_because': []},
     'mode_in_force': 'start_at_level', 'mode_reason': None, 'waiting': 'acknowledge',
-    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS},
+    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS,
+             'recorded': True},
     'bursts': {'played': 1, 'left': 2},
     'checks': [{
         'kind': 'before_test', 'at_unix': 1794750000, 'verdict': 'changed',
-        'message': MODEL_HOLD_WORDS,
-        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False},
+        'would_read': None, 'message': MODEL_HOLD_WORDS,
+        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False,
+                   'resonance': False},
         'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
                     'worst': {'center_hz': 500, 'value': 0.214}},
                    {'channel': 2, 'label': 'Control Y', 'judged': 0.42, 'changed': False,
@@ -1088,7 +1116,7 @@ MODEL_PREVIEW = {
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
-    'ledger': MODEL_LEDGER,
+    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD},
     'comparison': {
         'run_id': 'm-0003',
         'identity': {
@@ -1153,6 +1181,11 @@ MIMO_TEXT_GOLDENS = {
                            {'channel': 4, 'ceiling_vrms': 2, 'abort_vrms': 3, 'peak_v': 6,
                             'shaker': None, 'moving_mass_lb': 12.5}],
                 'limits': [{'channel': 5, 'ceiling': 0.04, 'abort_margin_db': 3}],
+                'virtual_limits': [
+                    {'label': 'Lean', 'weights': [1, -1], 'unit': 'g', 'ceiling': 0.02,
+                     'abort_margin_db': 3},
+                    {'label': 'Bounce', 'weights': [0.5, 0.5], 'weights_im': [0.5, -0.5],
+                     'ceiling': [[20, 0.02], [200, 0.005], [2000, 0.005]]}],
                 'article_mass_lb': 40,
             },
             'space': {'kind': 'virtual', 'dofs': ['Sum', 'Difference'],
@@ -1249,6 +1282,7 @@ MIMO_TEXT_GOLDENS = {
         'type': 'response', 'id': 43, 'result': {'model': {
             'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
             'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+            'already_stored_at': [],
             'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
             'source': 'SIM', 'overall_db': -20.1, 'band_hz': [160, 1500], 'df_hz': 2}},
     },
@@ -1276,6 +1310,21 @@ MIMO_TEXT_GOLDENS = {
     'event_mimo_random_model': {
         'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
         'data': {'run_id': 'm-0003', 'model': MODEL_LOADED},
+    },
+    # A saved identification set loaded onto a setup that a hold is open on: the run waits.
+    'event_mimo_random_setup_hold': {
+        'type': 'event', 'topic': 'mimo_random.status', 'seq': 418, 'data': _mimo_state(
+            state='review', phase='earlier_hold', elapsed_s=0, gates=MIMO_GATES,
+            setup_hold={
+                'open_hold': MODEL_OPEN_HOLD, 'because': ['earlier_hold'],
+                'message': 'A loaded identification set does not measure the article as it is now, '
+                           'so the run holds until a person acknowledges it with a reason, or '
+                           "stops it. Here, an earlier hold still awaits a person's "
+                           'acknowledgment: a check on serial SN 1 of the model in '
+                           '/home/operator/hertzforge/models/bracket held its run '
+                           '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading is over the '
+                           'upper gate.',
+                'waiting': True, 'acknowledged': None}),
     },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {

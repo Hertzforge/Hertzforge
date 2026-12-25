@@ -92,6 +92,19 @@ async fn the_simulator_is_the_only_station_and_ni_is_never_scanned_for() {
         )
         .await;
     assert_eq!(e["reason"], "simulate_only", "{e}");
+    for (method, params) in [
+        (
+            "station.select",
+            json!({"kind": "lanxi", "devices": ["192.0.2.1"]}),
+        ),
+        (
+            "station.addresses",
+            json!({"kind": "lanxi", "addresses": ["192.0.2.1"]}),
+        ),
+    ] {
+        let e = c.refused(method, params).await;
+        assert_eq!(e["reason"], "simulate_only", "{method}: {e}");
+    }
     assert_eq!(
         c.ok("station.list", json!({})).await["selected"]["kind"],
         "sim"
@@ -102,9 +115,10 @@ async fn the_simulator_is_the_only_station_and_ni_is_never_scanned_for() {
     let (mut c, scans) = client(false, 0.0).await;
     let list = c.ok("station.list", json!({})).await;
     let stations = list["stations"].as_array().unwrap();
-    assert_eq!(stations.len(), 3, "{list}");
+    assert_eq!(stations.len(), 4, "{list}");
     assert_eq!(stations[1]["kind"], "ni");
     assert_eq!(stations[2]["kind"], "dt9837");
+    assert_eq!(stations[3]["kind"], "lanxi");
     let e = c
         .refused(
             "station.select",
@@ -618,7 +632,7 @@ async fn the_process_not_in_simulate_mode_keeps_them_in_the_data_folder() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
     let folder = table_and_run(&mut c, None).await;
     assert_eq!(

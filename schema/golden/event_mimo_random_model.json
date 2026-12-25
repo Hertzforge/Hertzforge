@@ -37,7 +37,9 @@
       "value": 0.0157
      }
     },
-    "problem": null
+    "open_hold": null,
+    "problem": null,
+    "not_recorded": null
    },
    "source": "SIM",
    "design": {
@@ -107,7 +109,8 @@
     "because": [
      "over_upper_gate"
     ],
-    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate."
+    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+    "recorded": true
    },
    "bursts": {
     "played": 1,
@@ -118,11 +121,13 @@
      "kind": "before_test",
      "at_unix": 1794750000,
      "verdict": "changed",
+     "would_read": null,
      "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
      "alarms": {
       "over_upper_gate": true,
       "common_gain": false,
-      "one_gauge": false
+      "one_gauge": false,
+      "resonance": false
      },
      "gauges": [
       {

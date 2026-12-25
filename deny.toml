@@ -63,6 +63,8 @@ deny = [
   { crate = "hertzforge-hal-ni", wrappers = ["hertzforge-station"] },
   # DT9837A backend: built in the same one place.
   { crate = "hertzforge-hal-dt9837", wrappers = ["hertzforge-station"] },
+  # LAN-XI backend: to be built in the same one place.
+  { crate = "hertzforge-hal-lanxi", wrappers = ["hertzforge-station"] },
   # The Sim plant. Banned like a hardware backend for one more reason: a crate that can
   # build a Sim can manufacture data that looks like a measurement.
   #

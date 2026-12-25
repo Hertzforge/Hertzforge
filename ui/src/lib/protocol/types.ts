@@ -924,10 +924,19 @@ export interface ActionRow {
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */
 	labels?: Record<string, Record<string, string>>;
+	/** What fields are while another holds a value, by that param, its value and the field: Add Node's X, Y and Z are R, θ and Z in a cylindrical placement system. */
+	fields?: Record<string, Record<string, Record<string, FieldWords>>>;
 	/** The element groups it would take, by name, for its form to show: they are picked in the tree, not typed. */
 	reads?: ActionReads;
 	/** What to know before clicking a row that has no form, shown on hover. */
 	tip?: string;
+}
+
+/** What a form calls a field; with a `unit`, a number in that unit and not a length. */
+export interface FieldWords {
+	label: string;
+	unit?: string;
+	step?: number;
 }
 
 export interface ActionReads {
@@ -1245,6 +1254,9 @@ export type RefusalReason =
 	| 'device_not_chosen'
 	| 'unsupported_product'
 	| 'experimental_not_acknowledged'
+	| 'no_lanxi_addresses'
+	| 'lanxi_no_answer'
+	| 'lanxi_hardware_off'
 	| 'mixed_simulated_and_real'
 	| 'mixed_timing_families'
 	| 'not_enough_channels'
@@ -1322,6 +1334,13 @@ export type ItemReason =
 	| 'limit_unknown_channel'
 	| 'limit_on_control_channel'
 	| 'limit_rows_not_ascending'
+	| 'virtual_limit_shape'
+	| 'virtual_limit_refused'
+	| 'virtual_limit_under_reference'
+	| 'virtual_limit_out_of_reach'
+	| 'limit_trips_by_scatter'
+	| 'reference_motions_not_held'
+	| 'reference_motions_unread'
 	| 'drive_abort_under_start'
 	| 'trust_floor_holds_band'
 	| 'max_lines_out_zero'
@@ -1472,12 +1491,13 @@ export interface SessionChanged extends SeatHoldMembers {
 
 // --- stations ------------------------------------------------------------------------------
 
-export type StationKind = 'sim' | 'ni' | 'dt9837';
+export type StationKind = 'sim' | 'ni' | 'dt9837' | 'lanxi';
 /**
  * `sim`: the simulator's plant. `ni_simulated`: driver-simulated NI devices. `ni_real`: physical.
  * `dt9837_emulated`: the DT9837A emulator. `dt9837_real`: a physical DT9837A.
+ * `lanxi_emulated`: the LAN-XI emulator. `lanxi_real`: a physical LAN-XI module.
  */
-export type StationClass = 'sim' | 'ni_simulated' | 'ni_real' | 'dt9837_emulated' | 'dt9837_real';
+export type StationClass = 'sim' | 'ni_simulated' | 'ni_real' | 'dt9837_emulated' | 'dt9837_real' | 'lanxi_emulated' | 'lanxi_real';
 export type ClockDomain = 'shared' | 'independent' | 'unknown';
 
 export interface DiscoveredChannel {
@@ -1601,6 +1621,34 @@ export interface Dt9837Station {
 	scanned_unix: number | null;
 	devices: Dt9837Device[];
 }
+/** A LAN-XI module that answered at its address, which is its id. An output is listed only when its type has been measured. */
+export interface LanxiDevice extends NiDevice {
+	experimental: boolean;
+	firmware: string;
+	/** The rates the module lists, Hz. It runs at no others. */
+	sample_rates_hz: number[];
+	/** The state it is in when another program has it; null when it is idle. */
+	in_use: string | null;
+}
+export interface LanxiStation {
+	kind: 'lanxi';
+	title: string;
+	experimental: true;
+	available: boolean;
+	unavailable: { reason: 'no_lanxi_addresses' | 'lanxi_no_answer'; message: string } | null;
+	scanned_unix: number | null;
+	/** The addresses asked, and the only ones. */
+	addresses: string[];
+	devices: LanxiDevice[];
+	unanswered: { address: string; message: string }[];
+}
+
+/** How several LAN-XI modules keep time by PTP, and the network switch between them. */
+export interface PtpChoice {
+	/** 0 to 127, and on nothing else on the network. */
+	domain: number;
+	switch: 'ptp' | 'nonptp';
+}
 
 export interface StationSelected {
 	kind: StationKind;
@@ -1612,15 +1660,17 @@ export interface StationSelected {
 	timing_family: string | null;
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
-	/** On the DT9837A only: the device is a physical card, an experimental station. */
+	/** On the DT9837A and LAN-XI only: the device is a physical one, an experimental station. */
 	experimental?: boolean;
-	/** On the DT9837A only: the operator acknowledged the experimental station when selecting it. */
+	/** On the DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it. */
 	acknowledged_experimental?: boolean;
+	/** On several LAN-XI modules only: how they keep time. The first of `devices` is the master. */
+	ptp?: PtpChoice & { master: string };
 }
 
 export interface StationList {
 	/** The simulator, then NI, then the DT9837A; a control service that runs simulations only lists the simulator alone. */
-	stations: [SimStation, ...(NiStation | Dt9837Station)[]];
+	stations: [SimStation, ...(NiStation | Dt9837Station | LanxiStation)[]];
 	selected: StationSelected;
 }
 
@@ -1632,6 +1682,11 @@ export function niStationOf(list: StationList | null | undefined): NiStation | n
 /** The DT9837A entry of a station list, found by its kind. */
 export function dt9837StationOf(list: StationList | null | undefined): Dt9837Station | null {
 	return (list?.stations.find((s): s is Dt9837Station => s.kind === 'dt9837') as Dt9837Station | undefined) ?? null;
+}
+
+/** The LAN-XI entry of a station list, found by its kind. */
+export function lanxiStationOf(list: StationList | null | undefined): LanxiStation | null {
+	return (list?.stations.find((s): s is LanxiStation => s.kind === 'lanxi') as LanxiStation | undefined) ?? null;
 }
 
 // --- channel table -------------------------------------------------------------------------

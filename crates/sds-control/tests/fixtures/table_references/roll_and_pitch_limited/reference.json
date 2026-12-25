@@ -1,0 +1,71 @@
+{
+  "unix_secs": 1798054212,
+  "settings_json": "",
+  "marks": [],
+  "payload": {
+    "format": "hertzforge-reference",
+    "format_version": 1,
+    "binary_file": "reference.bin",
+    "binary_bytes": 23008,
+    "content_hash": "sha256:11904ef14291182b60f219d0497117a73cd7eca5c93a1e6b532740adb857f64b",
+    "convention": "G = E[X X^H] per line",
+    "lines": 76,
+    "n": 4,
+    "df_hz": 2.0,
+    "band": [
+      13,
+      76
+    ],
+    "labels": [
+      "X",
+      "Y",
+      "Z",
+      "RZ"
+    ],
+    "unit": "g",
+    "space": "virtual",
+    "response_transformation": [
+      1,
+      4,
+      12
+    ],
+    "drive_transformation": null,
+    "provenance": {
+      "method": "field_data",
+      "source": "SIMULATED: Table",
+      "source_sha256": null,
+      "created_unix_secs": 1798054212,
+      "tool": "hertzforge 0.1.54",
+      "conjugated_on_import": null,
+      "assumptions": [
+        "derived from a simulated source",
+        "annex: follows the outline in MIL-STD-810H Method 527.2 Annex E",
+        "cross terms: the records' weighted average coherence and phase",
+        "the cross terms were held as conj(X_a) X_b and were conjugated once to E[X X^H]",
+        "exponent: 7.0",
+        "service_seconds: 60.0",
+        "test_seconds: 60.0",
+        "margin_db: 0.0",
+        "coherence_confidence: 0.95",
+        "repair: reduced",
+        "record Table: weight 1, 1e+06 averages",
+        "rigid-body response transformation over 12 sensors, condition 2.8571, 1.744 scaled to the layout; translations in g, rotations in g/m",
+        "motions at (0, 0, 0) m",
+        "sensor 1X+ at (0.5, 0.35, 0) m, direction (1, 0, 0)",
+        "sensor 1Y+ at (0.5, 0.35, 0) m, direction (0, 1, 0)",
+        "sensor 1Z+ at (0.5, 0.35, 0) m, direction (0, 0, 1)",
+        "sensor 2X+ at (-0.5, 0.35, 0) m, direction (1, 0, 0)",
+        "sensor 2Y+ at (-0.5, 0.35, 0) m, direction (0, 1, 0)",
+        "sensor 2Z+ at (-0.5, 0.35, 0) m, direction (0, 0, 1)",
+        "sensor 3X+ at (-0.5, -0.35, 0) m, direction (1, 0, 0)",
+        "sensor 3Y+ at (-0.5, -0.35, 0) m, direction (0, 1, 0)",
+        "sensor 3Z+ at (-0.5, -0.35, 0) m, direction (0, 0, 1)",
+        "sensor 4X+ at (0.5, -0.35, 0) m, direction (1, 0, 0)",
+        "sensor 4Y+ at (0.5, -0.35, 0) m, direction (0, 1, 0)",
+        "sensor 4Z+ at (0.5, -0.35, 0) m, direction (0, 0, 1)",
+        "limited, not in the reference: RX, RY"
+      ],
+      "repair": null
+    }
+  }
+}

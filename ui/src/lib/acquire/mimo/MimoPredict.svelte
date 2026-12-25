@@ -18,6 +18,7 @@
 	import { db } from '../words';
 	import { controlOf, lawParamDescriptor } from './mimoSetup';
 	import MimoModelCheck from './MimoModelCheck.svelte';
+	import MimoSetupHold from './MimoSetupHold.svelte';
 	import MimoModelStore from './MimoModelStore.svelte';
 	import type { MimoState } from './mimoStore.svelte';
 
@@ -114,6 +115,7 @@
 </script>
 
 <div class="predict" data-testid="mimo-predict" data-state={s?.state ?? 'none'} data-phase={s?.phase ?? ''}>
+	<MimoSetupHold {mimo} />
 	<MimoModelCheck {mimo} />
 	{#if !p && !gateFailed}
 		<section class="aq-panel">

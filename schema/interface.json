@@ -122,6 +122,22 @@
         ]
       },
       {
+        "name": "station.addresses",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/stationAddressesParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/stationList"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
         "name": "station.select",
         "class": "person_only",
         "min_level": null,
@@ -788,8 +804,10 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
           "seat_folder",
+          "sequence_bound",
           "start_pending",
           "stop_condition"
         ]
@@ -807,7 +825,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {

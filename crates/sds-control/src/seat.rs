@@ -171,6 +171,8 @@ pub const TABLE: &[Method] = &[
     m("session.claim", Seat),
     m("session.release", Seat),
     m("station.list", Read),
+    // Which machines on the network the service talks to is a person's choice.
+    m("station.addresses", PersonOnly),
     // Moving between the simulator and hardware is a person's choice.
     m("station.select", PersonOnly),
     m("channels.get", Read),
@@ -1141,6 +1143,15 @@ mod tests {
                 "{name} starts or raises a drive but is {:?}",
                 m.class
             );
+        }
+    }
+
+    /// A check of a stored model plays a burst, and an acknowledgment lets the run go
+    /// on to its levels.
+    #[test]
+    fn a_stored_models_check_and_acknowledgment_are_drive_methods() {
+        for name in ["mimo_random.model.check", "mimo_random.model.acknowledge"] {
+            assert!(crate::server::DRIVE_METHODS.contains(&name), "{name}");
         }
     }
 

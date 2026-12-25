@@ -278,6 +278,55 @@ fn a_ledger_of_a_later_minor_version_is_read_and_not_written() {
     assert!(e.contains("null where it should be left out"), "{e}");
 }
 
+/// A hold stays open for its unit until a person accepts it or the model is used after it, and
+/// no reading in between closes it.
+#[test]
+fn a_hold_is_open_until_a_person_answers_it_on_any_unit() {
+    use ActionKind::*;
+    let entry = |serial: Option<&str>, kind: ActionKind, over: bool| {
+        let mut e = next();
+        e.checked.unit_serial = serial.map(Into::into);
+        e.setup = SetupState::Remounted;
+        e.verdict = Verdict::ComparedOnly;
+        e.reading.as_mut().unwrap().worst_third_octave.value = if over { 0.5 } else { 0.01 };
+        e.action.kind = kind;
+        e
+    };
+    let open = |entries: &[(Option<&str>, ActionKind, bool)]| {
+        let mut l = Ledger::new(&model()).unwrap();
+        for (k, (s, kind, over)) in entries.iter().enumerate() {
+            let mut e = entry(*s, *kind, *over);
+            e.seq = k as u64 + 1;
+            l.entries.push(e);
+        }
+        l.open_hold().map(|e| e.seq)
+    };
+    let held = (Some("A"), StoppedForPerson, true);
+    assert_eq!(open(&[]), None);
+    assert_eq!(open(&[held]), Some(1));
+    for unit in [Some("A"), Some("B"), None] {
+        // A reading that held for the earlier one, or a run that took the model, closes nothing.
+        for kind in [
+            Recorded,
+            BurstRepeated,
+            StoppedForPerson,
+            ModelUsed,
+            LadderRun,
+            BurstRefresh,
+        ] {
+            assert_eq!(open(&[held, (unit, kind, false)]), Some(1), "{kind:?}");
+        }
+        let answer = (unit, AcceptedByPerson, true);
+        assert_eq!(open(&[held, answer]), None);
+        assert_eq!(
+            open(&[held, answer, (unit, StoppedForPerson, true)]),
+            Some(3)
+        );
+    }
+    // One with nothing to look at is a burst that could not be judged.
+    assert_eq!(open(&[(Some("A"), StoppedForPerson, false)]), None);
+}
+
 #[test]
 fn the_models_last_verdict_is_of_its_own_setup() {
     let ledger = Ledger::parse(&text()).unwrap();
@@ -295,4 +344,32 @@ fn the_models_last_verdict_is_of_its_own_setup() {
     assert_eq!(&setup.sha256().unwrap(), named);
     setup.channels[0].sensor = None;
     assert_ne!(&setup.sha256().unwrap(), named);
+}
+
+#[test]
+fn a_models_folder_remembers_that_it_was_checked() {
+    use hertzforge_article_model::ledger::{mark, marked, Marked, CHECKED_FILE};
+    let dir = std::env::temp_dir().join(format!("checked-mark-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let hash = golden().content_hash().to_owned();
+    assert_eq!(marked(&dir, &hash), Marked::Never);
+    mark(&dir, &hash, 4).unwrap();
+    assert_eq!(marked(&dir, &hash), Marked::Entries(4));
+    // One that is another model's, damaged, or of another format says that the model was used
+    // and not how often, which is never less than no mark says.
+    let unknown = |model: &str, word: &str| match marked(&dir, model) {
+        Marked::Unknown(why) => assert!(why.contains(word), "{why}"),
+        m => panic!("{m:?}"),
+    };
+    unknown("sha256:other", "another model's");
+    let good = std::fs::read_to_string(dir.join(CHECKED_FILE)).unwrap();
+    std::fs::write(
+        dir.join(CHECKED_FILE),
+        good.replace("checked/1", "checked/9"),
+    )
+    .unwrap();
+    unknown(&hash, "checked/9");
+    std::fs::write(dir.join(CHECKED_FILE), "{").unwrap();
+    unknown(&hash, "cannot be read");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -131,9 +131,58 @@ export interface MimoControl {
 	abort_bands_per_octave?: number;
 }
 
+/** A ceiling on a linear combination of the controls. */
+export interface MimoVirtualLimitRow {
+	label: string;
+	/** One per control, in their order. */
+	weights: number[];
+	weights_im?: number[];
+	unit?: string;
+	/** One density, or [frequency, density] points over the controlled band. */
+	ceiling: number | [number, number][];
+	abort_margin_db?: number;
+}
+
+/** A virtual limit as the run would hold it. */
+export interface MimoVirtualLimitInForce {
+	label: string;
+	source: 'setup' | 'reference';
+	unit: string;
+	/** The name of the control each weight is for. */
+	controls: string[];
+	weights: number[];
+	weights_im?: number[];
+	ceiling_low: number;
+	ceiling_high: number;
+	abort_margin_db: number;
+	/**
+	 * The ceiling over the level the reference gives the combination at full level, the least and
+	 * the greatest over the band; null when the reference does not say that level.
+	 */
+	headroom_low_db: number | null;
+	headroom_high_db: number | null;
+}
+
+/** A limit channel as the run would hold it; the ceiling in the channel's unit squared per hertz. */
+export interface MimoLimitInForce {
+	channel: number;
+	label: string;
+	unit: string;
+	ceiling: number;
+	abort_margin_db: number;
+}
+
 export interface MimoSetup {
 	title?: string;
-	channels: { controls: MimoControlRow[]; drives: MimoDriveRow[]; limits?: MimoLimitRow[]; article_mass_lb?: number };
+	channels: {
+		controls: MimoControlRow[];
+		drives: MimoDriveRow[];
+		limits?: MimoLimitRow[];
+		virtual_limits?: MimoVirtualLimitRow[];
+		/** Hold the limited motions a reference folder carries beside its reference, by that file's hash. */
+		reference_limits?: { sha256: string; abort_margin_db?: number } | null;
+		article_mass_lb?: number;
+	};
 	space?: MimoSpace;
 	reference: MimoReference;
 	law?: MimoLawChoice;
@@ -192,6 +241,12 @@ export interface MimoValidation {
 		message: string;
 	}[];
 	law: { id: string; name: string; version: string; sha256: string | null; admitted: boolean } | null;
+	/** The limit channels, present when the setup has any and no error. */
+	limits?: MimoLimitInForce[];
+	/** Present when the setup has any. */
+	virtual_limits?: MimoVirtualLimitInForce[];
+	/** The limited motions in the file beside the reference, when it carries any. */
+	reference_motions?: { sha256: string; motions: string[]; held: boolean };
 }
 
 export interface MimoSetupResult {
@@ -262,6 +317,8 @@ export type MimoPhase =
 	| 'model_check'
 	/** The check's low-level burst is playing. */
 	| 'check_burst'
+	/** A saved identification set is loaded while a hold is open on the setup: a person goes on. */
+	| 'earlier_hold'
 	| 'gate_failed'
 	| 'prediction_exceeded'
 	| 'engaged'
@@ -329,6 +386,17 @@ export interface MimoStatus {
 	record?: RunRecordRef | null;
 	/** The stored model, present only when one is loaded. */
 	model?: MimoModelStatus;
+	/** A hold open on the setup of a run that uses no stored model, present only when there is one. */
+	setup_hold?: MimoSetupHold;
+}
+
+/** A hold that no person has answered on the run's setup. The run waits for it only when it was given a saved identification set. */
+export interface MimoSetupHold {
+	open_hold: MimoModelLedger['open_hold'];
+	because: ('earlier_hold' | 'ledger_unusable')[];
+	message: string;
+	waiting: boolean;
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
 }
 
 export interface MimoReport {
@@ -382,6 +450,8 @@ export interface MimoModelStored {
 	path: string;
 	content_hash: string;
 	ledger: string;
+	/** The folders this identification was stored in before: they have their holds in common. */
+	already_stored_at: string[];
 	design: MimoModelDesign;
 	unit: { serial?: string } | null;
 	source: DataSource;
@@ -438,8 +508,14 @@ export interface MimoModelLedger {
 	last: MimoModelLedgerEntry | null;
 	/** The last check on the model's own unit and setup: its verdict is the model's. */
 	last_own: MimoModelLedgerEntry | null;
-	/** Why a ledger that is there cannot be used. */
+	/** The hold no person has answered, on any unit and from any folder of the same measurement:
+	 * it holds the next run too. `seq` is null when that folder's ledger does not have it. */
+	open_hold: (Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string }) | null;
+	/** Why the ledger, the folder's mark or the service's register of holds cannot be used: the
+	 * next run holds for a person. */
 	problem: string | null;
+	/** Why the service cannot keep a hold now: nothing starts from any stored model until it can. */
+	not_recorded: string | null;
 }
 
 /** What a load in one mode would answer now. */
@@ -521,7 +597,8 @@ export interface MimoModelReading {
 		moved?: boolean;
 	}[];
 	resonances_appeared: { f_hz: number; damping_ratio?: number }[];
-	resonances_gone: { mode: number; f_hz: number }[];
+	/** Without a mode when the model has no table that names it. */
+	resonances_gone: { mode?: number; f_hz: number }[];
 	/** The fraction of the lines whose change is more than noise. */
 	significant_line_fraction: number;
 }
@@ -539,6 +616,7 @@ export type MimoModelPattern =
 	| 'gauge_saturated'
 	| 'coherence_lost'
 	| 'gauge_not_judged'
+	| 'over_prediction'
 	| 'unsorted';
 
 export interface MimoModelGauge {
@@ -559,7 +637,8 @@ export interface MimoModelSorting {
 export interface MimoModelExtent {
 	kind: 'nowhere' | 'one_gauge' | 'one_drive' | 'one_band' | 'everywhere';
 	gauge?: MimoModelGauge;
-	drive?: MimoModelGauge;
+	/** Its channel in the model. */
+	drive?: number;
 	first_center_hz?: number;
 	last_center_hz?: number;
 }
@@ -569,6 +648,7 @@ export interface MimoModelAlarms {
 	over_upper_gate: boolean;
 	common_gain: boolean;
 	one_gauge: boolean;
+	resonance: boolean;
 }
 
 /** One gauge of the test by itself. */
@@ -585,6 +665,8 @@ export interface MimoModelCheck {
 	kind: 'before_test' | 'after_test';
 	at_unix: number;
 	verdict: MimoModelVerdict;
+	/** What a reading that was only compared would have read on the model's own setup. */
+	would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 	message: string;
 	alarms: MimoModelAlarms;
 	/** In the test's order; empty when nothing could be read. */
@@ -611,7 +693,7 @@ export interface MimoModelCheck {
 	ledger_seq: number | null;
 }
 
-export type MimoModelHoldReason = keyof MimoModelAlarms | 'resonance' | 'over_prediction' | 'setup_fault' | 'burst_not_judged';
+export type MimoModelHoldReason = keyof MimoModelAlarms | 'polarity' | 'over_prediction' | 'setup_fault' | 'burst_not_judged' | 'earlier_hold' | 'ledger_unusable';
 
 /** The status's `model`, and the `mimo_random.model` event's. */
 export interface MimoModelStatus {
@@ -647,14 +729,17 @@ export interface MimoModelStatus {
 		only_in_test: MimoModelRow[];
 		not_same_because: string[];
 	};
-	waiting: 'check' | 'acknowledge' | null;
-	/** Why the last check left the run holding. */
-	hold: { because: MimoModelHoldReason[]; message: string } | null;
+	/** `identify` once the bursts are spent and none could be judged. */
+	waiting: 'check' | 'acknowledge' | 'identify' | null;
+	/** Why the last check left the run holding, and whether the model's ledger or the service's
+	 * register has it. */
+	hold: { because: MimoModelHoldReason[]; message: string; recorded: boolean } | null;
 	/** Check bursts this run has played, and may still play. */
 	bursts: { played: number; left: number };
 	checks: MimoModelCheck[];
 	check_seconds: number;
-	acknowledged: { by: string; reason: string } | null;
+	/** `recorded_in`: the files that have it. */
+	acknowledged: { by: string; reason: string; recorded_in: string[] } | null;
 	start_checks: { level_db: number; lines_out: number; passed: boolean }[];
 }
 

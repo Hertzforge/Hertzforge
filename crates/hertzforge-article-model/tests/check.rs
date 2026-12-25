@@ -279,6 +279,7 @@ fn the_names_are_the_ledgers() {
         Pattern::CoherenceLost,
         Pattern::Unsorted,
         Pattern::GaugeNotJudged,
+        Pattern::OverPrediction,
     ];
     assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [
@@ -442,6 +443,7 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         let c = case.check("quiet gauge");
         // The whole reading alone would pass it.
         assert!(reading(&c).worst_third_octave.value < c.gates.current_below);
+        assert!(reading(&c).resonances_gone.is_empty());
         assert_eq!(c.sorting.len(), 1);
         assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
         assert_eq!(c.sorting[0].gauges, [2]);
@@ -547,10 +549,24 @@ fn the_alarms_do_not_depend_on_the_setup() {
         case.scale(|_, _, _| 1.07.into());
         case
     };
+    // A new resonance, too small to bring a band to the upper gate.
+    let mut more = MODES.to_vec();
+    more.push(mode(820.0, 0.01, [0.8, 0.5, 0.9], [0.9, 0.7]));
+    let mut appeared = Case::new(&more);
+    appeared.gates = Gates {
+        current_below: 50.0,
+        changed_above: 100.0,
+        basis: GateBasis::Repeat,
+    };
+    let resonance = Alarms {
+        resonance: true,
+        ..Alarms::default()
+    };
     let alarms = |over_upper_gate, common_gain, one_gauge| Alarms {
         over_upper_gate,
         common_gain,
         one_gauge,
+        resonance: false,
     };
     for (case, expected) in [
         (Case::new(&MODES), alarms(false, false, false)),
@@ -558,7 +574,11 @@ fn the_alarms_do_not_depend_on_the_setup() {
         (common, alarms(false, true, false)),
         (quiet_gauge(0.03, 1.08), alarms(false, false, true)),
         (quiet_gauge(0.01, -1.0), alarms(true, false, true)),
+        (appeared, resonance),
     ] {
+        let mut own = case.clone();
+        own.setup = SetupState::Same;
+        let would_read = own.check("on the model's own setup").verdict;
         for setup in [
             SetupState::Same,
             SetupState::Remounted,
@@ -570,6 +590,9 @@ fn the_alarms_do_not_depend_on_the_setup() {
             let c = case.check("alarms");
             assert_eq!(c.alarms, expected, "{setup:?}");
             assert_eq!(c.alarms.any(), expected != Alarms::default());
+            // What it would have read is said on any setup, and a change is always an alarm.
+            assert_eq!(c.if_same, would_read, "{setup:?}");
+            assert!(c.alarms.any() || c.if_same != Verdict::Changed);
             assert_eq!(
                 c.verdict == Verdict::ComparedOnly,
                 setup != SetupState::Same
@@ -725,7 +748,7 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     assert_eq!(c.verdict, Verdict::Changed);
     let r = reading(&c);
     let gone = ResonanceGone {
-        mode: 3,
+        mode: Some(3),
         f_hz: 370.0,
     };
     assert_eq!(r.resonances_gone, [gone]);
@@ -734,6 +757,20 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     assert_eq!(c.sorting.len(), 1);
     assert_eq!(c.sorting[0].pattern, Pattern::ResonanceGone);
     assert_eq!(c.sorting[0].modes, [3]);
+
+    // A model stored from a test has no table: the one that is gone is found and not numbered.
+    case.resonances.clear();
+    let c = case.check("gone, no table");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert!(c.alarms.resonance);
+    let r = reading(&c);
+    assert_eq!(r.resonances_gone.len(), 1);
+    assert_eq!(r.resonances_gone[0].mode, None);
+    assert!((r.resonances_gone[0].f_hz - 370.0).abs() < 1.0);
+    assert!(r.resonances_appeared.is_empty());
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::ResonanceGone);
+    assert!(c.sorting[0].modes.is_empty());
 }
 
 #[test]

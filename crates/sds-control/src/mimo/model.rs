@@ -5,6 +5,7 @@
 //! Nothing here drives. The run thread (`super::adapter`) plays the check burst and
 //! holds the model; this file only works out what may be used and what it says.
 
+use super::holds::{free_name, Before, Holds};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::check::{
@@ -13,8 +14,10 @@ use hertzforge_article_model::check::{
 };
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
+use hertzforge_article_model::holds::{Answer, Held, Use};
 use hertzforge_article_model::ledger::{
-    Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
+    self, Action, ActionKind, CheckKind, Checked, Entry, Finding, Gauge, Judgment, Ledger, Marked,
+    Pattern, SetupState, Verdict,
 };
 use hertzforge_article_model::{
     compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
@@ -630,13 +633,15 @@ pub fn store(
     })
 }
 
-/// What a person reads about a stored model.
-pub fn stored_json(dir: &Path, m: &ArticleModel) -> Value {
+/// What a person reads about a stored model. `before` are the folders that have the same
+/// measurement already.
+pub fn stored_json(dir: &Path, m: &ArticleModel, before: &[PathBuf]) -> Value {
     let h = m.header();
     json!({
         "path": dir.display().to_string(),
         "content_hash": m.content_hash(),
         "ledger": ledger_path(dir).display().to_string(),
+        "already_stored_at": before,
         "design": h.identity.design,
         "unit": h.identity.unit,
         "source": h.provenance.source,
@@ -718,6 +723,12 @@ pub fn refuse_refresh(params: &Map<String, Value>) -> Result<(), MethodError> {
 }
 
 impl LoadRequest {
+    /// Whether anything made from the model reaches a drive: the run itself, or the check
+    /// burst after it.
+    fn plays(&self) -> bool {
+        self.mode != Mode::Compare || self.check_after
+    }
+
     pub fn parse(
         params: &Map<String, Value>,
         article: &str,
@@ -910,6 +921,9 @@ pub struct LoadedModel {
     left_out: Vec<bool>,
     /// The model's own reference rms of each control, when control is physical.
     control_reference: Option<Vec<f64>>,
+    made_by: MadeBy,
+    /// Where the service keeps the holds of what this model measured and of the setup in front.
+    pub holds: Holds,
     /// The model's ledger as it was when the model was loaded.
     history: Value,
 }
@@ -960,6 +974,50 @@ fn at_level_refused(why: &str) -> MethodError {
     )
 }
 
+/// Whether a hardware station may play anything that comes from a stored model: a run in
+/// Step or Start at Level, or the check burst after a run. Off until a bench pass has been
+/// made; this is the one place it is set.
+const STARTS_FROM_A_MODEL_ON_HARDWARE: bool = false;
+
+/// Refuse a load that would play anything from a model on a hardware station while that is
+/// off, whoever made the model. Compare by itself is allowed: it reads the run's own
+/// identification, and nothing of the model reaches a drive. The check after the run is a
+/// burst scaled by the model, so it is refused with every mode.
+/// A model that nobody measured on hardware is refused as that, which would be so with the
+/// rest switched on.
+fn hardware_gate(
+    request: &LoadRequest,
+    test: &IdentityRecord,
+    made_by: MadeBy,
+    source: Source,
+) -> Result<(), MethodError> {
+    let hardware = test.identity.setup.station.kind != "sim";
+    if hardware && request.mode != Mode::Compare {
+        let not_measured = match (made_by, source) {
+            (MadeBy::Computed, _) => Some(("model_computed", "it was computed and not measured")),
+            (_, Source::Sim) => Some(("model_simulated", "it was measured on the simulator")),
+            _ => None,
+        };
+        if let Some((reason, why)) = not_measured {
+            let e = unusable(format!("{why}, and this station is hardware"));
+            return Err(refused(reason, e.message));
+        }
+    }
+    if STARTS_FROM_A_MODEL_ON_HARDWARE || !hardware || !request.plays() {
+        return Ok(());
+    }
+    let words = if request.mode != Mode::Compare {
+        "A run does not start from a stored model on a hardware station: that is offered on the \
+         simulator only until it has been tried on the bench. Load the model with mode compare, \
+         and the run identifies first."
+    } else {
+        "The check after the run plays a burst made from the stored model, and on a hardware \
+         station nothing made from a model is played: that is offered on the simulator only \
+         until it has been tried on the bench. Load the model in compare without check_after."
+    };
+    Err(refused("model_hardware_off", words))
+}
+
 /// Whether a model that stands as `st` may be used in `mode`.
 fn may_use(mode: Mode, st: &Standing) -> Result<(), MethodError> {
     let detail = || json!({"identity": comparison_json(st)});
@@ -976,15 +1034,21 @@ fn may_use(mode: Mode, st: &Standing) -> Result<(), MethodError> {
     Ok(())
 }
 
-/// Read the model a request names onto the setup. Nothing is driven.
+/// Read the model a request names onto the test `front`. Nothing is driven.
+/// `root` is the service's data root.
 pub fn load(
     request: LoadRequest,
-    setup: &MimoSetup,
-    reference: &ReferenceSpec,
-    test: IdentityRecord,
+    front: &InFront,
+    root: &Path,
 ) -> Result<LoadedModel, MethodError> {
     let m = ArticleModel::read(&request.path).map_err(unreadable)?;
-    load_read(&m, request, setup, reference, test)
+    let loaded = load_read(&m, request, front, root)?;
+    if loaded.request.mode != Mode::Compare {
+        waiting_gate(&loaded.request.path, &loaded.content_hash, &loaded.holds)?;
+    }
+    // Read again, since a hold that waited may be in the register only now.
+    let history = ledger_json(&loaded.request.path, &loaded.content_hash, &loaded.holds);
+    Ok(LoadedModel { history, ..loaded })
 }
 
 /// [`load`] with the model's folder read. A preview asks this too, so what it says of
@@ -992,10 +1056,10 @@ pub fn load(
 fn load_read(
     m: &ArticleModel,
     request: LoadRequest,
-    setup: &MimoSetup,
-    reference: &ReferenceSpec,
-    test: IdentityRecord,
+    front: &InFront,
+    root: &Path,
 ) -> Result<LoadedModel, MethodError> {
+    let (setup, reference, test) = (&*front.setup, &front.reference, front.test.clone());
     if m.content_hash() != request.content_hash {
         return Err(refused(
             "model_hash_mismatch",
@@ -1015,19 +1079,8 @@ fn load_read(
     let replaces = request.mode != Mode::Compare;
     let h = m.header();
     // Before the station's own differences, which say less of why.
-    if replaces && test.identity.setup.station.kind != "sim" {
-        let not_measured = if h.provenance.made_by == MadeBy::Computed {
-            Some(("model_computed", "it was computed and not measured"))
-        } else if h.provenance.source == Source::Sim {
-            Some(("model_simulated", "it was measured on the simulator"))
-        } else {
-            None
-        };
-        if let Some((reason, why)) = not_measured {
-            let e = unusable(format!("{why}, and this station is hardware"));
-            return Err(refused(reason, e.message).with_detail(detail));
-        }
-    }
+    hardware_gate(&request, &test, h.provenance.made_by, h.provenance.source)
+        .map_err(|e| e.with_detail(detail.clone()))?;
     may_use(request.mode, &st)?;
     if request.mode == Mode::StartAtLevel && setup.schedule.mode != RunMode::Auto {
         return Err(at_level_refused("the setup's schedule is manual").with_detail(detail));
@@ -1212,6 +1265,7 @@ fn load_read(
         .map(|k| gauge_coherence[(k / nc) * n + k % nc])
         .collect();
     let lv = &h.levels[level];
+    let holds = Holds::of(root, m, front.channels.clone());
     Ok(LoadedModel {
         content_hash: m.content_hash().to_owned(),
         identity: own,
@@ -1223,6 +1277,7 @@ fn load_read(
         levels: h.levels.len(),
         level_overall_db: lv.reached.overall_db.unwrap_or(f64::NAN),
         source: h.provenance.source,
+        made_by: h.provenance.made_by,
         resonances: lv.resonances.iter().flatten().map(Into::into).collect(),
         outside,
         frf,
@@ -1237,7 +1292,8 @@ fn load_read(
         drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
         left_out: from.iter().map(Option::is_none).collect(),
         control_reference,
-        history: ledger_json(&request.path, m.content_hash()),
+        history: ledger_json(&request.path, m.content_hash(), &holds),
+        holds,
         standing: st,
         test,
         request,
@@ -1405,6 +1461,8 @@ pub struct CheckResult {
     pub band_lines: usize,
     pub repeat: bool,
     pub message: String,
+    /// What a reading that was only compared would have read on the model's own setup.
+    pub would_read: Option<Verdict>,
     /// Each gauge as the test names it: channel, label and unit.
     pub gauges: Vec<(u32, String, String)>,
     /// Of each gauge over the band.
@@ -1418,6 +1476,8 @@ pub struct Judged {
     pub lines: usize,
     /// Each gauge by itself, in the test's order.
     pub gauges: Vec<GaugeReading>,
+    /// As [`CheckResult::would_read`].
+    pub would_read: Option<Verdict>,
 }
 
 impl From<Judgment> for Judged {
@@ -1427,12 +1487,133 @@ impl From<Judgment> for Judged {
             judgment,
             lines: 0,
             gauges: Vec::new(),
+            would_read: None,
         }
     }
 }
 
 /// One reason a run holds after a check: its name on the wire, and in words.
 pub type HoldReason = (&'static str, String);
+
+const EARLIER: &str = "an earlier hold still awaits a person's acknowledgment";
+const UNUSABLE: &str = "the record of the model's earlier checks cannot be used";
+
+/// What earlier runs left for a person, as reasons of a hold: the newest hold that nobody has
+/// answered, and why the records cannot say whether there is another.
+fn left_open(open: Option<&Held>, problem: Option<&str>) -> Vec<HoldReason> {
+    let mut reasons = Vec::new();
+    if let Some(why) = problem {
+        let why = why.trim_end_matches('.');
+        let words =
+            format!("{UNUSABLE}, so a hold that nobody has acknowledged may be missed ({why})");
+        reasons.push(("ledger_unusable", words));
+    }
+    if let Some(h) = open {
+        let unit = h.entry.checked.unit_serial.as_ref().map_or_else(
+            || "a unit whose serial number was not stated".into(),
+            |s| format!("serial {s}"),
+        );
+        let why = own_reason(h);
+        let words = format!(
+            "{EARLIER}: a check on {unit} of the model in {} held its run {} because {why}",
+            h.folder,
+            h.run_uid()
+        );
+        reasons.push(("earlier_hold", words));
+    }
+    reasons
+}
+
+fn answer(from: &Path, by: &str, reason: &str, run_uid: &str) -> Answer {
+    Answer {
+        by: by.to_owned(),
+        reason: reason.to_owned(),
+        unix: now_unix(),
+        folder: real_folder(from).display().to_string(),
+        run_uid: run_uid.to_owned(),
+    }
+}
+
+/// A hold that is open on the setup of a run that has no stored model in use: one that
+/// identifies as it always does, which it does not stop, or one that would skip that with a
+/// saved identification set, which waits for a person.
+#[derive(Debug, Clone)]
+pub struct SetupHold {
+    holds: Holds,
+    open: Option<Held>,
+    reasons: Vec<HoldReason>,
+    /// The saved identification set the run was given.
+    set: Option<PathBuf>,
+    /// The run holds for it now.
+    pub waiting: bool,
+    acknowledged: Option<Value>,
+}
+
+impl SetupHold {
+    /// What is open on the setup `holds` was asked for; `None` when nothing is.
+    pub fn met(holds: Holds, set: Option<PathBuf>) -> Option<SetupHold> {
+        let met = holds.met(None);
+        let open = newest(met.open);
+        let reasons = left_open(open.as_ref(), met.problem.as_deref());
+        (!reasons.is_empty()).then_some(SetupHold {
+            holds,
+            open,
+            reasons,
+            set,
+            waiting: false,
+            acknowledged: None,
+        })
+    }
+
+    /// A person's word, which is taken only when the register has it.
+    pub fn answered(&mut self, by: &str, reason: &str, run_uid: &str) -> Result<(), MethodError> {
+        let from = self.set.clone().unwrap_or_default();
+        let answer = answer(&from, by, reason, run_uid);
+        let before = self.holds.close(Vec::new(), answer)?;
+        self.waiting = false;
+        self.acknowledged =
+            Some(json!({"by": by, "reason": reason, "recorded_in": before.paths()}));
+        Ok(())
+    }
+
+    pub fn message(&self) -> String {
+        let words: Vec<&str> = self.reasons.iter().map(|r| r.1.as_str()).collect();
+        let words = words.join(", and ");
+        let what = match (&self.set, &self.acknowledged) {
+            (_, Some(_)) => "A person went on past a hold on this setup.",
+            (Some(_), None) => {
+                "A loaded identification set does not measure the article as it is now, so the \
+                 run holds until a person acknowledges it with a reason, or stops it."
+            }
+            (None, None) => {
+                "This run identifies the article as it is now, so it is not held. A start from a \
+                 stored model or a loaded identification set on this setup is, until a person \
+                 acknowledges it there."
+            }
+        };
+        format!("{what} Here, {words}.")
+    }
+
+    pub fn json(&self) -> Value {
+        let because: Vec<&str> = self.reasons.iter().map(|r| r.0).collect();
+        json!({
+            "open_hold": self.open.as_ref().map(open_hold_json),
+            "because": because,
+            "message": self.message(),
+            "waiting": self.waiting,
+            "acknowledged": self.acknowledged,
+        })
+    }
+}
+
+/// Why a check held by its own reading, without what it carried from earlier ones in turn.
+pub(super) fn own_reason(held: &Held) -> &str {
+    let mut why = held.why();
+    for carried in [UNUSABLE, EARLIER] {
+        why = why.split(&format!(", and {carried}")).next().unwrap_or(why);
+    }
+    why
+}
 
 impl LoadedModel {
     /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
@@ -1467,10 +1648,108 @@ impl LoadedModel {
             let at = self.named(read, |g| g.is_change);
             out.push(("one_gauge", format!("the change is at one gauge, {at}")));
         }
-        if out.is_empty() && j.verdict == Verdict::Changed {
+        if alarms.resonance {
             out.push(("resonance", "a resonance came or went".into()));
         }
+        if let Some(rows) = self.turned_rows().filter(|_| alarms.any()) {
+            out.push(("polarity", format!("the polarity stated for {rows}")));
+        }
         out
+    }
+
+    /// The test's channels that state another polarity than the model's, by number.
+    fn turned(&self) -> impl Iterator<Item = (&RowName, &Item)> {
+        self.standing.comparison.rows.iter().flat_map(|r| {
+            let differs = |i: &&Item| i.name == "polarity" && i.outcome == Outcome::Differs;
+            r.items.iter().filter(differs).map(|i| (&r.other, i))
+        })
+    }
+
+    /// Those channels in words, when there are any.
+    fn turned_rows(&self) -> Option<String> {
+        let named = |(r, i): (&RowName, &Item)| {
+            let side = |s: &Option<String>| s.clone().unwrap_or_else(|| "not stated".into());
+            format!(
+                "channel {} ({}) is {} here and {} in the model",
+                r.channel,
+                r.label,
+                side(&i.other),
+                side(&i.model)
+            )
+        };
+        let names: Vec<String> = self.turned().map(named).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
+    /// What holds a run that only compares its own identification with the model: a change at
+    /// one gauge, or at a channel whose polarity is stated the other way round. That
+    /// identification was measured through the same gauge, so it does not get round it.
+    pub fn compare_reasons(&self, read: &Judged) -> Vec<HoldReason> {
+        let reasons = self.hold_reasons(read);
+        let of_the_gauge = |r: &HoldReason| matches!(r.0, "one_gauge" | "polarity");
+        match reasons.iter().any(of_the_gauge) {
+            true => reasons,
+            false => Vec::new(),
+        }
+    }
+
+    /// Whether nothing that was judged is over the lower gate, so what keeps the reading from
+    /// Current is only a gauge that could not be judged.
+    pub fn reads_as_the_model(&self, read: &Judged) -> bool {
+        read.judgment.reading.clone().is_some_and(|mut r| {
+            r.gauges_not_judged = None;
+            self.gates.judge(&r) == Verdict::Current
+        })
+    }
+
+    /// What earlier runs of this measurement or on this setup left for a person, on whatever unit
+    /// and from whichever folder: the run `run_uid` then holds too, whatever its own check reads.
+    /// A hold that nobody has answered, or records that cannot say whether there is one.
+    pub fn carried(&self, run_uid: &str) -> Vec<HoldReason> {
+        let now = earlier(
+            &self.request.path,
+            &self.content_hash,
+            &self.holds,
+            Some(run_uid),
+        );
+        let open = now.open.is_some();
+        let mut reasons = left_open(now.open.as_ref(), now.problem.as_deref());
+        if !open && self.holds.waits() {
+            let words = format!("{EARLIER}, and it could not be recorded");
+            reasons.push(("earlier_hold", words));
+        }
+        reasons
+    }
+
+    /// A person's word on this reading and on every hold there is of the measurement and of the
+    /// setup, kept in the service's register. Answers the registers as they were.
+    pub fn answered(&self, by: &str, reason: &str, run_uid: &str) -> Result<Before, MethodError> {
+        let dir = &self.request.path;
+        let l = read_ledger(dir, &self.content_hash).ok().flatten();
+        let beside = l.map_or(Vec::new(), |l| open_beside(dir, &l));
+        self.holds.close(beside, answer(dir, by, reason, run_uid))
+    }
+
+    /// The run is about to use the model: the register says so while it can be written. A
+    /// comparison is not refused when it cannot.
+    pub fn begin(&self) -> Result<(), MethodError> {
+        if !self.request.plays() {
+            return Ok(());
+        }
+        let begun = self.holds.begin(&self.content_hash, &self.folder());
+        match self.request.mode {
+            Mode::Compare => Ok(()),
+            _ => begun,
+        }
+    }
+
+    /// The run took the model, so nothing its check left is only in the ledger.
+    pub fn went_on(&self) {
+        self.holds.went_on(&self.folder());
+    }
+
+    fn folder(&self) -> String {
+        real_folder(&self.request.path).display().to_string()
     }
 
     /// The gauges that were judged on too few lines, by name, when there are any.
@@ -1489,7 +1768,13 @@ impl LoadedModel {
 
     /// The same model judged against the setup as it was armed. The channel table
     /// must be the one the model was read onto.
-    pub fn at_arm(&self, armed: IdentityRecord) -> Result<LoadedModel, MethodError> {
+    pub fn at_arm(
+        &self,
+        armed: IdentityRecord,
+        channels: Vec<String>,
+    ) -> Result<LoadedModel, MethodError> {
+        let mut holds = self.holds.clone();
+        holds.channels = channels;
         if armed.identity.setup.channels != self.test.identity.setup.channels {
             return Err(unusable(
                 "the channel table changed after the model was loaded, so load the model again",
@@ -1497,16 +1782,20 @@ impl LoadedModel {
         }
         let standing = standing(&self.identity, &armed, self.request.untouched.is_some())
             .map_err(unreadable)?;
+        hardware_gate(&self.request, &armed, self.made_by, self.source)?;
         may_use(self.request.mode, &standing)?;
+        // Another run may have held since the load.
+        if self.request.mode != Mode::Compare {
+            waiting_gate(&self.request.path, &self.content_hash, &holds)?;
+        }
+        let history = ledger_json(&self.request.path, &self.content_hash, &holds);
         Ok(LoadedModel {
+            holds,
             standing,
             test: armed,
+            history,
             ..self.clone()
         })
-    }
-
-    pub fn ledger(&self) -> PathBuf {
-        ledger_path(&self.request.path)
     }
 
     /// Compare a measured response with the model.
@@ -1558,7 +1847,18 @@ impl LoadedModel {
         let gauges: Vec<&ChannelRow> = self.gauge_rows.iter().collect();
         let drives: Vec<&ChannelRow> = self.drive_rows.iter().collect();
         let scales = unit_scales(&gauges, nd, &stored).map_err(|e| e.to_string())?;
-        let (stored, measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
+        let (stored, mut measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
+        // No polarity is applied to samples, so a channel that states the other one was measured
+        // with its sign the other way round from the model's.
+        let turned: Vec<u32> = self.turned().map(|(r, _)| r.channel).collect();
+        let sign = |channel: u32| if turned.contains(&channel) { -1.0 } else { 1.0 };
+        if !turned.is_empty() {
+            let gauge: Vec<f64> = channels.iter().map(|c| sign(*c)).collect();
+            let drive: Vec<f64> = setup.drives.iter().map(|d| sign(d.channel)).collect();
+            for (k, v) in measured.iter_mut().enumerate() {
+                *v = v.scale(gauge[(k / nd) % n] * drive[k % nd]);
+            }
+        }
         let (burst, own) = (share(&m.coherence), share(&self.gauge_coherence));
         // Each drive is a direction of its own; one that did not play measured none.
         let played: Vec<bool> = lines
@@ -1603,6 +1903,7 @@ impl LoadedModel {
             judgment,
             lines: lines.len(),
             gauges: found.gauges,
+            would_read: (found.verdict == Verdict::ComparedOnly).then_some(found.if_same),
         })
     }
 
@@ -1659,8 +1960,39 @@ impl LoadedModel {
         (!out.is_empty()).then_some(out)
     }
 
-    /// The verdict of a burst that ended because a response read far over the
-    /// model's prediction: nothing was judged and the setup is looked at first.
+    /// The verdict of a burst that ended because `channel` read far over the model's
+    /// prediction, `why` in words. It is a finding of its own, so that it leaves a hold open.
+    pub fn over_prediction(
+        &self,
+        setup: &MimoSetup,
+        channel: u32,
+        ratio: f64,
+        why: &str,
+    ) -> Judgment {
+        let channels = (setup.controls.iter().map(|c| c.channel))
+            .chain(setup.limits.iter().map(|l| l.channel));
+        let row = channels.zip(&self.gauge_rows).find(|(c, _)| *c == channel);
+        let gain = 20.0 * ratio.log10();
+        Judgment {
+            sorting: vec![Finding {
+                pattern: Pattern::OverPrediction,
+                gauges: row.map(|(_, r)| {
+                    vec![Gauge {
+                        channel: r.channel,
+                        node: r.node,
+                        direction: r.direction.clone(),
+                    }]
+                }),
+                modes: None,
+                gain_change_db: gain.is_finite().then_some(gain),
+                delay_change_s: None,
+                note: Some(why.to_owned()),
+            }],
+            ..self.not_judged()
+        }
+    }
+
+    /// The verdict of a check that gave no reading: the setup is looked at first.
     pub fn not_judged(&self) -> Judgment {
         Judgment {
             reading: None,
@@ -1678,7 +2010,7 @@ impl LoadedModel {
         json!({
             "path": self.request.path.display().to_string(),
             "content_hash": self.content_hash,
-            "ledger": self.ledger().display().to_string(),
+            "ledger": ledger_path(&self.request.path).display().to_string(),
             "history": self.history,
             "source": self.source,
             "design": d.design,
@@ -1734,9 +2066,11 @@ impl CheckResult {
             "kind": e.kind,
             "at_unix": e.time.unix,
             "verdict": e.verdict,
+            "would_read": self.would_read,
             "message": self.message,
             "alarms": {"over_upper_gate": alarms.over_upper_gate,
-                       "common_gain": alarms.common_gain, "one_gauge": alarms.one_gauge},
+                       "common_gain": alarms.common_gain, "one_gauge": alarms.one_gauge,
+                       "resonance": alarms.resonance},
             "gauges": gauges,
             "setup": e.setup,
             "reading": e.reading,
@@ -1766,11 +2100,15 @@ pub struct InFront {
     pub setup: std::sync::Arc<MimoSetup>,
     pub reference: ReferenceSpec,
     pub test: IdentityRecord,
+    /// The station's channels it uses ([`super::holds::channels_of`]).
+    pub channels: Vec<String>,
 }
 
 /// A model opened to be looked at, and the load it is looked at for.
 pub struct Previewed {
     path: PathBuf,
+    /// The service's data root.
+    root: PathBuf,
     model: ArticleModel,
     level_db: Option<f64>,
     /// The load as it would be asked for, or why it could not be.
@@ -1783,6 +2121,7 @@ impl Previewed {
         params: &Map<String, Value>,
         article: &str,
         by: &str,
+        root: &Path,
     ) -> Result<Previewed, MethodError> {
         let path = text(params, "params", "path")?
             .map(PathBuf::from)
@@ -1809,6 +2148,7 @@ impl Previewed {
             .and_then(Value::as_f64);
         Ok(Previewed {
             path,
+            root: root.to_owned(),
             model,
             level_db,
             asked,
@@ -1839,8 +2179,10 @@ impl Previewed {
                 ..self.asked.clone()?
             };
             let f = front.as_ref().map_err(MethodError::clone)?;
-            load_read(m, request, &f.setup, &f.reference, f.test.clone())
+            load_read(m, request, f, &self.root)
         };
+        let channels = front.as_ref().map_or(Vec::new(), |f| f.channels.clone());
+        let holds = Holds::of(&self.root, m, channels);
         let answers =
             [Mode::Compare, Mode::Step, Mode::StartAtLevel].map(|mode| (mode, load(mode)));
         // What a load says besides its mode, from the first that would be taken.
@@ -1906,48 +2248,56 @@ impl Previewed {
                       "overall_db": h.levels[level].reached.overall_db,
                       "chosen": if self.level_db.is_some() { "nearest" } else { "highest" },
                       "asked_db": self.level_db},
-            "ledger": ledger_json(&self.path, m.content_hash()),
+            "ledger": ledger_json(&self.path, m.content_hash(), &holds),
             "comparison": comparison,
             "modes": modes,
         }))
     }
 }
 
-/// What a model's ledger says of it: how many checks, the last, and the last made on
-/// the model's own unit and setup. A ledger that cannot be used is said to be so, and
-/// stops no load.
-fn ledger_json(dir: &Path, model: &str) -> Value {
-    let path = ledger_path(dir);
-    let shown = |e: &Entry| {
-        json!({
-            "seq": e.seq,
-            "at_unix": e.time.unix,
-            "kind": e.kind,
-            "verdict": e.verdict,
-            "setup": e.setup,
-            "source": e.source,
-            "unit_serial": e.checked.unit_serial,
-            "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
-        })
-    };
-    let (ledger, problem) = if !path.exists() {
-        (None, None)
-    } else {
-        match Ledger::read(&path) {
-            Ok(l) if l.model == model => (Some(l), None),
-            Ok(_) => (
-                None,
-                Some("The ledger beside the folder is another model's.".into()),
-            ),
-            Err(e) => (None, Some(format!("The ledger could not be read: {e}."))),
-        }
-    };
+/// The hold that no person has answered, as the wire has it: the entry, why it held, the run
+/// it held and the folder that run had the model from.
+fn open_hold_json(h: &Held) -> Value {
+    let mut v = entry_json(&h.entry);
+    v["seq"] = json!(h.seq);
+    v["why"] = json!(h.entry.action.note.as_ref().map(|_| own_reason(h)));
+    v["run_uid"] = json!(h.run_uid());
+    v["folder"] = json!(h.folder);
+    v
+}
+
+fn entry_json(e: &Entry) -> Value {
     json!({
-        "path": path.display().to_string(),
+        "seq": e.seq,
+        "at_unix": e.time.unix,
+        "kind": e.kind,
+        "verdict": e.verdict,
+        "setup": e.setup,
+        "source": e.source,
+        "unit_serial": e.checked.unit_serial,
+        "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
+    })
+}
+
+/// What a model's ledger says of it: how many checks, the last, the last made on the
+/// model's own unit and setup, and the hold that no person has answered, on any unit,
+/// from any folder of the same measurement or on the setup in front, which holds the next run too. A ledger that
+/// cannot be used is said to be so: it stops no load, and holds the run
+/// ([`LoadedModel::carried`]).
+fn ledger_json(dir: &Path, model: &str, holds: &Holds) -> Value {
+    let Earlier {
+        ledger,
+        open,
+        problem,
+    } = earlier(dir, model, holds, None);
+    json!({
+        "path": ledger_path(dir).display().to_string(),
         "checks": ledger.as_ref().map_or(0, |l| l.entries.len()),
-        "last": ledger.as_ref().and_then(Ledger::last).map(shown),
-        "last_own": ledger.as_ref().and_then(Ledger::last_own).map(shown),
+        "last": ledger.as_ref().and_then(Ledger::last).map(entry_json),
+        "last_own": ledger.as_ref().and_then(Ledger::last_own).map(entry_json),
+        "open_hold": open.as_ref().map(open_hold_json),
         "problem": problem,
+        "not_recorded": holds.not_recorded(),
     })
 }
 
@@ -1959,8 +2309,10 @@ fn now_unix() -> f64 {
 
 // ---- the ledger ----------------------------------------------------------------------
 
-/// A model's ledger is beside its folder: `<folder>.ledger.json`.
+/// A model's ledger is beside its folder: `<folder>.ledger.json`. The folder is the real one,
+/// so a link to it has no ledger of its own.
 pub fn ledger_path(dir: &Path) -> PathBuf {
+    let dir = real_folder(dir);
     let mut name = dir
         .file_name()
         .map(|n| n.to_os_string())
@@ -1969,13 +2321,198 @@ pub fn ledger_path(dir: &Path) -> PathBuf {
     dir.with_file_name(name)
 }
 
-/// Add an entry to a model's ledger, made when there is none.
-pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<u64, ModelError> {
-    if !path.exists() {
-        Ledger::new(model)?.create(path)?;
+/// The folder with every link in its path followed; the path as given when it is not there.
+fn real_folder(dir: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(dir) else {
+        return dir.to_owned();
+    };
+    // Windows answers a drive's path in its long form, which a person does not write.
+    let text = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    match text.filter(|s| s.as_bytes().get(1) == Some(&b':')) {
+        Some(short) => PathBuf::from(short),
+        None => real,
     }
-    let ledger = Ledger::append(path, model, entry)?;
-    Ok(ledger.last().map_or(0, |e| e.seq))
+}
+
+/// The ledger beside a model's folder, `None` for a model that was never checked, or what is
+/// wrong with it, in a sentence. A folder keeps a mark of its checks, so a ledger that was
+/// deleted, cut short or not copied with it is missed.
+fn read_ledger(dir: &Path, model: &str) -> Result<Option<Ledger>, String> {
+    let path = ledger_path(dir);
+    let marked = ledger::marked(dir, model);
+    if let Marked::Unknown(why) = marked {
+        return Err(format!(
+            "The model has been checked before, and how often is not known: the mark in its folder \
+             ({}) {why}.",
+            ledger::CHECKED_FILE
+        ));
+    }
+    let there = path
+        .try_exists()
+        .map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if !there {
+        return match marked {
+            Marked::Never => Ok(None),
+            _ => Err(
+                "The model has been checked before, and its ledger is not beside its folder."
+                    .into(),
+            ),
+        };
+    }
+    let l = Ledger::read(&path).map_err(|e| format!("The ledger could not be read: {e}."))?;
+    if l.model != model {
+        return Err("The ledger beside the folder is another model's.".into());
+    }
+    match marked {
+        Marked::Entries(n) if n > l.entries.len() as u64 => Err(format!(
+            "The ledger has {} entries, and the model's folder says that it had {n}.",
+            l.entries.len()
+        )),
+        _ => Ok(Some(l)),
+    }
+}
+
+/// The holds that the ledger beside the folder has open, oldest first; none when it cannot be
+/// used, which holds the run by itself.
+fn open_beside(dir: &Path, l: &Ledger) -> Vec<Held> {
+    let held = |e: &Entry| held_by(dir, &l.model, Some(e.seq), e);
+    let mut open: Vec<Held> = l.open_holds().map(held).collect();
+    open.reverse();
+    open
+}
+
+fn held_by(dir: &Path, model: &str, seq: Option<u64>, e: &Entry) -> Held {
+    Held {
+        model: model.to_owned(),
+        folder: real_folder(dir).display().to_string(),
+        seq,
+        channels: Vec::new(),
+        open: true,
+        entry: e.clone(),
+    }
+}
+
+/// The holds open in the ledger beside a folder that a run was armed with, on that run's
+/// channels; or why the ledger cannot be used. A folder that is gone holds nothing.
+pub(super) fn open_beside_use(u: &Use) -> Result<Vec<Held>, String> {
+    let dir = Path::new(&u.folder);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let l = read_ledger(dir, &u.model)?;
+    let mut open = l.map_or(Vec::new(), |l| open_beside(dir, &l));
+    open.iter_mut()
+        .for_each(|h| h.channels = u.channels.clone());
+    Ok(open)
+}
+
+/// The one raised last.
+fn newest(open: Vec<Held>) -> Option<Held> {
+    let by_time = |a: &Held, b: &Held| a.entry.time.unix.total_cmp(&b.entry.time.unix);
+    open.into_iter().max_by(by_time)
+}
+
+/// What earlier runs left of a model: its ledger, the newest hold that no person has answered,
+/// in the ledger or in the service's register, and why either cannot be used.
+struct Earlier {
+    ledger: Option<Ledger>,
+    open: Option<Held>,
+    problem: Option<String>,
+}
+
+/// `but` is a run whose own holds are not earlier ones.
+fn earlier(dir: &Path, model: &str, holds: &Holds, but: Option<&str>) -> Earlier {
+    let (ledger, mut problem) = match read_ledger(dir, model) {
+        Ok(l) => (l, None),
+        Err(why) => (None, Some(why)),
+    };
+    let mut open = ledger.as_ref().map_or(Vec::new(), |l| open_beside(dir, l));
+    let met = holds.met(but);
+    open.retain(|h| !met.knows(h.run_uid()) && Some(h.run_uid()) != but);
+    open.extend(met.open);
+    problem = problem.or(met.problem);
+    Earlier {
+        ledger,
+        open: newest(open),
+        problem,
+    }
+}
+
+/// Refuse a start from a model while the service could not keep a hold it raises, or has not
+/// kept an earlier one ([`Holds::gate`]).
+pub fn waiting_gate(dir: &Path, model: &str, holds: &Holds) -> Result<(), MethodError> {
+    let l = read_ledger(dir, model).ok().flatten();
+    holds.gate(&l.map_or(Vec::new(), |l| open_beside(dir, &l)))
+}
+
+/// Add an entry to a model's ledger, made when there is none, and count it in the folder's
+/// mark. A ledger that cannot be used is left as it is. Answers the entry's `seq`, and why the
+/// folder could not be marked when it could not.
+fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<String>), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not there", dir.display()));
+    }
+    let path = ledger_path(dir);
+    if read_ledger(dir, model)?.is_none() {
+        let new = Ledger::new(model).map_err(|e| e.to_string())?;
+        new.create(&path).map_err(|e| e.to_string())?;
+    }
+    let l = Ledger::append(&path, model, entry).map_err(|e| e.to_string())?;
+    let seq = l.entries.len() as u64;
+    let marked = ledger::mark(dir, model, seq);
+    Ok((seq, marked.err().map(|e| e.to_string())))
+}
+
+/// Where an entry was kept.
+pub struct Kept {
+    /// Its place in the model's ledger, and why the folder could not be marked when it could
+    /// not; or why it is not in the ledger.
+    pub ledger: Result<(u64, Option<String>), String>,
+    /// Whether the service's register took it: `None` for an entry that opens no hold.
+    pub register: Option<Result<(), String>>,
+}
+
+impl Kept {
+    pub fn anywhere(&self) -> bool {
+        self.ledger.is_ok() || matches!(self.register, Some(Ok(())))
+    }
+}
+
+/// Keep an entry in the model's ledger, as [`append`] does, and a hold in the service's
+/// register too.
+pub fn record(loaded: &LoadedModel, entry: &Entry) -> Kept {
+    let (dir, model) = (&loaded.request.path, &loaded.content_hash);
+    let ledger = append(dir, model, entry);
+    let register = entry.opens_hold().then(|| {
+        let seq = ledger.as_ref().ok().map(|(seq, _)| *seq);
+        loaded.holds.raise(Held {
+            channels: loaded.holds.channels.clone(),
+            ..held_by(dir, model, seq, entry)
+        })
+    });
+    Kept { ledger, register }
+}
+
+/// A person went on past a ledger that cannot be used: put it aside under a name of its own, so
+/// that the next entry starts a new one. Answers what was wrong with it, and where it is now
+/// when there was a file. `None` when nothing is wrong with it by now.
+pub fn set_aside(dir: &Path, model: &str) -> Result<Option<(String, Option<PathBuf>)>, String> {
+    let Err(why) = read_ledger(dir, model) else {
+        return Ok(None);
+    };
+    // The mark first: while it cannot be taken out, the ledger stays where it is.
+    match std::fs::remove_file(dir.join(ledger::CHECKED_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let path = ledger_path(dir);
+    let mut kept = None;
+    if path.symlink_metadata().is_ok() {
+        let to = free_name(&path);
+        std::fs::rename(&path, &to).map_err(|e| e.to_string())?;
+        kept = Some(to);
+    }
+    Ok(Some((why, kept)))
 }
 
 /// An action with no person and no words.
@@ -2000,10 +2537,116 @@ mod tests {
         assert!(frame_worth(Window::Hann, 0.75) < 0.6);
     }
 
+    /// The stored example loaded onto its own setup in `mode`, on a hardware station if asked:
+    /// nothing but the station can then refuse it.
+    fn loaded(mode: Mode, check_after: bool, station: &str) -> (LoadedModel, IdentityRecord) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/article_model");
+        let m = ArticleModel::read(&dir).unwrap();
+        let mut own = m.identity_record().unwrap();
+        own.identity.setup.station.kind = station.into();
+        let model = LoadedModel {
+            request: LoadRequest {
+                path: dir,
+                content_hash: String::new(),
+                mode,
+                level_db: None,
+                stated: Stated {
+                    design: own.identity.design.clone(),
+                    unit: own.identity.unit.clone(),
+                    declared: None,
+                },
+                untouched: Some("Nothing was moved".into()),
+                check_after,
+                by: "Operator".into(),
+            },
+            content_hash: String::new(),
+            standing: standing(&own, &own, true).unwrap(),
+            identity: own.clone(),
+            test: own.clone(),
+            gates: Gates::default(),
+            level: 0,
+            levels: 1,
+            level_overall_db: 0.0,
+            source: Source::Sim,
+            made_by: MadeBy::StoredFromTest,
+            holds: Holds::of(&std::env::temp_dir(), &m, Vec::new()),
+            resonances: Vec::new(),
+            outside: Value::Null,
+            frf: MatrixStack::zeros(1, 1, 1),
+            coherence: Vec::new(),
+            gauge_coherence: Vec::new(),
+            drive_vrms: Vec::new(),
+            averages: 1.0,
+            covered: Vec::new(),
+            band: (0, 1),
+            df_hz: 1.0,
+            gauge_rows: Vec::new(),
+            drive_rows: Vec::new(),
+            left_out: Vec::new(),
+            control_reference: None,
+            history: Value::Null,
+        };
+        (model, own)
+    }
+
+    /// A model loaded while the station was the simulator is asked again when the run is
+    /// armed, on the station it is armed on.
+    #[test]
+    fn a_model_that_would_be_played_is_refused_when_hardware_is_armed() {
+        for (mode, after) in [
+            (Mode::Step, false),
+            (Mode::StartAtLevel, false),
+            (Mode::Compare, true),
+        ] {
+            // Refused by the name that a load on that station has for it.
+            for (made_by, source, reason) in [
+                (MadeBy::StoredFromTest, Source::Sim, "model_simulated"),
+                (MadeBy::Computed, Source::Sim, "model_computed"),
+                (
+                    MadeBy::StoredFromTest,
+                    Source::Hardware,
+                    "model_hardware_off",
+                ),
+            ] {
+                let (m, sim) = loaded(mode, after, "sim");
+                let made = |m| LoadedModel {
+                    made_by,
+                    source,
+                    ..m
+                };
+                assert!(made(m).at_arm(sim, Vec::new()).is_ok(), "{mode:?}");
+                let (m, hardware) = loaded(mode, after, "ni");
+                let e = made(m).at_arm(hardware, Vec::new()).unwrap_err();
+                let reason = match mode {
+                    Mode::Compare => "model_hardware_off",
+                    _ => reason,
+                };
+                assert_eq!(e.reason, Some(reason), "{mode:?}");
+            }
+        }
+        let (m, hardware) = loaded(Mode::Compare, false, "ni");
+        assert!(
+            m.at_arm(hardware, Vec::new()).is_ok(),
+            "compared, it drives nothing"
+        );
+    }
+
     #[test]
     fn a_ledger_is_beside_the_folder_and_never_in_it() {
         let p = ledger_path(Path::new("/data/models/bracket"));
         assert_eq!(p, Path::new("/data/models/bracket.ledger.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_has_the_ledger_of_the_folder() {
+        let dir = std::env::temp_dir().join(format!("ledger-link-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bracket")).unwrap();
+        std::os::unix::fs::symlink(dir.join("bracket"), dir.join("link")).unwrap();
+        let of = |name: &str| ledger_path(&dir.join(name));
+        assert_eq!(of("link"), of("bracket"));
+        assert!(of("link").ends_with("bracket.ledger.json"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -1323,6 +1323,14 @@ impl PlantLoop {
         if caps.max_output_channels as usize != self.n_out {
             return 0;
         }
+        self.held_frames()
+    }
+
+    /// The drive a cold start puts ahead of the first record, frames, which the station and
+    /// the delivery queue go on holding: what is played next comes out about this much
+    /// later. 0 on a station that declares no output buffer.
+    pub fn held_frames(&self) -> usize {
+        let caps = self.backend.caps();
         caps.output_buffer
             .map(|c| 3 * c.min_lookahead_frames as usize)
             .unwrap_or(0)

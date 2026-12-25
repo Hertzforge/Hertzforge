@@ -161,6 +161,7 @@ impl Service {
             Selection::Sim => StationFigures::sim(),
             Selection::Ni { .. } => StationFigures::Ni,
             Selection::Dt9837 { .. } => StationFigures::Dt9837,
+            Selection::Lanxi { .. } => StationFigures::Lanxi,
         };
         let r = StationRef {
             kind: selected.kind(),
@@ -359,7 +360,9 @@ impl Service {
                     inner.stations.no_given_plant("Explorer")?;
                     StationPlan::sim(fs_hz)
                 }
-                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+                selected @ (Selection::Ni { .. }
+                | Selection::Dt9837 { .. }
+                | Selection::Lanxi { .. }) => {
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?
                 }
             };

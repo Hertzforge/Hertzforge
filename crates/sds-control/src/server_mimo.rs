@@ -546,29 +546,34 @@ impl Service {
                 )
             })?
             .to_owned();
-        let (run, table, by) = {
+        let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
-            let run = inner.mimo.clone().ok_or_else(|| {
+            inner.mimo.clone().ok_or_else(|| {
                 MethodError::named(
                     ErrorCode::Refused,
                     "not_configured",
                     "MIMO Random is not set up; send a setup first.",
                 )
-            })?;
-            let by = inner.session.client_name(conn.id, &conn.peer);
-            (run, inner.table.table.clone(), by)
+            })?
         };
+        let ctx = self.model_context(conn, &run.id).await;
+        let held = run.clone();
         let info = tokio::task::spawn_blocking(move || {
             let p = std::path::PathBuf::from(&path);
             if load {
-                run.with(|d| d.load_identification(&p, &table, &by))
+                held.with(|d| d.load_identification(&p, &ctx))
             } else {
-                run.with(|d| d.save_identification(&p))
+                held.with(|d| d.save_identification(&p))
             }
         })
         .await
         .map_err(|e| MethodError::internal(format!("the identification task failed: {e}")))??;
+        // A hold that the start will meet is told before anybody approves it.
+        let status = run.status().1;
+        if load && !status["setup_hold"].is_null() {
+            self.emit("mimo_random.status", status);
+        }
         Ok(json!({"identification": info.to_json()}))
     }
 
@@ -637,12 +642,13 @@ impl Service {
         let id = run.as_ref().map_or("", |r| r.id.as_str()).to_owned();
         let ctx = self.model_context(conn, &id).await;
         let params = params.clone();
+        let root = self.opts.data_root.clone();
         let preview = tokio::task::spawn_blocking(move || {
             let target = match run {
                 Some(r) => r.with(|d| d.model_target()),
                 None => Err(crate::mimo::adapter::not_configured()),
             };
-            crate::mimo::adapter::preview_model(&params, &ctx, target)
+            crate::mimo::adapter::preview_model(&root, &params, &ctx, target)
         })
         .await
         .map_err(|e| MethodError::internal(format!("the preview task failed: {e}")))??;

@@ -752,6 +752,15 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
                 "the DT9837A",
             ));
         }
+        // An output nobody has measured is not listed, so a drive row finds none to bind.
+        Selection::Lanxi { addresses, .. } => {
+            report.errors.extend(binding_errors(
+                table,
+                addresses,
+                ctx.scan,
+                "the LAN-XI modules",
+            ));
+        }
     }
     report
 }
@@ -763,7 +772,35 @@ pub fn ni_binding_errors(
     selected: &[String],
     scan: &[DiscoveredDevice],
 ) -> Vec<Item> {
-    binding_errors(table, selected, scan, "NI hardware")
+    let mut errors = binding_errors(table, selected, scan, "NI hardware");
+    errors.extend(mixed_families(table, scan));
+    errors
+}
+
+/// Rows on NI devices that cannot share a sample clock. A DT9837A station is one device,
+/// and LAN-XI modules keep time by PTP, which the arm checks.
+fn mixed_families(table: &ChannelTable, scan: &[DiscoveredDevice]) -> Option<Item> {
+    let families = hertzforge_station::timing_families(scan);
+    let mut on: Vec<&str> = Vec::new();
+    let rows = table.channels.iter().filter(|c| c.enabled);
+    for p in rows.filter_map(|c| c.physical.as_ref()) {
+        if let Some((_, f)) = families.iter().find(|(d, _)| d == &p.device_id) {
+            if !on.contains(&f.as_str()) {
+                on.push(f);
+            }
+        }
+    }
+    (on.len() > 1).then(|| {
+        Item::channel(
+            "mixed_timing_families",
+            None,
+            format!(
+                "the table's channels span timing families {}, which cannot share one sample \
+                 clock; bind every channel in one chassis or one device",
+                on.join(", ")
+            ),
+        )
+    })
 }
 
 /// The binding rules of a hardware station, `station` naming it in the message
@@ -776,8 +813,6 @@ pub fn binding_errors(
 ) -> Vec<Item> {
     let mut errors = Vec::new();
     let mut used: Vec<(String, u32)> = Vec::new();
-    let families = hertzforge_station::timing_families(scan);
-    let mut row_families: Vec<String> = Vec::new();
     for c in table.channels.iter().filter(|c| c.enabled) {
         let Some(p) = &c.physical else {
             errors.push(Item::channel(
@@ -841,22 +876,6 @@ pub fn binding_errors(
         } else {
             used.push((key, c.index));
         }
-        if let Some((_, f)) = families.iter().find(|(d, _)| d == &p.device_id) {
-            if !row_families.contains(f) {
-                row_families.push(f.clone());
-            }
-        }
-    }
-    if row_families.len() > 1 {
-        errors.push(Item::channel(
-            "mixed_timing_families",
-            None,
-            format!(
-                "the table's channels span timing families {}, which cannot share one sample \
-                 clock; bind every channel in one chassis or one device",
-                row_families.join(", ")
-            ),
-        ));
     }
     errors
 }

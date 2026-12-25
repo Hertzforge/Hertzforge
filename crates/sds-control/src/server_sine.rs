@@ -81,7 +81,7 @@ impl Service {
             let inner = self.inner.lock().await;
             let outputs = match inner.stations.selected() {
                 Selection::Sim => station::SIM_OUTPUTS,
-                Selection::Ni { .. } | Selection::Dt9837 { .. } => {
+                Selection::Ni { .. } | Selection::Dt9837 { .. } | Selection::Lanxi { .. } => {
                     WireSine::drive_channels(&inner.table.table).len() as u32
                 }
             };
@@ -328,7 +328,9 @@ impl Service {
                     inner.stations.no_given_plant("Sine")?;
                     (StationPlan::sim(fs_hz), false)
                 }
-                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => (
+                selected @ (Selection::Ni { .. }
+                | Selection::Dt9837 { .. }
+                | Selection::Lanxi { .. }) => (
                     station::hardware_plan(selected, &inner.table.table, fs_hz)?,
                     station::is_physical(inner.stations.class()),
                 ),

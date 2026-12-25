@@ -28,7 +28,9 @@ use std::process::Command;
 /// factory, which alone names the NI-DAQmx backend (`hertzforge-hal-ni`, loaded at run
 /// time from NI's public driver; deny.toml allows no other crate to name it), the
 /// DT9837A backend (`hertzforge-hal-dt9837`, which loads the MIT-licensed `uldaq`
-/// library at run time; the same deny.toml rule) and the build stamp every run's
+/// library at run time; the same deny.toml rule), the LAN-XI backend
+/// (`hertzforge-hal-lanxi` with its wire protocol, `hertzforge-lanxi-proto`; the same
+/// rule) and the build stamp every run's
 /// provenance carries (`hertzforge-buildinfo`).
 const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-breakpoints",
@@ -39,6 +41,11 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-engine",
     "hertzforge-hal",
     "hertzforge-hal-dt9837",
+    // The LAN-XI backend, inputs only, and its wire protocol (2026-12-23). MIT, loading
+    // no library. They open connections to the module addresses the operator gave and to
+    // no others, and look up no host name. Reached through `hertzforge-station` alone.
+    "hertzforge-hal-lanxi",
+    "hertzforge-lanxi-proto",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-module-abi",
@@ -307,6 +314,17 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// `hertzforge-model-finder` was written here as well (2026-12-23): Model Finder's plan,
 /// surveys, climb, protections and verdicts. It names no backend; the run service hands
 /// it a finished station, and the Sim is a dev-dependency only.
+///
+/// `hertzforge-lanxi-proto` was written here as well (2026-12-22), from the vendor's
+/// published guide: the LAN-XI wire protocol. Its `[dependencies]` are `httparse`,
+/// `serde` and `serde_json` (all MIT or Apache-2.0). It connects only to the module's
+/// address it is given, and only `hertzforge-hal-lanxi` depends on it.
+///
+/// `hertzforge-hal-lanxi` was written here as well (2026-12-22): the LAN-XI backend for
+/// a module's inputs, an emulated module on this machine for its tests, and a loopback test
+/// of a module's generator that no run uses. Its
+/// `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table`,
+/// `hertzforge-lanxi-proto` and `serde_json`. deny.toml lets only the station factory name it.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-article-model",
@@ -322,10 +340,12 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-explorer-host",
     "hertzforge-hal",
     "hertzforge-hal-dt9837",
+    "hertzforge-hal-lanxi",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-host",
     "hertzforge-ipc",
+    "hertzforge-lanxi-proto",
     "hertzforge-mimo-random",
     "hertzforge-mimo-shock",
     "hertzforge-mimo-mixed",

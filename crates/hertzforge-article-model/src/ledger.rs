@@ -19,6 +19,59 @@ const NAME: &str = "hertzforge-model-ledger";
 const MAJOR: u64 = 1;
 const MINOR: u64 = 0;
 
+/// The mark a model's folder has of its checks: a file beside the header, outside the
+/// `content_hash`, so that a ledger that was lost or left behind is missed.
+pub const CHECKED_FILE: &str = "checked.json";
+const CHECKED_FORMAT: &str = "hertzforge-model-checked/1";
+
+#[derive(Serialize, Deserialize)]
+struct CheckedMark {
+    format: String,
+    model: String,
+    entries: u64,
+}
+
+/// What the mark in a model's folder says of its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Marked {
+    /// There is none: by the folder, the model was never checked.
+    Never,
+    /// Its ledger had this many entries.
+    Entries(u64),
+    /// There is one that is damaged or another model's, in words. The model was used, and how
+    /// often is not known, so no ledger answers for it.
+    Unknown(String),
+}
+
+/// The mark of the model in the folder `dir`.
+pub fn marked(dir: &Path, model: &str) -> Marked {
+    let text = match std::fs::read(dir.join(CHECKED_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marked::Never,
+        Err(e) => return Marked::Unknown(format!("cannot be read: {e}")),
+    };
+    match serde_json::from_slice::<CheckedMark>(&text) {
+        Ok(m) if m.format != CHECKED_FORMAT => {
+            Marked::Unknown(format!("cannot be read: its format is {}", m.format))
+        }
+        Ok(m) if m.model != model => Marked::Unknown("is another model's".into()),
+        Ok(m) => Marked::Entries(m.entries),
+        Err(e) => Marked::Unknown(format!("cannot be read: {e}")),
+    }
+}
+
+/// Mark the folder `dir` as the one of a model whose ledger has `entries` entries.
+pub fn mark(dir: &Path, model: &str, entries: u64) -> Result<(), ModelError> {
+    let path = dir.join(CHECKED_FILE);
+    let text = serde_json::to_string_pretty(&CheckedMark {
+        format: CHECKED_FORMAT.into(),
+        model: model.into(),
+        entries,
+    })
+    .map_err(unwritable)?;
+    write_atomic(&path, (text + "\n").as_bytes()).map_err(|e| file_error(&path, e))
+}
+
 /// A model's checks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
@@ -81,6 +134,14 @@ pub struct Judgment {
 }
 
 impl Entry {
+    /// Its check stopped the run for a person with something to look at, which stays open until
+    /// a person has answered it.
+    pub fn opens_hold(&self) -> bool {
+        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        self.action.kind == ActionKind::StoppedForPerson
+            && (self.judgment().alarms().any() || self.sorting.iter().any(over))
+    }
+
     /// What its check decided.
     pub fn judgment(&self) -> Judgment {
         Judgment {
@@ -217,6 +278,8 @@ pub enum Pattern {
     Unsorted,
     /// Fewer than half of the gauge's lines could be judged.
     GaugeNotJudged,
+    /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
+    OverPrediction,
 }
 
 /// A gauge of the model.
@@ -332,6 +395,21 @@ impl Ledger {
     pub fn last_own(&self) -> Option<&Entry> {
         let mut entries = self.entries.iter().rev();
         entries.find(|e| e.setup == SetupState::Same)
+    }
+
+    /// The newest hold that no person has answered: a check that stopped its run for a person
+    /// with something to look at ([`crate::check::Alarms`]), with no later entry in which a person
+    /// accepted it. It counts on any unit, since a serial number is only what somebody stated.
+    pub fn open_hold(&self) -> Option<&Entry> {
+        self.open_holds().next()
+    }
+
+    /// Every hold that no person has answered, the newest first.
+    pub fn open_holds(&self) -> impl Iterator<Item = &Entry> {
+        let since = self.entries.iter().rev();
+        since
+            .take_while(|e| e.action.kind != ActionKind::AcceptedByPerson)
+            .filter(|e| e.opens_hold())
     }
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's

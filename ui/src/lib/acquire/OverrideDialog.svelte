@@ -44,7 +44,10 @@
 	async function arm() {
 		if (!text.trim()) return;
 		const ok = variant ? await variant.send(text.trim()) : await acq.arm(text.trim());
-		if (ok) close();
+		if (ok) return close();
+		// The button was off while this was asked, which drops the focus: keep the keys working here.
+		await tick();
+		input?.focus();
 	}
 
 	function onKey(e: KeyboardEvent) {

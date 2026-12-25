@@ -22,6 +22,7 @@ import type {
 	MimoReference,
 	MimoRigidParams,
 	MimoSetup,
+	MimoVirtualLimitRow,
 	MimoTransform
 } from '$lib/protocol/mimo';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type LevelDraft, type RecordDraft } from '../setup';
@@ -65,6 +66,21 @@ export interface LimitSettings {
 	abort_margin_db: number;
 }
 
+/** A ceiling on a linear combination of the controls, as the operator enters it. */
+export interface VirtualLimitDraft {
+	label: string;
+	unit: string;
+	/** Each control's weight, by its table row; a control not here has weight 0. */
+	weights: Record<string, number>;
+	/** The imaginary parts, when an opened setup has them. */
+	weights_im: Record<string, number>;
+	ceiling_as: 'number' | 'spectrum';
+	/** PSD ceiling at full level, the unit squared per hertz. */
+	ceiling: number;
+	points: { freq_hz: number; value: number }[];
+	abort_margin_db: number;
+}
+
 /** A real matrix as the operator enters it, row-major. */
 export interface MatrixDraft {
 	rows: number;
@@ -96,6 +112,9 @@ export interface MimoDraft {
 	controls: Record<string, ControlSettings>;
 	/** A monitor row with an entry here is a limit. */
 	limits: Record<string, LimitSettings>;
+	virtual_limits: VirtualLimitDraft[];
+	/** Hold the limited motions in the file with this hash beside the reference; null holds none. */
+	reference_limits: { sha256: string; abort_margin_db: number } | null;
 	article_mass_lb: number;
 	space: {
 		kind: 'physical' | 'virtual';
@@ -175,6 +194,8 @@ export function defaultMimoSetup(): MimoDraft {
 		drives: {},
 		controls: {},
 		limits: {},
+		virtual_limits: [],
+		reference_limits: null,
 		article_mass_lb: 0,
 		space: { kind: 'physical', dofs: [], response: emptyMatrix(0, 0), driveOn: false, drive: emptyMatrix(0, 0), dofBands: {} },
 		reference: {
@@ -291,6 +312,27 @@ export function assignRole(r: ChannelRow, role: MimoRole, d: MimoDraft): void {
 
 export const driveOf = (d: MimoDraft, ch: number): DriveSettings => d.drives[String(ch)] ?? defaultDrive();
 export const controlOf = (d: MimoDraft, ch: number): ControlSettings => d.controls[String(ch)] ?? defaultControl(d);
+/** The most virtual limits a setup sends (the service's limit). */
+export const MAX_VIRTUAL_LIMITS = 24;
+
+/** A new virtual limit: a name of its own, no weights and no ceiling, so neither is assumed. */
+export function newVirtualLimit(d: MimoDraft): VirtualLimitDraft {
+	const taken = new Set(d.virtual_limits.map((l) => l.label.trim()));
+	let n = d.virtual_limits.length + 1;
+	while (taken.has(`Virtual limit ${n}`)) n++;
+	return { label: `Virtual limit ${n}`, unit: 'g', weights: {}, weights_im: {}, ceiling_as: 'number', ceiling: NaN, points: [], abort_margin_db: defaultLimit().abort_margin_db };
+}
+
+/** The table rows a virtual limit has a weight for that are not controls of the test. */
+export function strayWeights(l: VirtualLimitDraft, controls: ChannelRow[]): number[] {
+	const own = new Set(controls.map((r) => String(r.index)));
+	const keys = new Set([...Object.keys(l.weights), ...Object.keys(l.weights_im)]);
+	return [...keys]
+		.filter((k) => !own.has(k) && ((l.weights[k] ?? 0) !== 0 || (l.weights_im[k] ?? 0) !== 0))
+		.map(Number)
+		.sort((a, b) => a - b);
+}
+
 export const limitOf = (d: MimoDraft, ch: number): LimitSettings => d.limits[String(ch)] ?? defaultLimit();
 /** A degree of freedom's bands under virtual control: its own, or the reference's defaults. */
 export const dofBandsOf = (d: MimoDraft, name: string): ControlSettings => d.space.dofBands?.[name] ?? defaultControl(d);
@@ -512,6 +554,19 @@ export function shakerRecord(text: string): Record<string, unknown> | null {
 	}
 }
 
+function wireVirtualLimit(l: VirtualLimitDraft, controls: ChannelRow[]): MimoVirtualLimitRow {
+	const of = (w: Record<string, number>) => controls.map((r) => w[String(r.index)] ?? 0);
+	const im = of(l.weights_im);
+	return {
+		label: l.label.trim(),
+		weights: of(l.weights),
+		...(im.some((x) => x !== 0) ? { weights_im: im } : {}),
+		unit: l.unit.trim(),
+		ceiling: l.ceiling_as === 'spectrum' ? l.points.map((p): [number, number] => [p.freq_hz, p.value]) : l.ceiling,
+		abort_margin_db: l.abort_margin_db
+	};
+}
+
 /** The setup the draft describes, or null while it has no reference. Call `localErrors` first. */
 export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 	if (!x.reference) return null;
@@ -541,6 +596,8 @@ export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 				const l = limitOf(d, r.index);
 				return { channel: r.index, ceiling: l.ceiling, abort_margin_db: l.abort_margin_db };
 			}),
+			...(d.virtual_limits.length ? { virtual_limits: d.virtual_limits.map((l) => wireVirtualLimit(l, t.controls)) } : {}),
+			...(d.reference_limits ? { reference_limits: { ...d.reference_limits } } : {}),
 			article_mass_lb: d.article_mass_lb
 		},
 		space:
@@ -701,6 +758,23 @@ export function channelErrors(rows: ChannelRow[], d: MimoDraft): FieldErrors {
 		need(out, `${k}.abort_margin_db`, l.abort_margin_db);
 		if (Number.isFinite(l.ceiling) && l.ceiling <= 0) add(out, `${k}.ceiling`, 'Above 0.');
 	}
+	d.virtual_limits.forEach((l, i) => {
+		const k = `channels.virtual_limits.${i}`;
+		if (!l.label.trim()) add(out, `${k}.label`, 'Give the limit a name.');
+		const own = t.controls.map((r) => [l.weights[String(r.index)] ?? 0, l.weights_im[String(r.index)] ?? 0]).flat();
+		if (own.some((w) => !Number.isFinite(w))) add(out, `${k}.weights`, 'Every weight is a number.');
+		else if (own.every((w) => w === 0)) add(out, `${k}.weights`, 'Give at least one control a weight other than 0.');
+		// Sent without it, the limit would be on another combination than the one written.
+		for (const ch of strayWeights(l, t.controls)) add(out, `${k}.weights`, `Channel ${ch} has a weight and is not a control. Make it a control again, or set its weight to 0.`);
+		need(out, `${k}.abort_margin_db`, l.abort_margin_db);
+		if (l.ceiling_as === 'number') {
+			need(out, `${k}.ceiling`, l.ceiling);
+			if (Number.isFinite(l.ceiling) && l.ceiling <= 0) add(out, `${k}.ceiling`, 'Above 0.');
+		} else if (l.points.length < 2) add(out, `${k}.ceiling`, 'A spectrum has at least two points.');
+		else if (l.points.some((p) => !(p.freq_hz > 0) || !(p.value > 0) || !Number.isFinite(p.freq_hz + p.value))) add(out, `${k}.ceiling`, 'Every point has a frequency and a density above 0.');
+		else if (l.points.some((p, j) => j > 0 && p.freq_hz <= l.points[j - 1].freq_hz)) add(out, `${k}.ceiling`, 'The frequencies rise from point to point.');
+	});
+	if (d.reference_limits) need(out, 'channels.reference_limits', d.reference_limits.abort_margin_db);
 	need(out, 'channels.article_mass_lb', d.article_mass_lb);
 	return out;
 }

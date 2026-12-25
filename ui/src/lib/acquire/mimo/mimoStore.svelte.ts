@@ -51,6 +51,7 @@ import {
 	canonical,
 	channelErrors,
 	controlledLabels,
+	defaultLimit,
 	defaultMimoSetup,
 	ensureSettings,
 	lawParamError,
@@ -121,6 +122,7 @@ export function loadMimoSetup(raw: string | null): MimoDraft {
 		out.control = { ...base.control, ...(saved.control ?? {}) };
 		out.law = { ...base.law, ...(saved.law ?? {}) };
 		out.record = { ...base.record, ...(saved.record ?? {}) };
+		if (!Array.isArray(out.virtual_limits)) out.virtual_limits = [];
 		if (!Array.isArray(out.schedule?.levels)) out.schedule = base.schedule;
 		return out;
 	} catch {
@@ -174,6 +176,11 @@ export class MimoState {
 	report = $state.raw<MimoReport | null>(null);
 	/** The dry run of the draft's setup. */
 	check = $state.raw<MimoValidation | null>(null);
+	/**
+	 * What the service said of the setup it holds, whichever client sent it: the limits a run would
+	 * hold are read from here, never from this screen's draft.
+	 */
+	heldCheck = $state.raw<MimoValidation | null>(null);
 	checking = $state(false);
 	/** The key of the setup the dry run checked. */
 	checkedKey = $state('');
@@ -236,6 +243,7 @@ export class MimoState {
 		});
 		this.control.on(MIMO_TOPICS.status, (d) => this.onStatus(d as unknown as MimoStatus));
 		this.control.on(MIMO_TOPICS.model, (d) => this.onModel(d as unknown as MimoModelEvent));
+		this.control.on(MIMO_TOPICS.validate, (d) => (this.heldCheck = (d as unknown as { validation: MimoValidation | null }).validation ?? null));
 		this.control.on(MIMO_TOPICS.report, (d) => (this.report = (d as unknown as MimoReportResult).report ?? null));
 	}
 
@@ -461,9 +469,13 @@ export class MimoState {
 			'engage',
 			s?.phase === 'gate_failed'
 				? 'A gate failed at identification. Engage only through an override, on the Predict page.'
+				: s?.phase === 'earlier_hold'
+					? 'An earlier hold is open on this setup. Acknowledge it on the Predict page, or stop the run.'
 				: s?.phase === 'model_check'
 					? s.model?.waiting === 'acknowledge'
-						? 'The response has changed from the stored model. Acknowledge it on the Predict page, or stop the run.'
+						? 'The check of the stored model holds the run for a person. Acknowledge it on the Predict page, or stop the run.'
+						: s.model?.waiting === 'identify'
+						? 'No check burst is left, and none could be judged. Let the run identify instead on the Predict page, or stop it.'
 						: 'The run holds for the check of the stored model. Run it on the Predict page.'
 				: s?.phase === 'prediction_exceeded' || (p && !p.drives_pass)
 					? 'The prediction asks a drive for more than its ceiling. Change the law or its parameters and predict again, or engage through an override on the Predict page.'
@@ -631,14 +643,34 @@ export class MimoState {
 		if (this.status?.phase !== 'model_check') return 'The check is asked for while the run holds for it.';
 		const m = this.status.model;
 		if (m?.waiting === 'acknowledge') return "Another check does not take the place of a person's reason. Go on with one, or stop the run.";
-		if (m && m.bursts.left === 0) return 'This run has played every check burst it may. Stop it, and find out why the check gives no verdict.';
+		if (m && m.bursts.left === 0) return 'This run has played every check burst it may. Let it identify instead, or stop it and find out why the check gives no verdict.';
 		return this.seatWhy('run the check');
 	}
 
 	/** Why the run cannot be let go on past its check, or null while it waits for a person's reason. */
 	get modelAcknowledgeWhy(): string | null {
-		if (this.status?.phase !== 'model_check' || this.status.model?.waiting !== 'acknowledge') return 'The run does not wait for a reason.';
-		return this.seatWhy('go on with the change');
+		if (this.status?.phase !== 'model_check' || !this.modelNeedsReason) return 'The run does not wait for a reason.';
+		return this.seatWhy('go on past the check');
+	}
+
+	/** Why a hold on the setup cannot be answered here, or null while the run waits for a reason. */
+	get setupHoldWhy(): string | null {
+		if (!this.status?.setup_hold?.waiting) return 'The run does not wait for a reason.';
+		return this.seatWhy('go on past the hold');
+	}
+
+	/** Go on with a loaded identification set past a hold on the setup, with the operator's reason. */
+	async acknowledgeSetupHold(reason: string): Promise<boolean> {
+		if (!reason.trim() || !this.status?.setup_hold?.waiting) return false;
+		const res = await this.act<MimoStatus>('Acknowledge the Hold', 'mimo_random.model.acknowledge', { reason: reason.trim() });
+		if (res) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** The run holds for a person: past a reading, or to identify in its own way. */
+	private get modelNeedsReason(): boolean {
+		const w = this.status?.model?.waiting;
+		return w === 'acknowledge' || w === 'identify';
 	}
 
 	/** Play the check's low-level burst. The reading comes with the service's next word on the model. */
@@ -651,8 +683,8 @@ export class MimoState {
 
 	/** Go on after a check that holds the run for a person, with the operator's reason. */
 	async acknowledgeModel(reason: string): Promise<boolean> {
-		if (!reason.trim() || this.status?.model?.waiting !== 'acknowledge') return false;
-		const res = await this.act<MimoStatus>('Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });
+		if (!reason.trim() || !this.modelNeedsReason) return false;
+		const res = await this.act<MimoStatus>(this.status?.model?.waiting === 'identify' ? 'Identify Instead' : 'Acknowledge the Change', 'mimo_random.model.acknowledge', { reason: reason.trim() });
 		if (res) this.onStatus(res);
 		return res !== null;
 	}
@@ -820,12 +852,14 @@ export class MimoState {
 	async sync(): Promise<void> {
 		const c = this.control;
 		try {
-			const [status, laws, report] = await Promise.all([
+			const [status, laws, report, held] = await Promise.all([
 				c.request<MimoStatus>('mimo_random.status'),
 				c.request<LawsListResult>('laws.list', { world: 'mimo' }),
-				c.request<MimoReportResult>('mimo_random.report')
+				c.request<MimoReportResult>('mimo_random.report'),
+				c.request<{ validation: MimoValidation | null }>('mimo_random.validate')
 			]);
 			this.syncError = null;
+			this.heldCheck = held.validation;
 			this.onStatus(status);
 			this.setLaws(laws);
 			this.report = report.report;
@@ -955,6 +989,18 @@ export class MimoState {
 		}
 	}
 
+	/** The limited motions beside the draft's reference, as the dry run for the setup as it stands read them. */
+	get motions(): MimoValidation['reference_motions'] | null {
+		return this.check && this.checkedKey === this.key ? (this.check.reference_motions ?? null) : null;
+	}
+
+	/** Hold the limited motions the reference carries, by the hash of the file they are in, or none. */
+	holdMotions(on: boolean) {
+		if (this.locked) return;
+		if (!on) this.setup.reference_limits = null;
+		else if (this.motions) this.setup.reference_limits = { sha256: this.motions.sha256, abort_margin_db: defaultLimit().abort_margin_db };
+	}
+
 	/** Choose how the reference is made. */
 	setMethod(m: ReferenceMethod) {
 		if (this.locked) return;
@@ -1053,6 +1099,7 @@ export class MimoState {
 		}
 		this.check = res.validation;
 		this.checkedKey = key;
+		this.heldCheck = res.validation;
 		this.status = res.state;
 		this.setHeld({ runId: res.state.run_id, key });
 		this.acq.note = { tone: 'pass', text: 'The service holds this setup.' };
@@ -1063,8 +1110,9 @@ export class MimoState {
 	async start(): Promise<boolean> {
 		const res = await this.act<MimoStatus>('Start', 'mimo_random.start');
 		if (res) {
-			this.status = res;
-			this.step = 'run';
+			// The service may have said already that the run holds, which is on the Predict page.
+			if (this.status?.state !== 'review') this.status = res;
+			this.step = this.status?.state === 'review' ? 'predict' : 'run';
 			// The next run's setup is another moment's: it is said again, and so is the mode it allows.
 			this.untouched = null;
 			this.modelSaid = null;

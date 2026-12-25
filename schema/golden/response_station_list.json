@@ -207,6 +207,63 @@
       "experimental": true
      }
     ]
+   },
+   {
+    "kind": "lanxi",
+    "title": "LAN-XI",
+    "experimental": true,
+    "available": true,
+    "unavailable": null,
+    "scanned_unix": 1793577600,
+    "addresses": [
+     "192.168.1.20",
+     "192.168.1.21"
+    ],
+    "devices": [
+     {
+      "id": "192.168.1.20",
+      "product": "3050-B-040",
+      "serial": "100123",
+      "simulated": false,
+      "parent": null,
+      "slot": null,
+      "timing_family": null,
+      "inputs": [
+       {
+        "id": "192.168.1.20/ai1",
+        "label": "ai1"
+       },
+       {
+        "id": "192.168.1.20/ai2",
+        "label": "ai2"
+       },
+       {
+        "id": "192.168.1.20/ai3",
+        "label": "ai3"
+       },
+       {
+        "id": "192.168.1.20/ai4",
+        "label": "ai4"
+       }
+      ],
+      "outputs": [],
+      "experimental": true,
+      "firmware": "2.10.0.344",
+      "sample_rates_hz": [
+       131072,
+       65536,
+       32768,
+       16384
+      ],
+      "in_use": null
+     }
+    ],
+    "unanswered": [
+     {
+      "address": "192.168.1.21",
+      "message": "no LAN-XI module answers at 192.168.1.21: the connection timed out. Check that the module is on, and that this computer is on its network."
+     }
+    ]
    }
   ],
   "selected": {

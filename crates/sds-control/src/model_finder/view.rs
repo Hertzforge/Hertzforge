@@ -1441,6 +1441,7 @@ mod tests {
         });
         Check {
             verdict,
+            if_same: verdict,
             reading: Some(Reading {
                 method: "test".into(),
                 whole_band_median: 0.01,

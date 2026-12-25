@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
+/// The longest wait for an answer or an event. Each frame has its own limit in
+/// [`Client::read`], but a heartbeat ping is a frame, so that limit alone never ends a
+/// wait for something that does not come.
+const WAIT: Duration = Duration::from_secs(30);
+
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -48,9 +53,10 @@ impl Client {
 
     /// Read one frame: a text message, or a decoded binary event (recorded).
     async fn read(&mut self) -> Option<Value> {
-        let msg = tokio::time::timeout(Duration::from_secs(30), self.ws.next())
+        let msg = tokio::time::timeout(WAIT, self.ws.next())
             .await
-            .expect("a frame within 30 s")?
+            .expect("a frame within 30 s")
+            .expect("the service keeps the connection open")
             .expect("frame ok");
         match msg {
             Message::Text(t) => Some(serde_json::from_str(&t).unwrap()),
@@ -76,13 +82,35 @@ impl Client {
         self.next_id += 1;
         let req = json!({"type": "request", "id": id, "method": method, "params": params});
         self.ws.send(Message::Text(req.to_string())).await.unwrap();
-        loop {
-            if let Some(m) = self.read().await {
-                if m["type"] == "response" && m["id"] == id {
-                    return m;
+        let answer = async {
+            loop {
+                if let Some(m) = self.read().await {
+                    if m["type"] == "response" && m["id"] == id {
+                        return m;
+                    }
                 }
             }
-        }
+        };
+        tokio::time::timeout(WAIT, answer)
+            .await
+            .unwrap_or_else(|_| panic!("no answer to {method} within {WAIT:?}"))
+    }
+
+    /// The first event whose state is `state`, from the events already read or the ones
+    /// still to come: an event sent before an answer is read by the `call` that waited
+    /// for the answer.
+    async fn event_in_state(&mut self, state: &str) -> Value {
+        let event = async {
+            loop {
+                if let Some(ev) = self.events.iter().find(|e| e["data"]["state"] == state) {
+                    return ev.clone();
+                }
+                self.read().await;
+            }
+        };
+        tokio::time::timeout(WAIT, event)
+            .await
+            .unwrap_or_else(|_| panic!("no event with state {state} within {WAIT:?}"))
     }
 }
 
@@ -174,14 +202,9 @@ async fn hello_methods_errors_and_a_live_display_stream() {
 
     let r = c.call("sim.stop", json!({})).await;
     assert_eq!(r["result"]["state"], "stopped");
-    // The stream ends with a stopped event that says why.
-    let stopped = loop {
-        if let Some(ev) = c.read().await {
-            if ev["type"] == "event" && ev["data"]["state"] == "stopped" {
-                break ev;
-            }
-        }
-    };
+    // The stream ends with a stopped event that says why. It can come before the answer.
+    let stopped = c.event_in_state("stopped").await;
+    assert_eq!(stopped["type"], "event");
     assert_eq!(stopped["data"]["outcome"], "operator_stop");
     // The reason names the stop command, not the operator.
     let reason = stopped["data"]["reason"].as_str().unwrap();
