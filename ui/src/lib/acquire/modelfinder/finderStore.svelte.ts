@@ -829,10 +829,11 @@ export class ModelFinderStore {
 		return this.change('Change the Protection', 'model_finder.set_protection', { protection, on, reason: reason.trim() });
 	}
 
-	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. */
-	async setCeiling(ceiling_percent: number, reason: string): Promise<boolean> {
+	/** Set the climb's ceiling on the applied setup: a person's act, with a reason. With their typed name it is the ceiling for this article. */
+	async setCeiling(ceiling_percent: number, reason: string, operator?: string): Promise<boolean> {
+		if (operator !== undefined && !operator.trim()) return false;
 		if (!this.setting.enabled || !reason.trim() || !Number.isFinite(ceiling_percent)) return false;
-		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim() });
+		return this.change('Set the Ceiling', 'model_finder.set_ceiling', { ceiling_percent, reason: reason.trim(), ...(operator !== undefined && { operator: operator.trim() }) });
 	}
 
 	private async change(words: string, method: string, params: Record<string, unknown>): Promise<boolean> {

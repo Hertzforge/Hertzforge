@@ -16,6 +16,7 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import FinderTypedCeiling from './FinderTypedCeiling.svelte';
 import StateChip from '../StateChip.svelte';
 import { finderActions, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 
@@ -37,6 +38,27 @@ function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
 	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
+
+describe('the ceiling a person types for the article', () => {
+	const TYPED = golden('event_model_finder_typed_ceiling').data as FinderRun;
+	const before = { ...TYPED, state: 'configured', hold: null, ceiling: { ...TYPED.ceiling, typed: undefined } } as FinderRun;
+	const panel = (now: FinderRun, controller = true) => render(FinderTypedCeiling, { props: { finder: finder(now, { setting: settingAction(ctx({ run: now, setup: 'applied', controller })) }) } }).body;
+	const disabled = (html: string, id: string) => new RegExp(`<input[^>]*id="${id}"[^>]*disabled`).test(html) || new RegExp(`<input[^>]*disabled[^>]*id="${id}"`).test(html);
+	it('starts empty and says what is missing', () => {
+		expect(words(panel(before))).toMatch(/Ceiling for This Article .*Not typed yet\. .*with your name/);
+		expect(disabled(panel(before), 'mf-typed-name')).toBe(false);
+	});
+	it('is read-only on a seat that does not hold control', () => {
+		expect(disabled(panel(before, false), 'mf-typed-name')).toBe(true);
+		expect(words(panel(before, false))).toContain('Take control to change this.');
+	});
+	it('is named with the highest level played, and certifies nothing, on the end card', () => {
+		const ended = { ...DONE, ceiling: TYPED.ceiling } as FinderRun;
+		const said = words(render(FinderEndCard, { props: { finder: finder(ended), opener: OPENER, modelOpener: OPENER } }).body);
+		expect(said).toContain('Ceiling typed by A. Person: 75% of the highest test, lowered to 60% by A. Person. Highest level played: 53.1%.');
+		expect(said).toContain('does not certify any level as safe for another signal');
+	});
+});
 
 describe('what the end of a run broke off', () => {
 	const ABORTED = golden('event_model_finder_aborted').data as FinderRun;
