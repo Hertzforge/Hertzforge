@@ -378,6 +378,27 @@ impl Bench {
             .unwrap()
     }
 
+    /// Give the limit gauge this abort margin, in every setup and the revision made from it.
+    /// 3 dB is so near at these frames that a series of it is not signed.
+    fn margin(&self, db: f64) {
+        let to = |v: &mut Value| v["channels"]["limits"][0]["abort_margin_db"] = json!(db);
+        let mut series = self.given();
+        for (i, t) in series["tests"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            to(&mut t["setup"]);
+            let name = format!("revisions/{}.json", i + 1);
+            let text = std::fs::read_to_string(self.prepared().join(&name)).unwrap();
+            let mut revision: Value = serde_json::from_str(&text).unwrap();
+            to(&mut revision["setup"]);
+            self.write(&name, &revision);
+        }
+        self.write("series.json", &series);
+    }
+
     fn prepare(&self, starts: &[&str], hash: &str) {
         let names: Vec<String> = (1..=starts.len()).map(|n| format!("Life {n}")).collect();
         let setup = self.setup(true);
@@ -1520,6 +1541,7 @@ async fn a_limit_gauge_predicted_over_the_policys_share_is_a_persons() {
         .fold(0.0, f64::max);
     let ceiling = 4.0 * highest / 0.64;
     let b = Bench::on("limit", &["step"], &five_gauges(), Some(ceiling)).await;
+    b.margin(4.5);
     let (mut c, _a) = b.service(9).await;
     let s = b.load(&mut c).await;
     sign(&mut c, &s, json!({})).await;
@@ -1589,12 +1611,9 @@ fn warned() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_would_stop_a_series_is_said_and_refuses_each_signature_until_it_is_put_right() {
     let b = Bench::on("ahead", &["step", "step"], &five_gauges(), Some(50.0)).await;
-    let margin = |setup: &mut Value, db: f64| {
-        setup["channels"]["limits"][0]["abort_margin_db"] = json!(db);
-    };
     // A limit margin so near that its measured check trips by scatter alone, in one test.
     let mut series = b.given();
-    margin(&mut series["tests"][1]["setup"], 4.5);
+    series["tests"][1]["setup"]["channels"]["limits"][0]["abort_margin_db"] = json!(4.5);
     b.write("series.json", &series);
     let (mut c, _a) = b.service(9).await;
     let s = b.load(&mut c).await;
@@ -1619,15 +1638,7 @@ async fn what_would_stop_a_series_is_said_and_refuses_each_signature_until_it_is
     );
 
     // Put right in the setup and the revision made from it, it is signed.
-    margin(&mut series["tests"][0]["setup"], 4.5);
-    b.write("series.json", &series);
-    for n in [1, 2] {
-        let name = format!("revisions/{n}.json");
-        let text = std::fs::read_to_string(b.prepared().join(&name)).unwrap();
-        let mut revision: Value = serde_json::from_str(&text).unwrap();
-        margin(&mut revision["setup"], 4.5);
-        b.write(&name, &revision);
-    }
+    b.margin(4.5);
     let s = b.load(&mut c).await;
     assert_eq!(s["to_sign"]["would_stop"], json!([]), "{s}");
     sign_only(&mut c, &s).await;

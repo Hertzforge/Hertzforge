@@ -1368,6 +1368,12 @@ async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and
             assert!(took > 8000.0, "the seed's budget: {d}");
             format!("did not answer {call}, {record}, so the run would miss it too")
         } else {
+            // The detail is rounded to a tenth, and a half of it may round either way.
+            let whole = |t: f64| format!("{t:.0} ms");
+            let took = [took - 0.05, took + 0.05]
+                .into_iter()
+                .find(|t| e["message"].as_str().unwrap().contains(&whole(*t)))
+                .unwrap_or(took);
             let took = if d["stopped"] == true {
                 format!("was stopped after {took:.0} ms of")
             } else {
