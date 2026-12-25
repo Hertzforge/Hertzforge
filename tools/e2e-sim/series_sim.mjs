@@ -385,6 +385,8 @@ async function sign(p, phase, untouched) {
 	if (phase === 'setups') {
 		// The curves come a moment later, and nothing below them may move when they do.
 		const rooms = p.locator('[data-testid="series-sign"] [data-testid="curves-room"]');
+		// What is to be read comes first, with a room for each test's curves.
+		await until(p, 'what is to be signed', () => rooms.first().isVisible(), 20_000);
 		const tall = () => rooms.evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().height)));
 		const before = await tall();
 		await until(p, 'the curves', async () => (await p.locator('[data-testid="series-sign"] [data-testid="curves-words"]').count()) === (await rooms.count()), 20_000);
