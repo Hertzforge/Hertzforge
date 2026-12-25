@@ -347,6 +347,26 @@
       "set": {"/climb/protections/measured_limit/early_db": -1}
     },
     {
+      "why": "a level played over every ceiling that was typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/highest_share": 0.9}
+    },
+    {
+      "why": "a plan over the ceiling that was typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed/0/share": 0.7}
+    },
+    {
+      "why": "a typed ceiling with no name",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed/0/by": ""}
+    },
+    {
+      "why": "a typed ceiling nobody typed",
+      "base": "article_model_climb",
+      "set": {"/climb/typed_ceiling/typed": []}
+    },
+    {
       "why": "a closing state its reading does not give",
       "base": "article_model_climb",
       "set": {"/climb/closing_state": "different"}
