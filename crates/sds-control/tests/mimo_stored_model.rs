@@ -3346,3 +3346,28 @@ async fn a_stop_ends_a_rise_and_a_review() {
         }
     }
 }
+
+// The four tests of this name above take a folder's write permission away, which only Unix
+// has, so they are not built elsewhere. The list of timing tests names each test once for every
+// platform and both passes count against it (`scripts/rust_tests.sh`), so each has a place here
+// that runs nothing. Without them the parallel pass ends in error on Windows with every test
+// passed.
+#[cfg(not(unix))]
+#[test]
+#[ignore = "takes a folder's write permission away, which only Unix has"]
+fn a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything() {}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "takes a folder's write permission away, which only Unix has"]
+fn a_hold_and_its_answer_are_kept_when_the_models_folder_is_read_only() {}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "takes a folder's write permission away, which only Unix has"]
+fn a_hold_is_met_in_every_folder_of_the_same_measurement() {}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "takes a folder's write permission away, which only Unix has"]
+fn a_hold_only_the_ledger_took_is_met_after_a_restart() {}
