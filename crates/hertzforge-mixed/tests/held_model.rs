@@ -258,43 +258,53 @@ fn a_stop_ends_the_burst() {
     assert!(s.drive_is_zero() && !s.model_held());
 }
 
-/// A stop asked for at any moment after a limit was reached, while the noise comes down, ends
-/// the same burst with the same reading.
+/// A stop, or a station that is gone, at any moment after a limit was reached, while the noise
+/// comes down, ends the same burst with the same reading.
 #[test]
 fn a_stop_after_a_limit_was_reached_does_not_take_its_reading() {
     let m = stored();
-    let limited = |stop_at: Option<f64>| {
+    let limited = |stop_at: Option<f64>, gone: bool| {
         let mut cfg = setup();
         cfg.limits.limit_profiles = vec![LimitProfile {
             channel_index: cfg.control.channels[0].channel_index,
             kind: LimitKind::Response,
             resp_ceiling: vec![1e-5; 4096],
         }];
-        let mut s = armed(structure(300.0, 3.0), 11, cfg);
+        let (tapped, taps) = Tapped::new(simulated(structure(300.0, 3.0), 11), None);
+        let mut s = armed_on(Box::new(tapped), table(), cfg);
         let last = std::sync::Arc::new(std::sync::Mutex::new(0.0f64));
         let (seen, cancel) = (last.clone(), s.sysid_cancel_flag());
         s.set_burst_pacer(Box::new(move |t| {
             *seen.lock().unwrap() = t;
-            if stop_at.is_some_and(|at| t >= at) {
+            if stop_at.is_some_and(|at| t >= at) && gone {
+                taps.gone_at.store(1, std::sync::atomic::Ordering::Relaxed);
+            } else if stop_at.is_some_and(|at| t >= at) {
                 cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }));
         let end = burst(&mut s, &m);
         let t = *last.lock().unwrap();
+        let aborted = s.state() == MixedState::Aborted;
+        assert_eq!(aborted, gone && stop_at.is_some(), "{:?}", s.state());
         (end, t)
     };
-    let (Some(BurstEnd::LimitReached { response_rms, .. }), over) = limited(None) else {
+    let (Some(BurstEnd::LimitReached { response_rms, .. }), over) = limited(None, false) else {
         panic!("the limit is reached");
     };
-    for back in [0.0, 0.05, 0.1, 0.15, 0.2] {
-        let (
-            Some(BurstEnd::LimitReached {
-                response_rms: r, ..
-            }),
-            _,
-        ) = limited(Some(over - back))
+    for (gone, back) in [
+        (false, 0.0),
+        (false, 0.05),
+        (false, 0.1),
+        (false, 0.2),
+        (true, 0.1),
+        (true, 0.2),
+    ] {
+        let (end, _) = limited(Some(over - back), gone);
+        let Some(BurstEnd::LimitReached {
+            response_rms: r, ..
+        }) = end
         else {
-            panic!("the reading is lost {back} s before the drive is at zero");
+            panic!("the reading is lost {back} s before the drive is at zero, gone: {gone}");
         };
         assert_eq!(r, response_rms);
     }

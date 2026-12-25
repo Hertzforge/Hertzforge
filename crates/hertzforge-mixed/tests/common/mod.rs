@@ -205,11 +205,13 @@ pub fn run_for(s: &mut MixedService, seconds: f64) -> bool {
     true
 }
 
-/// Every sample of drive a station takes, in order, and how many frames it has given.
+/// Every sample of drive a station takes, in order, how many frames it has given, and the
+/// frame it takes no more drive after (0: it always does).
 #[derive(Clone, Default)]
 pub struct Taps {
     pub drive: Arc<Mutex<Vec<f32>>>,
     pub read: Arc<AtomicUsize>,
+    pub gone_at: Arc<AtomicUsize>,
 }
 
 /// A simulated station whose drive is recorded, with a spike on its input
@@ -259,6 +261,10 @@ impl Backend for Tapped {
         self.inner.stop()
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let gone_at = self.taps.gone_at.load(Ordering::Relaxed);
+        if gone_at > 0 && self.taps.read.load(Ordering::Relaxed) >= gone_at {
+            return Err(HalError::NotConnected);
+        }
         let n = self.inner.write_drive(drive)?;
         self.taps
             .drive
