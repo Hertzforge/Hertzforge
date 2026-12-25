@@ -1337,7 +1337,10 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
     let text = std::fs::read_to_string(dir.join("model.json")).unwrap();
     let header: Value = serde_json::from_str(&text).unwrap();
     let notes = header["climb"]["notes"].to_string();
-    assert!(notes.contains("It was looked at (by A)"), "{notes}");
+    assert!(
+        notes.contains("It was looked at (by A at Bench)"),
+        "{notes}"
+    );
     // The asked level is not taken for the one reached.
     assert_eq!(
         model["reached_db"],

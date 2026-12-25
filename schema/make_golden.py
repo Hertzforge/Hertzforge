@@ -1142,7 +1142,7 @@ MODEL_OPEN_HOLDS = [
     {**MODEL_LEDGER_ENTRY, 'seq': seq, 'at_unix': at, 'verdict': 'changed',
      'worst_third_octave': {'center_hz': 400, 'value': value},
      'decided': _decided(value, 400),
-     'why': 'the reading is over the upper gate', 'run_uid': uid,
+     'why': 'the reading is over the upper gate', 'run_uid': uid, 'test': 'mixed',
      'folder': '/home/operator/hertzforge/models/bracket'}
     for seq, at, value, uid in (
         (4, 1794664800, 0.31, '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04'),

@@ -715,7 +715,7 @@ impl FinderRun {
         let (inputs_tap, inputs_link) = tap(rrec::input_rows(&table).len());
         let (drives_tap, drives_link) = tap(rrec::drive_rows(&table).len());
         self.shared.station_frame.store(0, Ordering::SeqCst);
-        let recorded = Recording::wrap(
+        let recorded = Recording::in_step(
             station,
             inputs_tap,
             drives_tap,

@@ -470,5 +470,5 @@ What it means for a user:
 No further experiment is planned. What was found is stated as limits at the top of this page, and Model Finder stays
 on the simulator until all four conditions there are met.
 
-The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found, and these
-figures are those of the scored engine only. How many real articles are like the difficult structures is not known.
+The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found, so
+these figures are those of the scored engine only. How many real articles are like the difficult structures is not known.

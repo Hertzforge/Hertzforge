@@ -1170,7 +1170,7 @@ mod tests {
     /// The run-level and person-only methods that start no drive and raise none, each
     /// with why. A method of those classes is here, in [`crate::server::DRIVE_METHODS`],
     /// or refused by name as not built.
-    const DRIVES_NOTHING: [(&str, &str); 28] = [
+    const DRIVES_NOTHING: [(&str, &str); 30] = [
         ("station.select", "names the station; nothing plays"),
         ("channels.apply", "sets the channel table while idle"),
         ("mimo_random.iterate_prediction", "computes at a hold"),
@@ -1208,6 +1208,11 @@ mod tests {
         ("calibrate.limits", "states a device's limits"),
         ("calibrate.review", "judges the corrections proposed"),
         ("calibrate.sensor.review", "judges the sensitivity proposed"),
+        ("model_finder.set_ceiling", "a limit of a run not armed yet"),
+        (
+            "model_finder.set_protection",
+            "a protection of a run not armed yet",
+        ),
     ];
 
     /// A run verb left out of the drive list could be called with no approval, and
