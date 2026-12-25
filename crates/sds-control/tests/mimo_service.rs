@@ -467,6 +467,9 @@ async fn a_law_fault_ends_the_run_in_a_controlled_stop() {
     .unwrap();
     let mut a = AdapterOptions::local(&o.data_root, o.scanner.clone());
     a.capture_root = o.capture_root.clone();
+    // Paced: status goes to a client ten times a second, and an unpaced run that faults in
+    // its first three loops can stop before this client hears that it engaged.
+    a.sim_speed = 4.0;
     a.law_factory = Some(Arc::new(FailingFactory(inner)));
     o.mimo_driver = Some(adapter::factory(a));
     let svc = Service::with_options(o);
