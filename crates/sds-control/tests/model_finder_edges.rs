@@ -369,9 +369,7 @@ async fn a_run_whose_folder_is_deleted_ends_and_says_so() {
         .await;
     let before = v["exposure"]["driven_s"].as_f64().unwrap();
     // Gone at once; deleted in place, the writer puts files back under the deletion.
-    let away = b.dir.join("deleted");
-    std::fs::rename(folder(&v), &away).unwrap();
-    std::fs::remove_dir_all(&away).ok();
+    gone(&folder(&v), &b.dir.join("deleted"));
     let v = b.until("the end", |s| s["state"] == "finished").await;
     // Deleted while a result was being written, it is that write that is told of.
     let told = v["record"]["problem"].as_str().unwrap_or_default();
@@ -402,8 +400,7 @@ async fn a_folder_deleted_while_the_run_is_armed_ends_it_before_it_drives() {
         .await;
     b.person.ok("model_finder.arm", json!({})).await;
     let v = b.until("armed", |s| s["state"] == "armed").await;
-    let away = b.dir.join("deleted");
-    std::fs::rename(folder(&v), &away).unwrap();
+    gone(&folder(&v), &b.dir.join("deleted"));
     let v = tokio::time::timeout(
         Duration::from_secs(60),
         b.until("the end", |s| s["state"] == "finished"),
@@ -432,6 +429,21 @@ async fn a_run_whose_folder_can_not_be_written_ends_and_says_so() {
     std::fs::write(&results, "x").unwrap();
     let v = b.until("the end", |s| s["state"] == "finished").await;
     lost(&v, "could not be written");
+}
+
+/// Take the run's folder away under the run that writes to it, by way of `away`. Windows moves no
+/// folder that has an open file in it, so there it is deleted in place until nothing puts a
+/// file back.
+fn gone(run: &std::path::Path, away: &std::path::Path) {
+    if std::fs::rename(run, away).is_ok() {
+        std::fs::remove_dir_all(away).ok();
+        return;
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::fs::remove_dir_all(run).is_err() && run.exists() {
+        assert!(std::time::Instant::now() < until, "the folder stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// `v` ended because its record failed, and what is left of the record says so.

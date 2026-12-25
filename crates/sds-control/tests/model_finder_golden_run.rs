@@ -80,7 +80,15 @@ fn compact(v: &Value) -> Vec<u8> {
 fn normalized(run: &Path) -> BTreeMap<String, Vec<u8>> {
     let place = run.display().to_string();
     let name = run.file_name().unwrap().to_string_lossy().into_owned();
-    let paths = move |s: &str| s.replace(&place, UID).replace(&name, UID);
+    // A path in the run's folder, with the separators of any platform.
+    let paths = move |s: &str| {
+        let fixed = s.replace(&place, UID).replace(&name, UID);
+        if fixed == s {
+            fixed
+        } else {
+            fixed.replace('\\', "/")
+        }
+    };
 
     // The model first: its hash covers its times.
     let header = run.join("model/model.json");
