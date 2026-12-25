@@ -1352,19 +1352,28 @@ pub fn full_path(path: &Path) -> Result<(), MethodError> {
 }
 
 /// Refuse a folder that was given another model since this one was read from it: the ledger
-/// beside it, and the mark in it, are that model's.
+/// beside it, and the mark in it, are that model's. A header that is there and cannot be read
+/// may be another model's too. A folder with no header has no other model.
 fn still_holds(dir: &Path, model: &str) -> Result<(), String> {
-    let header = dir.join(HEADER_FILE);
-    if !header.is_file() {
-        return Ok(());
-    }
-    let text = std::fs::read_to_string(header).unwrap_or_default();
+    let unknown = |e: String| {
+        format!(
+            "the model in {} cannot be read now, so whether its ledger is this model's is not \
+             known: {e}",
+            dir.display()
+        )
+    };
+    let text = match std::fs::read_to_string(dir.join(HEADER_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(unknown(e.to_string())),
+    };
     match hertzforge_article_model::content_hash(&text) {
-        Ok(now) if now != model => Err(format!(
+        Ok(now) if now == model => Ok(()),
+        Ok(now) => Err(format!(
             "{} holds another model now, {now}, so its ledger is not this model's",
             dir.display()
         )),
-        _ => Ok(()),
+        Err(e) => Err(unknown(e.to_string())),
     }
 }
 
@@ -1570,6 +1579,24 @@ mod tests {
         let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
         std::fs::remove_dir_all(&base).unwrap();
         assert!(e.contains("holds another model now"), "{e}");
+        assert!(!begun);
+    }
+
+    #[test]
+    fn no_ledger_is_begun_beside_a_model_that_cannot_be_read() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-unread-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        std::fs::write(dir.join(HEADER_FILE), "{").unwrap();
+        let e = append(&dir, m.content_hash(), &l.entries[0]).unwrap_err();
+        let aside = set_aside(&dir, m.content_hash()).unwrap_err();
+        let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(e.contains("cannot be read now"), "{e}");
+        assert!(aside.contains("cannot be read now"), "{aside}");
         assert!(!begun);
     }
 
