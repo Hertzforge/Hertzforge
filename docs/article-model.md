@@ -817,7 +817,8 @@ one file for each measurement, named by a digest of the run that measured it (`p
 and the SHA-256 of `model.bin`. Models with one `content_hash` have a file in common, and so has the same
 identification stored with other words about the article. The file has each hold with its ledger entry,
 the folder and the run it was raised on and the station's channels that run used, and each
-acknowledgment with who gave it, the reason, the folder and the run. It also has the folders that a run
+acknowledgment with who gave it, the reason, the folder and the run. A hold of a Model Finder run has
+no measurement yet, so it has a file by its run, on that run's channels. The register also has the folders that a run
 was armed with and has not gone on from, so that a hold only the ledger could take is found later.
 
 **The rule.** A hold follows the article on its setup, and the measurement it was raised for. The setup
@@ -830,7 +831,9 @@ acknowledges it. While a hold is open:
   measurement (one stored a second time, a copy made before the first check or after it, a folder that
   links to the files) and from any other model on the setup, measured before the hold or since.
 - A run with a saved identification set, however old, holds for a person before anything is driven at level.
-- A run that identifies from scratch is not held for it, since it measures the article as it is. Its
+- A Model Finder run holds for a person before it drives anything, and a hold that a Model Finder run raised and
+  nobody released is met by the runs above in the same way. A survey taken again after a run is not held for it.
+- A MIMO Random run that identifies from scratch is not held for it, since it measures the article as it is. Its
   status says that the hold is open and why. It closes nothing. When it compares that identification with
   a model (Compare) and finds the change at one gauge, or at a channel whose row states the other
   polarity, it holds for that: it was measured through the same gauge.

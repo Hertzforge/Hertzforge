@@ -5,7 +5,7 @@
 //! Nothing here drives. The run thread (`super::adapter`) plays the check burst and
 //! holds the model; this file only works out what may be used and what it says.
 
-use super::holds::{free_name, Before, Holds};
+use super::holds::{by_finder, free_name, Before, Holds};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::check::{
@@ -1500,7 +1500,7 @@ const UNUSABLE: &str = "the record of the model's earlier checks cannot be used"
 
 /// What earlier runs left for a person, as reasons of a hold: the newest hold that nobody has
 /// answered, and why the records cannot say whether there is another.
-fn left_open(open: Option<&Held>, problem: Option<&str>) -> Vec<HoldReason> {
+pub(crate) fn left_open(open: Option<&Held>, problem: Option<&str>) -> Vec<HoldReason> {
     let mut reasons = Vec::new();
     if let Some(why) = problem {
         let why = why.trim_end_matches('.');
@@ -1514,11 +1514,18 @@ fn left_open(open: Option<&Held>, problem: Option<&str>) -> Vec<HoldReason> {
             |s| format!("serial {s}"),
         );
         let why = own_reason(h);
-        let words = format!(
-            "{EARLIER}: a check on {unit} of the model in {} held its run {} because {why}",
-            h.folder,
-            h.run_uid()
-        );
+        let words = if by_finder(&h.entry) {
+            format!(
+                "{EARLIER}: the Model Finder run {} on {unit} was held because {why}",
+                h.run_uid()
+            )
+        } else {
+            format!(
+                "{EARLIER}: a check on {unit} of the model in {} held its run {} because {why}",
+                h.folder,
+                h.run_uid()
+            )
+        };
         reasons.push(("earlier_hold", words));
     }
     reasons
@@ -1607,7 +1614,7 @@ impl SetupHold {
 }
 
 /// Why a check held by its own reading, without what it carried from earlier ones in turn.
-pub(super) fn own_reason(held: &Held) -> &str {
+pub(crate) fn own_reason(held: &Held) -> &str {
     let mut why = held.why();
     for carried in [UNUSABLE, EARLIER] {
         why = why.split(&format!(", and {carried}")).next().unwrap_or(why);
@@ -2262,6 +2269,7 @@ fn open_hold_json(h: &Held) -> Value {
     v["seq"] = json!(h.seq);
     v["why"] = json!(h.entry.action.note.as_ref().map(|_| own_reason(h)));
     v["run_uid"] = json!(h.run_uid());
+    v["test"] = json!(h.entry.run.test);
     v["folder"] = json!(h.folder);
     v
 }
@@ -2407,7 +2415,7 @@ pub(super) fn open_beside_use(u: &Use) -> Result<Vec<Held>, String> {
 }
 
 /// The one raised last.
-fn newest(open: Vec<Held>) -> Option<Held> {
+pub(crate) fn newest(open: Vec<Held>) -> Option<Held> {
     let by_time = |a: &Held, b: &Held| a.entry.time.unix.total_cmp(&b.entry.time.unix);
     open.into_iter().max_by(by_time)
 }

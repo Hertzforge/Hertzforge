@@ -146,7 +146,15 @@ cannot release a hold. Stop ends the run where it is. The clock goes on through 
 | A level was not reached | Goes to the closing survey |
 | The opening surveys differ | Accepts them and climbs |
 | An input overloaded, or a survey went over a limit | Plays the part again |
+| The closing survey went over a limit | Takes the closing survey again, from its lowest level up |
+| An earlier hold on these channels was not acknowledged | Acknowledges it and starts the run. Nothing has been driven |
 | A limit gauge reads far under its prediction | Goes to the closing survey. No higher level is played |
+
+In the closing survey there is no climb left to end, so the card offers only Continue. Stop then ends the run
+and stores the levels measured, and nothing says whether the article changed. A run that is stopped at any hold leaves
+that hold open on its channels: the next run there, by Model Finder or from a stored model, holds until a person acknowledges it.
+A closing survey that stayed under its level, because the next step up would have passed a limit, says by how much in the
+Steps list and in its message.
 
 ## The End
 

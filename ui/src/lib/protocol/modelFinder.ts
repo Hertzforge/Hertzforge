@@ -271,7 +271,7 @@ export interface FinderResonance {
 	by_level: { level_db: number | null; hz: number; damping_percent: number }[];
 }
 
-export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit' | 'limit_gauge';
+export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit' | 'limit_gauge' | 'earlier_hold';
 export type FinderReleaseAction = 'continue' | 'end_climb';
 
 export interface FinderHold {
@@ -314,6 +314,8 @@ export interface FinderReading {
 	label: string;
 	message: string;
 	reading: number | null;
+	/** The level it was taken at under the opening survey's, dB: 0, or -6 or -12 when the next would have passed a limit. */
+	stage_db: number;
 	set_aside?: FinderSetAside[];
 }
 
@@ -398,7 +400,7 @@ export interface FinderRun {
 	upcoming: { asked_db: number; response_db: number; kind: FinderBurstKind }[];
 	protections: Record<FinderProtectionId, FinderProtection>;
 	progress: { next_db: number | null; levels_done: number; levels_planned: number; driven_s: number; left_s: number };
-	surveys: { part: FinderSurveyPart | 'survey_again'; started_unix: number; time_s: number; ceiling_s: number }[];
+	surveys: { part: FinderSurveyPart | 'survey_again'; started_unix: number; time_s: number; ceiling_s: number; stage_db: number }[];
 	repeat: { reading: number; noise: number; current_below: number; changed_above: number } | null;
 	bursts: FinderBurst[];
 	resonances: FinderResonance[];

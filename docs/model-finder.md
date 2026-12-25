@@ -11,6 +11,20 @@ exposed to.
 any other station (`docs/model-finder-service.md`). Its screens are described in
 `docs/model-finder-screens.md`. See What Is Not Proven.
 
+In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
+must all be true before that changes, and none of them is yet:
+
+1. The next over-test experiment is scored, its lines on time over a limit pass on two machines, and the
+   limit on the dose for an article with two states is stated here as a limit. (The dose is stated below;
+   the experiment is not scored.)
+2. The climb itself has passed on a bench, in an electrical loopback.
+3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
+   choosing, at a ceiling the owner sets.
+4. On hardware the climb never plays above a ceiling that a person typed for that article, and this guide
+   says that Model Finder reports what it played and does not certify a level for another signal.
+
+Meeting them is not itself leave to open the gate.
+
 ## What the Measurement Does
 
 One engine serves one shaker or several; the channel table says how many drives there are. A run
@@ -318,6 +332,9 @@ and that nothing is driven after it. The crate's own test does this with a stati
 
 ## What Is Not Proven
 
+Every figure here is from simulation. Where a figure is from structures used for development it says so; the
+others were scored on seeds chosen, and against lines fixed, before the run.
+
 - **The worst single line of a burst is not bounded in general, and cannot be.** An independent review found this, and it
   withdraws the earlier statement here. What is shown: on 42 simulated structures of one generator, scored on fresh seeds
   with the engine as it was on 2026-12-23 before the review, no burst of 284 passed 6 dB over the full-level limit. The
@@ -348,7 +365,8 @@ and that nothing is driven after it. The crate's own test does this with a stati
   resonance that shifts with level is measured where it stands at a lower level. More frames do not mend it.
 - **How one burst ends is not a fixed property of the article.** A burst near its limits may be completed on one run and held or
   cut on the next, because a random signal and the noise of the gauges are never the same twice. The engine no longer lets
-  the last bit of its arithmetic decide it, so a simulated run repeats, on one processor or another. A real station will not repeat like that.
+  the last bit of its arithmetic decide it, so a simulated run repeats, on one processor or another, except on structures whose
+  resonances are steep and lightly damped: on 9 of 12 of those a change in the last bit of one sample grew to 8 to 61 percent of the response. A real station will not repeat like that.
   Read the levels and the verdicts of a run, not the end of a single burst, and expect a second run to take other steps to the same model.
 - **Everything here is from simulated structures.** Their resonances move smoothly with level and
   their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
@@ -358,8 +376,9 @@ and that nothing is driven after it. The crate's own test does this with a stati
   drive at most. An article that has not begun to come nearer by then reads as different at the end of the run, whatever it does later; a survey taken again later shows it. One that was changed for
   good and also came back part of the way reads as not back within the time allowed, so a person has to look at that result too.
   With short surveys there are many of them in that time, and a small lasting change near the gate can then pass one of them by its scatter.
-  On simulated structures kept back for this check 12 of 32 with a memory of 300 or 1,000 seconds still differed after 300 seconds, and none of 350
-  others did, and it missed no lasting change of 1 percent or more in 95. Most lasting changes of half a percent are not seen.
+  The check of this on one machine failed one of its two lines: 12 of 382 simulated structures with no lasting change (3.1 percent, against 2 at most)
+  still differed after 300 seconds. All 12 are among the 32 with a memory of 300 or 1,000 seconds. It missed no lasting change of 1 percent or more in 95. On the part of those structures
+  that no earlier rule had been tried on, the figures are 12 of 112 and 0 of 23. Most lasting changes of half a percent are not seen.
 - **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.
@@ -370,7 +389,7 @@ and that nothing is driven after it. The crate's own test does this with a stati
   loses at that rate and no faster.
 - **Model Finder reports what it played. It does not certify a level for another signal.** See the article with two responses, above.
 - **The dose is not bounded on an article that jumps between two states.** The cuts limit how long an excess lasts; how well is
-  judged by an experiment that has not been scored yet. They can not bound the dose
+  judged by the next over-test experiment, which has not been scored yet. They can not bound the dose
   (seconds at the limit, each weighted by the fourth power of the amplitude over it) on an article that jumps to another state at
   the same drive. It goes far over within one frame length, and what it then holds rings down at its own rate. On one such simulated
   structure the dose of one burst was 87,387 and 846,008 seconds, with two of five random signals, against a line of 150. Do not run
@@ -379,14 +398,14 @@ and that nothing is driven after it. The crate's own test does this with a stati
   no burst stood 10 dB over a limit for more than 6 seconds, ring-down counted, against 8 before the watch and the fall of the drives. With four
   other random signals a structure with two responses still went to 28 dB over within one burst. Fewer of those climbs reach the
   ceiling: 6 of 48 in place of 11.
-- **The verdicts failed their test on one count of seven.** On 56 new simulated structures 5 percent of the
-  steps without an abrupt change were called abrupt (15 percent on built-up structures), and one of 392 changes
-  made before a burst was missed. But of eight structures that changed for good *during* a burst, two were
-  called "as predicted" for that burst, and abrupt only at the next, higher one. The parts of a burst are held against each other
-  since then. On development seeds all of 110 changes made during a burst were called in that burst, and 6 percent of the steps without an
-  abrupt change were called abrupt (13 percent on built-up structures). The scored run has not been made.
+- **The verdicts passed their test, on the second try.** The first failed one count of seven: of eight structures that changed for good
+  *during* a burst, two were called "as predicted" for that burst, and abrupt only at the next, higher one. The parts of a burst are held
+  against each other since then. Scored on 76 new simulated structures, on two machines that agreed in every verdict: none of 392 changes over the
+  bound made before a burst was missed, none of 666 made during a burst, and one of 224 made between the opening surveys. 4.9 percent of the steps
+  without an abrupt change were called abrupt, 11.1 percent on built-up structures: expect a hold now and then that nothing caused.
 - **A small permanent change at the first burst is mostly not seen.** The frequency bound there is 4 percent.
-  Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt.
+  Of 56 resonance drops of 3 percent at the first burst, 14 were called abrupt, and none of 56 of 1 percent. Before the fourth burst 16 of 56 drops of
+  1 percent were called.
 - **Which law should shape the bursts** was compared on 42 simulated structures, and the series' own law stays. A pseudo-inverse
   that drops nearly nothing leaves the same model. One that drops the weak directions uses 4.5 dB less drive on built-up
   structures and leaves 42 percent of the lines outside 3 dB in place of 14. A minimum-drive law was not compared.

@@ -10,7 +10,7 @@ import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf
 import { finderActions, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
 import { timeWords } from '$lib/model/modelWords';
-import { againWords, BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, END_REASON_WORDS, endWords, HOLD_WORDS, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, stoppedWords, verdictMark } from './finderWords';
+import { againWords, BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, continueWords, END_REASON_WORDS, endWords, HOLD_WORDS, holdTitle, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, protectionSettings, releasedWords, stageWords, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -264,6 +264,20 @@ describe('words, shapes and lines', () => {
 		expect(Object.keys(CONTINUE_WORDS).sort()).toEqual(Object.keys(HOLD_WORDS).sort());
 		expect(CONTINUE_WORDS.far_over).toContain('No higher level');
 		expect(CONTINUE_WORDS.limit_gauge).toContain('No higher level');
+		// the same hold in the closing survey is another thing: no climb is left to go on with
+		expect(continueWords({ what: 'survey_over_limit', part: 'closing_survey' })).toMatch(/closing survey again.*Stop ends the run.*nothing says whether the article changed/);
+		expect(continueWords({ what: 'survey_over_limit', part: 'opening_survey_1' })).toBe(CONTINUE_WORDS.survey_over_limit);
+		expect(holdTitle({ what: 'survey_over_limit', part: 'closing_survey' })).toBe('Held: The Closing Survey Went Over a Limit');
+		expect(holdTitle({ what: 'survey_over_limit', part: 'opening_survey_1' })).toBe(HOLD_WORDS.survey_over_limit);
+		// a hold an earlier run left says nothing of how this one went
+		expect(endWords({ outcome: 'completed', reason: null }, [{ hold: 'earlier_hold', action: 'continue' }]).title).toBe('Completed');
+		expect(releasedWords({ hold: 'earlier_hold', asked_db: null, action: 'continue', reason: 'Looked at it.', by: 'A', at_unix: 0 })).toMatch(/^Before anything was driven the run held/);
+	});
+
+	it('says how far under its level a survey was taken, and what the early cuts are', () => {
+		expect([stageWords(0), stageWords(undefined)]).toEqual(['', '']);
+		expect(stageWords(-6)).toBe("Taken 6 dB under the opening survey's level.");
+		expect(protectionSettings('measured_limit', HELD.protections.measured_limit.settings)).toMatch(/3 dB over on few frames, 5 dB over inside a frame length/);
 	});
 
 	it('draws the running response against its limit, and nothing when nothing plays', () => {

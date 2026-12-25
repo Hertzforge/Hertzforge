@@ -23,7 +23,7 @@
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, verdictMark } from './finderWords';
+	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -173,7 +173,7 @@
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playingStep(s)}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if closed}<span class="marks"><FinderMark mark={closingMark(closed)} word={closed.label} /></span>{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if closed}<span class="marks"><FinderMark mark={closingMark(closed)} word={closed.label} /></span>{#if closed.stage_db}<span class="said" data-testid="mf-closing-stage">{stageWords(closed.stage_db)}</span>{/if}{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
 							{#each s.closing?.again ?? [] as a, i (i)}<li data-testid="mf-step-again"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="marks"><FinderMark mark={closingMark(a)} word={a.label} /></span></li>{/each}
 							{#if s.part === 'survey_again' && playing}<li class="on"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span></li>{/if}
 						</ol>

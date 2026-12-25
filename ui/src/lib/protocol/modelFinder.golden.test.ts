@@ -20,7 +20,7 @@ const keys = (o: object) => Object.keys(o).sort();
 const STATE_KEYS = ['bursts', 'ceiling', 'clock', 'closing', 'end', 'exposure', 'hold', 'identity', 'model', 'model_problem', 'next', 'part', 'plan', 'playing', 'progress', 'protections', 'record', 'released', 'repeat', 'resonances', 'run_id', 'source', 'state', 'station_class', 'surveys', 'title', 'upcoming'];
 const BURST_KEYS = ['asked_db', 'ceiling_s', 'controls', 'drives', 'headroom', 'highest', 'kind', 'lowered_lines', 'n', 'outcome', 'over_limit', 'reached_db', 'response_db', 'stages_db', 'time_s', 'verdict', 'worst_expected', 'worst_measured'];
 
-const CLOSING_KEYS = ['after_s', 'again', 'changed_above', 'current_below', 'label', 'may_survey_again', 'message', 'original', 'reading', 'set_aside', 'size', 'surveys', 'verdict'];
+const CLOSING_KEYS = ['after_s', 'again', 'changed_above', 'current_below', 'label', 'may_survey_again', 'message', 'original', 'reading', 'set_aside', 'size', 'stage_db', 'surveys', 'verdict'];
 
 const row = (index: number, role: ChannelRow['role']) => ({ index, role, enabled: true, description: `${role} ${index}` }) as unknown as ChannelRow;
 
@@ -28,6 +28,7 @@ describe('the Model Finder goldens', () => {
 	it('are all here', () => {
 		expect(FILES).toEqual([
 			'event_model_finder_came_back.json',
+			'event_model_finder_earlier_hold.json',
 			'event_model_finder_failed.json',
 			'event_model_finder_finished.json',
 			'event_model_finder_next.json',
@@ -80,6 +81,12 @@ describe('the Model Finder goldens', () => {
 		expect(keys(s.protections)).toEqual([...FINDER_PROTECTIONS].sort());
 	});
 
+	it('a run held for an earlier hold has driven nothing and may only go on', () => {
+		const s = readJson('event_model_finder_earlier_hold.json').data as FinderRun;
+		expect(keys(s)).toEqual(STATE_KEYS);
+		expect([s.state, s.hold?.what, s.hold?.part, s.hold?.actions, s.exposure.driven_s]).toEqual(['held', 'earlier_hold', 'noise', ['continue'], 0]);
+	});
+
 	it('a finished run names the stored model and its hash', () => {
 		const s = readJson('event_model_finder_finished.json').data as FinderRun;
 		expect(keys(s)).toEqual(STATE_KEYS);
@@ -97,7 +104,7 @@ describe('the Model Finder goldens', () => {
 		expect(keys(s.closing!)).toEqual(CLOSING_KEYS);
 		expect([s.closing!.verdict, s.closing!.original?.verdict, s.closing!.may_survey_again]).toEqual(['came_back', 'different', false]);
 		expect(s.closing!.again.map((a) => a.verdict)).toEqual(['different', 'current']);
-		for (const a of s.closing!.again) for (const k of ['by', 'ceiling_s', 'label', 'message', 'reading', 'since_run_s', 'size', 'started_unix', 'time_s', 'verdict']) expect(a).toHaveProperty(k);
+		for (const a of s.closing!.again) for (const k of ['by', 'ceiling_s', 'label', 'message', 'reading', 'since_run_s', 'size', 'stage_db', 'started_unix', 'time_s', 'verdict']) expect(a).toHaveProperty(k);
 		expect(s.surveys.filter((x) => x.part === 'survey_again')).toHaveLength(2);
 	});
 

@@ -139,6 +139,11 @@ export interface ControlServerOptions {
 	modelFinderAbruptAt?: number;
 	/** What that burst holds as; an abrupt step when absent. */
 	modelFinderHold?: 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge';
+	/** An earlier run left a hold open on the channels. */
+	modelFinderEarlierHold?: boolean;
+	/** The closing survey stays this far under its level, dB; and the first one is held over a limit. */
+	modelFinderClosingStage?: -6 | -12;
+	modelFinderClosingOverLimit?: boolean;
 	/** The Model Finder's first survey cannot be used, for this reason. */
 	modelFinderFails?: 'poor_coherence' | 'limit_in_noise' | 'control_gauge' | 'survey_too_low';
 	/** The Model Finder's closing survey finds the article still on its way back. */
@@ -1375,6 +1380,9 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		clientName,
 		abruptAt: options.modelFinderAbruptAt,
 		holdWhat: options.modelFinderHold,
+		earlierHold: options.modelFinderEarlierHold,
+		closingStageDb: options.modelFinderClosingStage,
+		closingOverLimit: options.modelFinderClosingOverLimit,
 		failsAs: options.modelFinderFails,
 		comingBack: options.modelFinderComingBack,
 		differs: options.modelFinderDiffers,

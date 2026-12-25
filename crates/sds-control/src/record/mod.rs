@@ -1201,6 +1201,11 @@ impl Writer {
         if let Err(e) =
             hertzforge_capture::write_atomic(&path, &pretty(&Value::Object(self.manifest.clone())))
         {
+            // Deleted since it was looked for.
+            self.look_for_folder();
+            if self.gone {
+                return;
+            }
             let words = format!("{} could not be rewritten: {}", path.display(), reason(&e));
             self.report(words, None, "run.json");
         }

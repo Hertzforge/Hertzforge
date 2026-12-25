@@ -173,12 +173,27 @@ takes.
 | `not_reached` | A level was tried as often as allowed | Goes to the closing survey | The same |
 | `overloaded` | An input overloaded, or gave a reading that is not a number | Plays the part again | Goes to the closing survey |
 | `survey_over_limit` | A survey passed a limit | Plays the part again | Goes to the closing survey |
+| `earlier_hold` | A run before this one was held on one of these channels, or the service's register of holds cannot be read, and no person has acknowledged it | Acknowledges it and starts the run, from the noise floor | Not offered: nothing has been driven |
 
 `hold.actions` says which of the two the run takes now. `end_climb` is not offered until both opening
 surveys are measured, since there is nothing yet for a closing survey to be compared with. It is not
 offered in the closing survey either, since the climb is over by then: `continue` takes that survey again,
 and `model_finder.stop` ends the run with the levels it has, without a closing survey. The reason
 a person gives is kept with their name, in the log and the record, and in the stored model.
+
+**The register of holds.** A hold follows the station's channels, not the run. The control service keeps it
+under its data root, in `model_holds/`, in one register with the holds of the runs that start from a stored model
+(`docs/article-model.md`, "The register of holds"). So:
+
+- Every hold of a Model Finder run is entered there on the run's controls, limit channels and drives.
+  `model_finder.release` acknowledges it, with the reason. A run that is stopped or aborted at a hold leaves it open, and
+  `end.message` says so.
+- The next Model Finder run that uses one of those channels holds as `earlier_hold` after its start and before any
+  drive. So does a MIMO Random run in Step or Start at Level from a stored model, after its check.
+- The other way too: a hold that a check of a stored model raised holds the next Model Finder run on its channels.
+- While the register cannot be written, `arm` and `release` are refused `model_hold_not_recorded`: a hold
+  that could not be kept would not be met. A hold raised in a run is held all the same.
+- A survey taken again is not held for it. It plays a survey only, and it is how a person looks.
 
 ## The Limit Gauges
 
@@ -281,10 +296,17 @@ simulated devices, `arm`, `start`, `release` and `survey_again` are refused `sim
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 
-The reason is that the experiment which shows how far a worst line can go over its limit has not yet
-been repeated independently. The gate is one function, `model_finder::simulator_only` in
+The reason is that the over-test experiment failed on two machines: on simulated structures with steep, lightly damped
+resonances a burst stood 10 dB or more over a limit for 12 and for 36 seconds. `docs/model-finder.md`
+states what must be true before the gate can change, and what is not proven. The gate is one function, `model_finder::simulator_only` in
 `crates/sds-control/src/model_finder/mod.rs`, called by every one of those verbs and again on the
 station once it is opened.
+
+**The fault hook** is for tests of the safety behavior and for nothing else. In a debug build, and with the simulator
+as the station, the variable `HERTZFORGE_SIM_FAULT_FILE` names a file, `{"input": 1, "gain": 0.1}`, and while the file is there that one
+input reads that many times what the simulator gives. A test can so bring about a dead gauge, a cut or a hold. It changes what is read and
+never writes a drive; the engine acts on the false reading as it would on a real one, under the same ceilings and protections. A release build does not
+contain it (compiling it into one is an error), and in a debug build any station but the simulator is given back untouched.
 
 ## The Run Record
 
@@ -334,6 +356,9 @@ What a client written for the first version of these messages has to change. Eac
 | The plan's closing survey row, `clock.left_s` | | With the entry levels of the closing survey |
 | `protections.measured_limit.settings`, new members, always there | | `quick_db` (3) and `frame_db` (5), dB: the cut on few frames and the cut inside a frame length. Neither can be set through the protocol |
 | A burst's `outcome` `cut`, its `highest` and `time_s` | At the end of a frame length | A burst can be cut inside a frame length: `highest.frames` can then be 1. The exposure still counts the frame length whole |
+| `hold.what` | | `earlier_hold`: the next run on channels where a run was held and nobody acknowledged it. Before any drive; only `continue`, which acknowledges it |
+| Refusal | | `model_hold_not_recorded`, for `arm` and `release`, while the register of holds cannot be written |
+| `end.message` | | Says that the hold stays open, when the run ended at one that nobody released |
 | `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
 | `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
 | `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |

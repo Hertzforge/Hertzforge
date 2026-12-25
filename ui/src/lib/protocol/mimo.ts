@@ -510,7 +510,7 @@ export interface MimoModelLedger {
 	last_own: MimoModelLedgerEntry | null;
 	/** The hold no person has answered, on any unit and from any folder of the same measurement:
 	 * it holds the next run too. `seq` is null when that folder's ledger does not have it. */
-	open_hold: (Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; folder: string }) | null;
+	open_hold: (Omit<MimoModelLedgerEntry, 'seq'> & { seq: number | null; why: string | null; run_uid: string; test: string; folder: string }) | null;
 	/** Why the ledger, the folder's mark or the service's register of holds cannot be used: the
 	 * next run holds for a person. */
 	problem: string | null;

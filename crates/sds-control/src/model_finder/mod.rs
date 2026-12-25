@@ -29,8 +29,9 @@ use hertzforge_station::SimStandardPlant;
 /// Whether the Model Finder may drive the selected station: the one check behind every
 /// verb that starts or resumes it (`arm`, `start` and `release`), and the configuration
 /// check's `runs_here`. Only the simulator passes, whatever is configured or switched:
-/// the experiment that shows a burst's worst line is bounded has not been repeated
-/// independently yet. To allow another station, change this function and nothing else.
+/// the over-test experiment failed on structures with steep, lightly damped resonances.
+/// `docs/model-finder.md` lists the four things that must be true before this changes;
+/// meeting them is not itself leave to change it.
 pub fn simulator_only(class: StationClass) -> Result<(), MethodError> {
     if class == StationClass::HertzforgeSim {
         return Ok(());

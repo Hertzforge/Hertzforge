@@ -12,7 +12,8 @@ use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
 use crate::mimo::adapter::RunStation;
-use crate::mimo::model::station_of;
+use crate::mimo::holds::{channels_on, Holds, FINDER};
+use crate::mimo::model::{left_open, newest, station_of};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::backend::{self, Interruptible};
@@ -21,7 +22,13 @@ use crate::record::tap::{self, Recording};
 use crate::record::{folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::server::note_methods::append_to_folder;
 use crate::station;
-use hertzforge_article_model::header::{Run as SourceRun, Software, Source, Time};
+use hertzforge_article_model::header::{
+    GateBasis, Gates, Run as SourceRun, Software, Source, Time,
+};
+use hertzforge_article_model::holds::{Answer, Held};
+use hertzforge_article_model::ledger::{
+    Action, ActionKind, CheckKind, Checked, Entry, SetupState, Verdict,
+};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_model_finder::{
     refusal, words, BurstRefusal, Ending, FinderError, FinderState, Hold, ModelFinder, Prediction,
@@ -38,6 +45,8 @@ use std::time::{Duration, Instant};
 
 /// The outcome of a stop that was asked for.
 pub const OPERATOR_STOP: &str = "operator_stop";
+/// The hold before anything is driven, for one that a run before this left open.
+pub const EARLIER_HOLD: &str = "earlier_hold";
 /// How often a waiting thread looks at its requests.
 const POLL: Duration = Duration::from_millis(20);
 /// The most often the state goes out while nothing in it but the exposure changes.
@@ -132,6 +141,8 @@ pub struct ArmContext {
     pub table: ChannelTable,
     /// The plant the simulator holds, if any.
     pub plant: Option<Arc<crate::sim_plant::PlantFile>>,
+    /// The service's own data root, which has its register of holds.
+    pub data_root: PathBuf,
     pub records_root: PathBuf,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
@@ -562,6 +573,10 @@ impl FinderRun {
     fn open(&self, ctx: ArmContext) -> Result<Live, MethodError> {
         let fs = self.ready.loop_cfg.fs_hz;
         let arm_refused = |m: String| refuse("arm_refused", m);
+        // A hold this run raises has to have a place.
+        let channels = channels_on(self.wire.first(), &ctx.table, "sim", "");
+        let on_setup = Holds::on(&ctx.data_root, channels.clone());
+        on_setup.gate(&[])?;
         let (built, spec) = self.station(&ctx)?;
         let table = ctx.table;
         let station = built.backend;
@@ -707,7 +722,7 @@ impl FinderRun {
             },
             run: Some(SourceRun {
                 run_uid: run_uid.clone(),
-                test: "model_finder".into(),
+                test: FINDER.into(),
                 folder: folder.file_name().map(|n| n.to_string_lossy().into_owned()),
             }),
             software: Software {
@@ -724,6 +739,9 @@ impl FinderRun {
             folder,
             streams: streams_off.is_none(),
             lost: None,
+            on_setup,
+            holds: Holds::of_finder(&ctx.data_root, &run_uid, channels),
+            left_open: false,
             run_uid,
             stated,
             speed: ctx.sim_speed,
@@ -770,6 +788,9 @@ impl FinderRun {
                     return End::new("failed", "The service dropped the run.", true)
                 }
             }
+        }
+        if let Some(end) = self.held_before(live, cmds) {
+            return end;
         }
         loop {
             let lost = self.record_lost(live);
@@ -848,15 +869,127 @@ impl FinderRun {
         }
     }
 
+    /// Wait for a person when a run before this one left a hold open on these channels, or
+    /// the register cannot say. Nothing has been driven.
+    fn held_before(&self, live: &mut Live, cmds: &mpsc::Receiver<Cmd>) -> Option<End> {
+        let met = live.on_setup.met(None);
+        let left = left_open(newest(met.open).as_ref(), met.problem.as_deref());
+        if left.is_empty() {
+            return None;
+        }
+        let reasons = left
+            .iter()
+            .map(|(_, words)| super::config::sentence(words))
+            .collect();
+        let message = "An earlier run on these channels was held and no person has acknowledged \
+                       it. Nothing is driven until a person releases this run.";
+        let actions = [Release::Continue];
+        let words = (EARLIER_HOLD, message.to_owned(), reasons);
+        self.wait_held(live, words, "noise", &actions, cmds)
+    }
+
     /// Wait at `hold` for a person. `None`: go on.
     fn held(&self, live: &mut Live, hold: &Hold, cmds: &mpsc::Receiver<Cmd>) -> Option<End> {
-        let (what, message, reasons) = view::hold_words(&self.facts, hold);
+        let words = view::hold_words(&self.facts, hold);
         let part = self.part_held(live, hold);
         let mut actions = vec![Release::Continue];
         // Ending the climb needs a climb to end and a model to store.
         if live.finder.opening().len() == 2 && live.finder.ending().is_none() {
             actions.push(Release::EndClimb);
         }
+        // Kept before a person is waited for: the service may end first.
+        let held = self.to_register(live, hold, part, &words);
+        if let Err(why) = live.holds.raise(held) {
+            self.shared.add_log(
+                "note",
+                format!("the hold is not in the service's register of holds yet: {why}"),
+            );
+        }
+        self.wait_held(live, words, part, &actions, cmds)
+    }
+
+    /// `hold` as the service's register keeps it, for every start on these channels to meet.
+    fn to_register(
+        &self,
+        live: &Live,
+        hold: &Hold,
+        part: &str,
+        (_, message, reasons): &HoldWords,
+    ) -> Held {
+        let first = message.split(". ").next().unwrap_or(message);
+        let why = std::iter::once(first).chain(reasons.iter().map(String::as_str));
+        let why: Vec<&str> = why.map(|w| w.trim_end_matches('.')).collect();
+        let mut note = why.join(". ");
+        if let Some(c) = note.get(..1).map(str::to_lowercase) {
+            note.replace_range(..1, &c);
+        }
+        Held {
+            model: String::new(),
+            folder: live.folder.display().to_string(),
+            seq: None,
+            channels: live.holds.channels.clone(),
+            open: true,
+            entry: Entry {
+                seq: 0,
+                time: Time {
+                    unix: now_unix(),
+                    utc_offset_s: live.stated.measured.utc_offset_s,
+                },
+                kind: match part {
+                    "opening_survey_1" | "opening_survey_2" => CheckKind::OpeningRepeat,
+                    "closing_survey" => CheckKind::Closing,
+                    _ => CheckKind::BeforeTest,
+                },
+                source: live.stated.source,
+                run: SourceRun {
+                    run_uid: live.run_uid.clone(),
+                    test: FINDER.into(),
+                    folder: None,
+                },
+                checked: Checked {
+                    unit_serial: live.stated.unit.as_ref().map(|u| u.serial.clone()),
+                    setup_sha256: String::new(),
+                },
+                declared_by: None,
+                setup: SetupState::Same,
+                drive_rms_v: None,
+                overall_db: None,
+                time_at_level_s: None,
+                reading: None,
+                gates: Gates {
+                    current_below: 0.0,
+                    changed_above: 0.0,
+                    basis: GateBasis::Floor,
+                },
+                verdict: match hold {
+                    Hold::Abrupt(_) | Hold::NotRepeatable | Hold::FarOver(_) => Verdict::Changed,
+                    Hold::LimitGauge(_) | Hold::Overloaded(_) => Verdict::NotJudgedSetup,
+                    Hold::NotJudged(_) | Hold::NotReached { .. } | Hold::SurveyOverLimit(_) => {
+                        Verdict::NotJudgedBurst
+                    }
+                },
+                sorting: Vec::new(),
+                extent: None,
+                worst_band_noise: None,
+                action: Action {
+                    kind: ActionKind::StoppedForPerson,
+                    child_model: None,
+                    person: None,
+                    note: Some(note),
+                },
+            },
+        }
+    }
+
+    /// Tell of a hold and wait there. It stays open for the next run unless it is released.
+    fn wait_held(
+        &self,
+        live: &mut Live,
+        (what, message, reasons): HoldWords,
+        part: &'static str,
+        actions: &[Release],
+        cmds: &mpsc::Receiver<Cmd>,
+    ) -> Option<End> {
         self.shared.add_log_data(
             "hold",
             format!("held: {message} {}", reasons.join(" ")),
@@ -873,7 +1006,9 @@ impl FinderRun {
         self.publish(v);
         let why = format!("{message} {}", reasons.join(" "));
         *lock(&self.hold) = Some((what, why.trim_end().to_owned()));
-        let end = self.wait_at(live, what, &actions, cmds);
+        live.left_open = true;
+        let end = self.wait_at(live, what, actions, cmds);
+        live.left_open = end.is_some();
         *lock(&self.hold) = None;
         end
     }
@@ -907,16 +1042,41 @@ impl FinderRun {
                         )));
                         continue;
                     }
-                    let climbing = !matches!(what, "not_repeatable" | "survey_over_limit");
+                    // A person's word counts once the service has it, and closes every hold
+                    // on these channels.
+                    let earlier = what == EARLIER_HOLD;
+                    let answer = Answer {
+                        by: by.clone(),
+                        reason: reason.trim().to_owned(),
+                        unix: now_unix(),
+                        folder: live.folder.display().to_string(),
+                        run_uid: live.run_uid.clone(),
+                    };
+                    let of = if earlier { &live.on_setup } else { &live.holds };
+                    let before = match of.close(Vec::new(), answer) {
+                        Ok(before) => before,
+                        Err(e) => {
+                            let _ = reply.send(Err(e));
+                            continue;
+                        }
+                    };
+                    let climbing =
+                        !matches!(what, "not_repeatable" | "survey_over_limit" | EARLIER_HOLD);
                     let held = live.finder.bursts().last().filter(|_| climbing);
                     let asked_db = held.map(|b| view::rounded(b.asked_db));
                     // The model keeps who let the climb go on, and why.
                     let noted = format!("{} (by {by})", reason.trim().trim_end_matches('.'));
                     let done = match action {
+                        // The engine has not begun.
+                        _ if earlier => Ok(()),
                         Release::Continue => live.finder.continue_with(&noted),
                         Release::EndClimb => live.finder.end_climb_because(&noted),
                     };
                     if let Err(e) = done {
+                        if let Err(why) = Holds::put_back(&before) {
+                            self.shared
+                                .add_log("note", format!("the hold waits: {why}"));
+                        }
                         let _ = reply.send(Err(MethodError::internal(e.to_string())));
                         continue;
                     }
@@ -1215,6 +1375,12 @@ impl FinderRun {
             }
         }
         end.stopped_at = live.finder.stopped_at();
+        if live.left_open {
+            end.message = format!(
+                "{} The hold stays open on these channels until a person acknowledges it.",
+                end.message
+            );
+        }
         // The drives are at zero: the folder may be looked at from here.
         if live.lost.is_none() && matches!(live.folder.join("run.json").try_exists(), Ok(false)) {
             live.lost = Some(folder_gone(&live.folder));
@@ -1556,6 +1722,9 @@ impl FinderRun {
     }
 }
 
+/// A hold's name, what the state says of it and why.
+type HoldWords = (&'static str, String, Vec<String>);
+
 type Mark = (FinderState, usize, usize, usize);
 
 /// What the run's thread owns.
@@ -1567,6 +1736,12 @@ struct Live {
     streams: bool,
     /// Why the record is not whole, from the moment it was seen.
     lost: Option<String>,
+    /// The holds open on the run's channels, whoever raised them.
+    on_setup: Holds,
+    /// The register of this run's own holds.
+    holds: Holds,
+    /// The run ended at a hold that no person released.
+    left_open: bool,
     run_uid: String,
     stated: Stated,
     speed: f64,

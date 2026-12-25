@@ -5,11 +5,15 @@
 //! would not identify it anew: with any folder of the measurement, with another measurement, or
 //! with a saved identification set. A model's ledger is beside its folder and knows nothing of
 //! the others. The register is under the service's own data root, one file for each measurement.
+//!
+//! A hold of a Model Finder run is kept here too, in a file named by its run: it was raised on an
+//! article on its setup, and there is a model of it only when the run has ended.
 
 use super::driver::StartContext;
 use super::setup::MimoSetup;
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::holds::{Answer, Held, Register, Use};
+use hertzforge_article_model::ledger::Entry;
 use hertzforge_article_model::{sha256, ArticleModel};
 use hertzforge_capture::write_atomic;
 use hertzforge_channel_table::ChannelTable;
@@ -53,15 +57,24 @@ fn unstopped(words: &str) -> &str {
 pub fn channels_of(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -> Vec<String> {
     let mut devices = ctx.selection.devices();
     devices.sort();
-    let devices = devices.join("+");
+    channels_on(setup, table, ctx.kind, &devices.join("+"))
+}
+
+/// [`channels_of`] on a station of `kind` with `devices`.
+pub fn channels_on(
+    setup: &MimoSetup,
+    table: &ChannelTable,
+    kind: &str,
+    devices: &str,
+) -> Vec<String> {
     let used = (setup.controls.iter().map(|c| c.channel))
         .chain(setup.limits.iter().map(|l| l.channel))
         .chain(setup.drives.iter().map(|d| d.channel));
     used.map(|index| {
         let row = table.channels.iter().find(|c| c.index == index);
         match row.and_then(|c| c.physical.as_ref()) {
-            Some(p) => format!("{} {}/{}", ctx.kind, p.device_id, p.channel),
-            None => format!("{} {devices} channel {index}", ctx.kind),
+            Some(p) => format!("{kind} {}/{}", p.device_id, p.channel),
+            None => format!("{kind} {devices} channel {index}"),
         }
     })
     .collect()
@@ -82,6 +95,14 @@ impl Met {
     pub fn knows(&self, run_uid: &str) -> bool {
         self.known.iter().any(|k| k == run_uid)
     }
+}
+
+/// The test a Model Finder run's holds are kept under.
+pub const FINDER: &str = "model_finder";
+
+/// Whether the hold of `entry` is a Model Finder run's, which has no model yet.
+pub fn by_finder(entry: &Entry) -> bool {
+    entry.run.test.as_str() == FINDER
 }
 
 /// The registers a person's word was written to, as they were before.
@@ -119,6 +140,16 @@ impl Holds {
         let h = m.header();
         let run = h.provenance.run.as_ref().map_or("", |r| r.run_uid.as_str());
         let name = sha256(format!("{run}\n{}", h.binary.sha256).as_bytes());
+        Holds {
+            root: root.to_owned(),
+            key: name.trim_start_matches("sha256:").to_owned(),
+            channels,
+        }
+    }
+
+    /// The register of the holds of the Model Finder run `run_uid`, on `channels`.
+    pub fn of_finder(root: &Path, run_uid: &str, channels: Vec<String>) -> Holds {
+        let name = sha256(format!("{FINDER}\n{run_uid}").as_bytes());
         Holds {
             root: root.to_owned(),
             key: name.trim_start_matches("sha256:").to_owned(),
@@ -376,7 +407,7 @@ impl Holds {
     fn cannot(&self, e: &str) -> String {
         format!(
             "The service's register of holds in {} cannot be written: {}. Nothing starts from a \
-             stored model until it can be.",
+             stored model, and no Model Finder run is armed, until it can be.",
             self.root.join(FOLDER).display(),
             unstopped(e)
         )
@@ -446,10 +477,20 @@ impl Holds {
 }
 
 fn waits(held: &Held, e: &str) -> String {
+    if by_finder(&held.entry) {
+        return format!(
+            "The Model Finder run {} was held because {}, and the hold could not be written to the \
+             service's register of holds. Nothing starts from a stored model, and no Model Finder \
+             run is armed, until it can be written: {}.",
+            held.run_uid(),
+            unstopped(super::model::own_reason(held)),
+            unstopped(e)
+        );
+    }
     format!(
         "A check of the model in {} held its run {}, and the hold could not be written to the \
-         service's register of holds. It held because {}. Nothing starts from a stored model until \
-         it can be written: {}.",
+         service's register of holds. It held because {}. Nothing starts from a stored model, and \
+         no Model Finder run is armed, until it can be written: {}.",
         held.folder,
         held.run_uid(),
         unstopped(super::model::own_reason(held)),

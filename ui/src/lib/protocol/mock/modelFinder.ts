@@ -48,6 +48,12 @@ export type ModelFinderMockHost = Pick<ShockMockHost, 'speed' | 'own' | 'otherRu
 	abruptAt?: number;
 	/** What that burst holds as; an abrupt step when absent. */
 	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge'>;
+	/** An earlier run left a hold open on these channels: the run holds before it drives. */
+	earlierHold?: boolean;
+	/** The level the closing survey stays at, dB under its own. */
+	closingStageDb?: -6 | -12;
+	/** The first closing survey is cut over a limit, and held. */
+	closingOverLimit?: boolean;
 	/** The first survey cannot be used, for this reason. */
 	failsAs?: FinderEndReason;
 	/** The closing survey reads as an article on its way back. */
@@ -68,7 +74,7 @@ const amplitude = (db: number) => 10 ** (db / 20);
 const round = (v: number, d = 4) => Number(v.toFixed(d));
 
 const LABELS: Record<FinderProtectionId, [string, Record<string, number>]> = {
-	measured_limit: ['Limit on the Measured Response', { cut_db: 2, hold_db: 1, early_db: 2.5, false_cut_percent: 1, move_shift_percent: 2, move_db: 3 }],
+	measured_limit: ['Limit on the Measured Response', { cut_db: 2, hold_db: 1, early_db: 2.5, false_cut_percent: 1, move_shift_percent: 2, move_db: 3, quick_db: 3, frame_db: 5 }],
 	widened_dips: ['Widened Dips', { shift_percent: 4, slack_db: 3 }],
 	neighbor_bound: ['Bound Against Neighboring Lines', { octaves: 0.375, over_db: 10 }]
 };
@@ -84,6 +90,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	let timer: ReturnType<typeof setInterval> | null = null;
 	let clock = 0;
 	let queue: FinderPart[] = [];
+	let leftOpen = host.earlierHold ?? false;
+	let overLimit = host.closingOverLimit ?? false;
 
 	const isLive = () => !!run && ['starting', 'armed', 'running', 'held', 'stopping'].includes(run.state);
 	const send = () => host.broadcast('model_finder.status', (run ?? { run_id: null, state: 'none' }) as unknown as Record<string, unknown>);
@@ -285,7 +293,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	}
 
 	function closingOf(): FinderClosing {
-		const rest = { current_below: 5, changed_above: 10, set_aside: [], original: null, again: [] };
+		const rest = { current_below: 5, changed_above: 10, stage_db: host.closingStageDb ?? 0, set_aside: [], original: null, again: [] };
 		if (host.comingBack) return { ...rest, verdict: 'coming_back', size: 'drifted', label: 'Not Back Within the Time Allowed', message: 'The article was not back within the time allowed.', reading: 7.5, surveys: 12, after_s: 11 * PART_S, may_survey_again: true };
 		if (host.differs !== undefined) return { ...rest, verdict: 'different', size: 'changed', label: 'Different at the End of the Run', message: 'The closing survey does not match the opening one. A low-level survey later will show whether it recovers.', reading: 24, surveys: 3, after_s: 2 * PART_S, may_survey_again: true };
 		return { ...rest, verdict: 'current', size: null, label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.', reading: 1.6, surveys: 1, after_s: 0, may_survey_again: false };
@@ -304,9 +312,9 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				? { verdict: 'different' as const, size: 'drifted' as const, label: 'Still Different After 1 min', message: 'A survey taken 1 min after the run does not match the opening one.', reading: 8 }
 				: { verdict: 'current' as const, size: null, label: 'Came Back After 1 min', message: 'A survey taken 1 min after the run matches the opening one.', reading: 2 };
 		const back = measured && !still;
-		const again = [...c.again, { ...said, set_aside: [], started_unix: Date.now() / 1000, since_run_s: 40, time_s: measured ? PART_S : 0, ceiling_s: measured ? 0.02 : 0, by }];
-		const { verdict, size, label, message, reading, set_aside } = c;
-		const closing: FinderClosing = { ...c, again, ...(back ? { verdict: 'came_back' as const, size: null, label: said.label, message: said.message, reading: 2, original: { verdict, size, label, message, reading, set_aside }, may_survey_again: false } : {}) };
+		const again = [...c.again, { ...said, stage_db: 0, set_aside: [], started_unix: Date.now() / 1000, since_run_s: 40, time_s: measured ? PART_S : 0, ceiling_s: measured ? 0.02 : 0, by }];
+		const { verdict, size, label, message, reading, stage_db, set_aside } = c;
+		const closing: FinderClosing = { ...c, again, ...(back ? { verdict: 'came_back' as const, size: null, label: said.label, message: said.message, reading: 2, stage_db: 0, original: { verdict, size, label, message, reading, stage_db, set_aside }, may_survey_again: false } : {}) };
 		const ceiling_s = round(r.exposure.ceiling_s + (measured ? 0.02 : 0));
 		say('survey_again', said.message);
 		update({ state: 'finished', part: null, closing, exposure: { ...r.exposure, ceiling_s } });
@@ -318,6 +326,13 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		const r = run as FinderRun;
 		const part = queue.shift() as FinderPart;
 		const at_unix = Date.now() / 1000;
+		if (part === 'closing_survey' && overLimit) {
+			overLimit = false;
+			if (timer) clearInterval(timer);
+			timer = null;
+			queue = [part];
+			return update({ state: 'held', hold: { what: 'survey_over_limit', message: 'A survey ran into a response limit. The drives are at zero until a person releases the run.', reasons: ['Gauge 1 read 4.0 dB over its limit at 143.00 Hz.'], part, since_unix: at_unix, actions: ['continue'] } });
+		}
 		if (part === 'climb') {
 			const levels = levelsOf(r);
 			const b = burst(levels[r.bursts.length]);
@@ -337,7 +352,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			}
 			queue = [more === null ? 'closing_survey' : 'climb'];
 		} else if (part !== 'noise') {
-			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: closingOf() } : {}) };
+			run = { ...r, surveys: [...r.surveys, { part, started_unix: at_unix, time_s: PART_S, ceiling_s: 0.02, stage_db: part === 'closing_survey' ? (host.closingStageDb ?? 0) : 0 }], progress: { ...r.progress, driven_s: r.progress.driven_s + PART_S, left_s: Math.max(0, r.progress.left_s - PART_S) }, ...(part === 'opening_survey_2' ? { repeat: { reading: 1.5, noise: 1.25, current_below: 5, changed_above: 10 } } : {}), ...(part === 'closing_survey' ? { closing: closingOf() } : {}) };
 		}
 		if (part === 'opening_survey_1' && host.failsAs) return finish('failed', 'The run could not go on: The gauges do not follow the drives.', null, true, host.failsAs);
 		if (!queue.length) return finish(outcome, outcome === 'completed' ? 'The climb reached its ceiling.' : 'The climb was ended at a hold.', null, false, outcome === 'completed' ? null : endedBy);
@@ -435,7 +450,10 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				outcome = 'completed';
 				queue = ['noise', 'opening_survey_1', 'opening_survey_2', 'climb'];
 				update({ state: 'running', part: 'noise', clock: { ...(run as FinderRun).clock, started_unix: Date.now() / 1000 } });
-				play();
+				if (leftOpen) {
+					leftOpen = false;
+					update({ state: 'held', hold: { what: 'earlier_hold', message: 'An earlier run on these channels was held and no person has acknowledged it. Nothing is driven until a person releases this run.', reasons: ["An earlier hold still awaits a person's acknowledgment: the Model Finder run 7d2b8a5c on serial 0007 was held because the last step was abrupt."], part: 'noise', since_unix: Date.now() / 1000, actions: ['continue'] } });
+				} else play();
 				return run;
 			},
 			'model_finder.release': (params, conn) => {

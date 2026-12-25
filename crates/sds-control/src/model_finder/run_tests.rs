@@ -257,6 +257,7 @@ impl Bench {
         ArmContext {
             table: self.run.table.clone(),
             plant: Some(Arc::new(plant)),
+            data_root: self.dir.0.clone(),
             records_root: self.dir.0.join("records"),
             revision: 1,
             devices: Vec::new(),

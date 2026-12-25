@@ -729,6 +729,10 @@ sds-control  tests/model_finder_edges.rs  a_gauge_that_fell_out_is_set_aside_by_
 sds-control  tests/model_finder_edges.rs  a_closing_survey_over_a_limit_is_cut_and_holds_the_run  envelope  a closing survey over a limit is cut and waits for a person
 sds-control  tests/model_finder_edges.rs  a_closing_survey_near_a_limit_is_held_lower_and_says_so  envelope  a closing survey near a limit stays under its level
 sds-control  tests/model_finder_edges.rs  an_excess_inside_a_frame_is_cut_within_the_frame  envelope  a gross excess in a Model Finder burst brings the drives down before the frame length ends
+sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_met_by_a_start_from_a_stored_model_on_the_same_channels  arm-gate  a hold of a Model Finder run nobody released holds the next start from a stored model on its channels
+sds-control  tests/mimo_stored_model.rs  a_stored_models_hold_is_met_by_model_finder_before_it_drives  arm-gate  a hold a stored model's check raised holds the next Model Finder run on its channels before any drive
+sds-control  src/model_finder/fault_injection.rs  a_fault_is_given_to_the_simulator_and_to_no_other_station  arm-gate  the fault hook of the tests is given to the simulator and to no other station
+sds-control  src/model_finder/fault_injection.rs  a_release_build_has_no_fault_hook  arm-gate  the fault hook of the tests cannot be compiled into a release build
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero

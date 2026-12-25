@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosing, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -65,8 +65,11 @@ export const HOLD_WORDS: Record<FinderHoldWhat, string> = {
 	not_reached: 'Held: A Level Was Not Reached',
 	overloaded: 'Held: An Input Overloaded',
 	survey_over_limit: 'Held: The Survey Went Over a Limit',
-	limit_gauge: 'Held: A Limit Gauge Reads Far Too Low'
+	limit_gauge: 'Held: A Limit Gauge Reads Far Too Low',
+	earlier_hold: 'Held: An Earlier Hold Was Not Acknowledged'
 };
+/** A hold's title; a closing survey's is named as that. */
+export const holdTitle = (h: Pick<FinderHold, 'what' | 'part'>): string => (h.what === 'survey_over_limit' && h.part === 'closing_survey' ? 'Held: The Closing Survey Went Over a Limit' : (HOLD_WORDS[h.what] ?? 'Held'));
 
 /** What Continue does after each hold, as the service takes it. */
 export const CONTINUE_WORDS: Record<FinderHoldWhat, string> = {
@@ -77,12 +80,18 @@ export const CONTINUE_WORDS: Record<FinderHoldWhat, string> = {
 	not_reached: 'goes to the closing survey.',
 	overloaded: 'plays the part again.',
 	survey_over_limit: 'plays the part again.',
-	limit_gauge: 'goes to the closing survey. No higher level is played, since the gauge may not be guarding its limit.'
+	limit_gauge: 'goes to the closing survey. No higher level is played, since the gauge may not be guarding its limit.',
+	earlier_hold: 'acknowledges that hold and starts this run. Look at the article and its setup first.'
 };
+/** What Continue does at this hold. After a closing survey over a limit there is no climb left to end, so Stop is the other way on. */
+export const continueWords = (h: Pick<FinderHold, 'what' | 'part'>): string =>
+	h.part !== 'closing_survey' ? CONTINUE_WORDS[h.what]
+	: h.what === 'survey_over_limit' ? 'takes the closing survey again, from 12 dB under its level up. Stop ends the run and stores the levels measured, and then nothing says whether the article changed.'
+	: 'takes the closing survey again. Stop ends the run and stores the levels measured, and then nothing says whether the article changed.';
 export const END_CLIMB_WORDS = 'goes straight to the closing survey and stores the model.';
 
 /** The holds a person should read as gone wrong, not as a question of judgement. */
-export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit', 'limit_gauge'];
+export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit', 'limit_gauge', 'earlier_hold'];
 
 /** What ended the run, by its name, and what to do about it. */
 export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: string }> = {
@@ -130,7 +139,8 @@ export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'r
 	if (end.reason === 'limit_gauge' && end.outcome === 'failed') named = LIMIT_GAUGE_DEAD;
 	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
 	const said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
-	const past = released.filter((r) => r.action === 'continue');
+	// One that an earlier run left says nothing of this one.
+	const past = released.filter((r) => r.action === 'continue' && r.hold !== 'earlier_hold');
 	if (end.outcome === 'completed' && closing?.verdict === 'different' && !past.length) return { title: `${said.title}, Different at the End`, next: DIFFERENT_NEXT };
 	if (end.outcome !== 'completed' || !past.length) return said;
 	return {
@@ -150,11 +160,12 @@ const HELD_FOR: Record<FinderHoldWhat, string> = {
 	not_reached: 'the level was not reached',
 	overloaded: 'an input overloaded',
 	survey_over_limit: 'the survey went over a limit',
-	limit_gauge: 'a limit gauge read far under its prediction'
+	limit_gauge: 'a limit gauge read far under its prediction',
+	earlier_hold: 'a hold that an earlier run left on these channels was not acknowledged'
 };
 
 /** One hold that a person released: at which level and why the run held, who let it go on and the reason given. */
-export const releasedWords = (r: FinderRelease): string => `At ${r.asked_db === null ? 'the survey' : shortLevel(r.asked_db)} the run held because ${HELD_FOR[r.hold] ?? r.hold}. ${r.by} ${r.action === 'continue' ? 'let it go on' : 'ended the climb'}: ${r.reason.trim().replace(/\.$/, '')}.`;
+export const releasedWords = (r: FinderRelease): string => `${r.hold === 'earlier_hold' ? 'Before anything was driven' : `At ${r.asked_db === null ? 'the survey' : shortLevel(r.asked_db)}`} the run held because ${HELD_FOR[r.hold] ?? r.hold}. ${r.by} ${r.action === 'continue' ? 'let it go on' : 'ended the climb'}: ${r.reason.trim().replace(/\.$/, '')}.`;
 
 /** What a release means for using the model; null when none was for an abrupt step. */
 export const releasedMeans = (released: Pick<FinderRelease, 'hold'>[]): string | null =>
@@ -242,6 +253,9 @@ export function closingHelp(c: Pick<FinderReading, 'verdict'>): string | null {
 	return null;
 }
 
+/** The level a survey was taken at, when it stayed under the opening one's. The reading's own message says why. */
+export const stageWords = (stage_db: number | undefined): string => (stage_db ? `Taken ${-stage_db} dB under the opening survey's level.` : '');
+
 /** One gauge that a survey left out, and what to look at. */
 export const setAsideWords = (a: FinderSetAside, name: (channel: number) => string): string =>
 	a.silent ? `${name(a.channel)} reads only its noise floor.` : `${name(a.channel)} reads ${a.under_db.toFixed(1)} dB under what the opening survey predicts; the others ${Math.abs(a.others_db) < 1 ? 'read as it predicts' : `read about ${Math.abs(a.others_db).toFixed(1)} dB ${a.others_db < 0 ? 'over' : 'under'} it`}.`;
@@ -272,7 +286,7 @@ export const LOWERED_WORDS: Record<keyof FinderLowered, string> = {
 
 /** What each protection does, in one line. */
 export const PROTECTION_HELP: Record<FinderProtectionId, string> = {
-	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when a reading passes its full-level limit by more than averaging explains: several dB over the first frames, less as the average grows. A smaller passing is not cut; it is named when the run ends.',
+	measured_limit: 'Watches the running response of every limited gauge and cuts the burst when a reading passes its full-level limit by more than averaging explains: several dB over the first frames, less as the average grows. A large excess is cut inside a frame length, without waiting for the frame to end. That shortens an excess; it does not prevent one. A smaller passing is not cut; it is named when the run ends.',
 	widened_dips: 'Widens each dip the drive has at a resonance, so a resonance that moves with level stays inside the dip and is not driven at full drive.',
 	neighbor_bound: 'Bounds each line of the drive against its neighbors, so a frequency where the article barely responds is not driven with a spike.'
 };
@@ -280,7 +294,7 @@ export const PROTECTION_HELP: Record<FinderProtectionId, string> = {
 /** A protection's settings as it runs with them. */
 export function protectionSettings(id: FinderProtectionId, s: Record<string, number>): string {
 	const n = (v: number | undefined) => (v === undefined ? '-' : String(Number(v.toPrecision(3))));
-	if (id === 'measured_limit') return `Cuts ${n(s.cut_db)} dB over the limit; holds a level predicted ${n(s.hold_db)} dB over it.`;
+	if (id === 'measured_limit') return `Cuts ${n(s.cut_db)} dB over the limit${s.quick_db === undefined ? '' : `, ${n(s.quick_db)} dB over on few frames`}${s.frame_db === undefined ? '' : `, ${n(s.frame_db)} dB over inside a frame length`}; holds a level predicted ${n(s.hold_db)} dB over it.`;
 	if (id === 'widened_dips') return `Follows a resonance that moves by up to ${n(s.shift_percent)}%.`;
 	return `Within ${n(s.octaves)} octave, no line more than ${n(s.over_db)} dB over its neighbors.`;
 }

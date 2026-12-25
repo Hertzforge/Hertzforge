@@ -3,7 +3,7 @@
 	import type { FinderReleaseAction } from '$lib/protocol/modelFinder';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { CONTINUE_WORDS, dateWords, END_CLIMB_WORDS, FAULT_HOLDS, HOLD_WORDS, repeatWords } from './finderWords';
+	import { continueWords, dateWords, END_CLIMB_WORDS, FAULT_HOLDS, holdTitle, repeatWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -20,20 +20,20 @@
 
 {#if hold}
 	<section class="hold" aria-labelledby="mf-hold-t" data-testid="mf-hold" data-what={hold.what}>
-		<h3 id="mf-hold-t"><MimoModelMark mark={FAULT_HOLDS.includes(hold.what) ? 'fail' : hold.what === 'not_judged' ? 'unknown' : 'warn'} word={HOLD_WORDS[hold.what] ?? 'Held'} /></h3>
+		<h3 id="mf-hold-t"><MimoModelMark mark={FAULT_HOLDS.includes(hold.what) ? 'fail' : hold.what === 'not_judged' ? 'unknown' : 'warn'} word={holdTitle(hold)} /></h3>
 		<div role="alert">
 			<p>{hold.message}</p>
 			{#if hold.reasons.length}<ul data-testid="mf-hold-reasons">{#each hold.reasons as r, i (i)}<li>{r}</li>{/each}</ul>{/if}
 			{#if hold.what === 'not_repeatable' && finder.now?.repeat}<p>{repeatWords(finder.now.repeat, true)}</p>{/if}
 		</div>
-		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here.</p>
-		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? CONTINUE_WORDS[hold.what] : END_CLIMB_WORDS}</li>{/each}</ul>
+		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here{hold.what === 'earlier_hold' ? ' and leaves that hold open' : ', and the next run on these channels holds until a person acknowledges it'}.</p>
+		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? continueWords(hold) : END_CLIMB_WORDS}</li>{/each}</ul>
 		<label for="mf-hold-why">Why go on? Kept in the record, with the name of this seat. Give your own name here if others use it.</label>
 		<div class="row">
 			<input id="mf-hold-why" class="field" bind:value={reason} autocomplete="off" disabled={!finder.isController} data-testid="mf-hold-why" />
 			{#each hold.actions as a (a)}
 				{@const gate = finder.holdAction(a, reason)}
-				<button class="btn" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? (a === 'continue' ? CONTINUE_WORDS[hold.what] : END_CLIMB_WORDS)} onclick={() => void release(a)} data-testid="mf-release-{a}">{LABELS[a] ?? a}</button>
+				<button class="btn" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? (a === 'continue' ? continueWords(hold) : END_CLIMB_WORDS)} onclick={() => void release(a)} data-testid="mf-release-{a}">{LABELS[a] ?? a}</button>
 			{/each}
 		</div>
 		{#if why}<p class="aq-small" data-testid="mf-hold-wait">{why}</p>{/if}

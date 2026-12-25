@@ -1033,7 +1033,7 @@ MODEL_OPEN_HOLD = {
     **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
     'worst_third_octave': {'center_hz': 500, 'value': 0.199},
     'why': 'the reading is over the upper gate',
-    'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+    'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04', 'test': 'mimo_random',
     'folder': '/home/operator/hertzforge/models/bracket',
 }
 
@@ -7526,6 +7526,26 @@ MODEL_FINDER_FAILED = {
             'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None},
 }
 
+#: A run on channels where a check of a stored model held a run before it. Nothing is driven yet.
+MODEL_FINDER_EARLIER_HOLD = {
+    **MODEL_FINDER_HELD, 'part': 'noise', 'plan': MODEL_FINDER_PLAN,
+    'progress': {'next_db': None, 'levels_done': 0, 'levels_planned': 3, 'driven_s': 0.0,
+                 'left_s': 177.0},
+    'surveys': [], 'repeat': None, 'bursts': [], 'resonances': [],
+    'exposure': {'driven_s': 0.0, 'ceiling_s': 0.0, 'budget_s': 120.0, 'left_s': 120.0,
+                 'highest': []},
+    'clock': {'started_unix': _MF_START - 5, 'elapsed_s': 0.0, 'driven_s': 0.0, 'left_s': 177.0},
+    'upcoming': [],
+    'hold': {'what': 'earlier_hold',
+             'message': 'An earlier run on these channels was held and no person has acknowledged '
+                        'it. Nothing is driven until a person releases this run.',
+             'reasons': ["An earlier hold still awaits a person's acknowledgment: a check on "
+                         'serial SN 1 of the model in /home/operator/hertzforge/models/bracket '
+                         'held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading '
+                         'is over the upper gate.'],
+             'part': 'noise', 'since_unix': _MF_START - 5, 'actions': ['continue']},
+}
+
 #: The reading of closing surveys that did not match.
 _MF_DIFFERENT = {
     'verdict': 'different', 'size': 'changed', 'label': 'Different at the End of the Run',
@@ -7675,6 +7695,10 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_next': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 404, 'data': MODEL_FINDER_NEXT,
+    },
+    'event_model_finder_earlier_hold': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 396,
+        'data': MODEL_FINDER_EARLIER_HOLD,
     },
     'event_model_finder_failed': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 398, 'data': MODEL_FINDER_FAILED,

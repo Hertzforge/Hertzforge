@@ -2192,7 +2192,7 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
 | `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
-| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, while the service's register of holds cannot be written | |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, or `model_finder.arm` or `release`, while the service's register of holds cannot be written | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -3909,7 +3909,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held, and with `test`, the kind of that run: `mimo_random`, or `model_finder` for a hold a Model Finder run raised, whose `folder` is that run's; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
@@ -9967,7 +9967,7 @@ Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_se
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_to_survey`, `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
+`nothing_to_survey`, `model_hold_not_recorded` (`arm` and `release`), `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -10166,8 +10166,10 @@ differ), `not_reached` (a level was tried as often as allowed; `continue` goes t
 survey), `limit_gauge` (a gauge with a response limit read more
 than `limit_gauge_drop_db` under its prediction, or fell into its noise floor; `continue` goes to the
 closing survey and no higher level is played), `overloaded` or `survey_over_limit` (`continue` plays
-the part again). Every hold has the
-drives at zero and is a person's to release.
+the part again), or `earlier_hold` (a run before this one was held on one of these channels and nobody has acknowledged
+it; the run holds before it drives, and `continue` acknowledges it and starts). Every hold has the
+drives at zero and is a person's to release. It is kept in the service's register of holds on the run's channels until
+`release` is taken, also when the run ends first; `end.message` then says so.
 
 **`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
 "df_hz","stored_unix"}`, `made_by` always `model_finder` and `content_hash` `sha256:` and 64 digits.

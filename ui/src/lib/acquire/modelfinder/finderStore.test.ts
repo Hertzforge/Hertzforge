@@ -246,6 +246,28 @@ describe('the Model Finder store', () => {
 		expect([mf.now?.bursts.length, mf.now?.end?.outcome]).toEqual([1, 'climb_ended']);
 	});
 
+	it('holds before it drives for a hold an earlier run left, and goes on once it is acknowledged', async () => {
+		const { mf } = await screen({ modelFinderEarlierHold: true });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect([mf.now?.hold?.what, mf.now?.surveys.length, mf.now?.exposure.driven_s]).toEqual(['earlier_hold', 0, 0]);
+		expect(await mf.releaseHold('continue', 'Looked at the bracket.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.end?.outcome, mf.now?.released[0].hold]).toEqual(['completed', 'earlier_hold']);
+	});
+
+	it('takes the closing survey again after one over a limit, and keeps the level it stayed at', async () => {
+		const { mf } = await screen({ modelFinderClosingOverLimit: true, modelFinderClosingStage: -6 });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.now?.hold).toMatchObject({ what: 'survey_over_limit', part: 'closing_survey', actions: ['continue'] });
+		expect(await mf.releaseHold('continue', 'The gauge is on.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.closing?.stage_db, mf.now?.surveys.at(-1)?.stage_db, mf.now?.surveys[0].stage_db]).toEqual([-6, -6, 0]);
+	});
+
 	it('ends by name when the first survey cannot be used', async () => {
 		const { mf } = await screen({ modelFinderFails: 'survey_too_low' });
 		await applied(mf);

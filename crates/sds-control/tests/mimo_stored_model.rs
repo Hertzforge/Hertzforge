@@ -2754,3 +2754,143 @@ async fn no_check_burst_from_a_model_is_played_on_a_hardware_station() {
         c.ok("mimo_random.setup", json!({"setup": hardware})).await;
     }
 }
+
+/// The Model Finder's state that satisfies `pred`, as `c` heard it.
+async fn finder_until(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    support::finder::until(c, what, pred).await
+}
+
+/// Configure Model Finder on the same channels, arm it and start it, by a person.
+async fn finder_started(c: &mut Client) {
+    let mut config = support::finder::config();
+    // Unpaced, the station runs far ahead of the disk.
+    config["record"] = json!({"streams": false});
+    c.ok("model_finder.configure", json!({ "config": config }))
+        .await;
+    c.ok("model_finder.arm", json!({})).await;
+    c.ok("model_finder.start", json!({})).await;
+}
+
+/// What a Model Finder run held for is on the article and its setup, so a start from a stored
+/// model on the same channels meets it, in a later service too, until a person has answered it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_finder_hold_is_met_by_a_start_from_a_stored_model_on_the_same_channels() {
+    let b = Bench::new("finder-held");
+    let same = softening(StandardPlant::Modal4x4.build());
+    let same = structure_file(&b.dir, "bracket", &same);
+    let hash = b.store(&same).await;
+    let abrupt = support::finder::softening(StandardPlant::Modal4x4.build(), 0.6);
+    let abrupt = structure_file(&b.dir, "abrupt", &abrupt);
+
+    let mut f = b.service(&abrupt, rows()).await;
+    finder_started(&mut f).await;
+    let held = finder_until(&mut f, "the hold", |s| s["state"] == "held").await;
+    assert_eq!(held["hold"]["what"], "abrupt", "{}", held["hold"]);
+    // It is in the register while the run still waits.
+    assert_eq!(b.registers().len(), 1);
+    f.ok("model_finder.stop", json!({})).await;
+    let end = finder_until(&mut f, "the end", |s| s["state"] == "finished").await;
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("The hold stays open"), "{words}");
+
+    let load = unsaid(&b, &b.model(), &hash);
+    let open = |r: &Value| r["preview"]["ledger"]["open_hold"].clone();
+    let (mut p, mut a) = b.service_and_agent(&same, rows()).await;
+    let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    let hold = open(&r);
+    assert_eq!(hold["test"], "model_finder", "{r}");
+    assert_eq!(hold["unit_serial"], "SN 1");
+    let why = hold["why"].as_str().unwrap();
+    assert!(why.starts_with("the last step was abrupt"), "{why}");
+    agent_loads(&mut p, &mut a, &load).await;
+    let m = start_and_check(&mut a).await;
+    assert_eq!(because(&m), ["earlier_hold"], "{m}");
+    let words = m["hold"]["message"].as_str().unwrap();
+    assert!(words.contains("the Model Finder run"), "{words}");
+    assert_holds(&mut a, &m).await;
+    end_by(&mut a, "stop").await;
+    b.assert_statuses(&a);
+
+    // A person's word closes it, on a service started since.
+    drop((p, a));
+    let mut p = b.service(&same, rows()).await;
+    p.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    p.ok("mimo_random.model.load", load.clone()).await;
+    start_and_check(&mut p).await;
+    acknowledge(&mut p).await;
+    end_by(&mut p, "abort").await;
+    let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert_eq!(open(&r), Value::Null, "{r}");
+}
+
+/// The other way: a check of a stored model that held its run holds the next Model Finder run on
+/// the same channels before anything is driven, and only a person lets it go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_models_hold_is_met_by_model_finder_before_it_drives() {
+    let b = Bench::new("holds-finder");
+    let same = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let hash = b.store(&same).await;
+    let raised_on = an_agent_is_held(&b, &moved, &b.model(), &hash).await;
+
+    let (mut p, mut a) = b.service_and_agent(&same, rows()).await;
+    for released in [false, true] {
+        finder_started(&mut p).await;
+        let held = finder_until(&mut p, "the hold", |s| s["state"] == "held").await;
+        b.schema.assert_valid(&held, Some("modelFinderStatus"));
+        let hold = &held["hold"];
+        assert_eq!(hold["what"], "earlier_hold", "{hold}");
+        assert_eq!(hold["actions"], json!(["continue"]), "{hold}");
+        let why = hold["reasons"][0].as_str().unwrap();
+        assert!(why.contains(raised_on.as_str().unwrap()), "{why}");
+        assert_eq!(held["exposure"]["driven_s"], 0.0, "{held}");
+        if !released {
+            p.ok("model_finder.stop", json!({})).await;
+            let end = finder_until(&mut p, "the end", |s| s["state"] == "finished").await;
+            assert_eq!(end["exposure"]["driven_s"], 0.0, "{end}");
+            p.events.clear();
+            continue;
+        }
+        let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back",
+                              "stop_on": []});
+        p.ok("seat.hand_off", hand_off).await;
+        let word = json!({"action": "continue", "reason": "The bracket was looked at"});
+        let e = a.refused("model_finder.release", word.clone()).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        p.ok("seat.take_back", json!({})).await;
+        let e = p
+            .refused(
+                "model_finder.release",
+                json!({"action": "end_climb", "reason": "Enough"}),
+            )
+            .await;
+        assert_eq!(e["reason"], "wrong_state", "{e}");
+        // While the register cannot take a person's word the run stays where it is.
+        b.register_writable(false);
+        let e = p.refused("model_finder.release", word.clone()).await;
+        assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+        b.register_writable(true);
+        p.events.clear();
+        p.ok("model_finder.release", word).await;
+        let on = finder_until(&mut p, "the survey", |s| s["part"] == "opening_survey_1").await;
+        b.schema.assert_valid(&on, Some("modelFinderStatus"));
+        assert_eq!(on["released"][0]["hold"], "earlier_hold", "{on}");
+        p.ok("model_finder.abort", json!({})).await;
+        finder_until(&mut p, "the end", |s| s["state"] == "finished").await;
+    }
+    let load = unsaid(&b, &b.model(), &hash);
+    let r = p.ok("mimo_random.model.preview", preview_of(&load)).await;
+    let open = &r["preview"]["ledger"]["open_hold"];
+    assert_eq!(*open, Value::Null, "{r}");
+
+    // Without a place to keep a hold of its own, a run is not armed.
+    b.register_writable(false);
+    p.ok("model_finder.reset", json!({})).await;
+    let e = p.refused("model_finder.arm", json!({})).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+}

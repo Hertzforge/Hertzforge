@@ -601,6 +601,7 @@ try {
 	await tid(dark, 'act-stop').click();
 	await until(light, 'the stop', async (p) => (await state(p)) === 'finished', 60_000);
 	check('the watching screen stops a held run', (await attr(light, 'mf-end', 'data-outcome')) === 'operator_stop', await text(light, 'mf-end'));
+	check('stopped at a hold, the end says that the hold stays open', /The hold stays open on these channels/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
 	await both('end_stopped');
 
 	// ---- 3: a step that cannot be judged, and a named end ----------------------------------------------
@@ -625,7 +626,13 @@ try {
 	};
 	await station(servicePort, structure('Small-bracket', 0, 0, Math.sqrt(small / 0.001)), 8);
 	await reopen(draftOf({ limits: { 2: small * 50 }, tests: [{ ...DRAFT.tests[1], tables: flat(small) }], levels: { ...DRAFT.levels, ladder_db: [-36, -12, -6, 0], burst_frames: 8 } }));
-	await until(light, 'the first hold', async (p) => (await state(p)) === 'held', 120_000);
+	// the run before was stopped at its hold, which nobody has acknowledged: this one drives nothing until somebody does
+	await until(light, 'the earlier hold', async (p) => (await state(p)) === 'held', 60_000);
+	check('a hold left open is met by the next run before it drives, and only Continue is offered', (await attr(light, 'mf-hold', 'data-what')) === 'earlier_hold' && (await steps(light)).every((v) => !v) && (await light.locator('[data-testid^="mf-release-"]').count()) === 1 && /An Earlier Hold Was Not Acknowledged/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
+	await both('hold_earlier');
+	await tid(light, 'mf-hold-why').fill('The earlier article was taken off');
+	await tid(light, 'mf-release-continue').click();
+	await until(light, 'the first hold', async (p) => (await state(p)) === 'held' && (await attr(p, 'mf-hold', 'data-what')) !== 'earlier_hold', 120_000);
 	if ((await attr(light, 'mf-hold', 'data-what')) !== 'not_judged') {
 		// the lowest level is in the noise, which reads as a change; the step after it is the one looked at
 		await tid(light, 'mf-hold-why').fill('The lowest level is in the noise');

@@ -86,6 +86,23 @@ describe('the panels', () => {
 		expect(render(FinderHoldCard, { props: { finder: finder(DONE) } }).body).not.toContain('mf-hold');
 	});
 
+	it('hold a closing survey over a limit with only Continue, and say what Stop leaves unknown', () => {
+		const hold = { ...HELD.hold!, what: 'survey_over_limit' as const, part: 'closing_survey' as const, actions: ['continue' as const] };
+		const html = render(FinderHoldCard, { props: { finder: finder({ ...HELD, part: 'closing_survey', hold }) } }).body;
+		expect(words(html)).toContain('Held: The Closing Survey Went Over a Limit');
+		expect(words(html)).toContain('nothing says whether the article changed');
+		expect(html).not.toContain('mf-release-end_climb');
+	});
+
+	it('hold before anything is driven for a hold an earlier run left', () => {
+		const early = golden('event_model_finder_earlier_hold').data as FinderRun;
+		const html = render(FinderHoldCard, { props: { finder: finder(early) } }).body;
+		expect(words(html)).toContain('Held: An Earlier Hold Was Not Acknowledged');
+		expect(words(html)).toContain(early.hold!.reasons[0].replace(/'/g, "'"));
+		expect(words(html)).toContain('leaves that hold open');
+		expect(html).not.toContain('mf-release-end_climb');
+	});
+
 	it('say a protection is off, in words, with who turned it off and why', () => {
 		const changed = { by: 'A. Operator', reason: 'Known safe up to here.', at_unix: 1_700_000_000 };
 		const now = { ...HELD, state: 'configured' as const, protections: { ...HELD.protections, widened_dips: { ...HELD.protections.widened_dips, on: false, changed } } };

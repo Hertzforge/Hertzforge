@@ -498,6 +498,7 @@ impl Service {
             ArmContext {
                 table: tbl,
                 plant: inner.stations.given_plant().cloned(),
+                data_root: self.opts.data_root.clone(),
                 records_root: self.opts.records_root(),
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),

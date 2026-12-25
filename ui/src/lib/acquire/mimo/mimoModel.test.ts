@@ -567,6 +567,8 @@ describe('the words of a stored model', () => {
 		const h = PREVIEW.ledger.open_hold!;
 		expect(openHoldWords(h)).toBe('A check of the model in /home/operator/hertzforge/models/bracket read Changed on serial SN 1 and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04: the reading is over the upper gate. Nobody has acknowledged it, so the next run from a stored model on this setup holds for a person after its check, whichever model it uses and whatever that reads.');
 		expect(openHoldWords({ ...h, verdict: 'compared_only', unit_serial: null, why: null })).toMatch(/^A check of the model in \/home\/operator\/hertzforge\/models\/bracket read Compared Only on a unit whose serial number was not stated and held its run 0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04\. Nobody/);
+		// one that a Model Finder run left is told as that, not as a check of a model
+		expect(openHoldWords({ ...h, test: 'model_finder', run_uid: 'mf-1', unit_serial: '0007', why: 'the last step was abrupt' })).toMatch(/^The Model Finder run mf-1 on serial 0007 was held: the last step was abrupt\. Nobody has acknowledged it, so the next run from a stored model/);
 	});
 
 	it('lists the load in the setup summary only when a model is chosen and not loaded', () => {
