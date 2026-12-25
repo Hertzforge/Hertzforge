@@ -3,18 +3,18 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:fee2272036e72c75b2b61b23dbd5fee07ca95688cdeb2bab14f733378e249b5c is read. Nothing is driven before the second signature."
+    "The stored model sha256:3bc5fe407abfa3794ae70aafd09a8057fcd115c40f5f2f00ada7420928f95b62 is read. Nothing is driven before the second signature."
   ],
   "table": [
-    "1X+ (channel 1): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
-    "2X+ (channel 2): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
-    "3X+ (channel 3): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
-    "4X+ (channel 4): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded.",
-    "5Z+ (channel 5): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
-    "6Z+ (channel 6): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
-    "7Z+ (channel 7): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
-    "8Z+ (channel 8): a drive. 1000 mV/V, range 10 V, Positive, SingleEnded.",
-    "9X+ (channel 9): no abort line. 100 mV/g, range 5000 g, Positive, SingleEnded."
+    "1X+ (channel 1): no abort line. 100 mV/g, range 5000 g, positive polarity, single-ended.",
+    "2X+ (channel 2): no abort line. 100 mV/g, range 5000 g, positive polarity, single-ended.",
+    "3X+ (channel 3): no abort line. 100 mV/g, range 5000 g, positive polarity, single-ended.",
+    "4X+ (channel 4): no abort line. 100 mV/g, range 5000 g, positive polarity, single-ended.",
+    "5Z+ (channel 5): a drive. 1000 mV/V, range 10 V, positive polarity, single-ended.",
+    "6Z+ (channel 6): a drive. 1000 mV/V, range 10 V, positive polarity, single-ended.",
+    "7Z+ (channel 7): a drive. 1000 mV/V, range 10 V, positive polarity, single-ended.",
+    "8Z+ (channel 8): a drive. 1000 mV/V, range 10 V, positive polarity, single-ended.",
+    "9X+ (channel 9): no abort line. 100 mV/g, range 5000 g, positive polarity, single-ended."
   ],
   "tests": [
     {

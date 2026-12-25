@@ -35,7 +35,14 @@ fn said(v: &Value) -> String {
         Value::Null => "none".to_owned(),
         Value::Bool(b) => if *b { "yes" } else { "no" }.to_owned(),
         Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), num),
-        Value::String(s) => s.replace('_', " "),
+        // The channel table's own names for these.
+        Value::String(s) => match s.as_str() {
+            "SingleEnded" => "single-ended".to_owned(),
+            "Iepe" => "IEPE".to_owned(),
+            "Positive" => "positive".to_owned(),
+            "Negative" => "negative".to_owned(),
+            _ => s.replace('_', " "),
+        },
         Value::Object(o) if o.contains_key("device_id") => {
             format!("{}/{}", said(&o["device_id"]), said(&v["channel"]))
         }
@@ -66,7 +73,7 @@ pub fn words(table: &Value) -> Vec<String> {
         };
         let unit = said(&r["units"]);
         let mut how = format!(
-            "{}: {ends}. {} mV/{unit}, range {} {unit}, {}, {}",
+            "{}: {ends}. {} mV/{unit}, range {} {unit}, {} polarity, {}",
             name(r),
             said(&r["sensitivity_mv_per_eu"]),
             said(&r["range"]),
@@ -125,7 +132,7 @@ mod tests {
     fn row(more: Value) -> Value {
         let mut r = json!({"channel": 1, "gauge": "1X+", "enabled": true, "role": "control",
                            "units": "g", "sensitivity_mv_per_eu": 100.0, "range": 50.0,
-                           "polarity": "positive", "interface": "single_ended",
+                           "polarity": "Positive", "interface": "SingleEnded",
                            "abort": {"accel_g": 40.0, "velocity_ips": null, "displacement_mil": null},
                            "physical": null, "limit": false});
         for (k, v) in more.as_object().unwrap() {
@@ -158,8 +165,8 @@ mod tests {
             (json!({"units": "in/s"}), "g and is in/s"),
             (json!({"sensitivity_mv_per_eu": 10.0}), "was 100 and is 10"),
             (json!({"range": 5.0}), "its range was 50 and is 5"),
-            (json!({"polarity": "negative"}), "positive and is negative"),
-            (json!({"interface": "iepe"}), "single ended and is iepe"),
+            (json!({"polarity": "Negative"}), "positive and is negative"),
+            (json!({"interface": "Iepe"}), "single-ended and is IEPE"),
             (
                 json!({"physical": {"device_id": "Dev1", "channel": "ai0"}}),
                 "none and is Dev1/ai0",
@@ -181,7 +188,9 @@ mod tests {
             .collect();
         keys.sort_unstable();
         let row = row(json!({}));
-        assert_eq!(row.as_object().unwrap().keys().collect::<Vec<_>>(), keys);
+        let mut held: Vec<&String> = row.as_object().unwrap().keys().collect();
+        held.sort_unstable();
+        assert_eq!(held, keys);
         assert!(changes(&was, &json!([]))[0].contains("no longer in the table"));
         assert!(changes(&json!([]), &was)[0].contains("is new"));
     }
@@ -195,8 +204,8 @@ mod tests {
         ]));
         assert_eq!(
             said[0],
-            "1X+ (channel 1): ends a run over acceleration 40 g. 100 mV/g, range 50 g, positive, \
-             single ended."
+            "1X+ (channel 1): ends a run over acceleration 40 g. 100 mV/g, range 50 g, \
+             positive polarity, single-ended."
         );
         assert!(said[1].contains("no abort line") && said[1].ends_with("It is off."));
         assert!(said[2].contains("a drive"));
