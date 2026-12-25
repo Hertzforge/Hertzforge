@@ -481,12 +481,11 @@ fn the_example_random_run_passes_with_its_limit_gauge() {
     let v = verdict_of(&golden("random"), json!({}));
     assert_eq!(v["verdict"], "pass", "{v:#}");
     assert_eq!(result(&v, LIMIT), "pass");
-    // Its log has two alarms at full level, each with its end: counted, and a failure only where
-    // none was allowed.
-    assert_eq!(v["alarms"], json!({"at_level": 2, "before": 0}));
+    // Its log has no alarm. `a_random_alarm_is_judged_by_when_it_ended` judges logs that do.
+    assert_eq!(v["alarms"], json!({"at_level": 0, "before": 0}));
     let v = verdict_of(&golden("random"), json!({"alarms": "none"}));
-    assert_eq!(v["verdict"], "fail", "{v:#}");
-    assert_eq!(result(&v, ALARM), "fail");
+    assert_eq!(v["verdict"], "pass", "{v:#}");
+    assert_eq!(result(&v, ALARM), "pass");
     assert_eq!(result(&v, LIMIT), "pass");
     // Half a second at full level is no whole average of 120 degrees of freedom.
     let v = verdict_of(&golden("random"), json!({"time_percent": 90}));
