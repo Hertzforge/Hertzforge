@@ -383,7 +383,7 @@ async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
 }
 
 /// A hold is in the service's register before the ledger is written, and does not wait for it:
-/// here another program keeps the model's folder for itself when the burst ends.
+/// here another service is writing the ledger when the burst ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hold_is_registered_before_the_ledger_is_written() {
     let b = Bench::new(&RANDOM, "first");
@@ -391,7 +391,7 @@ async fn a_hold_is_registered_before_the_ledger_is_written() {
     let mut c = b.service(&stored_model::moved(&b, "moved", 0.95)).await;
     c.done("model.load", b.load(&hash, "step")).await;
     start(&mut c).await;
-    let kept = std::fs::File::open(b.model().join("model.json")).unwrap();
+    let kept = std::fs::File::create(b.dir.join("models/bracket.ledger.lock")).unwrap();
     kept.lock().unwrap();
     c.done("model.check", json!({})).await;
     let began = std::time::Instant::now();

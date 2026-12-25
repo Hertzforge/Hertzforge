@@ -804,7 +804,10 @@ is reached by a link. It is one JSON object:
 reordered. `seq` counts from 1 with no gaps. A program that replaces a stored ledger first checks
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
-that is not the ledger's `model`.
+that is not the ledger's `model`. It is refused too while the folder holds another model, or a header
+that cannot be read. Two control services that check one model write one after the other: the one that
+writes holds a lock on the empty file `<folder>.ledger.lock`, which stays there and says nothing. No
+file of the model is ever locked, since on Windows a locked file cannot be read.
 
 **The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
 an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
