@@ -50,8 +50,20 @@ export const levelKind = (kind: string): string => KIND_WORDS[kind] ?? kind.repl
 export const testWords = (test: string): string =>
 	test === 'model_finder' ? 'Model Finder' : test.replace(/^mimo_/, 'MIMO ').replaceAll('_', ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Twr|Srs)\b/g, (w) => w.toUpperCase());
 
-export const changeWords = (c: ArticleModelChange | null): { f: string; z: string } =>
-	c ? { f: `${signed(c.f_hz, 2)} Hz (${signed(c.f_percent, 2)}%)`, z: `${signed(100 * c.damping_ratio, 2)}` } : { f: 'First', z: 'First' };
+export const changeWords = (c: ArticleModelChange | null): { f: string; least: string; z: string } =>
+	c
+		? {
+				f: c.changed === false ? 'None told' : `${signed(c.f_hz, 2)} Hz (${signed(c.f_percent, 2)}%)`,
+				least: c.told_percent === null ? 'Not stated' : `${Number(c.told_percent.toPrecision(2))}%`,
+				z: `${signed(100 * c.damping_ratio, 2)}`
+			}
+		: { f: 'First', least: '', z: 'First' };
+
+/** How far each resonance changed from the first level it was found at to the last. A change no larger than the readings can tell is named as none. */
+export function wholeWords(tracks: ArticleModelResonances['tracks']): string {
+	const said = tracks.flatMap(({ mode, whole: c }) => (c ? [`resonance ${mode} ${c.changed === false ? `no change told, from ${Number((c.told_percent ?? 0).toPrecision(2))}%` : `${signed(c.f_percent, 2)}%`}`] : []));
+	return said.length ? `From the first level to the last: ${said.join(', ')}.` : '';
+}
 
 export type TrackOf = 'frequency' | 'damping';
 

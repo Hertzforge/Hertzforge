@@ -93,8 +93,8 @@ def test_the_gauge_and_the_drive_are_the_ones_the_block_names():
 def test_the_resonances_are_a_row_a_level_with_the_change():
     table = built(held())[5]
     assert table['rows'] == [
-        ['1', '0', '-13.7', '96', 'First', '8.00', 'First'],
-        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', '8.50', '+0.50']]
+        ['1', '0', '-13.7', '96', 'First', '', '8.00', 'First'],
+        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', 'Not stated', '8.50', '+0.50']]
     assert table['headers'][-1] == 'Damping Change (Percentage Points)'
 
 

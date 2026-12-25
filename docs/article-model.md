@@ -75,7 +75,7 @@ number is finite. A member whose type is integer is written as one: `5`, not `5.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `format` | string | yes | `hertzforge-article-model/1`. The number after the slash is the major version |
-| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb`, otherwise `0` |
+| `format_minor` | integer | yes | The minor version, `0` or `1`. A writer states the lowest that has what the model holds: `1` when it has a `climb` or an `f_error_hz`, otherwise `0` |
 | `content_hash` | hash | yes | The model's name (The Content Hash, below) |
 | `binary` | object | yes | `file` (`model.bin`), `bytes` (its length) and `sha256` (the hash of its bytes) |
 | `convention` | string | yes | `G = E[X X^H] per line` |
@@ -268,8 +268,12 @@ same statistics.
 
 **The resonance table.** Each entry is `mode` (an integer from 1; the same number is the same
 resonance at every level; a level lists only the ones found in its own measurement and inside the
-band), `f_hz`, `damping_ratio` (a fraction of critical) and `peak_response`,
-one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
+band), `f_hz`, `damping_ratio` (a fraction of critical), `f_error_hz` (optional, minor
+version 1: one standard error of `f_hz`) and `peak_response`, one value per gauge or `null`. Model Finder reads every
+level the same way against the survey, and draws the error from the level's own frames: it reads
+the resonance again with an eighth of them left out in turn. Two levels tell a change of
+frequency when it is at least 4 times the root sum square of their errors. With no error in the
+table nothing says which changes are told. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
 was made; an empty one says no resonance was found. A model stored from a test or converted from an
@@ -759,6 +763,7 @@ these does not hold:
 - a `climb` is in a model of minor version 1 or later, every `level` in it is a random level, every
   `worst.channel` is a gauge, `error_db` has one value per control, `shaped` holds only 0 and 1, and
   every `burst` its exposure names is there;
+- an `f_error_hz` is in a model of minor version 1 or later, and is 0 or more;
 - a `closing_state` needs `surveys.closing`: `unchanged` when `closing_reading` is `current` on
   `surveys.gates`, `not_back` or `different` when it is not, and `not_judged` with either.
 
@@ -799,7 +804,7 @@ Anything else is a new **major** version: a member removed or made required, a c
 new value in a closed list such as `signal.kind`. A reader refuses a major version it does not
 know. The ledger follows the same rules under its own number, which is still 0.
 
-Minor version 1 added `climb`.
+Minor version 1 added `climb` and a resonance's `f_error_hz`.
 
 ### A Model Converted From a Saved Identification
 
@@ -1104,8 +1109,10 @@ From the top:
   lines on which a drive direction was carried from another level, and those with lines that have no
   response.
 - **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
-  found at, in frequency or in damping, and lists each step from one level to the next. A resonance that was not found at a level has no value there
-  and is listed as not found. A model
+  found at, in frequency or in damping, and lists each step from one level to the next. **Smallest
+  Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
+  be the reading and not the article. A model whose maker gave no errors says Not stated there. A
+  resonance that was not found at a level has no value there and is listed as not found. A model
   stored from a test may have no resonance table, and the page says so.
 - **Checks** is the ledger, oldest first: when each check was made and of what, its verdict, what it
   found, and what was done about it.

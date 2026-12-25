@@ -505,6 +505,11 @@ pub struct Resonance {
     /// A fraction of critical.
     pub damping_ratio: f64,
     pub peak_response: PerGauge,
+    /// One standard error of `f_hz`. Two levels tell a change when it is at least
+    /// [`TOLD_ERRORS`](crate::check::TOLD_ERRORS) times the two errors' root sum square.
+    /// Minor version 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub f_error_hz: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1034,6 +1039,12 @@ pub struct Place<'a> {
 }
 
 impl Header {
+    /// Whether any resonance says how fine its frequency was read.
+    pub(crate) fn has_errors(&self) -> bool {
+        let mut found = self.levels.iter().filter_map(|l| l.resonances.as_ref());
+        found.any(|t| t.iter().any(|r| r.f_error_hz.is_some()))
+    }
+
     /// The gauges: the rows that are not drives, in the order of the rows.
     pub fn gauges(&self) -> Vec<&ChannelRow> {
         self.rows(|r| r != Role::Drive)

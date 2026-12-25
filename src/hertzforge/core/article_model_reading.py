@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import itertools
+import math
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -171,26 +172,61 @@ def resonance_tracks(model: ArticleModel) -> dict[str, Any]:
     levels.sort(key=lambda row: (row['reached_db'] is None, row['reached_db'] or 0.0,
                                  row['level']))
     points: dict[int, list[dict[str, Any]]] = {}
+    first: dict[int, Mapping[str, Any]] = {}
+    read: dict[int, Mapping[str, Any]] = {}
     for row in levels:
         for found in model.levels[row['level']].get('resonances', ()):
-            held = points.setdefault(int(found['mode']), [])
+            mode = int(found['mode'])
+            held = points.setdefault(mode, [])
             held.append({'level': row['level'], 'reached_db': row['reached_db'],
                          'f_hz': found['f_hz'], 'damping_ratio': found['damping_ratio'],
-                         'change': _change(held[-1], found) if held else None})
+                         'change': _change(read[mode], found) if held else None})
+            first.setdefault(mode, found)
+            read[mode] = found
     searched = [row['level'] for row in levels if row['state'] != 'not_made']
     tracks = [{'mode': mode, 'points': held,
                'missing': [i for i in searched if i not in {p['level'] for p in held}],
-               'whole': _change(held[0], held[-1]) if len(held) > 1 else None}
+               'whole': _change(first[mode], read[mode]) if len(held) > 1 else None}
               for mode, held in points.items()]
     tracks.sort(key=lambda track: (track['points'][0]['f_hz'], track['mode']))
     return {'made': any(row['state'] != 'not_made' for row in levels), 'levels': levels,
             'tracks': tracks}
 
 
-def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, float]:
-    return {'f_hz': now['f_hz'] - before['f_hz'],
+#: A change of frequency is told when it is at least this many times the root sum square of
+#: the two standard errors. `TOLD_ERRORS` in the article model crate's `check.rs` is the same
+#: number, and gives the measurements it comes from.
+TOLD_ERRORS = 4.0
+
+
+def _change(before: Mapping[str, Any], now: Mapping[str, Any]) -> dict[str, Any]:
+    """The change between two readings of a resonance, the smallest they can tell, and whether
+    it is told. The last two are None when a reading does not give its error."""
+    change = now['f_hz'] - before['f_hz']
+    told_from = None
+    if 'f_error_hz' in before and 'f_error_hz' in now:
+        told_from = TOLD_ERRORS * math.hypot(before['f_error_hz'], now['f_error_hz'])
+    return {'f_hz': change,
             'f_percent': 100.0 * (now['f_hz'] / before['f_hz'] - 1.0),
+            'told_percent': None if told_from is None else 100.0 * told_from / before['f_hz'],
+            'changed': None if told_from is None else abs(change) >= told_from,
             'damping_ratio': now['damping_ratio'] - before['damping_ratio']}
+
+
+def whole_words(tracks: Mapping[str, Any]) -> str:
+    """How far each resonance changed from the first level it was found at to the last, in a
+    sentence. A change no larger than the readings can tell is named as none."""
+    said = []
+    for track in tracks['tracks']:
+        change = track['whole']
+        if change is None:
+            continue
+        name = f'resonance {track["mode"]}'
+        if change['changed'] is False:
+            said.append(f'{name} no change told, from {change["told_percent"]:.2g}%')
+        else:
+            said.append(f'{name} {change["f_percent"]:+.2f}%')
+    return f'From the first level to the last: {", ".join(said)}.' if said else ''
 
 
 # --- what the measurement cost ----------------------------------------------------

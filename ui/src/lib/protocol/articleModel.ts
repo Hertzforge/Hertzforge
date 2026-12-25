@@ -104,6 +104,10 @@ export interface ArticleModelLevels {
 export interface ArticleModelChange {
 	f_hz: number;
 	f_percent: number;
+	/** The smallest change of frequency the two levels can tell; null when the model does not say. */
+	told_percent: number | null;
+	/** Whether this change is at least that; null when the model does not say. */
+	changed: boolean | null;
 	damping_ratio: number;
 }
 

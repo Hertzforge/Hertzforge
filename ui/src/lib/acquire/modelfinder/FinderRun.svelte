@@ -24,7 +24,7 @@
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
 	import type { FinderLeftOut } from '$lib/protocol/modelFinder';
-	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
+	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, isTold, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -215,8 +215,8 @@
 							<div class="aq-head"><h2 id="mf-res-t">Resonances</h2></div>
 							<div class="wide">
 								<table class="aq-table" data-testid="mf-resonances">
-									<thead><tr><th class="num">Survey (Hz)</th><th class="num">Now (Hz)</th><th class="num">Change</th><th class="num">Damping (%)</th><th>At</th></tr></thead>
-									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{percentChange(r.change_percent)}</td><td class="num">{damping(r.survey_damping_percent, r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
+									<thead><tr><th class="num">Survey (Hz)</th><th class="num">Now (Hz)</th><th class="num">Change</th><th class="num">Smallest Change Told</th><th class="num">Damping (%)</th><th>At</th></tr></thead>
+									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.level_db === null ? '' : isTold(r) ? percentChange(r.change_percent) : 'None told'}</td><td class="num">{r.told_percent === null ? '' : `${Number(r.told_percent.toPrecision(2))}%`}</td><td class="num">{damping(r.survey_damping_percent, r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
 								</table>
 							</div>
 						</section>

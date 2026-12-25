@@ -270,6 +270,8 @@ export interface FinderResonance {
 	hz: number;
 	level_db: number | null;
 	change_percent: number;
+	/** The smallest change the two readings can tell; null when no level but the survey has it. */
+	told_percent: number | null;
 	survey_damping_percent: number;
 	damping_percent: number;
 	/** Only the levels it was found at. */
