@@ -557,6 +557,36 @@ fn jumps(gain: f64, peak_v: f64) -> Case {
     c
 }
 
+/// Every resonance of this lightly damped structure goes 5 percent up at once near the top,
+/// and with it 11.5 dB of the power at its one gauge, which a few lines carry.
+#[test]
+fn a_resonance_that_jumps_at_a_lone_gauge_is_not_called_a_gauge_that_fell() {
+    let r = Recipe {
+        modes: 6,
+        seed: 15130,
+        ..recipe(Family::JumpUpLight)
+    };
+    let c = Case::new(r, Grid::study());
+    let mut cfg = c.config();
+    let watch = cfg.protections.measured_limit.as_mut().unwrap();
+    (watch.quick_db, watch.frame_db) = (Some(3.0), Some(5.0));
+    let mut f = c.finder(cfg);
+    run(&mut f);
+    let mut holds = Vec::new();
+    while let FinderState::Held(hold) = f.state().clone() {
+        holds.push(hold);
+        if f.ending().is_some() {
+            break;
+        }
+        f.continue_with("the change is real").unwrap();
+        run(&mut f);
+    }
+    let abrupt = |h: &Hold| matches!(h, Hold::Abrupt(_));
+    assert!(holds.iter().any(abrupt), "{holds:?}");
+    let fell = |h: &Hold| matches!(h, Hold::GaugeFell(_));
+    assert!(!holds.iter().any(fell), "{holds:?}");
+}
+
 #[test]
 fn a_burst_is_cut_when_the_measured_response_passes_the_reference() {
     // The last level's entry is played at up to 0.53 V rms and its level at 0.75, so the
@@ -2277,4 +2307,61 @@ fn the_drives_of_a_burst_fall_before_the_outputs_are_stopped() {
             BurstOutcome::Cut { .. }
         ]
     ));
+}
+
+/// A burst that was cut with less than half a frame length left is read for one more, and
+/// one that was stopped there lost the cut.
+#[test]
+fn a_stop_right_after_a_cut_in_a_burst_leaves_its_hold() {
+    // Where in its frame length a cut comes is the drive's doing: look until one is late.
+    let steps_to = |f: &mut ModelFinder, done: &dyn Fn(&ModelFinder) -> bool| {
+        let mut steps = 0;
+        while !done(f) && !f.idle() {
+            f.step(1.7e9).unwrap();
+            steps += 1;
+        }
+        steps
+    };
+    let cut = |f: &ModelFinder| {
+        let last = f.bursts().last();
+        last.is_some_and(|b| matches!(b.outcome, BurstOutcome::Cut { .. }))
+    };
+    for k in 0..40 {
+        let c = jumps(20.0, 0.4 + 0.03 * f64::from(k));
+        let mut whole = c.finder(c.config());
+        let steps = steps_to(&mut whole, &cut);
+        if !cut(&whole) {
+            continue;
+        }
+        let mut f = c.finder(c.config());
+        for _ in 1..steps {
+            f.step(1.7e9).unwrap();
+        }
+        f.drive_ramp().unwrap().request_stop();
+        run(&mut f);
+        assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
+        if cut(&f) {
+            let hold = f.decided().map(|d| &d.hold);
+            assert!(matches!(hold, Some(Hold::BurstOverLimit(_))), "{hold:?}");
+            return;
+        }
+    }
+    panic!("no stop came right after a cut");
+}
+
+/// A stop or an abort asked for after a trip does not take its place.
+#[test]
+fn what_ended_the_run_first_stays_what_ended_it() {
+    let c = case(Family::Unchanged);
+    let mut f = c.finder(c.config());
+    while f.bursts().is_empty() || f.playing_at().is_none() {
+        f.step(1.7e9).unwrap();
+    }
+    f.step(1.7e9).unwrap();
+    f.abort("a protection");
+    let trip = f.state().clone();
+    assert!(matches!(trip, FinderState::Aborted(_)));
+    f.drive_ramp().unwrap().request_stop();
+    f.abort("abort asked");
+    assert_eq!(*f.state(), trip, "what ended the run first stays");
 }

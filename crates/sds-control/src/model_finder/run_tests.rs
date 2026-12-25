@@ -5,13 +5,16 @@ use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
 use super::view;
+use crate::mimo::holds::{channels_on, Holds};
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
+use hertzforge_article_model::holds::Held;
 use hertzforge_article_model::ledger::Verdict;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
+use hertzforge_model_finder::Trip;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -1335,4 +1338,437 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
         .map(|r| r["by_level"].as_array().unwrap().len())
         .sum();
     assert_eq!(shown, levels.iter().map(modes).sum::<usize>());
+}
+
+// ---- a hold that is decided stays ---------------------------------------------------------
+
+/// The holds that are open on the bench's channels.
+fn open_holds(b: &Bench) -> Vec<Held> {
+    let channels = channels_on(b.run.wire.first(), &b.run.table, "sim", "");
+    Holds::on(&b.dir.0, channels).met(None).open
+}
+
+/// The next run on the same channels waits for a person before it drives.
+fn next_run_waits(b: &Bench, name: &str) {
+    let next = Bench::new(name, configuration(), |_| Box::new(|_, _| {}));
+    let mut ctx = next.arm_context();
+    ctx.data_root = b.dir.0.clone();
+    next.run.arm(ctx).unwrap();
+    next.run.start("Test".into()).unwrap();
+    let v = next.until("held");
+    assert_eq!(v["hold"]["what"], "earlier_hold", "{}", v["hold"]);
+    assert_eq!(v["exposure"]["driven_s"].as_f64().unwrap_or(0.0), 0.0);
+    next.run.end("aborted", "Test");
+    ended(&next.run);
+}
+
+/// Raise the limit gauge once `at` says so, from a sample count into it, and run `then` in
+/// a read while the drives come down for it.
+fn cut_then(
+    at: impl Fn(&Value) -> bool + Send + 'static,
+    from: usize,
+    then: impl Fn(&FinderRun) + Send + 'static,
+) -> impl FnOnce(&Arc<FinderRun>) -> Act {
+    move |run| {
+        let run = Arc::downgrade(run);
+        let (mut since, mut most, mut done) = (0, 0f32, false);
+        Box::new(move |seen, x| {
+            let Some(run) = run.upgrade() else { return };
+            if done || !at(&run.view().json) {
+                return;
+            }
+            let drive = *seen.drive.lock().unwrap();
+            most = most.max(drive);
+            since += x.len() / 2;
+            if since < from {
+                return;
+            }
+            x.chunks_mut(2).for_each(|c| c[1] *= 300.0);
+            if most > 0.0 && drive < 0.3 * most {
+                done = true;
+                then(&run);
+            }
+        })
+    }
+}
+
+/// Runs that are cut from each of several places in a frame length, with `then` as the drives
+/// come down. Every one leaves its hold, and some of them end before a person was waited for.
+fn cut_everywhere(
+    name: &str,
+    config: impl Fn() -> Value,
+    at: impl Fn(&Value) -> bool + Copy + Send + 'static,
+    then: impl Fn(&FinderRun) + Copy + Send + 'static,
+    look: impl Fn(&Value),
+) -> Option<Bench> {
+    let mut before_a_person = None;
+    for from in 8..14 {
+        let name = format!("{name}-{from}");
+        let act = cut_then(at, from * N_PTS / 2, then);
+        let b = Bench::started(&name, config(), act);
+        let due = Instant::now() + Duration::from_secs(60);
+        while !matches!(b.run.view().state, "held" | "finished") {
+            assert!(Instant::now() < due, "{name}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // The hold came first.
+        b.run.end("aborted", "Test");
+        let v = ended(&b.run);
+        assert_eq!(open_holds(&b).len(), 1, "{name}: {}", v["end"]);
+        let said = v["end"]["message"].as_str().unwrap();
+        assert!(said.contains("The hold stays open"), "{name}: {said}");
+        assert!(b.log().contains("\"kind\":\"hold\""), "{name}");
+        if b.log().contains("held as the run ended") {
+            assert!(said.contains("over its limit"), "{name}: {said}");
+            look(&v);
+            before_a_person = Some(b);
+        }
+    }
+    before_a_person
+}
+
+/// A person who sees an over-test and presses Stop: the drives are down already, and the
+/// hold was lost while the article rang down.
+#[test]
+fn a_stop_while_a_cut_survey_rings_down_leaves_its_hold() {
+    let closing = |v: &Value| v["part"] == "closing_survey";
+    let stop = |run: &FinderRun| run.end(OPERATOR_STOP, "Test");
+    let abort = |run: &FinderRun| run.end("aborted", "Test");
+    let of = |how: &'static str| move |v: &Value| assert_eq!(v["end"]["outcome"], how);
+    let b = cut_everywhere(
+        "ringing-stop",
+        configuration,
+        closing,
+        stop,
+        of(OPERATOR_STOP),
+    );
+    next_run_waits(&b.expect("one ended before its hold"), "ringing-stop-next");
+    let b = cut_everywhere(
+        "ringing-abort",
+        configuration,
+        closing,
+        abort,
+        of("aborted"),
+    );
+    next_run_waits(&b.expect("one ended before its hold"), "ringing-abort-next");
+}
+
+/// The same in a burst.
+#[test]
+fn a_stop_after_a_cut_burst_leaves_its_hold() {
+    let climbing =
+        |v: &Value| v["part"] == "climb" && v["bursts"].as_array().is_some_and(|b| b.len() == 1);
+    let stop = |run: &FinderRun| run.end(OPERATOR_STOP, "Test");
+    let abort = |run: &FinderRun| run.end("aborted", "Test");
+    let cut = |v: &Value| {
+        let last = &v["bursts"].as_array().unwrap().last().unwrap()["outcome"];
+        assert_eq!(last["what"], "cut", "{last}");
+    };
+    cut_everywhere("cut-burst-stop", configuration, climbing, stop, cut);
+    cut_everywhere("cut-burst-abort", configuration, climbing, abort, cut);
+}
+
+/// The record's failure ends the run, and it was looked at before the hold was.
+#[test]
+fn a_record_that_fails_with_the_hold_does_not_lose_it() {
+    let climbing =
+        |v: &Value| v["part"] == "climb" && v["bursts"].as_array().is_some_and(|b| b.len() == 1);
+    let gone = |run: &FinderRun| {
+        let folder = run.view().json["record"]["folder"].clone();
+        std::fs::remove_dir_all(folder.as_str().unwrap()).unwrap();
+        // The step goes on once the run can know.
+        let end = Instant::now() + Duration::from_secs(20);
+        while run.view().json["record"]["problem"].is_null() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let b = cut_everywhere("lost-with-hold", configuration, climbing, gone, |v| {
+        assert_eq!(v["end"]["outcome"], "failed", "{}", v["end"]);
+        assert_eq!(v["end"]["reason"], "record_incomplete", "{}", v["end"]);
+    });
+    next_run_waits(
+        &b.expect("one ended before its hold"),
+        "lost-with-hold-next",
+    );
+}
+
+/// A register that takes nothing: the run says so, and no run is armed until it can and a
+/// person has answered.
+#[test]
+fn a_hold_the_register_can_not_take_refuses_every_run() {
+    let closing = |v: &Value| v["part"] == "closing_survey";
+    let of = format!("sds-finder-{}-no-register", std::process::id());
+    let folder = std::env::temp_dir().join(of).join("model_holds");
+    // It breaks while the run drives.
+    let broken = folder.clone();
+    let stop = move |run: &FinderRun| {
+        let _ = std::fs::remove_dir_all(&broken);
+        std::fs::write(&broken, "not a folder").unwrap();
+        run.end(OPERATOR_STOP, "Test");
+    };
+    let act = cut_then(closing, 8 * N_PTS, stop);
+    let b = Bench::started("no-register", configuration(), act);
+    assert_eq!(b.dir.0.join("model_holds"), folder);
+    let v = b.until("finished");
+    let said = v["end"]["message"].as_str().unwrap();
+    assert!(said.contains("could not be written"), "{said}");
+    let next = Bench::new("no-register-next", configuration(), |_| Box::new(|_, _| {}));
+    let mut ctx = next.arm_context();
+    ctx.data_root = b.dir.0.clone();
+    let refused = next.run.arm(ctx).unwrap_err();
+    assert_eq!(refused.reason, Some("model_hold_not_recorded"));
+    std::fs::remove_file(&folder).unwrap();
+    next_run_waits(&b, "no-register-after");
+}
+
+/// A run whose ending breaks down has kept its hold before.
+#[test]
+fn a_hold_is_kept_by_a_run_whose_ending_breaks_down() {
+    let closing = |v: &Value| v["part"] == "closing_survey";
+    let act = cut_then(closing, 8 * N_PTS, |run| run.end(OPERATOR_STOP, "Test"));
+    let b = Bench::new("broken-with-hold", configuration(), act);
+    *b.run.ending.lock().unwrap() = Some(|| panic!("a fault of the test's own"));
+    b.run.arm(b.arm_context()).unwrap();
+    b.run.start("Test".into()).unwrap();
+    ended(&b.run);
+    assert_eq!(open_holds(&b).len(), 1);
+}
+
+/// A survey taken again that is cut holds the next run as any other.
+#[test]
+fn a_survey_taken_again_that_is_cut_leaves_a_hold() {
+    let (b, _) = different_at_the_end("again-cut");
+    assert_eq!(open_holds(&b).len(), 0);
+    put_around(
+        &b,
+        Box::new(|_, x| x.chunks_mut(2).for_each(|c| c[1] *= 300.0)),
+    );
+    survey_again(&b).unwrap();
+    let v = b.until("finished");
+    assert_eq!(open_holds(&b).len(), 1, "{}", v["closing"]);
+    let said = v["closing"]["again"][0]["message"].as_str().unwrap();
+    assert!(said.contains("The hold stays open"), "{said}");
+}
+
+// ---- a gauge that falls ---------------------------------------------------------------------
+
+/// Gauge `k` times `by` once for each burst that has ended from the second on, or only once.
+fn falling(k: usize, by: f32, every: bool) -> impl FnOnce(&Arc<FinderRun>) -> Act {
+    move |run| {
+        let run = Arc::downgrade(run);
+        Box::new(move |_, x| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            let ended = v.json["bursts"].as_array().map_or(0, Vec::len);
+            if ended >= 2 {
+                let gain = if every { by.powi(ended as i32 - 1) } else { by };
+                x.chunks_mut(2).for_each(|c| c[k] *= gain);
+            }
+        })
+    }
+}
+
+fn long_climb(limit: bool) -> Value {
+    let mut c = configuration();
+    c["levels"]["ladder_db"] = json!([-18, -15, -12, -9, -6, -3, 0]);
+    if !limit {
+        c["channels"]["limits"] = json!([]);
+    }
+    c
+}
+
+/// Seconds at the ceiling the first `n` bursts were counted as.
+fn counted(v: &Value, n: usize) -> f64 {
+    let all = v["bursts"].as_array().unwrap();
+    all[..n]
+        .iter()
+        .map(|b| b["ceiling_s"].as_f64().unwrap())
+        .sum()
+}
+
+/// The climb went on with every burst driven harder to make up for the gauge, and counted
+/// less exposure for it.
+#[test]
+fn a_control_gauge_that_falls_holds_before_a_higher_level() {
+    let sound = Bench::started("control-sound", long_climb(true), |_| Box::new(|_, _| {}));
+    let sound = sound.until("finished");
+    assert_eq!(sound["bursts"].as_array().unwrap().len(), 7);
+    for (by, every, bursts) in [(0.1, false, 3), (0.0, false, 3), (0.35, true, 4)] {
+        for limit in [true, false] {
+            let name = format!("control-{by}-{limit}");
+            let b = Bench::started(&name, long_climb(limit), falling(0, by, every));
+            let v = b.until("held");
+            assert_eq!(v["hold"]["what"], "control_gauge", "{name}: {}", v["hold"]);
+            let said = v["hold"]["reasons"][0].as_str().unwrap();
+            assert!(said.starts_with("Control gauge 1 read "), "{said}");
+            assert_eq!(
+                said.contains("the opening survey predicts"),
+                every,
+                "{said}"
+            );
+            assert_eq!(v["bursts"].as_array().unwrap().len(), bursts, "{name}");
+            let (now, was) = (counted(&v, bursts), counted(&sound, bursts));
+            assert!(now > 0.9 * was, "{name}: {now} against {was}");
+            assert!(v["bursts"][bursts - 1]["level"].is_null(), "{name}");
+            b.run
+                .release(Release::Continue, "The gauge came off".into(), "A".into())
+                .unwrap();
+            let v = b.until("finished");
+            assert_eq!(v["bursts"].as_array().unwrap().len(), bursts);
+            assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
+            assert_eq!(v["end"]["reason"], "control_gauge");
+            assert_eq!(
+                v["closing"]["set_aside"][0]["channel"], 1,
+                "{}",
+                v["closing"]
+            );
+            assert!(b.log().contains("not counted from control gauge 1"));
+        }
+    }
+}
+
+/// Under the margin at every step, and far past it in all.
+#[test]
+fn a_limit_gauge_that_falls_a_little_at_every_burst_holds() {
+    let b = Bench::started("creeping", long_climb(true), falling(1, 0.35, true));
+    let v = b.until("held");
+    assert_eq!(v["hold"]["what"], "limit_gauge", "{}", v["hold"]);
+    assert_eq!(v["bursts"].as_array().unwrap().len(), 4);
+    let said = v["hold"]["reasons"][0].as_str().unwrap();
+    assert!(said.contains("the opening survey predicts"), "{said}");
+    b.run.end("aborted", "Test");
+    ended(&b.run);
+}
+
+/// When every gauge falls together it is the article, and no gauge is named for it.
+#[test]
+fn an_article_that_answers_less_is_not_called_a_gauge_fault() {
+    let less = |_: &Seen, x: &mut [f32]| x.iter_mut().for_each(|v| *v *= 0.25);
+    let b = Bench::started("all-fall", long_climb(false), once_climbed(2, less));
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let v = b.run.view();
+        assert_ne!(
+            v.json["hold"]["what"], "control_gauge",
+            "{}",
+            v.json["hold"]
+        );
+        match v.state {
+            "held" => drop(b.run.release(Release::Continue, "Go on".into(), "A".into())),
+            "finished" => break,
+            _ => {}
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A burst stopped before its end shows a fallen gauge as well: the next run would take it
+/// for sound.
+#[test]
+fn a_burst_stopped_on_a_fallen_gauge_holds_the_next_run() {
+    let b = Bench::started("stopped-fallen", long_climb(true), |run| {
+        let run = Arc::downgrade(run);
+        let mut heard = 0;
+        Box::new(move |_, x| {
+            let Some(run) = run.upgrade() else { return };
+            let v = run.view();
+            if v.json["bursts"].as_array().map_or(0, Vec::len) >= 2 {
+                x.chunks_mut(2).for_each(|c| c[0] *= 0.1);
+                heard += x.len() / 2;
+                if heard > 26 * N_PTS {
+                    run.end(OPERATOR_STOP, "Test");
+                }
+            }
+        })
+    });
+    let v = b.until("finished");
+    assert_eq!(v["end"]["outcome"], OPERATOR_STOP, "{}", v["end"]);
+    assert_eq!(v["bursts"][2]["outcome"]["what"], "stopped");
+    assert_eq!(open_holds(&b).len(), 1, "{}", v["end"]);
+}
+
+/// The margin by its older name, and both names at once.
+#[test]
+fn the_margin_has_an_older_name() {
+    let found = |levels: Value| {
+        let mut c = configuration();
+        for (k, v) in levels.as_object().unwrap() {
+            c["levels"][k] = v.clone();
+        }
+        let (w, r) = config::parse(&c, &table(), "sim", &|_: &str| None).unwrap();
+        (w.levels.gauge_drop_db, r.errors.len())
+    };
+    assert_eq!(found(json!({"limit_gauge_drop_db": 5})), (5.0, 0));
+    assert_eq!(found(json!({"gauge_drop_db": 5})), (5.0, 0));
+    assert_eq!(
+        found(json!({"gauge_drop_db": 5, "limit_gauge_drop_db": 5})).1,
+        0
+    );
+    assert_eq!(
+        found(json!({"gauge_drop_db": 5, "limit_gauge_drop_db": 9})).1,
+        1
+    );
+    assert_eq!(found(json!({"gauge_drop_db": 25})).1, 1);
+}
+
+/// A hold is on the terminal: numbering the table's rows anew led round it.
+#[test]
+fn a_hold_is_met_after_the_rows_are_numbered_anew() {
+    let named = |table: &ChannelTable, by: u32| {
+        let mut c = configuration();
+        for list in ["controls", "drives", "limits"] {
+            for row in c["channels"][list].as_array_mut().unwrap() {
+                row["channel"] = json!(row["channel"].as_u64().unwrap() + u64::from(by));
+            }
+        }
+        let (w, _) = config::parse(&c, table, "sim", &|_: &str| None).unwrap();
+        channels_on(w.first(), table, "sim", "")
+    };
+    let was = table();
+    let mut now = table();
+    now.channels.iter_mut().for_each(|c| c.index += 10);
+    let (was, now) = (named(&was, 0), named(&now, 10));
+    for of in ["input 0", "input 1", "output 0"] {
+        let name = format!("sim  {of}");
+        assert!(
+            was.contains(&name) && now.contains(&name),
+            "{was:?} {now:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stop_or_an_abort_does_not_hide_a_trip() {
+    // The station fails in the block a stop is asked for in.
+    let b = Bench::started("stop-and-fault", configuration(), |run| {
+        let run = Arc::downgrade(run);
+        let mut asked = false;
+        let mut climbing = 0;
+        Box::new(move |seen: &Seen, _: &mut [f32]| {
+            let Some(run) = run.upgrade() else { return };
+            if part(&run).as_deref() == Some("climb") {
+                climbing += 1;
+            }
+            if climbing > 40 && !asked {
+                asked = true;
+                run.end(OPERATOR_STOP, "Test");
+                seen.fault.store(true, Ordering::SeqCst);
+            }
+        })
+    });
+    let v = b.until("finished");
+    assert_eq!(v["end"]["outcome"], "tripped", "{}", v["end"]);
+    // An abort reaches the engine as its station's fault. A protection's own trip is not one.
+    let b = Bench::started("abort-and-trip", configuration(), |_| Box::new(|_, _| {}));
+    b.run.end("aborted", "Test");
+    ended(&b.run);
+    let own = Trip::DriveRms {
+        channel: 101,
+        rms_v: 2.0,
+        limit_v: 1.0,
+    };
+    assert_eq!(b.run.trip_end(&own).outcome, "tripped");
+    let station = Trip::Station("emergency stop".into());
+    assert_eq!(b.run.trip_end(&station).outcome, "aborted");
 }

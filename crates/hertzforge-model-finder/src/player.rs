@@ -307,6 +307,11 @@ impl Player {
             watch.know(known);
         }
     }
+    /// The excess the watch inside a frame length met since the drives came on.
+    pub fn excess(&self) -> Option<Excess> {
+        self.inside.as_ref().and_then(|w| held(w).excess())
+    }
+
     /// Whether the run has that watch.
     pub fn watches_inside(&self) -> bool {
         self.inside.is_some()
@@ -422,7 +427,7 @@ impl Player {
             mean_square: responses.iter().map(|r| mean_square(r)).collect(),
             seconds: driven as f64 / self.lc.fs_hz,
             overloads: self.overloaded(&seg),
-            excess: self.inside.as_ref().and_then(|w| held(w).excess()),
+            excess: self.excess(),
             responses,
             drives,
         })

@@ -507,7 +507,7 @@ impl Writer<'_> {
                 Some(Ending::Refused(_)) => ClimbEnd::Refused,
                 Some(
                     Ending::FarOver(_)
-                    | Ending::LimitGauge(_)
+                    | Ending::GaugeFell(_)
                     | Ending::EndedAtHold
                     | Ending::Stopped
                     | Ending::Failed(_),

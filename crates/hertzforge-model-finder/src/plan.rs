@@ -262,10 +262,10 @@ fn weakened(cfg: &FinderConfig) -> Vec<String> {
         usual.growth_cap_db,
     );
     over(
-        "The drop a limit gauge may show",
+        "The drop a gauge may show",
         " dB",
-        cfg.limit_gauge_drop_db,
-        usual.limit_gauge_drop_db,
+        cfg.gauge_drop_db,
+        usual.gauge_drop_db,
     );
     over("The ceiling", "", cfg.ceiling_share, usual.ceiling_share);
     let (n, w) = (&cfg.bands, &usual.bands);

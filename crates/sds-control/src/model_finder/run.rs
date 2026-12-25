@@ -31,8 +31,8 @@ use hertzforge_article_model::ledger::{
 };
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_model_finder::{
-    refusal, words, BurstRefusal, Ending, FinderError, FinderState, Hold, ModelFinder, Prediction,
-    Refusal, Stated, StoppedAt, Trip,
+    refusal, words, BurstRefusal, Decided, Ending, FinderError, FinderState, Hold, ModelFinder,
+    Prediction, Refusal, Stated, StoppedAt, Trip,
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
@@ -736,14 +736,18 @@ impl FinderRun {
             finder,
             status: record.status(),
             record,
-            folder,
             streams: streams_off.is_none(),
             lost: None,
             on_setup,
-            holds: Holds::of_finder(&ctx.data_root, &run_uid, channels),
             left_open: false,
-            run_uid,
-            stated,
+            entered: None,
+            told: false,
+            origin: Origin {
+                holds: Holds::of_finder(&ctx.data_root, &run_uid, channels),
+                folder,
+                run_uid,
+                stated,
+            },
             speed: ctx.sim_speed,
             bursts: Vec::new(),
             released: Vec::new(),
@@ -815,6 +819,8 @@ impl FinderRun {
             }
             let (began, frame) = (Instant::now(), self.frame());
             let stepped = live.finder.step(now_unix()).map(|_| ());
+            // Before anything that can end the run is looked at.
+            self.enter_hold(live);
             self.keep(live);
             if let Err(e) = stepped {
                 live.finder.abort("the run could not go on");
@@ -829,16 +835,7 @@ impl FinderRun {
                     return self.done(live, &ending);
                 }
                 FinderState::Aborted(trip) => {
-                    return match self.requested() {
-                        Some(r) if r.outcome == "aborted" => aborted_end(&r),
-                        _ => {
-                            if let Trip::Station(all) = trip {
-                                self.shared
-                                    .add_log("note", format!("the station's fault: {all}"));
-                            }
-                            End::new("tripped", trip_words(trip), true)
-                        }
-                    }
+                    return self.trip_end(trip);
                 }
                 FinderState::Held(_) => {}
                 _ => {
@@ -891,31 +888,54 @@ impl FinderRun {
     /// Wait at `hold` for a person. `None`: go on.
     fn held(&self, live: &mut Live, hold: &Hold, cmds: &mpsc::Receiver<Cmd>) -> Option<End> {
         let words = view::hold_words(&self.facts, hold);
-        let part = self.part_held(live, hold);
+        let part = live.finder.decided().map_or("climb", |d| part_at(&d.at));
         let mut actions = vec![Release::Continue];
         // Ending the climb needs a climb to end and a model to store.
         if live.finder.opening().len() == 2 && live.finder.ending().is_none() {
             actions.push(Release::EndClimb);
         }
-        // Kept before a person is waited for: the service may end first.
-        let held = self.to_register(live, hold, part, &words);
-        if let Err(why) = live.holds.raise(held) {
+        // It is in the register by now: a run can end before a person is waited for.
+        self.enter_hold(live);
+        self.wait_held(live, words, part, &actions, cmds)
+    }
+
+    /// Put the hold the engine has decided on in the service's register, once, whatever else
+    /// has become of the run or of its record.
+    fn enter_hold(&self, live: &mut Live) {
+        let Some(d) = live.finder.decided().cloned() else {
+            return;
+        };
+        if live.entered.as_ref() == Some(&d) {
+            return;
+        }
+        self.raise(&live.origin, &d);
+        live.entered = Some(d);
+        live.left_open = true;
+    }
+
+    fn raise(&self, of: &Origin, d: &Decided) {
+        let held = self.to_register(of, d);
+        if let Err(why) = of.holds.raise(held) {
             self.shared.add_log(
                 "note",
                 format!("the hold is not in the service's register of holds yet: {why}"),
             );
         }
-        self.wait_held(live, words, part, &actions, cmds)
     }
 
-    /// `hold` as the service's register keeps it, for every start on these channels to meet.
-    fn to_register(
-        &self,
-        live: &Live,
-        hold: &Hold,
-        part: &str,
-        (_, message, reasons): &HoldWords,
-    ) -> Held {
+    /// What is said of a hold that was entered on `of` when nobody waited at it.
+    fn hold_said(&self, d: &Decided) -> String {
+        let (_, message, reasons) = view::hold_words(&self.facts, &d.hold);
+        let first = message.split(". ").next().unwrap_or(&message);
+        let first = first.trim_end_matches('.');
+        format!("A hold was raised: {first}. {}", reasons.join(" "))
+    }
+
+    /// A hold as the service's register keeps it, for every start on its channels to meet.
+    fn to_register(&self, of: &Origin, d: &Decided) -> Held {
+        let hold = &d.hold;
+        let part = part_at(&d.at);
+        let (_, message, reasons) = &view::hold_words(&self.facts, hold);
         let first = message.split(". ").next().unwrap_or(message);
         let why = std::iter::once(first).chain(reasons.iter().map(String::as_str));
         let why: Vec<&str> = why.map(|w| w.trim_end_matches('.')).collect();
@@ -925,29 +945,29 @@ impl FinderRun {
         }
         Held {
             model: String::new(),
-            folder: live.folder.display().to_string(),
+            folder: of.folder.display().to_string(),
             seq: None,
-            channels: live.holds.channels.clone(),
+            channels: of.holds.channels.clone(),
             open: true,
             entry: Entry {
                 seq: 0,
                 time: Time {
                     unix: now_unix(),
-                    utc_offset_s: live.stated.measured.utc_offset_s,
+                    utc_offset_s: of.stated.measured.utc_offset_s,
                 },
                 kind: match part {
                     "opening_survey_1" | "opening_survey_2" => CheckKind::OpeningRepeat,
                     "closing_survey" => CheckKind::Closing,
                     _ => CheckKind::BeforeTest,
                 },
-                source: live.stated.source,
+                source: of.stated.source,
                 run: SourceRun {
-                    run_uid: live.run_uid.clone(),
+                    run_uid: of.run_uid.clone(),
                     test: FINDER.into(),
                     folder: None,
                 },
                 checked: Checked {
-                    unit_serial: live.stated.unit.as_ref().map(|u| u.serial.clone()),
+                    unit_serial: of.stated.unit.as_ref().map(|u| u.serial.clone()),
                     setup_sha256: String::new(),
                 },
                 declared_by: None,
@@ -963,10 +983,11 @@ impl FinderRun {
                 },
                 verdict: match hold {
                     Hold::Abrupt(_) | Hold::NotRepeatable | Hold::FarOver(_) => Verdict::Changed,
-                    Hold::LimitGauge(_) | Hold::Overloaded(_) => Verdict::NotJudgedSetup,
-                    Hold::NotJudged(_) | Hold::NotReached { .. } | Hold::SurveyOverLimit(_) => {
-                        Verdict::NotJudgedBurst
-                    }
+                    Hold::GaugeFell(_) | Hold::Overloaded(_) => Verdict::NotJudgedSetup,
+                    Hold::NotJudged(_)
+                    | Hold::NotReached { .. }
+                    | Hold::SurveyOverLimit(_)
+                    | Hold::BurstOverLimit(_) => Verdict::NotJudgedBurst,
                 },
                 sorting: Vec::new(),
                 extent: None,
@@ -1007,8 +1028,12 @@ impl FinderRun {
         let why = format!("{message} {}", reasons.join(" "));
         *lock(&self.hold) = Some((what, why.trim_end().to_owned()));
         live.left_open = true;
+        live.told = true;
         let end = self.wait_at(live, what, actions, cmds);
         live.left_open = end.is_some();
+        if end.is_none() {
+            (live.entered, live.told) = (None, false);
+        }
         *lock(&self.hold) = None;
         end
     }
@@ -1049,10 +1074,14 @@ impl FinderRun {
                         by: by.clone(),
                         reason: reason.trim().to_owned(),
                         unix: now_unix(),
-                        folder: live.folder.display().to_string(),
-                        run_uid: live.run_uid.clone(),
+                        folder: live.origin.folder.display().to_string(),
+                        run_uid: live.origin.run_uid.clone(),
                     };
-                    let of = if earlier { &live.on_setup } else { &live.holds };
+                    let of = if earlier {
+                        &live.on_setup
+                    } else {
+                        &live.origin.holds
+                    };
                     let before = match of.close(Vec::new(), answer) {
                         Ok(before) => before,
                         Err(e) => {
@@ -1126,12 +1155,18 @@ impl FinderRun {
         live.lost.is_some()
     }
 
-    fn part_held(&self, live: &Live, hold: &Hold) -> &'static str {
-        match (hold, live.finder.opening().len()) {
-            (Hold::NotRepeatable, _) | (_, 1) => "opening_survey_2",
-            (_, 0) => "opening_survey_1",
-            _ if live.finder.ending().is_some() => "closing_survey",
-            _ => "climb",
+    /// The end of a run that a trip ended, whoever asked for an end as well. An abort asked
+    /// for reaches the engine as a trip of its station; a protection of the engine's own is
+    /// never one.
+    pub(super) fn trip_end(&self, trip: &Trip) -> End {
+        let own = matches!(trip, Trip::Kinematic { .. } | Trip::DriveRms { .. });
+        if let Trip::Station(all) = trip {
+            self.shared
+                .add_log("note", format!("the station's fault: {all}"));
+        }
+        match self.requested() {
+            Some(r) if r.outcome == "aborted" && !own => aborted_end(&r),
+            _ => End::new("tripped", trip_words(trip), true),
         }
     }
 
@@ -1139,6 +1174,7 @@ impl FinderRun {
     fn asked_end(&self, live: &mut Live, r: &EndRequest) -> End {
         if r.outcome == "aborted" {
             live.finder.abort("abort asked");
+            self.enter_hold(live);
             self.keep(live);
             return aborted_end(r);
         }
@@ -1147,8 +1183,15 @@ impl FinderRun {
             if let Some(ramp) = live.finder.drive_ramp() {
                 ramp.request_stop();
             }
-            let _ = live.finder.step(now_unix());
+            let stepped = live.finder.step(now_unix()).map(|_| ());
+            self.enter_hold(live);
             self.keep(live);
+            if let FinderState::Aborted(trip) = live.finder.state() {
+                return self.trip_end(trip);
+            }
+            if let Err(e) = stepped {
+                return failed_end(&e);
+            }
         }
         stopped_end(r, "the drives were at zero")
     }
@@ -1214,14 +1257,15 @@ impl FinderRun {
                 ),
                 &|r| r["hold"] == "far_over",
             ),
-            Ending::LimitGauge(g) => released(
-                climb(
-                    "climb_ended",
-                    "limit_gauge",
-                    format!("{} No higher level was played.", view::fell_words(g)),
-                ),
-                &|r| r["hold"] == "limit_gauge",
-            ),
+            Ending::GaugeFell(g) => {
+                let name = if g.limited {
+                    "limit_gauge"
+                } else {
+                    "control_gauge"
+                };
+                let words = format!("{} No higher level was played.", view::fell_words(g));
+                released(climb("climb_ended", name, words), &|r| r["hold"] == name)
+            }
             Ending::EndedAtHold => released(
                 climb(
                     "climb_ended",
@@ -1363,6 +1407,7 @@ impl FinderRun {
 
     /// Store the model, close the record and publish the end.
     fn finish(&self, mut live: Live, mut end: End) {
+        self.enter_hold(&mut live);
         #[cfg(test)]
         if let Some(act) = lock(&self.ending).take() {
             act();
@@ -1374,16 +1419,34 @@ impl FinderRun {
                 end.outcome = "failed";
             }
         }
+        // The abort may have met a cut.
+        self.enter_hold(&mut live);
         end.stopped_at = live.finder.stopped_at();
-        if live.left_open {
-            end.message = format!(
-                "{} The hold stays open on these channels until a person acknowledges it.",
-                end.message
+        if let Some(d) = live
+            .entered
+            .as_ref()
+            .filter(|_| live.left_open && !live.told)
+        {
+            let said = self.hold_said(d);
+            let what = view::hold_words(&self.facts, &d.hold).0;
+            self.shared.add_log_data(
+                "hold",
+                format!("held as the run ended: {said}"),
+                Some(json!({"hold": what, "part": part_at(&d.at)})),
             );
+            end.message = format!("{} {said}", end.message);
+        }
+        if live.left_open {
+            end.message = format!("{} {STAYS_OPEN}", end.message);
+        }
+        if live.left_open && live.origin.holds.waits() {
+            end.message = format!("{} {NOT_KEPT}", end.message);
         }
         // The drives are at zero: the folder may be looked at from here.
-        if live.lost.is_none() && matches!(live.folder.join("run.json").try_exists(), Ok(false)) {
-            live.lost = Some(folder_gone(&live.folder));
+        if live.lost.is_none()
+            && matches!(live.origin.folder.join("run.json").try_exists(), Ok(false))
+        {
+            live.lost = Some(folder_gone(&live.origin.folder));
         }
         self.record_lost(&mut live);
         if let Some(why) = &live.lost {
@@ -1425,7 +1488,7 @@ impl FinderRun {
         let stored = match &problem {
             Value::String(why) => Err(why.clone()),
             _ => Ok(Stored {
-                folder: live.folder.join("model"),
+                folder: live.origin.folder.join("model"),
                 content_hash: model["content_hash"].as_str().unwrap_or_default().into(),
             }),
         };
@@ -1453,13 +1516,13 @@ impl FinderRun {
             ),
         );
         self.shared.detach_record();
-        let map = records::end_map(&live.run_uid, &v.json, Some(self.frame()));
+        let map = records::end_map(&live.origin.run_uid, &v.json, Some(self.frame()));
         // The station goes first: it is stopped and the taps are closed.
         let Live {
             mut finder,
             record,
             status,
-            folder,
+            origin,
             lost,
             ..
         } = live;
@@ -1474,7 +1537,7 @@ impl FinderRun {
             *lock(&self.kept) = Some(Kept {
                 finder,
                 status,
-                folder,
+                origin,
                 again: Vec::new(),
             });
         } else {
@@ -1550,7 +1613,7 @@ impl FinderRun {
             let e = refuse("nothing_to_survey", "What this run measured is gone.");
             return refused(v, e, true);
         };
-        match guarded(|| self.begin_again(&mut kept.finder, &ctx)) {
+        match guarded(|| self.begin_again(&mut kept, &ctx)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 *lock(&self.kept) = Some(kept);
@@ -1568,8 +1631,12 @@ impl FinderRun {
         );
         self.tell_again(&kept.finder, &v);
         let _ = reply.send(Ok(()));
-        let failed = guarded(|| self.play_again(&mut kept.finder, &v, ctx.sim_speed)).err();
-        let entry = match (&failed, kept.finder.surveys_again().last()) {
+        let failed = guarded(|| self.play_again(&mut kept, &v, ctx.sim_speed)).err();
+        let held = kept.finder.decided().cloned();
+        if let Some(d) = &held {
+            self.raise(&kept.origin, d);
+        }
+        let mut entry = match (&failed, kept.finder.surveys_again().last()) {
             (None, Some(a)) => {
                 let after =
                     a.survey.started_unix - v.json["end"]["at_unix"].as_f64().unwrap_or(0.0);
@@ -1592,6 +1659,17 @@ impl FinderRun {
                 return self.finished_again(v);
             }
         };
+        if let Some(d) = &held {
+            let mut words = format!(
+                "{} {} {STAYS_OPEN}",
+                entry["message"].as_str().unwrap_or(""),
+                self.hold_said(d)
+            );
+            if kept.origin.holds.waits() {
+                words = format!("{words} {NOT_KEPT}");
+            }
+            entry["message"] = words.into();
+        }
         self.shared
             .add_log("survey_again", entry["message"].as_str().unwrap_or(""));
         kept.again.push(entry.clone());
@@ -1607,7 +1685,10 @@ impl FinderRun {
     }
 
     /// The simulator opened again and the survey begun on it. Nothing is driven yet.
-    fn begin_again(&self, finder: &mut ModelFinder, ctx: &ArmContext) -> Result<(), MethodError> {
+    fn begin_again(&self, kept: &mut Kept, ctx: &ArmContext) -> Result<(), MethodError> {
+        // A hold this survey raises has to have a place, as at an arm.
+        kept.origin.holds.gate(&[])?;
+        let finder = &mut kept.finder;
         let (built, _) = self.station(ctx)?;
         // Its samples are not kept: the record's streams are closed.
         let tap = |n: usize| tap::pair(n, rrec::TAP_BLOCK_FRAMES, 1).0;
@@ -1630,7 +1711,8 @@ impl FinderRun {
         Ok(())
     }
 
-    fn play_again(&self, finder: &mut ModelFinder, was: &FinderView, speed: f64) {
+    fn play_again(&self, kept: &mut Kept, was: &FinderView, speed: f64) {
+        let finder = &mut kept.finder;
         let mut sent = Instant::now();
         loop {
             // The engine is only aborted while the survey is on: the run itself has ended.
@@ -1694,13 +1776,13 @@ impl FinderRun {
                     .into(),
             );
         }
-        let dir = live.folder.join("model");
+        let dir = live.origin.folder.join("model");
         let model = live
             .finder
-            .store(&dir, &live.stated)
+            .store(&dir, &live.origin.stated)
             .map_err(|e| super::config::sentence(&e.to_string()))?;
         let h = model.header();
-        let design = &live.stated.design;
+        let design = &live.origin.stated.design;
         let highest = view::highest_db(&live.finder, &self.facts);
         // The survey alone: its level is the plan's first row.
         let highest = highest.map_or(self.check["plan"]["rows"][0]["response_db"].clone(), |db| {
@@ -1708,7 +1790,7 @@ impl FinderRun {
         });
         Ok(json!({
             "folder": dir.display().to_string(), "content_hash": h.content_hash,
-            "made_by": "model_finder", "design": design, "unit": live.stated.unit,
+            "made_by": "model_finder", "design": design, "unit": live.origin.stated.unit,
             "levels": live.finder.levels().len(), "highest_db": highest,
             "reached_db": num(h.validity.highest.overall_db),
             "band_hz": self.facts.band_hz().map(num), "df_hz": num(self.facts.df_hz),
@@ -1727,23 +1809,51 @@ type HoldWords = (&'static str, String, Vec<String>);
 
 type Mark = (FinderState, usize, usize, usize);
 
+/// Said of a hold that was not released.
+const STAYS_OPEN: &str = "The hold stays open on these channels until a person acknowledges it.";
+
+/// Said of a hold the register could not take.
+const NOT_KEPT: &str =
+    "It could not be written to the service's register of holds. No Model Finder run is armed \
+     and nothing starts from a stored model until it can be, and a person has acknowledged it.";
+
+/// The part of the run a hold was decided in.
+fn part_at(at: &FinderState) -> &'static str {
+    match at {
+        FinderState::Noise => "noise",
+        FinderState::OpeningSurvey(n) => view::survey_part(*n),
+        FinderState::ClosingSurvey | FinderState::SurveyAgain => "closing_survey",
+        _ => "climb",
+    }
+}
+
+/// Where a run's holds are kept, and what is said there of the run.
+struct Origin {
+    /// The register of the run's own holds.
+    holds: Holds,
+    folder: PathBuf,
+    run_uid: String,
+    stated: Stated,
+}
+
 /// What the run's thread owns.
 struct Live {
     finder: ModelFinder,
     record: RunRecord,
     status: Arc<RecordStatus>,
-    folder: PathBuf,
     streams: bool,
     /// Why the record is not whole, from the moment it was seen.
     lost: Option<String>,
     /// The holds open on the run's channels, whoever raised them.
     on_setup: Holds,
-    /// The register of this run's own holds.
-    holds: Holds,
-    /// The run ended at a hold that no person released.
+    /// What this run's own holds are kept under.
+    origin: Origin,
+    /// There is a hold that no person released.
     left_open: bool,
-    run_uid: String,
-    stated: Stated,
+    /// The hold of this run that is in the register.
+    entered: Option<Decided>,
+    /// The run has waited at it and told of it.
+    told: bool,
     speed: f64,
     /// Each burst as the state says it.
     bursts: Vec<Value>,
@@ -1760,7 +1870,7 @@ struct Live {
 
 impl Live {
     fn record_json(&self) -> Value {
-        json!({"folder": self.folder.display().to_string(), "streams": self.streams,
+        json!({"folder": self.origin.folder.display().to_string(), "streams": self.streams,
                "problem": self.lost.clone().or_else(|| self.status.problem())})
     }
 
@@ -1776,7 +1886,7 @@ impl Live {
 struct Kept {
     finder: ModelFinder,
     status: Arc<RecordStatus>,
-    folder: PathBuf,
+    origin: Origin,
     /// The surveys taken again so far, as the state says them.
     again: Vec<Value>,
 }
@@ -1795,13 +1905,13 @@ fn append_again(kept: &Kept, entry: &Value) -> Result<(), String> {
     let Value::Object(line) = line else {
         return Ok(());
     };
-    append_to_folder(&kept.folder, line).map(|_| ())
+    append_to_folder(&kept.origin.folder, line).map(|_| ())
 }
 
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq)]
-struct End {
-    outcome: &'static str,
+pub(super) struct End {
+    pub(super) outcome: &'static str,
     /// What ended it, by the name the protocol gives that.
     reason: Option<&'static str>,
     message: String,

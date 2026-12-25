@@ -13,9 +13,7 @@ use crate::protocol::{num, MethodError};
 use crate::shock::config::Obj;
 use crate::table::{At, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_model_finder::config::{
-    DEFAULT_LADDER_DB, DEFAULT_LIMIT_GAUGE_DROP_DB, LIMIT_GAUGE_DROP_DB,
-};
+use hertzforge_model_finder::config::{DEFAULT_GAUGE_DROP_DB, DEFAULT_LADDER_DB, GAUGE_DROP_DB};
 use hertzforge_model_finder::{BurstLaw, FinderConfig, Plan, ProtectionSet, SeriesReference};
 use hertzforge_random::LoopConfig;
 use hertzforge_random_laws::LawChoice;
@@ -174,7 +172,7 @@ pub struct Levels {
     pub ladder_db: Vec<f64>,
     pub burst_frames: usize,
     pub growth_cap_db: f64,
-    pub limit_gauge_drop_db: f64,
+    pub gauge_drop_db: f64,
     pub exposure_budget_s: Option<f64>,
 }
 
@@ -444,6 +442,7 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
             "ladder_db",
             "burst_frames",
             "growth_cap_db",
+            "gauge_drop_db",
             "limit_gauge_drop_db",
             "exposure_budget_s",
         ],
@@ -501,12 +500,25 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
             "The growth cap is 0 to 20 dB.",
         ));
     }
-    let limit_gauge_drop_db = l.f64_or("limit_gauge_drop_db", DEFAULT_LIMIT_GAUGE_DROP_DB)?;
-    if !LIMIT_GAUGE_DROP_DB.contains(&limit_gauge_drop_db) {
+    // The margin was of the limit gauges alone, and that name is still taken.
+    let older = l.opt_f64("limit_gauge_drop_db")?;
+    let named = l.opt_f64("gauge_drop_db")?;
+    let name = match (named, older) {
+        (None, Some(_)) => "limit_gauge_drop_db",
+        _ => "gauge_drop_db",
+    };
+    let gauge_drop_db = named.or(older).unwrap_or(DEFAULT_GAUGE_DROP_DB);
+    if !GAUGE_DROP_DB.contains(&gauge_drop_db) {
+        report.errors.push(Item::field(
+            "out_of_range",
+            l.at(name),
+            "The most a control or a limit gauge may read under its prediction is 3 to 20 dB.",
+        ));
+    } else if older.is_some_and(|db| db != gauge_drop_db) {
         report.errors.push(Item::field(
             "out_of_range",
             l.at("limit_gauge_drop_db"),
-            "The most a limit gauge may read under its prediction is 3 to 20 dB.",
+            "It is the older name of gauge_drop_db, and the two differ. Leave it out.",
         ));
     }
     let exposure_budget_s = l.opt_f64("exposure_budget_s")?;
@@ -522,7 +534,7 @@ fn levels(c: &Obj<'_>, report: &mut Report) -> Result<Levels, MethodError> {
         ladder_db,
         burst_frames,
         growth_cap_db,
-        limit_gauge_drop_db,
+        gauge_drop_db,
         exposure_budget_s,
     })
 }
@@ -612,7 +624,7 @@ pub fn ready(
     };
     cfg.burst.stop_ramp_s = STOP_RAMP_S.min(lc.nfft as f64 / lc.fs_hz);
     cfg.growth_cap_db = w.levels.growth_cap_db;
-    cfg.limit_gauge_drop_db = w.levels.limit_gauge_drop_db;
+    cfg.gauge_drop_db = w.levels.gauge_drop_db;
     cfg.exposure_budget_s = w.levels.exposure_budget_s;
     cfg.protections = o.set();
     if let Some(seed) = w.seed {

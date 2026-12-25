@@ -129,7 +129,7 @@ alike for as long as the closing surveys run.
 
 **A gauge that is set aside.** A gauge that fell out, came loose or lost its cable reads low, and that says
 nothing of the article. A closing survey does not count a gauge that reads more than
-`levels.limit_gauge_drop_db` (10 dB unless set) under what the opening survey predicts for the same drive, and
+`levels.gauge_drop_db` (10 dB unless set) under what the opening survey predicts for the same drive, and
 that much under the others as well, or that reads only its noise floor while the others do not. When
 every gauge falls together none is set aside. `closing.set_aside` names each one with how far it fell, and
 the message says so.
@@ -170,6 +170,7 @@ takes.
 | `not_judged` | The averages of the last step scatter too much to judge it | Goes to the next level | Goes to the closing survey |
 | `far_over` | A burst read far over a response limit | Goes to the closing survey: no higher level is played | The same |
 | `limit_gauge` | A limit gauge read far under its prediction | Goes to the closing survey: no higher level is played | The same |
+| `control_gauge` | A control gauge with no limit of its own read far under its prediction | Goes to the closing survey: no higher level is played | The same |
 | `not_reached` | A level was tried as often as allowed | Goes to the closing survey | The same |
 | `overloaded` | An input overloaded, or gave a reading that is not a number | Plays the part again | Goes to the closing survey |
 | `survey_over_limit` | A survey passed a limit | Plays the part again | Goes to the closing survey |
@@ -185,30 +186,59 @@ a person gives is kept with their name, in the log and the record, and in the st
 under its data root, in `model_holds/`, in one register with the holds of the runs that start from a stored model
 (`docs/article-model.md`, "The register of holds"). So:
 
-- Every hold of a Model Finder run is entered there on the run's controls, limit channels and drives.
+- Every hold of a Model Finder run is entered there on the run's controls, limit channels and drives, as soon as the
+  engine has decided on it. A stop, an abort, a lost connection, a failed record or the end of the service after that
+  does not undo it, also while the article rings down and the state is still `running`. `end.message` and the log then say what the hold was for.
+- A burst that was cut on a limit is no hold when the climb can go on lower by itself. When the run ends before a later burst was played to
+  its end, or its closing survey was measured, the cut is entered as a hold.
+- A hold is on the channel, not on the row's number. On the simulator that is the row's place among the enabled inputs
+  or drives, which decides what it is played on. Numbering the rows anew does not lead round it.
   `model_finder.release` acknowledges it, with the reason. A run that is stopped or aborted at a hold leaves it open, and
   `end.message` says so.
 - The next Model Finder run that uses one of those channels holds as `earlier_hold` after its start and before any
   drive. So does a MIMO Random run in Step or Start at Level from a stored model, after its check.
 - The other way too: a hold that a check of a stored model raised holds the next Model Finder run on its channels.
-- While the register cannot be written, `arm` and `release` are refused `model_hold_not_recorded`: a hold
-  that could not be kept would not be met. A hold raised in a run is held all the same.
-- A survey taken again is not held for it. It plays a survey only, and it is how a person looks.
+- While the register cannot be written, `arm`, `release` and `survey_again` are refused `model_hold_not_recorded`: a hold
+  that could not be kept would not be met. A hold raised in a run is held all the same, and `end.message` says that it was not
+  written. The service keeps it in memory and writes it as soon as it can, so it is lost only when the service itself is closed before then.
+- A survey taken again is not held for an open hold. It plays a survey only, and it is how a person looks. One that is cut on a
+  limit, or overloads an input, leaves a hold of its own.
 
-## The Limit Gauges
+## The Gauges the Climb Relies On
 
-A gauge with a response limit protects the article only while it works. The service checks it:
+A gauge with a response limit protects the article only while it works. A control gauge shapes every level and
+counts the exposure, so when it reads low the next level drives the article harder to make up for it. The service checks both:
 
 - **In the opening surveys.** A limit gauge that reads only its noise floor ends the run before any
   burst is played: `failed`, reason `limit_gauge`. Check the gauge, its cable and its input and run
   again, or take it out of the limits. Only a person may take it out, and the next run's log says who did.
-- **After every burst.** Each limit gauge is compared with what the levels before it predict. When one
-  reads more than `levels.limit_gauge_drop_db` under that (10 dB unless set, 3 to 20), or falls into
-  its noise floor, the run holds and no higher level is played. The run then ends `climb_ended`,
-  reason `limit_gauge`. The margin is in the plan and in the record.
+- **After every burst.** The power over the band of each control and limit gauge is compared with two predictions for the drive as it was
+  played: the one from the levels before it, which shows a fall in one step, and the one from the opening survey, which shows
+  every fall since then together. The margin is `levels.gauge_drop_db` for both (10 dB unless set, 3 to 20; `limit_gauge_drop_db` is its older name).
+  A gauge past it, or in its noise floor, holds the run and no higher level is played. The run then ends `climb_ended`,
+  reason `limit_gauge` or `control_gauge`. The margin is in the plan and in the record.
+- **Against the other gauges.** A gauge is only named when it also reads that much under the middle one of the others, monitors
+  among them. When all of them fall, it is the article. A gauge with no other beside it is named when its middle line is that far under
+  as well as its power, since a fault takes every line down and a resonance that moves takes a few. A limit gauge is held for a fall in one step whatever the others did.
+- **What is done without it.** A burst in which a control gauge fell gives no level to the model. Its exposure is counted again from the controls that
+  are left. When none is left, it is counted from what the gauge read, raised by as much as it fell. A gauge in its noise floor is counted from what the opening survey
+  predicts of the drive, and so are later surveys. The log and the model's notes say so. The closing survey sets the gauge aside when it still reads low.
+- **A burst that is stopped** is looked at as well, once it has measured its first entry level, so that the next run does not take the gauge for sound.
+
+What is not watched:
+
+- **A fall within the margin.** With 10 dB, a control gauge may read up to 10 dB low without a hold. The article is then driven up to 10 dB
+  harder than the levels say and the exposure is counted up to ten times too low. A limit gauge may let the article go as
+  much over its limit. A lower margin narrows this; it can hold for a resonance that moves far.
+- **A fall inside a burst** is seen when that burst ends, not before. The limits are watched all through it by the gauges that work.
+- **A fall in part of the band.** With one gauge alone, a fall over less than half the lines is not named.
+- **Gauges that fall together.** A shared cable or supply that fails reads like an article that answers less. The step's verdict may still hold it.
+- **A gauge that reads high.** It makes the climb gentler, or cuts it at its limit.
+- **A monitor gauge** that falls holds nothing. The closing survey names it.
+- **A gauge that was wrong from the start.** The opening surveys find one that is silent, or a control 30 dB under the others.
 
 This is a check on the gauge, not on the article. A resonance that moves out of the band can also make
-a gauge read low, so look at both before the next run. The control gauges are watched the same way.
+one gauge read low, so look at both before the next run.
 
 ## Stopping
 
@@ -247,7 +277,7 @@ are stored.
 
 An agent's `configure` is also refused `protected_setting` when it would change what a person has
 configured in a drive's ceiling, abort or peak, a response limit, the climb's ceiling, the growth cap,
-the drop a limit gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
+the drop a gauge may show or the exposure budget, or when it would go over a ceiling a person had set by hand. That holds after an agent's `clear` too,
 until a person configures or clears.
 `docs/agent-seat.md` explains the levels.
 
@@ -281,8 +311,8 @@ drives are at zero, no model is stored, and `end.message` says what to check:
 | `law_failed`, `not_worked_out`, `station_failed` | The control law, the arithmetic or the station failed |
 
 A climb that ends early has a name as well: `exposure_budget` or `most_bursts` for `budget`,
-`drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold`, `far_over`
-or `limit_gauge` for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
+`drive_ceiling`, `response_limit` or `shaker_rating` for `refused_level`, `ended_at_hold`, `far_over`,
+`limit_gauge` or `control_gauge` for `climb_ended`, and `not_reached` for a `completed` run that went on without its top level.
 
 A run whose folder is deleted, or can no longer be written, ends `failed` with the reason
 `record_incomplete` at any point. Its drives are ramped down and no model is stored. `end.message` and
@@ -366,8 +396,9 @@ What a client written for the first version of these messages has to change. Eac
 | `end.message` | The climb ended LEVEL, the highest level reached | The climb ended with the level LEVEL, the highest that was measured |
 | `resonances[].by_level` | An entry at every level | Only the levels it was found at, inside the measured band |
 | `record.problem` | | Also says that the folder is gone, or that a survey taken again is not in the log |
-| `plan`, new members | | `longest_s`, `limit_gauge_drop_db` |
-| Setting | | `levels.limit_gauge_drop_db`, 10 dB unless set, 3 to 20 |
+| `plan`, new members | | `longest_s`, `limit_gauge_drop_db`, `gauge_drop_db` |
+| `hold.what`, `end.reason` with `climb_ended` | | `control_gauge`: `continue` goes to the closing survey, as after `limit_gauge` |
+| Setting | | `levels.gauge_drop_db`, 10 dB unless set, 3 to 20. `levels.limit_gauge_drop_db` is its older name |
 | `estimation.n_pts` | From 64 | 64 to 1,048,576. Every number but the seed is under 2^53 |
 | Error of the check | At the arm | `plant_unknown`, field `config.channels`: the simulator has no structure for the table. It now has one for 1 by 1 and 2 by 1 |
 | `clock.left_s` | One closing survey | The most its repeats may still take, once one did not match |
