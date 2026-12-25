@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** Above a test's own screen while the test belongs to a series: where a person decides. */
 	import type { AppState } from '$lib/app/state.svelte';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import { BELONGS } from './seriesWords';
 
 	interface Props {
@@ -14,7 +14,7 @@
 </script>
 
 <div class="note" class:stopped role="status" data-testid="series-run-note">
-	<MimoModelMark mark={stopped ? 'warn' : 'compared'} word={stopped ? 'The Series Is Stopped' : 'Part of a Series'} />
+	<ModelMark mark={stopped ? 'warn' : 'compared'} word={stopped ? 'The Series Is Stopped' : 'Part of a Series'} />
 	<span>{BELONGS} <strong>{status?.name}</strong>{app.series.step?.test ? `, ${app.series.step.test}` : ''}.</span>
 	<button class="btn sm" class:primary={stopped} data-testid="series-run-note-go" onclick={() => app.tests.choose('series')}>Go to the Series Board</button>
 </div>

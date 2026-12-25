@@ -1370,7 +1370,11 @@ async fn a_series_does_not_go_on_for_a_person_who_left_the_seat() {
     );
     // Whoever takes control now decides, and the series goes on for them.
     c.ok("session.claim", json!({"name": "S. Other"})).await;
-    let go = json!({"choice": "resume", "untouched": {"reason": "Nothing was moved"}});
+    // Going on needs no name, but the word that nothing was touched is somebody's.
+    let mut go = json!({"choice": "resume", "untouched": {"reason": "Nothing was moved"}});
+    let e = c.refused("series.release", go.clone()).await;
+    assert_eq!(e["reason"], "no_name", "{e}");
+    go["operator"] = json!(PERSON);
     c.ok("series.release", go).await;
     let s = rests(&mut c).await;
     assert_eq!(s["state"], "completed", "{s}");

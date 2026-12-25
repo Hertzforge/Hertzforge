@@ -4,8 +4,8 @@
 	 * verdicts, a prediction's shares or a tailored revision's changes. Nothing is judged here.
 	 */
 	import type { MimoModelGates, MimoModelGaugeReading, MimoModelSetupState, MimoModelSorting, MimoModelVerdict } from '$lib/protocol/mimo';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
-	import { gateWords, gaugeReadingWords, sentence, SETUP_WORDS, sortingWords, VERDICT_WORDS, worstGauge } from '../mimo/mimoModel';
+	import ModelMark from '../model/ModelMark.svelte';
+	import { gateWords, gaugeReadingWords, sentence, SETUP_WORDS, sortingWords, VERDICT_WORDS, worstGauge } from '../model/model';
 	import { formatNumber } from '$lib/viz/format';
 	import { changeWords, folderName, list, obj, share, str, VALUE_WORDS, verdictWords } from './seriesWords';
 
@@ -37,7 +37,7 @@
 {#if saw?.outcome === 'checked'}
 	<table class="aq-table" data-testid="found-check">
 		<tbody>
-			<tr><td>Verdict</td><td>{#if verdict}<MimoModelMark mark={verdict.mark} word={verdict.word} />{:else}{str(entry.verdict)}{/if}</td></tr>
+			<tr><td>Verdict</td><td>{#if verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{:else}{str(entry.verdict)}{/if}</td></tr>
 			{#if typeof worst.value === 'number'}
 				<tr><td>Worst third-octave band</td><td>{share(worst.value)} of the response, at {formatNumber(Number(worst.center_hz))} Hz{against ? `. ${against}` : ''}</td></tr>
 			{/if}
@@ -57,7 +57,7 @@
 			<tbody>
 				{#each gauges as g (g.channel)}
 					{@const w = gaugeReadingWords(g, gates as unknown as MimoModelGates)}
-					<tr><td>{g.label}</td><td class="num">{g.worst ? share(g.worst.value) : '-'}</td><td class="num">{g.worst ? `${formatNumber(g.worst.center_hz)} Hz` : '-'}</td><td><MimoModelMark mark={w.mark} word={w.word} /></td></tr>
+					<tr><td>{g.label}</td><td class="num">{g.worst ? share(g.worst.value) : '-'}</td><td class="num">{g.worst ? `${formatNumber(g.worst.center_hz)} Hz` : '-'}</td><td><ModelMark mark={w.mark} word={w.word} /></td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -77,7 +77,7 @@
 		<tbody>
 			<tr><td>Run</td><td class="wrap" title={str(saw.folder)}>{folderName(saw.folder)}</td></tr>
 			<tr><td>Started in</td><td>{VALUE_WORDS[saw.started as keyof typeof VALUE_WORDS] ?? str(saw.started)}</td></tr>
-			{#each verdicts as v, i (i)}<tr><td>{v.name || `Pass condition ${i + 1}`}</td><td><span class="pair"><MimoModelMark mark={v.mark} word={v.word} /> <span>{v.why}</span></span></td></tr>{/each}
+			{#each verdicts as v, i (i)}<tr><td>{v.name || `Pass condition ${i + 1}`}</td><td><span class="pair"><ModelMark mark={v.mark} word={v.word} /> <span>{v.why}</span></span></td></tr>{/each}
 		</tbody>
 	</table>
 {:else if shares.length}

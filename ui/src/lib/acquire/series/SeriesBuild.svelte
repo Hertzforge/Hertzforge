@@ -7,7 +7,7 @@
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
 	import { saveFile } from '$lib/viz/saveFile';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import type { RunEntry, SavedSetupEntry, SetupListing, TestSetupObject } from '../setupFiles/setupFile';
 	import { knownOrigin } from '../setupFiles/setupOrigin.svelte';
 	import { toRefusal } from '../words';
@@ -109,7 +109,7 @@
 		<input type="file" accept=".json,application/json" class="visually-hidden" bind:this={file} onchange={take} tabindex="-1" aria-hidden="true" data-testid="plan-file" />
 	</div>
 	<p class="aq-small">Put tests in order, say what passes each and what the series does when something is found. Building it plays nothing: you read and sign it next.</p>
-	{#if plan.note}<p class="aq-small" role="status" data-testid="plan-note"><MimoModelMark mark={plan.note.tone} word={plan.note.tone === 'pass' ? 'Done' : 'Not Done'} /> {plan.note.text}</p>{/if}
+	{#if plan.note}<p class="aq-small" role="status" data-testid="plan-note"><ModelMark mark={plan.note.tone} word={plan.note.tone === 'pass' ? 'Done' : 'Not Done'} /> {plan.note.text}</p>{/if}
 
 	<div class="fields">
 		<label>Name of the series<input class="field" bind:value={d.name} maxlength="120" autocomplete="off" data-testid="plan-name" /></label>
@@ -128,10 +128,10 @@
 			</label>
 			<label>Serial number on the table<input class="field" bind:value={d.unit} autocomplete="off" data-testid="plan-unit" /></label>
 		</div>
-		{#if d.model && !model}<p class="aq-small" data-testid="plan-model-missing"><MimoModelMark mark="warn" word="Missing" /> The plan's article model is not in this service's data folder. Choose another.</p>{/if}
-		{#if other}<p class="aq-small" data-testid="plan-other-unit"><MimoModelMark mark="warn" word="Another Unit" /> The model is of serial {model?.unit}. A check then compares two units and cannot read Current or Changed: "If a check can only compare", below, says what happens.</p>{/if}
+		{#if d.model && !model}<p class="aq-small" data-testid="plan-model-missing"><ModelMark mark="warn" word="Missing" /> The plan's article model is not in this service's data folder. Choose another.</p>{/if}
+		{#if other}<p class="aq-small" data-testid="plan-other-unit"><ModelMark mark="warn" word="Another Unit" /> The model is of serial {model?.unit}. A check then compares two units and cannot read Current or Changed: "If a check can only compare", below, says what happens.</p>{/if}
 	{:else}
-		<p class="aq-small" data-testid="plan-no-model"><MimoModelMark mark="warn" word="No Article Model" /> A series starts from a stored measurement of the article, and there is none in the service's data folder. Run a MIMO Random test on the article and choose Store as a Model while it holds a level, then come back. Give it a new folder inside <span class="path" data-testid="plan-data-folder">{series.list?.data_folder ?? "the data folder"}</span>.</p>
+		<p class="aq-small" data-testid="plan-no-model"><ModelMark mark="warn" word="No Article Model" /> A series starts from a stored measurement of the article, and there is none in the service's data folder. Run a MIMO Random test on the article and choose Store as a Model while it holds a level, then come back. Give it a new folder inside <span class="path" data-testid="plan-data-folder">{series.list?.data_folder ?? "the data folder"}</span>.</p>
 	{/if}
 
 	<h3>Tests, in Order</h3>
@@ -160,7 +160,7 @@
 						</div>
 					</div>
 					<p class="aq-small">MIMO Random. {s.words}.</p>
-					{#if s.problem}<p class="aq-small" data-testid="plan-test-{i}-problem"><MimoModelMark mark="warn" word="Cannot Be Used" /> {s.problem}</p>{/if}
+					{#if s.problem}<p class="aq-small" data-testid="plan-test-{i}-problem"><ModelMark mark="warn" word="Cannot Be Used" /> {s.problem}</p>{/if}
 					<fieldset>
 						<legend>Passes if</legend>
 						<label class="line">At every control, at least <input class="field num" inputmode="decimal" bind:value={t.lines} data-testid="plan-test-{i}-lines" /> percent of the lines are inside the alarm lines (100 is the strictest)</label>

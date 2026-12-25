@@ -626,3 +626,81 @@ fn mimo_sine_an_operator_stop_walks_every_drive_down_and_stops_the_station() {
     let ramp_s = k as f64 * 512.0 / FS;
     assert!(ramp_s > 0.9, "{ramp_s}");
 }
+
+/// A run on a station whose second control can read no more than `range_g`, and whether that
+/// station was stopped at once.
+fn in_range(range_g: f64) -> (MimoSineService, Arc<AtomicBool>) {
+    let s = SineStructure::Linear4x4;
+    let estop = Arc::new(AtomicBool::new(false));
+    let b = Failing {
+        inner: backend(s, NOISE, 7),
+        reads: Arc::new(AtomicU32::new(0)),
+        after: u32::MAX,
+        estop: estop.clone(),
+    };
+    let mut t = table(s);
+    t.channels[1].range_max = range_g;
+    let mut test = setup(s, dwell(96.0, 8.0), "matrix");
+    test.identification.level_db = -20.0;
+    // The probe is a hundredth of a ceiling.
+    for d in &mut test.drives {
+        d.ceiling_vpk *= 0.2;
+        d.abort_vpk *= 0.2;
+    }
+    let mut svc = MimoSineService::new(
+        test,
+        t,
+        Box::new(b),
+        law("matrix"),
+        EngineOptions {
+            law_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
+            ..EngineOptions::new(StationClass::HertzforgeSim)
+        },
+    )
+    .unwrap();
+    svc.arm().unwrap();
+    (svc, estop)
+}
+
+#[test]
+fn mimo_sine_an_input_at_the_end_of_its_range_ends_the_run_and_names_the_channel() {
+    // Under full level: the probe and the identification stay in range, and the test does not.
+    let range = 0.95 * SineStructure::Linear4x4.full_level_g();
+    let (mut svc, estop) = in_range(range);
+    svc.identify().unwrap();
+    svc.engage().unwrap();
+    let mut alive = true;
+    for _ in 0..4000 {
+        alive = svc.run_batches(1).unwrap();
+        if !alive {
+            break;
+        }
+        assert!(!estop.load(Ordering::SeqCst));
+    }
+    assert!(!alive, "the run ended");
+    let ended = ServiceState::Ended(Outcome::InputOverload { channel: 2 });
+    assert_eq!(svc.state(), ended);
+    let o = svc.input_overload().unwrap();
+    assert_eq!(o.channel, 2);
+    assert!((o.limit - 0.98 * range).abs() < 1e-9, "{o:?}");
+    assert!(o.value >= o.limit && o.value < 1.05 * range, "{o:?}");
+    assert!(
+        estop.load(Ordering::SeqCst),
+        "the station was stopped at once"
+    );
+    assert!(!svc.run_batches(1).unwrap(), "nothing more is played");
+}
+
+#[test]
+fn mimo_sine_an_input_overload_ends_the_identification_too() {
+    let (mut svc, estop) = in_range(1e-3);
+    let e = svc.identify().unwrap_err();
+    assert!(
+        matches!(e, ServiceError::Overload(o) if o.channel == 2),
+        "{e}"
+    );
+    assert!(e.to_string().contains("channel 2"), "{e}");
+    let ended = ServiceState::Ended(Outcome::InputOverload { channel: 2 });
+    assert_eq!(svc.state(), ended);
+    assert!(estop.load(Ordering::SeqCst));
+}

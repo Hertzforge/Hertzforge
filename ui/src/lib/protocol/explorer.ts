@@ -232,6 +232,7 @@ export type ExplorerTrip = { at_hz: number } & (
 			limit: number;
 	  }
 	| { kind: 'drive_vpk'; vpk: number; ceiling_vpk: number }
+	| { kind: 'input_overload'; channel: number; value: number; limit: number }
 	| { kind: 'limit'; channel: number; axis: 'velocity' | 'displacement'; value: number; limit: number }
 );
 

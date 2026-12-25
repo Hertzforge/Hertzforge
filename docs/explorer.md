@@ -155,6 +155,8 @@ it cannot show a station running at another rate; a meter on the drive can.
   1.333 dB/s) is refused at setup.
 - **Drive over the ceiling:** a generated sample over the ceiling is clipped and the run aborts.
 - **Input abort limits:** a row past its acceleration, velocity or displacement limit aborts the run.
+- **Input overload:** an input that reads 98 % of its row's range or more aborts the run. What it
+  reads there is not the response. The end names the channel, the reading and the range's 98 %.
 - **Motion limit:** a slower reading of the control row's derived velocity and displacement, once
   they have settled, past the row's limit ends the run with the controlled stop.
 - **Faults:** an underrun, a stalled input, a lost device, a scheduling fault or a failure of the

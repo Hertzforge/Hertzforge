@@ -1541,10 +1541,11 @@ impl Service {
         let reason = protocol::named_str(params, "reason")?
             .unwrap_or("")
             .to_owned();
-        // Going on after a stop somebody asked for needs no reason, and no name.
-        let by = signer(params, seat, choice != Choice::Resume)?;
-        let proposal = seq_of(params, "proposal")?;
         let untouched = untouched_of(params)?;
+        // Going on after a stop somebody asked for needs no reason, and no name.
+        let named = choice != Choice::Resume || untouched.is_some();
+        let by = signer(params, seat, named)?;
+        let proposal = seq_of(params, "proposal")?;
         if choice != Choice::End {
             self.series_may_run().await?;
         }
@@ -1566,7 +1567,7 @@ impl Service {
             )
         };
         let ready = self
-            .series_release_held(conn, choice, &reason, rule, held)
+            .series_release_held(conn, choice, &reason, &by, rule, held)
             .await;
         let done = match ready {
             Ok(()) => self.series_act(conn, "Releasing a stop", act).await,
@@ -1585,6 +1586,7 @@ impl Service {
         conn: &Conn,
         choice: Choice,
         reason: &str,
+        by: &Signer,
         rule: Option<Rule>,
         held: Option<Held>,
     ) -> Result<(), MethodError> {
@@ -1602,7 +1604,7 @@ impl Service {
                 ))
             }
             Some(st) if st["model"]["waiting"] == "acknowledge" => {
-                let p = params([("reason", json!(reason))]);
+                let p = params([("reason", json!(reason)), ("operator", json!(by.who.name()))]);
                 self.series_call(conn, "mimo_random.model.acknowledge", &p)
                     .await?;
             }
@@ -2105,6 +2107,7 @@ impl Service {
             }
             if let Some(w) = load.untouched {
                 p.insert("untouched".into(), json!({"reason": w.reason}));
+                p.insert("operator".into(), json!(w.by));
             }
             p
         };

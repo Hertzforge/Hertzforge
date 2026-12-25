@@ -14,6 +14,7 @@
 // top of the file (stable region).
 pub mod averaging;
 pub mod calculus;
+pub mod check_burst;
 pub mod db;
 pub mod decimate;
 pub mod filter;

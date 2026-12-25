@@ -6,7 +6,7 @@
 
 import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
-import { sentence, type Mark } from '../mimo/mimoModel';
+import { sentence, type Mark } from '../model/model';
 
 /** The service's reason on a hardware station, word for word (`series_simulator_only`). */
 export const SIMULATOR_ONLY = 'A series runs on the simulator only, and a hardware station is selected.';

@@ -4,7 +4,7 @@
 	 * with where each stood, and a folder typed by hand for one that is not listed.
 	 */
 	import type { SeriesPrepared, SeriesSaved } from '$lib/protocol/series';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import type { SeriesStore } from './seriesStore.svelte';
 	import { says, savedWords } from './seriesWords';
 
@@ -30,7 +30,7 @@
 
 {#if left}
 	<div class="aq-notice warn" role="status" data-testid="series-interrupted">
-		<MimoModelMark mark="warn" word={left.state === 'running' ? 'Interrupted' : 'Left Waiting'} />
+		<ModelMark mark="warn" word={left.state === 'running' ? 'Interrupted' : 'Left Waiting'} />
 		<div class="grow">{left.name ?? left.folder} {left.state === 'running' ? 'was interrupted. Nothing goes on by itself.' : 'was left waiting for a person.'} Opened again, it waits where it stood, with its record.</div>
 		<button class="btn sm primary" class:off={!!waits} aria-disabled={!!waits} title={waits ?? undefined} data-testid="series-interrupted-open" onclick={() => !waits && series.resume(left.folder)}>Open It</button>
 	</div>
@@ -46,7 +46,7 @@
 				<li>
 					<div>
 						<strong>{p.name ?? p.path}</strong>
-						{#if p.problem}<p class="aq-small"><MimoModelMark mark="warn" word="Cannot Be Read" /> {says(p.problem)}</p>
+						{#if p.problem}<p class="aq-small"><ModelMark mark="warn" word="Cannot Be Read" /> {says(p.problem)}</p>
 						{:else}<p class="aq-small">{article(p)}. {p.tests.length === 1 ? '1 test' : `${p.tests.length} tests`}: {p.tests.join(', ')}</p>{/if}
 						<p class="aq-small">Folder {p.path}{p.at_unix === null ? '' : `, ${when(p.at_unix)}`}</p>
 					</div>

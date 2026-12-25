@@ -2,7 +2,9 @@
 
 use crate::header::{ArrayRef, Binary, Header, Level, Random};
 use crate::json::{major_version, sha256, typed, Json};
-use crate::{blocks, rules, Blocks, HermitianStack, MatrixStack, ModelError, C64};
+use crate::{
+    blocks, read_file, rules, Blocks, HermitianStack, MatrixStack, ModelError, C64, LONGEST_TEXT,
+};
 use hertzforge_capture::write_atomic;
 use std::path::Path;
 
@@ -42,12 +44,25 @@ fn file_error(path: &Path, e: impl std::fmt::Display) -> ModelError {
     ModelError::File(format!("{}: {e}", path.display()))
 }
 
-/// Refuse a folder that already holds a model.
+/// Refuse a folder that already holds a model, or anybody's files.
 fn refuse_existing(dir: &Path) -> Result<(), ModelError> {
     if dir.join(HEADER_FILE).exists() {
         return Err(ModelError::Exists(format!(
             "{}: the folder already holds a model, and a model is never written again; write to \
              another folder",
+            dir.display()
+        )));
+    }
+    // What the system hides, and the blocks of a writing that did not finish, are nobody's files.
+    let ours = |name: &str| name.starts_with('.') || name == BINARY_FILE;
+    let taken = std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| !ours(&e.file_name().to_string_lossy()))
+    });
+    if taken {
+        return Err(ModelError::Exists(format!(
+            "{}: the folder already holds other files; write to a new or an empty folder",
             dir.display()
         )));
     }
@@ -101,7 +116,7 @@ impl ArticleModel {
     /// Read and check the model in the folder `dir`.
     pub fn read(dir: &Path) -> Result<Self, ModelError> {
         let path = dir.join(HEADER_FILE);
-        let text = std::fs::read(&path).map_err(|e| match e.kind() {
+        let text = read_file(&path, LONGEST_TEXT).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => file_error(
                 &path,
                 "there is no header here, so the folder is not a model (its writing may not have \
@@ -112,7 +127,14 @@ impl ArticleModel {
         let text = String::from_utf8(text)
             .map_err(|_| ModelError::Json(format!("{}: it is not UTF-8", path.display())))?;
         let path = dir.join(BINARY_FILE);
-        let bytes = std::fs::read(&path).map_err(|e| file_error(&path, e))?;
+        // Without its length in the header nothing is read, and the header is refused.
+        let said = Json::parse(&text)?;
+        let bytes = match said.get("binary").and_then(|b| b.get("bytes")) {
+            Some(&Json::Number(most, _)) => {
+                read_file(&path, most as u64).map_err(|e| file_error(&path, e))?
+            }
+            _ => Vec::new(),
+        };
         Self::from_parts(text, bytes)
     }
 

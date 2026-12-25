@@ -121,7 +121,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		out.push({
 			section: 'schedule',
 			title: 'Schedule',
-			state: `${plural(s.levels.length, 'level', 'levels')}, ${s.mode === 'auto' ? 'automatic' : 'manual'}; full level ${full ? `${full.db} dB` : '-'}${s.mode === 'auto' ? ` for ${s.full_level_s} s` : ''}`,
+			state: `${plural(s.levels.length, 'level', 'levels')}, ${s.mode === 'auto' ? 'automatic' : 'manual'}; full level ${full ? `${full.db} dB` : '-'}${s.mode === 'auto' ? (s.full_level_s > 0 ? ` for ${s.full_level_s} s` : ', runs until stopped') : ''}`,
 			missing: n > 0 ? [fixWords(n)] : [],
 			errors: n,
 			warnings: x.counts.schedule.warnings

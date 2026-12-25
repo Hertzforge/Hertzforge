@@ -34,6 +34,7 @@
 	<dl>
 		<div><dt>Test</dt><dd data-testid="mixed-summary-kind">{kind}</dd></div>
 		<div><dt>Parts</dt><dd>The floor, {d.tones.length} {d.tones.length === 1 ? 'tone' : 'tones'}, {d.bands.length} {d.bands.length === 1 ? 'narrowband' : 'narrowbands'}</dd></div>
+		<div><dt>Identification</dt><dd data-testid="mixed-summary-source">{mixed.model.sourceWords}</dd></div>
 		<div><dt>Schedule</dt><dd>{d.schedule.mode === 'auto' ? 'Automatic' : 'Manual'}, {d.schedule.levels.length} {d.schedule.levels.length === 1 ? 'level' : 'levels'} from {db(d.schedule.levels[0]?.db)}</dd></div>
 		<div><dt>Laws</dt><dd>Floor: {mixed.floorLaw ? `${mixed.floorLaw.name} ${mixed.floorLaw.version}` : '-'}; tones: {mixed.toneLaw ? `${mixed.toneLaw.name} ${mixed.toneLaw.version}` : '-'}</dd></div>
 		<div><dt>Drive</dt><dd>Ceiling {num(d.limits.drive_vpk_ceiling, 'V pk')}, abort {num(d.limits.drive_vpk_abort, 'V pk')}</dd></div>
@@ -74,10 +75,11 @@
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}
 
-	<div class="ready" data-testid="mixed-ready" data-ready={todo.length === 0 && !!dry}>
-		{#if todo.length}
+	<div class="ready" data-testid="mixed-ready" data-ready={todo.length === 0 && !mixed.model.missing && !!dry}>
+		{#if todo.length || mixed.model.missing}
 			<h3>Left to Fix</h3>
 			<ul>
+				{#if mixed.model.missing}<li><button class="btn ghost sm" onclick={() => onopen('schedule')} data-testid="mixed-todo-model">Load the stored model</button></li>{/if}
 				{#each todo as s (s.id)}
 					<li><button class="btn ghost sm" onclick={() => onopen(s.id)} data-testid="mixed-todo-{s.id}">{s.label}: {mixed.counts[s.id].errors} {mixed.counts[s.id].errors === 1 ? 'error' : 'errors'}</button></li>
 				{/each}

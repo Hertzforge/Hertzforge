@@ -15,8 +15,8 @@ use hertzforge_hal::{
 use hertzforge_hal_sim::plants::StandardPlant;
 use hertzforge_hal_sim::SimConfig;
 use hertzforge_mimo_random::{
-    BurstEnd, LimitSpec, MimoEvent, MimoEventKind, MimoRandomService, MimoState, MimoTripKind,
-    ReferenceSpec,
+    check_times, BurstEnd, LimitSpec, MimoEvent, MimoEventKind, MimoRandomService, MimoState,
+    MimoTripKind, ReferenceSpec,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::HermitianStack;
@@ -439,6 +439,13 @@ fn a_check_burst_is_judged_on_what_was_heard() {
         let BurstEnd::Recorded(b) = end(&mut svc) else {
             panic!("the burst was ended early");
         };
+        // As long as it is said to be, with what this station holds.
+        let said = check_times(svc.config(), svc.loop_config(), svc.held_frames());
+        assert!(
+            (said.burst_s - b.seconds).abs() < 1e-6,
+            "{said:?} {}",
+            b.seconds
+        );
         let (mut off, mut all) = (0.0, 0.0);
         for (a, m) in b.frf.data().iter().zip(model.data()) {
             off += (a.norm() - m.norm()).powi(2);

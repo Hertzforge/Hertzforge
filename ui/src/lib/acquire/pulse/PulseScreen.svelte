@@ -43,11 +43,13 @@
 		takeFocus?: () => boolean;
 		/** The footer's words while the run is live. */
 		liveNote?: string;
+		/** What the setup lacks before a run beyond its fields (a stored model not loaded); null when nothing. */
+		missing?: string | null;
 		/** Proceed to Run's title when it can run. */
 		proceedTitle?: string;
 		abortKeys: string;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', missing = null, proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -55,6 +57,8 @@
 	});
 
 	const step = $derived(host.step);
+	/** The run holds for its stored model's check, which is then the next thing to press. */
+	const checking = $derived(host.run?.phase === 'model_check');
 	const section = $derived(host.section);
 	const tabs = $derived(sections.map((s) => ({ ...s, errors: host.counts[s.id]?.errors ?? 0, warnings: host.counts[s.id]?.warnings ?? 0 })));
 
@@ -69,8 +73,8 @@
 		if (host.isLive) return { tone: 'info', text: liveNote };
 		if (!host.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
-		if (host.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: readyNote(tabs) };
+		if (host.setupStatus === 'applied' && !missing) return { tone: 'pass', text: 'The service holds this setup.' };
+		return { tone: missing ? 'warn' : 'info', text: readyNote(tabs, missing) };
 	});
 	let proceeding = $state(false);
 
@@ -196,7 +200,7 @@
 					Apply Setup
 				</button>
 			{/if}
-			<button class="btn primary" data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? proceedTitle} onclick={proceed}>
+			<button class="btn" class:primary={!checking} data-testid="proceed-to-run" aria-disabled={!!proceedWhy || proceeding} class:off={!!proceedWhy} title={proceedWhy ?? proceedTitle} onclick={proceed}>
 				Proceed to Run
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>

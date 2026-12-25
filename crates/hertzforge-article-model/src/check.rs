@@ -36,6 +36,7 @@ use crate::delay;
 use crate::ledger::{self, Gauge, Judgment};
 use crate::ModelError;
 use num_complex::Complex64;
+use serde::Serialize;
 use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::f64::consts::PI;
@@ -65,6 +66,8 @@ const MIN_AVERAGES: f64 = 8.0;
 const MIN_AVERAGES_PER_DRIVE: f64 = 2.0;
 /// A gauge whose median coherence is under this has lost it.
 const COHERENCE_FLOOR: f64 = 0.5;
+/// The least strength of a delay that explains the lines.
+const ONE_DELAY: f64 = 0.9;
 /// A value this many times what noise alone would read, or more, is a change.
 const NOISE_MARGIN: f64 = 1.5;
 /// The standard normal deviate exceeded one time in a hundred: the significance of a line.
@@ -293,6 +296,30 @@ fn worst_value(reading: &Reading) -> f64 {
     reading.worst_third_octave.value.max(gauge)
 }
 
+/// What a reading's verdict was decided on: the number that stands beside the verdict wherever
+/// one does, and what says so when the number alone does not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Decided {
+    pub by: DecidedBy,
+    /// The larger of the whole's worst band and the worst gauge's, which the gates judge.
+    pub value: f64,
+    /// The center of that band.
+    pub center_hz: f64,
+    /// The gauge the value is of; none when it is the whole's.
+    pub channel: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    /// The value, against the gates.
+    Value,
+    /// A resonance came or went, which reads `Changed` at any value.
+    Resonance,
+    /// A gauge was not judged, so a value under the lower gate reads `Drifted`.
+    GaugeNotJudged,
+}
+
 /// What a person looks at before a run goes on, whatever the setup and the verdict: a check that
 /// is only compared has these too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -314,6 +341,31 @@ impl Alarms {
 }
 
 impl Judgment {
+    /// What the reading was judged on; none when nothing was read.
+    pub fn decided(&self) -> Option<Decided> {
+        let r = self.reading.as_ref()?;
+        let whole = &r.worst_third_octave;
+        let gauge = r.worst_gauge.as_ref().filter(|g| g.value > whole.value);
+        let (value, center_hz) =
+            gauge.map_or((whole.value, whole.center_hz), |g| (g.value, g.center_hz));
+        let unjudged = r.gauges_not_judged.as_ref().is_some_and(|g| !g.is_empty());
+        let by = if self.gates.is_over(r) {
+            DecidedBy::Value
+        } else if came_or_went(r) {
+            DecidedBy::Resonance
+        } else if value < self.gates.current_below && unjudged {
+            DecidedBy::GaugeNotJudged
+        } else {
+            DecidedBy::Value
+        };
+        Some(Decided {
+            by,
+            value,
+            center_hz,
+            channel: gauge.map(|g| g.channel),
+        })
+    }
+
     /// What a person looks at before the run goes on. They follow from what is recorded, so a
     /// stored entry gives the ones its check did.
     pub fn alarms(&self) -> Alarms {
@@ -983,19 +1035,32 @@ impl<'a> Pair<'a> {
     /// Fits the common delay and takes it out of the measured response.
     fn align(&mut self) -> Option<DelayFit> {
         let freqs = self.input.freqs_hz;
-        let line = |&b: &usize| {
-            let both = self.used.iter().flat_map(|&g| {
-                let s = self.row(&self.stored_seen, b, g);
-                s.iter().zip(self.row(&self.measured_seen, b, g))
-            });
-            Some((freqs[b], delay::term(both)?))
-        };
-        let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
         let spacing = freqs
             .windows(2)
             .map(|w| w[1] - w[0])
             .fold(f64::INFINITY, f64::min);
-        let fit = delay::search(&lines, delay::limit_s(spacing))?;
+        let fit_without = |out: Option<usize>| {
+            let line = |&b: &usize| {
+                let gauges = self.used.iter().filter(|g| Some(**g) != out);
+                let both = gauges.flat_map(|&g| {
+                    let s = self.row(&self.stored_seen, b, g);
+                    s.iter().zip(self.row(&self.measured_seen, b, g))
+                });
+                Some((freqs[b], delay::term(both)?))
+            };
+            let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
+            delay::search(&lines, delay::limit_s(spacing))
+        };
+        let mut fit = fit_without(None)?;
+        // One gauge turned round can cancel the rest, and a delay is then found that is no
+        // gauge's and shows every one of them as changed.
+        if fit.strength < ONE_DELAY && self.used.len() > 1 {
+            let rest = self.used.iter().filter_map(|&g| fit_without(Some(g)));
+            let best = rest.max_by(|a, b| a.strength.total_cmp(&b.strength));
+            if let Some(best) = best.filter(|b| b.strength >= ONE_DELAY) {
+                fit = best;
+            }
+        }
         let per_line = self.input.gauges * self.input.drives;
         for h in [&mut self.measured, &mut self.measured_seen] {
             for (row, f) in h.chunks_exact_mut(per_line).zip(freqs) {

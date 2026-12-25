@@ -14,7 +14,7 @@
 	import { isMac } from '$lib/platform';
 	import type { NoticesHost } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import Notices from '../Notices.svelte';
 	import StationChip from '../screen/StationChip.svelte';
 	import { clock } from '../words';
@@ -162,11 +162,11 @@
 						</span>
 						<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the series.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>Take Control</button>
 					{/if}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={series.isLive} /></AgentGate>
-					{#if orphanLeft !== null}<span class="orphan" role="alert"><MimoModelMark mark="warn" word="Nobody holds control. The test stops with its ramp in {orphanLeft} s" /></span>{/if}
+					{#if orphanLeft !== null}<span class="orphan" role="alert"><ModelMark mark="warn" word="Nobody holds control. The test stops with its ramp in {orphanLeft} s" /></span>{/if}
 				</div>
 			</div>
 			{#if doing}
-				<div class="line now" data-testid="series-now">{says(doing.text)}{#if doing.alarm}<MimoModelMark mark="warn" word={doing.alarm} />{/if}</div>
+				<div class="line now" data-testid="series-now">{says(doing.text)}{#if doing.alarm}<ModelMark mark="warn" word={doing.alarm} />{/if}</div>
 			{/if}
 			{#if series.loaded}
 				<div class="line verbs">
@@ -195,7 +195,7 @@
 		</section>
 		{#if series.hardware}
 			<div class="aq-notice warn" role="status" data-testid="series-simulator-only">
-				<MimoModelMark mark="warn" word="Simulator Only" />
+				<ModelMark mark="warn" word="Simulator Only" />
 				<div class="grow">{SIMULATOR_ONLY} Choose the simulator in Configure.</div>
 			</div>
 		{/if}
@@ -204,7 +204,7 @@
 		{/if}
 		{#if acq.asksBack && !acq.isController}
 			<div class="aq-notice warn" role="status" data-testid="series-take-back">
-				<MimoModelMark mark="warn" word="Not in Control" />
+				<ModelMark mark="warn" word="Not in Control" />
 				<div class="grow">{seat?.present ? TAKE_BACK_FROM_ANOTHER : TAKE_BACK}{orphanLeft !== null ? ` With nobody in control the test under way ramps down in ${orphanLeft} s.` : ''}</div>
 				<button class="btn sm primary" data-testid="series-take-back-act" onclick={() => acq.claim()} disabled={!acq.connected || acq.busy === 'Take Control'}>Take Control Back</button>
 			</div>
@@ -235,7 +235,7 @@
 						<SeriesLoad {series} />
 						<SeriesBuild {app} {series} />
 					{/if}
-					{#if status.same_person}<p class="same" data-testid="series-same-person"><MimoModelMark mark="warn" word="One Signer" /> {status.same_person}</p>{/if}
+					{#if status.same_person}<p class="same" data-testid="series-same-person"><ModelMark mark="warn" word="One Signer" /> {status.same_person}</p>{/if}
 					<SeriesModel {series} />
 					<SeriesRecord {series} entries={series.entries} folder={status.folder} />
 					{#if ['unsigned', 'ready', 'waiting_for_signature', 'stopped'].includes(status.state)}<SeriesPutDown {series} />{/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** A verdict or a comparison as a shape and its word. Each has a shape of its own; color only follows. */
-	import type { Mark } from './mimoModel';
+	import type { Mark } from './model';
 
 	interface Props {
 		mark: Mark;

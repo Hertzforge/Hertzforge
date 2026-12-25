@@ -269,9 +269,12 @@
 		border-color: var(--amber-line);
 	}
 
+	/* The same color wherever Abort is, in the header and on every test's own screen. */
 	.abort {
-		height: 38px;
-		padding: 0 14px 0 11px;
+		font-weight: var(--weight-strong);
+		color: var(--status-fail-text);
+		background: var(--status-fail-fill);
+		border: 2px solid var(--amber-1);
 	}
 
 	.abort:hover:not(.off) {

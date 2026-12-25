@@ -9,7 +9,7 @@
 	import type { SeriesStatus, SeriesToSign } from '$lib/protocol/series';
 	import { fileName, saveFile } from '$lib/viz/saveFile';
 	import type { SeriesStore } from './seriesStore.svelte';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import OperatorField from './OperatorField.svelte';
 	import SeriesCurves from './SeriesCurves.svelte';
 	import SeriesMark from './SeriesMark.svelte';
@@ -81,10 +81,10 @@
 		{@const outside = list(t.outside).map(str)}
 		<div data-testid="sign-revision-{name}">
 			{#if outside.length}
-				<ul class="outside" data-testid="sign-outside">{#each outside as o, i (i)}<li><MimoModelMark mark="warn" word="Outside the Policy" /> <span>{o}</span></li>{/each}</ul>
+				<ul class="outside" data-testid="sign-outside">{#each outside as o, i (i)}<li><ModelMark mark="warn" word="Outside the Policy" /> <span>{o}</span></li>{/each}</ul>
 				<p class="aq-small">{t.accepted_by ? `Accepted by ${str(t.accepted_by)}.` : 'Not accepted by a person.'}</p>
 			{:else}
-				<p class="aq-small" data-testid="sign-outside"><MimoModelMark mark="pass" word="Nothing Is Outside the Policy" /></p>
+				<p class="aq-small" data-testid="sign-outside"><ModelMark mark="pass" word="Nothing Is Outside the Policy" /></p>
 			{/if}
 			<SeriesCurves {series} test={name} revision={str(t.revision)} />
 			<details>
@@ -113,7 +113,7 @@
 
 	{#if toSign.sheet && toSign.would_stop.length}
 		<div class="ahead" role="status" data-testid="sign-would-stop">
-			<p><MimoModelMark mark="warn" word="This Series Would Stop" /> The service knows this now, with nothing measured, so it cannot be signed yet.</p>
+			<p><ModelMark mark="warn" word="This Series Would Stop" /> The service knows this now, with nothing measured, so it cannot be signed yet.</p>
 			<ul>{#each toSign.would_stop as w, i (i)}<li><strong>{w.test ?? 'The whole series'}:</strong> {w.message}</li>{/each}</ul>
 			<p class="aq-small">To change a test's setup, put this series down at the end of the page, then build it again and load it. The channel table is judged again as soon as it is changed.</p>
 		</div>
@@ -121,7 +121,7 @@
 	{#if toSign.sheet}
 		<SeriesSheet sheet={toSign.sheet} terms={toSign.terms} under={first ? undefined : revision} />
 	{:else}
-		<p class="lead" role="status" data-testid="sign-not-shown"><MimoModelMark mark="warn" word="Not Shown" /> {toSign.not_shown}</p>
+		<p class="lead" role="status" data-testid="sign-not-shown"><ModelMark mark="warn" word="Not Shown" /> {toSign.not_shown}</p>
 	{/if}
 
 	<div class="aq-actions raw">
@@ -133,7 +133,7 @@
 		{#if !first}<UntouchedField bind:value={draft.untouched} id="sign" means={untouchedMeans(toSign.terms)} />{/if}
 		<label class="read"><input type="checkbox" bind:checked={draft.read} data-testid="sign-read" /> I have read {first ? 'what each test drives, the policy and the terms' : 'what each tailored test drives and what was changed'}</label>
 		<OperatorField {series} id="sign" />
-		{#if same && !twoPeople}<p class="same" data-testid="sign-same"><MimoModelMark mark="warn" word="Same Person" /> Both signatures will be by the same person. The record and the report say so.</p>{/if}
+		{#if same && !twoPeople}<p class="same" data-testid="sign-same"><ModelMark mark="warn" word="Same Person" /> Both signatures will be by the same person. The record and the report say so.</p>{/if}
 		<div class="aq-actions">
 			<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="sg-why" data-testid="sign-act" onclick={sign}>{first ? 'Sign the Series' : 'Sign These Tests'}</button>
 			<button class="btn" aria-expanded={declining} data-testid="sign-not" onclick={() => (declining = !declining)}>Do Not Sign</button>

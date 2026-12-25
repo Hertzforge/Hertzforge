@@ -1358,7 +1358,7 @@ async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and
         assert_eq!(d["segments"], 3, "{d}");
         assert_eq!(d["limit_ms"], 2000.0, "{d}");
         let took = d["took_ms"].as_f64().unwrap();
-        assert!(took > 2000.0, "{d}");
+        assert!(took >= 2000.0, "{d}");
         // An iterate past the budget after its second segment is stopped
         // there, its third segment not called.
         let record = "on this record (65536 frames in 3 segments)";
@@ -1368,16 +1368,14 @@ async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and
             assert!(took > 8000.0, "the seed's budget: {d}");
             format!("did not answer {call}, {record}, so the run would miss it too")
         } else {
-            // The detail is rounded to a tenth, and a half of it may round either way.
-            let whole = |t: f64| format!("{t:.0} ms");
-            let took = [took - 0.05, took + 0.05]
-                .into_iter()
-                .find(|t| e["message"].as_str().unwrap().contains(&whole(*t)))
-                .unwrap_or(took);
+            // `took_ms` is rounded to 0.1 ms, and the message's figure to 1 ms from the time itself.
+            let (said, _) = e["message"].as_str().unwrap().split_once(" ms ").unwrap();
+            let said: f64 = said.rsplit(' ').next().unwrap().parse().unwrap();
+            assert!((said - took).abs() <= 0.55 + 1e-9, "{said} for {took}: {e}");
             let took = if d["stopped"] == true {
-                format!("was stopped after {took:.0} ms of")
+                format!("was stopped after {said:.0} ms of")
             } else {
-                format!("took {took:.0} ms for")
+                format!("took {said:.0} ms for")
             };
             format!(
                 "{took} one iterate {record}, over its budget of 2000 ms, so every call of the \

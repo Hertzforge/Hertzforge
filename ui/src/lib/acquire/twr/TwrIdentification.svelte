@@ -19,11 +19,13 @@
 	const locked = $derived(twr.locked);
 	const E = $derived(twr.fieldErrors);
 	const errs = (k: string) => E[k] ?? [];
+	/** The service's words when this drive answers above the test: said by the model shown, which knows the response. */
+	const against = $derived((twr.model.current?.burst ?? (twr.model.previewStale ? null : twr.model.previewed?.preview.burst))?.identification ?? null);
 	const dry = $derived(twr.check && twr.checkedKey === twr.key ? twr.check.derived : null);
 </script>
 
 <section class="aq-panel narrow" aria-labelledby="ti-title" data-testid="twr-identification">
-	<div class="aq-head"><h2 id="ti-title">Identification</h2><span class="aq-sub">Before any play, at a low drive.</span></div>
+	<div class="aq-head"><h2 id="ti-title">Identification</h2><span class="aq-sub">Before any play, at the drive set here.</span></div>
 	<p class="aq-lead aq-small">The control service drives the excitation below, measures how the system answers and its lag behind the drive, and inverts that answer to build the first drive. Nothing is driven at test level until identification is done.</p>
 	<div class="sel">
 		<span class="lbl" id="ti-ex-l">Excitation</span>
@@ -47,6 +49,11 @@
 		<NumberField id="ti-hi" label="Band to" unit="Hz" step={100} min={0} value={id.band_hz[1]} onchange={(v) => (id.band_hz[1] = v ?? NaN)} disabled={locked} testid="twr-id-hi" help="Below half the rate." />
 		<NumberField id="ti-coh" label="Mean coherence it must reach" step={0.05} min={0} max={1} bind:value={id.min_mean_coherence} errors={errs('identification.min_mean_coherence')} disabled={locked} testid="twr-id-coh" help="The mean over the band. Under it the run holds, and only a new run releases it. Usual: 0.8." />
 	</div>
+	{#if against?.above_test}
+		<p class="aq-notice warn aq-small" role="status" data-testid="twr-id-above-test"><span><strong>Louder than the test.</strong> {against.message}</span></p>
+	{:else if !against}
+		<p class="help" data-testid="twr-id-not-known">How the article answers this drive is not known before it is measured: it can answer louder than the test itself. A stored model previewed below says by how much.</p>
+	{/if}
 	{#if dry}<p class="aq-small aq-muted" data-testid="twr-id-length">Identification runs for {formatNumber(dry.identification_s, 3)} s.</p>{/if}
 	<label class="aq-switch tog" for="ti-rev">
 		<input id="ti-rev" type="checkbox" role="switch" checked={id.review} disabled={locked} onchange={(e) => (id.review = e.currentTarget.checked)} data-testid="twr-id-review" />

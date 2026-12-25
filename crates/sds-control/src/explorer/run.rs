@@ -1065,6 +1065,14 @@ impl ExplorerRun {
                 vpk: sig(d.vpk, 6),
                 ceiling_vpk: d.ceiling_vpk,
             });
+        } else if let Some(o) = rec.overload {
+            end.outcome = "aborted";
+            end.message = crate::twr::engine::sentence(&o.to_string());
+            end.trip = Some(Trip::InputOverload {
+                channel: o.channel,
+                value: sig(o.value, 6),
+                limit: sig(o.limit, 6),
+            });
         } else if let Some(t) = rec.trip {
             end.outcome = "aborted";
             end.message = format!(

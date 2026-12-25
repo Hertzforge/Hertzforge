@@ -75,6 +75,11 @@ pub enum TripFacts {
         value: f64,
         limit: f64,
     },
+    InputOverload {
+        channel: u32,
+        value: f64,
+        limit: f64,
+    },
     Divergence {
         pulses: u32,
         error_pct: f64,
@@ -109,6 +114,7 @@ impl Trip {
             TripFacts::DriveVpk { .. } => "drive_vpk",
             TripFacts::Accel { .. } => "accel",
             TripFacts::Monitor { .. } => "monitor",
+            TripFacts::InputOverload { .. } => "input_overload",
             TripFacts::Divergence { .. } => "divergence",
             TripFacts::NotConverged { .. } => "not_converged",
             TripFacts::LawFault { .. } => "law_fault",
@@ -170,6 +176,11 @@ impl Trip {
                 put("limit_g", rn(*limit_g, 4));
             }
             TripFacts::Monitor {
+                channel,
+                value,
+                limit,
+            }
+            | TripFacts::InputOverload {
                 channel,
                 value,
                 limit,

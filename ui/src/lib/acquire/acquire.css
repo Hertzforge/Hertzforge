@@ -166,7 +166,7 @@
 
 /* Switch: a checkbox drawn as a track, with its state as a word beside it */
 .aq-switch {
-	/* holds its hidden box, so the box scrolls with it and focus brings it into view */
+	/* Holds the hidden checkbox: without it, focus on a switch far down a panel scrolls the whole shell. */
 	position: relative;
 	display: inline-flex;
 	align-items: center;

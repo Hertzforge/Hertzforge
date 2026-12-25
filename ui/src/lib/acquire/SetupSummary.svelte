@@ -107,8 +107,10 @@
 		<h3>Setup on the Service</h3>
 		<p class="aq-small" data-testid="setup-status" data-status={status}>
 			{#if status === 'none'}
+				{#if acq.model.missing}Left before a run: {acq.model.missing}{/if}
 				Not applied yet. Apply Setup sends it; the service checks it again and holds it for the run.
 			{:else if status === 'applied'}
+				{#if acq.model.missing}Left before a run: {acq.model.missing}{/if}
 				Applied{run?.run_id ? ` to run ${run.run_id}` : ''}: {run ? STATE_WORDS[run.state].toLowerCase() : ''}.
 			{:else if status === 'changed'}
 				Changed on this screen since the service took it{acq.held?.config.title ? ` ("${acq.held.config.title}")` : ''}. Apply it again to run it, or put the service's setup back.

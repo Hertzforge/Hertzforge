@@ -5,20 +5,20 @@
 	 * answers with the content hash a later load names the model by.
 	 */
 	import { formatNumber } from '$lib/viz/format';
-	import MimoModelIdentity from './MimoModelIdentity.svelte';
-	import { alreadyStoredWords, modelName, signed } from './mimoModel';
-	import type { MimoState } from './mimoStore.svelte';
+	import ModelIdentity from './ModelIdentity.svelte';
+	import { alreadyStoredWords, modelName, plainWords, signed } from './model';
+	import { MODEL_VERBS, type StoredModel } from './storedModel.svelte';
 
 	interface Props {
-		mimo: MimoState;
+		model: StoredModel;
 	}
-	let { mimo }: Props = $props();
+	let { model }: Props = $props();
 
-	const why = $derived(mimo.modelStoreWhy);
-	const storing = $derived(mimo.busy === 'Store as a Model');
-	const refusal = $derived(mimo.refusal?.verb === 'Store as a Model' ? mimo.refusal : null);
-	const stored = $derived(mimo.storedModel && mimo.storedModel.runId === mimo.status?.run_id ? mimo.storedModel.model : null);
-	const none = $derived(!mimo.status?.gates || !!mimo.status.model?.held || !!mimo.status.excluded?.length);
+	const why = $derived(model.storeWhy);
+	const storing = $derived(model.host.busy === MODEL_VERBS.store);
+	const refusal = $derived(model.host.refusal?.verb === MODEL_VERBS.store ? model.host.refusal : null);
+	const stored = $derived(model.storedHere);
+	const none = $derived(model.nothingToStore !== null);
 </script>
 
 <section class="aq-panel store" aria-labelledby="mo-title" data-testid="model-store">
@@ -29,16 +29,18 @@
 		<p class="aq-small">Keeps this run's identification with the article it was measured on, so a later test of the same article can start from it.</p>
 		<div class="tf">
 			<label class="lbl" for="mo-path">New folder</label>
-			<input id="mo-path" class="field mono" bind:value={mimo.model.store_path} placeholder="Full path on the computer that runs the test" autocomplete="off" spellcheck="false" data-testid="model-store-path" />
-			<p class="help">The folder must not be there yet: a stored model is never changed. Each gauge needs its node, direction and channel type in the channel table, and each drive its node and direction.</p>
+			<input id="mo-path" class="field mono" bind:value={model.draft.store_path} disabled={stored !== null} placeholder="Full path on the computer that runs the test" autocomplete="off" spellcheck="false" data-testid="model-store-path" />
+			<p class="help">The folder must be new or empty: a stored model is never changed. Each gauge needs its node, direction and channel type in the channel table, and {model.host.drives.length === 1 ? 'the' : 'each'} drive its node and direction.</p>
 		</div>
-		<MimoModelIdentity {mimo} disabled={!mimo.isController} idPrefix="store" />
+		<ModelIdentity {model} disabled={!model.host.isController || stored !== null} idPrefix="store" />
+		{#if !stored}
 		<div class="aq-actions">
-			<button class="btn" disabled={why !== null || storing} title={why ?? undefined} onclick={() => mimo.storeModel()} data-testid="model-store-go">{storing ? 'Storing' : 'Store as a Model'}</button>
+			<button class="btn" disabled={why !== null || storing} title={why ?? undefined} onclick={() => model.store()} data-testid="model-store-go">{storing ? 'Storing' : 'Store as a Model'}</button>
 			{#if why}<span class="aq-small" data-testid="model-store-why">{why}</span>{/if}
 		</div>
+		{/if}
 		{#if refusal}
-			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {refusal.message}</span></p>
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {plainWords(refusal.message)}</span></p>
 		{/if}
 	{/if}
 	{#if stored}

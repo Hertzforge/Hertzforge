@@ -117,6 +117,10 @@ pub enum TripKind {
         /// The bound, times the target's peak.
         ratio_limit: f64,
     },
+    /// An input reached the overload point of its range, in the identification, a
+    /// check burst or a play: what it read from there on is not the response. The play
+    /// is cut short at the next block.
+    InputOverload(hertzforge_hal::InputOverload),
     /// The delivery path returned no response record, so the play could not be
     /// judged. A fault of the path, not a protection.
     NoResponse,
@@ -136,6 +140,7 @@ impl TripKind {
             TripKind::Alignment { .. } => "alignment",
             TripKind::LawFault { .. } => "law_fault",
             TripKind::FirstDrive { .. } => "first_drive",
+            TripKind::InputOverload(_) => "input_overload",
             TripKind::NoResponse => "no_response",
         }
     }

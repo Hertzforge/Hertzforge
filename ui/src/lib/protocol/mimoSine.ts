@@ -326,7 +326,8 @@ export type MimoSineLawFaultReason =
 	| 'bad_request'
 	| 'wrong_reference_count';
 
-export type MimoSineTrip = { at_hz: number; at_level_db: number; at_tick: number } & (
+/** Where it was; null for an identification that an overload ended. */
+export type MimoSineTrip = { at_hz: number | null; at_level_db: number | null; at_tick: number | null } & (
 	| { kind: 'abort_band'; channel: number; side: 'high' | 'low'; measured: number; limit: number }
 	| { kind: 'kinematic'; drive: number; axis: 'velocity' | 'displacement'; value: number; limit: number }
 	| { kind: 'limit_channel'; channel: number; measured: number; limit: number }
@@ -340,6 +341,7 @@ export type MimoSineTrip = { at_hz: number; at_level_db: number; at_tick: number
 			measured: number;
 			drive_vpk: number;
 	  }
+	| { kind: 'input_overload'; channel: number; value: number; limit: number }
 	| { kind: 'oscillator_range'; requested_hz: number; fs_hz: number }
 	| { kind: 'divergence'; capped_s: number; cap: 'step' | 'rise' | 'rotation' }
 	| { kind: 'law_fault'; reason: MimoSineLawFaultReason; consecutive: number }

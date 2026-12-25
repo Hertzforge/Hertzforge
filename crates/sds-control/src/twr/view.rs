@@ -127,6 +127,11 @@ pub enum TripFacts {
         reason: &'static str,
         consecutive: u64,
     },
+    InputOverload {
+        channel: u32,
+        value: f64,
+        limit: f64,
+    },
 }
 
 /// A trip: its facts, the play it came at and the level.
@@ -149,6 +154,7 @@ impl Trip {
             TripFacts::Divergence { .. } => "divergence",
             TripFacts::NotConverged { .. } => "not_converged",
             TripFacts::LawFault { .. } => "law_fault",
+            TripFacts::InputOverload { .. } => "input_overload",
         }
     }
 
@@ -226,6 +232,15 @@ impl Trip {
                 put("iterations", Value::from(*iterations));
                 put("error_pct", rn(*error_pct, 2));
                 put("gate_pct", num(*gate_pct));
+            }
+            TripFacts::InputOverload {
+                channel,
+                value,
+                limit,
+            } => {
+                put("channel", Value::from(*channel));
+                put("value", sn(*value, 4));
+                put("limit", sn(*limit, 4));
             }
             TripFacts::LawFault {
                 reason,
@@ -505,6 +520,11 @@ pub struct TwrView {
     pub gate_pct: f64,
     /// The run's record, once it is armed.
     pub record: Option<RecordRef>,
+    /// The stored model the run was given, and its checks.
+    pub model: Option<std::sync::Arc<Value>>,
+    /// The holds of earlier checks on this setup that no person has answered, as they were
+    /// when the run was configured.
+    pub open_holds: Vec<Value>,
 }
 
 /// The run's record, from arm on: its folder, whether it holds the streams, and
@@ -570,6 +590,12 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
     });
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
         m.insert("record".into(), r.to_json());
+    }
+    if let (Some(model), Value::Object(m)) = (&v.model, &mut out) {
+        m.insert("model".into(), (**model).clone());
+    }
+    if !v.open_holds.is_empty() {
+        out["open_holds"] = json!(v.open_holds);
     }
     out
 }
@@ -1238,6 +1264,8 @@ pub fn configured_view(
         drive_vpk_ceiling: cfg.drive_vpk_ceiling,
         gate_pct: cfg.gate_pct,
         record: None,
+        model: None,
+        open_holds: Vec::new(),
     }
 }
 

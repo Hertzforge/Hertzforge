@@ -5,6 +5,7 @@
 	 * default and says in a line what it does to the run. A limit's rows are saved to and opened
 	 * from a breakpoint table file (`limit`).
 	 */
+	import type { Snippet } from 'svelte';
 	import type { ChannelRow, LimitProfile } from '$lib/protocol/types';
 	import type { LoadedTable } from '$lib/tables/tableFiles';
 	import { pointsRows, pointsTable, type PointsFile } from './breakpointFile';
@@ -16,8 +17,10 @@
 
 	interface Props {
 		acq: AcquireState;
+		/** Where the identification comes from, beside its settings. */
+		source?: Snippet;
 	}
-	let { acq }: Props = $props();
+	let { acq, source }: Props = $props();
 
 	const c = $derived(acq.setup.control);
 	const locked = $derived(acq.locked);
@@ -163,6 +166,7 @@
 			<NumberField id="ctl-pre-max" label="Largest identification drive" unit="V rms" step={0.1} nullable="No limit" fallback={1} bind:value={c.pretest.max_vrms} errors={errs('control.pretest.max_vrms')} help="If the level needs more, the run stops before driving at test level." disabled={locked} />
 			<NumberField id="ctl-pre-start" label="Starting identification drive" unit="V rms" step={0.01} min={0} bind:value={c.pretest.start_vrms} errors={errs('control.pretest.start_vrms')} help="The first identification drive is 40 dB under this; it steps up from there on the gain each step measures." disabled={locked} />
 		</div>
+		{#if source}<div class="source">{@render source()}</div>{/if}
 	</div>
 
 	<div class="aq-group">
@@ -277,6 +281,10 @@
 </section>
 
 <style>
+	.source {
+		margin-top: var(--sp-3);
+	}
+
 	.more {
 		margin-top: var(--sp-3);
 	}

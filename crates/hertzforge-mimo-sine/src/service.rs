@@ -48,7 +48,7 @@ use crate::records::{Event, Outcome, RecordSink, TickRecord};
 use crate::setup::{MimoSineSetup, SetupError, TestPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_engine::{Engine, EngineConfig, ProcessStep, StopReason, VecCaptureSink};
-use hertzforge_hal::{AcquisitionConfig, Backend, ConfiguredActual};
+use hertzforge_hal::{AcquisitionConfig, Backend, ConfiguredActual, InputOverload, InputRanges};
 use hertzforge_mimo_sine_law_math::modal::{FitLimits, ModalForm};
 use hertzforge_mimo_sine_law_math::readings::{sweep_rate_warning, SweepRateReading};
 use hertzforge_module_abi::StationClass;
@@ -86,6 +86,8 @@ pub enum ServiceError {
     State(String),
     /// The identification could not be made.
     Identification(String),
+    /// An input reached the end of its range; the station was stopped at once.
+    Overload(InputOverload),
 }
 
 impl fmt::Display for ServiceError {
@@ -96,6 +98,7 @@ impl fmt::Display for ServiceError {
             ServiceError::Station(m) => write!(f, "the station: {m}"),
             ServiceError::State(m) => write!(f, "{m}"),
             ServiceError::Identification(m) => write!(f, "the identification: {m}"),
+            ServiceError::Overload(o) => write!(f, "{o}"),
         }
     }
 }
@@ -279,8 +282,31 @@ pub fn station_stop_words(reason: &StopReason) -> String {
     }
 }
 
+/// A step's reading of every input's range, before anything is made of the samples: the
+/// first one that reached the end of its own.
+struct Watched<'a> {
+    ranges: &'a InputRanges,
+    overload: Option<InputOverload>,
+}
+
+impl<'a> Watched<'a> {
+    fn new(ranges: &'a InputRanges) -> Self {
+        Watched {
+            ranges,
+            overload: None,
+        }
+    }
+
+    fn read(&mut self, input: &[f32]) {
+        if self.overload.is_none() {
+            self.overload = self.ranges.in_block(input);
+        }
+    }
+}
+
 /// The identification's step: plays its rows, records every input frame.
-struct IdentStep {
+struct IdentStep<'a> {
+    watched: Watched<'a>,
     rows: Vec<f32>,
     frames: usize,
     pos: usize,
@@ -291,8 +317,9 @@ struct IdentStep {
     extra: usize,
 }
 
-impl IdentStep {
+impl<'a> IdentStep<'a> {
     fn new(
+        ranges: &'a InputRanges,
         rows: &[Vec<f64>],
         drive_slots: &[usize],
         out_ch: usize,
@@ -307,6 +334,7 @@ impl IdentStep {
             }
         }
         IdentStep {
+            watched: Watched::new(ranges),
             rows: inter,
             frames,
             pos: 0,
@@ -319,7 +347,8 @@ impl IdentStep {
     }
 
     fn done(&self) -> bool {
-        self.rec >= self.frames && self.pos >= self.frames + self.extra
+        self.watched.overload.is_some()
+            || (self.rec >= self.frames && self.pos >= self.frames + self.extra)
     }
 
     /// Input slot `s` as a row.
@@ -330,8 +359,9 @@ impl IdentStep {
     }
 }
 
-impl ProcessStep for IdentStep {
+impl ProcessStep for IdentStep<'_> {
     fn process(&mut self, input: &[f32], n_frames: usize, drive_out: &mut Vec<f32>) {
+        self.watched.read(input);
         drive_out.clear();
         drive_out.resize(n_frames * self.out_ch, 0.0);
         for f in 0..n_frames {
@@ -354,12 +384,14 @@ impl ProcessStep for IdentStep {
 /// The core as the engine's step.
 struct CoreStep<'a> {
     core: &'a mut MimoSineCore,
+    watched: Watched<'a>,
     in_ch: usize,
     out_ch: usize,
 }
 
 impl ProcessStep for CoreStep<'_> {
     fn process(&mut self, input: &[f32], n_frames: usize, drive_out: &mut Vec<f32>) {
+        self.watched.read(input);
         drive_out.clear();
         drive_out.resize(n_frames * self.out_ch, 0.0);
         for f in 0..n_frames {
@@ -449,6 +481,9 @@ pub struct MimoSineService {
     parked: bool,
     drained: u32,
     station_note: Option<String>,
+    /// Each input's range, in the station's frame order, and the input that ended the run by it.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// The phase whose start waits for the first `run_batches`.
     pending_start: Option<StartPhase>,
     /// A start on a station that steps with the service, counted after its
@@ -490,6 +525,8 @@ impl MimoSineService {
         let (tx, rx) = std::sync::mpsc::sync_channel(64);
         let (sink, ticks, events) = RecordSink::channels(opts.record_capacity, opts.event_capacity);
         Ok(MimoSineService {
+            ranges: InputRanges::of(&table),
+            overload: None,
             setup,
             table,
             backend,
@@ -794,7 +831,9 @@ impl MimoSineService {
         start: Option<StartPhase>,
     ) -> Result<Vec<Vec<f64>>, ServiceError> {
         let slots = self.slots.clone().expect("built with slots");
+        let ranges = self.ranges.clone();
         let mut step = IdentStep::new(
+            &ranges,
             rows,
             &slots.drives,
             slots.out_channels,
@@ -805,6 +844,10 @@ impl MimoSineService {
             self.start_station(phase)?;
         }
         self.pump(&mut step, IdentStep::done)?;
+        if let Some(o) = step.watched.overload {
+            self.overloaded(o);
+            return Err(ServiceError::Overload(o));
+        }
         Ok(slots
             .controls
             .iter()
@@ -1132,6 +1175,7 @@ impl MimoSineService {
             };
             let mut step = CoreStep {
                 core: &mut core,
+                watched: Watched::new(&self.ranges),
                 in_ch: slots.in_channels,
                 out_ch: slots.out_channels,
             };
@@ -1141,6 +1185,7 @@ impl MimoSineService {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 engine.run_ticks(backend, &mut step, &mut sink, TICKS_PER_BATCH)
             }));
+            let overload = step.watched.overload;
             self.core = Some(core);
             match caught {
                 Err(p) => {
@@ -1160,6 +1205,10 @@ impl MimoSineService {
                 }
                 Ok(_) => {}
             }
+            if let Some(o) = overload {
+                self.overloaded(o);
+                return Ok(false);
+            }
             if let Err(e) = self.count_start() {
                 let _ = self.backend.emergency_stop();
                 self.station_note = Some(e.to_string());
@@ -1178,6 +1227,19 @@ impl MimoSineService {
             }
         }
         Ok(true)
+    }
+
+    /// What an input reads from here on is not the response, so nothing may steer by it and
+    /// nothing more is played.
+    fn overloaded(&mut self, o: InputOverload) {
+        let _ = self.backend.emergency_stop();
+        self.overload = Some(o);
+        self.state = ServiceState::Ended(Outcome::InputOverload { channel: o.channel });
+    }
+
+    /// The input that ended the run at the end of its range.
+    pub fn input_overload(&self) -> Option<InputOverload> {
+        self.overload
     }
 
     fn end(&mut self, outcome: Outcome) {

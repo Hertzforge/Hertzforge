@@ -65,6 +65,10 @@ name = "ror_closed_loop"
 required-features = ["service"]
 
 [[test]]
+name = "held_model"
+required-features = ["service"]
+
+[[test]]
 name = "guards"
 required-features = ["service"]
 

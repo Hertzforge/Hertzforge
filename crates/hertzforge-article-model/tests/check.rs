@@ -280,6 +280,7 @@ fn the_names_are_the_ledgers() {
         Pattern::Unsorted,
         Pattern::GaugeNotJudged,
         Pattern::OverPrediction,
+        Pattern::LimitReached,
     ];
     assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [
@@ -461,6 +462,17 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
         assert!(c.sorting[0].reversed && c.alarms.one_gauge);
     }
+    // Nor does one as strong as the rest together make a delay that is nobody's.
+    for size in [1.5, 2.0, 3.0] {
+        let c = quiet_gauge(size, -1.0).check("strong gauge reversed");
+        assert!(
+            c.delay.unwrap().fitted_s.abs() < 1e-6,
+            "{size}: {:?}",
+            c.delay
+        );
+        assert_eq!(c.sorting.len(), 1, "{size}: {:?}", c.sorting);
+        assert_eq!(c.sorting[0].gauges, [2], "{size}");
+    }
     // Between the gates it is drifted, with the same finding.
     let c = quiet_gauge(0.03, 1.08).check("quiet gauge, 8 percent");
     assert_eq!(c.verdict, Verdict::Drifted);
@@ -471,6 +483,50 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         quiet_gauge(0.03, 1.0).check("quiet").verdict,
         Verdict::Current
     );
+}
+
+/// The article or a gauge changes while the burst plays: its averages hold some of each, and the
+/// coherence falls. Whatever is made of it, it is not current, from a quarter of the burst on.
+#[test]
+fn a_change_in_the_middle_of_a_burst_is_never_current() {
+    let with = |gain: f64| {
+        let mut m = MODES;
+        m.iter_mut().for_each(|m| m.gauges[2] *= gain);
+        m.to_vec()
+    };
+    let cases = [
+        ("a gauge dies", with(0.0)),
+        ("a gauge is turned", with(-1.0)),
+        ("a gauge doubles", with(2.0)),
+        (
+            "a resonance moves",
+            moved(|k| if k == 2 { -0.03 } else { 0.0 }),
+        ),
+    ];
+    let before = response(&MODES);
+    for (name, now) in cases {
+        let after = response(&now);
+        for share in [0.25, 0.5, 0.75] {
+            let mut case = Case::new(&MODES);
+            let mut mean = Vec::new();
+            for (a, b) in before.iter().zip(&after) {
+                mean.push(a * (1.0 - share) + b * share);
+            }
+            for (row, c) in case.coherence.iter_mut().enumerate() {
+                let at = row * D..(row + 1) * D;
+                let power =
+                    |h: &[Complex64]| h[at.clone()].iter().map(|x| x.norm_sqr()).sum::<f64>();
+                let all = (1.0 - share) * power(&before) + share * power(&after);
+                *c = COHERENCE * power(&mean) / all;
+            }
+            case.measured = noisy(&mean, COHERENCE, AVERAGES, 7);
+            for resonances in [table(&MODES), Vec::new()] {
+                case.resonances = resonances;
+                let c = case.check(&format!("{name}, {share} of the burst"));
+                assert_ne!(c.verdict, Verdict::Current, "{name}, {share}");
+            }
+        }
+    }
 }
 
 /// Two quiet gauges that changed are neither one gauge's fault nor current.

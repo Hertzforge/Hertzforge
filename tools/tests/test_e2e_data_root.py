@@ -7,6 +7,8 @@ script is one `run_all.mjs` runs, and names only elements the shell has."""
 import re
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1] / 'e2e-sim'
 
 
@@ -99,3 +101,17 @@ def test_an_element_no_screen_shows_is_found():
     old = """await page.locator('[data-testid="live-badge"]').count(); tid(page, 'sim-badge')"""
     assert unknown(old, *names) == ['live-badge', 'sim-badge']
     assert unknown("tid(page, 'screen-station')", *names) == []
+
+
+SERVICE = re.compile(r"^.*\bstart\('(?:sds-control|stored_model_bench)',.*$", re.MULTILINE)
+
+
+@pytest.mark.parametrize('name', ['random_sim', 'mixed_sim', 'twr_sim', 'stored_model_sim'])
+def test_every_service_a_script_starts_is_given_a_scratch_data_root(name):
+    text = (SCRIPTS / f'{name}.mjs').read_text('utf-8')
+    starts = SERVICE.findall(text)
+    assert starts, 'the script starts its own service'
+    for line in starts:
+        assert 'HERTZFORGE_DATA_ROOT: DATA_ROOT' in line, line.strip()
+    root = re.search(r'const DATA_ROOT = (.*);', text)
+    assert root and 'fs.mkdtempSync(path.join(os.tmpdir(),' in root.group(1)

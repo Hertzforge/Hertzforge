@@ -563,10 +563,10 @@ describe("the test's own screen", () => {
 	it('sends the person to the board in place of an act the service would refuse', async () => {
 		const { app } = await board(stopped());
 		const mimo = new HeldMimoState(app.acquire, { local: null });
-		expect(mimo.modelAcknowledgeWhy).not.toBe(BELONGS);
+		expect(mimo.model.acknowledgeWhy).not.toBe(BELONGS);
 		mimo.inSeries = () => app.series.underWay;
-		expect(mimo.modelAcknowledgeWhy).toBe(BELONGS);
-		expect(mimo.modelCheckWhy).toBe(BELONGS);
+		expect(mimo.model.acknowledgeWhy).toBe(BELONGS);
+		expect(mimo.model.checkWhy).toBe(BELONGS);
 		const note = words(render(SeriesRunNote, { props: { app: app as never } }).body);
 		expect(note.replaceAll(' ,', ',')).toContain(`The Series Is Stopped ${BELONGS} Bracket, vertical, A.`);
 		expect(note).toContain('Go to the Series Board');
@@ -578,11 +578,11 @@ describe("the test's own screen", () => {
 		const { model } = JSON.parse(at('schema/golden/event_mimo_random_model.json')).data;
 		const loaded = { state: 'configured', run_id: 'm-9', model } as unknown as MimoStatus;
 		mimo.inSeries = () => app.series.underWay;
-		mimo['adoptModel'](loaded);
-		expect(mimo.model.source).toBe('identify');
+		mimo.model.onState(null, loaded);
+		expect(mimo.model.draft.source).toBe('identify');
 		mimo.inSeries = () => false;
-		mimo['adoptModel'](loaded);
-		expect([mimo.model.source, mimo.model.path]).toEqual(['model', model.path]);
+		mimo.model.onState(null, loaded);
+		expect([mimo.model.draft.source, mimo.model.draft.path]).toEqual(['model', model.path]);
 	});
 
 	it("a refusal of the test's shown here can be closed", async () => {
