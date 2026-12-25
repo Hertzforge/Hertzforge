@@ -17,9 +17,9 @@
 // 1. Two tests, the first signed to start at level: both signatures, each on what is shown; then to
 //    the end with no person, each run judged by its pass conditions. The run is watched on its own
 //    screen and the top bar comes back. The analysis service makes the report.
-// 2. A pass condition nothing can judge stops the series after its first test. The structure then
-//    changes, a person goes on, and the check before the second test reads Changed and stops it: the
-//    board shows the reading, its gates and only the releases that rule allows. A person goes on.
+// 2. A series with a pass condition nobody here can judge is not signed, and the board says why. In
+//    another, a test is stopped, the structure changes, and the check before the test is run again reads
+//    Changed: the board shows the reading, its gates and only the releases that rule allows. A person goes on.
 // 3. A stop asked for during a test ramps it down and waits for a person, who runs it again; the
 //    service is then restarted in the middle of it, and the board opens the saved series, says that
 //    a restart stopped it, and a person takes it to the end.
@@ -404,6 +404,7 @@ async function answerHold(a, folder, reason) {
 
 async function sign(p, phase, untouched) {
 	await until(p, `the ${phase} signature`, async () => (await attr(p, 'series-sign', 'data-phase')) === phase, 120_000);
+	await until(p, 'what is signed', () => tid(p, 'sheet-test-0').isVisible(), 20_000);
 	if (phase === 'setups') {
 		// The curves come a moment later, and nothing below them may move when they do.
 		const rooms = p.locator('[data-testid="series-sign"] [data-testid="curves-room"]');
@@ -446,6 +447,14 @@ async function release(p, choice, reason, untouched) {
 	await until(p, 'the release to be taken', async () => (await stateOf(p)) !== 'stopped' || (await text(p, 'series-stops')) !== stops);
 }
 
+async function putDown(p, reason) {
+	const panel = tid(p, 'series-put-down');
+	if (!(await tid(p, 'unload-reason').isVisible())) await panel.locator('summary').click();
+	await tid(p, 'unload-reason').fill(reason);
+	await tid(p, 'unload-act').click();
+	await until(p, 'the series put down', () => tid(p, 'series-prepared').isVisible(), 20_000);
+}
+
 /** Load a prepared series, sign both times and see it run. */
 async function begin(p, dir) {
 	if (!(await tid(p, 'series-prepared').isVisible())) await until(p, 'what is prepared', () => tid(p, 'series-prepared').isVisible(), 20_000);
@@ -467,7 +476,7 @@ const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-// No recipe of the analysis service answers here: a pass condition only it could judge is Not Judged.
+// No recipe of the analysis service answers here: a series with a pass condition only it could judge is not signed.
 const nobody = await freePort();
 const serve = () => start('sds-control', exe, ['--simulate', '--port', String(servicePort), '--analysis', `ws://127.0.0.1:${nobody}/`], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 let service = serve();
@@ -513,7 +522,8 @@ const whole = prepare('whole', 'Bracket, Vertical', ['at_level', 'step'], hash, 
 const proposed = prepare('proposed', 'Bracket, Proposed', ['step'], hash, [{ name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, alarms: 'recorded' } }]);
 const OWN = { name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, alarms: 'recorded' } };
 const unit = prepare('unit', 'Bracket, Second Unit', ['step', 'step', 'step'], hash, [OWN], { unit: 'SN 2', identity: { ...IDENTITY, unit: { serial: 'SN 2' } }, on_compared: 'step' });
-const moved = prepare('moved', 'Bracket, Changed', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
+const unjudged = prepare('unjudged', 'Bracket, Unjudged', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
+const moved = prepare('moved', 'Bracket, Changed', ['step'], hash, [OWN]);
 const checked = prepare('checked', 'Bracket, Checked', ['step'], hash, [OWN]);
 const faulted = prepare('faulted', 'Bracket, Faulted', ['step'], hash, [OWN]);
 /** Every setup of a prepared series, with a limit on the sum of its gauges at this margin. */
@@ -568,7 +578,7 @@ try {
 	await shot(a, '03_ready');
 	await tid(a, 'series-start').click();
 	await until(a, 'the second signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'setups', 60_000);
-	await until(a, 'what the second one shows', (p) => tid(p, 'sheet-test-0').isVisible(), 20_000);
+	await until(a, 'what it shows', (p) => tid(p, 'sheet-test-0').isVisible(), 20_000);
 	const exact = await text(a, 'series-sign');
 	check('the second shows both exact revisions, by hash, what changed, and nothing outside', [1, 2].every((n) => exact.includes(sha(`Life ${n} B-t1`))) && /399 to 431 Hz/.test(exact) && /Nothing Is Outside/.test(await text(a, 'sign-outside')));
 	check('it asks for the name again', (await tid(a, 'sign-operator').inputValue()) === '');
@@ -620,15 +630,22 @@ try {
 
 	// ---- 2: the structure changes between the tests ------------------------------------------------
 	if (part(2)) {
+	await load(a, unjudged);
+	await until(a, 'what would stop it', (p) => tid(p, 'sign-would-stop').isVisible(), 20_000);
+	await tid(a, 'sign-read').check();
+	await tid(a, 'sign-operator').fill(PERSON);
+	check('a series with a pass condition nobody here can judge is not signed, and says so for each test', (await attr(a, 'sign-act', 'aria-disabled')) === 'true' && /Life 1.*random\.within_tolerance.*Life 2/s.test(await text(a, 'sign-would-stop')), await text(a, 'sign-would-stop'));
+	await shot(a, '09_not_judged_not_signed');
+	await putDown(a, 'Nobody here can judge it');
 	await begin(a, moved);
-	await stoppedBy(a, 'run_not_judged');
-	check('a pass condition nothing judges is not a pass: the series stops', /Not Judged/.test(await text(a, 'found-run')), await text(a, 'stop-why'));
+	await testRuns(a);
+	await tid(a, 'series-stop-act').click();
+	await stoppedBy(a, 'run_ended');
 	check('no release is chosen for the person', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /Choose what to do/.test(await text(a, 'release-why')));
-	await shot(a, '09_stopped_pass_condition');
 	await restation(a, MOVED);
-	await release(a, 'go_on', 'The levels were read by hand', 'Believed untouched');
+	await release(a, 'again', 'The cables were looked at', 'Believed untouched');
 	await stoppedBy(a, 'before_changed');
-	check('the check before the second test reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /The gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
+	check('the check before the test is run again reads Changed, and the board shows it against its gates', (await attr(a, 'series-stop', 'data-rule')) === 'before_changed' && /Changed/.test(await text(a, 'found-check')) && /The gates/.test(await text(a, 'found-check')), await text(a, 'stop-why'));
 	check('only the releases of that rule are offered', (await releases(a)) === 'end leave_out again go_on', await releases(a));
 	check('and none is chosen, the most cautious first', (await chosen(a)) === 0 && (await attr(a, 'release-act', 'aria-disabled')) === 'true');
 	await shot(a, '10_stopped_changed');
@@ -638,13 +655,11 @@ try {
 	await tid(a, 'release-operator').fill('');
 	check('and for a name', (await attr(a, 'release-act', 'aria-disabled')) === 'true' && /name/.test(await text(a, 'release-why')), await text(a, 'release-why'));
 	await release(a, 'go_on', 'The added stiffness is intended');
-	await stoppedBy(a, 'run_not_judged');
-	await release(a, 'go_on', 'The levels were read by hand');
 	await stoppedBy(a, 'after_changed');
 	await shot(a, '11_stopped_changed_after');
 	await release(a, 'go_on', 'Known since the check before');
-	await reached(a, 'ended');
-	check('no test of it counts as completed, and it says so', /0 of 2 tests completed/.test(await text(a, 'series-outcome')), await text(a, 'series-outcome'));
+	await reached(a, 'completed');
+	check('its outcome says that the article does not read as its model', /reads Changed/.test(await text(a, 'series-outcome')), await text(a, 'series-outcome'));
 	check('it went on to its end by a person, each release with its reason', (await text(a, 'series-record')).includes('Reason given: The added stiffness is intended'), `${await text(a, 'series-stops')} stops`);
 	}
 
@@ -694,8 +709,7 @@ try {
 	await tid(a, 'plan-to-mimo').click();
 	await until(a, 'the MIMO Random screen', (p) => tid(p, 'mimo-screen').isVisible());
 	// After a series' test, the screen stands at that run.
-	const back = a.getByRole('button', { name: 'Back to Setup' });
-	if (await back.isVisible()) await back.click();
+	await tid(a, 'flow-setup').click();
 	await until(a, 'nothing missing before a run', async (p) => (await attr(p, 'mimo-ready', 'data-ready')) === 'true', 60_000);
 	await a.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
 	await tid(a, 'palette-input').fill('New Project');
@@ -805,7 +819,8 @@ try {
 
 	// ---- 8: a check that cannot judge, and a gauge missing from the table ------------------------------
 	if (part(8)) {
-	await restation(a, structure('noisy', 420, { noise: 3 }));
+	// Noise about as strong as the burst's answer, and under the lines that would cut the burst.
+	await restation(a, structure('noisy', 420, { noise: 0.45 }));
 	await begin(a, checked);
 	await until(a, 'the check to stop the series', async (p) => (await stateOf(p)) === 'stopped', 240_000);
 	const went = (await rules(a)).filter((r) => r.startsWith('before_'));
@@ -827,10 +842,10 @@ try {
 	check('a gauge missing from the channel table takes the signatures back, and is named', /2X\+/.test(await text(a, 'stop-why')), await text(a, 'stop-why'));
 	await shot(a, '32_gauge_missing');
 	await release(a, 'again', 'The cable is back');
-	await until(a, 'what would stop it', async (p) => (await stateOf(p)) === 'unsigned' && (await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	await until(a, 'why it cannot be shown', async (p) => (await stateOf(p)) === 'unsigned' && (await tid(p, 'sign-not-shown').isVisible()), 20_000);
 	await tid(a, 'sign-read').check();
 	await tid(a, 'sign-operator').fill(PERSON);
-	check('and on that table it cannot be signed', (await attr(a, 'sign-act', 'aria-disabled')) === 'true', await text(a, 'sign-would-stop'));
+	check('and on that table it cannot be signed', (await attr(a, 'sign-act', 'aria-disabled')) === 'true' && /Channel 2/.test(await text(a, 'sign-not-shown')), await text(a, 'sign-not-shown'));
 	await restation(a, BRACKET);
 	// The stopped runs left a hold open, and only a person closes one.
 	await until(a, 'the hold said', async (p) => (await tid(p, 'sign-would-stop').isVisible()) && /earlier hold/.test(await text(p, 'sign-would-stop')), 20_000);
