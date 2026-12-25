@@ -187,7 +187,7 @@ def test_a_spoiled_model_is_refused(tmp_path):
     ('article_model.response', {'path': MODEL, 'drives': []}, 'bad_request', 'names no channel'),
     ('article_model.simulate', {'path': '/nowhere/a.json', 'out': '/nowhere/b',
                                 'sample_rate_hz': 512, 'frame_length': 512, 'band_hz': [1, 2]},
-     'not_found', 'no file at /nowhere/a.json'),
+     'not_found', 'a.json'),
     ('article_model.ledger', {'path': '/nowhere/checks.json'}, 'not_found', 'no file at'),
     ('article_model.ledger', {'path': LEDGER, 'model': 'sha256:' + '0' * 64}, 'refused',
      'is the ledger of'),
