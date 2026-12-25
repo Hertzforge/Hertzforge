@@ -294,12 +294,12 @@ fn stopped_meanwhile(more: &str) -> MethodError {
 
 /// A hold that stands on what a test uses (`why`), as what would stop the series.
 fn open_hold(why: &str) -> (String, String) {
+    let why = why.trim().trim_end_matches('.');
     (
         "open_hold".to_owned(),
         format!(
-            "An earlier hold still waits for a person: {} Answer it on the MIMO Random screen: \
+            "An earlier hold still waits for a person: {why}. Answer it on the MIMO Random screen: \
              load the model there, start, and acknowledge the check with your name.",
-            why.trim()
         ),
     )
 }

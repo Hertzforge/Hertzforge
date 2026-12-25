@@ -1790,6 +1790,11 @@ async fn an_earlier_hold_nobody_answered_refuses_the_signature_until_a_person_an
     let ahead = &s["to_sign"]["would_stop"];
     assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
     assert_eq!(ahead[0]["test"], "Life 1", "{ahead}");
+    let said = ahead[0]["message"].as_str().unwrap();
+    assert!(
+        said.contains(". Answer it") && !said.contains(".."),
+        "{said}"
+    );
     let signed = json!({"digest": s["to_sign"]["digest"], "operator": PERSON});
     let e = c.refused("series.sign", signed.clone()).await;
     assert_eq!(e["reason"], "would_stop", "{e}");
