@@ -27,9 +27,9 @@ def folder(tmp_path):
 
 def rewrite(folder, change):
     """The folder with `change` made to its state and decisions, every hash worked out again."""
-    lines = [json.loads(line) for line in (folder / 'record.jsonl').read_text().splitlines()]
+    lines = [json.loads(line) for line in (folder / 'record.jsonl').read_text(encoding='utf-8').splitlines()]
     state = next(folder.glob('state-*.json'))
-    held = json.loads(state.read_text())
+    held = json.loads(state.read_text(encoding='utf-8'))
     change(held, lines)
     state.write_text(json.dumps(held))
     previous, out = '', []
@@ -41,7 +41,8 @@ def rewrite(folder, change):
         body = json.dumps({**line, 'previous': previous})
         previous = hashlib.sha256(body.encode()).hexdigest()
         out.append(f'{body[:-1]},"sha256":"{previous}"}}\n')
-    (folder / 'record.jsonl').write_text(''.join(out))
+    # A line ends in one byte on every system, as the service writes it.
+    (folder / 'record.jsonl').write_bytes(''.join(out).encode())
     (folder / 'series.json').write_text(json.dumps(held['given']))
 
 
@@ -261,7 +262,7 @@ def test_the_curves_say_what_tailoring_changed_and_are_drawn(folder):
 
 def test_what_was_signed_and_what_was_measured_are_in_it(folder):
     """A reader can judge the tests from the report: levels, terms, pass conditions, values."""
-    sheet = json.loads((ROOT / 'schema' / 'golden' / 'series_sheet.json').read_text())
+    sheet = json.loads((ROOT / 'schema' / 'golden' / 'series_sheet.json').read_text(encoding='utf-8'))
     sheet['terms'] = [{'term': 'on_drifted', 'value': 'person', 'test': None,
                        'words': 'A Drifted reading stops the series for a person.'}]
     path = '/data/runs/2026-12-23_r1'
@@ -296,7 +297,7 @@ def test_what_was_signed_and_what_was_measured_are_in_it(folder):
 
 
 def test_the_report_names_each_rule_and_term_as_the_board_does():
-    board = (ROOT / 'ui/src/lib/acquire/series/seriesWords.ts').read_text()
+    board = (ROOT / 'ui/src/lib/acquire/series/seriesWords.ts').read_text(encoding='utf-8')
     said = {k: a or b for k, a, b in re.findall(
         r"^\t(\w+): (?:'([^'\n]*)'|\"([^\"\n]*)\")", board, re.MULTILINE)}
     assert len(series.RULES) > 50
@@ -304,6 +305,6 @@ def test_the_report_names_each_rule_and_term_as_the_board_does():
         assert said[name] == title, name
     for name, title in series.TERMS.items():
         assert f"{name}: '{title}'" in board, name
-    protocol = (ROOT / 'ui/src/lib/protocol/series.ts').read_text()
+    protocol = (ROOT / 'ui/src/lib/protocol/series.ts').read_text(encoding='utf-8')
     rules = re.search(r'SERIES_RULES = \[(.*?)\]', protocol, re.DOTALL)[1]
     assert set(re.findall(r"'(\w+)'", rules)) <= set(series.RULES)
