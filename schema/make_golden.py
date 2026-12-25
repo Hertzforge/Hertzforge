@@ -7353,7 +7353,7 @@ MODEL_FINDER_PLAN = {
                 'control_rms': _mf_rms(_MF_FULL_RMS), 'shaped_to': True}],
     'ceiling_percent': 75.0, 'ceiling_db': _MF_CEILING_DB,
     'burst': {'frames': 32, 'time_s': 37.0, 'entry_db': [-12.0, -6.0, -3.0]},
-    'growth_cap_db': 3.0, 'limit_gauge_drop_db': 10.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
+    'growth_cap_db': 3.0, 'gauge_drop_db': 10.0, 'limit_gauge_drop_db': 10.0, 'budget_s': 120.0, 'budget_from': 'configuration', 'rows': _MF_ROWS,
     'time_s': sum(r['time_s'] for r in _MF_ROWS),
     'full_level_s': sum(r['full_level_s'] for r in _MF_ROWS),
     'ceiling_s': sum(r['ceiling_s'] for r in _MF_ROWS),

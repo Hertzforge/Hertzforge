@@ -9996,7 +9996,8 @@ exposure budget, or would go over a ceiling a person set with `model_finder.set_
 | `levels.ladder_db` | -18, -12, -9, -6, -3, 0 | The levels, dB under the ceiling, rising |
 | `levels.burst_frames` | 32 | Half-overlapped frames averaged at each level |
 | `levels.growth_cap_db` | 3 | How far one line of the drive may grow from burst to burst beyond the step |
-| `levels.limit_gauge_drop_db` | 10 | How far a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB |
+| `levels.gauge_drop_db` | 10 | How far a control or a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB |
+| `levels.limit_gauge_drop_db` | none | The older name of `levels.gauge_drop_db`. Given with it, it has to be the same |
 | `levels.exposure_budget_s` | three times the plan's | Seconds at the ceiling the whole run may put on the article. A level that would pass it is not played |
 | `identity` | none | What a person states of the article for its model, as in `mimo_random.model.store`. The design's name is `article` when it is not given |
 | `seed` | 1296433153 | The bursts' seed |
@@ -10032,7 +10033,7 @@ the station.
 | `series` | Each test: `name`, `below_highest_db` (0 for the highest), `control_rms` (`{"channel","rms"}` over the band), `shaped_to` (true for the one the bursts are shaped to) |
 | `ceiling_percent`, `ceiling_db` | The ceiling against the highest test, in amplitude and in dB |
 | `burst` | `frames`, `time_s` (one burst with its entry levels and ramps), `entry_db` (the levels a burst enters by, dB under its own) |
-| `growth_cap_db`, `limit_gauge_drop_db` | As configured |
+| `growth_cap_db`, `gauge_drop_db` | As configured. `limit_gauge_drop_db` has the same value as `gauge_drop_db`, by its older name |
 | `budget_s`, `budget_from` | The exposure budget in force, seconds at the ceiling, and where it is from: `configuration`, or `plan` (three times the plan's own) without one configured |
 | `rows` | What will be played, in order (below) |
 | `time_s`, `full_level_s`, `ceiling_s` | The whole plan: seconds driven, and the same exposure as seconds at the highest test and at the ceiling, by power. `ceiling_s` is what a budget is stated in |
@@ -10164,12 +10165,12 @@ scatter too much to judge it; `continue` goes to the next level), `far_over` (a 
 response limit; `continue` goes to the closing survey and no higher level is played), `not_repeatable` (the two opening surveys
 differ), `not_reached` (a level was tried as often as allowed; `continue` goes to the closing
 survey), `limit_gauge` (a gauge with a response limit read more
-than `limit_gauge_drop_db` under its prediction, or fell into its noise floor; `continue` goes to the
-closing survey and no higher level is played), `overloaded` or `survey_over_limit` (`continue` plays
+than `gauge_drop_db` under its prediction, or fell into its noise floor; `continue` goes to the
+closing survey and no higher level is played), `control_gauge` (the same of a control with no limit of its own), `overloaded` or `survey_over_limit` (`continue` plays
 the part again), or `earlier_hold` (a run before this one was held on one of these channels and nobody has acknowledged
 it; the run holds before it drives, and `continue` acknowledges it and starts). Every hold has the
 drives at zero and is a person's to release. It is kept in the service's register of holds on the run's channels until
-`release` is taken, also when the run ends first; `end.message` then says so.
+`release` is taken, also when the run ends first, whatever ended it and before the state came to `held`; `end.message` then says so and why.
 
 **`model`** is `{"folder","content_hash","made_by","design","unit","levels","highest_db","band_hz",
 "df_hz","stored_unix"}`, `made_by` always `model_finder` and `content_hash` `sha256:` and 64 digits.
@@ -10182,7 +10183,7 @@ run stores none.
 **`end.outcome`**: `completed`; `budget` (the exposure budget, or the most bursts a run may play,
 ended the climb); `refused_level` (the
 next level was predicted over a ceiling or a limit); `climb_ended` (a person ended it at a hold, or
-released a `far_over` or `limit_gauge` one);
+released a `far_over`, `limit_gauge` or `control_gauge` one);
 `operator_stop`, `safe_stop`, `aborted`, `tripped` (a protection of the station or the drives) or
 `failed`.
 
@@ -10200,6 +10201,7 @@ every level, for the outcomes not listed here, and for a `failed` one that none 
 | `climb_ended` | `ended_at_hold` | A person ended the climb at a hold |
 | `climb_ended` | `far_over` | A burst read far over a response limit, so no higher level was played |
 | `climb_ended` | `limit_gauge` | A limit gauge fell far under its prediction, so no higher level was played |
+| `climb_ended` | `control_gauge` | The same of a control with no limit of its own |
 | `failed` | `poor_coherence` | The gauges do not follow the drives in the first survey: its median coherence is under one half. A station delay too long to be found reads the same way |
 | `failed` | `limit_in_noise` | A gauge's noise with the drives at zero is too near its limit for the limit to be watched |
 | `failed` | `limit_gauge` | A gauge with a response limit reads only its noise floor in an opening survey |
@@ -10221,7 +10223,7 @@ until then.
 An entry of **`set_aside`** is a gauge whose reading fell out from under the others, so that it says
 nothing of the article: `channel`, `under_db` (its power over the band under what the opening survey
 predicts for the same drive), `others_db` (the same of the middle one of the other gauges) and `silent`
-(it reads only its noise floor). It is set aside when it is more than `limit_gauge_drop_db` down, and
+(it reads only its noise floor). It is set aside when it is more than `gauge_drop_db` down, and
 that much under the others too, or silent while they are not. The verdict is of the other gauges
 when they differ, and `not_judged_setup` when they match. `message` names each gauge. Empty when every
 gauge counted.

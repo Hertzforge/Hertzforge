@@ -361,12 +361,14 @@ pub const PROTECTED: &[Protected] = &[
             "limits",              // the response limits
             "ceiling_percent",     // the climb's ceiling
             "growth_cap_db",       // how fast one line of the drive may grow
-            "limit_gauge_drop_db", // how far a limit gauge may fall before the climb stops
+            "gauge_drop_db",       // how far a gauge may fall before the climb stops
+            "limit_gauge_drop_db", // the same by its older name
             "exposure_budget_s",   // the exposure the run may put on the article
         ],
         defaults: &[
             ("levels.ceiling_percent", "75"),
             ("levels.growth_cap_db", "3"),
+            ("levels.gauge_drop_db", "10"),
             ("levels.limit_gauge_drop_db", "10"),
         ],
     },

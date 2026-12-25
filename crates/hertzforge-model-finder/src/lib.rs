@@ -46,8 +46,8 @@ pub use config::{
     RepeatLevel, SeriesReference, SurveySettings, Trial, VerdictBands, WidenedDips,
 };
 pub use engine::{
-    Burst, BurstKind, BurstOutcome, Closing, CutOn, FinderError, FinderState, Hold, LevelRecord,
-    ModelFinder, SurveyAgain, WorstMeasured,
+    Burst, BurstKind, BurstOutcome, Closing, CutOn, Decided, FinderError, FinderState, Hold,
+    LevelRecord, ModelFinder, SurveyAgain, WorstMeasured,
 };
 pub use live::{NowPlaying, Prediction, RatingUse, RunningSpectrum, StoppedAt, Upcoming};
 pub use plan::{Plan, PlanPart, PlanRow};

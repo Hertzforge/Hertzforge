@@ -133,23 +133,39 @@ pub enum Hold {
     /// A burst was cut with its response so far over a limit that the article is not the
     /// one the model describes. No higher level is played.
     FarOver(WorstMeasured),
-    /// A gauge with a response limit fell far under what the last level predicts of it, so
-    /// its limit protects nothing. No higher level is played.
-    LimitGauge(GaugeFell),
+    /// A control or a gauge with a response limit fell far under what it was predicted to
+    /// read, so it neither shapes a level nor guards one. No higher level is played.
+    GaugeFell(GaugeFell),
     /// An input was overloaded, so what it measured cannot be used.
     Overloaded(Vec<u32>),
     /// A survey ran into a response limit.
     SurveyOverLimit(WorstLine),
+    /// A burst was cut on a response limit, and the run ended before it had played on past it.
+    BurstOverLimit(WorstLine),
 }
 
-/// A limit gauge that reads far under its prediction.
+/// A hold the run has decided on. It stays decided whatever ends the run, until a person
+/// answers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decided {
+    pub hold: Hold,
+    /// What the run was doing.
+    pub at: FinderState,
+}
+
+/// A gauge the climb relies on that reads far under its prediction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaugeFell {
     pub channel: u32,
+    /// It has a response limit of its own; else it is a control only.
+    pub limited: bool,
     /// How far under it the gauge's power over the band is, dB.
     pub under_db: f64,
     /// It reads no more than its noise floor.
     pub silent: bool,
+    /// Far under what the opening survey predicts for the same drive, whatever the level
+    /// before it said.
+    pub since_survey: bool,
 }
 
 /// Why a level is played.
@@ -412,6 +428,13 @@ struct Playing {
     started_unix: f64,
     time_s: f64,
     ceiling_s: f64,
+    /// Those as each control has them.
+    by_control: Vec<f64>,
+    /// The time as the drive's own level would take to put the same on the article, s.
+    at_level_s: f64,
+    /// What the entry level before this one measured, for a burst that is stopped early in
+    /// this one.
+    entry: Option<Estimate>,
     worst: Option<WorstMeasured>,
     worst_expected: Option<WorstLine>,
     /// The reading nearest to its margin, and how far over the margin it was, dB.
@@ -519,8 +542,13 @@ pub struct ModelFinder {
     made_ready: Option<(Rung, Ready)>,
     /// Frame lengths left to wait at zero drive for an article that was driven too far.
     rest: usize,
-    /// What the run is held for once the article has rung down.
-    hold_after: Option<Hold>,
+    /// The hold decided on and not answered yet.
+    decided: Option<Decided>,
+    /// A cut the run goes on from by itself, until it has played past it. When the run ends
+    /// before that, it is a hold.
+    cut: Option<Decided>,
+    /// The controls that fell in the climb, by their place. Nothing is counted from them.
+    fallen: Vec<usize>,
     /// A person took an abrupt step as the model: the next burst grows by the step alone.
     accepted: bool,
     /// The most drive power of each line after a cut.
@@ -625,7 +653,9 @@ impl ModelFinder {
             survey_steps: 0,
             survey_rise_db: 0.0,
             rest: 0,
-            hold_after: None,
+            decided: None,
+            cut: None,
+            fallen: Vec::new(),
             accepted: false,
             most: None,
             survey_set: false,
@@ -872,6 +902,12 @@ impl ModelFinder {
         self.player.as_ref()?.stopped_at()
     }
 
+    /// The hold the run has decided on and no person has answered, from the moment it is
+    /// decided. A run that ends before it comes to its hold still has it.
+    pub fn decided(&self) -> Option<&Decided> {
+        self.decided.as_ref()
+    }
+
     /// What ended the climb, once something has.
     pub fn ending(&self) -> Option<&Ending> {
         self.ending.as_ref()
@@ -935,7 +971,12 @@ impl ModelFinder {
     /// Bring the drives to zero now and end the run.
     pub fn abort(&mut self, why: &str) {
         if self.again.is_some() {
+            self.keep_cut();
             return self.end_again(Err(format!("It was ended: {why}.")));
+        }
+        if self.over() {
+            // What ended the run stays what ended it.
+            return;
         }
         let playing = self.playing.is_some();
         if let Some(p) = self.player.as_mut() {
@@ -960,6 +1001,7 @@ impl ModelFinder {
             ));
         }
         self.note(format!("Continued after a hold: {}", reason.trim()));
+        self.decided = None;
         self.tries = 0;
         self.made_ready = None;
         match hold {
@@ -974,8 +1016,8 @@ impl ModelFinder {
                 self.rungs.clear();
                 self.next_part();
             }
-            Hold::LimitGauge(fell) => {
-                self.ending = Some(Ending::LimitGauge(fell));
+            Hold::GaugeFell(fell) => {
+                self.ending = Some(Ending::GaugeFell(fell));
                 self.next_part();
             }
             Hold::SurveyOverLimit(_) | Hold::Overloaded(_) => {
@@ -986,6 +1028,8 @@ impl ModelFinder {
                     _ => FinderState::Climb,
                 };
             }
+            // Only a run that is over has this one.
+            Hold::BurstOverLimit(_) => self.next_part(),
             Hold::Abrupt(_) => {
                 self.accepted = true;
                 self.next_part();
@@ -1042,7 +1086,8 @@ impl ModelFinder {
         player.find_lag();
         self.player = Some(player);
         self.playing = None;
-        (self.rest, self.hold_after) = (0, None);
+        self.rest = 0;
+        (self.decided, self.cut) = (None, None);
         let survey = SurveyRecord {
             started_unix: unix,
             time_s: 0.0,
@@ -1073,6 +1118,7 @@ impl ModelFinder {
                 true => self.play_out(),
                 false => Ok(()),
             };
+            self.keep_cut();
             self.end_again(Err("It was stopped.".into()));
             return down;
         }
@@ -1120,6 +1166,7 @@ impl ModelFinder {
                 "the climb can be ended here only while the run is held".into(),
             ));
         }
+        self.decided = None;
         if let Some(ending) = &self.ending {
             // The climb was over and its closing survey was held: end without one.
             self.state = FinderState::Done(ending.clone());
@@ -1127,7 +1174,7 @@ impl ModelFinder {
         }
         self.ending = Some(match self.state {
             // What stopped the climb is the gauge, whichever way the person goes on.
-            FinderState::Held(Hold::LimitGauge(fell)) => Ending::LimitGauge(fell),
+            FinderState::Held(Hold::GaugeFell(fell)) => Ending::GaugeFell(fell),
             _ => Ending::EndedAtHold,
         });
         self.state = FinderState::ClosingSurvey;
@@ -1164,7 +1211,36 @@ impl ModelFinder {
     }
 
     fn hold(&mut self, why: Hold) {
+        self.decide(why.clone());
         self.state = FinderState::Held(why);
+    }
+
+    /// The run is to be held for `why`, whatever comes between now and its hold.
+    fn decide(&mut self, why: Hold) {
+        self.cut = None;
+        self.decided = Some(Decided {
+            hold: why,
+            at: self.state.clone(),
+        });
+    }
+
+    /// The drives were cut on a limit, and it is not worked out yet what follows.
+    fn was_cut(&mut self, at: WorstLine) {
+        let hold = match self.pending {
+            Some(_) => Hold::BurstOverLimit(at),
+            None => Hold::SurveyOverLimit(at),
+        };
+        self.cut = Some(Decided {
+            hold,
+            at: self.state.clone(),
+        });
+    }
+
+    /// The run ends here: a cut it has not played past is a hold.
+    fn keep_cut(&mut self) {
+        if let Some(cut) = self.cut.take() {
+            self.decided.get_or_insert(cut);
+        }
     }
 
     // ---- one step --------------------------------------------------------------------
@@ -1260,18 +1336,29 @@ impl ModelFinder {
 
     /// Keep what a stopped burst was, so that its exposure is not lost.
     fn finish_stopped(&mut self) {
+        let cut = self.cut.as_ref().map(|c| c.hold.clone());
+        self.keep_cut();
         if self.again.is_some() {
             return;
         }
+        self.look_at_stopped();
         self.ending = Some(Ending::Stopped);
         let Some((rung, shaping, _)) = self.pending.take() else {
             return self.set_aside();
         };
         if let Some(p) = self.playing.take() {
+            let outcome = match cut {
+                Some(Hold::BurstOverLimit(on)) if p.cut_inside => BurstOutcome::Cut {
+                    stage_db: p.db(),
+                    on,
+                    from: CutOn::RunningSpectrum,
+                },
+                _ => BurstOutcome::Stopped,
+            };
             self.bursts.push(Burst {
                 asked_db: rung.asked_db,
                 kind: rung.kind,
-                outcome: BurstOutcome::Stopped,
+                outcome,
                 shaping,
                 stages_db: p.reached(),
                 drive: p.drive,
@@ -1287,6 +1374,24 @@ impl ModelFinder {
                 signals: p.repeats + 1,
             });
         }
+    }
+
+    /// A burst stopped with enough measured to show that a gauge had fallen holds for it: the
+    /// next run would take the gauge as it is now for sound.
+    fn look_at_stopped(&mut self) {
+        let Some(mut p) = self.playing.take() else {
+            return;
+        };
+        let whole = |e: &&Estimate| e.frames >= entry_frames(&self.cfg);
+        let read = p.acc.as_ref().filter(whole).or(p.entry.as_ref());
+        let read = read.filter(|_| self.pending.is_some() && !p.cut_inside);
+        let fell = read.map(|e| self.gauges_fell(e)).unwrap_or_default();
+        if let Some(worst) = self.take_fallen(&mut p, &fell) {
+            if self.decided.is_none() {
+                self.decide(Hold::GaugeFell(worst));
+            }
+        }
+        self.playing = Some(p);
     }
 
     /// Keep what a survey that gives no result drove.
@@ -1348,9 +1453,10 @@ impl ModelFinder {
             self.rest = 0;
         }
         if self.rest == 0 {
+            let decided = self.decided.clone();
             self.stop_drives()?;
-            if let Some(why) = self.hold_after.take() {
-                self.hold(why);
+            if let Some(why) = decided {
+                self.state = FinderState::Held(why.hold);
             }
         }
         Ok(())
@@ -1415,6 +1521,9 @@ impl ModelFinder {
             worst_expected: None,
             highest: None,
             dose: DoseSum::default(),
+            by_control: vec![0.0; self.reference_ms.len()],
+            at_level_s: 0.0,
+            entry: None,
             part_s: Vec::new(),
             settle_s: 0.0,
             entry_s: 0.0,
@@ -1441,6 +1550,12 @@ impl ModelFinder {
         match self.player()?.play(&p.factor) {
             Ok(chunk) => {
                 self.count(&mut p, chunk.seconds, &chunk.mean_square);
+                self.met(&mut p, chunk.excess);
+                // An input past its range is that beside a stop as well.
+                let first = self.decided.is_none() && self.cut.is_none();
+                if first && !chunk.overloads.is_empty() {
+                    self.decide(Hold::Overloaded(chunk.overloads));
+                }
                 self.playing = Some(p);
             }
             Err(trip) => self.tripped(p, trip),
@@ -1453,9 +1568,26 @@ impl ModelFinder {
         if let Some(c) = self.player.as_mut().and_then(Player::take_cut_short) {
             self.count(&mut p, c.seconds, &c.mean_square);
         }
+        let met = self.player.as_ref().and_then(Player::excess);
+        self.met(&mut p, met);
         self.playing = Some(p);
         self.finish_stopped();
         self.state = FinderState::Aborted(trip);
+    }
+
+    /// The watch inside a frame length met an excess in one that nothing else is read of.
+    fn met(&mut self, p: &mut Playing, met: Option<Excess>) {
+        let Some(met) = met else { return };
+        p.cut_inside = true;
+        let reading = WorstMeasured {
+            at: met.at,
+            frames: 1,
+            stage_db: p.db(),
+        };
+        if p.worst.is_none_or(|w| met.at.over_db > w.at.over_db) {
+            p.worst = Some(reading);
+        }
+        self.was_cut(met.at);
     }
 
     /// Add `seconds` of drive to the exposure of its play and of the run.
@@ -1468,7 +1600,15 @@ impl ModelFinder {
         // What a control that gives no number took is not known: it is counted at the
         // ceiling, so that the run's exposure and its budget still hold.
         let share = share.map(|s| if s.is_finite() { s } else { at_ceiling });
-        let share = share.sum::<f64>() / self.reference_ms.len() as f64;
+        let share: Vec<f64> = share.collect();
+        for (sum, s) in p.by_control.iter_mut().zip(&share) {
+            *sum += seconds * s / at_ceiling;
+        }
+        p.at_level_s += seconds * 10f64.powf(p.db() / 10.0);
+        let share = match self.fallen.is_empty() {
+            true => share.iter().sum::<f64>() / self.reference_ms.len() as f64,
+            false => self.sound_share(&share, p),
+        };
         let ceiling_s = seconds * share / at_ceiling;
         p.time_s += seconds;
         p.ceiling_s += ceiling_s;
@@ -1478,6 +1618,86 @@ impl ModelFinder {
             again.survey.time_s += seconds;
             again.survey.ceiling_s += ceiling_s;
         }
+    }
+
+    /// The mean of the controls' shares without those that fell; when none is left, what the
+    /// opening survey predicts of the drive.
+    fn sound_share(&self, share: &[f64], p: &Playing) -> f64 {
+        let sound: Vec<f64> = (0..share.len())
+            .filter(|i| !self.fallen.contains(i))
+            .map(|i| share[i])
+            .collect();
+        if !sound.is_empty() {
+            return sound.iter().sum::<f64>() / sound.len() as f64;
+        }
+        self.predicted_share(&p.target())
+    }
+
+    /// The mean share of the controls that the opening survey predicts of a drive.
+    fn predicted_share(&self, drive: &HermitianStack) -> f64 {
+        let Some(first) = self.levels.first() else {
+            return self.cfg.ceiling_share.powi(2);
+        };
+        let of = &first.response.response;
+        let said = guards::predict_limits(of, drive, self.band);
+        let rms = level::rms(&said, of.rows(), self.band, self.df_hz);
+        let each = rms.iter().zip(&self.reference_ms).map(|(r, m)| r * r / m);
+        each.sum::<f64>() / self.reference_ms.len() as f64
+    }
+
+    /// The controls among the gauges that `fell` are counted no more, and what `p` put on the
+    /// article is counted again without them: from the controls that are left, or, when none
+    /// is, from what they read raised by as much as they fell. One that reads its noise says
+    /// nothing to raise: what the opening survey predicts of the drive stands for it. Answers
+    /// the one that fell furthest.
+    fn take_fallen(&mut self, p: &mut Playing, fell: &[GaugeFell]) -> Option<GaugeFell> {
+        let n = self.reference_ms.len();
+        let place = |g: &GaugeFell| (0..n).find(|i| self.cfg.gauges()[*i] == g.channel);
+        let controls: Vec<(usize, &GaugeFell)> =
+            fell.iter().filter_map(|g| Some((place(g)?, g))).collect();
+        if !controls.is_empty() {
+            self.fallen.extend(controls.iter().map(|(i, _)| *i));
+            self.fallen.sort_unstable();
+            self.fallen.dedup();
+            let sound: Vec<f64> = (0..n)
+                .filter(|i| !self.fallen.contains(i))
+                .map(|i| p.by_control[i])
+                .collect();
+            let again = match sound.is_empty() {
+                false => sound.iter().sum::<f64>() / sound.len() as f64,
+                true => {
+                    let at_ceiling = self.cfg.ceiling_share.powi(2);
+                    let predicted = self.predicted_share(&p.drive) * p.at_level_s / at_ceiling;
+                    let raised = controls.iter().map(|(i, g)| match g.silent {
+                        true => predicted,
+                        false => p.by_control[*i] * 10f64.powf(g.under_db / 10.0),
+                    });
+                    raised.sum::<f64>() / controls.len() as f64
+                }
+            };
+            let names: Vec<String> = controls
+                .iter()
+                .map(|(i, _)| self.cfg.gauges()[*i].to_string())
+                .collect();
+            let from = match sound.is_empty() {
+                false => "the controls that are left",
+                true => "what the opening survey predicts of the drive",
+            };
+            self.note(format!(
+                "The exposure is not counted from control gauge {} from here on, but from {from}, \
+                 and what was just played is counted again.",
+                names.join(" and ")
+            ));
+            // What was counted from a gauge that reads low is never the more careful number.
+            let more = (again - p.ceiling_s).max(0.0);
+            p.ceiling_s += more;
+            self.exposure_s += more;
+            if let Some(again) = &mut self.again {
+                again.survey.ceiling_s += more;
+            }
+        }
+        let worst = fell.iter().max_by(|a, b| a.under_db.total_cmp(&b.under_db));
+        worst.copied()
     }
 
     /// How many times a burst's running spectrum is looked at.
@@ -1511,7 +1731,14 @@ impl ModelFinder {
             }
         };
         self.count(&mut p, chunk.seconds, &chunk.mean_square);
+        // Known to the run before anything is worked out of it.
+        if let Some(met) = chunk.excess {
+            self.was_cut(met.at);
+        }
         let heard = self.read(&mut p, chunk, frames);
+        if let Ok(Heard::Cut(at, _)) = &heard {
+            self.was_cut(*at);
+        }
         self.playing = Some(p);
         heard.map(Some)
     }
@@ -1809,7 +2036,7 @@ impl ModelFinder {
             p.stage += 1;
             p.entry_s = p.time_s;
             p.earlier += n;
-            p.acc = None;
+            p.entry = p.acc.take();
             p.parts.clear();
             p.part_s.clear();
             p.settling = true;
@@ -1907,6 +2134,7 @@ impl ModelFinder {
         match heard {
             Heard::Going => return Ok(()),
             Heard::Cut(at, _) => {
+                self.decide(Hold::SurveyOverLimit(at));
                 let mut p = self.playing.take().expect("playing");
                 if !self.end_play(&mut p)? {
                     return Ok(());
@@ -1914,10 +2142,10 @@ impl ModelFinder {
                 self.playing = Some(p);
                 self.set_aside();
                 self.rest = MOST_REST;
-                self.hold_after = Some(Hold::SurveyOverLimit(at));
                 return Ok(());
             }
             Heard::Overloaded(channels) => {
+                self.decide(Hold::Overloaded(channels.clone()));
                 self.set_aside();
                 self.stop_drives()?;
                 self.hold(Hold::Overloaded(channels));
@@ -1926,7 +2154,15 @@ impl ModelFinder {
             Heard::Complete => {}
         }
         let mut p = self.playing.take().expect("playing");
+        self.cut = None;
         self.stop_drives()?;
+        if opening.is_none() {
+            if let Some(e) = p.acc.take() {
+                let fell = self.fall_out(&e);
+                self.take_fallen(&mut p, &fell);
+                p.acc = Some(e);
+            }
+        }
         if first {
             p.time_s += self.survey_time.0;
             p.ceiling_s += self.survey_time.1;
@@ -2022,7 +2258,6 @@ impl ModelFinder {
                 self.next_part();
             }
         } else {
-            self.fall_out(&measured.est);
             let c = self.against_uncounted(&stored, &again)?;
             if let Some(again) = &mut self.again {
                 (again.survey.entry_s, again.survey.stage_db) = (record.entry_s, record.stage_db);
@@ -2110,6 +2345,7 @@ impl ModelFinder {
         if !chunk.overloads.is_empty() {
             let channels = chunk.overloads;
             self.playing = Some(p);
+            self.decide(Hold::Overloaded(channels.clone()));
             self.set_aside();
             self.stop_drives()?;
             self.hold(Hold::Overloaded(channels));
@@ -2241,42 +2477,97 @@ impl ModelFinder {
         }
     }
 
-    /// The gauge with a response limit that fell furthest under its prediction in a burst
-    /// that measured `e`, when that is over the margin. A check on the gauge: its power
-    /// over the band against what the response in hand gives for the drive as played. One
-    /// that reads its noise floor alone is held against the first survey's response as
-    /// well, since a response measured on a dead gauge predicts nothing of it.
-    fn limit_gauge_fell(&self, e: &Estimate) -> Option<GaugeFell> {
+    /// The controls and the gauges with a response limit that fell under their prediction in a
+    /// burst that measured `e` by more than the margin. A check on the gauge: its power over
+    /// the band against what a response gives for the drive as played.
+    ///
+    /// - Against the response in hand, which is the step, and against the opening survey's,
+    ///   which is everything since: a gauge that falls a little at every burst takes the
+    ///   response in hand down with it.
+    /// - It fell itself, and it departs from the others: when every gauge falls it is the
+    ///   article. A gauge with a response limit is held for the step alone as well, whatever
+    ///   the others did.
+    /// - A gauge that has no other beside it is judged at its middle line as well. A fault in
+    ///   the gauge takes every line down. A resonance that moves off a peak of the drive takes
+    ///   the power down, which a few lines carry, and leaves most lines where they were.
+    /// - One that reads its noise floor alone is held against the opening survey whatever the
+    ///   margin, since a response measured on a dead gauge predicts nothing of it.
+    fn gauges_fell(&self, e: &Estimate) -> Vec<GaugeFell> {
+        let (Some(hand), Some(first), Some(noise)) = (&self.hand, self.levels.first(), &self.noise)
+        else {
+            return Vec::new();
+        };
         let n = e.g_rd.rows();
         let sum = |of: &[f64], g: usize| -> f64 {
             (self.band.0..self.band.1).map(|l| of[l * n + g]).sum()
         };
+        let floor = |g: usize| SILENT_UNDER * sum(&noise.auto, g);
+        // How far each gauge is under a prediction, dB. One whose prediction is in its noise
+        // says nothing.
         let said = |by: &InHand| guards::predict_limits(&by.response, &e.g_dd, self.band);
-        let last = said(self.hand.as_ref()?);
-        let survey = said(&self.levels.first()?.response);
-        let noise = &self.noise.as_ref()?.auto;
+        let (at_hand, at_survey) = (said(hand), said(&first.response));
+        let under = |said: &[f64]| -> Vec<Option<f64>> {
+            let under = |g: usize| {
+                let (found, said) = (sum(&e.auto, g), sum(said, g));
+                let clear = said > floor(g) && said > 0.0;
+                clear.then(|| -10.0 * (found / said).max(1e-20).log10())
+            };
+            (0..n).map(under).collect()
+        };
+        let (step, since) = (under(&at_hand), under(&at_survey));
+        // The same at the middle one of the lines that its prediction has well out of the noise.
+        let at_middle = |said: &[f64], g: usize| -> Option<f64> {
+            let at = |l: usize| l * n + g;
+            let mut lines: Vec<f64> = (self.band.0..self.band.1)
+                .map(at)
+                .filter(|i| said[*i] > 10.0 * noise.auto[*i])
+                .map(|i| -10.0 * (e.auto[i] / said[i]).max(1e-20).log10())
+                .collect();
+            lines.sort_by(f64::total_cmp);
+            lines.get(lines.len() / 2).copied()
+        };
+        let limited: Vec<usize> = self.limited().collect();
+        let drop_db = self.cfg.gauge_drop_db;
         let fell = |g: usize| {
-            let (found, floor) = (sum(&e.auto, g), SILENT_UNDER * sum(noise, g));
-            let silent = found < floor;
-            let under = |said: f64| -10.0 * (found / said).max(1e-20).log10();
-            let clear = |said: f64, times: f64| said > times * floor && said > 0.0;
-            let mut under_db = 0.0;
-            if clear(sum(&last, g), 1.0) {
-                under_db = under(sum(&last, g));
-            }
-            let past = under_db > self.cfg.limit_gauge_drop_db;
-            let gone = silent && clear(sum(&survey, g), 2.0);
-            if gone {
-                under_db = under_db.max(under(sum(&survey, g)));
-            }
-            (past || gone).then_some(GaugeFell {
+            let silent = sum(&e.auto, g) < floor(g);
+            let limited = limited.contains(&g);
+            // How far it fell by itself, against the lower middle of the others.
+            let by_itself = |under: &[Option<f64>], said: &[f64]| -> Option<f64> {
+                let mut others: Vec<f64> = (0..n)
+                    .filter(|o| *o != g)
+                    .filter_map(|o| under[o])
+                    .collect();
+                others.sort_by(f64::total_cmp);
+                let own = under[g]?;
+                match others.is_empty() {
+                    true => Some(at_middle(said, g).map_or(own, |middle| own.min(middle))),
+                    false => Some(own.min(own - others[(others.len() - 1) / 2])),
+                }
+            };
+            let past = |db: Option<f64>| db.is_some_and(|db| db > drop_db);
+            // Its prediction is twice its floor and more, so noise alone does not make this.
+            let gone = |under: &[Option<f64>], said: &[f64]| {
+                let clear = under[g].is_some_and(|db| db > SILENT_PAST_DB);
+                silent && clear && by_itself(under, said).is_some_and(|db| db > SILENT_PAST_DB)
+            };
+            let dead =
+                limited && silent && since[g].is_some() && sum(&at_survey, g) > 2.0 * floor(g);
+            let at_step = (limited && past(step[g]))
+                || past(by_itself(&step, &at_hand))
+                || gone(&step, &at_hand);
+            let in_all = past(by_itself(&since, &at_survey)) || gone(&since, &at_survey) || dead;
+            (at_step || in_all).then(|| GaugeFell {
                 channel: self.cfg.gauges()[g],
-                under_db,
+                limited,
+                under_db: [step[g], since[g]]
+                    .into_iter()
+                    .flatten()
+                    .fold(0.0, f64::max),
                 silent,
+                since_survey: !at_step,
             })
         };
-        let fallen = self.limited().filter_map(fell);
-        fallen.max_by(|a, b| a.under_db.total_cmp(&b.under_db))
+        (0..self.cfg.n_watched()).filter_map(fell).collect()
     }
 
     /// Refused when a control does not rise out of its noise floor while the drives rise,
@@ -2401,10 +2692,10 @@ impl ModelFinder {
 
     /// Set aside each gauge that fell out from under the others in a survey after the
     /// climb. One that did stays out of the surveys that follow.
-    fn fall_out(&mut self, e: &Estimate) {
+    fn fall_out(&mut self, e: &Estimate) -> Vec<GaugeFell> {
         let n = e.g_rd.rows();
         let Some(noise) = self.noise.as_ref().filter(|_| n > 1) else {
-            return;
+            return Vec::new();
         };
         let sum = |of: &[f64], g: usize| -> f64 {
             (self.band.0..self.band.1).map(|l| of[l * n + g]).sum()
@@ -2423,7 +2714,7 @@ impl ModelFinder {
             let silent = sum(&e.auto, g) < floor && sum(&said, g) > 2.0 * floor;
             // It fell itself, and is not only under others that rose.
             let past = under[g].min(under[g] - others_db);
-            let out = past > self.cfg.limit_gauge_drop_db || (silent && past > SILENT_PAST_DB);
+            let out = past > self.cfg.gauge_drop_db || (silent && past > SILENT_PAST_DB);
             out.then_some(GaugeAside {
                 channel: self.cfg.gauges()[g],
                 under_db: under[g],
@@ -2432,10 +2723,19 @@ impl ModelFinder {
             })
         };
         let new: Vec<GaugeAside> = (0..n).filter_map(fell).collect();
+        let fell = new.iter().map(|g| GaugeFell {
+            channel: g.channel,
+            limited: false,
+            under_db: g.under_db,
+            silent: g.silent,
+            since_survey: true,
+        });
+        let fell = fell.collect();
         self.aside
             .retain(|was| new.iter().all(|g| g.channel != was.channel));
         self.aside.extend(new);
         self.aside.sort_by_key(|g| g.channel);
+        fell
     }
 
     // ---- the climb ----------------------------------------------------------------------
@@ -2503,7 +2803,8 @@ impl ModelFinder {
             return Ok(());
         }
         let mut p = self.playing.take().expect("playing");
-        if matches!(heard, Heard::Overloaded(_)) {
+        if let Heard::Overloaded(channels) = &heard {
+            self.decide(Hold::Overloaded(channels.clone()));
             self.stop_drives()?;
         } else if !self.end_play(&mut p)? {
             return Ok(());
@@ -2918,9 +3219,17 @@ impl ModelFinder {
     fn end_burst(&mut self, mut p: Playing, heard: Heard) -> Result<(), FinderError> {
         let (rung, shaping, law) = self.pending.take().expect("a burst was playing");
         // Against the response in hand, before this burst is worked into it.
-        let fell = p.acc.as_ref().and_then(|e| self.limit_gauge_fell(e));
+        let fell = p.acc.as_ref().map(|e| self.gauges_fell(e));
+        let fell = fell.filter(|_| !matches!(heard, Heard::Overloaded(_)));
+        let fell = self.take_fallen(&mut p, &fell.unwrap_or_default());
+        if let Some(fell) = fell {
+            self.decide(Hold::GaugeFell(fell));
+        }
         let stage_db = p.db();
-        let kept = p.acc.take().filter(|e| match heard {
+        // A level taken from a control that fell would have the next test drive the article as
+        // much harder as the control reads low.
+        let sound = self.fallen.is_empty();
+        let kept = p.acc.take().filter(|_| sound).filter(|e| match heard {
             Heard::Complete => true,
             Heard::Cut(..) => p.repeats == 0 && e.frames >= self.cfg.burst.least_frames,
             _ => false,
@@ -2948,20 +3257,27 @@ impl ModelFinder {
             worst_expected: p.worst_expected,
             dose: Some(p.dose.worst()),
             verdict: None,
-            within: within::compare(&p.parts, self.band, self.df_hz, self.cfg.bands.within)
-                .map_err(numbers)?,
+            within: None,
             level: None,
             signals: p.repeats + 1,
         };
+        // A burst that cannot be worked out was played all the same, and is in the record.
+        match within::compare(&p.parts, self.band, self.df_hz, self.cfg.bands.within) {
+            Ok(within) => burst.within = within,
+            Err(e) => {
+                self.bursts.push(burst);
+                return Err(numbers(e));
+            }
+        }
         if let Some(acc) = kept {
-            let v = self.adopt(
-                &p,
-                acc,
-                rung.asked_db + stage_db,
-                shaping,
-                law,
-                burst.within,
-            )?;
+            let at_db = rung.asked_db + stage_db;
+            let v = match self.adopt(&p, acc, at_db, shaping, law, burst.within) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.bursts.push(burst);
+                    return Err(e);
+                }
+            };
             burst.level = Some(self.levels.len() - 1);
             burst.verdict = Some(v);
             self.last = Some((p.target(), rung.asked_db + stage_db));
@@ -2982,10 +3298,14 @@ impl ModelFinder {
         let far = p.highest.filter(|(_, over)| *over > FAR_OVER_DB);
         self.bursts.push(burst);
         let reached = self.last.as_ref().map(|(_, db)| *db);
-        if let Some(fell) = fell.filter(|_| !matches!(outcome, BurstOutcome::Overloaded(_))) {
+        if let Some(fell) = fell {
             self.rungs.clear();
-            self.hold(Hold::LimitGauge(fell));
+            self.hold(Hold::GaugeFell(fell));
             return Ok(());
+        }
+        if matches!(outcome, BurstOutcome::Completed | BurstOutcome::Held { .. }) {
+            // The run has played on past an earlier cut.
+            self.cut = None;
         }
         match outcome {
             BurstOutcome::Completed => {

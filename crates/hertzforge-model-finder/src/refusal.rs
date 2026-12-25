@@ -184,8 +184,8 @@ pub enum Ending {
     NotReached { asked_db: f64 },
     /// A person went on from a burst that read far over a limit.
     FarOver(WorstMeasured),
-    /// A limit gauge fell far under its prediction.
-    LimitGauge(GaugeFell),
+    /// A control or a limit gauge fell far under its prediction.
+    GaugeFell(GaugeFell),
     /// A person ended the climb at a hold.
     EndedAtHold,
     /// A stop or an abort, or a protection of the station, ended the run.

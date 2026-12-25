@@ -98,6 +98,7 @@
     ]
    },
    "growth_cap_db": 3.0,
+   "gauge_drop_db": 10.0,
    "limit_gauge_drop_db": 10.0,
    "budget_s": 120.0,
    "budget_from": "configuration",

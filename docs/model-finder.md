@@ -71,7 +71,7 @@ The drives are at zero whenever the engine works out a burst or waits for a pers
 | Burst length | 32 frames | Frames averaged at the level, at half overlap |
 | Burst law | the series' law | What turns the model into a drive. The pseudo-inverse on each line can be chosen instead |
 | Growth cap | 3 dB | On any line the drive may grow by the step between levels and this much more |
-| Limit gauge drop | 10 dB | How far a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB. It checks the gauge, not the article |
+| Gauge drop | 10 dB | How far a control or a limit gauge may read under its prediction after a burst before the climb holds, 3 to 20 dB. It checks the gauge, not the article |
 | Drive ceilings, shaker ratings | | Checked on every prediction |
 | Exposure budget | three times the plan | The most seconds at the ceiling the run may spend |
 | Most bursts | 24 | Half steps and retries among them. No half step is under 0.75 dB |
@@ -282,7 +282,12 @@ one before it is not judged on direction either.
 At an abrupt step a person may accept the new model and go on, giving a reason that is kept with the
 result, or end the climb. The closing survey runs in both cases.
 
-Before accepting a step where one gauge changed alone, check the gauge. A gauge that reads low and is accepted is low in the model
+After every burst each control and limit gauge is held against what the levels before predict of it, and against what the opening
+survey predicts, so that a gauge that falls a little at every level is found as well. One that is further under than the gauge drop, and that far
+under the other gauges too, holds the climb by name and no higher level is played. A burst in which a control fell leaves no level, and its
+exposure is counted without that gauge. `docs/model-finder-service.md` has what this does not see.
+
+Before accepting a step where one gauge changed alone, check the gauge. A gauge that reads low by less than the gauge drop and is accepted is low in the model
 too, and the next bursts drive harder to make up for it. The growth cap and the other gauges' limits are then what is left to hold them.
 
 ## Exposure

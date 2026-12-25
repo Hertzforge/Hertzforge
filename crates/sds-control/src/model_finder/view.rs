@@ -251,7 +251,8 @@ pub fn plan_json(w: &WireFinder, r: &Ready, table: &ChannelTable) -> Value {
         "ceiling_percent": num(100.0 * c.ceiling_share), "ceiling_db": num(plan.ceiling_db),
         "burst": {"frames": c.burst.frames, "time_s": num(f.planned_s.1), "entry_db": nums(entry)},
         "growth_cap_db": num(c.growth_cap_db),
-        "limit_gauge_drop_db": num(c.limit_gauge_drop_db),
+        "gauge_drop_db": num(c.gauge_drop_db),
+        "limit_gauge_drop_db": num(c.gauge_drop_db),
         "budget_s": num(plan.budget_s),
         "budget_from": if c.exposure_budget_s.is_some() { "configuration" } else { "plan" },
         "rows": rows,
@@ -1036,15 +1037,20 @@ fn gauge_alone(f: &Facts, c: &Check) -> Option<String> {
     ))
 }
 
-/// How a limit gauge reads under its prediction.
+/// How a gauge that fell reads under its prediction.
 pub fn fell_words(g: &GaugeFell) -> String {
     let only = if g.silent {
         ", no more than its noise floor"
     } else {
         ""
     };
+    let by = match g.since_survey {
+        true => "the opening survey predicts",
+        false => "the levels before predict",
+    };
+    let kind = if g.limited { "Limit" } else { "Control" };
     format!(
-        "Limit gauge {} read {:.0} dB under what the levels before predict{only}.",
+        "{kind} gauge {} read {:.0} dB under what {by}{only}.",
         g.channel, g.under_db
     )
 }
@@ -1075,7 +1081,18 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
                 under(w.stage_db, "the level asked for")
             )],
         ),
-        Hold::LimitGauge(g) => (
+        Hold::GaugeFell(g) if !g.limited => (
+            "control_gauge",
+            format!("A control gauge fell far under its prediction. {WAITS}"),
+            vec![
+                fell_words(g),
+                "Every level is shaped to what the control gauges read, so the next would drive \
+                 the article harder to make up for this one. No higher level is played, and \
+                 the model does not take this one. Check the gauge, its cable and its input."
+                    .into(),
+            ],
+        ),
+        Hold::GaugeFell(g) => (
             "limit_gauge",
             format!("A limit gauge fell far under its prediction. {WAITS}"),
             vec![
@@ -1111,6 +1128,16 @@ pub fn hold_words(f: &Facts, h: &Hold) -> (&'static str, String, Vec<String>) {
         Hold::SurveyOverLimit(w) => (
             "survey_over_limit",
             format!("A survey ran into a response limit. {WAITS}"),
+            vec![sentence(&format!(
+                "gauge {} read {:.1} dB over its limit at {:.2} Hz",
+                f.channel(w.gauge),
+                w.over_db,
+                f.hz(w.line)
+            ))],
+        ),
+        Hold::BurstOverLimit(w) => (
+            "burst_over_limit",
+            format!("A burst was cut on a response limit and the run ended there. {WAITS}"),
             vec![sentence(&format!(
                 "gauge {} read {:.1} dB over its limit at {:.2} Hz",
                 f.channel(w.gauge),
