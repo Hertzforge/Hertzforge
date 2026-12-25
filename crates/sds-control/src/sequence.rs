@@ -1329,6 +1329,14 @@ mod tests {
         assert!(judge_recipe_verdict(&step, &verdict("pass", "tightened", json!([]))).is_ok());
         let failed = judge_recipe_verdict(&step, &verdict("fail", "as_recipe", json!([])));
         assert!(failed.unwrap_err().contains("level on channel 3"));
+        // A check of the whole run names no channel, and one with a label is named by it.
+        let mut whole = verdict("fail", "as_recipe", json!([]));
+        whole["checks"][0]["channel"] = Value::Null;
+        let said = judge_recipe_verdict(&step, &whole).unwrap_err();
+        assert!(said.contains("level (level_error_db"), "{said}");
+        whole["checks"][0]["label"] = json!("3X+");
+        let said = judge_recipe_verdict(&step, &whole).unwrap_err();
+        assert!(said.contains("level on 3X+ (level_error_db"), "{said}");
         let undetermined =
             judge_recipe_verdict(&step, &verdict("not_judged", "as_recipe", json!([])));
         assert!(undetermined.unwrap_err().contains("undetermined"));
