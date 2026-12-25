@@ -616,7 +616,7 @@ impl ModelFinder {
         };
         let survey = |s: &SurveyRecord, level| Survey {
             started: time(s.started_unix),
-            time_at_level_s: s.time_s,
+            time_at_level_s: s.time_s - s.entry_s,
             level,
         };
         let channel = |i: usize| cfg.gauges()[i];

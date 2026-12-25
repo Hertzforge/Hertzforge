@@ -36,7 +36,8 @@ goes through these parts in order:
 4. **Closing survey.** The survey again, judged against the opening one on the gates set before
    the climb. It shows whether the article is different at the end of the run. An article that softens with level can
    take a while to come back, so a survey that does not match is taken again until one does, for up to
-   300 seconds of drive in all (three surveys at least) and within the run's exposure budget. When none
+   300 seconds of drive in all (three surveys at least) and within the run's exposure budget. It enters at two
+   lower levels first, as a burst does, since the climb may have changed the article. When none
    matches, the result depends on what the article did in that time. One that moved toward what it was,
    or whose wait the exposure budget cut short, is said to be not back within the time allowed. One
    that never came nearer is said to be different at the end of the run, with the size of the
@@ -77,7 +78,7 @@ each level, with:
   amplitude count as 2.5 seconds. This is a count of energy. It is not a fatigue damage figure.
 
 Half steps and repeated levels are added during the run and are not in the plan. The plan counts one closing
-survey. When that one does not match, the survey is repeated for up to 300 seconds of low-level drive, so the
+survey, with its entry levels. When that one does not match, the survey is repeated for up to 300 seconds of low-level drive, so the
 plan also gives the longest time with that wait in it. The wait stays inside the exposure budget, and the
 record lists every survey with its time and its exposure. The table comes
 with warnings: every monitor gauge that has no limit, a protection that is off, any setting that makes a protection
@@ -130,6 +131,16 @@ that can last for the whole burst.
 A cut comes at the end of the frame length in which the excess is seen, so the article can be over
 the limit for about one frame length before the drives go to zero.
 
+**Inside a frame length (off by default, for study).** With the frame watch on, the engine also looks eight
+times in each frame length, at the latest frame of each gauge. A line about 10 dB over its limit brings the
+drives down there and then. So does a line 5 dB over, when it is as far over with the scatter of the drive
+taken out: the drive of that very frame is known, and so is what the article made of it at the level before.
+
+**How the drives come off.** At the end of a burst and at a cut the drives fall by 20 dB in a tenth of a second and are
+gone in 0.4 seconds. They do not stop in one step. A step leaves all that a lightly damped article held away from its
+resonance ringing at the resonance: on one simulated structure whose burst stood 1 dB under its limits, the
+stop alone brought a line to 9 dB over. A trip, an overload and an abort still stop the drives at once.
+
 **The first frames.** A spectrum averaged over few frames scatters: one frame of a random signal
 that sits exactly at its limit reads more than 10 dB over it on some of its lines. So there are two
 readings.
@@ -149,6 +160,13 @@ reading. A response that stiffens or jumps between two levels is then met in a s
 where it is** and measures its full length there when that reading, moved up to the next level, would be more than 1 dB over
 the limit, or would be more than 3 dB over it with the resonances moved on by another 2 percent. A few frames of several
 drives leave scatter in that second reading, so what scatter may add is taken off before it is compared.
+
+**The surveys.** The level of a survey is found on the article as it was before the climb. After the climb a
+resonance may stand where the limit is low. A closing survey therefore enters at 12 dB, then 6 dB under its level, and
+stays at the lower one when the next would pass a limit; the run notes it, and the survey's record has the level.
+The comparison with the opening survey does not depend on the level. A closing survey that is cut has its
+ring-down heard to the end and then holds the run. The first opening survey enters the same way when the search
+for its level ended within 6 dB of a limit, and is turned down when it would come too near.
 
 **What a cut burst leaves.** A burst that is cut with at least 16 frames at its present level leaves
 that level in the model. One with fewer leaves nothing in the model: too few frames would replace a
@@ -339,7 +357,14 @@ and that nothing is driven after it. The crate's own test does this with a stati
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.
 - **A sudden change during a burst** is seen only at the end of a frame length, and at first only when
-  it is gross. Until then the article takes what the drive gives it.
+  it is gross. Until then the article takes what the drive gives it. The frame watch sees a large one sooner and is off by default.
+- **No cut ends a ring-down.** With the drives off a resonance falls by 54.6 dB a second times its frequency and its damping
+  ratio. At 40 Hz and 0.1 percent of damping that is 2.2 dB a second. What the article holds when the drives come off, it
+  loses at that rate and no faster.
+- **The frame watch shortens an excess and does not bound it.** On 48 simulated structures of the difficult kinds, used for development,
+  no burst stood 10 dB over a limit for more than 6 seconds, ring-down counted, against 8 before the watch and the fall of the drives. With four
+  other random signals a structure with two responses still went to 28 dB over within one burst. Fewer of those climbs reach the
+  ceiling: 6 of 48 in place of 11.
 - **The verdicts failed their test on one count of seven.** On 56 new simulated structures 5 percent of the
   steps without an abrupt change were called abrupt (15 percent on built-up structures), and one of 392 changes
   made before a burst was missed. But of eight structures that changed for good *during* a burst, two were

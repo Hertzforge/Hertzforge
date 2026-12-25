@@ -88,6 +88,17 @@ pub(crate) fn burst_s(cfg: &FinderConfig, frame_s: f64) -> (f64, f64) {
     (time + n * (time - less), dose + n * (dose - less))
 }
 
+/// The time the entry levels of a survey after the climb take, and their exposure as
+/// seconds at the survey's level.
+pub(crate) fn survey_entry_s(cfg: &FinderConfig, frame_s: f64) -> (f64, f64) {
+    if cfg.protections.measured_limit.is_none() {
+        return (0.0, 0.0);
+    }
+    let one = frame_s + (frames_s(entry_frames(cfg), frame_s) / frame_s).ceil() * frame_s;
+    let power = cfg.survey.entry_db.map(|db| 10f64.powf(db / 10.0));
+    (2.0 * one, one * power.iter().sum::<f64>())
+}
+
 impl Plan {
     /// The plan of a setup that [`FinderConfig::validate`] accepts.
     pub fn new(cfg: &FinderConfig, lc: &LoopConfig) -> Plan {
@@ -109,22 +120,23 @@ impl Plan {
             time_s,
             full_level_s: dose_s * 10f64.powf(db / 10.0),
         };
-        let survey = |what| {
-            let t = frames_s(cfg.survey.frames, frame_s) + 2.0 * frame_s;
-            row(what, ceiling_db - cfg.survey.below_ceiling_db, t, t)
+        let survey_s = frames_s(cfg.survey.frames, frame_s) + 2.0 * frame_s;
+        let survey = |what, (time, dose): (f64, f64)| {
+            let db = ceiling_db - cfg.survey.below_ceiling_db;
+            row(what, db, survey_s + time, survey_s + dose)
         };
         let mut rows = vec![
-            survey(PlanPart::OpeningSurvey(1)),
-            survey(PlanPart::OpeningSurvey(2)),
+            survey(PlanPart::OpeningSurvey(1), (0.0, 0.0)),
+            survey(PlanPart::OpeningSurvey(2), (0.0, 0.0)),
         ];
         let (time, dose) = burst_s(cfg, frame_s);
         for &db in &cfg.ladder_db {
             rows.push(row(PlanPart::Level(db), ceiling_db + db, time, dose));
         }
-        let closing = survey(PlanPart::ClosingSurvey);
-        let more = cfg.survey.most_closings(closing.time_s) - 1;
-        let closing_extra_s = more as f64 * closing.time_s;
-        rows.push(closing);
+        let entry = survey_entry_s(cfg, frame_s);
+        rows.push(survey(PlanPart::ClosingSurvey, entry));
+        let more = cfg.survey.most_closings(survey_s, entry.0) - 1;
+        let closing_extra_s = more as f64 * survey_s;
         let full_level_s: f64 = rows.iter().map(|r| r.full_level_s).sum();
         let ceiling_s = full_level_s * 10f64.powf(-ceiling_db / 10.0);
 

@@ -549,7 +549,7 @@ impl FinderRun {
         #[cfg(debug_assertions)]
         {
             let title = &self.wire.title;
-            built.backend = super::fault_injection::station(title, built.backend);
+            built.backend = super::fault_injection::station(title, built.station, built.backend);
         }
         #[cfg(test)]
         if let Some(around) = lock(&self.around).take() {

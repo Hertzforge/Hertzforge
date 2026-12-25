@@ -837,6 +837,10 @@ pub struct Changing {
     inputs: usize,
     /// The largest reading of each input so far, then the largest drive.
     pub peaks: Arc<Mutex<Vec<f32>>>,
+    /// The largest drive of the latest block, and of the play so far.
+    latest: (f32, f32),
+    /// The two of them at each stop of the station.
+    pub stops: Arc<Mutex<Vec<(f32, f32)>>>,
     /// Whether the station is playing.
     pub running: Arc<AtomicBool>,
     /// Set when the change is made. A runner may set it to make the change whatever the
@@ -853,6 +857,8 @@ impl Changing {
             outputs: 1,
             inputs: 1,
             peaks: Arc::default(),
+            latest: (0.0, 0.0),
+            stops: Arc::default(),
             running: Arc::default(),
             switch: Arc::default(),
         }
@@ -895,6 +901,8 @@ impl Backend for Changing {
     }
     fn stop(&mut self) -> Result<(), HalError> {
         self.running.store(false, Ordering::Relaxed);
+        let ended = std::mem::take(&mut self.latest);
+        self.stops.lock().unwrap().push(ended);
         self.after.stop()?;
         self.before.stop()
     }
@@ -927,6 +935,8 @@ impl Backend for Changing {
         if first.into_iter().any(|v| v.abs() > self.peak_v) {
             self.switch.store(true, Ordering::Relaxed);
         }
+        let block = drive.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        self.latest = (block, self.latest.1.max(block));
         if let Some(most) = self.peaks.lock().unwrap().last_mut() {
             *most = drive.iter().fold(*most, |m, v| m.max(v.abs()));
         }

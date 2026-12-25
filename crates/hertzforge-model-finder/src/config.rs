@@ -78,6 +78,11 @@ pub struct SurveySettings {
     /// A gauge near its limit may keep the survey this far under its level, dB. Further
     /// under, a control reads low or a limit is wrong, and the search stops.
     pub most_short_db: f64,
+    /// The levels a survey after the climb passes on its way up, dB under its own, rising.
+    /// The climb may have changed the article, and the survey's level was found before it.
+    /// The first survey passes them too when the search for its level ended near a limit.
+    /// Used only while the measured-response limit is on.
+    pub entry_db: [f64; 2],
     /// How long the closing survey is taken again while it does not match, in seconds of
     /// drive with the first one counted. Three are taken at least.
     pub closing_allowance_s: f64,
@@ -87,9 +92,10 @@ pub struct SurveySettings {
 const LEAST_CLOSINGS: usize = 3;
 
 impl SurveySettings {
-    /// The most closing surveys that are taken when one takes `survey_s` seconds.
-    pub fn most_closings(&self, survey_s: f64) -> usize {
-        let fit = self.closing_allowance_s / survey_s.max(f64::MIN_POSITIVE);
+    /// The most closing surveys that are taken when one takes `survey_s` seconds at its
+    /// level and their entry levels `entry_s` in all.
+    pub fn most_closings(&self, survey_s: f64, entry_s: f64) -> usize {
+        let fit = (self.closing_allowance_s - entry_s) / survey_s.max(f64::MIN_POSITIVE);
         (fit as usize).max(LEAST_CLOSINGS)
     }
 }
@@ -188,6 +194,15 @@ impl ProtectionSet {
 pub struct Trial {
     pub repeat: Option<RepeatLevel>,
     pub quick_cut: Option<QuickCut>,
+    pub frame_watch: Option<FrameWatch>,
+}
+
+/// The running spectrum is looked at inside a frame length as well, and cuts there: on a
+/// line past the margin one frame needs, and on one this far over its limit, dB, that its
+/// drive does not explain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameWatch {
+    pub changed_db: f64,
 }
 
 /// A level is played again from rest with other signals before it is accepted: an article
@@ -334,6 +349,7 @@ impl FinderConfig {
                 most_step_db: 10.0,
                 most_rise_db: 40.0,
                 most_short_db: 12.0,
+                entry_db: [-12.0, -6.0],
                 closing_allowance_s: 300.0,
             },
             growth_cap_db: 3.0,
@@ -578,6 +594,16 @@ impl FinderConfig {
         need(
             (10.0..=60.0).contains(&s.below_ceiling_db) && (3.0..=40.0).contains(&s.line_margin_db),
             "a survey stays 10 to 60 dB under the ceiling and 3 to 40 dB under every limit",
+        )?;
+        need(
+            s.entry_db[0] <= -6.0 && s.entry_db[0] < s.entry_db[1] && s.entry_db[1] < 0.0,
+            "a closing survey enters at least 6 dB under its level, and its entry levels rise and \
+             stay under 0 dB",
+        )?;
+        let watch = self.trial.frame_watch;
+        need(
+            watch.is_none_or(|w| (3.0..=10.0).contains(&w.changed_db)),
+            "inside a frame length a line is cut at 3 to 10 dB over what its drive explains",
         )?;
         need(
             self.growth_cap_db.is_finite() && self.growth_cap_db >= 0.0,

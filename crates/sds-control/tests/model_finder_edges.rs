@@ -256,6 +256,68 @@ async fn a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named() {
     schema.assert_valid(&v, Some("modelFinderStatus"));
 }
 
+/// Gauge 2 reads `gain` times what it did from the end of the climb on, as an article does
+/// that the climb changed.
+async fn louder_after_the_climb(title: &str, folder: &str, gain: f32) -> Bench {
+    let on = sds_control::model_finder::fault_injection::quiet_input(title, 1, gain);
+    let mut b = Bench::new(folder, 0.35, 0.0).await;
+    let mut config = config();
+    config["title"] = json!(title);
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.started().await;
+    b.until("the hold", |s| s["state"] == "held").await;
+    on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let end = json!({"action": "end_climb", "reason": "High enough"});
+    b.person.ok("model_finder.release", end).await;
+    b
+}
+
+/// A closing survey played on at its level however far over a limit it read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closing_survey_over_a_limit_is_cut_and_holds_the_run() {
+    let mut b = louder_after_the_climb("A Survey Is Cut", "edge-survey-cut", 60.0).await;
+    let v = b
+        .until("the survey's hold", |s| {
+            s["state"] == "held" && s["hold"]["what"] == "survey_over_limit"
+        })
+        .await;
+    let schema = support::schema::Schema::load();
+    schema.assert_valid(&v, Some("modelFinderStatus"));
+    assert_eq!(v["hold"]["part"], "closing_survey", "{}", v["hold"]);
+    let why = v["hold"]["reasons"][0].as_str().unwrap();
+    assert!(why.contains("over its limit"), "{why}");
+    assert!(v["closing"].is_null());
+    // The climb is over, so there is none to end: the survey again, or a stop.
+    assert_eq!(v["hold"]["actions"], json!(["continue"]));
+    b.person.ok("model_finder.stop", json!({})).await;
+    let v = b.until("the end", |s| s["state"] == "finished").await;
+    schema.assert_valid(&v, Some("modelFinderStatus"));
+    assert!(v["model"].is_object(), "what was measured is kept");
+}
+
+/// One whose own level would pass a limit is taken under it, and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closing_survey_near_a_limit_is_held_lower_and_says_so() {
+    let mut b = louder_after_the_climb("A Survey Is Held", "edge-survey-held", 8.0).await;
+    let v = b
+        .until("the end, or a hold in the survey", |s| {
+            s["state"] == "finished" || s["hold"]["what"] == "survey_over_limit"
+        })
+        .await;
+    assert_eq!(v["state"], "finished", "{}", v["hold"]);
+    support::schema::Schema::load().assert_valid(&v, Some("modelFinderStatus"));
+    let c = &v["closing"];
+    assert!(c["stage_db"].as_f64().unwrap() < 0.0, "{c}");
+    assert!(c["message"]
+        .as_str()
+        .unwrap()
+        .contains("dB under the opening"));
+    let last = v["surveys"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["stage_db"], c["stage_db"]);
+}
+
 /// A run whose folder went away under it ran on to its end and said it was completed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_whose_folder_is_deleted_ends_and_says_so() {

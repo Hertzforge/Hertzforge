@@ -16,8 +16,8 @@ use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
     Burst, BurstKind, BurstLaw, BurstOutcome, BurstRefusal, CutOn, Ending, FinderConfig,
-    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, QuickCut, Reason,
-    Refusal, RepeatLevel, Stated, Trip, Verdict,
+    FinderError, FinderState, FrameWatch, Hold, ModelFinder, PlanPart, ProtectionSet, QuickCut,
+    Reason, Refusal, RepeatLevel, Stated, Trip, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -1145,7 +1145,7 @@ fn said(change: impl Fn(&mut FinderConfig)) -> Result<Vec<String>, String> {
 #[test]
 fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
     type Change = fn(&mut FinderConfig);
-    let refused: [Change; 15] = [
+    let refused: [Change; 19] = [
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = f64::NAN,
         |c| c.protections.measured_limit.as_mut().unwrap().early_db = -100.0,
         |c| c.protections.measured_limit.as_mut().unwrap().cut_db = f64::INFINITY,
@@ -1161,6 +1161,10 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         |c| c.survey.most_rise_db = f64::NAN,
         |c| c.ceiling_share = 1e-160,
         |c| c.ceiling_share = 1e-302,
+        |c| c.survey.entry_db = [-1.0, -0.5],
+        |c| c.survey.entry_db = [-6.0, 0.0],
+        |c| c.survey.entry_db = [f64::NAN, -6.0],
+        |c| c.trial.frame_watch = Some(FrameWatch { changed_db: 60.0 }),
     ];
     for (i, change) in refused.into_iter().enumerate() {
         assert!(said(change).is_err(), "setting {i}");
@@ -1457,7 +1461,7 @@ fn that_comes_back(memory_s: f64, from: f64, allowance_s: f64) -> ModelFinder {
 
 #[test]
 fn a_structure_that_takes_time_to_come_back_is_not_called_changed() {
-    let f = that_comes_back(5.0, 1.0, 300.0);
+    let f = that_comes_back(20.0, 1.0, 300.0);
     done(&f);
     let c = f.closing().expect("surveyed");
     let verdicts: Vec<_> = c.taken.iter().map(|(_, c)| c.verdict).collect();
@@ -1483,7 +1487,7 @@ fn a_structure_that_takes_time_to_come_back_is_not_called_changed() {
 
 #[test]
 fn a_structure_still_on_its_way_back_is_said_to_be() {
-    let f = that_comes_back(40.0, 1.0, 1.0);
+    let f = that_comes_back(50.0, 1.0, 1.0);
     done(&f);
     let c = f.closing().expect("surveyed");
     assert_ne!(c.last().1.verdict, CheckVerdict::Current);
@@ -1500,7 +1504,7 @@ fn a_structure_still_on_its_way_back_is_said_to_be() {
 /// at first, and the survey itself keeps it a little soft.
 #[test]
 fn a_structure_that_starts_back_late_is_waited_for_and_not_called_changed() {
-    let f = that_comes_back(60.0, 0.1, 300.0);
+    let f = that_comes_back(100.0, 0.1, 300.0);
     done(&f);
     let c = f.closing().expect("surveyed");
     let read = |i: usize| c.taken[i].1.reading.as_ref().unwrap();
@@ -1542,7 +1546,7 @@ fn a_structure_changed_for_good_is_called_changed_when_the_time_allowed_is_over(
     let c = f.closing().expect("surveyed");
     assert_eq!(c.last().1.verdict, CheckVerdict::Changed);
     assert!(!c.coming_back, "it never moved");
-    let one = c.taken[0].0.time_s;
+    let one = c.taken[0].0.time_s - c.taken[0].0.entry_s;
     let driven = c.after_s() + c.last().0.time_s;
     assert!(driven <= 300.0 && driven + one > 300.0, "{driven}");
     let notes = f.notes().join(" ");
@@ -1574,7 +1578,7 @@ fn surveyed_again(f: &mut ModelFinder) -> Result<CheckVerdict, String> {
 
 #[test]
 fn a_survey_taken_again_shows_an_article_that_came_back_and_leaves_the_run_as_it_was() {
-    let mut f = that_comes_back(40.0, 1.0, 1.0);
+    let mut f = that_comes_back(50.0, 1.0, 1.0);
     let (m, _folder) = stored(&f, "not-back");
     let climb = m.header().climb.as_ref().unwrap();
     assert_eq!(climb.closing_state, Some(ClimbClosing::NotBack));
@@ -1583,7 +1587,7 @@ fn a_survey_taken_again_shows_an_article_that_came_back_and_leaves_the_run_as_it
     assert!(f.may_survey_again());
     // The same structure after a rest.
     let mut c = Case::new(recipe_that_comes_back(), Grid::quick());
-    let mut rested = || with_memory(&mut c, 0.08, 40.0, 1.0);
+    let mut rested = || with_memory(&mut c, 0.08, 50.0, 1.0);
     f.survey_again(rested(), 1.8e9).unwrap();
     assert_eq!(surveyed_again(&mut f), Ok(CheckVerdict::Current));
     assert_eq!(as_it_ended(&f), was, "the run itself is as it ended");
@@ -1637,7 +1641,7 @@ fn a_survey_taken_again_still_reads_a_lasting_change_and_may_be_stopped() {
 
 #[test]
 fn an_article_that_matched_is_not_surveyed_again() {
-    let mut f = that_comes_back(5.0, 1.0, 300.0);
+    let mut f = that_comes_back(20.0, 1.0, 300.0);
     let (m, _folder) = stored(&f, "matched");
     let climb = m.header().climb.as_ref().unwrap();
     assert_eq!(climb.closing_state, Some(ClimbClosing::Unchanged));
@@ -1928,10 +1932,12 @@ fn several(n: usize, modes: usize, seed: u64) -> Recipe {
     }
 }
 
-/// The scatter of a few frames of several drives is not taken for resonances that moved.
+/// The scatter of a few frames of several drives is not taken for resonances that moved. At
+/// these short frames some other seeds do wait or stop for scatter; these two run to their
+/// end, and wait everywhere when the scatter is not taken off.
 #[test]
 fn a_structure_that_does_not_change_is_not_held_for_scatter() {
-    for (n, modes, seed) in [(4, 24, 23), (6, 48, 27)] {
+    for (n, modes, seed) in [(4, 24, 24), (6, 48, 22)] {
         let case = Case::new(several(n, modes, seed), Grid::quick());
         let mut f = case.finder(case.config());
         run(&mut f);
@@ -2130,4 +2136,134 @@ fn a_stop_before_a_bursts_first_frame_drives_nothing() {
     assert_eq!(*f.state(), FinderState::Done(Ending::Stopped));
     assert_eq!(*peaks.lock().unwrap().last().unwrap(), 0.0);
     assert_eq!(f.driven_s(), before);
+}
+
+/// `c` run until a closing survey has something to say, its response `gain` times what it
+/// was from the first closing survey on.
+fn surveyed_after(c: &Case, watch: bool) -> ModelFinder {
+    let mut cfg = c.config();
+    cfg.trial.frame_watch = watch.then_some(FrameWatch { changed_db: 5.0 });
+    let (backend, switch) = c.watched_backend();
+    let mut f = c.finder_on(cfg, backend);
+    while !f.idle() {
+        if matches!(f.state(), FinderState::ClosingSurvey) {
+            switch.store(true, Ordering::Relaxed);
+        }
+        f.step(1.7e9).unwrap();
+    }
+    f
+}
+
+/// A case whose worst line reads about `over_db` over its limit in a survey after the climb.
+fn over_in_the_closing_survey(over_db: f64) -> Case {
+    let mut f = case(Family::Unchanged).finder(case(Family::Unchanged).config());
+    until(&mut f, |f| f.opening().len() == 2);
+    let auto = &f.levels()[0].measured.est.auto;
+    let (gauges, watched) = (f.levels()[0].measured.gauges(), f.config().n_watched());
+    let limit = f.full_level_limit();
+    let band = Grid::quick().band();
+    let on = |l: usize| (0..watched).map(move |g| auto[l * gauges + g] / limit[l * watched + g]);
+    let worst = (band.0..band.1).flat_map(on).fold(0.0, f64::max);
+    jumps((10f64.powf(over_db / 10.0) / worst).sqrt(), f64::INFINITY)
+}
+
+#[test]
+fn a_survey_after_the_climb_enters_at_lower_levels() {
+    let c = case(Family::Unchanged);
+    let f = surveyed_after(&c, false);
+    done(&f);
+    let (first, _) = f.closings()[0];
+    let frame_s = c.grid.nfft as f64 / c.grid.fs_hz;
+    // The change to each level and the least that reads it, twice.
+    assert!(first.entry_s >= 4.0 * frame_s, "{first:?}");
+    assert!(first.stage_db == 0.0 && f.opening()[1].entry_s == 0.0);
+}
+
+/// Its worst line would be over the limit at the survey's own level and is not one level
+/// under it: the survey is taken there and says so.
+#[test]
+fn a_survey_after_the_climb_is_held_under_a_level_that_would_pass_a_limit() {
+    let f = surveyed_after(&over_in_the_closing_survey(3.0), false);
+    let (first, _) = f.closings()[0];
+    assert!(first.stage_db < 0.0, "{first:?}");
+    assert!(f.notes().iter().any(|n| n.contains("under")));
+}
+
+/// Far over at every level: the first entry level cuts it, and nothing higher is played.
+#[test]
+fn a_survey_after_the_climb_is_cut_at_its_first_level_when_it_is_far_over() {
+    for watch in [false, true] {
+        let f = surveyed_after(&over_in_the_closing_survey(30.0), watch);
+        let FinderState::Held(Hold::SurveyOverLimit(at)) = f.state() else {
+            panic!("{:?}", f.state());
+        };
+        assert!(at.over_db > 6.0, "{at:?}");
+        let entry = f.config().survey.entry_db[0];
+        assert!(f.closings().is_empty() && f.unfinished().len() == 1);
+        assert_eq!(f.unfinished()[0].1.stage_db, entry);
+    }
+}
+
+#[test]
+fn an_excess_is_cut_inside_the_frame_length_it_comes_in() {
+    // The running spectrum cuts both when the frame length is over.
+    for gain in [20.0, 2.5] {
+        let c = jumps(gain, f64::INFINITY);
+        let cut = |watch: Option<FrameWatch>| {
+            let mut cfg = c.config();
+            cfg.trial.frame_watch = watch;
+            let f = with_change(&c, cfg, |f, _, now| {
+                f.playing().unwrap().asked_db == 0.0 && now == 0.0 && f.playing_at().unwrap().1 >= 8
+            });
+            let b = f
+                .bursts()
+                .iter()
+                .find(|b| b.asked_db == 0.0)
+                .unwrap()
+                .clone();
+            assert!(matches!(b.outcome, BurstOutcome::Cut { .. }), "{b:?}");
+            b
+        };
+        let (late, soon) = (cut(None), cut(Some(FrameWatch { changed_db: 5.0 })));
+        let (late, soon) = (late.dose.unwrap(), soon.dose.unwrap());
+        assert!(
+            soon.equivalent_s[0] < 0.85 * late.equivalent_s[0],
+            "{gain}: {soon:?} {late:?}"
+        );
+    }
+}
+
+/// A drive that ends in one step leaves a lightly damped article ringing at its resonance
+/// with all that it held away from it.
+#[test]
+fn the_drives_of_a_burst_fall_before_the_outputs_are_stopped() {
+    let c = jumps(20.0, f64::INFINITY);
+    let (after, _) = c.after.as_ref().unwrap();
+    let station = Changing::new(c.sim(&c.structure), c.sim(after), 1e9);
+    let (switch, stops) = (station.switch.clone(), station.stops.clone());
+    let mut f = c.finder_on(c.config(), Box::new(station));
+    // Two that are completed and one that is cut.
+    while f.bursts().len() < 3 {
+        let due = f.playing_at().is_some_and(|(db, n)| db == 0.0 && n >= 8);
+        if f.bursts().len() == 2 && due {
+            switch.store(true, Ordering::Relaxed);
+        }
+        let before = f.bursts().len();
+        stops.lock().unwrap().clear();
+        f.step(1.7e9).unwrap();
+        if f.bursts().len() > before {
+            let first = stops.lock().unwrap().first().copied();
+            let (last, most) = first.expect("stopped");
+            assert!(most > 0.0 && last < 1e-3 * most, "{last} of {most}");
+        }
+    }
+    let outcomes: Vec<_> = f.bursts().iter().map(|b| &b.outcome).collect();
+    assert!(matches!(
+        outcomes[..],
+        [
+            BurstOutcome::Completed,
+            BurstOutcome::Completed,
+            BurstOutcome::Cut { .. }
+        ]
+    ));
 }

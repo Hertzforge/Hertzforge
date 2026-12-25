@@ -689,7 +689,10 @@ fn a_structure_that_softens_and_comes_back_is_not_called_changed() {
         let b = Bench::new(&format!("softens-{fraction}"), configuration(), |_| {
             Box::new(|_, _| {})
         });
-        let ctx = b.arm_context_on(&softening(fraction, 1e-6));
+        // It comes back over more seconds than the entry levels of the closing survey take.
+        let mut slow = softening(fraction, 1e-6);
+        slow["softening"]["smoothing"] = json!(0.08);
+        let ctx = b.arm_context_on(&slow);
         let found = find_model(&b.run, ctx, "Test", &CallerStop::default());
         assert!(
             matches!(

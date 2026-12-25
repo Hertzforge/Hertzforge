@@ -107,8 +107,11 @@ ended it. After an abort `end.stopped_at` says how far into its frame the statio
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
 does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
-A run whose article does not match can thus take five minutes longer. The repeats are at the
-survey's low level, they count toward the exposure budget, and each of them is in the stored model's
+A run whose article does not match can thus take five minutes longer. The first one enters at 12 dB and
+6 dB under the survey's level, and that time counts in the 300 seconds.
+When the next level up would pass a response limit it stays where it is: `closing.stage_db` is then -12 or -6 in
+place of 0, and the message says so. One that is cut holds the run (`survey_over_limit`) once the article has rung
+down. The repeats are at the survey's low level, they count toward the exposure budget, and each of them is in the stored model's
 exposure table. `closing.message` says what they came to. `closing.surveys` says how many were taken
 and `closing.after_s` how many seconds after the climb the last one began.
 
@@ -172,7 +175,9 @@ takes.
 | `survey_over_limit` | A survey passed a limit | Plays the part again | Goes to the closing survey |
 
 `hold.actions` says which of the two the run takes now. `end_climb` is not offered until both opening
-surveys are measured, since there is nothing yet for a closing survey to be compared with. The reason
+surveys are measured, since there is nothing yet for a closing survey to be compared with. It is not
+offered in the closing survey either, since the climb is over by then: `continue` takes that survey again,
+and `model_finder.stop` ends the run with the levels it has, without a closing survey. The reason
 a person gives is kept with their name, in the log and the record, and in the stored model.
 
 ## The Limit Gauges
@@ -324,6 +329,9 @@ What a client written for the first version of these messages has to change. Eac
 | `closing`, new members | | `size`, `set_aside`, `original`, `again`, `may_survey_again` |
 | `closing.again` entries | | Verdict `not_measured` besides the others. Labels Came Back After N min, Still Different After N min, Not Measured, Not Judged |
 | `closing.surveys` | Up to 6 | Up to 300 seconds of drive, three surveys at least |
+| `surveys[].stage_db`, `closing.stage_db`, `closing.original.stage_db`, `closing.again[].stage_db`, always there | | The level the survey was taken at under the opening one's, dB: 0, -6 or -12. Under 0 the message says so |
+| `hold.what` `survey_over_limit` | At the cut | After the ring-down, up to a dozen frame lengths later. The state is `running` until then |
+| The plan's closing survey row, `clock.left_s` | | With the entry levels of the closing survey |
 | `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
 | `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
 | `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |

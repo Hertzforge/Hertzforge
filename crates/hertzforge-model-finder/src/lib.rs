@@ -28,6 +28,7 @@ extern crate self as hertzforge_model_finder;
 
 pub mod config;
 pub mod engine;
+mod inside;
 pub mod level;
 pub mod live;
 pub mod plan;
@@ -41,8 +42,8 @@ pub mod within;
 pub mod words;
 
 pub use config::{
-    BurstLaw, BurstSettings, FinderConfig, MeasuredLimit, NeighborBound, ProtectionSet, QuickCut,
-    RepeatLevel, SeriesReference, SurveySettings, Trial, VerdictBands, WidenedDips,
+    BurstLaw, BurstSettings, FinderConfig, FrameWatch, MeasuredLimit, NeighborBound, ProtectionSet,
+    QuickCut, RepeatLevel, SeriesReference, SurveySettings, Trial, VerdictBands, WidenedDips,
 };
 pub use engine::{
     Burst, BurstKind, BurstOutcome, Closing, CutOn, FinderError, FinderState, Hold, LevelRecord,

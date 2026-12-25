@@ -726,6 +726,8 @@ sds-control             tests/model_finder_edges.rs            a_dead_limit_gaug
 sds-control             tests/model_finder_edges.rs            a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person  envelope  a limit gauge that falls far under its prediction holds a Model Finder climb and no higher level is played
 sds-control             tests/model_finder_edges.rs            a_run_whose_folder_is_deleted_ends_and_says_so  stop-ramp  a Model Finder run whose record is lost brings its drives down and ends
 sds-control  tests/model_finder_edges.rs  a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named  checked-input  a dead gauge is not said to be a changed article
+sds-control  tests/model_finder_edges.rs  a_closing_survey_over_a_limit_is_cut_and_holds_the_run  envelope  a closing survey over a limit is cut and waits for a person
+sds-control  tests/model_finder_edges.rs  a_closing_survey_near_a_limit_is_held_lower_and_says_so  envelope  a closing survey near a limit stays under its level
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
@@ -1050,3 +1052,9 @@ hertzforge-model-finder  src/shape.rs  a_moved_resonance_is_read_less_the_scatte
 hertzforge-model-finder  tests/run.rs  a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances  envelope  a burst whose dips were left goes no higher
 hertzforge-model-finder  tests/run.rs  a_level_that_another_signal_finds_unsafe_is_refused_and_ends_the_climb  envelope  a level cut with another signal is not accepted
 hertzforge-model-finder  tests/run.rs  a_moderate_excess_is_cut_sooner_with_the_quick_cut  envelope  the quick cut ends a burst before the running spectrum does
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_enters_at_lower_levels  envelope  a survey after the climb starts under its level
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_held_under_a_level_that_would_pass_a_limit  envelope  a survey goes no higher when the next level would pass a limit
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_cut_at_its_first_level_when_it_is_far_over  envelope  a survey far over a limit is cut
+hertzforge-model-finder  tests/run.rs  an_excess_is_cut_inside_the_frame_length_it_comes_in  envelope  the frame watch cuts before the frame is over
+hertzforge-model-finder  tests/run.rs  the_drives_of_a_burst_fall_before_the_outputs_are_stopped  stop-ramp  the drives fall smoothly at the end of a burst and at a cut
+hertzforge-model-finder  src/inside.rs  a_line_far_over_brings_the_ramp_down_before_the_frame_is_over  envelope  a line far over brings the drives down inside the frame

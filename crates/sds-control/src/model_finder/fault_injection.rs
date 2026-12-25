@@ -1,9 +1,15 @@
 //! Test only: an input of a run on the simulator that goes quiet when the test says, as a
-//! gauge that came off does. Built into debug builds only, never a release.
+//! gauge that came off does, or loud, as one does on an article that changed. It changes what
+//! is read and never what is driven. It is in debug builds only, and [`station`] gives any
+//! station but the simulator back as it is.
 //!
 //! A browser script, which is not in the service's process, names a file in [`FAULT_FILE`]
 //! and writes `{"input": 1, "gain": 0.1}` there while the input is to read so.
 
+#[cfg(not(debug_assertions))]
+compile_error!("a release build has no fault hook");
+
+use hertzforge_module_abi::StationClass;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
@@ -47,8 +53,16 @@ pub fn quiet_input(title: &str, input: usize, gain: f32) -> Arc<AtomicBool> {
     on
 }
 
-/// The simulator, with the input asked for by the run titled `title`.
-pub(super) fn station(title: &str, inner: Box<dyn Backend>) -> Box<dyn Backend> {
+/// The simulator, with the input asked for by the run titled `title`. Any other station is
+/// given back untouched, whatever was asked.
+pub(super) fn station(
+    title: &str,
+    class: StationClass,
+    inner: Box<dyn Backend>,
+) -> Box<dyn Backend> {
+    if class != StationClass::HertzforgeSim {
+        return inner;
+    }
     let file = std::env::var_os(FAULT_FILE).map(PathBuf::from);
     if file.is_some() {
         return Box::new(QuietInput {
