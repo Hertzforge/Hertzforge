@@ -50,14 +50,13 @@ export const levelKind = (kind: string): string => KIND_WORDS[kind] ?? kind.repl
 export const testWords = (test: string): string =>
 	test === 'model_finder' ? 'Model Finder' : test.replace(/^mimo_/, 'MIMO ').replaceAll('_', ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Twr|Srs)\b/g, (w) => w.toUpperCase());
 
-export const changeWords = (c: ArticleModelChange | null): { f: string; least: string; z: string } =>
+export const changeWords = (c: ArticleModelChange | null): { f: string; least: string } =>
 	c
 		? {
 				f: c.changed === false ? 'None told' : `${signed(c.f_hz, 2)} Hz (${signed(c.f_percent, 2)}%)`,
-				least: c.told_percent === null ? 'Not stated' : `${Number(c.told_percent.toPrecision(2))}%`,
-				z: `${signed(100 * c.damping_ratio, 2)}`
+				least: c.told_percent === null ? 'Not stated' : `${Number(c.told_percent.toPrecision(2))}%`
 			}
-		: { f: 'First', least: '', z: 'First' };
+		: { f: 'First', least: '' };
 
 /** How far each resonance changed from the first level it was found at to the last. A change no larger than the readings can tell is named as none. */
 export function wholeWords(tracks: ArticleModelResonances['tracks']): string {
@@ -67,10 +66,13 @@ export function wholeWords(tracks: ArticleModelResonances['tracks']): string {
 
 export type TrackOf = 'frequency' | 'damping';
 
+/** Said where damping is listed level by level: a model has no error for it, so no difference is called a change. */
+export const DAMPING_AS_READ = 'Damping is as read at each level. How finely it is read is not worked out, so a difference between levels is not stated as a change.';
+
 /**
- * How far each resonance has moved from the quietest level it was found at, against the response
- * reached: a series a resonance. Null when no resonance was found at two levels, so there is no
- * movement to draw. A level with no overall response (sine, pulse) has no place on the axis.
+ * Each resonance against the response reached, a series a resonance: how far its frequency has moved
+ * from the quietest level it was found at, or its damping as read. Null when no resonance was found
+ * at two levels, so there is nothing to draw. A level with no overall response (sine, pulse) has no place on the axis.
  */
 export function trackView(r: ArticleModelResonances, of: TrackOf): SpectrumView | null {
 	const series: Series[] = [];
@@ -82,7 +84,7 @@ export function trackView(r: ArticleModelResonances, of: TrackOf): SpectrumView 
 			name: `Resonance ${track.mode}, ${Number(first.f_hz.toPrecision(5))} Hz`,
 			role: 'measured',
 			x: Float64Array.from(points, (p) => p.reached_db as number),
-			y: Float64Array.from(points, (p) => (of === 'frequency' ? 100 * (p.f_hz / first.f_hz - 1) : 100 * (p.damping_ratio - first.damping_ratio)))
+			y: Float64Array.from(points, (p) => (of === 'frequency' ? 100 * (p.f_hz / first.f_hz - 1) : 100 * p.damping_ratio))
 		});
 	}
 	if (!series.length) return null;
@@ -90,7 +92,7 @@ export function trackView(r: ArticleModelResonances, of: TrackOf): SpectrumView 
 		view: 'spectrum',
 		title: of === 'frequency' ? 'Frequency Against Level' : 'Damping Against Level',
 		x: { label: 'Response Reached', unit: 'dB', scale: 'linear' },
-		y: of === 'frequency' ? { label: 'Frequency Change', unit: '%', scale: 'linear' } : { label: 'Damping Ratio Change', unit: '% of critical', scale: 'linear' },
+		y: of === 'frequency' ? { label: 'Frequency Change', unit: '%', scale: 'linear' } : { label: 'Damping Ratio', unit: '% of critical', scale: 'linear' },
 		series
 	};
 }
@@ -103,6 +105,9 @@ export function padded(values: ArrayLike<number>[]): [number, number] {
 	const room = 0.06 * (high - low) || 0.5;
 	return [low - room, high + room];
 }
+
+/** The range of damping values, from zero: drawn on its own spread, the scatter of a reading looks like a movement. */
+export const fromZero = (values: ArrayLike<number>[]): [number, number] => [0, padded([[0], ...values])[1]];
 
 /** The look of the `i`th resonance: its points are always marked, since between them nothing was measured. */
 export const trackLook = (i: number): SeriesOverride => ({ ...curveLook(i), marker: MARKER_ORDER[i % MARKER_ORDER.length], markEvery: true });

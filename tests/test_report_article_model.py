@@ -93,9 +93,11 @@ def test_the_gauge_and_the_drive_are_the_ones_the_block_names():
 def test_the_resonances_are_a_row_a_level_with_the_change():
     table = built(held())[5]
     assert table['rows'] == [
-        ['1', '0', '-13.7', '96', 'First', '', '8.00', 'First'],
-        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', 'Not stated', '8.50', '+0.50']]
-    assert table['headers'][-1] == 'Damping Change (Percentage Points)'
+        ['1', '0', '-13.7', '96', 'First', '', '8.00'],
+        ['', '1', '-5.7', '94', '-2.00 Hz (-2.08%)', 'Not stated', '8.50']]
+    # A model has no error for a damping, so the report gives each and calls none a change.
+    assert table['headers'][-1] == 'Damping (%)'
+    assert 'not stated as a change' in table['caption']
 
 
 def test_a_model_with_no_resonance_table_says_so():

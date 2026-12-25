@@ -73,8 +73,6 @@
 	const share = (part: number, whole: number) => `${Math.max(0, Math.min(100, (100 * part) / whole))}%`;
 	/** A change in percent, never "-0.00". */
 	const percentChange = (v: number) => { const t = Math.abs(v).toFixed(2); return `${Number(t) === 0 ? '' : v > 0 ? '+' : '-'}${t}%`; };
-	/** Damping in the survey and now, once when the two read alike. */
-	const damping = (from: number, to: number) => (fixed(from) === fixed(to) ? fixed(to) : `${fixed(from)} to ${fixed(to)}`);
 	const fixed = (v: number | null | undefined, n = 3) => (v === null || v === undefined ? '-' : String(Number(v.toPrecision(n))));
 	/** A remark on two opening surveys that differ by more than averaging explains and yet not enough to hold the run. */
 	const apart = (r: { reading: number; noise: number }): string => (r.reading > 2 * r.noise ? ' That is more than averaging explains: the article or its mounting is not quite steady even at a low level.' : '');
@@ -215,8 +213,8 @@
 							<div class="aq-head"><h2 id="mf-res-t">Resonances</h2></div>
 							<div class="wide">
 								<table class="aq-table" data-testid="mf-resonances">
-									<thead><tr><th class="num">Survey (Hz)</th><th class="num">Now (Hz)</th><th class="num">Change</th><th class="num">Smallest Change Told</th><th class="num">Damping (%)</th><th>At</th></tr></thead>
-									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.level_db === null ? '' : isTold(r) ? percentChange(r.change_percent) : 'None told'}</td><td class="num">{r.told_percent === null ? '' : `${Number(r.told_percent.toPrecision(2))}%`}</td><td class="num">{damping(r.survey_damping_percent, r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
+									<thead><tr><th class="num">Survey (Hz)</th><th class="num">Now (Hz)</th><th class="num">Change</th><th class="num">Smallest Change Told</th><th class="num">Survey Damping (%)</th><th class="num">Damping Now (%)</th><th>At</th></tr></thead>
+									<tbody>{#each s.resonances as r (r.mode)}<tr><td class="num">{fixed(r.survey_hz, 4)}</td><td class="num">{fixed(r.hz, 4)}</td><td class="num">{r.level_db === null ? '' : isTold(r) ? percentChange(r.change_percent) : 'None told'}</td><td class="num">{r.told_percent === null ? '' : `${Number(r.told_percent.toPrecision(2))}%`}</td><td class="num">{fixed(r.survey_damping_percent)}</td><td class="num">{fixed(r.damping_percent)}</td><td>{shortLevel(r.level_db)}</td></tr>{/each}</tbody>
 								</table>
 							</div>
 						</section>

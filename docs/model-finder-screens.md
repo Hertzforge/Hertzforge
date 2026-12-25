@@ -16,7 +16,9 @@ Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random
 
 These structures answer the same at every level, and the page says that no change with level can be
 told. The one-drive structure is very broad, so the smallest change that can be told on it is some
-percent. A sharper resonance tells a much smaller one. To see an article change with level on the
+percent. A sharper resonance tells a much smaller one. The Station panel gives its resonances as near
+200 and 550 Hz. The page lists one, near 453 Hz at every level: they are so broad that they overlap, and
+a fit of one resonance over that width takes in part of the lower one and reads below 550 Hz. To see an article change with level on the
 simulator, give it a structure file with `softening` from a project (`docs/plant-file.md`). A model remembers what it was measured on,
 and a test that would run on another simulated structure refuses it by name. Random and MIMO Random play
 a structure file; Mixed Mode and TWR do not.
@@ -132,7 +134,8 @@ them, in control or not.
   to a cut, which is over the frames so far.
 - **What the Article Has Seen** is the time driven, the seconds at the ceiling against the budget
   and where the budget comes from, and the highest response measured.
-- **Resonances** compares each resonance now with the opening survey.
+- **Resonances** compares each resonance now with the opening survey. Damping is given as read in each.
+  How finely it is read is not worked out, so a difference is not stated as a change.
 
 ## A Hold
 

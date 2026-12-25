@@ -17,7 +17,7 @@
 	import type { ArticleModelStore } from './articleModelStore.svelte';
 	import ModelDirections from './ModelDirections.svelte';
 	import ModelLedger from './ModelLedger.svelte';
-	import { changeWords, curveLook, dbWords, levelKind, padded, testWords, timeWords, trackLook, trackView, wholeWords, type TrackOf } from './modelWords';
+	import { changeWords, curveLook, DAMPING_AS_READ, dbWords, fromZero, levelKind, padded, testWords, timeWords, trackLook, trackView, wholeWords, type TrackOf } from './modelWords';
 
 	interface Props {
 		store: ArticleModelStore;
@@ -185,23 +185,24 @@
 						<p class="say" data-testid="model-none-found">No resonance was found at any level that was searched.</p>
 					{:else}
 						{#if tracks}
-							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={padded(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
-							<p class="sub">Each line is one resonance, its change from the quietest level it was found at. The markers are the levels. {wholeWords(parts.resonances.tracks)}</p>
-						{:else}<p class="say">No resonance was found at two levels, so there is no change to draw.</p>{/if}
+							<div class="plot track" data-testid="model-tracks"><SpectrumPane view={tracks} styles={tracks.series.map((_, i) => trackLook(i))} xFixed={padded(tracks.series.map((t) => t.x))} yFixed={(of === 'damping' ? fromZero : padded)(tracks.series.map((t) => t.y))} minHeight={170} wheelNeedsKey scope="article_model" /></div>
+							<p class="sub">Each line is one resonance, {of === 'damping' ? 'its damping as read at each level' : 'its change from the quietest level it was found at'}. The markers are the levels. {of === 'damping' ? '' : wholeWords(parts.resonances.tracks)}</p>
+						{:else}<p class="say">No resonance was found at two levels, so there is nothing to draw against level.</p>{/if}
 						<div class="scroll">
 							<table class="mt" data-testid="model-resonances">
-								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Smallest Change Told</th><th class="r">Damping (%)</th><th class="r">Damping Change (Percentage Points)</th></tr></thead>
+								<thead><tr><th>Resonance</th><th>Level</th><th>Reached</th><th class="r">Frequency (Hz)</th><th class="r">Change from the Level Before</th><th class="r">Smallest Change Told</th><th class="r">Damping (%)</th></tr></thead>
 								<tbody>
 									{#each parts.resonances.tracks as t (t.mode)}
 										{#each t.points as p, i (p.level)}
 											{@const c = changeWords(p.change)}
-											<tr>{#if i === 0}<td rowspan={t.points.length + t.missing.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{c.least}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td><td class="r">{c.z}</td></tr>
+											<tr>{#if i === 0}<td rowspan={t.points.length + t.missing.length}>{t.mode}</td>{/if}<td>{p.level}</td><td>{dbWords(p.reached_db)}</td><td class="r">{Number(p.f_hz.toPrecision(5))}</td><td class="r">{c.f}</td><td class="r">{c.least}</td><td class="r">{(100 * p.damping_ratio).toFixed(2)}</td></tr>
 										{/each}
-										{#each missingAt(t.missing) as l (l.level)}<tr data-testid="model-mode-missing"><td>{l.level}</td><td>{dbWords(l.reached_db)}</td><td colspan="5">Not found at this level</td></tr>{/each}
+										{#each missingAt(t.missing) as l (l.level)}<tr data-testid="model-mode-missing"><td>{l.level}</td><td>{dbWords(l.reached_db)}</td><td colspan="4">Not found at this level</td></tr>{/each}
 									{/each}
 								</tbody>
 							</table>
 						</div>
+						<p class="sub">{DAMPING_AS_READ}</p>
 						{#if unread.length}<p class="sub">No resonance table was made at {levelList(unread)}.</p>{/if}
 						{#if empty.length}<p class="sub">No resonance was found at {levelList(empty)}.</p>{/if}
 					{/if}

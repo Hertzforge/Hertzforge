@@ -1108,8 +1108,10 @@ From the top:
   levels. Where a peak moves or widens with level it is not. Under the plots are the levels with
   lines on which a drive direction was carried from another level, and those with lines that have no
   response.
-- **Resonances Against Level** plots how far each resonance has moved from the quietest level it was
-  found at, in frequency or in damping, and lists each step from one level to the next. **Smallest
+- **Resonances Against Level** plots how far each resonance's frequency has moved from the quietest
+  level it was found at, or its damping as read at each level, and lists each step of frequency from
+  one level to the next. How finely damping is read is not worked out, so a difference between levels
+  is not stated as a change, here or in the report. **Smallest
   Change Told** is what the two readings can tell apart. A smaller step is listed as none told: it can
   be the reading and not the article. A model whose maker gave no errors says Not stated there. A
   resonance that was not found at a level has no value there and is listed as not found. A model
