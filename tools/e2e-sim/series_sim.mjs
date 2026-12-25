@@ -380,6 +380,28 @@ async function restation(p, plant, rows) {
 	await takeControl(p);
 }
 
+/** Another screen answers the open hold: the model's check there, and a person's name to it. */
+async function answerHold(a, folder, reason) {
+	await tid(a, 'release').click();
+	await until(a, 'the seat let go', async () => (await attr(a, 'session-role', 'data-role')) !== 'controller');
+	const c = await connect(servicePort);
+	await c.call('session.claim', { name: 'Station setup' });
+	const { content_hash } = JSON.parse(fs.readFileSync(path.join(SERVICE_ROOT, folder, 'series.json'), 'utf8')).model.stored;
+	await c.call('mimo_random.setup', { setup: setup(true) });
+	await c.call('mimo_random.model.load', { path: MODEL, mode: 'step', identity: IDENTITY, content_hash });
+	await c.call('mimo_random.start');
+	const waits = (what) => c.until('mimo_random.status', `the run waiting to ${what}`, (st) => st.model?.waiting === what, 60_000);
+	await waits('check');
+	await c.call('mimo_random.model.check');
+	await waits('acknowledge');
+	await c.call('mimo_random.model.acknowledge', { reason, operator: PERSON });
+	await c.call('mimo_random.stop');
+	await c.until('mimo_random.status', 'its end', (st) => st.state === 'finished', 60_000);
+	await c.call('session.release');
+	c.close();
+	await takeControl(a);
+}
+
 async function sign(p, phase, untouched) {
 	await until(p, `the ${phase} signature`, async () => (await attr(p, 'series-sign', 'data-phase')) === phase, 120_000);
 	if (phase === 'setups') {
@@ -755,22 +777,20 @@ try {
 	await tid(a, 'series-stop-act').click();
 	await until(a, 'the stop', async (p) => (await stateOf(p)) === 'stopped', 60_000);
 	await restation(a, BRACKET, ROWS.map((r) => (r.index === 2 ? { ...r, node: 7 } : r)));
+	await until(a, 'the change said', async (p) => /channel table is not as it was signed/.test(await text(p, 'stop-why')), 20_000);
+	check('a gauge moved on the table takes both signatures back, and the stop says what changed', /2X\+.*7X\+/s.test(await text(a, 'stop-why')), await text(a, 'stop-why'));
+	await shot(a, '26_gauge_moved');
 	const last = (await releases(a)).split(' ').includes('resume') ? 'resume' : 'again';
 	await release(a, last, 'A gauge was moved', undefined);
-	await until(a, 'the stop for the gauge', async (p) => (await stateOf(p)) === 'stopped', 60_000);
-	check('a gauge moved stops the series before anything is driven', true, `${await attr(a, 'series-stop', 'data-rule')}: ${await text(a, 'stop-why')}`);
-	await shot(a, '26_gauge_moved');
-	// The two gauges change places: the station takes that, and the check has to see it.
-	await restation(a, BRACKET, ROWS.map((r) => (r.index <= 2 ? { ...r, node: 3 - r.node } : r)));
-	const seen = await text(a, 'series-stops');
-	await release(a, 'again', 'Another place for the gauge', undefined);
-	await until(a, 'the stop for the table', async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== seen, 180_000);
-	const rule = await attr(a, 'series-stop', 'data-rule');
-	check('gauges that changed places on the table stop the series before anything is driven', rule === 'revision_changed' && /was signed at/.test(await text(a, 'stop-why')), `${rule}: ${await text(a, 'stop-why')}`);
-	await shot(a, '28_gauges_swapped');
+	await until(a, 'the first signature asked for again', async (p) => (await stateOf(p)) === 'unsigned' && (await tid(p, 'sign-would-stop').isVisible()), 60_000);
+	check('released, nothing goes on: the series is shown again, with what would stop it on this table', (await attr(a, 'series-sign', 'data-phase')) === 'series', await text(a, 'sign-would-stop'));
+	await shot(a, '28_signatures_taken_back');
 	await restation(a, BRACKET);
+	await until(a, 'the table judged again', async (p) => !(await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	check('the old table put back does not make the signatures stand again', (await stateOf(a)) === 'unsigned');
 	const stops = await text(a, 'series-stops');
-	await release(a, 'again', 'The gauge is back in its place', undefined);
+	await sign(a, 'series');
+	await sign(a, 'setups');
 	await until(a, 'the check under way', async (p) => (await stateOf(p)) === 'running', 60_000);
 	await tid(a, 'series-stop-act').click();
 	await until(a, 'the second stop by a person', async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== stops, 60_000);
@@ -802,15 +822,23 @@ try {
 	check('a gauge that has gone quiet stops the series and is named', rule === 'before_setup_fault' && /2X\+/.test(await text(a, 'series-stop')), `${rule}: ${await text(a, 'stop-why')}`);
 	await shot(a, '31_not_judged_setup');
 	await restation(a, BRACKET, ROWS.filter((r) => r.index !== 2));
-	rule = await next('revision_changed', 'The cable is back');
-	check('a gauge missing from the channel table stops the series before anything is driven, and is named', rule === 'revision_changed' && /2X\+/.test(await text(a, 'stop-why')), `${rule}: ${await text(a, 'stop-why')}`);
+	await until(a, 'the change said', async (p) => /channel table is not as it was signed/.test(await text(p, 'stop-why')), 20_000);
+	check('a gauge missing from the channel table takes the signatures back, and is named', /2X\+/.test(await text(a, 'stop-why')), await text(a, 'stop-why'));
 	await shot(a, '32_gauge_missing');
+	await release(a, 'again', 'The cable is back');
+	await until(a, 'what would stop it', async (p) => (await stateOf(p)) === 'unsigned' && (await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	await tid(a, 'sign-read').check();
+	await tid(a, 'sign-operator').fill(PERSON);
+	check('and on that table it cannot be signed', (await attr(a, 'sign-act', 'aria-disabled')) === 'true', await text(a, 'sign-would-stop'));
 	await restation(a, BRACKET);
 	// The stopped runs left a hold open, and only a person closes one.
-	rule = await next('before_alarm', 'The gauge is on the table again');
-	check('put back, the check reads Current, and the hold left open is said and offered to a person', rule === 'before_alarm' && /read Current.*earlier hold/s.test(await text(a, 'stop-why')) && (await releases(a)).includes('go_on'), `${rule}: ${await text(a, 'stop-why')}`);
+	await until(a, 'the hold said', async (p) => (await tid(p, 'sign-would-stop').isVisible()) && /earlier hold/.test(await text(p, 'sign-would-stop')), 20_000);
+	check('put back, the hold left open is said and keeps the series from its signature', (await attr(a, 'sign-act', 'aria-disabled')) === 'true', await text(a, 'sign-would-stop'));
 	await shot(a, '34_earlier_hold');
-	await release(a, 'go_on', 'The gauge was quiet, and it is replaced');
+	await answerHold(a, `prepared/checked`, 'The gauge was quiet, and it is replaced');
+	await until(a, 'nothing that would stop it', async (p) => !(await tid(p, 'sign-would-stop').isVisible()), 20_000);
+	await sign(a, 'series');
+	await sign(a, 'setups', 'Only the station was looked at');
 	await reached(a, 'completed', 240_000);
 	check('answered by a person, the test runs and the series completes', (await text(a, 'series-runs')) === '1 of 1', await text(a, 'series-outcome'));
 	}
