@@ -52,7 +52,7 @@ exposure budget: show both before the run is started. The noise floor, the added
 level tried again are not planned.
 
 From the second opening survey on, each level still to come has its prediction in `predicted`: the
-response of every gauge, each drive's rms and share of its ceiling, the shaker ratings, the notches
+response of every gauge, each drive's rms and share of its ceiling, the shaker ratings with their unit, the notches
 with what made each, and why the level would be refused. Before that there is no model to predict
 from. Each level is worked out as if those before it go as predicted, and again after every burst. A
 level that was played keeps the prediction it had.
@@ -88,7 +88,8 @@ who last changed each.
 measured, how near the limits it came, where the drive was lowered and why, and the verdict in
 words. The verdicts are As Predicted, Level Dependent and Smooth, Abrupt, and Not Judged.
 `verdict.reasons` are the measurement's own words. `over_limit` estimates how long the response stood
-over its limit and what that comes to at the limit.
+over its limit and how long at the limit would do the same damage by a fatigue curve. Neither is a life
+estimate.
 
 **A burst that did not reach its level** says so in `outcome`: it stayed at a lower level, was cut,
 was refused before it was played, or an input overloaded. `outcome.message` gives the reason and
@@ -102,7 +103,7 @@ is counted at the ceiling.
 **The model.** `model` has the folder and the content hash once the run has stored it.
 
 **The end.** `end.message` says how the run ended. `end.reason` names what
-ended it. After an abort `end.stopped_at` says how far into its frame the station was.
+ended it and `end.part` the part it was in. After an abort `end.stopped_at` says how far into its frame the station was.
 
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
@@ -238,7 +239,7 @@ are stored.
 
 | Verb | An Agent |
 |---|---|
-| `status`, `config`, `log`, `frf`, `burst`, `live` | May read |
+| `status`, `config`, `log`, `frf`, `frf_matrix`, `burst`, `live` | May read |
 | `validate`, and `configure` with `dry_run` | May plan |
 | `configure`, `reset`, `clear` | May, at the level that prepares tests |
 | `arm`, `start` | May, at the level that runs tests and with the run approved |
@@ -266,7 +267,7 @@ until a person configures or clears.
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
 | `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
-| `nothing_measured`, `no_such_channel`, `no_such_burst` | A spectrum that does not exist was asked for |
+| `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` | A spectrum that does not exist was asked for |
 
 A run that has started can also end by name, before its climb. Its `end.outcome` is then `failed`, the
 drives are at zero, no model is stored, and `end.message` says what to check:
@@ -296,8 +297,9 @@ simulated devices, `arm`, `start`, `release` and `survey_again` are refused `sim
 protection, flag or option changes that. Configuring and validating still work, and the check says
 under `runs_here` that this station may not run it.
 
-The reason is that the over-test experiment failed on two machines: on simulated structures with steep, lightly damped
-resonances a burst stood 10 dB or more over a limit for 12 and for 36 seconds. `docs/model-finder.md`
+The reason is that two over-test experiments, each scored on two machines, failed. In the first, on simulated structures with steep, lightly damped
+resonances, a burst stood 10 dB or more over a limit for 12 and for 36 seconds. In the second, with a later engine, a burst on such a structure stood
+6 dB or more over for 10 seconds against a line of 8, on both machines, and the dose went over its line. `docs/model-finder.md`
 states what must be true before the gate can change, and what is not proven. The gate is one function, `model_finder::simulator_only` in
 `crates/sds-control/src/model_finder/mod.rs`, called by every one of those verbs and again on the
 station once it is opened.
@@ -333,47 +335,6 @@ A frame is a power of two from 64 to 1,048,576 points. Any other length is refus
 A frame may be shorter than the station's delay: the delay is found on a stretch of samples of its
 own, however short the frame. There is no separate refusal for a short frame. When the delay is too
 long to be found the first survey does not follow the drives, and the run ends `poor_coherence`.
-
-## Changes to the Messages
-
-What a client written for the first version of these messages has to change. Each is described above or in
-`schema/PROTOCOL.md`.
-
-| Where | Was | Is |
-|---|---|---|
-| Verb | | `model_finder.survey_again`, parameters `{}`, a person's, from `finished` while `closing.may_survey_again` is true. The button is Survey Again |
-| Refusal | | `nothing_to_survey`, for that verb |
-| `part`, and `part` of an entry in `surveys` | | `survey_again`: the state goes `starting`, `running`, `finished` again |
-| `closing.verdict` | `drifted`, `changed` | `different`, with `closing.size` `drifted` or `changed` |
-| `closing.verdict` | | `came_back`, after a survey taken again |
-| `closing.label` | Still Coming Back | Not Back Within the Time Allowed (`coming_back`) |
-| `closing.label` | Drifted, Changed by This Run | Different at the End of the Run |
-| `closing`, new members | | `size`, `set_aside`, `original`, `again`, `may_survey_again` |
-| `closing.again` entries | | Verdict `not_measured` besides the others. Labels Came Back After N min, Still Different After N min, Not Measured, Not Judged |
-| `closing.surveys` | Up to 6 | Up to 300 seconds of drive, three surveys at least |
-| `surveys[].stage_db`, `closing.stage_db`, `closing.original.stage_db`, `closing.again[].stage_db`, always there | | The level the survey was taken at under the opening one's, dB: 0, -6 or -12. Under 0 the message says so |
-| `hold.what` `survey_over_limit` | At the cut | After the ring-down, up to a dozen frame lengths later. The state is `running` until then |
-| The plan's closing survey row, `clock.left_s` | | With the entry levels of the closing survey |
-| `protections.measured_limit.settings`, new members, always there | | `quick_db` (3) and `frame_db` (5), dB: the cut on few frames and the cut inside a frame length. Neither can be set through the protocol |
-| A burst's `outcome` `cut`, its `highest` and `time_s` | At the end of a frame length | A burst can be cut inside a frame length: `highest.frames` can then be 1. The exposure still counts the frame length whole |
-| `hold.what` | | `earlier_hold`: the next run on channels where a run was held and nobody acknowledged it. Before any drive; only `continue`, which acknowledges it |
-| Refusal | | `model_hold_not_recorded`, for `arm` and `release`, while the register of holds cannot be written |
-| `end.message` | | Says that the hold stays open, when the run ended at one that nobody released |
-| `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
-| `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
-| `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |
-| `model.reached_db`, always there | | The highest response measured. `model.highest_db` is the highest level asked for: show the reached one as reached |
-| `end.message` | The climb ended LEVEL, the highest level reached | The climb ended with the level LEVEL, the highest that was measured |
-| `resonances[].by_level` | An entry at every level | Only the levels it was found at, inside the measured band |
-| `record.problem` | | Also says that the folder is gone, or that a survey taken again is not in the log |
-| `plan`, new members | | `longest_s`, `limit_gauge_drop_db` |
-| Setting | | `levels.limit_gauge_drop_db`, 10 dB unless set, 3 to 20 |
-| `estimation.n_pts` | From 64 | 64 to 1,048,576. Every number but the seed is under 2^53 |
-| Error of the check | At the arm | `plant_unknown`, field `config.channels`: the simulator has no structure for the table. It now has one for 1 by 1 and 2 by 1 |
-| `clock.left_s` | One closing survey | The most its repeats may still take, once one did not match |
-| A tripped drive's message | Three decimals | Four |
-| The log | | An entry of kind `survey_again` in the run's folder. An `operator` entry with action `limit_removed` when a person takes a limit gauge out after it was dead |
-| The stored model | | `climb.closing_state` (`unchanged`, `not_back`, `different`, `not_judged`); a hold's note ends with who released it; a level lists only the resonances found in it; `climb.protections.measured_limit` may have `quick_db` and `frame_db`; a closing survey held under its level has a note |
 
 ## What Is Not Built
 

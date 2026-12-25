@@ -14,9 +14,9 @@ any other station (`docs/model-finder-service.md`). Its screens are described in
 In what ships, Model Finder, and every start from a stored model, refuse a hardware station. Four things
 must all be true before that changes, and none of them is yet:
 
-1. The next over-test experiment is scored, its lines on time over a limit pass on two machines, and the
-   limit on the dose for an article with two states is stated here as a limit. (The dose is stated below;
-   the experiment is not scored.)
+1. An over-test experiment is scored, its lines on time over a limit pass on two machines, and the
+   limit on the dose for an article with two states is stated here as a limit. (**Not met.** The experiment is
+   scored and one burst broke one of those lines on both machines: see The Over-Test Experiment. The dose is stated there.)
 2. The climb itself has passed on a bench, in an electrical loopback.
 3. A first run on a shaker has passed with the project's owner present, on an article of the owner's
    choosing, at a ceiling the owner sets.
@@ -350,6 +350,7 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   kinds whose resonances are steep and lightly damped, bursts replay at 10 dB or more over for 12 seconds on one machine and 36 on the
   other. This is not leave to run on hardware.
 - **The generated set again, on fresh seeds,** on both machines: 42 structures, 273 bursts, the worst 1.3 dB over.
+- **The over-test experiment on the later engine did not pass.** See The Over-Test Experiment, below.
 - **One drive can have two responses.** A resonance that shifts steeply with level can settle at either of two amplitudes under
   the same drive spectrum. On one such structure a burst read 0.4 dB under its limit for its whole length, and the same drive read 17.9 dB over
   with another random signal. Nothing at the levels below announced it. A level that read well for a whole burst is then no promise for the next
@@ -376,9 +377,9 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   drive at most. An article that has not begun to come nearer by then reads as different at the end of the run, whatever it does later; a survey taken again later shows it. One that was changed for
   good and also came back part of the way reads as not back within the time allowed, so a person has to look at that result too.
   With short surveys there are many of them in that time, and a small lasting change near the gate can then pass one of them by its scatter.
-  The check of this on one machine failed one of its two lines: 12 of 382 simulated structures with no lasting change (3.1 percent, against 2 at most)
-  still differed after 300 seconds. All 12 are among the 32 with a memory of 300 or 1,000 seconds. It missed no lasting change of 1 percent or more in 95. On the part of those structures
-  that no earlier rule had been tried on, the figures are 12 of 112 and 0 of 23. Most lasting changes of half a percent are not seen.
+  The check of this on one machine failed one of its two lines: on simulated structures that no earlier rule had been tried on, 12 of 112 with no lasting change (10.7 percent, against 2 at most)
+  still differed after 300 seconds. It missed none of 23 lasting changes of 1 percent or more. Over all the sets, of which two had been read under an earlier rule, the figures are 12 of 382 and 0 of 95.
+  All 12 are among the 32 with a memory of 300 or 1,000 seconds. Most lasting changes of half a percent are not seen.
 - **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
   does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
   rms abort and the overload check act separately.
@@ -389,10 +390,10 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   loses at that rate and no faster.
 - **Model Finder reports what it played. It does not certify a level for another signal.** See the article with two responses, above.
 - **The dose is not bounded on an article that jumps between two states.** The cuts limit how long an excess lasts; how well is
-  judged by the next over-test experiment, which has not been scored yet. They can not bound the dose
+  under The Over-Test Experiment. They can not bound the dose
   (seconds at the limit, each weighted by the fourth power of the amplitude over it) on an article that jumps to another state at
   the same drive. It goes far over within one frame length, and what it then holds rings down at its own rate. On one such simulated
-  structure the dose of one burst was 87,387 and 846,008 seconds, with two of five random signals, against a line of 150. Do not run
+  structure the dose of one burst was 87,387 and 846,008 seconds, with two of four other random signals, against a line of 150. Do not run
   Model Finder on an article that is known to jump between two states, unless it may take that.
 - **The cut inside a frame length shortens an excess and does not prevent it.** On 48 simulated structures of the difficult kinds, used for development,
   no burst stood 10 dB over a limit for more than 6 seconds, ring-down counted, against 8 before the watch and the fall of the drives. With four
@@ -413,3 +414,35 @@ others were scored on seeds chosen, and against lines fixed, before the run.
   which stands in for the shaker's own motion.
 - **Equivalent full-level seconds** count power. They are not a damage figure.
 - Sine detail at the resonances and low-level pulses are planned stages and are not built.
+
+### The Over-Test Experiment
+
+Scored on 2026-12-24 on two machines, with pass lines fixed before. Every figure is from simulation, on structures made by a
+generator: 42 ordinary ones, and 48 difficult ones, many with two states, of which 47 were climbed. Twelve of the difficult ones,
+with steep and lightly damped resonances, were also run with four other random signals, which were tried on no other structure. The two machines agreed: every
+one of 1,458 bursts had the same outcome and verdict on both.
+
+| What the Climb Exposed the Structures To | A Burst at 10 dB or More Over | A Burst at 6 dB or More Over | Dose of a Burst | Result |
+|---|---|---|---|---|
+| **Line** | 6 s | 8 s | 150 s | |
+| Ordinary structures | 0 s | 2 s | 88 s | Passed every line |
+| Difficult structures | 6 s | 6 s | **189 s** | Failed, on the dose. The time at 10 dB is on its line, with no margin |
+| Twelve of them, four other signals | 2 s | **10 s** | **301 s** | Failed with each of the four. With one, the time at 6 dB is over its line |
+
+The dose is judged only on bursts that read less than 6 dB over when they are played again. The largest dose of the other bursts was 881,558 s.
+With one of the four other signals a survey also went over the dose line, at 157 s.
+
+What it means for a user:
+
+- **On an ordinary structure of that set** the climb kept to every line, and a level it reached kept to every line
+  with another random signal.
+- **On an article with two states the cuts do not bound the dose,** and the time over a limit is not shown to be bounded either. One
+  burst stood 6 dB or more over its limit for 10 s before it was cut.
+- **On such an article a level that Model Finder reached is not shown to be safe for another signal.** One level was
+  completed at 0.43 dB under its limit and judged as predicted. Played again with another signal it read 15.6 dB over.
+
+So the first of the four conditions above is not met, and Model Finder stays on the simulator.
+
+The engine that was scored is commit `dd1e2cd5f`. The engine has changed since, for faults that a review found. The same
+structures are to be run once more with the engine that ships and the results compared; until that is done, these figures are those of
+the scored engine only. How many real articles are like the difficult structures is not known.
