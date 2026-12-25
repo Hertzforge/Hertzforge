@@ -11,6 +11,10 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long a save, or taking a series up, waits in all for a file another program holds.
+const HELD_FOR: Duration = Duration::from_millis(500);
 
 /// The record's own format, in its first line.
 pub const FORMAT: &str = "hertzforge-series-record/1";
@@ -88,6 +92,32 @@ pub fn settled(v: Value) -> Result<Value, String> {
     Err("it has a number that does not read back as it is written".to_owned())
 }
 
+/// Whether `e` says that another program has the file open and does not share it. On Windows a
+/// backup or a virus scanner does so while it copies a file (os errors 32 and 33).
+fn is_held(e: &std::io::Error) -> bool {
+    cfg!(any(windows, test)) && matches!(e.raw_os_error(), Some(32 | 33))
+}
+
+/// Do `act`, again and again until `until` while another program holds its file. Whatever else
+/// goes wrong is answered at once.
+fn while_held<T>(
+    until: Instant,
+    mut act: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    loop {
+        #[cfg(test)]
+        let done = tests::held_by_another().and_then(|()| act());
+        #[cfg(not(test))]
+        let done = act();
+        match done {
+            Err(e) if is_held(&e) && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// A JSON file, [`settled`].
 pub fn read_json(path: &Path) -> Result<Value, String> {
     let words = |e: String| format!("{}: {e}", path.display());
@@ -96,8 +126,8 @@ pub fn read_json(path: &Path) -> Result<Value, String> {
     settled(v).map_err(words)
 }
 
-fn write_through(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut f = std::fs::File::create(path)?;
+fn write_through(path: &Path, text: &str, until: Instant) -> std::io::Result<()> {
+    let mut f = while_held(until, || std::fs::File::create(path))?;
     f.write_all(text.as_bytes())?;
     f.sync_data()
 }
@@ -134,7 +164,8 @@ impl SeriesRecord {
             }
         };
         let given = &runner.given().raw;
-        write_through(&folder.join(GIVEN), &given.to_string()).map_err(words)?;
+        let until = Instant::now() + HELD_FOR;
+        write_through(&folder.join(GIVEN), &given.to_string(), until).map_err(words)?;
         let mut record = SeriesRecord {
             folder,
             lines: 0,
@@ -163,41 +194,47 @@ impl SeriesRecord {
         let text = runner.save().to_string();
         let file = format!("state-{}.json", self.lines + 1);
         let path = self.folder.join(&file);
-        write_through(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let until = Instant::now() + HELD_FOR;
+        write_through(&path, &text, until).map_err(|e| format!("{}: {e}", path.display()))?;
         let data =
             json!({"decisions": new, "state": {"file": file, "sha256": hex(text.as_bytes())}});
-        self.append("saved", data, at_unix)?;
+        self.add("saved", data, at_unix, until)?;
         self.decisions = runner.decisions().len();
         if let Some(old) = self.state.replace(path) {
             // One that stays is named by an earlier line, and nothing reads it.
             let _ = std::fs::remove_file(old);
         }
-        self.summarize(runner, at_unix);
+        self.summarize(runner, at_unix, until);
         Ok(())
     }
 
     /// One that cannot be written costs the list a line and the series nothing.
-    fn summarize(&self, runner: &Runner, at_unix: f64) {
+    fn summarize(&self, runner: &Runner, at_unix: f64, until: Instant) {
         let given = runner.given();
         let summary = json!({"name": given.name, "design": given.design, "unit": given.unit,
                              "state": runner.state().name(), "outcome": runner.outcome(),
                              "put_down": runner.decisions().last().is_some_and(|d| d.rule == "put_down"),
                              "at_unix": at_unix});
         let part = self.folder.join("summary.part");
-        let _ = write_through(&part, &summary.to_string())
-            .and_then(|()| std::fs::rename(&part, self.folder.join(SUMMARY)));
+        let _ = write_through(&part, &summary.to_string(), until)
+            .and_then(|()| while_held(until, || std::fs::rename(&part, self.folder.join(SUMMARY))));
     }
 
     /// Whether the file still holds what was written to it: a line added to another record, or
     /// to what is left of this one, would hide that it was changed.
-    fn untouched(&self, path: &Path) -> Result<(), String> {
+    fn untouched(&self, path: &Path, until: Instant) -> Result<(), String> {
         if self.lines == 0 {
             return Ok(());
         }
-        let held = std::fs::read(path).ok();
-        let same = held
-            .as_deref()
-            .and_then(|b| b.get(..usize::try_from(self.bytes).ok()?))
+        let held = match while_held(until, || std::fs::read(path)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            // Not read is not changed.
+            Err(e) => return Err(e.to_string()),
+        };
+        let same = usize::try_from(self.bytes)
+            .ok()
+            .and_then(|n| held.get(..n))
             .is_some_and(|b| Sha256::digest(b) == self.whole.clone().finalize());
         if same {
             Ok(())
@@ -208,6 +245,10 @@ impl SeriesRecord {
 
     /// One line. What a write cut short left behind is taken off first.
     pub fn append(&mut self, kind: &str, data: Value, at_unix: f64) -> Result<(), String> {
+        self.add(kind, data, at_unix, Instant::now() + HELD_FOR)
+    }
+
+    fn add(&mut self, kind: &str, data: Value, at_unix: f64, until: Instant) -> Result<(), String> {
         let path = self.folder.join(RECORD);
         let body = json!({"n": self.lines + 1, "at_unix": at_unix, "kind": kind, "data": data,
                           "previous": self.last})
@@ -215,17 +256,15 @@ impl SeriesRecord {
         let sha = hex(body.as_bytes());
         let line = format!("{},\"sha256\":\"{sha}\"}}\n", &body[..body.len() - 1]);
         let write = || -> std::io::Result<()> {
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)?;
+            let mut open = std::fs::OpenOptions::new();
+            open.create(true).truncate(false).write(true);
+            let mut f = while_held(until, || open.open(&path))?;
             f.set_len(self.bytes)?;
             f.seek(std::io::SeekFrom::End(0))?;
             f.write_all(line.as_bytes())?;
             f.sync_data()
         };
-        self.untouched(&path)
+        self.untouched(&path, until)
             .and_then(|()| write().map_err(|e| e.to_string()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         self.whole.update(line.as_bytes());
@@ -238,7 +277,9 @@ impl SeriesRecord {
     /// Read a series' folder and check every line and the state it names.
     pub fn open(folder: &Path) -> Result<Opened, Unreadable> {
         let path = folder.join(RECORD);
-        let text = std::fs::read_to_string(&path).map_err(|e| unreadable(&path, e))?;
+        let until = Instant::now() + HELD_FOR;
+        let text = while_held(until, || std::fs::read_to_string(&path))
+            .map_err(|e| unreadable(&path, e))?;
         let mut record = SeriesRecord {
             folder: folder.to_path_buf(),
             lines: 0,
@@ -284,7 +325,10 @@ impl SeriesRecord {
             return Err(unreadable(&path, "it holds no saved series"));
         };
         let file = folder.join(named["file"].as_str().unwrap_or("?"));
-        let bytes = std::fs::read(&file).map_err(|_| {
+        let bytes = while_held(until, || std::fs::read(&file)).map_err(|e| {
+            if is_held(&e) {
+                return unreadable(&file, e);
+            }
             altered(format!(
                 "The record's last line names {}, which is not there.",
                 file.display()
@@ -295,6 +339,11 @@ impl SeriesRecord {
         }
         let state: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&file, e))?;
         let given = folder.join(GIVEN);
+        if let Err(e) = while_held(until, || std::fs::File::open(&given)) {
+            if is_held(&e) {
+                return Err(unreadable(&given, e));
+            }
+        }
         if read_json(&given).ok().as_ref() != Some(&state["given"]) {
             return Err(altered(format!(
                 "{} is not the series the record is of.",
@@ -307,5 +356,129 @@ impl SeriesRecord {
             state,
             prepared,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How many more times this thread finds its file held by another program.
+        static HELD: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn held_by_another() -> std::io::Result<()> {
+        match HELD.get() {
+            0 => Ok(()),
+            n => {
+                HELD.set(n - 1);
+                Err(std::io::Error::from_raw_os_error(32))
+            }
+        }
+    }
+
+    fn record(name: &str) -> SeriesRecord {
+        let name = format!("series-record-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut r = SeriesRecord {
+            folder,
+            lines: 0,
+            bytes: 0,
+            last: String::new(),
+            whole: Sha256::new(),
+            decisions: 0,
+            state: None,
+        };
+        line(&mut r).unwrap();
+        r
+    }
+
+    fn line(r: &mut SeriesRecord) -> Result<(), String> {
+        r.append("saved", json!({}), 1.0)
+    }
+
+    fn lines(r: &SeriesRecord) -> usize {
+        let text = std::fs::read_to_string(r.folder.join(RECORD)).unwrap();
+        text.lines().count()
+    }
+
+    /// A backup that copies the record for a moment costs the series nothing; one that keeps it
+    /// is said, nothing is written, and the next save goes on from there.
+    #[test]
+    fn a_record_another_program_holds_is_waited_for_a_short_time_and_then_refused() {
+        let mut r = record("held");
+        HELD.set(4);
+        line(&mut r).unwrap();
+        assert_eq!((HELD.get(), lines(&r)), (0, 2));
+
+        HELD.set(u32::MAX);
+        let from = Instant::now();
+        let e = line(&mut r).unwrap_err();
+        let took = from.elapsed();
+        HELD.set(0);
+        assert!(e.contains("os error 32") && !e.contains("changed"), "{e}");
+        assert!(took >= HELD_FOR && took < HELD_FOR * 10, "{took:?}");
+        assert_eq!(lines(&r), 2, "nothing was written");
+        line(&mut r).unwrap();
+        assert_eq!(lines(&r), 3);
+        std::fs::remove_dir_all(&r.folder).ok();
+    }
+
+    #[test]
+    fn what_no_wait_can_mend_is_answered_at_once_and_not_called_a_change() {
+        let mut tries = 0;
+        let e = while_held(Instant::now() + HELD_FOR, || {
+            tries += 1;
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(e.is_err());
+        assert_eq!(tries, 1);
+
+        // A folder in the record's place cannot be read as a file on any system.
+        let mut r = record("unread");
+        let path = r.folder.join(RECORD);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let e = line(&mut r).unwrap_err();
+        assert!(!e.contains("changed"), "{e}");
+        std::fs::remove_dir_all(&r.folder).ok();
+    }
+
+    /// The same with a file really held: open for reading and shared with readers only, as a
+    /// copy made by the system has it.
+    #[cfg(windows)]
+    #[test]
+    fn a_record_a_copy_holds_on_windows_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let mut r = record("copied");
+        let path = r.folder.join(RECORD);
+        let hold = || {
+            let mut o = std::fs::OpenOptions::new();
+            o.read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&path)
+                .unwrap()
+        };
+        let file = hold();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(file);
+        });
+        line(&mut r).unwrap();
+        letting_go.join().unwrap();
+        assert_eq!(lines(&r), 2);
+
+        let file = hold();
+        let e = line(&mut r).unwrap_err();
+        assert!(e.contains("os error 32"), "{e}");
+        drop(file);
+        line(&mut r).unwrap();
+        assert_eq!(lines(&r), 3);
+        std::fs::remove_dir_all(&r.folder).ok();
     }
 }

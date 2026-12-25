@@ -1248,11 +1248,17 @@ async fn a_load_refused_by_a_series_stopped_with_a_run_held_says_what_ends_it() 
     c.ok("series.load", load).await;
 }
 
+/// Read and written, not `std::fs::copy`: on Windows that keeps every writer out of the file
+/// while it copies, and the service under test is one.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::write(to, std::fs::read(from)?)
+}
+
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for f in std::fs::read_dir(from).unwrap() {
         let f = f.unwrap();
-        std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        copy_file(&f.path(), &to.join(f.file_name())).unwrap();
     }
 }
 
@@ -1448,9 +1454,12 @@ async fn a_service_killed_at_any_stage_leaves_a_series_that_drives_nothing_until
             let at = to.join(format!("at-{}", taken.len()));
             std::fs::remove_dir_all(&at).ok();
             std::fs::create_dir_all(&at).unwrap();
-            for f in std::fs::read_dir(&watched).unwrap().flatten() {
+            let files = std::fs::read_dir(&watched).unwrap_or_else(|e| {
+                panic!("the series' folder went while it was copied, as it does when the test itself has failed: {}: {e}", watched.display())
+            });
+            for f in files.flatten() {
                 // One gone since the folder was listed is no state a kill leaves either.
-                std::fs::copy(f.path(), at.join(f.file_name())).ok();
+                copy_file(&f.path(), &at.join(f.file_name())).ok();
             }
             // A copy made while the service was writing is no state a kill leaves.
             if let Ok(o) = SeriesRecord::open(&at) {

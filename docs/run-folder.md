@@ -235,6 +235,11 @@ series is loaded, by a create that fails when the folder is there, so no series 
 A state is saved before a step is carried out and after it answers. When it cannot be written the step
 is not carried out and the series stops.
 
+On Windows a backup or a virus scanner can keep a file from being written while it copies it. A save, and
+taking a series up again, waits up to half a second in all for such a file. If it is still held then, a
+person's act is refused `record_not_written` with the system's own reason and nothing is done; do it again
+once the other program has let go. A series taken up is refused `record_unreadable` in the same way.
+
 Before a line is added, the file must still be the one the series wrote: with one that was edited,
 shortened or removed meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
 against its hash; an edited one is refused `record_altered`. A last line cut short by the service's
