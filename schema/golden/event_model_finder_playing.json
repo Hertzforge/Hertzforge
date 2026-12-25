@@ -515,7 +515,16 @@
       "ceiling_percent": 21.875
      }
     ],
-    "ratings": [],
+    "ratings": [
+     {
+      "channel": 4,
+      "label": "velocity (peak)",
+      "unit": "in/s",
+      "predicted": 3.5,
+      "rating": 40.0,
+      "percent": 8.75
+     }
+    ],
     "lowered_lines": {
      "neighbor_bound": 4,
      "widened_dips": 12,

@@ -21,7 +21,7 @@
 	<section class="aq-panel before" aria-label="What Start does" data-testid="mf-before">
 		<p><strong>Start shakes the article:</strong> two quiet surveys, then {levels.length} {levels.length === 1 ? 'level' : 'levels'} up to <strong>{percentWords(top)} of the highest test</strong>, about {timeWords(s.plan.time_s)} of drive, and up to {timeWords(s.plan.longest_s)} if the article is slow to come back.</p>
 		{#if off.length}<p class="off" data-testid="mf-before-off"><FinderMark mark="warn" word={off.length === 1 ? 'A Protection Is Off' : `${off.length} Protections Are Off`} /> {off.join(', ')}.</p>{/if}
-		<p class="aq-small">{cut}The run holds for a person when the response changes abruptly or a gauge with a limit reads far too low, and ends by itself at a drive ceiling, when {timeWords(s.plan.budget_s)} at the ceiling is spent, or when nobody holds control. Stop ramps down and Abort cuts at once; both leave out the closing survey, so nothing then says whether the article changed.</p>
+		<p class="aq-small">{cut}The run holds for a person when the response changes abruptly or a gauge with a limit reads far too low, and ends by itself at a drive ceiling, when {timeWords(s.plan.budget_s)} at the ceiling is spent, or when nobody holds control. Stop ramps down and Abort cuts at once; both leave out the closing survey, or what is left of it, so nothing then says whether the article changed.</p>
 	</section>
 {/if}
 

@@ -225,7 +225,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	}
 	function predictionOf(r: FinderRun, level: number): FinderPrediction {
 		const row = r.plan.rows.find((x) => x.part === 'level' && x.level_db === level) as FinderPlan['rows'][number];
-		return { asked_db: level, response_db: row.response_db, kind: 'ladder', gauges: r.plan.gauges.map((g) => ({ channel: g.channel, rms: round(amplitude(row.response_db)) })), drives: r.plan.drives.map((d) => ({ channel: d.channel, rms_v: round(0.4 * d.ceiling_vrms * amplitude(level)), ceiling_percent: round(40 * amplitude(level)) })), ratings: r.plan.drives.slice(0, 1).map((d) => ({ channel: d.channel, label: 'Force', predicted: round(50 * amplitude(level)), rating: 100, percent: round(50 * amplitude(level)) })), lowered_lines: { neighbor_bound: 0, widened_dips: 6, growth_cap: 0, response_limits: 3 }, notches: [{ from_hz: 137, to_hz: 149, hz: 143, depth_db: 9.5, by: 'widened_dips', channel: null }, { from_hz: 210, to_hz: 215, hz: 212, depth_db: round(6 + level / 2), by: 'response_limits', channel: r.plan.gauges[0].channel }].filter((x) => x.depth_db >= 1) as FinderPrediction['notches'], refused: [] };
+		return { asked_db: level, response_db: row.response_db, kind: 'ladder', gauges: r.plan.gauges.map((g) => ({ channel: g.channel, rms: round(amplitude(row.response_db)) })), drives: r.plan.drives.map((d) => ({ channel: d.channel, rms_v: round(0.4 * d.ceiling_vrms * amplitude(level)), ceiling_percent: round(40 * amplitude(level)) })), ratings: r.plan.drives.slice(0, 1).map((d) => ({ channel: d.channel, label: 'Force', unit: 'lbf', predicted: round(50 * amplitude(level)), rating: 100, percent: round(50 * amplitude(level)) })), lowered_lines: { neighbor_bound: 0, widened_dips: 6, growth_cap: 0, response_limits: 3 }, notches: [{ from_hz: 137, to_hz: 149, hz: 143, depth_db: 9.5, by: 'widened_dips', channel: null }, { from_hz: 210, to_hz: 215, hz: 212, depth_db: round(6 + level / 2), by: 'response_limits', channel: r.plan.gauges[0].channel }].filter((x) => x.depth_db >= 1) as FinderPrediction['notches'], refused: [] };
 	}
 	function playingOf(r: FinderRun): FinderPlaying | null {
 		if (r.state !== 'running' || r.part !== 'climb') return null;
@@ -254,7 +254,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			progress: { ...run.progress, left_s: 0 },
 			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, reached_db: round((run.bursts.at(-1)?.response_db ?? -20) - 0.8), band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
 			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : outcome === 'failed' ? 'A run that failed stores no model.' : 'The opening surveys were not both measured.',
-			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null }
+			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null, part: run.part }
 		});
 		say('end', message);
 	}
@@ -339,7 +339,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			const driven_s = r.progress.driven_s + PART_S;
 			const ceiling_s = round(r.exposure.ceiling_s + b.ceiling_s);
 			const more = levels[b.n] ?? null;
-			run = { ...r, playing: null, upcoming: upcoming(r.plan, b.n), bursts: [...r.bursts, b], progress: { ...r.progress, next_db: more, levels_done: b.n, driven_s, left_s: r.progress.left_s - PART_S }, exposure: { ...r.exposure, driven_s, ceiling_s, left_s: round(r.exposure.budget_s - ceiling_s), highest: b.controls.map((c) => ({ channel: c.channel, rms: c.measured_rms ?? 0 })) } };
+			run = { ...r, playing: null, upcoming: upcoming(r.plan, b.n), bursts: [...r.bursts, b], progress: { ...r.progress, next_db: more, levels_done: b.n, driven_s, left_s: r.progress.left_s - PART_S }, exposure: { ...r.exposure, driven_s, ceiling_s, left_s: round((r.exposure.budget_s ?? 0) - ceiling_s), highest: b.controls.map((c) => ({ channel: c.channel, rms: c.measured_rms ?? 0 })) } };
 			say('burst', `burst ${b.n}: ${b.outcome.message} ${b.verdict?.label}.`);
 			const what = host.abruptAt === b.n ? (host.holdWhat ?? 'abrupt') : null;
 			if (what) {

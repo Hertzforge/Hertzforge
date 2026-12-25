@@ -107,7 +107,8 @@ export interface FinderPlan {
 	burst: { frames: number; time_s: number; entry_db: number[] };
 	growth_cap_db: number;
 	limit_gauge_drop_db: number;
-	budget_s: number;
+	/** Null when it is not a number, as in every member the service works out. */
+	budget_s: number | null;
 	/** Whether a person set the budget or the service took three times the plan's exposure. */
 	budget_from: 'configuration' | 'plan';
 	rows: FinderPlanRow[];
@@ -196,7 +197,7 @@ export interface FinderPrediction {
 	gauges: FinderRms[];
 	drives: { channel: number; rms_v: number; ceiling_percent: number }[];
 	/** Shaker ratings that can be checked, each against what the burst asks of it. */
-	ratings: { channel: number; label: string; predicted: number; rating: number; percent: number }[];
+	ratings: { channel: number; label: string; unit: string; predicted: number; rating: number; percent: number }[];
 	lowered_lines: FinderLowered;
 	notches: FinderNotch[];
 	/** Why it would not be played, in words. */
@@ -374,6 +375,8 @@ export interface FinderEnd {
 	at_unix: number;
 	/** How far into the frame in hand the drives stopped; equal numbers are between frames. */
 	stopped_at: { samples: number; of: number } | null;
+	/** The part the run was in when it ended; null before the first. */
+	part: FinderPart | null;
 }
 
 export interface FinderIdentity {
@@ -404,7 +407,7 @@ export interface FinderRun {
 	repeat: { reading: number; noise: number; current_below: number; changed_above: number } | null;
 	bursts: FinderBurst[];
 	resonances: FinderResonance[];
-	exposure: { driven_s: number; ceiling_s: number; budget_s: number; left_s: number; highest: FinderRms[] };
+	exposure: { driven_s: number; ceiling_s: number; budget_s: number | null; left_s: number | null; highest: FinderRms[] };
 	hold: FinderHold | null;
 	/** Each hold a person released, in order. */
 	released: FinderRelease[];

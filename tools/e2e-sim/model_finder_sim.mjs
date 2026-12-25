@@ -718,6 +718,14 @@ try {
 	};
 	const toClosing = (p) => tid(p, 'mf-closing').scrollIntoViewIfNeeded();
 
+	await faultRun('Bracket Model, Stopped in the Closing Survey');
+	await inClosing(light);
+	await tid(light, 'act-stop').click();
+	await finished(light);
+	check('a run stopped in its closing survey says the survey was started and stopped, not that it was not played', /started and stopped before it was finished/.test(await text(light, 'mf-end')) && !/was not played/.test(await text(light, 'mf-end')) && !/Completed/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
+	await both('end_stopped_in_closing');
+	await shut();
+
 	await faultRun('Bracket Model, Different at the End');
 	await inClosing(light);
 	fault(1, 1.5);

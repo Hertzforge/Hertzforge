@@ -7497,7 +7497,10 @@ MODEL_FINDER_PLAYING = {
                 'settling': False, 'frames': 5, 'frames_planned': 8, 'burst_frames': 21,
                 'burst_frames_planned': 56, 'held': None, 'time_s': 20.0, 'ceiling_s': 1.25,
                 'highest': {'over_db': -7.5, 'channel': 1, 'hz': 143.0, 'frames': 2, 'stage_db': -3.0},
-                'predicted': _mf_prediction(-4.5, 0.4375, 'half_step')},
+                'predicted': {
+                    **_mf_prediction(-4.5, 0.4375, 'half_step'),
+                    'ratings': [{'channel': 4, 'label': 'velocity (peak)', 'unit': 'in/s',
+                                 'predicted': 3.5, 'rating': 40.0, 'percent': 8.75}]}},
     'upcoming': _mf_coming((-3.0, 'ladder'), (0.0, 'ladder')),
 }
 
@@ -7523,7 +7526,8 @@ MODEL_FINDER_FAILED = {
                        "survey's median coherence is 0.12. The survey may be too near the noise, "
                        "or the station's delay longer than can be found. Check the wiring and the "
                        'sensitivities, or raise the survey.',
-            'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None},
+            'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None,
+            'part': 'opening_survey_1'},
 }
 
 #: A run on channels where a check of a stored model held a run before it. Nothing is driven yet.
@@ -7580,7 +7584,7 @@ MODEL_FINDER_FINISHED = {
     'end': {'outcome': 'climb_ended', 'reason': 'ended_at_hold',
             'message': 'The climb was ended at a hold.',
             'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
-            'stopped_at': None},
+            'stopped_at': None, 'part': 'closing_survey'},
 }
 
 _MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0, 'stage_db': 0.0,

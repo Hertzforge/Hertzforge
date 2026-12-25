@@ -60,7 +60,7 @@
 					<tbody>{#each said.gauges as g (g.channel)}<tr><td>{name(g.channel)}</td><td class="num">{n3(g.rms)} {unit(g.channel)}</td></tr>{/each}</tbody>
 				</table>
 			</div>
-			{#each said.ratings as r, i (i)}<p class="line muted">{name(r.channel)}, {r.label}: {n3(r.predicted)} of {n3(r.rating)} ({n3(r.percent)}%).</p>{/each}
+			{#each said.ratings as r, i (i)}<p class="line muted">{name(r.channel)}, {r.label}: {n3(r.predicted)} of {n3(r.rating)} {r.unit} ({n3(r.percent)}%).</p>{/each}
 			{#each said.refused as r, i (i)}<p class="line" role="alert">It will not be played: {r}</p>{/each}
 		{/if}
 	</section>

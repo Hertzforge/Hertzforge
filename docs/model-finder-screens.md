@@ -163,7 +163,10 @@ Steps list and in its message.
 The card says how the run ended, and names what the way to its end leaves open. A run let past an
 abrupt step ends as **Completed, After 1 Hold Was Released**, with the level, who released it, why, and
 what that means for using the model. A run that reached fewer levels than it planned ends as **Completed, 1 of 3 Levels Reached**. A response limit
-that was passed is named, and whether the burst was cut. One line
+that was passed is named, and whether the burst was cut. **Completed** alone means that the closing survey matched the opening one.
+Any other reading is in the title (**Completed, Not Back Within the Time Allowed**; **Completed, Different at the End**;
+**Completed, Closing Survey Not Judged**), with what to do before the model is used. A run stopped in its closing survey
+says that the survey was started and stopped, and not that it was not played. One line
 says how far the resonances moved with level. The highest level is the one reached, with the one asked
 for beside it when they differ. The card also says whether the closing survey matches the opening one, and where the
 model is stored, with its identity and whole content hash. **Open the Model** adds the model to the

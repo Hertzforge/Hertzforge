@@ -739,7 +739,8 @@
    "emergency_stop": false,
    "by": "Shell",
    "at_unix": 1700000224.0,
-   "stopped_at": null
+   "stopped_at": null,
+   "part": "closing_survey"
   }
  }
 }

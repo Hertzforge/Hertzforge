@@ -44,7 +44,7 @@ import { toRefusal, type Refusal } from '../words';
 import { buildParams, defaultFinderSetup, draftKey, FINDER_SECTIONS, finderChannels, finderSectionOf, fromFinderConfig, keyOf, localErrors, localWarnings, mergeFinderSetup, toFinderConfig, type FinderDraft, type FinderSection } from './finderSetup';
 import { finderActions, finderIsLive, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { findingWords } from './finderSetup';
-import { chipState, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
+import { chipState, closingTitle, FINDER_CHIP_WORDS, FINDER_OUTCOME_WORDS, FINDER_PHASE_WORDS } from './finderWords';
 
 const SETUP_KEY = 'hertzforge.acquire.model_finder.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -385,9 +385,10 @@ export class ModelFinderStore {
 		const more = Math.max(0, before + played - driven_s);
 		return { driven_s: driven_s + more, left_s: Math.max(0, left_s - more), frame: live.frames, frames: Math.max(live.frames, Math.floor(whole / n.plan.grid.frame_s)) };
 	}
-	/** A run let past a hold does not read as a plain Completed in the header either. */
+	/** Nor does the header say a plain Completed of a run let past a hold, or whose article was not found unchanged. */
 	get outcomeWords(): Record<string, string> {
-		if (this.now?.closing?.verdict === 'different') return { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Different at the End' };
+		const found = this.now?.end ? closingTitle(this.now.closing) : null;
+		if (found) return { ...FINDER_OUTCOME_WORDS, completed: `Completed, ${found}` };
 		return this.now?.released.some((r) => r.action === 'continue') ? { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Hold Released' } : FINDER_OUTCOME_WORDS;
 	}
 	readonly stateWords = FINDER_CHIP_WORDS;

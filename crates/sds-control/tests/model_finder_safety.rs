@@ -394,6 +394,7 @@ async fn model_finder_stop_ramps_down_and_abort_zeroes_at_once_while_it_drives()
             end["end"]
         );
         assert!(end["end"]["by"].is_string(), "{end}");
+        assert_eq!(end["end"]["part"], "opening_survey_1", "{end}");
         assert_ne!(end["end"]["by"], SHELL);
         assert_eq!(end["model"], Value::Null);
         assert!(end["model_problem"].is_string());

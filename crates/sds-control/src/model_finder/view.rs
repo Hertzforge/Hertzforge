@@ -446,8 +446,9 @@ pub fn prediction_json(f: &Facts, p: &Prediction) -> Value {
             json!({"channel": c, "rms_v": fin(*v), "ceiling_percent": fin(100.0 * share)})
         }).collect::<Vec<_>>(),
         "ratings": p.ratings.iter().map(|r| {
-            json!({"channel": r.channel, "label": r.label, "predicted": num(r.predicted),
-                   "rating": num(r.rating), "percent": fin(100.0 * r.share)})
+            json!({"channel": r.channel, "label": r.label, "unit": r.unit,
+                   "predicted": num(r.predicted), "rating": num(r.rating),
+                   "percent": fin(100.0 * r.share)})
         }).collect::<Vec<_>>(),
         "lowered_lines": lowered_json(p.lowered),
         "notches": p.notches.iter().map(|n| notch_json(f, n)).collect::<Vec<_>>(),

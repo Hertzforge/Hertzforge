@@ -421,11 +421,35 @@ async fn a_stop_at_a_hold_stores_the_levels_measured() {
     b.person.ok("model_finder.stop", json!({})).await;
     let end = b.until("the end", |s| s["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{}", end["end"]);
+    assert_eq!(end["end"]["part"], "climb", "{}", end["end"]);
     assert_eq!(end["surveys"].as_array().unwrap().len(), 2);
     assert_eq!(end["closing"], serde_json::Value::Null);
     assert_eq!(end["exposure"], held["exposure"]);
     assert!(end["model"]["content_hash"].is_string(), "{end}");
     record_log(&end).await;
+}
+
+/// A stop in the closing survey is told from one before it: the end names the part, for a
+/// survey cut short leaves no reading that says it was played.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_in_the_closing_survey_names_the_part_it_fell_in() {
+    let mut b = Bench::slow("stop-closing", 0.35).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config()}))
+        .await;
+    b.started().await;
+    b.until("the closing survey", |s| {
+        s["part"] == "closing_survey" && s["state"] == "running"
+    })
+    .await;
+    b.person.ok("model_finder.stop", json!({})).await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{}", end["end"]);
+    assert_eq!(end["end"]["part"], "closing_survey", "{}", end["end"]);
+    record_log(&end).await;
+    let kept = std::fs::read(folder(&end).join("results/finder_outcome.json")).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(kept["end"]["part"], "closing_survey", "{}", kept["end"]);
 }
 
 /// While a run climbs its state and `model_finder.live` say what plays, what comes next

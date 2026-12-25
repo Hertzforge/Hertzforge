@@ -1007,7 +1007,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","made_words","measured_words","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `made_words` and `measured_words` say how the model was made and when it was measured. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
@@ -9964,10 +9964,10 @@ event.
   when in the state, the log and the record. A new `configure` starts from the protections on.
 
 Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_setting` (an agent's
-`configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap or the
+`configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap, the limit gauge drop or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_to_survey`, `model_hold_not_recorded` (`arm` and `release`), `nothing_measured`, `no_such_channel`, `no_such_burst`, and the arm gate's own.
+`nothing_to_survey`, `model_hold_not_recorded` (`arm` and `release`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -10081,7 +10081,7 @@ again after each burst. A level that has been played keeps the last one.
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
-| `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at"}`, below |
+| `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at","part"}`, below |
 | `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 
 Every gauge and drive is named by its channel table `index`.
@@ -10139,7 +10139,7 @@ from predicts it:
 | `asked_db`, `response_db`, `kind` | As in a burst. A half step has its own level here |
 | `gauges` | `{"channel","rms"}` for every gauge, over the band |
 | `drives` | `channel`, `rms_v`, and `ceiling_percent`, that as a share of the drive's ceiling |
-| `ratings` | For each rating of a shaker given with one: `channel`, `label`, `predicted`, `rating`, `percent` |
+| `ratings` | For each rating of a shaker given with one: `channel`, `label`, `unit`, `predicted`, `rating`, `percent`. `unit` is of `predicted` and `rating`: `lbf`, `in/s`, `in`, `g` or `lbf*in` |
 | `lowered_lines` | As in a burst |
 | `notches` | Where the drive is lowered the most, by all causes together: up to 12, in order of frequency, each 1 dB or more. `from_hz`, `to_hz`, `hz` and `depth_db` at its deepest line, `by` (a cause as `lowered_lines` names it, the largest at that line) and `channel`, the gauge whose limit it is for, or null |
 | `refused` | Why it would not be played, each in words. Empty when it would |
@@ -10229,6 +10229,10 @@ gauge counted.
 **`end.stopped_at`** is where in its frame an aborted or tripped run was when the drives went to zero:
 `{"samples","of"}`, the samples of that frame the station had returned and the samples of a whole one.
 Equal when the stop came between two frames; null when nothing was playing.
+
+**`end.part`** is the part the run was in when it ended, as `part` names it; null when it ended before its first. A
+run that was stopped in `closing_survey` had started the closing survey and has no `closing`: the entries of
+`surveys` with that `part` are the closing surveys it had finished, none of which matched.
 
 ### Model Finder Spectra
 

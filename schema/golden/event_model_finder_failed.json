@@ -328,7 +328,8 @@
    "emergency_stop": true,
    "by": null,
    "at_unix": 1700000025.0,
-   "stopped_at": null
+   "stopped_at": null,
+   "part": "opening_survey_1"
   }
  }
 }

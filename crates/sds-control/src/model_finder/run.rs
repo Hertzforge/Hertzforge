@@ -502,6 +502,7 @@ impl FinderRun {
         );
         end.outcome = "failed";
         end.at_unix = now_unix();
+        end.part = v.json["part"].clone();
         let problem = "The run's ending broke down, so no model was stored.";
         self.shared.add_log(
             "outcome",
@@ -1375,6 +1376,7 @@ impl FinderRun {
             }
         }
         end.stopped_at = live.finder.stopped_at();
+        end.part = self.view().json["part"].clone();
         if live.left_open {
             end.message = format!(
                 "{} The hold stays open on these channels until a person acknowledges it.",
@@ -1810,6 +1812,8 @@ struct End {
     at_unix: f64,
     /// Where in its frame the station was when the drives went to zero at once.
     stopped_at: Option<StoppedAt>,
+    /// The part the run was in, as the state named it last; null before its first.
+    part: Value,
 }
 
 impl End {
@@ -1822,13 +1826,15 @@ impl End {
             by: None,
             at_unix: 0.0,
             stopped_at: None,
+            part: Value::Null,
         }
     }
 
     fn to_json(&self) -> Value {
         json!({"outcome": self.outcome, "reason": self.reason, "message": self.message,
                "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix),
-               "stopped_at": self.stopped_at.map(|s| json!({"samples": s.samples, "of": s.of}))})
+               "stopped_at": self.stopped_at.map(|s| json!({"samples": s.samples, "of": s.of})),
+               "part": self.part})
     }
 }
 

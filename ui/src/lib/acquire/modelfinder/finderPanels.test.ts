@@ -5,10 +5,10 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import type { FinderCheck, FinderRun, FinderState } from '$lib/protocol/modelFinder';
+import type { FinderCheck, FinderClosingVerdict, FinderPart, FinderRelease, FinderRun, FinderState } from '$lib/protocol/modelFinder';
 import FinderAhead from './FinderAhead.svelte';
 import FinderBefore from './FinderBefore.svelte';
-import { endWords, lostWords, repeatWords, setAsideWords, verdictMark } from './finderWords';
+import { CLOSING_WORDS, closingTitle, endWords, lostWords, overLimitWords, repeatWords, setAsideWords, verdictMark } from './finderWords';
 import FinderEndCard from './FinderEndCard.svelte';
 import FinderHere from './FinderHere.svelte';
 import FinderHoldCard from './FinderHoldCard.svelte';
@@ -41,7 +41,54 @@ describe('the end of a run whose article read different', () => {
 	it('is no plain Completed, and sends the person to a later survey, until one finds it back', () => {
 		expect(endWords(done, [], undefined, { verdict: 'different' })).toMatchObject({ title: 'Completed, Different at the End', next: expect.stringContaining('survey it again') });
 		expect(endWords(done, [{ hold: 'not_judged', action: 'continue' }], undefined, { verdict: 'different' }).next).toContain('survey it again');
-		expect(endWords(done, [], undefined, { verdict: 'came_back' }).title).toBe('Completed');
+	});
+	const VERDICTS = Object.keys(CLOSING_WORDS) as FinderClosingVerdict[];
+	it('is a plain Completed, on the card and in the header, only when the article read unchanged', async () => {
+		// the verdicts are the contract's own, so a new one is not left without words
+		const schema = JSON.parse(readFileSync(`${DIR}../protocol.schema.json`, 'utf-8')).$defs.modelFinderRun.properties.closing;
+		const listed = JSON.stringify(schema).match(/"verdict":\{"enum":(\[[^\]]+\])/)![1];
+		expect([...VERDICTS].sort()).toEqual((JSON.parse(listed) as string[]).sort());
+		const { ModelFinderStore } = await import('./finderStore.svelte');
+		const header = Object.getOwnPropertyDescriptor(ModelFinderStore.prototype, 'outcomeWords')!.get!;
+		for (const verdict of [...VERDICTS, null]) {
+			const closing = verdict && { verdict };
+			const said = endWords(done, [], undefined, closing);
+			const chip = header.call({ now: { end: done, closing, released: [] } }).completed;
+			if (verdict === 'current') {
+				expect([said.title, chip]).toEqual(['Completed', 'Completed']);
+				continue;
+			}
+			expect(said.title).toBe(`Completed, ${closingTitle(closing)}`);
+			expect(chip).toBe(said.title);
+			if (verdict === 'came_back') continue;
+			// a card that says so never sends a person straight on to the model
+			for (const released of [[], [{ hold: 'not_judged', action: 'continue' }]] as Pick<FinderRelease, 'hold' | 'action'>[][]) {
+				const next = endWords(done, released, undefined, closing).next;
+				expect(next).not.toMatch(/^Open the model/);
+				expect(next).toMatch(/survey it again|Look at the article/);
+			}
+			if (verdict) expect(endWords({ outcome: 'budget', reason: null }, [], undefined, closing).next).toMatch(/survey it again below.*raise the budget/);
+		}
+		expect(endWords(done, [], undefined, { verdict: 'not_judged_setup' }).next).toContain('Check the gauges');
+		expect(endWords(done, [], undefined, { verdict: 'coming_back' }).title).toBe('Completed, Not Back Within the Time Allowed');
+	});
+	it('says of a stop, in every part, what was played of the closing survey', () => {
+		const stop = (part: FinderPart | null, finished = 0) => endWords({ outcome: 'operator_stop', reason: null, part }, [], undefined, null, Array(finished).fill({ part: 'closing_survey' })).next;
+		for (const part of [null, 'noise', 'opening_survey_1', 'opening_survey_2', 'climb'] as const) expect(stop(part)).toContain('The closing survey was not played');
+		expect(stop('closing_survey')).toContain('The closing survey was started and stopped before it was finished');
+		expect(stop('closing_survey', 1)).toContain('stopped after one closing survey, which did not match the opening one');
+		expect(stop('closing_survey', 3)).toContain('stopped after 3 closing surveys, none of which matched the opening one');
+		for (const n of [0, 1, 3]) expect(stop('closing_survey', n)).not.toContain('was not played');
+		// the card gives both to the words
+		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
+		const now = { ...DONE, closing: null, end: { ...DONE.end!, outcome: 'operator_stop' as const, part: 'closing_survey' as const }, surveys: DONE.surveys.filter((s) => s.part !== 'closing_survey') };
+		const card = (over: Partial<FinderRun>) => words(render(FinderEndCard, { props: { finder: finder({ ...now, ...over }), opener, modelOpener: opener } }).body);
+		expect(card({})).toContain('stopped before it was finished');
+		expect(card({ surveys: DONE.surveys })).toContain('did not match the opening one');
+	});
+	it('says that the time over a limit is no life estimate', () => {
+		const said = overLimitWords({ time_s: 0.5, equivalents: [{ exponent: 4, seconds: 2 }, { exponent: 8, seconds: 8 }] });
+		expect(said).toBe('Over a limit for 0.5 s. By a fatigue curve that is as much as 2 s at the limit (exponent 4) or 8 s at the limit (exponent 8). Neither figure is a life estimate.');
 	});
 });
 
@@ -137,6 +184,9 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Nearest to a cut while it played: Channel 1,');
 		expect(words(html)).toContain('21.9%');
 		const next = render(FinderPlaying, { props: { finder: finder(NEXT), name } }).body;
+		const rating = PLAYING.playing!.predicted.ratings[0];
+		expect(rating.unit).toBe('in/s');
+		expect(words(html)).toContain(`${rating.label}: ${rating.predicted} of ${rating.rating} in/s (`);
 		expect(words(next)).toContain('About to play -4.5 dB, half step.');
 		expect(next).toContain('mf-predicted');
 		// a run that plays nothing has no such panel, and a spectrum of another run is not drawn
@@ -165,7 +215,7 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Response Limit, Channel 3');
 		expect(words(html)).toMatch(/Widened Dip/);
 		const row = NEXT.plan.rows[4];
-		const rated = { ...NEXT, state: 'finished' as const, plan: { ...NEXT.plan, rows: NEXT.plan.rows.map((r) => (r === row ? { ...r, predicted: { ...r.predicted!, ratings: [{ channel: 4, label: 'Force', predicted: 120, rating: 100, percent: 120 }], refused: ['The force is over its rating.'] } } : r)) } };
+		const rated = { ...NEXT, state: 'finished' as const, plan: { ...NEXT.plan, rows: NEXT.plan.rows.map((r) => (r === row ? { ...r, predicted: { ...r.predicted!, ratings: [{ channel: 4, label: 'Force', unit: 'lbf', predicted: 120, rating: 100, percent: 120 }], refused: ['The force is over its rating.'] } } : r)) } };
 		const over = render(FinderAhead, { props: { finder: finder(rated), name } }).body;
 		expect(words(over)).toContain('Channel 4, Force');
 		expect(over).toMatch(/<i class="[^"]*\bover" style="width: 100%/);

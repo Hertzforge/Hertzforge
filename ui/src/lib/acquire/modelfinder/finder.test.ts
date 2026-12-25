@@ -208,7 +208,7 @@ describe('a survey taken again', () => {
 		const row = open.plan.rows.find((r) => r.part === 'closing_survey')!;
 		expect(againWords(open)).toContain(`for ${timeWords(row.time_s)}`);
 		expect(againWords(open)).toContain(`${timeWords(open.exposure.ceiling_s + row.ceiling_s)} of the budget of ${timeWords(open.exposure.budget_s)}.`);
-		expect(againWords({ ...open, exposure: { ...open.exposure, ceiling_s: open.exposure.budget_s } })).toContain('which is over it');
+		expect(againWords({ ...open, exposure: { ...open.exposure, ceiling_s: open.exposure.budget_s! } })).toContain('which is over it');
 	});
 });
 
@@ -241,7 +241,7 @@ describe('words, shapes and lines', () => {
 	});
 
 	it('ends every run in plain words with what to do next, a named end in its own', () => {
-		const named = endWords(FAILED.end!);
+		const named = endWords(FAILED.end!, [], undefined, null);
 		expect(named.title).toBe('Failed: The Gauges Did Not Follow the Drives');
 		// the reasons are the contract's own list, read from its schema, and none goes unnamed
 		const listed = readFileSync(`${DIR}../protocol.schema.json`, 'utf-8').match(/\{"enum": (\["not_reached", [^\]]*"most_bursts"[^\]]*\])/)![1];
@@ -250,13 +250,13 @@ describe('words, shapes and lines', () => {
 		const titles = Object.values(END_REASON_WORDS).map((w) => w.title);
 		expect(new Set(titles).size).toBe(17);
 		for (const w of [...Object.values(END_REASON_WORDS).map((x) => x.next), ...Object.values(NEXT_WORDS)]) expect(w).toMatch(/^[A-Z].*\.$/s);
-		expect(endWords({ outcome: 'aborted', reason: null }).title).toBe('Aborted on Command');
+		expect(endWords({ outcome: 'aborted', reason: null }, [], undefined, null).title).toBe('Aborted on Command');
 		// a limit gauge dead at a survey is not one that fell in the climb: the first left no model
-		expect(endWords({ outcome: 'failed', reason: 'limit_gauge' }).next).toContain('No level was played');
-		expect(endWords({ outcome: 'climb_ended', reason: 'limit_gauge' }).next).toContain('The model holds the levels measured');
+		expect(endWords({ outcome: 'failed', reason: 'limit_gauge' }, [], undefined, null).next).toContain('No level was played');
+		expect(endWords({ outcome: 'climb_ended', reason: 'limit_gauge' }, [], undefined, null).next).toContain('The model holds the levels measured');
 		// a folder lost while a stop was on its way is said with the stop, and the exposure is to be noted by hand
-		expect(endWords({ outcome: 'operator_stop', reason: 'record_incomplete' }).title).toBe("Stopped on Command, and the Run's Folder Is Not Complete");
-		expect(endWords({ outcome: 'failed', reason: 'record_incomplete' }).next).toContain('Note what the article has seen');
+		expect(endWords({ outcome: 'operator_stop', reason: 'record_incomplete' }, [], undefined, null).title).toBe("Stopped on Command, and the Run's Folder Is Not Complete");
+		expect(endWords({ outcome: 'failed', reason: 'record_incomplete' }, [], undefined, null).next).toContain('Note what the article has seen');
 		expect(stoppedWords({ samples: 256, of: 4096 })).toBe('The drives stopped 256 samples into a frame of 4096.');
 		expect(stoppedWords({ samples: 4096, of: 4096 })).toContain('between two frames');
 		expect(stoppedWords(null)).toBeNull();
@@ -270,7 +270,7 @@ describe('words, shapes and lines', () => {
 		expect(holdTitle({ what: 'survey_over_limit', part: 'closing_survey' })).toBe('Held: The Closing Survey Went Over a Limit');
 		expect(holdTitle({ what: 'survey_over_limit', part: 'opening_survey_1' })).toBe(HOLD_WORDS.survey_over_limit);
 		// a hold an earlier run left says nothing of how this one went
-		expect(endWords({ outcome: 'completed', reason: null }, [{ hold: 'earlier_hold', action: 'continue' }]).title).toBe('Completed');
+		expect(endWords({ outcome: 'completed', reason: null }, [{ hold: 'earlier_hold', action: 'continue' }], undefined, { verdict: 'current' }).title).toBe('Completed');
 		expect(releasedWords({ hold: 'earlier_hold', asked_db: null, action: 'continue', reason: 'Looked at it.', by: 'A', at_unix: 0 })).toMatch(/^Before anything was driven the run held/);
 	});
 
@@ -313,8 +313,11 @@ describe('words, shapes and lines', () => {
 	});
 
 	it('says an article on its way back is not shown to be changed, and that unchanged is not linear', () => {
-		for (const verdict of ['coming_back', 'different', 'not_judged_setup', 'not_measured'] as const) expect(closingHelp({ verdict })).toBeNull();
-		for (const verdict of ['current', 'came_back'] as const) expect(closingHelp({ verdict })).toMatch(/not say that it responds alike/);
+		for (const verdict of ['coming_back', 'different', 'not_judged_setup'] as const) expect(closingHelp({ verdict, surveys: 1 })).toBeNull();
+		for (const verdict of ['current', 'came_back'] as const) expect(closingHelp({ verdict, surveys: 3 })).toMatch(/not say that it responds alike/);
+		// one that matched the first time was never seen away, so nothing came back
+		expect(closingHelp({ verdict: 'current', surveys: 1 })).toBe('This does not say that it responds alike at every level.');
+		expect(closingHelp({ verdict: 'current', surveys: 2 })).toContain('came back from the climb');
 	});
 
 	it('gives each level still to come its prediction, and none before there is one', () => {

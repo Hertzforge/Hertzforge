@@ -23,7 +23,7 @@
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
-	import { BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
+	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -149,7 +149,7 @@
 									<tbody>{#each burst.drives as d (d.channel)}<tr><td>{name(d.channel)}</td><td class="num">{fixed(d.rms_v)}</td><td class="num">{fixed(d.ceiling_percent)}%</td></tr>{/each}</tbody>
 								</table>
 							</div>
-							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">{nearestCut(burst.highest, name)}{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}Over a limit for {timeWords(burst.over_limit.time_s)}, which is as hard on the article as {burst.over_limit.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}.{/if}</p>{/if}
+							{#if burst.highest}<p class="aq-small next" data-testid="mf-highest">{nearestCut(burst.highest, name)}{#if burst.over_limit && burst.over_limit.time_s > 0}{' '}{overLimitWords(burst.over_limit)}{/if}</p>{/if}
 							{#if LOWERED.some(([k]) => burst.lowered_lines[k] > 0)}<p class="aq-small next">The drive was lowered: {LOWERED.filter(([k]) => burst.lowered_lines[k] > 0).map(([k, w]) => `${burst.lowered_lines[k]} ${burst.lowered_lines[k] === 1 ? 'line' : 'lines'} for ${w}`).join(', ')}.</p>{/if}
 						{:else}<p class="say">{ended ? 'The run ended before a burst was measured.' : 'No burst has ended yet.'}</p>{/if}
 					</section>

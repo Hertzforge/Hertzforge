@@ -2903,6 +2903,7 @@ impl ModelFinder {
                     let one = RatingUse {
                         channel: *channel,
                         label: i.label.clone(),
+                        unit: i.quantity.unit(),
                         predicted: i.computed_value,
                         rating,
                         share: i.computed_value / rating,

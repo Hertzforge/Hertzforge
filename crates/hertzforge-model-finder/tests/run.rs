@@ -419,6 +419,30 @@ fn a_burst_predicted_past_a_shakers_rating_is_not_played() {
     );
 }
 
+/// What a shaker is predicted to do is said with the unit it and its rating are in.
+#[test]
+fn a_shakers_ratings_are_said_with_their_units() {
+    let c = case(Family::Unchanged);
+    let mut cfg = c.config();
+    let mut shaker = ShakerRecord::new("Large Shaker");
+    shaker.force_random = Some(RatingValue::rms(1e9));
+    shaker.max_velocity_ips = Some(RatingValue::peak(1e9));
+    shaker.max_displacement_in_pp = Some(RatingValue::peak(1e9));
+    cfg.drives[0].shaker = Some(shaker);
+    cfg.drives[0].moving_mass.armature_lb = 1.0;
+    let mut f = c.finder(cfg);
+    let next = loop {
+        if let Some(next) = f.next_burst().unwrap() {
+            break next;
+        }
+        f.step(0.0).unwrap();
+    };
+    let said: Vec<_> = next.ratings.iter().map(|r| (r.rating, r.unit)).collect();
+    // The last is the force rating over the moving mass of 1 lb.
+    let units = ["lbf", "in/s", "in", "g"];
+    assert_eq!(said, units.map(|unit| (1e9, unit)));
+}
+
 #[test]
 fn a_burst_predicted_over_a_drives_ceiling_is_not_played() {
     let c = case(Family::Unchanged);

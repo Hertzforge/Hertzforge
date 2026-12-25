@@ -127,7 +127,8 @@ describe('the Model Finder goldens', () => {
 		const s = readJson('event_model_finder_failed.json').data as FinderRun;
 		expect(keys(s)).toEqual(STATE_KEYS);
 		expect([s.end?.outcome, s.end?.reason, s.model, s.bursts.length]).toEqual(['failed', 'poor_coherence', null, 0]);
-		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'message', 'outcome', 'reason', 'stopped_at']);
+		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'message', 'outcome', 'part', 'reason', 'stopped_at']);
+		expect(s.end!.part).toBe('opening_survey_1');
 	});
 
 	it('the running response is on one list of lines', () => {

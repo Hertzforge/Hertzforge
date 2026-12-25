@@ -29,7 +29,7 @@
 	const m = $derived(s?.model ?? null);
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
-	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress, s.closing) : null);
+	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress, s.closing, s.surveys) : null);
 	const passed = $derived(limitsPassed(s?.bursts ?? []));
 	const depends = $derived(s ? [dependsWords(s.resonances, s.closing), lostWords(s.resonances, s.bursts, s.end?.reason)].filter(Boolean).join(' ') : '');
 	const label = (channel: number) => { const g = s?.plan.gauges.find((x) => x.channel === channel)?.label; return g ? `${channel}, ${g}` : `Channel ${channel}`; };

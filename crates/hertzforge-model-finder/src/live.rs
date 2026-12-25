@@ -18,8 +18,10 @@ pub struct Upcoming {
 pub struct RatingUse {
     /// The drive's channel.
     pub channel: u32,
-    /// What is rated, in words, with its unit.
+    /// What is rated, in words.
     pub label: String,
+    /// The unit of `predicted` and `rating`.
+    pub unit: &'static str,
     pub predicted: f64,
     pub rating: f64,
     /// The prediction over the rating, as amplitudes: 1 is all of it.

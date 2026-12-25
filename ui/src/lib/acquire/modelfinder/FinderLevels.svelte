@@ -27,7 +27,7 @@
 	const E = $derived(finder.fieldErrors);
 	const plan = $derived(finder.plan);
 	const drawn = $derived(plan ? planView(plan) : null);
-	const over = $derived(!!plan && plan.ceiling_s > plan.budget_s);
+	const over = $derived(!!plan && plan.budget_s !== null && plan.ceiling_s > plan.budget_s);
 	const raised = $derived(finder.setupStatus === 'applied' ? (finder.now?.ceiling ?? null) : null);
 	/** The ceiling in force: one a person set on the applied setup, else the draft's. */
 	const inForce = $derived(raised?.changed ? raised.percent : l.ceiling_percent);
@@ -127,7 +127,7 @@
 						</tbody>
 					</table>
 				</div>
-				<p class="aq-small" data-testid="mf-plan-budget">{over ? `The plan needs ${timeWords(plan.ceiling_s)} at the ceiling and the budget is ${timeWords(plan.budget_s)}. The climb ends at the last level that fits.` : `Within the budget of ${timeWords(plan.budget_s)} at the ceiling, ${budgetFrom(plan)}.`}</p>
+				<p class="aq-small" data-testid="mf-plan-budget">{over ? `The plan needs ${timeWords(plan.ceiling_s)} at the ceiling and the budget is ${timeWords(plan.budget_s)}. The climb ends at the last level that fits.` : plan.budget_s === null ? 'The exposure budget is not known.' : `Within the budget of ${timeWords(plan.budget_s)} at the ceiling, ${budgetFrom(plan)}.`}</p>
 				<p class="aq-small" data-testid="mf-plan-longest">The closing survey is taken again while the article is still coming back, so the run may drive for up to {timeWords(plan.longest_s)}.</p>
 				{#if plan.monitors_without_limit.length}<p class="aq-small">Measured with no limit: {plan.monitors_without_limit.length === 1 ? 'channel' : 'channels'} {plan.monitors_without_limit.join(', ')}.</p>{/if}
 			{:else}<p class="aq-small aq-muted">Nothing to show yet.</p>{/if}

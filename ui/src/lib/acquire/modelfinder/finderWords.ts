@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -123,7 +123,7 @@ export const NEXT_WORDS: Record<FinderOutcome, string> = {
 	budget: 'The model holds the levels measured before the budget ran out. To climb further, raise the budget or shorten the bursts, and start a new run.',
 	refused_level: 'The model holds the levels below it. Read why the level was refused before you change a limit or a drive ceiling.',
 	climb_ended: 'The model holds the levels measured so far. Look at the step the run held at before you climb again.',
-	operator_stop: 'Start a new run when you are ready. The closing survey was not played, so nothing says whether the article changed.',
+	operator_stop: 'Start a new run when you are ready.',
 	safe_stop: 'Take control again before you start a new run, and keep this screen connected while it runs.',
 	aborted: 'Find out why it was aborted before you start a new run.',
 	tripped: 'Read which protection tripped and look at the article and its gauges before you start a new run.',
@@ -132,25 +132,57 @@ export const NEXT_WORDS: Record<FinderOutcome, string> = {
 
 const SHORT_OF_PLAN = (done: number, planned: number) => ({ title: `Completed, ${done} of ${planned} Levels Reached`, next: 'The model holds the levels measured. Read under Steps what kept the climb down before you climb again.' });
 
-/** How a run ended and what to do next, in plain words. A run that a person let past a hold is never a plain "Completed". */
-export function endWords(end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'>, released: Pick<FinderRelease, 'hold' | 'action'>[] = [], progress?: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'>, closing?: Pick<FinderClosing, 'verdict'> | null): { title: string; next: string } {
+const REST_AND_SURVEY = 'Let the article rest, then survey it again below. Until a survey finds it back, look at the article and its mounting before you use the model or run a higher level.';
+const LOOK_AND_SURVEY = 'Nothing says whether the article changed. Check the gauges, the drives and their cables, then survey it again below before you use the model or run a higher level.';
+
+/** What the closing survey found, for a title, and what it asks a person to do; none where the article reads unchanged. */
+export const CLOSING_WORDS: Record<FinderClosingVerdict, { title: string; next: string | null } | null> = {
+	current: null,
+	came_back: { title: 'Came Back Later', next: null },
+	coming_back: { title: 'Not Back Within the Time Allowed', next: REST_AND_SURVEY },
+	different: { title: 'Different at the End', next: REST_AND_SURVEY },
+	not_judged_setup: { title: 'Closing Survey Not Judged', next: LOOK_AND_SURVEY },
+	not_judged_burst: { title: 'Closing Survey Not Judged', next: LOOK_AND_SURVEY },
+	compared_only: { title: 'Closing Survey Not Judged', next: LOOK_AND_SURVEY }
+};
+/** The same for a run that has no closing reading at all. */
+const NO_CLOSING = { title: 'No Closing Survey', next: 'Nothing says whether the article changed. Look at the article and its mounting before you use the model.' };
+/** What the closing survey found, in the words of a title; null when the article reads unchanged. */
+export const closingTitle = (c: Pick<FinderClosing, 'verdict'> | null): string | null => (c ? (CLOSING_WORDS[c.verdict]?.title ?? null) : NO_CLOSING.title);
+
+/** What a stopped run says of its article: the closing surveys it finished, and whether one was playing. */
+export function stopSaid(part: FinderPart | null | undefined, finished: number): string {
+	if (finished > 0) return `It was stopped after ${finished === 1 ? 'one closing survey, which did not match the opening one' : `${finished} closing surveys, none of which matched the opening one`}. The article was not found back: let it rest, and look at it and its mounting first.`;
+	if (part === 'closing_survey') return 'The closing survey was started and stopped before it was finished, so nothing says whether the article changed.';
+	return 'The closing survey was not played, so nothing says whether the article changed.';
+}
+
+/** How a run ended and what to do next, in plain words. A plain "Completed" is a run no person let past a hold and whose article read unchanged at the end. */
+export function endWords(
+	end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'> & { part?: FinderPart | null },
+	released: Pick<FinderRelease, 'hold' | 'action'>[],
+	progress: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'> | undefined,
+	closing: Pick<FinderClosing, 'verdict'> | null,
+	surveys: Pick<FinderRun['surveys'][number], 'part'>[] = []
+): { title: string; next: string } {
 	const short = end.outcome === 'completed' && progress && progress.levels_done < progress.levels_planned ? SHORT_OF_PLAN(progress.levels_done, progress.levels_planned) : undefined;
 	let named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
 	if (end.reason === 'limit_gauge' && end.outcome === 'failed') named = LIMIT_GAUGE_DEAD;
 	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
-	const said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
+	let said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
+	if (end.outcome === 'operator_stop') said = { ...said, next: `${said.next} ${stopSaid(end.part, surveys.filter((s) => s.part === 'closing_survey').length)}` };
+	const back = closing ? CLOSING_WORDS[closing.verdict] : end.outcome === 'completed' ? NO_CLOSING : null;
 	// One that an earlier run left says nothing of this one.
 	const past = released.filter((r) => r.action === 'continue' && r.hold !== 'earlier_hold');
-	if (end.outcome === 'completed' && closing?.verdict === 'different' && !past.length) return { title: `${said.title}, Different at the End`, next: DIFFERENT_NEXT };
-	if (end.outcome !== 'completed' || !past.length) return said;
+	// A run that ended early says why first; what the article then needs comes before a next climb.
+	if (end.outcome !== 'completed') return back?.next ? { ...said, next: `${back.next} ${said.next}` } : said;
+	const title = back ? `${said.title}, ${back.title}` : said.title;
+	if (!past.length) return { title, next: back?.next ?? said.next };
 	return {
-		title: `${said.title}, After ${past.length} ${past.length === 1 ? 'Hold Was' : 'Holds Were'} Released`,
-		next: past.some((r) => r.hold === 'abrupt') ? 'Look at the article and its mounting, and find out what changed, before you use the model.' : closing?.verdict === 'different' ? DIFFERENT_NEXT : said.next
+		title: `${title}, After ${past.length} ${past.length === 1 ? 'Hold Was' : 'Holds Were'} Released`,
+		next: past.some((r) => r.hold === 'abrupt') ? 'Look at the article and its mounting, and find out what changed, before you use the model.' : (back?.next ?? said.next)
 	};
 }
-
-/** After a run whose article read different at the end. */
-const DIFFERENT_NEXT = 'Let the article rest, then survey it again below. Until a survey finds it back, look at the article and its mounting before you use the model or run a higher level.';
 
 const HELD_FOR: Record<FinderHoldWhat, string> = {
 	abrupt: 'the step was abrupt',
@@ -247,8 +279,9 @@ const CLOSING_MARKS: Record<FinderReading['verdict'], Mark> = { current: 'pass',
 export const closingMark = (r: Pick<FinderReading, 'verdict' | 'size'>): Mark => (r.verdict === 'different' && r.size === 'changed' ? 'fail' : (CLOSING_MARKS[r.verdict] ?? 'unknown'));
 
 /** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
-export function closingHelp(c: Pick<FinderReading, 'verdict'>): string | null {
-	if (c.verdict === 'current') return 'The article came back from the climb. This does not say that it responds alike at every level.';
+export function closingHelp(c: Pick<FinderClosing, 'verdict' | 'surveys'>): string | null {
+	// One that matched the first time never saw the article away.
+	if (c.verdict === 'current') return `${c.surveys > 1 ? 'The article came back from the climb. ' : ''}This does not say that it responds alike at every level.`;
 	if (c.verdict === 'came_back') return 'The article had not come back when the run ended. This does not say that it responds alike at every level.';
 	return null;
 }
@@ -266,7 +299,7 @@ export function againWords(r: Pick<FinderRun, 'plan' | 'exposure'>): string | nu
 	const row = r.plan.rows.find((x) => x.part === 'closing_survey');
 	if (!row) return null;
 	const after = r.exposure.ceiling_s + row.ceiling_s;
-	const over = after > r.exposure.budget_s ? ', which is over it' : '';
+	const over = r.exposure.budget_s !== null && after > r.exposure.budget_s ? ', which is over it' : '';
 	return `Plays one more survey at ${Number(row.response_percent.toPrecision(2))}% of the highest test for ${timeWords(row.time_s)}, which counts as ${timeWords(row.ceiling_s)} at the ceiling. The article would then have seen ${timeWords(after)} of the budget of ${timeWords(r.exposure.budget_s)}${over}.`;
 }
 
@@ -333,13 +366,17 @@ export function playingStep(r: Pick<FinderRun, 'playing' | 'next' | 'bursts'>): 
 /** How near a limit a reading is. */
 export const overWords = (over_db: number): string => (over_db > 0 ? `${over_db.toFixed(1)} dB over` : `${Math.abs(over_db).toFixed(1)} dB under`);
 
+/** How long the response is estimated to have stood over a limit, and what that is at the limit by two fatigue curves. */
+export const overLimitWords = (o: NonNullable<FinderBurst['over_limit']>): string =>
+	`Over a limit for ${timeWords(o.time_s)}. By a fatigue curve that is as much as ${o.equivalents.map((e) => `${timeWords(e.seconds)} at the limit (exponent ${e.exponent})`).join(' or ')}. Neither figure is a life estimate.`;
+
 /** The reading of a burst that came nearest to a cut. Fewer frames scatter more, which the service
  * allows for, so it need not be the highest reading. */
 export const nearestCut = (w: FinderWorst, name: (channel: number) => string): string =>
 	`Nearest to a cut while it played: ${name(w.channel)}, ${overWords(w.over_db)} its limit at ${w.hz.toFixed(0)} Hz${w.frames ? `, averaged over ${w.frames} frame${w.frames === 1 ? '' : 's'} so far` : ''}.`;
 
 /** What the exposure stands at against its budget. */
-export const budgetWords = (e: { ceiling_s: number; budget_s: number }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;
+export const budgetWords = (e: { ceiling_s: number; budget_s: number | null }): string => `${timeWords(e.ceiling_s)} of ${timeWords(e.budget_s)}`;
 
 /** Where the budget comes from. */
 export const budgetFrom = (p: Pick<FinderPlan, 'budget_from'>): string => (p.budget_from === 'plan' ? "three times the plan's own, since the setup sets none" : 'set in the setup');
