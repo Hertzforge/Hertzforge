@@ -246,7 +246,7 @@ change. Its page and its report show the same readings once you press Show the M
 
 ### When a Hold Cannot Be Recorded
 
-The control service keeps every open hold in a register, in the folder `model_holds` of its data folder. While it cannot
+The control service keeps every open hold in a register, in the folder `model_holds` of its data folder (under `simulate` there, with the simulator). While it cannot
 write there, Arm, a hold's release and Survey Again are refused as **The Register of Holds Cannot Be Written**, since a hold that is not kept would not be met.
 A run that raised a hold then ends with **A Hold Stays Open and Could Not Be Recorded**. Check that the disk is there and has
 room, and that the folder may be written. Leave the control service running until then: it writes the hold as soon as it

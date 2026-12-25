@@ -838,7 +838,7 @@ try {
 	await finished(light);
 	check('released, the climb ended by that name, and the gauge is set aside', (await attr(light, 'mf-end', 'data-reason')) === 'control_gauge' && /A Control Gauge Read Far Too Low/.test(await text(light, 'mf-end')) && /Control gauge 1/.test(await text(light, 'mf-end')) && (await tid(light, 'mf-set-aside').isVisible()) && !(await tid(light, 'mf-end-hold').isVisible()), await text(light, 'mf-end'));
 	await both('end_control_gauge');
-	const register = path.join(DATA_ROOT, 'model_holds');
+	const register = path.join(DATA_ROOT, 'simulate', 'model_holds');
 	fs.renameSync(register, `${register}.aside`);
 	fs.writeFileSync(register, 'not a folder');
 	await tid(light, 'mf-survey-again').click();
