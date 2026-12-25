@@ -15,9 +15,9 @@ SCRIPTS = Path(__file__).resolve().parents[1] / 'e2e-sim'
 def without_a_data_root(text):
     """The lines that start the control service with no data folder named."""
     starts = [line.strip() for line in text.splitlines() if "start('sds-control'" in line]
-    named = re.search(r'const env = \{[^\n]*HERTZFORGE_DATA_ROOT', text)
+    named = re.search(r'const (?:env|ENV) = \{[^\n]*HERTZFORGE_DATA_ROOT', text)
     return [s for s in starts if 'HERTZFORGE_DATA_ROOT' not in s
-            and not (named and '{ env }' in s)]
+            and not (named and ('{ env }' in s or '{ env: ENV }' in s))]
 
 
 def test_no_browser_script_runs_on_the_users_data_folder():
@@ -31,6 +31,7 @@ def test_a_script_without_one_is_found():
     bare = "const s = start('sds-control', exe, ['--port', String(port)]);"
     assert without_a_data_root(bare) == [bare]
     assert without_a_data_root("start('sds-control', exe, a, { env });") != []
+    assert without_a_data_root("start('sds-control', exe, a, { env: ENV });") != []
 
 
 def test_every_script_is_one_that_run_all_runs():
@@ -103,7 +104,7 @@ def test_an_element_no_screen_shows_is_found():
     assert unknown("tid(page, 'screen-station')", *names) == []
 
 
-SERVICE = re.compile(r"^.*\bstart\('(?:sds-control|stored_model_bench)',.*$", re.MULTILINE)
+SERVICE = re.compile(r"^.*\bstart\((?:'sds-control'|'stored_model_bench'|NAME),.*$", re.MULTILINE)
 
 
 @pytest.mark.parametrize('name', ['random_sim', 'mixed_sim', 'twr_sim', 'stored_model_sim'])
