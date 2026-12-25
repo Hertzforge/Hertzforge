@@ -4,7 +4,7 @@
  */
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import { VERDICT_WORDS } from '$lib/acquire/mimo/mimoModel';
+import { VERDICT_WORDS } from '$lib/acquire/model/model';
 import type { ArticleModelCheck, ArticleModelTimeline } from '$lib/protocol/articleModel';
 import ArticleModelPage from './ArticleModelPage.svelte';
 import { goldenAnswer, overlay } from './articleModelFixtures';
@@ -30,7 +30,7 @@ describe('the article model page', () => {
 		const { html, text } = await page();
 		expect(text).toContain(goldenAnswer('read').content_hash);
 		expect(html).toContain('data-testid="model-copy-hash"');
-		for (const said of ['Example Bracket, EB-100, revision A', 'Example Plate', 'Four M8, 20 N m, Upright', 'Simulator', 'By a survey made for the model, on the simulator', '2026-12-23 04:26 UTC', 'Model Finder, golden-article-model', '24 to 176 Hz']) expect(text).toContain(said);
+		for (const said of ['Example Bracket, EB-100, revision A', 'Example Plate', 'Four M8, 20 N m, Upright', 'Simulator', 'By Model Finder, on the simulator', '2026-12-23 04:26 UTC', 'Model Finder, golden-article-model', '24 to 176 Hz']) expect(text).toContain(said);
 	});
 
 	it('tells the levels apart by line style and label, and says which are off', async () => {

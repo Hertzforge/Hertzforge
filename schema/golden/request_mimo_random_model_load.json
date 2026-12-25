@@ -34,6 +34,7 @@
   "untouched": {
    "reason": "Nothing was moved since the survey"
   },
+  "operator": "R. Example",
   "check_after": true
  }
 }

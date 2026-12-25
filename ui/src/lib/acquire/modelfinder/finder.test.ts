@@ -166,11 +166,11 @@ describe('what a Model Finder run offers', () => {
 
 	it('releases a hold only with the words it lists, a reason, and control', () => {
 		const run = at('held', { ...HELD.hold!, actions: ['end_climb'] });
-		expect(releaseAction(ctx({ run }), 'continue', 'why').visible).toBe(false);
-		expect(releaseAction(ctx({ run }), 'end_climb', ' ')).toMatchObject({ enabled: false, reason: 'Say why, for the record.' });
-		expect(releaseAction(ctx({ run }), 'end_climb', 'why').enabled).toBe(true);
-		expect(releaseAction(ctx({ run, controller: false }), 'end_climb', 'why').enabled).toBe(false);
-		expect(releaseAction(ctx({ run: at('running') }), 'end_climb', 'why').visible).toBe(false);
+		expect(releaseAction(ctx({ run }), 'continue', 'why', 'R. Example').visible).toBe(false);
+		expect(releaseAction(ctx({ run }), 'end_climb', ' ', 'R. Example')).toMatchObject({ enabled: false, reason: 'Say why, for the record.' });
+		expect(releaseAction(ctx({ run }), 'end_climb', 'why', 'R. Example').enabled).toBe(true);
+		expect(releaseAction(ctx({ run, controller: false }), 'end_climb', 'why', 'R. Example').enabled).toBe(false);
+		expect(releaseAction(ctx({ run: at('running') }), 'end_climb', 'why', 'R. Example').visible).toBe(false);
 	});
 
 	it('changes a protection or the ceiling only on an applied setup that is not armed', () => {
@@ -224,7 +224,7 @@ describe('a gauge that fell, and a hold left open', () => {
 			expect(kept.next).toMatch(/holds until a person acknowledges it/);
 			const lost = openHoldWords({ what, part: 'climb', recorded: false });
 			expect(lost.title).toBe('A Hold Stays Open and Could Not Be Recorded');
-			expect(lost.next).toMatch(/no Model Finder run is armed.*has room.*Leave the control service running/);
+			expect(lost.next).toMatch(/no test drives these channels, no Model Finder run is armed.*has room.*Leave the control service running/);
 		}
 		expect(refusalTitle('model_hold_not_recorded', 'refused')).toBe('The Register of Holds Cannot Be Written');
 		expect(refusalFacts('model_hold_not_recorded', undefined).join(' ')).toMatch(/^Nothing was played by this request\. .*has room.*Leave the control service running/);
@@ -308,7 +308,7 @@ describe('words, shapes and lines', () => {
 		expect(holdTitle({ what: 'survey_over_limit', part: 'opening_survey_1' })).toBe(HOLD_WORDS.survey_over_limit);
 		// a hold an earlier run left says nothing of how this one went
 		expect(endWords({ outcome: 'completed', reason: null }, [{ hold: 'earlier_hold', action: 'continue' }], undefined, { verdict: 'current' }).title).toBe('Completed');
-		expect(releasedWords({ hold: 'earlier_hold', asked_db: null, action: 'continue', reason: 'Looked at it.', by: 'A', at_unix: 0 })).toMatch(/^Before anything was driven the run held/);
+		expect(releasedWords({ hold: 'earlier_hold', asked_db: null, action: 'continue', reason: 'Looked at it.', by: 'A', seat: 'Shell', at_unix: 0 })).toMatch(/^Before anything was driven the run held/);
 	});
 
 	it('says how far under its level a survey was taken, and what the early cuts are', () => {

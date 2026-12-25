@@ -1054,12 +1054,19 @@ A run given a stored model (`docs/article-model.md`) says so in `setup.json`'s `
 was at arm, and in `end.json`'s `model`, as the run left it: the model's content hash and
 folder, the level read, the mode asked for and the one in force, whether it was held, the
 comparison of the two identities, and every check with its reading, gates, verdict, action
-and exposure (seconds, and each gauge's rms). Each of them is also an entry of kind `model`
+and exposure (seconds, and each gauge's rms). In a Random, Mixed Mode or TWR run the check after
+the test is the last of these: it has the reading against the run's own check before the test
+(`against_before`) and the new model it stored, if any (`renewed`), and a check taken from the test
+before names its ledger entry (`relied_on`). Each of them is also an entry of kind `model`
 in `log.jsonl` as it is made. When the model was held, `results/identification_frf` and
 `results/identification_coherence` are the model's on this test's lines, the spectral
 matrices are the check burst's, and `results/identification` carries the model's hash in
-`held_model`. The conversion keeps both `model` members in the run record, with the rest of
-the two files.
+`held_model`. A Random, Mixed Mode or TWR run keeps no `results/identification`; its
+`identification_frf` and `identification_coherence` carry `held_model` themselves, and
+its spectral densities, where it has any, are the loop's own. In a TWR run each play of
+a check burst is a shot of the streams with `what` `check_burst` and its `part`, from 0.
+The conversion keeps both `model` members in the run record, with the rest of the two
+files.
 
 On the analysis side the reference becomes a `Specification` with a record for each
 autospectrum and each cross term above the diagonal, the controlled channels' alarm and
@@ -1300,7 +1307,8 @@ cut off part way keeps every burst before that.
 
 The log has an entry for each change a person made to the ceiling or a
 protection (`operator`, with `data.by` and `data.reason`), the arm and the
-start, each part and each burst with its verdict, each hold and its release,
+start, each part and each burst with its verdict, each hold and its release
+(`data.by` is the name the person typed, `data.seat` the seat it was given from),
 a stop or an abort and who asked, the stored model and the outcome.
 
 An entry of kind `survey_again` is a survey a person took again after the run

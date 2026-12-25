@@ -657,7 +657,7 @@
   "end": {
    "outcome": "operator_stop",
    "reason": null,
-   "message": "The run was stopped; the drives were ramped down. A hold was raised: A burst was cut on a response limit and the run ended there. Gauge 1 read 4.0 dB over its limit at 143.00 Hz. The hold stays open on these channels until a person acknowledges it. It could not be written to the service's register of holds. No Model Finder run is armed and nothing starts from a stored model until it can be, and a person has acknowledged it.",
+   "message": "The run was stopped; the drives were ramped down. A hold was raised: A burst was cut on a response limit and the run ended there. Gauge 1 read 4.0 dB over its limit at 143.00 Hz. The hold stays open on these channels until a person acknowledges it. It could not be written to the service's register of holds. Until it can be, no test drives these channels, no Model Finder run is armed and nothing starts from a stored model.",
    "emergency_stop": false,
    "by": "Shell",
    "at_unix": 1700000224.0,

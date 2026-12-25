@@ -59,7 +59,7 @@ PATTERNS = {
     'unsorted': 'The change fits none of the known patterns'}
 
 #: how a model was made
-MADE = {'model_finder': 'By a survey made for the model',
+MADE = {'model_finder': 'By Model Finder',
         'stored_from_test': 'Stored from a test',
         'converted': 'Converted from a saved identification',
         'computed': "Worked out from a structure's definition, not measured"}

@@ -5,9 +5,10 @@ use super::caller::{find_model, CallerStop, Found};
 use super::config::{self, Overrides, WireFinder};
 use super::run::{configured_view, ArmContext, Configured, FinderRun, Release, OPERATOR_STOP};
 use super::view;
-use crate::mimo::holds::{channels_on, Holds};
+use crate::mimo::holds::{channels_of, Holds};
 use crate::pulse::rails::Shared;
 use crate::record::RecordOptions;
+use crate::stored_model::Signed;
 use hertzforge_article_model::holds::Held;
 use hertzforge_article_model::ledger::Verdict;
 use hertzforge_channel_table::ChannelTable;
@@ -445,7 +446,7 @@ fn a_burst_far_over_its_limit_holds_and_no_higher_level_is_played() {
         .release(
             Release::Continue,
             "Take the closing survey".into(),
-            "A".into(),
+            person("A"),
         )
         .unwrap();
     let v = b.until("finished");
@@ -485,7 +486,7 @@ fn a_step_that_can_not_be_judged_holds_the_climb_for_a_person() {
         .release(
             Release::EndClimb,
             "The noise is looked at first".into(),
-            "A".into(),
+            person("A"),
         )
         .unwrap();
     let v = b.until("finished");
@@ -769,7 +770,9 @@ fn a_structure_that_softens_early_is_waited_for_and_not_called_changed() {
             if v.state == "held" {
                 drop(v);
                 // It may have been released between the two looks.
-                let _ = b.run.release(Release::Continue, "Go on".into(), "A".into());
+                let _ = b
+                    .run
+                    .release(Release::Continue, "Go on".into(), person("A"));
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -829,9 +832,14 @@ fn put_around(b: &Bench, act: Act) {
     }));
 }
 
+/// A person at the seat "Bench".
+fn person(name: &str) -> Signed {
+    Signed::now(name, "Bench".into())
+}
+
 fn survey_again(b: &Bench) -> Result<(), crate::protocol::MethodError> {
     b.run.mark_again();
-    b.run.survey_again(b.arm_context())
+    b.run.survey_again(b.arm_context(), person("Test"))
 }
 
 fn log_lines(v: &Value) -> Vec<Value> {
@@ -962,7 +970,7 @@ fn a_survey_that_can_not_begin_leaves_the_run_finished_as_it_was() {
     b.run.mark_again();
     let mut ctx = b.arm_context();
     ctx.table.channels.truncate(1);
-    let e = b.run.survey_again(ctx).unwrap_err();
+    let e = b.run.survey_again(ctx, person("Test")).unwrap_err();
     assert!(!e.message.is_empty());
     let now = b.run.view().json.clone();
     assert_eq!(now, v);
@@ -1040,7 +1048,11 @@ fn a_reading_that_is_not_a_number_is_held_and_its_exposure_is_counted() {
         let before = held["exposure"]["ceiling_s"].as_f64();
         assert!(before.is_some_and(|s| s > 0.0), "{}", held["exposure"]);
         b.run
-            .release(Release::Continue, "The cable is back".into(), "Test".into())
+            .release(
+                Release::Continue,
+                "The cable is back".into(),
+                person("Test"),
+            )
             .unwrap();
         let v = b.until("finished");
         assert_eq!(v["end"]["outcome"], "completed", "{}", v["end"]);
@@ -1109,7 +1121,7 @@ fn a_limit_gauge_that_dies_or_falls_during_the_climb_ends_it_at_the_level_reache
         assert_eq!(said.contains("noise floor"), by == 0.0, "{said}");
         assert_eq!(held["bursts"].as_array().unwrap().len(), 2);
         b.run
-            .release(release, "The gauge came off".into(), "A".into())
+            .release(release, "The gauge came off".into(), person("A"))
             .unwrap();
         // The closing surveys are not what is looked at here.
         let end = Instant::now() + Duration::from_secs(60);
@@ -1232,7 +1244,7 @@ fn closing_surveys_set_aside_a_gauge_that_fell_out() {
         );
         b.until("held");
         b.run
-            .release(Release::Continue, "The gauge came off".into(), "A".into())
+            .release(Release::Continue, "The gauge came off".into(), person("A"))
             .unwrap();
         let v = b.until("finished");
         let c = &v["closing"];
@@ -1294,7 +1306,7 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
         assert!(Instant::now() < end);
         if b.run.view().state == "held"
             && b.run
-                .release(Release::Continue, "It was looked at.".into(), "A".into())
+                .release(Release::Continue, "It was looked at.".into(), person("A"))
                 .is_ok()
         {
             held += 1;
@@ -1368,7 +1380,7 @@ fn an_abrupt_step_that_was_released_stays_with_the_run_and_its_model() {
 
 /// The holds that are open on the bench's channels.
 fn open_holds(b: &Bench) -> Vec<Held> {
-    let channels = channels_on(b.run.wire.first(), &b.run.table, "sim", "");
+    let channels = b.run.channels(&b.run.table);
     Holds::on(&b.dir.0, channels).met(None).open
 }
 
@@ -1866,7 +1878,7 @@ fn a_control_gauge_that_falls_holds_before_a_higher_level() {
             assert!(now > 0.9 * was, "{name}: {now} against {was}");
             assert!(v["bursts"][bursts - 1]["level"].is_null(), "{name}");
             b.run
-                .release(Release::Continue, "The gauge came off".into(), "A".into())
+                .release(Release::Continue, "The gauge came off".into(), person("A"))
                 .unwrap();
             let v = b.until("finished");
             assert_eq!(v["bursts"].as_array().unwrap().len(), bursts);
@@ -1910,7 +1922,10 @@ fn an_article_that_answers_less_is_not_called_a_gauge_fault() {
             v.json["hold"]
         );
         match v.state {
-            "held" => drop(b.run.release(Release::Continue, "Go on".into(), "A".into())),
+            "held" => drop(
+                b.run
+                    .release(Release::Continue, "Go on".into(), person("A")),
+            ),
             "finished" => break,
             _ => {}
         }
@@ -1979,7 +1994,11 @@ fn a_hold_is_met_after_the_rows_are_numbered_anew() {
             }
         }
         let (w, _) = config::parse(&c, table, "sim", &|_: &str| None).unwrap();
-        channels_on(w.first(), table, "sim", "")
+        let setup = w.first();
+        let used = (setup.controls.iter().map(|c| c.channel))
+            .chain(setup.limits.iter().map(|l| l.channel))
+            .chain(setup.drives.iter().map(|d| d.channel));
+        channels_of("sim", Vec::new(), used, table)
     };
     let was = table();
     let mut now = table();

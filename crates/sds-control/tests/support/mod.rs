@@ -10,6 +10,8 @@ pub mod modal;
 pub mod msine;
 pub mod msine_golden;
 pub mod schema;
+pub mod stored_kinds;
+pub mod stored_model;
 pub mod traffic;
 
 use futures_util::{SinkExt, StreamExt};
@@ -137,6 +139,7 @@ pub fn options(
         mimo_sine_law_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
         mimo_mixed_check_clocks: Some(stopped_check_clocks()),
         person_grace: server::PERSON_GRACE,
+        plant_file_in_mixed_and_twr: false,
     }
 }
 

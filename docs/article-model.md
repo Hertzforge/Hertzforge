@@ -26,12 +26,13 @@ model/
   model.json   the header, written last
 ```
 
-The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
-A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
-`model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again. The one file added later is `checked.json`, the folder's
-mark of its checks (The Check Ledger); it is outside the content hash. A measurement that stops early leaves a model of the levels
-it finished, with no closing survey, or no folder when it finished none.
+The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`). A
+copy elsewhere may have any name. A writer finishes `model.bin` first and then puts `model.json` in
+place whole, so a folder with no `model.json` is not a model. A folder that already holds one is
+never written again, and one that holds other files is refused. The one file added later is
+`checked.json`, the folder's mark of its checks (The Check Ledger); it is outside the content hash. A
+measurement that stops early leaves a model of the levels it finished, with no closing survey, or no
+folder when it finished none.
 
 ## Conventions
 
@@ -153,11 +154,11 @@ A first dimension of 1 holds for every line.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `source` | string | yes | `HARDWARE` or `SIM`, from the station. `SIM` for a computed model |
-| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured) |
+| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured). `refreshed` is a check after a test, kept beside the model it was checked against ("Refreshes"); it needs `parent_model` |
 | `measured` | time | yes | When the measurement began. For a computed model, when it was computed |
 | `run` | object | unless converted or computed | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
 | `software` | object | yes | `version`, and `commit` and `dirty` when known, of the program that wrote the model |
-| `parent_model` | hash | no | The `content_hash` of the model this one replaces |
+| `parent_model` | hash | no | The `content_hash` of the model this one replaces, or that it is a refresh of |
 | `seed_model` | hash | no | The `content_hash` of another unit's model this measurement was started from |
 | `converted_from` | object | when converted or computed | `format` and `sha256` (the source's binary file, or the file that defines the structure) and, optionally, `setup_hash` |
 
@@ -358,7 +359,9 @@ mean square of the elements of `H_s`, before `V`, over all the gauges with the s
 drives and all complete lines (1 when that is zero). A line with no measured direction, or no stored
 response in one, is not judged. The delay `d` is the fit of the section Delay with `H_s V` for `P`
 and `H_m V` for `G_rd`, after any scaling and over the gauges compared, and is positive when the
-burst's response is the later. With no line to fit, nothing is taken out.
+burst's response is the later. With no line to fit, nothing is taken out. When the fit's strength is
+under 0.9 and leaving one gauge out brings it to 0.9 or more, the delay is the fit without that
+gauge, the one of greatest strength: a gauge turned round can otherwise cancel the rest.
 
 - **Third-octave bands** have centers `10^(k/10)` Hz and edges `10^((k - 1/2)/10)` and
   `10^((k + 1/2)/10)`. A band with fewer than five lines joins the next one up, and what is left at
@@ -407,7 +410,16 @@ burst's response is the later. With no line to fit, nothing is taken out.
 The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`: below
 `current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
 gauge in `gauges_not_judged`, what would be current is drifted. A resonance that appeared or went is
-changed whatever the value is. `current_below` is not above `changed_above`.
+changed whatever the value is. `current_below` is not above `changed_above`. That larger value is the
+one shown beside a verdict, with its gauge when it is a gauge's.
+
+**Which gauge is blamed.** A change is one gauge's (`one_gauge`) only when it departs from what the
+other gauges did: no other gauge reads over the lower gate, and its worst band is at least 2 times
+that of any other gauge whose change is more than noise. A whole article that drifts slowly takes one
+gauge over the gate before the rest, and that gauge is not the finding: the change is the article's,
+sorted as one the gauges share, and it is drifted or changed by the gates above. When what they share
+is one gain, it is a fault of the setup. With one gauge there is nothing to compare it with, and
+nothing is blamed on it.
 
 ### Validity
 
@@ -608,8 +620,9 @@ to unit length). This is the only use of such a line.
 ### Reading on Another Grid
 
 A test whose line spacing is the model's reads the model's lines as they are. For any other spacing
-the test's must be a whole multiple `m` of the model's, to 1 part in 10^9. **A finer grid, or one that
-is not a multiple, is refused**: the model does not say what lies between its lines.
+there are two readings: the average below, where the test's is a whole multiple `m` of the model's to 1
+part in 10^9, and the reading [between lines](#between-lines) for a finer grid or one that is not a
+multiple.
 
 On a coarser grid, each new line at `f'` takes the model's lines within `m df_hz / 2` of `f'`, with
 weight 1, or 1/2 for a line exactly at that distance (there are two of these when `m` is even).
@@ -628,6 +641,30 @@ formed response takes its place, with the floor's power for a weight. For the co
 autospectra, average `A`, `G_dd` and `G_rr` as stored with the same weights and use the formulas
 above. The delay is taken out before averaging. The result is close to what a shorter frame would
 measure and not equal to it, since the window's leakage differs.
+
+#### Between Lines
+
+A module that starts from a model may have lines that fall between the model's. Such a line, a share
+`s` of the way from the model's line `l` to line `l + 1`, takes for each gauge and drive
+
+```
+H' = ((1 - s) |H_l| + s |H_l+1|)  x  the phase of ((1 - s) H_l + s H_l+1)
+```
+
+from the formed response, with the delay already taken out. The magnitude goes evenly from one line to
+the next, so no peak and no dip appears that the model's own lines do not have, and nothing reads
+louder than the louder of the two. The coherence is the lower of the two lines', and each direction's
+source is the earlier level of the two. The line is covered only when both are in `validity.band` and
+complete.
+
+**The model is refused by name (`model_resolution`) when its lines are too far apart**: when any
+resonance on the lines the test would use has fewer than 3 of the model's lines across its half-power
+bandwidth, since the true peak may then stand between two lines and be missed. The resonances asked
+about are those of the level's table (bandwidth `2 zeta f`) and every peak of the stored response of
+each gauge to each drive, because a model stored from a test has no table. A peak more than 40 dB under
+the highest of its gauge and drive is not asked about. A noisy response has narrow peaks that are not
+resonances, and is refused by them too: use the test's spacing, or a multiple, for such a model. With
+exactly 3 lines, the straight step between two of them reads up to about half a dB under the true peak.
 
 ## The Content Hash
 
@@ -729,6 +766,24 @@ models, and says how to apply them. Every reader must refuse every one of its `c
 `writer_cases` are models whose figures are not their matrices' (Levels): a reader reads them, and a
 writer must refuse to write them.
 
+### Test Modules That Read One
+
+A test module that is wired to the model reads it through `hertzforge_article_model::adapt`, on its
+own lines. The modes are those of [mimo-random.md](mimo-random.md) and [random.md](random.md),
+"Starting From a Stored Model". Every module below can also store what it identified as a model.
+They share one set of rules for the check and its holds, and one register of holds, so a hold raised in
+one kind of test is met in the others on the same channels.
+
+| Module | Modes | What the Model Replaces | What It Does Not |
+|---|---|---|---|
+| MIMO Random | Compare, Step, Start at Level | The identification: the response matrix, its coherence and its measured directions | The reference, the limits, the control loop and its corrections |
+| Random | Compare, Step, Start at Level | The identification: each control's and limit channel's response to the drive | The pre-run checks, the limits, the control loop and its corrections |
+| Mixed Mode | Compare, Step, Start at Level | The random part's identification, on the floor's lines | How the tones and narrowbands come in and are controlled: each tone's first drive is read from the response in force, as before |
+| TWR | Compare, Step | The identification behind the first drive | The plays, the corrections, the gate and the level schedule |
+
+In Random, Mixed Mode and TWR a model replaces an identification on the simulator only. On a hardware
+station those three compare with a model and store one.
+
 ### Versions
 
 A **minor** version only adds: optional members and arrays, none of which changes the meaning of
@@ -817,7 +872,7 @@ one file for each measurement, named by a digest of the run that measured it (`p
 and the SHA-256 of `model.bin`. Models with one `content_hash` have a file in common, and so has the same
 identification stored with other words about the article. The file has each hold with its ledger entry,
 the folder and the run it was raised on and the station's channels that run used, and each
-acknowledgment with who gave it, the reason, the folder and the run. A hold of a Model Finder run has
+acknowledgment with the name the person typed and their seat, the reason, the folder and the run. A hold of a Model Finder run has
 no measurement yet, so it has a file by its run, on that run's channels. The register also has the folders that a run
 was armed with and has not gone on from, so that a hold only the ledger could take is found later.
 
@@ -857,7 +912,9 @@ the register cannot be written, the ledger alone has it. The service tries again
 shut down, and the hold is entered in the register at the
 next load of any stored model on that setup, also after a restart. While the register cannot be
 written, the service starts nothing from any stored model, since it could not keep a hold: it writes a file there
-and reads it back before each start. A register
+and reads it back before each start. A hold that
+neither file could take is kept for as long as the service runs, and until it is written the service
+arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A register
 that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
 another name when the new one is started.
 
@@ -872,8 +929,10 @@ Each entry:
 | `run` | object | yes | The `run_uid` and `test` of the run the check belonged to |
 | `checked` | object | yes | What was checked: `unit_serial`, absent when not known, and `setup_sha256` (below). Both are of the unit and setup in the check and not copied from the model |
 | `declared_by` | string | no | Who declared the setup untouched |
-| `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since), `other_unit` or `partial` (a gauge moved, added or missing) |
+| `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since, or a setup that is not the model's), `other_unit` or `partial` (a gauge moved, added or missing) |
 | `drive_rms_v` | list | no | Each drive's rms as played, in the model's drive order |
+| `drive_peak_v` | list | no | The largest value of each drive as played, in the same order |
+| `gauge_peaks` | list | no | The largest value each gauge read: `channel` in the model, `unit` and `peak`. A gauge the model does not hold is left out |
 | `overall_db` | number | no | The level reached, as `reached.overall_db` |
 | `time_at_level_s` | number | no | Seconds the check drove the article, at the reference level's response spectrum. An `opening_repeat` or `closing` entry repeats a time the model already counts |
 | `reading` | reading | when judged or compared | The Reading, above |
@@ -888,7 +947,9 @@ Each entry:
 `channels` and `station`, stated for the setup that was checked exactly as `identity.setup` states
 them. Two entries with one value were made on one setup; the model's own is found the same way.
 
-`setup` is `same` only when `unit_serial` is the model's. The checks a run makes on its own model
+`setup` is `same` only when `unit_serial` is the model's. A gauge that is a `limit` in one and a
+`monitor` in the other does not make it another setup, since nobody touched it: a Model Finder run's limit
+gauge is a monitor in most tests' channel tables. A gauge that is a `control` in only one of them does. The checks a run makes on its own model
 (`opening_repeat`, `closing`) are `same` even when neither has a serial number.
 
 | `verdict` | Meaning |
@@ -897,7 +958,7 @@ them. Two entries with one value were made on one setup; the model's own is foun
 | `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
+| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A
@@ -920,12 +981,13 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
 | `over_prediction` | That gauge or its setup: it read far over what the model predicts, so the check's signal was ended early. There is no reading, the verdict is `not_judged_setup`, `gain_change_db` is how far over it read and `note` has the figures |
+| `limit_reached` | A response reached a limit or the abort line of the test during the burst, or a protection ended the run there. The burst was ended at once |
 
-Five findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
+Six findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
 `worst_gauge.value` is above `changed_above`, a resonance appeared or went, `sorting` has a
-`common_gain`, a `one_gauge` or an `over_prediction`. A reading that would be `changed` on the model's own
-setup always has one of the first two.
+`common_gain`, a `one_gauge`, an `over_prediction` or a `limit_reached`. A reading that would be
+`changed` on the model's own setup always has one of the first two.
 
 `extent` has a `kind`, the narrowest of these that holds all of the change:
 
@@ -945,7 +1007,7 @@ result), `person` and `note`:
 | `recorded` | Nothing beyond this entry |
 | `model_used` | The test used the model |
 | `ladder_run` | The test ran its own level ladder |
-| `burst_refresh` | One louder burst was measured in place of the model |
+| `burst_refresh` | The burst was kept beside the model as its refresh, `child_model` ("Refreshes") |
 | `burst_repeated` | The check was run again; the repeat has its own entry |
 | `stopped_for_person` | The run stopped for a person |
 | `accepted_by_person` | A person let the run go on: `person` and `note`, the reason, are required |
@@ -960,9 +1022,42 @@ early, or after a comparison, is in the service's register alone, which closes t
 over it and the next under it. It counts on any unit, because a serial number is only what somebody
 stated. The next test that would use the model holds for a person too.
 
+**An open hold** is a `stopped_for_person` entry with one of those four findings or `over_prediction`, or of a
+check after a test that could be compared, or with a `child_model` (the refresh it changed from), and no later
+`accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
+over it and the next under it. It counts on any unit, because a serial number is only what somebody
+stated. The next test that would use the model holds for a person too.
+
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the
 model has not been checked and has no verdict, which a reader does not take for `current`.
+
+### Refreshes
+
+A check after a test may read a small difference, called a drift. It does not say whether the difference
+lasts or the article is still recovering from the test. The burst is then kept as a
+**refresh**: a model of its own in the folder `<model>-after-<run_uid>`, with `made_by` `refreshed`
+and the hash of the model that was measured in `parent_model`, never that of another refresh. The
+`burst_refresh` entry in the ledger of the measured model names it. The measured model and its levels
+are not written again, and there is one ledger, the measured model's.
+
+A test loads the measured model. It starts from the newest refresh that covers the test and reads
+each check twice, with the same gates:
+
+1. **Against the measurement.** This is the entry's `reading` and `verdict`. When it is Changed, or
+   would be on the model's own setup, or raises an alarm, or could not be judged, it is the reading
+   the run goes by.
+2. **Against the newest refresh.** Otherwise the run goes by this one: it says what is new. A drift
+   from it makes the next refresh, and a change from it stops for a person. The entry's `note` gives
+   both words.
+
+So a walk of small steps, each of them a drift from the refresh before it, reads Changed when the
+departure from the measurement passes `changed_above`, and waits for a person. A refresh loaded by
+itself is refused: the measurement would be out of sight. What a person stores as a model from a
+test's own identification is a new measurement and starts again.
+
+`hertzforge_article_model::refresh` finds a model's refreshes from its ledger, and
+`hold::Reading::by_both` is the rule above.
 
 ## Reading the Page
 

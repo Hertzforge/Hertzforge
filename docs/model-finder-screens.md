@@ -136,7 +136,8 @@ run waits.
 
 The card says what happened and what changed, and offers only what the service allows from there.
 **Continue** goes on, and the card says to what. **End the Climb** goes to the closing survey and
-stores what was measured. Each needs a reason, which is kept in the record with the name of the seat. An agent
+stores what was measured. Each needs your name and a reason. Type your own name each time: a seat may be shared, so its
+name does not do. Both are kept in the record and in the service's register of holds, with the name of the seat. An agent
 cannot release a hold. Stop ends the run where it is. The clock goes on through a hold.
 
 | The Hold | What Continue Does |
@@ -240,7 +241,7 @@ and compares the others. Check the gauge before you trust the reading.
 
 While the last reading is not Unchanged, a finished run offers **Survey Again**. It plays one low-level
 survey and compares it with the opening one. The card says beforehand its level, its time and what the
-article will have seen, and the drives come on as soon as you press it. Stop and Abort work as in the
+article will have seen. Type your name, which is kept with the survey. The drives come on as soon as you press it. Stop and Abort work as in the
 run. Only a person in control may press it.
 
 ![A run that read different at its end, and three surveys taken again: stopped, still different, and back](screenshots/model-finder-survey-again-light.png)
@@ -253,7 +254,7 @@ change. Its page and its report show the same readings once you press Show the M
 
 The control service keeps every open hold in a register, in the folder `model_holds` of its data folder (under `simulate` there, with the simulator). While it cannot
 write there, Arm, Start, a hold's release and Survey Again are refused as **The Register of Holds Cannot Be Written**, since a hold that is not kept would not be met.
-So is a start from a stored model in MIMO Random, in Step or at a level. Nothing is played by a request that is refused, and an armed run stays armed: press Start again once the folder can be written.
+So is a start from a stored model in Random, Mixed Mode, TWR or MIMO Random, in Step or at a level. Nothing is played by a request that is refused, and an armed run stays armed: press Start again once the folder can be written.
 A run that raised a hold then ends with **A Hold Stays Open and Could Not Be Recorded**. Check that the disk is there and has
 room, and that the folder may be written. Leave the control service running until then: it tries to write the hold every
 two seconds, and loses it when it is closed before.

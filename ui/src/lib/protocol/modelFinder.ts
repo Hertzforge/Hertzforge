@@ -297,7 +297,10 @@ export interface FinderRelease {
 	asked_db: number | null;
 	action: FinderReleaseAction;
 	reason: string;
+	/** The name the person typed. */
 	by: string;
+	/** The seat they gave it from. */
+	seat: string;
 	at_unix: number;
 }
 
@@ -332,7 +335,10 @@ export interface FinderSurveyAgain extends FinderReading {
 	since_run_s: number;
 	time_s: number;
 	ceiling_s: number;
+	/** The name the person typed who asked for it. */
 	by: string;
+	/** The seat they asked from. */
+	seat: string;
 }
 
 export interface FinderClosing extends FinderReading {

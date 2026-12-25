@@ -185,10 +185,13 @@ pub(crate) struct Records {
     /// The random part's gain (level times its ramp) that produced each
     /// response sample (read `lag` frames back).
     pub(crate) gain: Vec<f64>,
-    /// The random part as played, identification only.
+    /// The random part as played during the identification; the whole drive as played
+    /// while [`MixedProcessStep::keep_drive`] is on.
     pub(crate) drive: Vec<f64>,
     /// Raw samples per limit channel.
     pub(crate) limits: Vec<Vec<f64>>,
+    /// Each other monitor, while an identification or a check burst plays.
+    pub(crate) monitors: Vec<Vec<f64>>,
     /// The random part's sum of squares and count, as played.
     pub(crate) rand_sumsq: f64,
     pub(crate) rand_n: u64,
@@ -211,6 +214,8 @@ pub(crate) struct MixedProcessStep {
     /// The random part, synthesized ahead, at full level and full ramp.
     pub(crate) ring: VecDeque<f64>,
     pub(crate) underruns: u64,
+    /// Keep the drive of a run, for a start at level to compare the response with.
+    pub(crate) keep_drive: bool,
     pub(crate) bank: ToneBank,
     pub(crate) tones: Vec<ToneCtl>,
     pub(crate) clock: PartClock,
@@ -256,6 +261,8 @@ pub(crate) struct MixedProcessStep {
     pub(crate) overloads: Vec<u32>,
     /// Limit channels' places in the input frame.
     pub(crate) lim_slots: Vec<usize>,
+    /// The same of the monitors that are neither controls nor limits.
+    pub(crate) mon_slots: Vec<usize>,
     /// Per input slot (as `overload`): the sum of squares and the frames read
     /// since the last rms, and the last rms over a half second.
     in_sq: Vec<f64>,
@@ -296,6 +303,7 @@ impl MixedProcessStep {
             mode: StepMode::Silent,
             ring: VecDeque::with_capacity(capacity * 4),
             underruns: 0,
+            keep_drive: false,
             bank: ToneBank::new(fs, &[], n_ctrl, cfg.tracking_hz, 0),
             tones: Vec::new(),
             clock,
@@ -332,6 +340,7 @@ impl MixedProcessStep {
             overload: Vec::new(),
             overloads: Vec::with_capacity(64),
             lim_slots: Vec::new(),
+            mon_slots: Vec::new(),
             in_sq: Vec::new(),
             in_frames: 0,
             input_rms: Vec::new(),
@@ -909,7 +918,11 @@ impl ProcessStep for MixedProcessStep {
                 let rand_part = r * rg * lev;
                 self.records.rand_sumsq += rand_part * rand_part;
                 self.records.rand_n += 1;
-                let tones = self.bank.drive_frame(lev);
+                // Noise alone: a burst after a run finds the run's tones still installed.
+                let tones = match self.mode {
+                    StepMode::Identify => 0.0,
+                    _ => self.bank.drive_frame(lev),
+                };
                 self.gain_ring[self.gain_head] = rg * lev;
                 self.gain_head = (self.gain_head + 1) % w;
                 let ab = self.abort_ramp.next();
@@ -930,7 +943,11 @@ impl ProcessStep for MixedProcessStep {
                 if x.abs() > self.ceiling_vpk {
                     self.records.clamped += 1;
                 }
-                x.clamp(-self.ceiling_vpk, self.ceiling_vpk)
+                let x = x.clamp(-self.ceiling_vpk, self.ceiling_vpk);
+                if self.keep_drive && self.mode == StepMode::Run {
+                    self.records.drive.push(x);
+                }
+                x
             };
             drive_out.push(x as f32);
             for _ in 1..self.out_channels {
@@ -948,6 +965,11 @@ impl ProcessStep for MixedProcessStep {
                 for (l, &slot) in self.lim_slots.iter().enumerate() {
                     let v = input.get(base + slot).copied().unwrap_or(0.0) as f64;
                     self.records.limits[l].push(v);
+                }
+                if self.mode == StepMode::Identify {
+                    for (rec, &slot) in self.records.monitors.iter_mut().zip(&self.mon_slots) {
+                        rec.push(input.get(base + slot).copied().unwrap_or(0.0) as f64);
+                    }
                 }
                 self.bank
                     .track_frame(&self.in_scratch, &mut self.res_scratch);

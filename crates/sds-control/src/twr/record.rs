@@ -20,7 +20,7 @@ use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
 use crate::record::outcome::{round, Judged, Outcome, Verdicts};
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
-use crate::shock::record::StationFacts;
+use crate::shock::record::{IdentRecord, StationFacts};
 use crate::table::unit_name;
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable};
 use hertzforge_twr::schedule::GateFailPolicy;
@@ -49,6 +49,8 @@ pub struct ArmFacts<'a> {
     pub law: Value,
     pub armed_unix: f64,
     pub utc_offset_s: Option<i64>,
+    /// The stored model the run was given.
+    pub model: Option<Value>,
     /// `None` when the streams are recorded; otherwise why not.
     pub streams_off: Option<String>,
 }
@@ -85,7 +87,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
         .get("plays_target")
         .cloned()
         .unwrap_or(Value::Null);
-    json!({
+    let mut setup = json!({
         "config": cfg.raw,
         "resolved": {
             "reference": {
@@ -177,7 +179,11 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "verdict": f.feasibility.0,
             "message": f.feasibility.1,
         },
-    })
+    });
+    if let Some(model) = &f.model {
+        setup["model"] = model.clone();
+    }
+    setup
 }
 
 fn stream_channel(c: &Channel) -> Value {
@@ -345,7 +351,35 @@ pub fn shot_label(play: Option<&PlayFacts<'_>>, pre_frames: usize) -> Map<String
     m
 }
 
+/// What a shot of a check burst was: which of its plays, from 0.
+pub fn burst_shot_label(part: usize) -> Map<String, Value> {
+    let mut m = shot_label(None, 0);
+    m.insert("what".into(), Value::from("check_burst"));
+    m.insert("part".into(), Value::from(part));
+    m
+}
+
 // ---- results ----------------------------------------------------------------------
+
+/// The identification's results: measured by this run, or the stored model `held_model`
+/// it holds in their place.
+pub fn identification_results(
+    id: &IdentRecord,
+    table: &ChannelTable,
+    held_model: Option<&str>,
+) -> Vec<Described> {
+    let mut results = crate::shock::record::identification_results(id, table);
+    if let Some(hash) = held_model {
+        for (_, facts, _) in &mut results {
+            facts.insert("held_model".into(), Value::from(hash));
+            if let Some(Value::String(words)) = facts.get_mut("description") {
+                *words =
+                    words.replacen("identification:", "the stored model held for this run:", 1);
+            }
+        }
+    }
+    results
+}
 
 fn f64s(name: &str, shape: Vec<usize>, unit: &str, values: Vec<f64>) -> ResultArray {
     ResultArray {

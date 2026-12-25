@@ -3,8 +3,8 @@
 //! sim-1 (the survey against the station's own response, the peak at a mode, station
 //! time, the intents' frames), sim-2 (steering's clamps and refusals), sim-3 (an
 //! observer's abort and steer), sim-4 (a level verb during the stop), sim-5 (the
-//! controller lost; a shutdown), sim-7 (an accel limit) and sim-8 (the exclusion with a
-//! simulation run, both ways). Judged on the service's own stamps.
+//! controller lost; a shutdown), sim-7 (an accel limit), sim-8 (the exclusion with a
+//! simulation run, both ways) and sim-9 (an input overload). Judged on the service's own stamps.
 
 mod support;
 
@@ -15,6 +15,7 @@ use sds_control::station::{FixedScanner, SIM_RESONANCES};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use support::schema::Schema;
 use support::{assert_sent_by, options, serve, Client};
 
 const LONG: Duration = Duration::from_secs(30);
@@ -359,6 +360,33 @@ async fn explorer_sim_7_an_accel_limit_aborts_by_the_watchdog() {
     assert_eq!(trip["axis"], "accel");
     assert_eq!(trip["channel"], 1);
     assert!(trip["value"].as_f64().unwrap() >= 0.15);
+}
+
+/// An input at the end of its range ends the run by its own name.
+#[tokio::test]
+async fn explorer_sim_9_an_input_overload_aborts_by_name() {
+    let mut r = rig(Duration::from_secs(30), None, config(4.0, 240.0)).await;
+    let table = r.c.ok("channels.get", json!({})).await;
+    let mut rows = table["channels"].clone();
+    rows[0]["range_max"] = json!(0.15);
+    let set = json!({"revision": table["revision"], "channels": rows});
+    r.c.ok("channels.set", set).await;
+    let config = json!({"config": config(4.0, 240.0)});
+    r.c.ok("explorer.configure", config).await;
+    r.c.ok("explorer.start", json!({})).await;
+    r.c.ok("explorer.steer", json!({"vpk": 0.5})).await;
+    let end = state_is(&mut r.c, "the trip", |d| d["state"] == "finished").await;
+    Schema::load().assert_valid(&end, Some("explorerState"));
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    let message = end["end"]["message"].as_str().unwrap();
+    assert!(message.starts_with("Input overload on channel 1"), "{end}");
+    let trip = &end["end"]["trip"];
+    assert_eq!(trip["kind"], "input_overload", "{end}");
+    assert_eq!(
+        (&trip["channel"], &trip["limit"]),
+        (&json!(1), &json!(0.147))
+    );
+    assert!(trip["value"].as_f64().unwrap() >= 0.147, "{end}");
 }
 
 #[tokio::test]

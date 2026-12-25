@@ -7,8 +7,8 @@
 	 */
 	import { untrack } from 'svelte';
 	import FinderMark from '$lib/acquire/modelfinder/FinderMark.svelte';
-	import MimoModelMark from '$lib/acquire/mimo/MimoModelMark.svelte';
-	import { VERDICT_WORDS } from '$lib/acquire/mimo/mimoModel';
+	import ModelMark from '$lib/acquire/model/ModelMark.svelte';
+	import { VERDICT_WORDS } from '$lib/acquire/model/model';
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { markerSvgPath } from '$lib/viz/paneDraw';
@@ -89,7 +89,7 @@
 			<h3>{name}</h3>
 			{#if summary}
 				{#if summary.provenance.source === 'SIM'}<span class="tag">SIM</span>{/if}
-				{#if parts?.timeline?.verdict}<span data-testid="model-verdict"><MimoModelMark mark={VERDICT_WORDS[parts.timeline.verdict]?.mark ?? 'unknown'} word={parts.timeline.verdict_words ?? ''} /></span>{/if}
+				{#if parts?.timeline?.verdict}<span data-testid="model-verdict"><ModelMark mark={VERDICT_WORDS[parts.timeline.verdict]?.mark ?? 'unknown'} word={parts.timeline.verdict_words ?? ''} /></span>{/if}
 			{/if}
 			{#if summary && onreport}<button class="btn sm report" data-testid="model-report" title="Make this model's report, to print or save" onclick={onreport}>Report</button>{/if}
 			{#if onclose}<button class="btn ghost icon sm close" data-testid="selection-clear" onclick={onclose} aria-label="Clear the selection" title="Clear the selection"><Icon name="close" size={14} /></button>{/if}
@@ -106,7 +106,7 @@
 
 	{#if store.object === name && store.refused}
 		<div class="refused" role="alert" data-testid="model-refused">
-			<MimoModelMark mark="fail" word="Refused" />
+			<ModelMark mark="fail" word="Refused" />
 			<p>This model cannot be trusted as it stands, so nothing it holds is shown.</p>
 			<p class="mono">{store.refused}</p>
 		</div>
@@ -123,7 +123,7 @@
 			<section class="card" class:warned={climb.abrupt.length > 0} aria-label="How the climb went" data-testid="model-climb" data-abrupt={climb.abrupt.length}>
 				<h4>How the Climb Went</h4>
 				{#if climb.abrupt.length}
-					<MimoModelMark mark="fail" word={climb.abrupt.length === 1 ? 'The Response Jumped at One Level' : `The Response Jumped at ${climb.abrupt.length} Levels`} />
+					<ModelMark mark="fail" word={climb.abrupt.length === 1 ? 'The Response Jumped at One Level' : `The Response Jumped at ${climb.abrupt.length} Levels`} />
 					<p class="say strong">{climb.abrupt_words}</p>
 				{/if}
 				<p class="say">{climb.ended_words}</p>

@@ -2,6 +2,7 @@
 //! "MIMO Random" and "Control Laws"): a MIMO setup and its run beside the Random
 //! slot, under the same run exclusion and the same controller rules.
 
+use super::stored_model_methods::signed;
 use super::{Conn, Feed, Out, Service, DATA_SLACK, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
@@ -268,7 +269,7 @@ impl Service {
                     "A simulation is running; stop it first.",
                 ));
             }
-            inner.table.arm_gate()?;
+            self.drive_gate(&inner)?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -592,13 +593,20 @@ impl Service {
             })?
             .to_owned();
         let run = self.controlled_mimo(conn).await?;
-        let ctx = self.model_context(conn, &run.id).await;
-        let (params, held) = (params.clone(), run.clone());
+        let mut ctx = self.model_context(conn, &run.id).await;
+        let (mut params, held) = (params.clone(), run.clone());
+        // Whoever declares the setup untouched answers for the checks that follow, and for a
+        // refresh that one of them stores.
+        if load && params.get("untouched").is_some_and(|v| !v.is_null()) {
+            ctx.by = signed(&params, ctx.by)?.to_string();
+        }
+        params.remove("operator");
         let model = tokio::task::spawn_blocking(move || {
             if load {
                 held.with(|d| d.load_model(&params, &ctx))
             } else {
                 let p = std::path::PathBuf::from(&path);
+                crate::mimo::model::full_path(&p)?;
                 held.with(|d| d.store_model(&p, &params, &ctx.by))
             }
         })
@@ -688,7 +696,7 @@ impl Service {
             })?
             .to_owned();
         let run = self.controlled_mimo(conn).await?;
-        let by = self.sender(conn).await;
+        let by = signed(params, self.sender(conn).await)?;
         run.with(|d| d.acknowledge_model(&reason, &by))?;
         Ok(run.status().1)
     }

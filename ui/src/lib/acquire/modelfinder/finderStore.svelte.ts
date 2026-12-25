@@ -301,8 +301,8 @@ export class ModelFinderStore {
 		return finderPrimary(this.verbContext);
 	}
 
-	holdAction(action: FinderReleaseAction, reason: string): ActionState {
-		return releaseAction(this.verbContext, action, reason);
+	holdAction(action: FinderReleaseAction, reason: string, operator: string): ActionState {
+		return releaseAction(this.verbContext, action, reason, operator);
 	}
 
 	/** Whether a person may survey the finished run's article again, and why not. */
@@ -811,16 +811,16 @@ export class ModelFinderStore {
 		return ok;
 	}
 
-	/** A person's word at a hold, with the reason kept in the record. */
-	releaseHold(action: FinderReleaseAction, reason: string): Promise<boolean> {
-		if (!this.holdAction(action, reason).enabled) return Promise.resolve(false);
-		return this.verb(action === 'continue' ? 'Continue' : 'End the Climb', 'model_finder.release', { action, reason: reason.trim() });
+	/** A person's word at a hold, with their name and the reason kept in the record. */
+	releaseHold(action: FinderReleaseAction, reason: string, operator: string): Promise<boolean> {
+		if (!this.holdAction(action, reason, operator).enabled) return Promise.resolve(false);
+		return this.verb(action === 'continue' ? 'Continue' : 'End the Climb', 'model_finder.release', { action, reason: reason.trim(), operator: operator.trim() });
 	}
 
-	/** One more low-level survey of the finished run's article, compared with the opening one. The drives come on at once. */
-	surveyAgain(): Promise<boolean> {
-		if (!this.again.enabled) return Promise.resolve(false);
-		return this.verb('Survey Again', 'model_finder.survey_again');
+	/** One more low-level survey of the finished run's article, compared with the opening one, asked for by the person who typed their name. The drives come on at once. */
+	surveyAgain(operator: string): Promise<boolean> {
+		if (!this.again.enabled || !operator.trim()) return Promise.resolve(false);
+		return this.verb('Survey Again', 'model_finder.survey_again', { operator: operator.trim() });
 	}
 
 	/** Turn a protection off or on again: a person's act, with a reason. */

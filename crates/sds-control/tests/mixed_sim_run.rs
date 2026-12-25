@@ -274,6 +274,45 @@ async fn an_abort_ends_operator_abort_without_the_ramp() {
     assert!(end["end"]["ramp_s"].is_null(), "{end}");
 }
 
+/// Start a run whose control channel is `control`, and give its end: it never reaches
+/// the review.
+async fn end_while_identifying(control: Value) -> Value {
+    let addr = serve(service(Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [control, row(2, "drive", "Shaker")]}),
+    )
+    .await;
+    let cfg = config(vec![floor(), tone("t1", 160.0, 0.5)], auto(5.0));
+    c.ok("mixed.configure", json!({"config": cfg})).await;
+    c.ok("mixed.start", json!({})).await;
+    let end = wait_state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    end["end"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_kinematic_stop_while_identifying_names_its_trip() {
+    let mut control = row(1, "control", "Control");
+    control["abort"]["velocity_ips"] = json!(0.001);
+    let end = end_while_identifying(control).await;
+    assert_eq!(end["trip"]["kind"], "kinematic", "{end}");
+    assert_eq!(end["trip"]["channel"], 1, "{end}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_input_overload_while_identifying_ends_as_the_overload() {
+    let mut control = row(1, "control", "Control");
+    control["range_max"] = json!(0.02);
+    let end = end_while_identifying(control).await;
+    assert_eq!(end["trip"]["kind"], "overload", "{end}");
+    assert_eq!(end["trip"]["channel"], 1, "{end}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
     let addr = serve(service(Duration::from_secs(30))).await;

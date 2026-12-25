@@ -277,7 +277,8 @@ async fn an_abrupt_change_holds_the_run_until_a_person_releases_it() {
             json!({"to": AGENT, "level": 3, "scope": "until_taken_back", "stop_on": []}),
         )
         .await;
-    let release = json!({"action": "continue", "reason": "The step is understood"});
+    let release =
+        json!({"action": "continue", "reason": "The step is understood", "operator": "A. Person"});
     let e = b
         .agent
         .refused("model_finder.release", release.clone())
@@ -295,10 +296,17 @@ async fn an_abrupt_change_holds_the_run_until_a_person_releases_it() {
         .person
         .refused(
             "model_finder.release",
-            json!({"action": "continue", "reason": " "}),
+            json!({"action": "continue", "reason": " ", "operator": "A. Person"}),
         )
         .await;
     assert_eq!(e["reason"], "bad_params", "{e}");
+    // And who gives it: a seat's name does not do, nor one that does not show.
+    for name in [json!(null), json!(" "), json!("\u{200b}")] {
+        let mut unsigned = release.clone();
+        unsigned["operator"] = name;
+        let e = b.person.refused("model_finder.release", unsigned).await;
+        assert_eq!(e["reason"], "no_name", "{e}");
+    }
     assert_events(&b, &schema);
     b.person.events.clear();
     b.person.ok("model_finder.release", release).await;
@@ -312,8 +320,11 @@ async fn an_abrupt_change_holds_the_run_until_a_person_releases_it() {
         .iter()
         .find(|e| e["data"]["release"] == "continue")
         .unwrap();
-    assert_eq!(r["data"]["by"], SHELL);
+    assert_eq!(r["data"]["by"], "A. Person");
+    assert_eq!(r["data"]["seat"], SHELL);
     assert_eq!(r["data"]["reason"], "The step is understood");
+    assert_eq!(state["released"][0]["by"], "A. Person");
+    assert_eq!(state["released"][0]["seat"], SHELL);
     assert_events(&b, &schema);
 }
 
@@ -332,7 +343,7 @@ async fn a_burst_over_its_limit_is_cut_and_a_lower_one_is_tried() {
     let held = b.until("the hold", |s| s["state"] == "held").await;
     assert_eq!(held["hold"]["what"], "abrupt", "{}", held["hold"]);
     b.person.events.clear();
-    let go = json!({"action": "continue", "reason": "To see a cut"});
+    let go = json!({"action": "continue", "reason": "To see a cut", "operator": "A. Person"});
     b.person.ok("model_finder.release", go).await;
     let end = b.until("the end", |s| s["state"] == "finished").await;
     let bursts = end["bursts"].as_array().unwrap();
@@ -400,12 +411,15 @@ async fn a_person_ends_the_climb_at_a_hold() {
     b.person
         .ok(
             "model_finder.release",
-            json!({"action": "end_climb", "reason": "High enough"}),
+            json!({"action": "end_climb", "reason": "High enough", "operator": "A. Person"}),
         )
         .await;
     let end = b.until("the end", |s| s["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "climb_ended", "{}", end["end"]);
-    assert_eq!(end["end"]["by"], SHELL);
+    // The name they gave, with the seat it came from beside it on the hold.
+    assert_eq!(end["end"]["by"], "A. Person");
+    assert_eq!(end["released"][0]["by"], "A. Person", "{}", end["released"]);
+    assert_eq!(end["released"][0]["seat"], SHELL, "{}", end["released"]);
     assert_eq!(end["bursts"], held["bursts"]);
     assert_eq!(end["surveys"].as_array().unwrap().len(), 3);
     assert!(end["model"]["content_hash"].is_string(), "{end}");
@@ -558,7 +572,10 @@ async fn a_person_surveys_a_finished_run_again() {
         .await;
     let e = b
         .person
-        .refused("model_finder.survey_again", json!({}))
+        .refused(
+            "model_finder.survey_again",
+            json!({"operator": "A. Person"}),
+        )
         .await;
     assert_eq!(e["reason"], "wrong_state", "{e}");
     b.started().await;
@@ -568,7 +585,18 @@ async fn a_person_surveys_a_finished_run_again() {
     assert_eq!(was["size"], "drifted");
     assert_eq!(was["may_survey_again"], true);
 
-    let begun = b.person.ok("model_finder.survey_again", json!({})).await;
+    let e = b
+        .person
+        .refused("model_finder.survey_again", json!({}))
+        .await;
+    assert_eq!(e["reason"], "no_name", "{e}");
+    let begun = b
+        .person
+        .ok(
+            "model_finder.survey_again",
+            json!({"operator": "A. Person"}),
+        )
+        .await;
     assert_eq!(begun["state"], "running", "{begun}");
     assert_eq!(begun["part"], "survey_again");
     let again = b
@@ -580,12 +608,16 @@ async fn a_person_surveys_a_finished_run_again() {
     assert_eq!(now["verdict"], "came_back", "{now}");
     assert_eq!(now["original"]["verdict"], "coming_back");
     assert_eq!(now["original"]["message"], was["message"]);
-    assert_eq!(now["again"][0]["by"], SHELL);
+    assert_eq!(now["again"][0]["by"], "A. Person");
+    assert_eq!(now["again"][0]["seat"], SHELL);
     assert_eq!(again["end"], end["end"]);
     assert_eq!(again["surveys"][3]["part"], "survey_again");
     let e = b
         .person
-        .refused("model_finder.survey_again", json!({}))
+        .refused(
+            "model_finder.survey_again",
+            json!({"operator": "A. Person"}),
+        )
         .await;
     assert_eq!(e["reason"], "nothing_to_survey", "{e}");
     assert_events(&b, &schema);

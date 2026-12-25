@@ -190,7 +190,7 @@ async fn a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person() {
     b.person
         .ok(
             "model_finder.release",
-            json!({"action": "continue", "reason": "Look at the gauge"}),
+            json!({"action": "continue", "reason": "Look at the gauge", "operator": "A. Person"}),
         )
         .await;
     let v = b.until("the end", |s| s["state"] == "finished").await;
@@ -216,7 +216,7 @@ async fn a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named() {
     b.person
         .ok(
             "model_finder.release",
-            json!({"action": "end_climb", "reason": "High enough"}),
+            json!({"action": "end_climb", "reason": "High enough", "operator": "A. Person"}),
         )
         .await;
     let v = b.until("the end", |s| s["state"] == "finished").await;
@@ -243,7 +243,12 @@ async fn a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named() {
     // Put back on, a survey taken again counts it.
     assert_eq!(c["may_survey_again"], true);
     off.store(false, std::sync::atomic::Ordering::SeqCst);
-    b.person.ok("model_finder.survey_again", json!({})).await;
+    b.person
+        .ok(
+            "model_finder.survey_again",
+            json!({"operator": "A. Person"}),
+        )
+        .await;
     let v = b
         .until("the survey's end", |s| {
             s["state"] == "finished" && s["closing"]["again"][0].is_object()
@@ -269,7 +274,7 @@ async fn louder_after_the_climb(title: &str, folder: &str, gain: f32) -> Bench {
     b.started().await;
     b.until("the hold", |s| s["state"] == "held").await;
     on.store(true, std::sync::atomic::Ordering::SeqCst);
-    let end = json!({"action": "end_climb", "reason": "High enough"});
+    let end = json!({"action": "end_climb", "reason": "High enough", "operator": "A. Person"});
     b.person.ok("model_finder.release", end).await;
     b
 }

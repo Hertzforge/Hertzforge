@@ -30,10 +30,12 @@
 pub mod delegated;
 pub mod discovery;
 pub mod iepe_settle;
+pub mod input_range;
 pub mod stream;
 pub mod teds;
 
 pub use discovery::{DiscoveredChannel, DiscoveredDevice};
+pub use input_range::{InputOverload, InputRanges};
 pub use stream::{play_block_wise, BlockPlay, StreamError};
 pub use teds::Teds;
 

@@ -35,7 +35,7 @@ const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+
 /** A store reduced to what the panels read. */
 function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	const c = ctx({ run: now, setup: 'applied' });
-	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
+	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string, n: string) => releaseAction(c, a, r, n), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
 
 describe('what the end of a run broke off', () => {
@@ -345,7 +345,7 @@ describe('the panels', () => {
 	const clean: FinderRun = { ...DONE, released: [], progress: { ...DONE.progress, levels_done: DONE.progress.levels_planned }, end: { ...DONE.end!, outcome: 'completed', reason: null, message: 'Every level was measured.' }, closing: { ...DONE.closing!, verdict: 'current', label: 'Unchanged by This Run', message: 'The closing survey matches the opening one.' } };
 
 	it('never end a run let past an abrupt step as a plain Completed: each release, by whom, why and what it means', () => {
-		const release = { hold: 'abrupt' as const, asked_db: -6, action: 'continue' as const, reason: 'Go on', by: 'A. Operator', at_unix: 1 };
+		const release = { hold: 'abrupt' as const, asked_db: -6, action: 'continue' as const, reason: 'Go on', by: 'A. Operator', seat: 'Shell', at_unix: 1 };
 		const one = card({ ...clean, released: [release] });
 		expect(one).toContain('Completed, After 1 Hold Was Released');
 		expect(one).toContain('At -6 dB the run held because the step was abrupt. A. Operator let it go on: Go on.');

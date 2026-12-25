@@ -17,6 +17,9 @@
 	import PageTabs from './screen/PageTabs.svelte';
 	import type { PlotPanel } from './screen/screen.svelte';
 	import type { CardKind } from './screen/types';
+	import ModelBanner from './model/ModelBanner.svelte';
+	import ModelPage from './model/ModelPage.svelte';
+	import ModelRun from './model/ModelRun.svelte';
 	import PreRunChecks from './PreRunChecks.svelte';
 	import RunVerbs from './RunVerbs.svelte';
 	import type { AcquireState } from './store.svelte';
@@ -42,10 +45,12 @@
 	let { acq, display, onpopout, onoverride = () => {}, abortKeys, compact = false, opener = null }: Props = $props();
 
 	const run = $derived(acq.run);
-	const f = $derived(acq.frame);
+	/** The last loop's numbers are not the check burst's: nothing is read out while it holds or plays. */
+	const f = $derived(acq.model.playing || acq.model.holding ? null : acq.frame);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
 	const tone = $derived(end ? outcomeTone(end.outcome) : null);
-	const review = $derived(run?.state === 'review');
+	/** Holding with an identification to look at; a hold for a stored model's check is its own. */
+	const review = $derived(run?.state === 'review' && !acq.model.holding);
 	const gate = $derived([...acq.log].reverse().find((e) => e.kind === 'gate') ?? null);
 	const channelName = (i: number) => {
 		const c = f?.channels.find((x) => x.index === i);
@@ -117,6 +122,8 @@
 					{#if record && opener && !compact}<RunOpenActions {record} {opener} />{/if}
 				</div>
 			{/if}
+
+			<ModelRun model={acq.model} {compact} />
 
 			{#if review}
 				<div class="line hold" role="status" data-testid="review-hold">
@@ -192,7 +199,8 @@
 
 <div class="live" class:compact class:bottom={display.dock.side === 'bottom'} data-testid="live-view">
 	<div class="area">
-		<PageGrid screen={display} {card} channels={inputs} {empty} live={streaming} />
+		<ModelBanner model={acq.model} {compact} />
+		{#if acq.model.page && !compact}<ModelPage model={acq.model} />{:else}<PageGrid screen={display} {card} channels={inputs} {empty} live={streaming} />{/if}
 		<PageTabs screen={display} {onpopout} />
 	</div>
 	<Dock screen={display} {card} />

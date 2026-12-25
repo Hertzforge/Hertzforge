@@ -4,6 +4,7 @@
  "method": "model_finder.release",
  "params": {
   "action": "end_climb",
-  "reason": "The joint is to be looked at first."
+  "reason": "The joint is to be looked at first.",
+  "operator": "R. Example"
  }
 }

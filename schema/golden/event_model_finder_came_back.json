@@ -651,7 +651,8 @@
     "asked_db": -3.0,
     "action": "end_climb",
     "reason": "The bracket may have slipped",
-    "by": "Shell",
+    "by": "R. Example",
+    "seat": "Shell",
     "at_unix": 1700000199.0
    }
   ],
@@ -686,7 +687,8 @@
      "stage_db": 0.0,
      "time_s": 22.0,
      "ceiling_s": 0.25,
-     "by": "Shell"
+     "by": "R. Example",
+     "seat": "Shell"
     },
     {
      "label": "Came Back After 25 min",
@@ -699,7 +701,8 @@
      "since_run_s": 1500.0,
      "time_s": 22.0,
      "ceiling_s": 0.25,
-     "by": "Shell"
+     "by": "R. Example",
+     "seat": "Shell"
     }
    ],
    "may_survey_again": false,
@@ -738,7 +741,7 @@
    "reason": "ended_at_hold",
    "message": "The climb was ended at a hold.",
    "emergency_stop": false,
-   "by": "Shell",
+   "by": "R. Example",
    "at_unix": 1700000224.0,
    "stopped_at": null,
    "part": "closing_survey",

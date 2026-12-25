@@ -1012,10 +1012,17 @@ MODEL_IDENTITY = {
     'amplifier_gains': [{'channel': 3, 'setting': '80 %'}],
 }
 
+
+def _decided(value, center_hz, channel=None, by='value'):
+    """The number a verdict was decided on, and what it is of."""
+    return {'by': by, 'value': value, 'center_hz': center_hz, 'channel': channel}
+
+
 MODEL_LEDGER_ENTRY = {
     'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
     'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
     'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
+    'decided': _decided(0.0162, 500, 1),
 }
 
 #: What the ledger beside a model says of it.
@@ -1023,8 +1030,9 @@ MODEL_LEDGER = {
     'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
     'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
-             'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
-    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'problem': None,
+             'worst_third_octave': {'center_hz': 630, 'value': 0.31},
+             'decided': _decided(0.31, 630)},
+    'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'open_holds': [], 'problem': None,
     'not_recorded': None,
 }
 
@@ -1032,6 +1040,7 @@ MODEL_LEDGER = {
 MODEL_OPEN_HOLD = {
     **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
     'worst_third_octave': {'center_hz': 500, 'value': 0.199},
+    'decided': _decided(0.214, 500, 1),
     'why': 'the reading is over the upper gate',
     'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04', 'test': 'mimo_random',
     'folder': '/home/operator/hertzforge/models/bracket',
@@ -1041,11 +1050,36 @@ MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds unti
                     'acknowledges it with a reason, or stops it. Too few lines could be judged at '
                     'channel 2 (Control Y). Here, the reading is over the upper gate.')
 
+#: What a check costs beside the identification it takes the place of.
+MODEL_TIMES = {
+    'identification_s': 102, 'check_burst_s': 54, 'default_mode': 'step',
+    'message': 'This test identifies in about 102 s, and the check burst that takes its place in '
+               'step takes about 54 s. What step is for is a verdict on the test article before the '
+               'test: the run also holds for the check, so it may start no sooner.'}
+
+#: How loud that burst is, beside the test.
+MODEL_BURST = {
+    'seconds': 54, 'at_level_s': 46, 'drive_v': {'rms': 0.0455, 'peak': 0.241},
+    'drives': [{'channel': 5, 'rms': 0.0454, 'peak': 0.238},
+               {'channel': 6, 'rms': 0.0455, 'peak': 0.241}],
+    'capped_by': 'identification',
+    'channels': [
+        {'channel': 1, 'label': 'Control X', 'unit': 'g', 'burst': {'rms': 0.282, 'peak': 1.49},
+         'test': {'rms': 2.82, 'peak': 14.9}, 'rms_db': -20, 'peak_db': -20},
+        {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'burst': {'rms': 0.187, 'peak': 0.99},
+         'test': {'rms': 1.87, 'peak': 9.9}, 'rms_db': -20, 'peak_db': -20}],
+    'plays': None, 'above_test': False,
+    'message': 'The check burst drives the test article with random noise for about 54 s, 46 s of '
+               'it at its level. By the model that is 0.282 g rms and a peak of 1.49 g at channel '
+               '1 (Control X), the most of any channel against the test: -20.0 dB in rms and '
+               '-20.0 dB in peak against the test at full level.'}
+
 #: A model whose check read changed: the run holds for a person.
 MODEL_LOADED = {
     'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
     'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
-    'history': MODEL_LEDGER,
+    'history': MODEL_LEDGER, 'refresh': {'used': None, 'problem': None}, 'not_checked': [],
+    'time': MODEL_TIMES, 'burst': MODEL_BURST, 'playing': None,
     'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
     'outside': {
@@ -1057,7 +1091,7 @@ MODEL_LOADED = {
     'lines': {'known': 671, 'band': 671},
     'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
     'mode': 'start_at_level', 'held': True, 'check_after': True,
-    'declared_by': {'by': 'Shell (controller)', 'reason': 'Nothing was moved since the survey'},
+    'declared_by': {'by': 'R. Example', 'reason': 'Nothing was moved since the survey'},
     'identity': {
         'setup': 'same',
         'unit': {'part': 'unit', 'name': 'serial', 'outcome': 'same', 'model': 'SN 1',
@@ -1084,6 +1118,7 @@ MODEL_LOADED = {
             'significant_line_fraction': 0.857,
             'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': 0.214},
             'gauges_not_judged': [2]},
+        'decided': _decided(0.214, 500, 1),
         'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
         'sorting': [{'pattern': 'unsorted'},
                     {'pattern': 'gauge_not_judged', 'gauges': [{'channel': 2}]}],
@@ -1092,12 +1127,120 @@ MODEL_LOADED = {
         'overall_db': -20.05,
         'exposure': {
             'seconds': 54,
-            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282},
-                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187}],
-            'drive_rms_v': [0.0454, 0.0455]},
+            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282,
+                              'peak': 1.31},
+                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187,
+                              'peak': 0.87}],
+            'drive_rms_v': [0.0454, 0.0455], 'drive_peak_v': [0.229, 0.231]},
         'action': {'kind': 'stopped_for_person', 'note': 'the reading is over the upper gate'},
         'ledger_seq': 4}],
     'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
+}
+
+#: Two holds that no person has answered.
+MODEL_OPEN_HOLDS = [
+    {**MODEL_LEDGER_ENTRY, 'seq': seq, 'at_unix': at, 'verdict': 'changed',
+     'worst_third_octave': {'center_hz': 400, 'value': value},
+     'decided': _decided(value, 400),
+     'why': 'the reading is over the upper gate', 'run_uid': uid,
+     'folder': '/home/operator/hertzforge/models/bracket'}
+    for seq, at, value, uid in (
+        (4, 1794664800, 0.31, '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04'),
+        (5, 1794751200, 0.34, '5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18'))]
+
+#: Both of them, as one person's word closes them.
+MODEL_CLOSED_HOLDS = [{'seq': h['seq'], 'run_uid': h['run_uid'], 'folder': h['folder']}
+                      for h in MODEL_OPEN_HOLDS]
+
+#: A Mixed Mode run whose check is playing, with those two holds open.
+MODEL_PLAYING = {
+    **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'checks': [],
+    'mode': 'step', 'mode_in_force': 'step',
+    'history': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLDS[1], 'open_holds': MODEL_OPEN_HOLDS},
+    'playing': {'after': False, 'part': 2, 'parts': 4, 'level_db': -10, 'seconds': 6.5,
+                'seconds_left': 47.5,
+                'gauges': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.0281}]},
+}
+
+#: A TWR run that a person let go on past them, whose own identification is above the test.
+MODEL_ANSWERED = {
+    **MODEL_LOADED, 'check_after': False, 'waiting': None, 'hold': None, 'mode': 'step',
+    'mode_in_force': 'step',
+    'acknowledged': {
+        'by': 'R. Example', 'seat': 'Shell (controller)', 'at_unix': 1794751300,
+        'reason': 'The added mass is intended', 'closes': MODEL_CLOSED_HOLDS,
+        'recorded_in': ['/home/operator/hertzforge/models/bracket.ledger.json',
+                        '/home/operator/Hertzforge_Data/model_holds/holds.json']},
+    'burst': {**MODEL_BURST, 'capped_by': 'test', 'plays': 99, 'identification': {
+        'drive_v': {'rms': 0.0967, 'peak': 0.472}, 'rms_db': 15.9, 'peak_db': 10,
+        'above_test': True,
+        'message': "The test's own identification plays 0.0967 V rms for about 4 s. By the model "
+                   'that is about +15.9 dB in rms and +10.0 dB in peak against the test at full '
+                   'level, so it drives the test article harder than the test does.'}},
+    'checks': [{
+        **MODEL_LOADED['checks'][0],
+        'message': 'R. Example went on after this reading: The added mass is intended. '
+                   'This closes every open hold of this model: entries 4, 5 of its ledger.',
+        'closes': MODEL_CLOSED_HOLDS,
+        'action': {'kind': 'accepted_by_person', 'person': 'R. Example',
+                   'note': 'The added mass is intended'},
+        'ledger_seq': 6}],
+}
+
+
+def _read(value, gauge):
+    """A reading of every gauge, with what its verdict was decided on."""
+    read = {**MODEL_LOADED['checks'][0]['reading'],
+            'whole_band_median': round(value / 2, 4), 'significant_line_fraction': 0.12,
+            'worst_third_octave': {'center_hz': 500, 'value': value},
+            'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': gauge}}
+    del read['gauges_not_judged']
+    return {'reading': read, 'decided': _decided(gauge, 500, 1)}
+
+
+#: What a check that found little or nothing has in place of the one that held.
+MODEL_QUIET = {
+    'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
+               'resonance': False},
+    'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': False,
+                'worst': {'center_hz': 500, 'value': 0.021}},
+               {'channel': 2, 'label': 'Control Y', 'judged': 1, 'changed': False,
+                'worst': {'center_hz': 800, 'value': 0.018}}],
+    'sorting': [], 'extent': {'kind': 'nowhere'}}
+
+#: The same model in a Random run that completed: it took an earlier run's check for its
+#: own, and the check after it renewed the model.
+MODEL_AFTER = {
+    **MODEL_LOADED, 'mode': 'step', 'mode_in_force': 'step',
+    'waiting': None, 'hold': None, 'bursts': {'played': 1, 'left': 2},
+    'checks': [
+        {**MODEL_LOADED['checks'][0], 'verdict': 'current', 'would_read': None,
+         'message': 'The response is the model\'s. The run goes on in step.',
+         **MODEL_QUIET, **_read(0.018, 0.021),
+         'relied_on': {'seq': 4, 'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
+                       'at_unix': 1794750000},
+         'exposure': {**MODEL_LOADED['checks'][0]['exposure'], 'seconds': 0},
+         'action': {'kind': 'ladder_run', 'note': 'no burst was played: the check of entry 4 '
+                                                  'stands for this one'},
+         'ledger_seq': 5},
+        {**MODEL_LOADED['checks'][0], 'kind': 'after_test', 'at_unix': 1794750900,
+         'exposure': {'seconds': 54, 'drive_rms_v': [0.0454], 'drive_peak_v': [0.229],
+                      'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g',
+                                        'rms': 0.282, 'peak': 1.31}]},
+         'verdict': 'drifted', 'would_read': None,
+         'message': 'The response has drifted a little from the model.',
+         **MODEL_QUIET, **_read(0.048, 0.061),
+         'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
+                     'worst': {'center_hz': 500, 'value': 0.061}},
+                    {'channel': 2, 'label': 'Control Y', 'judged': 1, 'changed': False,
+                     'worst': {'center_hz': 800, 'value': 0.018}}],
+         'sorting': [{'pattern': 'unsorted'}],
+         'extent': {'kind': 'one_band', 'first_center_hz': 500, 'last_center_hz': 630},
+         'against_before': {
+             'verdict': 'current', **_read(0.018, 0.021), 'alarms': MODEL_QUIET['alarms']},
+         'renewed': {'path': '/home/operator/hertzforge/models/bracket-after-r-0007',
+                     'content_hash': MODEL_HASH},
+         'action': {'kind': 'burst_refresh', 'child_model': MODEL_HASH}, 'ledger_seq': 6}],
 }
 
 #: What a preview says of the same model on a setup nobody vouches for.
@@ -1116,7 +1259,7 @@ MODEL_PREVIEW = {
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
-    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD},
+    'ledger': {**MODEL_LEDGER, 'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD]},
     'comparison': {
         'run_id': 'm-0003',
         'identity': {
@@ -1292,7 +1435,7 @@ MIMO_TEXT_GOLDENS = {
                    'content_hash': MODEL_HASH, 'mode': 'start_at_level',
                    'level': {'overall_db': -18.5}, 'identity': MODEL_IDENTITY,
                    'untouched': {'reason': 'Nothing was moved since the survey'},
-                   'check_after': True},
+                   'operator': 'R. Example', 'check_after': True},
     },
     # A model looked at before it is loaded: nobody has said the setup is untouched.
     'request_mimo_random_model_preview': {
@@ -1305,7 +1448,7 @@ MIMO_TEXT_GOLDENS = {
     },
     'request_mimo_random_model_acknowledge': {
         'type': 'request', 'id': 45, 'method': 'mimo_random.model.acknowledge',
-        'params': {'reason': 'The added mass is intended'},
+        'params': {'reason': 'The added mass is intended', 'operator': 'R. Example'},
     },
     'event_mimo_random_model': {
         'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
@@ -1316,7 +1459,8 @@ MIMO_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'mimo_random.status', 'seq': 418, 'data': _mimo_state(
             state='review', phase='earlier_hold', elapsed_s=0, gates=MIMO_GATES,
             setup_hold={
-                'open_hold': MODEL_OPEN_HOLD, 'because': ['earlier_hold'],
+                'open_hold': MODEL_OPEN_HOLD, 'open_holds': [MODEL_OPEN_HOLD],
+                'because': ['earlier_hold'],
                 'message': 'A loaded identification set does not measure the article as it is now, '
                            'so the run holds until a person acknowledges it with a reason, or '
                            "stops it. Here, an earlier hold still awaits a person's "
@@ -1325,6 +1469,67 @@ MIMO_TEXT_GOLDENS = {
                            '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04 because the reading is over the '
                            'upper gate.',
                 'waiting': True, 'acknowledged': None}),
+    },
+    # The same in a Random test, which has no check after the run.
+    'request_random_model_store': {
+        'type': 'request', 'id': 47, 'method': 'random.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_random_model_load': {
+        'type': 'request', 'id': 48, 'method': 'random.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_random_model_check': {
+        'type': 'request', 'id': 56, 'method': 'random.model.check',
+        'params': {'recent': True},
+    },
+    'request_random_model_acknowledge': {
+        'type': 'request', 'id': 49, 'method': 'random.model.acknowledge',
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
+    },
+    'event_random_model': {
+        'type': 'event', 'topic': 'random.model', 'seq': 416,
+        'data': {'run_id': 'r-0007', 'model': MODEL_AFTER},
+    },
+    # The same in a Mixed Mode test.
+    'request_mixed_model_store': {
+        'type': 'request', 'id': 50, 'method': 'mixed.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_mixed_model_load': {
+        'type': 'request', 'id': 51, 'method': 'mixed.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_mixed_model_acknowledge': {
+        'type': 'request', 'id': 52, 'method': 'mixed.model.acknowledge',
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
+    },
+    'event_mixed_model': {
+        'type': 'event', 'topic': 'mixed.model', 'seq': 417,
+        'data': {'run_id': 'x-0004', 'model': MODEL_PLAYING},
+    },
+    # The same in a TWR test.
+    'request_twr_model_store': {
+        'type': 'request', 'id': 53, 'method': 'twr.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'request_twr_model_load': {
+        'type': 'request', 'id': 54, 'method': 'twr.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'step', 'identity': MODEL_IDENTITY},
+    },
+    'request_twr_model_acknowledge': {
+        'type': 'request', 'id': 55, 'method': 'twr.model.acknowledge',
+        'params': {'operator': 'Robin Person', 'reason': 'The added mass is intended'},
+    },
+    'event_twr_model': {
+        'type': 'event', 'topic': 'twr.model', 'seq': 418,
+        'data': {'run_id': 'w-0005', 'model': MODEL_ANSWERED},
     },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
@@ -6868,7 +7073,7 @@ def _article_model_summary() -> dict:
         'channels': model['identity']['setup']['channels'],
         'station': model['identity']['setup']['station'],
         'declared': model['identity']['setup']['declared'],
-        'made_words': 'By a survey made for the model, on the simulator',
+        'made_words': 'By Model Finder, on the simulator',
         'measured_words': '2026-12-23 04:26 UTC',
         **{key: model[key] for key in ('provenance', 'grid', 'storage', 'level_reference')},
         'levels': [{'level': i, 'kind': level['signal']['kind'],
@@ -7592,8 +7797,8 @@ MODEL_FINDER_FINISHED = {
                  'ceiling_s': 0.25, 'stage_db': 0.0}],
     'exposure': {**MODEL_FINDER_HELD['exposure'], 'driven_s': 140.0, 'ceiling_s': 18.0, 'left_s': 102.0},
     'released': [{'hold': 'abrupt', 'asked_db': -3.0, 'action': 'end_climb',
-                  'reason': 'The bracket may have slipped', 'by': 'Shell',
-                  'at_unix': _MF_START + 199}],
+                  'reason': 'The bracket may have slipped', 'by': 'R. Example',
+                  'seat': 'Shell', 'at_unix': _MF_START + 199}],
     'closing': {**_MF_DIFFERENT, 'current_below': 5.0, 'changed_above': 10.0, 'surveys': 2,
                 'after_s': 22.0, 'original': None, 'again': [], 'may_survey_again': True, 'set_aside': []},
     'model': {'folder': '/home/operator/Hertzforge_Data/'
@@ -7604,7 +7809,7 @@ MODEL_FINDER_FINISHED = {
               'stored_unix': _MF_START + 225},
     'end': {'outcome': 'climb_ended', 'reason': 'ended_at_hold',
             'message': 'The climb was ended at a hold.',
-            'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
+            'emergency_stop': False, 'by': 'R. Example', 'at_unix': _MF_START + 224,
             'stopped_at': None, 'part': 'closing_survey', 'hold': None, 'left_out': None},
 }
 
@@ -7613,7 +7818,8 @@ MODEL_FINDER_GAUGE_ENDED = {
     **MODEL_FINDER_FINISHED, 'bursts': MODEL_FINDER_GAUGE_HELD['bursts'],
     'resonances': MODEL_FINDER_GAUGE_HELD['resonances'],
     'released': [{'hold': 'control_gauge', 'asked_db': -3.0, 'action': 'continue',
-                  'reason': 'The gauge came off', 'by': 'Shell', 'at_unix': _MF_START + 199}],
+                  'reason': 'The gauge came off', 'by': 'R. Example', 'seat': 'Shell',
+                  'at_unix': _MF_START + 199}],
     'closing': {**MODEL_FINDER_FINISHED['closing'], 'verdict': 'not_judged_setup', 'size': None,
                 'label': 'Not Judged',
                 'message': 'Gauge 1 read 20 dB under the opening survey and the others did not, so it '
@@ -7622,7 +7828,7 @@ MODEL_FINDER_GAUGE_ENDED = {
                 'set_aside': [{'channel': 1, 'under_db': 20.0, 'others_db': 0.0, 'silent': False}]},
     'model': {**MODEL_FINDER_FINISHED['model'], 'levels': 2, 'highest_db': -6.0, 'reached_db': -6.5},
     'end': {**MODEL_FINDER_FINISHED['end'], 'reason': 'control_gauge',
-            'message': f'{_MF_GAUGE_FELL} No higher level was played.', 'by': 'Shell'},
+            'message': f'{_MF_GAUGE_FELL} No higher level was played.', 'by': 'R. Example'},
 }
 
 #: A run stopped after a burst was cut on a limit, and that the register could not take: nobody was
@@ -7631,12 +7837,13 @@ MODEL_FINDER_HOLD_OPEN = {
     **MODEL_FINDER_FINISHED, 'released': [], 'closing': None,
     'surveys': MODEL_FINDER_HELD['surveys'],
     'end': {**MODEL_FINDER_FINISHED['end'], 'outcome': 'operator_stop', 'reason': None,
+            'by': 'Shell',
             'message': 'The run was stopped; the drives were ramped down. A hold was raised: A burst '
                        'was cut on a response limit and the run ended there. Gauge 1 read 4.0 dB over '
                        'its limit at 143.00 Hz. The hold stays open on these channels until a person '
                        "acknowledges it. It could not be written to the service's register of holds. "
-                       'No Model Finder run is armed and nothing starts from a stored model until it '
-                       'can be, and a person has acknowledged it.',
+                       'Until it can be, no test drives these channels, no Model Finder run is armed '
+                       'and nothing starts from a stored model.',
             'part': 'climb',
             'hold': {'what': 'burst_over_limit', 'part': 'climb', 'recorded': False}},
 }
@@ -7688,10 +7895,11 @@ MODEL_FINDER_CAME_BACK = {
                                       'one. It differs by 8.0% in the worst third octave, Drifted '
                                       'against the gates of 5.0% and 10.0%.',
                            'reading': 8.0, 'started_unix': _MF_START + 344, 'since_run_s': 120.0,
-                           'stage_db': 0.0, 'time_s': 22.0, 'ceiling_s': 0.25, 'by': 'Shell'},
+                           'stage_db': 0.0, 'time_s': 22.0, 'ceiling_s': 0.25,
+                           'by': 'R. Example', 'seat': 'Shell'},
                           {**_MF_BACK, 'verdict': 'current', 'started_unix': _MF_START + 1724,
                            'since_run_s': 1500.0, 'time_s': 22.0, 'ceiling_s': 0.25,
-                           'by': 'Shell'}]},
+                           'by': 'R. Example', 'seat': 'Shell'}]},
 }
 
 _MF_LINES = [100.0, 143.0, 200.0]
@@ -7721,7 +7929,8 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'request_model_finder_release': {
         'type': 'request', 'id': 226, 'method': 'model_finder.release',
-        'params': {'action': 'end_climb', 'reason': 'The joint is to be looked at first.'},
+        'params': {'action': 'end_climb', 'reason': 'The joint is to be looked at first.',
+                   'operator': 'R. Example'},
     },
     'request_model_finder_stop': {
         'type': 'request', 'id': 227, 'method': 'model_finder.stop', 'params': {},
@@ -7794,7 +8003,8 @@ MODEL_FINDER_TEXT_GOLDENS = {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 431, 'data': MODEL_FINDER_FINISHED,
     },
     'request_model_finder_survey_again': {
-        'type': 'request', 'id': 234, 'method': 'model_finder.survey_again', 'params': {},
+        'type': 'request', 'id': 234, 'method': 'model_finder.survey_again',
+        'params': {'operator': 'R. Example'},
     },
     'event_model_finder_came_back': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 447, 'data': MODEL_FINDER_CAME_BACK,

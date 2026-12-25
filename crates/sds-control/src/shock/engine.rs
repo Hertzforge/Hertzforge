@@ -95,6 +95,8 @@ pub enum Identified {
         facts: Option<IdentFacts>,
         message: String,
     },
+    /// A protection ended the run while it identified.
+    Ended(EngineEnd),
 }
 
 /// The engine ended the run: its outcome, words and trip.
@@ -549,6 +551,18 @@ pub fn end_of_trip(t: &hertzforge_shock_host::TripRecord, predicted_db: f64) -> 
             message: format!("The pre-fire check refused to fire: {reason}"),
             trip: None,
         },
+        TripKind::InputOverload(o) => aborted(
+            sentence(&o.to_string()),
+            trip(
+                TripFacts::InputOverload {
+                    channel: o.channel,
+                    value: o.value,
+                    limit: o.limit,
+                },
+                t.at_pulse,
+                at,
+            ),
+        ),
         TripKind::OperatorAbort { .. } => EngineEnd {
             outcome: "operator_abort",
             message: "An abort command aborted the run.".into(),
@@ -1255,6 +1269,11 @@ impl ShockEngine for ServiceEngine {
                     |h| sentence(&h.to_string()),
                 ),
             }),
+            RunState::Aborted => {
+                Ok(Identified::Ended(self.ended().ok_or_else(|| {
+                    fault("identification ended the run without a trip")
+                })?))
+            }
             // A cancel ends identification `Stopped`; the run thread ends the run on
             // its signal before it reads this.
             other => Err(fault(format!("identification ended in {other:?}"))),

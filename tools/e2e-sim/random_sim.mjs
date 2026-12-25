@@ -52,6 +52,8 @@ const flag = (name) => {
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-sim'));
 const HEADED = args.includes('--headed');
 fs.mkdirSync(SHOTS, { recursive: true });
+// The service's data folder: a scratch one, never the one in the operator's home.
+const DATA_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-random-data-'));
 
 // ---- the bench plan's first run: profile and acquisition --------------------------------------
 const TITLE = 'Bench loopback, flat 20 to 2000 Hz';
@@ -274,7 +276,7 @@ const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-const service = start('sds-control', exe, ['--port', String(servicePort)]);
+const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
@@ -825,6 +827,7 @@ try {
 } finally {
 	await browser.close();
 	stopAll();
+	fs.rmSync(DATA_ROOT, { recursive: true, force: true });
 }
 
 const passed = results.filter((r) => r.ok).length;

@@ -615,6 +615,14 @@ impl ValidationReport {
 }
 
 impl ChannelTable {
+    /// The enabled monitor channels that are not among `others`, in table order.
+    pub fn monitors_beyond(&self, others: &[u32]) -> Vec<u32> {
+        let rows = self.channels.iter();
+        rows.filter(|c| c.enabled && c.role == ChannelRole::Monitor && !others.contains(&c.index))
+            .map(|c| c.index)
+            .collect()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

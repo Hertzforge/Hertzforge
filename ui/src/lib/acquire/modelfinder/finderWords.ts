@@ -4,7 +4,7 @@
  */
 import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
-import type { Mark as SharedMark } from '../mimo/mimoModel';
+import type { Mark as SharedMark } from '../model/model';
 import type { RunHead } from '../actions';
 import { db, REGISTER_HELP } from '../words';
 
@@ -217,7 +217,7 @@ export function openHoldWords(h: NonNullable<FinderEnd['hold']>): { title: strin
 	const look = h.what === 'burst_over_limit' || h.what === 'survey_over_limit' || h.what === 'far_over' ? 'Look at the article and at that gauge first.' : h.what === 'limit_gauge' || h.what === 'control_gauge' ? 'Suspect that gauge, its cable or its mounting, not the article, and check them first.' : 'Look at the article and its setup first.';
 	return h.recorded
 		? { title: 'A Hold Stays Open', why, next: `${look} The next run on these channels, here or from a stored model, holds until a person acknowledges it.` }
-		: { title: 'A Hold Stays Open and Could Not Be Recorded', why, next: `${look} The service cannot write its register of holds, so no Model Finder run is armed, no survey is taken again and nothing starts from a stored model. ${REGISTER_HELP}` };
+		: { title: 'A Hold Stays Open and Could Not Be Recorded', why, next: `${look} The service cannot write its register of holds, so no test drives these channels, no Model Finder run is armed, no survey is taken again and nothing starts from a stored model. ${REGISTER_HELP}` };
 }
 
 const ENDED_BY: Record<FinderLeftOut['ended_by'], string> = { abort: 'Aborted', stop: 'Stopped', protection: "Ended by a protection of the run", record: 'Stopped because the record could not be kept', fault: 'Ended by a fault' };

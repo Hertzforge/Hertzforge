@@ -189,7 +189,10 @@ impl RandomService {
                 continue;
             }
             self.trust_release.candidate[k] = false;
-            self.h_mag2[k] = h2;
+            // A held model's gain stays the model's; the line is only trusted again.
+            if !self.held {
+                self.h_mag2[k] = h2;
+            }
             self.coherence[k] = coh[k];
             batch.push((k, coh[k]));
         }

@@ -307,6 +307,8 @@ pub enum MadeBy {
     ModelFinder,
     /// What a test ended on.
     StoredFromTest,
+    /// The check after a test, kept beside the model in `parent_model`.
+    Refreshed,
     Converted,
     /// Worked out from a structure's definition, not measured.
     Computed,

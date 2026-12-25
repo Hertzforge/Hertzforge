@@ -5,6 +5,7 @@
 //!
 //! Every verb that could put a drive on calls [`model_finder::simulator_only`] first.
 
+use super::stored_model_methods::signed;
 use super::{Conn, Service};
 use crate::laws;
 use crate::model_finder::config::{self, Change, Overrides, Protection, Ready, WireFinder};
@@ -411,9 +412,13 @@ impl Service {
     pub(super) async fn model_finder_survey_again(
         &self,
         conn: &Conn,
+        params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
+        MethodError::only_params(params, &["operator"])?;
+        let by = signed(params, self.sender(conn).await)?;
         let (run, ctx) = self.finder_context(conn, "survey_again").await?;
-        self.finder_call(run, move |r| r.survey_again(ctx)).await
+        self.finder_call(run, move |r| r.survey_again(ctx, by))
+            .await
     }
 
     /// The configured run, taken to be armed, and what it needs for that. A caller that
@@ -572,7 +577,7 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
-        MethodError::only_params(params, &["action", "reason"])?;
+        MethodError::only_params(params, &["action", "reason", "operator"])?;
         let action = match params.get("action").and_then(Value::as_str) {
             Some("continue") => Release::Continue,
             Some("end_climb") => Release::EndClimb,
@@ -590,7 +595,7 @@ impl Service {
             model_finder::simulator_only(inner.stations.class())?;
             Self::finder_in(&inner, conn, "release", "held")?
         };
-        let by = self.sender(conn).await;
+        let by = signed(params, self.sender(conn).await)?;
         self.finder_call(run, move |r| r.release(action, reason, by))
             .await
     }

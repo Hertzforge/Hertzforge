@@ -12,8 +12,8 @@ use super::config::{protections_json, Overrides, Protection, Ready, WireFinder};
 use super::records::{self, StartFacts};
 use super::view::{self, Facts, Spectra};
 use crate::mimo::adapter::RunStation;
-use crate::mimo::holds::{channels_on, Holds, FINDER};
-use crate::mimo::model::{left_open, newest, station_of};
+use crate::mimo::holds::{channels_of, Holds, FINDER};
+use crate::mimo::model::{by_age, left_open, station_of};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::backend::{self, Interruptible};
@@ -22,6 +22,7 @@ use crate::record::tap::{self, Recording};
 use crate::record::{folder_gone, LawFile, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::server::note_methods::append_to_folder;
 use crate::station;
+use crate::stored_model::Signed;
 use hertzforge_article_model::header::{
     GateBasis, Gates, Run as SourceRun, Software, Source, Time,
 };
@@ -124,7 +125,7 @@ enum Cmd {
     Release {
         action: Release,
         reason: String,
-        by: String,
+        by: Signed,
         reply: Reply,
     },
 }
@@ -376,7 +377,7 @@ impl FinderRun {
         self.call(|reply| Cmd::Start { by, reply })
     }
 
-    pub fn release(&self, action: Release, reason: String, by: String) -> Result<(), MethodError> {
+    pub fn release(&self, action: Release, reason: String, by: Signed) -> Result<(), MethodError> {
         self.call(|reply| Cmd::Release {
             action,
             reason,
@@ -570,12 +571,22 @@ impl FinderRun {
         Ok((built, spec))
     }
 
+    /// The station's channels the run uses, named as a start of any other test on them names
+    /// them, so each meets the other's holds. A run is on the simulator, which has no devices.
+    pub(super) fn channels(&self, table: &ChannelTable) -> Vec<String> {
+        let setup = self.wire.first();
+        let used = (setup.controls.iter().map(|c| c.channel))
+            .chain(setup.limits.iter().map(|l| l.channel))
+            .chain(setup.drives.iter().map(|d| d.channel));
+        channels_of("sim", Vec::new(), used, table)
+    }
+
     /// The station, the engine and the record, armed. Nothing is driven.
     fn open(&self, ctx: ArmContext) -> Result<Live, MethodError> {
         let fs = self.ready.loop_cfg.fs_hz;
         let arm_refused = |m: String| refuse("arm_refused", m);
         // A hold this run raises has to have a place.
-        let channels = channels_on(self.wire.first(), &ctx.table, "sim", "");
+        let channels = self.channels(&ctx.table);
         let on_setup = Holds::on(&ctx.data_root, channels.clone());
         on_setup.gate(&[])?;
         let (built, spec) = self.station(&ctx)?;
@@ -877,7 +888,7 @@ impl FinderRun {
     /// the register cannot say. Nothing has been driven.
     fn held_before(&self, live: &mut Live, cmds: &mpsc::Receiver<Cmd>) -> Option<End> {
         let met = live.on_setup.met(None);
-        let left = left_open(newest(met.open).as_ref(), met.problem.as_deref());
+        let left = left_open(&by_age(met.open), met.problem.as_deref());
         if left.is_empty() {
             return None;
         }
@@ -980,6 +991,8 @@ impl FinderRun {
                 declared_by: None,
                 setup: SetupState::Same,
                 drive_rms_v: None,
+                drive_peak_v: None,
+                gauge_peaks: None,
                 overall_db: None,
                 time_at_level_s: None,
                 reading: None,
@@ -1078,7 +1091,7 @@ impl FinderRun {
                     // on these channels.
                     let earlier = what == EARLIER_HOLD;
                     let answer = Answer {
-                        by: by.clone(),
+                        by: by.to_string(),
                         reason: reason.trim().to_owned(),
                         unix: now_unix(),
                         folder: live.origin.folder.display().to_string(),
@@ -1121,13 +1134,13 @@ impl FinderRun {
                         format!("released by {by} ({}): {reason}", action.name()),
                         Some(
                             json!({"action": "release", "release": action.name(), "hold": what,
-                                    "reason": reason, "by": by}),
+                                    "reason": reason, "by": by.name, "seat": by.seat}),
                         ),
                     );
                     live.released
                         .push(json!({"hold": what, "asked_db": asked_db,
-                                              "action": action.name(), "reason": reason, "by": by,
-                                              "at_unix": num(now_unix())}));
+                                              "action": action.name(), "reason": reason, "by": by.name,
+                                              "seat": by.seat, "at_unix": num(by.at_unix)}));
                     // What the engine noted of it is said already.
                     live.notes = live.finder.notes().len();
                     self.tell(live, "running", true);
@@ -1677,12 +1690,12 @@ impl FinderRun {
 
     /// Take the survey once more, on a thread of its own, and wait until it has begun. A
     /// refusal leaves the run finished as it was.
-    pub fn survey_again(self: &Arc<Self>, ctx: ArmContext) -> Result<(), MethodError> {
+    pub fn survey_again(self: &Arc<Self>, ctx: ArmContext, by: Signed) -> Result<(), MethodError> {
         let (reply, answer) = mpsc::channel();
         let run = self.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("model-finder {} again", self.id))
-            .spawn(move || run.again_thread(ctx, reply));
+            .spawn(move || run.again_thread(ctx, by, reply));
         match spawned {
             Err(e) => {
                 self.finished_again((*self.view()).clone());
@@ -1707,7 +1720,7 @@ impl FinderRun {
         self.surveying.store(false, Ordering::SeqCst);
     }
 
-    fn again_thread(&self, ctx: ArmContext, reply: Reply) {
+    fn again_thread(&self, ctx: ArmContext, by: Signed, reply: Reply) {
         let mut v = (*self.view()).clone();
         let refused = |mut v: FinderView, e: MethodError, lost: bool| {
             if lost {
@@ -1735,8 +1748,8 @@ impl FinderRun {
         }
         self.shared.add_log_data(
             "operator",
-            format!("survey taken again by {}", ctx.by),
-            Some(json!({"action": "survey_again", "by": ctx.by})),
+            format!("survey taken again by {by}"),
+            Some(json!({"action": "survey_again", "by": by.name, "seat": by.seat})),
         );
         self.tell_again(&kept.finder, &v);
         let _ = reply.send(Ok(()));
@@ -1757,7 +1770,7 @@ impl FinderRun {
                     };
                     format!("It was {how} by {}.", r.by)
                 });
-                view::again_json(&self.facts, a, after, &ctx.by, ended)
+                view::again_json(&self.facts, a, after, &by, ended)
             }
             (why, _) => {
                 // The engine cannot be used after a fault in it.
@@ -1927,8 +1940,8 @@ const STAYS_OPEN: &str = "The hold stays open on these channels until a person a
 
 /// Said of a hold the register could not take.
 const NOT_KEPT: &str =
-    "It could not be written to the service's register of holds. No Model Finder run is armed \
-     and nothing starts from a stored model until it can be, and a person has acknowledged it.";
+    "It could not be written to the service's register of holds. Until it can be, no test drives \
+     these channels, no Model Finder run is armed and nothing starts from a stored model.";
 
 /// The part of the run a hold was decided in.
 fn part_at(at: &FinderState) -> &'static str {

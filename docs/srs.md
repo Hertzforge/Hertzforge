@@ -153,6 +153,10 @@ the bands the table has and fills the rest.
 - **Hold for review:** the run waits after identification with the identified gain and its
   coherence on the Identification page; **Proceed** in the run bar goes on.
 
+**Not from a stored model.** An SRS test identifies at every start. A stored model
+([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
+here.
+
 ## Control
 
 The **control law** panel lists the laws of the SRS world from the control service: the built-in law
@@ -266,6 +270,7 @@ resumes the run; otherwise it ends with a safe stop.
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | A band outside the abort envelope, kinematics, drive, peak acceleration, or a monitor |
+| Aborted: an input overload | A sample of any input reached 98 % of its channel's range, while identifying or on a pulse. What it read is not the response, so nothing more fires on it; the end names the channel, its reading and its range. Raise the range or lower the level |
 | Stopped: the spectrum did not converge | Too many pulses at one level without a pass, or the run's pulse cap |
 | Stopped at identification | The coherence was too low |
 | Stopped: no usable gains from the control law | The law missed too many calls in a row, or its first gains were not usable |

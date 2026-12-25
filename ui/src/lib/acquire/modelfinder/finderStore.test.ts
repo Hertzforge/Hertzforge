@@ -118,9 +118,9 @@ describe('the Model Finder store', () => {
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
 		expect(mf.now?.hold?.reasons.length).toBeGreaterThan(0);
-		expect(await mf.releaseHold('continue', '  ')).toBe(false);
+		expect(await mf.releaseHold('continue', '  ', 'R. Example')).toBe(false);
 		expect(mf.now?.state).toBe('held');
-		expect(await mf.releaseHold('continue', 'The bolt settled.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'The bolt settled.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect(mf.now?.bursts).toHaveLength(3);
 		expect(mf.log.some((e) => e.text.includes('The bolt settled.'))).toBe(true);
@@ -131,7 +131,7 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
-		expect(await mf.releaseHold('end_climb', 'Far enough.')).toBe(true);
+		expect(await mf.releaseHold('end_climb', 'Far enough.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.end?.outcome, mf.now?.bursts.length, mf.now?.model?.levels]).toEqual(['climb_ended', 1, 2]);
 	});
@@ -145,7 +145,7 @@ describe('the Model Finder store', () => {
 		await other.sync();
 		expect(other.isController).toBe(false);
 		expect(other.actions.stop.enabled).toBe(true);
-		expect(await other.releaseHold('continue', 'why')).toBe(false);
+		expect(await other.releaseHold('continue', 'why', 'R. Example')).toBe(false);
 		expect(await other.stop()).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect(mf.now?.end?.outcome).toBe('operator_stop');
@@ -189,7 +189,7 @@ describe('the Model Finder store', () => {
 		expect(mf.refusal?.reason).toBe('person_only');
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
-		expect(await mf.releaseHold('continue', 'why')).toBe(false);
+		expect(await mf.releaseHold('continue', 'why', 'R. Example')).toBe(false);
 		expect(mf.refusal?.reason).toBe('person_only');
 		expect(mf.now?.state).toBe('held');
 	});
@@ -230,7 +230,7 @@ describe('the Model Finder store', () => {
 		const [state, at] = [mf.now, mf.elapsed!];
 		await until(() => mf.elapsed! > at + 0.4);
 		expect(mf.now).toBe(state);
-		expect(await mf.releaseHold('end_climb', 'Too noisy.')).toBe(true);
+		expect(await mf.releaseHold('end_climb', 'Too noisy.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect(mf.elapsed).toBe(mf.now!.clock.elapsed_s);
 		stop();
@@ -241,7 +241,7 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
-		expect(await mf.releaseHold('continue', 'Look at the closing survey.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'Look at the closing survey.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.bursts.length, mf.now?.end?.outcome]).toEqual([1, 'climb_ended']);
 	});
@@ -252,7 +252,7 @@ describe('the Model Finder store', () => {
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
 		expect([mf.now?.hold?.what, mf.now?.surveys.length, mf.now?.exposure.driven_s]).toEqual(['earlier_hold', 0, 0]);
-		expect(await mf.releaseHold('continue', 'Looked at the bracket.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'Looked at the bracket.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.end?.outcome, mf.now?.released[0].hold]).toEqual(['completed', 'earlier_hold']);
 	});
@@ -263,7 +263,7 @@ describe('the Model Finder store', () => {
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
 		expect(mf.now?.hold).toMatchObject({ what: 'survey_over_limit', part: 'closing_survey', actions: ['continue'] });
-		expect(await mf.releaseHold('continue', 'The gauge is on.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'The gauge is on.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.closing?.stage_db, mf.now?.surveys.at(-1)?.stage_db, mf.now?.surveys[0].stage_db]).toEqual([-6, -6, 0]);
 	});
@@ -291,7 +291,7 @@ describe('the Model Finder store', () => {
 		expect([mf.matrix?.levels.length, mf.matrix?.gauges.length]).toEqual([2, 3]);
 		await mf.loadMatrix([7]);
 		expect(mf.matrixError).toMatch(/not measured/);
-		await mf.releaseHold('end_climb', 'Enough.');
+		await mf.releaseHold('end_climb', 'Enough.', 'R. Example');
 		await until(() => mf.now?.state === 'finished');
 		expect(mf.now?.end?.reason).toBe('ended_at_hold');
 		expect(of()[0]).toEqual(kept);
@@ -304,7 +304,7 @@ describe('the Model Finder store', () => {
 		await until(() => mf.now?.state === 'finished', 20000);
 		const [end, elapsed] = [mf.now!.end, mf.elapsed];
 		expect(mf.again).toEqual({ visible: true, enabled: true, reason: null });
-		expect(await mf.surveyAgain()).toBe(true);
+		expect(await mf.surveyAgain('R. Example')).toBe(true);
 		// the drives are on: the screen must be live, or nothing could stop them
 		await until(() => mf.now?.state === 'running');
 		expect([mf.isLive, mf.actions.stop.enabled, mf.actions.abort.enabled, mf.again.visible]).toEqual([true, true, true, false]);
@@ -317,17 +317,17 @@ describe('the Model Finder store', () => {
 		expect(mf.now?.closing).toMatchObject({ verdict: 'different', size: 'changed', original: null, may_survey_again: true });
 		expect(mf.now?.closing?.again.map((a) => a.verdict)).toEqual(['different']);
 		// one that is stopped is not measured, and the run may still be surveyed
-		await mf.surveyAgain();
+		await mf.surveyAgain('R. Example');
 		await until(() => mf.now?.state === 'running');
 		expect(await mf.stop()).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect(mf.now?.closing?.again.at(-1)?.verdict).toBe('not_measured');
 		expect(mf.now?.end).toEqual(end);
-		await mf.surveyAgain();
+		await mf.surveyAgain('R. Example');
 		await until(() => mf.now?.state === 'finished' && mf.now.closing?.verdict === 'came_back');
 		expect(mf.now?.closing?.original).toMatchObject({ verdict: 'different', size: 'changed' });
 		expect(mf.again.visible).toBe(false);
-		expect(await mf.surveyAgain()).toBe(false);
+		expect(await mf.surveyAgain('R. Example')).toBe(false);
 	}, 40000);
 
 	it("refuses an agent's survey, and one with nothing to survey, by name", async () => {
@@ -335,10 +335,10 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		await mf.start();
 		await until(() => mf.now?.state === 'finished');
-		await expect(client.request('model_finder.survey_again')).rejects.toMatchObject({ reason: 'nothing_to_survey' });
+		await expect(client.request('model_finder.survey_again', { operator: 'R. Example' })).rejects.toMatchObject({ reason: 'nothing_to_survey' });
 		const agent = await screen({ modelFinderAgent: true });
 		await applied(agent.mf);
-		await expect(agent.client.request('model_finder.survey_again')).rejects.toMatchObject({ reason: 'person_only' });
+		await expect(agent.client.request('model_finder.survey_again', { operator: 'R. Example' })).rejects.toMatchObject({ reason: 'person_only' });
 	});
 
 	it('plays no higher level after a limit gauge reads far too low', async () => {
@@ -347,7 +347,7 @@ describe('the Model Finder store', () => {
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
 		expect(mf.now?.hold?.what).toBe('limit_gauge');
-		expect(await mf.releaseHold('continue', 'See what the closing survey says.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'See what the closing survey says.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.bursts.length, mf.now?.end?.outcome, mf.now?.end?.reason]).toEqual([1, 'climb_ended', 'limit_gauge']);
 	});
@@ -358,7 +358,7 @@ describe('the Model Finder store', () => {
 		await mf.start();
 		await until(() => mf.now?.state === 'held');
 		expect(mf.now?.hold?.what).toBe('control_gauge');
-		expect(await mf.releaseHold('continue', 'The gauge came off.')).toBe(true);
+		expect(await mf.releaseHold('continue', 'The gauge came off.', 'R. Example')).toBe(true);
 		await until(() => mf.now?.state === 'finished');
 		expect([mf.now?.bursts.length, mf.now?.end?.outcome, mf.now?.end?.reason, mf.now?.end?.hold]).toEqual([1, 'climb_ended', 'control_gauge', null]);
 		const other = (await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'control_gauge' })).mf;

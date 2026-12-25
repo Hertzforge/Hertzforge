@@ -8,7 +8,7 @@
 
 use crate::header::{Gates, Reading, Run, Source, Time};
 use crate::json::{major_version, typed, Json};
-use crate::{model, need, rules, ModelError};
+use crate::{model, need, read_file, read_text, rules, ModelError, LONGEST_TEXT};
 use hertzforge_capture::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -45,7 +45,7 @@ pub enum Marked {
 
 /// The mark of the model in the folder `dir`.
 pub fn marked(dir: &Path, model: &str) -> Marked {
-    let text = match std::fs::read(dir.join(CHECKED_FILE)) {
+    let text = match read_file(&dir.join(CHECKED_FILE), LONGEST_TEXT) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Marked::Never,
         Err(e) => return Marked::Unknown(format!("cannot be read: {e}")),
@@ -101,6 +101,12 @@ pub struct Entry {
     pub setup: SetupState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_rms_v: Option<Vec<f64>>,
+    /// The largest value of each drive as played, in the order of `drive_rms_v`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_peak_v: Option<Vec<f64>>,
+    /// The largest value each of the model's gauges read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge_peaks: Option<Vec<GaugePeak>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overall_db: Option<f64>,
     /// Seconds the check drove the article.
@@ -122,6 +128,15 @@ pub struct Entry {
     pub action: Action,
 }
 
+/// The largest value of a gauge during a check, in the channel's own unit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GaugePeak {
+    /// In the model.
+    pub channel: u32,
+    pub unit: String,
+    pub peak: f64,
+}
+
 /// The members of an entry that a check decides, from [`crate::check::Check::judgment`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judgment {
@@ -137,9 +152,21 @@ impl Entry {
     /// Its check stopped the run for a person with something to look at, which stays open until
     /// a person has answered it.
     pub fn opens_hold(&self) -> bool {
-        let over = |f: &Finding| f.pattern == Pattern::OverPrediction;
+        use Verdict::{Changed, NotJudgedBurst, NotJudgedSetup};
+        let over =
+            |f: &Finding| matches!(f.pattern, Pattern::OverPrediction | Pattern::LimitReached);
+        // A check after a run may stop for what changed since the one before it, which the
+        // reading against the model need not show.
+        let changed_in_run = self.kind == CheckKind::AfterTest
+            && !matches!(self.verdict, NotJudgedBurst | NotJudgedSetup);
+        // Or for what changed since the model's refresh, which it then names.
+        let since = self.action.child_model.is_some();
         self.action.kind == ActionKind::StoppedForPerson
-            && (self.judgment().alarms().any() || self.sorting.iter().any(over))
+            && (self.verdict == Changed
+                || self.judgment().alarms().any()
+                || self.sorting.iter().any(over)
+                || changed_in_run
+                || since)
     }
 
     /// What its check decided.
@@ -280,6 +307,9 @@ pub enum Pattern {
     GaugeNotJudged,
     /// That gauge or its setup: it read far over the model's prediction, and the burst was ended.
     OverPrediction,
+    /// A response reached a limit of the test during the burst, or a protection ended the run
+    /// there, and the burst was ended.
+    LimitReached,
 }
 
 /// A gauge of the model.
@@ -296,7 +326,8 @@ pub struct Gauge {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Action {
     pub kind: ActionKind,
-    /// The model stored as a result.
+    /// The refresh of the model stored as a result; or the refresh a run stopped by, when
+    /// the reading against the model itself shows no change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,7 +394,7 @@ impl Ledger {
 
     /// Read and check the ledger in the file `path`.
     pub fn read(path: &Path) -> Result<Self, ModelError> {
-        Self::parse(&std::fs::read_to_string(path).map_err(|e| file_error(path, e))?)
+        Self::parse(&read_text(path).map_err(|e| file_error(path, e))?)
     }
 
     /// The ledger's text.
@@ -404,10 +435,11 @@ impl Ledger {
         self.open_holds().next()
     }
 
-    /// Every hold that no person has answered, the newest first.
+    /// Every hold that no person has answered, the newest first: one acceptance answers all
+    /// that came before it.
     pub fn open_holds(&self) -> impl Iterator<Item = &Entry> {
-        let since = self.entries.iter().rev();
-        since
+        let newest = self.entries.iter().rev();
+        newest
             .take_while(|e| e.action.kind != ActionKind::AcceptedByPerson)
             .filter(|e| e.opens_hold())
     }
@@ -454,7 +486,7 @@ impl Ledger {
     /// now. The file is replaced whole, so a reader sees the old one or the new
     /// one. Two programs that append at once are the caller's to keep apart.
     pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<Self, ModelError> {
-        let stored = std::fs::read_to_string(path).map_err(|e| file_error(path, e))?;
+        let stored = read_text(path).map_err(|e| file_error(path, e))?;
         let text = Self::append_text(&stored, model, entry)?;
         write_atomic(path, text.as_bytes()).map_err(|e| file_error(path, e))?;
         Self::parse(&text)
@@ -534,13 +566,22 @@ impl Entry {
         if let Some(s) = self.time_at_level_s {
             rules::not_negative(&format!("{at}: time_at_level_s"), s)?;
         }
-        if let Some(volts) = &self.drive_rms_v {
+        let drives = [
+            ("drive_rms_v", &self.drive_rms_v),
+            ("drive_peak_v", &self.drive_peak_v),
+        ];
+        for (name, volts) in drives {
+            let Some(volts) = volts else { continue };
             need(!volts.is_empty(), || {
-                format!("{at}: drive_rms_v is empty; it is left out when it is not known")
+                format!("{at}: {name} is empty; it is left out when it is not known")
             })?;
             for &x in volts {
-                rules::not_negative(&format!("{at}: drive_rms_v"), x)?;
+                rules::not_negative(&format!("{at}: {name}"), x)?;
             }
+        }
+        for g in self.gauge_peaks.iter().flatten() {
+            rules::text(&format!("{at}: gauge_peaks.unit"), &g.unit)?;
+            rules::not_negative(&format!("{at}: gauge_peaks.peak"), g.peak)?;
         }
         if let Some(r) = &self.reading {
             rules::reading(&format!("{at}: reading"), r)?;

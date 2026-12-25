@@ -24,6 +24,8 @@ NAME = re.compile(r'"([a-z][a-z0-9_]*)"')
 #: a refusal whose reason is worked out: the file under `crates/sds-control/src`
 #: and the expression, and where its names are written: a file under `crates/`,
 #: and what they lie between
+HOLD = 'hertzforge-article-model/src/hold.rs'
+HELD = [(HOLD, ' refusal(', ','), (HOLD, '(refusal(', ',')]
 WORKED_OUT = {
     ('server_instruments.rs', 'reason'): [
         ('sds-control/src/server_instruments.rs', 'let reason = match e {', '};')],
@@ -37,9 +39,13 @@ WORKED_OUT = {
         ('sds-control/src/server.rs', 'reason: "', ',')],
     ('server_seat.rs', 'reason'): [
         ('sds-control/src/seat_setting.rs', 'pub fn walk_away_refusal(', '\n    }\n')],
-    ('mimo/model.rs', 'reason'): [
-        ('sds-control/src/mimo/model.rs', 'let reason = match e {', '};'),
-        ('sds-control/src/mimo/model.rs', 'let not_measured = match', '};')],
+    ('stored_model.rs', 'reason'): [
+        ('sds-control/src/stored_model.rs', 'let reason = match e {', '};'),
+        ('sds-control/src/stored_model.rs', 'let not_measured = if', '};')],
+    ('stored_model.rs', 'e.name()'): [
+        ('hertzforge-article-model/src/adapt.rs', "pub fn name(&self) -> &'static str {", '\n    }\n')],
+    ('stored_model.rs', 'r.name'): HELD,
+    ('stored_model/seat.rs', 'r.name'): HELD,
     ('mimo_twr/reference.rs', 'e.rule.as_str()'): [
         ('hertzforge-mimo-twr/src/reference.rs', 'impl ReferenceRule {', '\n}\n')],
     ('mimo_mixed/run.rs', 'name'): [

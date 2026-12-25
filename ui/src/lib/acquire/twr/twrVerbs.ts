@@ -14,6 +14,7 @@
 
 import type { TwrPlayRow, TwrState } from '$lib/protocol/twr';
 import type { ActionId, ActionState, SetupStatus } from '../actions';
+import type { ModelGate } from '../model/storedModel.svelte';
 
 export type TwrVerbId = 'iterate' | 'play' | 'levelDown' | 'levelUp' | 'rung' | 'freeze' | 'unfreeze';
 
@@ -31,6 +32,8 @@ export interface TwrVerbContext {
 	busy: string | null;
 	/** Edits on this screen the service has not been sent, in words, or null. */
 	pending: string | null;
+	/** What a stored model asks of the run's actions. */
+	model?: ModelGate;
 }
 
 /** A run is live while armed, running, holding for review, held by the coherence hold or stopping. */
@@ -64,11 +67,12 @@ export function twrBarActions(ctx: TwrVerbContext): Record<ActionId, ActionState
 	const live = TWR_LIVE_STATES.includes(state);
 	const setupBlocks = ctx.pending ?? (ctx.setup === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null);
 	const errors = ctx.setupErrors > 0 ? `Fix the ${ctx.setupErrors === 1 ? 'error' : `${ctx.setupErrors} errors`} in the setup first.` : null;
-	const apply = gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null));
-	const arm = gate(state === 'configured', 'arm', setupBlocks);
-	const override = gate(state === 'blocked', 'arm', setupBlocks);
-	const start = gate(state === 'configured' || state === 'armed', 'start', setupBlocks);
-	const proceed = gate(state === 'review', 'proceed', null);
+	const apply = gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' && !ctx.model?.remove ? 'The service already holds this setup.' : null));
+	const armBlocks = setupBlocks ?? ctx.model?.startWhy ?? null;
+	const arm = gate(state === 'configured', 'arm', armBlocks);
+	const override = gate(state === 'blocked', 'arm', armBlocks);
+	const start = gate(state === 'configured' || state === 'armed', 'start', armBlocks);
+	const proceed = gate(state === 'review', 'proceed', ctx.model?.proceedWhy ?? null);
 	const stop = gate(live, 'stop', state === 'stopping' ? 'The run is already stopping.' : null, false);
 	const abort = gate(live, 'abort', null, false);
 	const reset = gate(state === 'finished' || state === 'held', 'start a new run', ctx.setup === 'changed' && state === 'finished' ? 'The setup changed; apply it to start a new run from it.' : null);
@@ -80,7 +84,7 @@ export function twrPrimary(ctx: TwrVerbContext): ActionId | null {
 		case 'unconfigured':
 			return 'apply';
 		case 'configured':
-			return ctx.setup === 'changed' ? 'apply' : 'start';
+			return ctx.setup === 'changed' || ctx.model?.remove ? 'apply' : 'start';
 		case 'blocked':
 			return ctx.setup === 'changed' ? 'apply' : 'override';
 		case 'armed':

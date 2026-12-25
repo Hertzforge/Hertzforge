@@ -49,7 +49,7 @@
 
 use crate::service::ServiceError;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_hal::{Backend, HalError, StreamError};
+use hertzforge_hal::{Backend, HalError, InputOverload, InputRanges, StreamError};
 use hertzforge_shock_common::{DrivePath, Prepared, ShotHooks};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -590,6 +590,13 @@ pub trait PulseFirer {
         Vec::new()
     }
 
+    /// The first input overload of the last fire, once: a sample at the end of its
+    /// channel's range, so that record is not the response. `None` when no input
+    /// reached it, and on a path that cannot see its inputs.
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        None
+    }
+
     /// Close the fire path cleanly: park the tasks, unreserve, drive off
     /// (backend stop / delegated shock_stop). Idempotent.
     fn stop(&mut self) -> Result<(), ServiceError>;
@@ -660,6 +667,9 @@ pub struct BackendPulseFirer<B: Backend> {
     input_channels: Vec<u32>,
     /// The role of each input slot, in slot order.
     input_roles: Vec<ChannelRole>,
+    /// Each input slot's range, and the last fire's first overload.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// Quiet frames driven before and after each pulse, at the ADOPTED rate.
     /// Set by the service at arm through [`PulseFirer::set_quiet_frames`].
     quiet_frames: usize,
@@ -741,7 +751,10 @@ impl<B: Backend> BackendPulseFirer<B> {
                 "channel table has no enabled input channels".into(),
             ));
         }
+        let ranges = InputRanges::of(&table);
         Ok(BackendPulseFirer {
+            ranges,
+            overload: None,
             station,
             backend,
             table,
@@ -1256,6 +1269,9 @@ impl<B: Backend> BackendPulseFirer<B> {
         let mut delivered = 0usize;
         let cancel = ctl.cancel;
         let observer = &mut ctl.observer;
+        let ranges = &self.ranges;
+        self.overload = None;
+        let overload = &mut self.overload;
         let played = hertzforge_hal::play_block_wise(
             &mut self.backend,
             &self.drive_scratch,
@@ -1269,6 +1285,15 @@ impl<B: Backend> BackendPulseFirer<B> {
                 let frames = frames.min(total - delivered);
                 if frames == 0 {
                     return;
+                }
+                if overload.is_none() {
+                    *overload =
+                        ranges
+                            .in_block(&block[..frames * n_inputs])
+                            .map(|o| InputOverload {
+                                at_frame: delivered + o.at_frame,
+                                ..o
+                            });
                 }
                 for f in 0..frames {
                     let frame = &block[f * n_inputs..(f + 1) * n_inputs];
@@ -2048,6 +2073,10 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
 
     fn take_warnings(&mut self) -> Vec<String> {
         self.backend.take_warnings()
+    }
+
+    fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.overload.take()
     }
 
     fn stop(&mut self) -> Result<(), ServiceError> {

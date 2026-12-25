@@ -22,7 +22,7 @@ field of every message is in `schema/PROTOCOL.md`, "Model Finder".
 4. **Arm** (`model_finder.arm`). The station and the run's record are opened. Nothing is driven.
 5. **Start** (`model_finder.start`). The noise floor, the opening survey twice, the climb and the
    closing survey run with no further word, unless the run holds.
-6. **Release** (`model_finder.release`) after a hold, by a person.
+6. **Release** (`model_finder.release`) after a hold, by a person, with their typed name (`operator`) and a reason.
 7. The run ends, stores its model and closes its record.
 
 The bursts are shaped to the test of the series with the highest response. All tests of the series
@@ -162,7 +162,7 @@ then survey again.
 
 **Surveying again.** `model_finder.survey_again` takes one more low-level survey of a finished run's
 article and compares it with the opening one. It is for a run whose closing survey did not match, while
-`closing.may_survey_again` is true, and a person has to ask for it. Leave the article mounted as it was,
+`closing.may_survey_again` is true, and a person has to ask for it, with their typed name (`operator`). Leave the article mounted as it was,
 give it time, and ask as often as needed. The drives come on as soon as it is asked for. It can be
 stopped or aborted like a run.
 
@@ -211,10 +211,10 @@ under its data root, in `model_holds/`, in one register with the holds of the ru
   its end, or its closing survey was measured, the cut is entered as a hold.
 - A hold is on the channel, not on the row's number. On the simulator that is the row's place among the enabled inputs
   or drives, which decides what it is played on. Numbering the rows anew does not lead round it.
-  `model_finder.release` acknowledges it, with the reason. A run that is stopped or aborted at a hold leaves it open, and
+  `model_finder.release` acknowledges it, with the name the person typed and the reason; the seat's name is kept beside it. A run that is stopped or aborted at a hold leaves it open, and
   `end.message` says so.
 - The next Model Finder run that uses one of those channels holds as `earlier_hold` after its start and before any
-  drive. So does a MIMO Random run in Step or Start at Level from a stored model, after its check.
+  drive. So does a Random, Mixed Mode, TWR or MIMO Random run from a stored model in a mode that uses it to start, after its check.
 - The other way too: a hold that a check of a stored model raised holds the next Model Finder run on its channels.
 - Before anything is driven the service proves that the register can be written: it writes a file there and reads it back. It does so at `arm`,
   again at `start`, at `release` and at `survey_again`. While it cannot, they are refused `model_hold_not_recorded`, and nothing is driven. The next

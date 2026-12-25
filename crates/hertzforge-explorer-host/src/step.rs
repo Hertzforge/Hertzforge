@@ -74,6 +74,7 @@ use crate::ring::SampleRing;
 use crate::slew::SlewLimits;
 use hertzforge_dsp::sweep::SweepOscillator;
 use hertzforge_engine::{ProcessStep, TimebaseEvent};
+use hertzforge_hal::{InputOverload, InputRanges};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -192,6 +193,8 @@ pub struct StepBuild {
     pub block_frames: usize,
     /// Interleave width of an acquired frame (ring pre-allocation).
     pub n_interleave: usize,
+    /// The range of each input of that frame.
+    pub ranges: InputRanges,
 }
 
 /// Why [`ExplorerProcessStep::new`] refused to build.
@@ -296,6 +299,10 @@ pub struct ExplorerProcessStep {
     /// The first generated sample this run that passed the ceiling, `(|sample|, ceiling)`,
     /// latched on the tick and taken by the service between batches.
     drive_trip: Option<(f64, f64)>,
+    /// Every input's range, and the first sample of this run that reached the end of one,
+    /// latched on the tick and taken by the service between batches.
+    ranges: InputRanges,
+    overload: Option<InputOverload>,
     /// The amplitude being generated right now, volts peak.
     vpk: f64,
     /// The amplitude the operator asked for, volts peak.
@@ -372,6 +379,8 @@ impl ExplorerProcessStep {
             jump_pending: false,
             test_gain: 1.0,
             drive_trip: None,
+            ranges: b.ranges,
+            overload: None,
             vpk: 0.0,
             target_vpk: 0.0,
             ramp_floor_vpk: 0.0,
@@ -531,6 +540,11 @@ impl ExplorerProcessStep {
         self.drive_trip.take()
     }
 
+    /// Take the first input overload, if there was one.
+    pub fn take_input_overload(&mut self) -> Option<InputOverload> {
+        self.overload.take()
+    }
+
     /// The run-relative frame count this step has generated drive for.
     pub fn frames_generated(&self) -> u64 {
         self.frames_generated.load(Ordering::Relaxed)
@@ -668,6 +682,11 @@ impl ProcessStep for ExplorerProcessStep {
                 .fetch_add((input.len() / self.n_interleave) as u64, Ordering::Relaxed);
         }
 
+        // The range check reads what the station read, before anything is made of it.
+        if self.overload.is_none() {
+            self.overload = self.ranges.in_block(input);
+        }
+
         // 2. Synthesis, one frame at a time.
         drive_out.clear();
         drive_out.reserve(n_frames * self.out_channels);
@@ -728,6 +747,7 @@ mod tests {
             ring_blocks: 4,
             block_frames: 64,
             n_interleave: 1,
+            ranges: InputRanges::default(),
         })
         .expect("the fixture rate and band are usable")
     }
@@ -747,6 +767,7 @@ mod tests {
             ring_blocks: 2,
             block_frames: 16,
             n_interleave: 1,
+            ranges: InputRanges::default(),
         })
         .unwrap();
         assert_eq!(step.band_hz(), (5.0, 450.0));
@@ -1010,6 +1031,7 @@ mod tests {
             ring_blocks: 2,
             block_frames: 16,
             n_interleave: 1,
+            ranges: InputRanges::default(),
         })
         .unwrap();
         step.vpk = 0.5;

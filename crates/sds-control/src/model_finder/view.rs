@@ -4,6 +4,7 @@
 
 use super::config::{sentence, Ready, WireFinder};
 use crate::protocol::num;
+use crate::stored_model::Signed;
 use crate::table::unit_name;
 use hertzforge_article_model::check::{Check, Pattern};
 use hertzforge_article_model::header::Gates;
@@ -833,7 +834,7 @@ pub fn again_json(
     f: &Facts,
     a: &SurveyAgain,
     since_run_s: f64,
-    by: &str,
+    by: &Signed,
     ended: Option<String>,
 ) -> Value {
     let when = minutes(since_run_s);
@@ -871,7 +872,8 @@ pub fn again_json(
     v["since_run_s"] = num(since_run_s.max(0.0));
     v["time_s"] = num(a.survey.time_s);
     v["ceiling_s"] = num(a.survey.ceiling_s);
-    v["by"] = by.into();
+    v["by"] = by.name.as_str().into();
+    v["seat"] = by.seat.as_str().into();
     v
 }
 
@@ -1705,7 +1707,7 @@ mod tests {
                     set_aside: Vec::new(),
                 },
                 after,
-                "A",
+                &Signed::now("A", "Bench".into()),
                 None,
             )
         };
@@ -1715,7 +1717,13 @@ mod tests {
             outcome,
             set_aside: Vec::new(),
         };
-        let failed = again_json(&facts(), &failed, 30.0, "A", None);
+        let failed = again_json(
+            &facts(),
+            &failed,
+            30.0,
+            &Signed::now("A", "Bench".into()),
+            None,
+        );
         assert_eq!(failed["verdict"], "not_measured");
         let still = again(Judged::Drifted, 0.07, 130.0);
         assert_eq!(still["label"], "Still Different After 3 min");

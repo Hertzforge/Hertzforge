@@ -11,7 +11,7 @@
 import type { MimoBreakpoint, MimoBuildBreakpointsParams, MimoLawChoice, MimoReference } from '$lib/protocol/mimo';
 import type { FinderConfig, FinderPlan } from '$lib/protocol/modelFinder';
 import type { ChannelRow, ReportItem } from '$lib/protocol/types';
-import { defaultModelDraft, identityParams, type IdentityDraft } from '../mimo/mimoModel';
+import { defaultModelDraft, identityParams, type IdentityDraft } from '../model/model';
 import { breakpointsWire, canonical, defaultDrive, defaultTable, rowName, shakerRecord, type DriveSettings } from '../mimo/mimoSetup';
 import { defaultRecord, newBreakpoint, type BreakpointDraft, type FieldErrors, type RecordDraft } from '../setup';
 

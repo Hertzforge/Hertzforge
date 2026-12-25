@@ -83,6 +83,22 @@ fn a_folder_that_holds_a_model_is_never_written_again() {
 }
 
 #[test]
+fn a_model_is_never_written_among_other_files() {
+    let m = golden();
+    let scratch = Scratch::new("among");
+    let dir = scratch.at("photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    // What the system hides is nobody's file.
+    std::fs::write(dir.join(".hidden"), "x").unwrap();
+    std::fs::write(dir.join("photo.txt"), "x").unwrap();
+    let refused = write(&dir, header(), rebuilt(&m)).unwrap_err();
+    assert!(matches!(refused, ModelError::Exists(_)), "{refused}");
+    assert!(!dir.join("model.bin").exists());
+    std::fs::remove_file(dir.join("photo.txt")).unwrap();
+    write(&dir, header(), rebuilt(&m)).unwrap();
+}
+
+#[test]
 fn a_changed_block_file_or_header_is_refused() {
     let m = golden();
     let scratch = Scratch::new("changed");
@@ -1015,4 +1031,31 @@ fn a_writer_is_held_to_its_choice_of_delay_and_source() {
     let mut blocks = rebuilt(&m);
     blocks.f64s(&[1], &[1.0]).unwrap();
     refused(m.header().clone(), blocks, "the arrays end at");
+}
+
+/// A pipe in a file's place would be waited on for ever, and a file grown past what the
+/// header says would be read into memory whole.
+#[cfg(unix)]
+#[test]
+fn what_is_not_the_models_own_file_is_refused_unread() {
+    let m = golden();
+    let scratch = Scratch::new("not_a_file");
+    for name in ["model.json", "model.bin"] {
+        let dir = scratch.at(&format!("pipe {name}"));
+        m.copy_to(&dir).unwrap();
+        std::fs::remove_file(dir.join(name)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join(name))
+            .status();
+        assert!(made.unwrap().success());
+        let e = ArticleModel::read(&dir).unwrap_err().to_string();
+        assert!(e.contains("it is not a file"), "{name}: {e}");
+
+        let dir = scratch.at(&format!("grown {name}"));
+        m.copy_to(&dir).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(dir.join(name));
+        file.unwrap().set_len(1 << 27).unwrap();
+        let e = ArticleModel::read(&dir).unwrap_err().to_string();
+        assert!(e.contains("no longer than"), "{name}: {e}");
+    }
 }

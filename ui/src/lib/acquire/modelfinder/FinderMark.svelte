@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** The Model Finder's marks: the shared ones, and an arrow that turns back to its line for an article still on its way back. */
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import type { Mark } from './finderWords';
 
 	interface Props {
@@ -17,7 +17,7 @@
 		</svg>
 		<span>{word}</span>
 	</span>
-{:else}<MimoModelMark {mark} {word} />{/if}
+{:else}<ModelMark {mark} {word} />{/if}
 
 <style>
 	.mk {

@@ -51,7 +51,7 @@ def test_the_sections_come_in_reading_order():
     said = dict(blocks[0]['rows'])
     assert said['Design'] == 'Example Bracket, EB-100, revision A'
     assert said['Unit'] == 'Serial 001' and said['Mounting'] == 'Four M8, 20 N m, Upright'
-    assert said['Made'] == 'By a survey made for the model, on the simulator'
+    assert said['Made'] == 'By Model Finder, on the simulator'
     assert said['Content Hash'] == held().model_hash
     assert said['Band'] == '24 to 176 Hz, a line every 8 Hz'
 

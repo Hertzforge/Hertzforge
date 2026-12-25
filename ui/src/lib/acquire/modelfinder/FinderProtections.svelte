@@ -5,7 +5,7 @@
 	 * the run screen they are only shown.
 	 */
 	import { FINDER_PROTECTIONS, type FinderProtectionId } from '$lib/protocol/modelFinder';
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { dateWords, PROTECTION_HELP, protectionSettings } from './finderWords';
 
@@ -37,7 +37,7 @@
 		{@const on = p?.on ?? true}
 		<li data-testid="mf-protection-{id}" data-on={on}>
 			<div class="top">
-				<MimoModelMark mark={on ? 'pass' : 'fail'} word={on ? 'On' : 'Off'} />
+				<ModelMark mark={on ? 'pass' : 'fail'} word={on ? 'On' : 'Off'} />
 				<span class="name">{p?.label ?? LABELS[id]}</span>
 				{#if edit && asking !== id}
 					<button class="btn sm ghost" class:off={!gate.enabled} aria-disabled={!gate.enabled} title={gate.reason ?? (on ? 'Turn this protection off for this run. It asks why.' : 'Turn this protection on again. It asks why.')} onclick={() => { if (gate.enabled) { asking = id; reason = ''; } }} data-testid="mf-turn-{id}">{on ? 'Turn Off' : 'Turn On'}</button>

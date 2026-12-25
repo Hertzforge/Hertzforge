@@ -196,7 +196,7 @@ try {
 	await waitFor('the plots', async () => (await page.locator('[data-testid="model-plot"] canvas').count()) >= 3);
 	check('the tree says what the model holds', (await text(page, 'object-Example Bracket Model')).includes('Example Bracket, 3 gauges, 2 drives, 2 levels'));
 	check('the page says what it is of', (await text(page, 'model-identity')).includes('Example Bracket, EB-100, revision A'));
-	check('it says how it was made', (await text(page, 'model-identity')).includes('By a survey made for the model, on the simulator'));
+	check('it says how it was made', (await text(page, 'model-identity')).includes('By Model Finder, on the simulator'));
 	check('it shows the whole hash', (await text(page, 'model-hash')) === HASH);
 	await tid(page, 'model-copy-hash').click();
 	await waitFor('the copy', async () => (await page.locator('.hash [role="status"]').textContent()) === 'Copied.');

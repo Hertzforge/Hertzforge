@@ -637,7 +637,8 @@
     "asked_db": -3.0,
     "action": "end_climb",
     "reason": "The bracket may have slipped",
-    "by": "Shell",
+    "by": "R. Example",
+    "seat": "Shell",
     "at_unix": 1700000199.0
    }
   ],
@@ -690,7 +691,7 @@
    "reason": "ended_at_hold",
    "message": "The climb was ended at a hold.",
    "emergency_stop": false,
-   "by": "Shell",
+   "by": "R. Example",
    "at_unix": 1700000224.0,
    "stopped_at": null,
    "part": "closing_survey",

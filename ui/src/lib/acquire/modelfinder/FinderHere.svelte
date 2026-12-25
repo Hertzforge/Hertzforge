@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** Simulator only: said wherever the selected station may not run the Model Finder, in the service's own words. */
-	import MimoModelMark from '../mimo/MimoModelMark.svelte';
+	import ModelMark from '../model/ModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
@@ -14,7 +14,7 @@
 
 {#if here && !here.allowed}
 	<div class="here" role="note" data-testid="mf-simulator-only" data-reason={here.reason}>
-		<MimoModelMark mark="unknown" word="Simulator Only" />
+		<ModelMark mark="unknown" word="Simulator Only" />
 		<p>{here.message}</p>
 		<p class="aq-small aq-muted">The setup can be made and checked here. It cannot be armed.</p>
 		{#if onconfigure && !finder.isLive}<button class="btn sm" onclick={onconfigure} data-testid="mf-choose-station">Choose the Station</button>{/if}

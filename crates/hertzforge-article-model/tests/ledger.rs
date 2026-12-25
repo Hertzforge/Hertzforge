@@ -3,9 +3,10 @@
 mod common;
 
 use common::{golden, golden_dir, Scratch};
-use hertzforge_article_model::header::{ResonanceAppeared, WorstGauge};
+use hertzforge_article_model::check::DecidedBy;
+use hertzforge_article_model::header::{ResonanceAppeared, ResonanceGone, WorstGauge};
 use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
-use hertzforge_article_model::{Ledger, ModelError};
+use hertzforge_article_model::{refresh, Ledger, ModelError};
 use serde_json::{json, Value};
 
 fn text() -> String {
@@ -327,6 +328,43 @@ fn a_hold_is_open_until_a_person_answers_it_on_any_unit() {
     assert_eq!(open(&[(Some("A"), StoppedForPerson, false)]), None);
 }
 
+/// A check that said changed and stopped its run is a hold, whatever its numbers and gates.
+#[test]
+fn a_changed_verdict_that_held_is_a_hold_by_its_word() {
+    let mut e = next();
+    e.verdict = Verdict::Changed;
+    e.action.kind = ActionKind::StoppedForPerson;
+    e.reading = None;
+    e.sorting.clear();
+    let mut l = Ledger::new(&model()).unwrap();
+    l.entries.push(e);
+    assert!(l.open_hold().is_some());
+}
+
+#[test]
+fn a_change_during_a_run_is_a_hold_though_the_model_shows_none() {
+    let mut e = next();
+    e.verdict = Verdict::ComparedOnly;
+    e.setup = SetupState::Remounted;
+    e.reading.as_mut().unwrap().worst_third_octave.value = 0.01;
+    e.action.kind = ActionKind::StoppedForPerson;
+    let open = |kind: CheckKind, verdict: Verdict| {
+        let mut e = e.clone();
+        (e.kind, e.verdict) = (kind, verdict);
+        let mut l = Ledger::new(&model()).unwrap();
+        l.entries.push(e);
+        l.open_hold().is_some()
+    };
+    assert!(open(CheckKind::AfterTest, Verdict::ComparedOnly));
+    assert!(!open(CheckKind::BeforeTest, Verdict::ComparedOnly));
+    assert!(!open(CheckKind::AfterTest, Verdict::NotJudgedBurst));
+    // Nor when it was the model's refresh that it changed from.
+    e.action.child_model = Some(model());
+    let mut l = Ledger::new(&model()).unwrap();
+    l.entries.push(e);
+    assert!(l.open_hold().is_some());
+}
+
 #[test]
 fn the_models_last_verdict_is_of_its_own_setup() {
     let ledger = Ledger::parse(&text()).unwrap();
@@ -344,6 +382,32 @@ fn the_models_last_verdict_is_of_its_own_setup() {
     assert_eq!(&setup.sha256().unwrap(), named);
     setup.channels[0].sensor = None;
     assert_ne!(&setup.sha256().unwrap(), named);
+}
+
+#[test]
+fn a_models_refreshes_are_found_from_its_ledger_newest_first() {
+    let mut l = Ledger::new(&model()).unwrap();
+    for (run, kind) in [
+        ("a", ActionKind::BurstRefresh),
+        ("b", ActionKind::StoppedForPerson),
+        ("c", ActionKind::BurstRefresh),
+    ] {
+        let mut e = next();
+        e.seq = l.entries.len() as u64 + 1;
+        e.run.run_uid = run.into();
+        (e.action.kind, e.action.child_model) = (kind, Some(model()));
+        l.entries.push(e);
+    }
+    let found = refresh::all(&l, std::path::Path::new("/models/bracket"));
+    let named = |n: &refresh::Named| (n.seq, n.folder.clone());
+    assert_eq!(
+        found.iter().map(named).collect::<Vec<_>>(),
+        [
+            (3, "/models/bracket-after-c".into()),
+            (1, "/models/bracket-after-a".into())
+        ]
+    );
+    assert!(found[0].read().is_err(), "it is not there");
 }
 
 #[test]
@@ -372,4 +436,48 @@ fn a_models_folder_remembers_that_it_was_checked() {
     std::fs::write(dir.join(CHECKED_FILE), "{").unwrap();
     unknown(&hash, "cannot be read");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The number said beside a verdict is the larger of the worst band and the worst gauge, and
+/// what else decided is said with it.
+#[test]
+fn the_number_beside_a_verdict_is_the_one_it_was_decided_on() {
+    let decided = |whole: f64, gauge: Option<f64>, edit: &dyn Fn(&mut Entry)| {
+        let mut e = next();
+        let r = e.reading.as_mut().unwrap();
+        (r.worst_third_octave.center_hz, r.worst_third_octave.value) = (400.0, whole);
+        r.worst_gauge = gauge.map(|value| WorstGauge {
+            channel: 3,
+            center_hz: 100.0,
+            value,
+        });
+        (r.gauges_not_judged, r.resonances_gone) = (None, Vec::new());
+        edit(&mut e);
+        let d = e.judgment().decided().unwrap();
+        (d.by, d.value, d.center_hz, d.channel)
+    };
+    let none = |_: &mut Entry| {};
+    use DecidedBy::{GaugeNotJudged, Resonance, Value};
+    // The band is under the gate that the gauge is over.
+    let one = decided(0.0592, Some(0.104), &none);
+    assert_eq!(one, (Value, 0.104, 100.0, Some(3)));
+    let whole = decided(0.12, Some(0.03), &none);
+    assert_eq!(whole, (Value, 0.12, 400.0, None));
+    let alone = decided(0.02, None, &none);
+    assert_eq!(alone, (Value, 0.02, 400.0, None));
+    let unjudged = |e: &mut Entry| e.reading.as_mut().unwrap().gauges_not_judged = Some(vec![2]);
+    assert_eq!(decided(0.02, Some(0.03), &unjudged).0, GaugeNotJudged);
+    assert_eq!(decided(0.07, Some(0.03), &unjudged).0, Value);
+    let gone = |e: &mut Entry| {
+        e.reading.as_mut().unwrap().resonances_gone = vec![ResonanceGone {
+            mode: None,
+            f_hz: 250.0,
+        }]
+    };
+    assert_eq!(decided(0.02, Some(0.03), &gone).0, Resonance);
+    assert_eq!(decided(0.2, Some(0.03), &gone).0, Value);
+
+    let mut unread = next();
+    unread.reading = None;
+    assert_eq!(unread.judgment().decided(), None);
 }

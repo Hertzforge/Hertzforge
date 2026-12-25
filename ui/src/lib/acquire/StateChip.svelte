@@ -22,14 +22,18 @@
 	const state = $derived(run?.state ?? 'unconfigured');
 	const outcome = $derived(run?.end?.outcome ?? null);
 	const tone = $derived(outcome ? outcomeTone(outcome) : null);
-	const word = $derived(state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
+	/** A hold of a stored model's check is no review of the drive: it waits for the check, or for a person's reason. */
+	const modelHold = $derived(state === 'review' && (run as { phase?: string } | null)?.phase === 'model_check');
+	/** Held for a person's answer, which reads as an alarm; the check every run from a model waits for does not. */
+	const forPerson = $derived(modelHold && ['acknowledge', 'identify'].includes(run?.model?.waiting ?? ''));
+	const word = $derived(forPerson ? 'Holding for a Person' : modelHold ? 'Holding for the Model Check' : state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
 	const shape = $derived.by(() => {
 		if (state === 'finished') return tone === 'pass' ? (caution ? 'triangle' : 'check') : tone === 'info' ? 'square' : 'octagon';
 		return state;
 	});
 </script>
 
-<span class="chip {state}" class:abort={tone === 'fail'} class:done={tone === 'pass' && !caution} class:caution={tone === 'pass' && caution} data-testid="run-state" data-state={state} data-outcome={outcome ?? ''} data-mark={shape} role="status" aria-label="Run state: {word}">
+<span class="chip {state}" class:held={forPerson} class:abort={tone === 'fail'} class:done={tone === 'pass' && !caution} class:caution={tone === 'pass' && caution} data-testid="run-state" data-state={state} data-outcome={outcome ?? ''} data-mark={shape} role="status" aria-label="Run state: {word}">
 	<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
 		{#if shape === 'unconfigured'}
 			<circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 2" />

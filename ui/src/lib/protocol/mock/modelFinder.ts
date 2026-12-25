@@ -328,14 +328,14 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				? { verdict: 'different' as const, size: 'drifted' as const, label: 'Still Different After 1 min', message: 'A survey taken 1 min after the run does not match the opening one.', reading: 8 }
 				: { verdict: 'current' as const, size: null, label: 'Came Back After 1 min', message: 'A survey taken 1 min after the run matches the opening one.', reading: 2 };
 		const back = measured && !still;
-		const again = [...c.again, { ...said, stage_db: 0, set_aside: [], started_unix: Date.now() / 1000, since_run_s: 40, time_s: measured ? PART_S : 0, ceiling_s: measured ? 0.02 : 0, by }];
+		const again = [...c.again, { ...said, stage_db: 0, set_aside: [], started_unix: Date.now() / 1000, since_run_s: 40, time_s: measured ? PART_S : 0, ceiling_s: measured ? 0.02 : 0, ...by }];
 		const { verdict, size, label, message, reading, stage_db, set_aside } = c;
 		const closing: FinderClosing = { ...c, again, ...(back ? { verdict: 'came_back' as const, size: null, label: said.label, message: said.message, reading: 2, stage_db: 0, original: { verdict, size, label, message, reading, stage_db, set_aside }, may_survey_again: false } : {}) };
 		const ceiling_s = round(r.exposure.ceiling_s + (measured ? 0.02 : 0));
 		say('survey_again', said.message);
 		update({ state: 'finished', part: null, closing, exposure: { ...r.exposure, ceiling_s } });
 	}
-	let by = '';
+	let by = { by: '', seat: '' };
 
 	/** The part in hand has ended: what it left, then the next one. */
 	function partDone() {
@@ -410,6 +410,12 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	};
 	const reasonOf = (params: Record<string, unknown>): string => (typeof params.reason === 'string' && params.reason.trim() ? params.reason : bad('reason', 'Give a reason.'));
 	const change = (params: Record<string, unknown>, conn: MockConnection): FinderChanged => ({ by: host.clientName(conn), reason: reasonOf(params), at_unix: Date.now() / 1000 });
+	/** The person who gives their word: the name they typed, beside the seat's, which does not do alone. */
+	const signed = (params: Record<string, unknown>, conn: MockConnection): { by: string; seat: string } => {
+		const by = typeof params.operator === 'string' ? params.operator.trim() : '';
+		if (!by) refuse('no_name', "Say who you are: type your own name, in letters that can be read. The seat's name does not do.");
+		return { by, seat: host.clientName(conn) };
+	};
 	const state = (): FinderState => run ?? { run_id: null, state: 'none' };
 
 	return {
@@ -485,6 +491,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				const action = params.action as FinderReleaseAction;
 				if (!r.hold?.actions.includes(action)) refuse('wrong_state', 'The hold does not take that.');
 				const reason = reasonOf(params);
+				const who = signed(params, conn);
 				recordable();
 				if (action === 'end_climb') {
 					queue = ['closing_survey'];
@@ -493,19 +500,20 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				say('operator', `released with ${action}: ${reason}`);
 				clock = 0;
 				const on = { ...(run as FinderRun), state: 'running' as const, part: queue[0] };
-				const released = [...r.released, { hold: r.hold.what, asked_db: r.bursts.at(-1)?.asked_db ?? null, action, reason, by: host.clientName(conn), at_unix: Date.now() / 1000 }];
+				const released = [...r.released, { hold: r.hold.what, asked_db: r.bursts.at(-1)?.asked_db ?? null, action, reason, ...who, at_unix: Date.now() / 1000 }];
 				update({ state: 'running', hold: null, released, part: queue[0], playing: playingOf(on), upcoming: queue[0] === 'climb' ? upcoming(on.plan, on.bursts.length + 1) : [] });
 				play();
 				return run;
 			},
-			'model_finder.survey_again': (_params, conn) => {
+			'model_finder.survey_again': (params, conn) => {
 				host.own(conn);
 				person(conn);
 				simOnly();
 				const r = need('survey_again', 'finished');
 				if (!r.closing?.may_survey_again) refuse('nothing_to_survey', 'This run has nothing to survey again.');
+				const who = signed(params, conn);
 				recordable();
-				by = host.clientName(conn);
+				by = who;
 				update({ state: 'starting', part: null });
 				clock = 0;
 				update({ state: 'running', part: 'survey_again' });

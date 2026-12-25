@@ -10,7 +10,7 @@
 	import type { RandomLiveHead, RandomState } from '$lib/protocol/types';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
-	import { alarmText, clock, db, levelStatus, ramping } from '../words';
+	import { alarmText, clock, db, levelStatus, modelRunNow, ramping } from '../words';
 
 	interface Props {
 		run: RandomState | null;
@@ -26,6 +26,8 @@
 	const status = $derived(levelStatus(run, f));
 	const driving = $derived(run?.state === 'running' || run?.state === 'stopping');
 	const identifying = $derived(run?.phase === 'sysid' || run?.phase === 'coherence_gate');
+	/** The check of the stored model plays: driven, and not at a level of the schedule. */
+	const checking = $derived(driving && modelRunNow(run?.phase)?.mark === 'identify');
 	const now = $derived(driving && !identifying ? (f?.level_db ?? null) : null);
 	const moving = $derived(ramping(f) && !identifying);
 	const progress = $derived.by(() => {
@@ -81,7 +83,7 @@
 		<div class="sub">
 			{#if moving}
 				<span class="to" data-testid="level-commanded">to <span class="num">{db(f?.commanded_db)}</span></span>
-			{:else if identifying}
+			{:else if identifying || checking}
 				<span class="aq-muted">Not at test level</span>
 			{:else if now === null}
 				<span class="aq-muted">Not driving</span>

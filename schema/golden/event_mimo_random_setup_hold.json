@@ -110,11 +110,42 @@
      "center_hz": 500,
      "value": 0.199
     },
+    "decided": {
+     "by": "value",
+     "value": 0.214,
+     "center_hz": 500,
+     "channel": 1
+    },
     "why": "the reading is over the upper gate",
     "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
     "test": "mimo_random",
     "folder": "/home/operator/hertzforge/models/bracket"
    },
+   "open_holds": [
+    {
+     "seq": 1,
+     "at_unix": 1794495600,
+     "kind": "before_test",
+     "verdict": "changed",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.199
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.214,
+      "center_hz": 500,
+      "channel": 1
+     },
+     "why": "the reading is over the upper gate",
+     "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+     "test": "mimo_random",
+     "folder": "/home/operator/hertzforge/models/bracket"
+    }
+   ],
    "because": [
     "earlier_hold"
    ],

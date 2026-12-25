@@ -24,6 +24,7 @@
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
+	import { drawLows, isTimeHistory, layerOrder } from './lows';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
@@ -132,7 +133,7 @@
 		yLabel?: string | null;
 		/** Draw a decimated series from its minimum to its maximum, as a band. */
 		envelope?: boolean;
-		/** Without the band, draw a decimated series' minimum as a second line (a time history). */
+		/** Without the band, draw a decimated series' minimum as a second line. Not given, a view against time does. */
 		lowLine?: boolean;
 	}
 
@@ -181,7 +182,7 @@
 		xLabel = null,
 		yLabel = null,
 		envelope = false,
-		lowLine = false
+		lowLine: askedLowLine
 	}: Props = $props();
 
 	/** The view as it was when the pane froze; null while live. */
@@ -267,8 +268,8 @@
 		});
 	});
 
-	/** Plot order: draw low-z roles first so the measured line stays on top. */
-	const drawOrder = $derived([...styled].sort((a, b) => a.style.z - b.style.z || a.index - b.index));
+	const drawOrder = $derived(layerOrder(styled));
+	const lowLine = $derived(askedLowLine ?? isTimeHistory(view));
 
 	/**
 	 * The line the cursor rests on near `x`: one of the first curve shown that was computed per
@@ -912,42 +913,8 @@
 		ctx.beginPath();
 		ctx.rect(left, top, width, height);
 		ctx.clip();
-		const r = devicePixelRatio || 1;
-		for (const s of styled) {
-			const lows = s.series.y_min;
-			if (!s.shown || !lows) continue;
-			const n = Math.min(s.series.x.length, s.series.y.length, lows.length);
-			const keep = (i: number) => Number.isFinite(s.series.x[i]) && (!logX || s.series.x[i] > 0) && Number.isFinite(s.series.y[i]) && Number.isFinite(lows[i]) && (!logY || lows[i] > 0);
-			const idx: number[] = [];
-			for (let i = 0; i < n; i++) if (keep(i)) idx.push(i);
-			if (idx.length < 2) continue;
-			const color = s.color ?? cssVar(s.colorVar);
-			ctx.beginPath();
-			if (envelope) {
-				idx.forEach((i, k) => {
-					const x = u.valToPos(s.series.x[i], 'x', true);
-					const y = u.valToPos(s.series.y[i], 'y', true);
-					if (k === 0) ctx.moveTo(x, y);
-					else ctx.lineTo(x, y);
-				});
-				for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(u.valToPos(s.series.x[idx[k]], 'x', true), u.valToPos(lows[idx[k]], 'y', true));
-				ctx.closePath();
-				ctx.globalAlpha = 0.3;
-				ctx.fillStyle = color;
-				ctx.fill();
-				ctx.globalAlpha = 1;
-			} else {
-				idx.forEach((i, k) => {
-					const x = u.valToPos(s.series.x[i], 'x', true);
-					const y = u.valToPos(lows[i], 'y', true);
-					if (k === 0) ctx.moveTo(x, y);
-					else ctx.lineTo(x, y);
-				});
-				ctx.lineWidth = r;
-				ctx.strokeStyle = color;
-				ctx.stroke();
-			}
-		}
+		const at = { x: (v: number) => u.valToPos(v, 'x', true), y: (v: number) => u.valToPos(v, 'y', true) };
+		drawLows(ctx, styled, at, { band: envelope, logX, logY, width: devicePixelRatio || 1, color: (s) => s.color ?? cssVar(s.colorVar) });
 		ctx.restore();
 	}
 

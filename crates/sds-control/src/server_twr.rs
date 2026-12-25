@@ -3,6 +3,7 @@
 //! modules' slots, under the same run exclusion and the same controller rules, on
 //! the transient-run rails.
 
+use super::stored_model_methods::hold_words;
 use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::laws;
@@ -10,10 +11,11 @@ use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::pulse::rails::{Jobs, Shared};
 use crate::session::Signed;
 use crate::shock::config::LawFacts;
-use crate::station::{self, Selection, StationPlan};
+use crate::station::{self, Selection};
 use crate::table;
 use crate::twr::config::{self, CheckContext, WireTwr};
 use crate::twr::engine::{self, LevelMove};
+use crate::twr::model;
 use crate::twr::reference::{self, Stored};
 use crate::twr::run::{self as trun, ArmContext, Cmd, RunPlan};
 use crate::twr::subscribe::{self, DataContext, Subscription};
@@ -43,7 +45,7 @@ pub(super) fn wait_for(run: &TwrRun) -> Duration {
 
 const ARM_WAIT: Duration = Duration::from_secs(120);
 
-fn not_configured() -> MethodError {
+pub(super) fn not_configured() -> MethodError {
     MethodError::named(
         ErrorCode::Refused,
         "not_configured",
@@ -178,6 +180,7 @@ impl Service {
                 arrays,
             ));
         }
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
@@ -191,7 +194,7 @@ impl Service {
         let (Some(derived), Some((stored, prepared)), Some(_)) = (derived, prepared, facts) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_twr_run(&mut inner, w, &derived, stored, prepared, specs)?;
+        let run = self.new_twr_run(&mut inner, w, &derived, (stored, prepared), specs, open)?;
         let v = run.view();
         Ok((
             json!({
@@ -209,22 +212,25 @@ impl Service {
         inner: &mut super::Inner,
         w: WireTwr,
         derived: &config::Derived,
-        stored: Arc<Stored>,
-        prepared: reference::Prepared,
+        (stored, prepared): (Arc<Stored>, reference::Prepared),
         specs: Vec<LawValueSpec>,
+        open_holds: Vec<Value>,
     ) -> Result<Arc<TwrRun>, MethodError> {
         inner.twr_runs += 1;
         let run_id = format!("twr-{:04}", inner.twr_runs);
         let station = Self::twr_station_ref(inner);
         let units = stored.units.clone();
-        let initial = view::configured_view(&run_id, &w, derived, station, &units);
+        let mut initial = view::configured_view(&run_id, &w, derived, station, &units);
+        initial.open_holds = open_holds;
         let shared = Arc::new(Shared::new(initial.clone(), self.twr_notify.clone()));
         let data = Arc::new(RunData::new(specs));
         let raw = w.raw.clone();
         let wire = Arc::new(w);
+        let setup = Arc::new(model::Setup::asked(wire.clone(), &prepared));
         let plan = RunPlan {
             run_id: run_id.clone(),
             cfg: wire.clone(),
+            setup: setup.clone(),
             engine: self
                 .opts
                 .twr_engine
@@ -243,10 +249,12 @@ impl Service {
             shared: shared.clone(),
             data,
             config: raw,
+            table: inner.table.table.clone(),
             derived: derived.to_json(),
             prepared: Arc::new(prepared),
             wire: wire.clone(),
             stored,
+            setup,
             jobs: Jobs::new(&run_id, tx),
         });
         inner.twr = Some(run.clone());
@@ -256,6 +264,9 @@ impl Service {
             "state",
             format!("configured \"{}\" on {}", wire.title, initial.station.class),
         );
+        for h in &initial.open_holds {
+            shared.add_log("model", hold_words(h));
+        }
         let _ = self.twr_notify.send((run_id, Arc::new(initial)));
         Ok(run)
     }
@@ -328,7 +339,7 @@ impl Service {
     async fn twr_arm_context(&self, run: &TwrRun, by: String) -> Result<ArmContext, MethodError> {
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
-            inner.table.arm_gate()?;
+            self.drive_gate(&inner)?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -338,10 +349,10 @@ impl Service {
             }
             let fs_hz = run.prepared.grid.fs_hz;
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => {
-                    inner.stations.no_given_plant("TWR")?;
-                    (StationPlan::sim(fs_hz), false)
-                }
+                Selection::Sim => (
+                    (inner.stations).sim_plan_or_refusal("TWR", fs_hz, &inner.table.table)?,
+                    false,
+                ),
                 selected @ (Selection::Ni { .. }
                 | Selection::Dt9837 { .. }
                 | Selection::Lanxi { .. }) => (
@@ -657,13 +668,14 @@ impl Service {
             self.inner.lock().await.run_active()?;
         }
         let (w, report, derived, prepared, facts, specs) = self.twr_check(&raw).await?;
+        let open = self.setup_holds().await;
         let mut inner = self.inner.lock().await;
         inner.session.require_controller(conn.id)?;
         inner.run_active()?;
         let (Some(derived), Some((stored, prepared)), Some(_)) = (derived, prepared, facts) else {
             return Err(config::config_invalid(&report));
         };
-        let run = self.new_twr_run(&mut inner, w, &derived, stored, prepared, specs)?;
+        let run = self.new_twr_run(&mut inner, w, &derived, (stored, prepared), specs, open)?;
         let v = run.view();
         Ok(view::state_json(Some(&v)))
     }
@@ -859,6 +871,10 @@ impl Service {
         if key != inner.twr_state_key {
             inner.twr_state_key = key;
             self.emit("twr.state", view::state_json(Some(&shown)));
+            let told = self.model_to_tell(&mut inner, "twr.model", &run.id, shown.model.as_ref());
+            if let Some(model) = told {
+                self.emit("twr.model", model);
+            }
         }
         let since = if inner.twr_log_sent.0 == run.id {
             inner.twr_log_sent.1

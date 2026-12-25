@@ -615,7 +615,8 @@
     "asked_db": -3.0,
     "action": "continue",
     "reason": "The gauge came off",
-    "by": "Shell",
+    "by": "R. Example",
+    "seat": "Shell",
     "at_unix": 1700000199.0
    }
   ],
@@ -675,7 +676,7 @@
    "reason": "control_gauge",
    "message": "Control gauge 1 read 20 dB under what the levels before predict. No higher level was played.",
    "emergency_stop": false,
-   "by": "Shell",
+   "by": "R. Example",
    "at_unix": 1700000224.0,
    "stopped_at": null,
    "part": "closing_survey",

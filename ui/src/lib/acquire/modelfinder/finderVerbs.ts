@@ -72,10 +72,13 @@ export function finderPrimary(ctx: FinderVerbContext): ActionId | null {
 	}
 }
 
-/** One of the two words a person may give at a hold: only what the hold lists, and never without a reason. */
-export function releaseAction(ctx: FinderVerbContext, action: FinderReleaseAction, reason: string): ActionState {
+/** A seat may be shared, so its name does not say who gave their word. */
+export const NAME_FIRST = 'Give your name.';
+
+/** One of the two words a person may give at a hold: only what the hold lists, and never without the person's name and a reason. */
+export function releaseAction(ctx: FinderVerbContext, action: FinderReleaseAction, reason: string, operator: string): ActionState {
 	const offered = ctx.run?.state === 'held' && !!ctx.run.hold?.actions.includes(action);
-	return gateOf(ctx)(offered, 'release the run', refusedHere(ctx) ?? (reason.trim() ? null : 'Say why, for the record.'));
+	return gateOf(ctx)(offered, 'release the run', refusedHere(ctx) ?? (operator.trim() ? null : NAME_FIRST) ?? (reason.trim() ? null : 'Say why, for the record.'));
 }
 
 /** One more survey of a finished run's article: a person's act, and the drives come on at once. */

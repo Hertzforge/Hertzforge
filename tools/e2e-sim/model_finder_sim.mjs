@@ -606,7 +606,9 @@ try {
 	await tid(light, 'act-start').click();
 	await until(light, 'the hold', async (p) => (await state(p)) === 'held', 180_000);
 	check('an abrupt step holds the run, and says what changed', (await attr(light, 'mf-hold', 'data-what')) === 'abrupt' && (await steps(light)).at(-1) === 'abrupt', await text(light, 'mf-hold'));
-	check('going on waits for a reason', (await attr(light, 'mf-release-continue', 'aria-disabled')) === 'true', await text(light, 'mf-hold-wait'));
+	check('going on waits for a name', (await attr(light, 'mf-release-continue', 'aria-disabled')) === 'true' && /your name/.test(await text(light, 'mf-hold-wait')), await text(light, 'mf-hold-wait'));
+	await tid(light, 'mf-hold-name').fill('R. Example');
+	check('and then for a reason', (await attr(light, 'mf-release-continue', 'aria-disabled')) === 'true' && /Say why/.test(await text(light, 'mf-hold-wait')), await text(light, 'mf-hold-wait'));
 	check('Stop is in reach while the run is held', await stopInReach(light));
 	check('the watching screen shows the hold and may not release it', (await tid(dark, 'mf-hold').isVisible()) && (await attr(dark, 'mf-release-continue', 'aria-disabled')) === 'true');
 	await both('hold', (p) => drawn(p, 'mf-burst-plot'));
@@ -614,13 +616,14 @@ try {
 	await until(light, 'the clock counting through the hold', async (p) => (await text(p, 'run-elapsed')) !== waited, 5_000);
 	check('the clock counts on through a hold', true, `${waited} to ${await text(light, 'run-elapsed')}`);
 	const held = (await steps(light)).length;
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('The mount was checked and is sound');
 	await tid(light, 'mf-release-continue').click();
 	await until(light, 'the run going on', async (p) => (await state(p)) !== 'held' || (await steps(p)).length > held, 20_000, 50);
 	check('released, the run goes on', ['running', 'finished', 'held'].includes(await state(light)), await state(light));
 	const log = async (p) => (await p.locator('[data-testid="mf-log"]').first().textContent()) ?? '';
 	await until(light, 'the reason in the log', async (p) => (await log(p)).includes('The mount was checked and is sound'), 10_000);
-	check('the reason is in the log', true);
+	check('the reason is in the log, with the name typed and the seat', /R\. Example at /.test(await log(light)));
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
 	check('the end is said, and the model of what was measured is stored', (await attr(light, 'mf-end', 'data-outcome')) === 'completed' && (await tid(light, 'mf-model').isVisible()), await text(light, 'mf-end'));
 	check('a run let past an abrupt step is no plain Completed, on its card and in the header', /After 1 Hold Was Released/.test(await text(light, 'mf-end')) && /Hold Released/.test(await text(light, 'run-state')), await text(light, 'run-state'));
@@ -663,11 +666,13 @@ try {
 	await until(light, 'the earlier hold', async (p) => (await state(p)) === 'held', 60_000);
 	check('a hold left open is met by the next run before it drives, and only Continue is offered', (await attr(light, 'mf-hold', 'data-what')) === 'earlier_hold' && (await steps(light)).every((v) => !v) && (await light.locator('[data-testid^="mf-release-"]').count()) === 1 && /An Earlier Hold Was Not Acknowledged/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
 	await both('hold_earlier');
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('The earlier article was taken off');
 	await tid(light, 'mf-release-continue').click();
 	await until(light, 'the first hold', async (p) => (await state(p)) === 'held' && (await attr(p, 'mf-hold', 'data-what')) !== 'earlier_hold', 120_000);
 	if ((await attr(light, 'mf-hold', 'data-what')) !== 'not_judged') {
 		// the lowest level is in the noise, which reads as a change; the step after it is the one looked at
+		await tid(light, 'mf-hold-name').fill('R. Example');
 		await tid(light, 'mf-hold-why').fill('The lowest level is in the noise');
 		await tid(light, 'mf-release-continue').click();
 		await until(light, 'the next hold', async (p) => (await state(p)) === 'held' && (await attr(p, 'mf-hold', 'data-what')) === 'not_judged', 120_000);
@@ -675,6 +680,7 @@ try {
 	check('a step that cannot be judged holds the run and says why', /Could Not Be Judged/.test(await text(light, 'mf-hold')) && /scatter/.test(await text(light, 'mf-hold-reasons')) && (await steps(light)).at(-1) === 'not_judged', await text(light, 'mf-hold'));
 	check('only the two words the service lists are offered', (await light.locator('[data-testid^="mf-release-"]').count()) === 2);
 	await both('hold_not_judged');
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('The gauge noise is looked at first');
 	await tid(light, 'mf-release-end_climb').click();
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 120_000);
@@ -716,6 +722,7 @@ try {
 	for (;;) {
 		await until(light, 'a hold or the end', async (p) => ['held', 'finished'].includes(await state(p)), 400_000);
 		if ((await state(light)) === 'finished') break;
+		await tid(light, 'mf-hold-name').fill('R. Example');
 		await tid(light, 'mf-hold-why').fill('The article is known to soften');
 		await tid(light, 'mf-release-continue').click();
 		await until(light, 'the run going on', async (p) => (await state(p)) !== 'held', 20_000, 25);
@@ -771,6 +778,7 @@ try {
 	check('a screen that only watches may not survey again', (await tid(dark, 'mf-survey-again').count()) === 0 || (await attr(dark, 'mf-survey-again', 'aria-disabled')) === 'true');
 	await both('end_different', toClosing);
 	const again = async (count) => {
+		await tid(light, 'mf-again-name').fill('R. Example');
 		await tid(light, 'mf-survey-again').click();
 		await until(light, 'the survey playing', async (p) => (await state(p)) === 'running', 60_000, 25);
 		if (count) await until(light, 'the later reading', async (p) => (await state(p)) === 'finished' && Number(await attr(p, 'mf-closing', 'data-again')) === count, 120_000);
@@ -842,6 +850,7 @@ try {
 	await until(light, 'the hold', async (p) => ['held', 'finished'].includes(await state(p)), 120_000);
 	check('a limit gauge that falls in the climb holds the run and is named', (await attr(light, 'mf-hold', 'data-what')) === 'limit_gauge' && /Cover|[Gg]auge 2/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
 	await both('hold_limit_gauge');
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('The gauge came off');
 	await tid(light, 'mf-release-end_climb').click();
 	await finished(light);
@@ -866,15 +875,18 @@ try {
 	await faultRun('Bracket Model, After a Control Gauge Fell');
 	await until(light, 'the earlier hold', async (p) => (await state(p)) === 'held', 60_000);
 	check('the next run holds for it before it drives', (await attr(light, 'mf-hold', 'data-what')) === 'earlier_hold' && /[Cc]ontrol gauge/.test(await text(light, 'mf-hold')), await text(light, 'mf-hold'));
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('The gauge was put back');
 	await tid(light, 'mf-release-continue').click();
 	await controlFalls();
+	await tid(light, 'mf-hold-name').fill('R. Example');
 	await tid(light, 'mf-hold-why').fill('It came off again');
 	await tid(light, 'mf-release-continue').click();
 	await finished(light);
 	check('released, the climb ended by that name, and the gauge is set aside', (await attr(light, 'mf-end', 'data-reason')) === 'control_gauge' && /A Control Gauge Read Far Too Low/.test(await text(light, 'mf-end')) && /Control gauge 1/.test(await text(light, 'mf-end')) && (await tid(light, 'mf-set-aside').isVisible()) && !(await tid(light, 'mf-end-hold').isVisible()), await text(light, 'mf-end'));
 	await both('end_control_gauge');
 	breakRegister();
+	await tid(light, 'mf-again-name').fill('R. Example');
 	await tid(light, 'mf-survey-again').click();
 	await until(light, 'the refusal', (p) => tid(p, 'refusal').isVisible(), 30_000);
 	check('while the register of holds cannot be written a survey is refused, and the screen says what to do', (await attr(light, 'refusal', 'data-reason')) === 'model_hold_not_recorded' && /The Register of Holds Cannot Be Written/.test(await text(light, 'refusal')) && /has room/.test(await text(light, 'refusal')) && (await state(light)) === 'finished', await text(light, 'refusal'));

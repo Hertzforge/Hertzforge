@@ -113,7 +113,7 @@ describe('the default layouts', () => {
 		expect(d.layout.pages.map((p) => [p.kind, p.name])).toEqual([
 			['heatmap', 'Error Heatmap'],
 			['grid', 'Matrix Grid'],
-			['plant', 'Drive and Plant'],
+			['plant', 'Drives and FRF'],
 			['geometry', 'Geometry'],
 			['spread', 'Error Spread']
 		]);
@@ -125,6 +125,12 @@ describe('the default layouts', () => {
 		expect(defaultMimoLayout(2).windows).toEqual(['mp-2', 'mp-1']);
 		expect(defaultMimoLayout(4).windows).toEqual(['mp-2', 'mp-1', 'mp-3', 'mp-4']);
 		expect(defaultMimoLayout(9).windows).toHaveLength(4);
+	});
+
+	it('a layout saved under the first name of the drives page takes the present one; any other name stays', () => {
+		const named = (name: string) => mimoLayoutFromSaved(JSON.stringify({ version: 1, pages: [{ id: 'mp-3', name, kind: 'plant' }] }))!.pages[0].name;
+		expect(named('Drive and Plant')).toBe('Drives and FRF');
+		expect(named('My Drives')).toBe('My Drives');
 	});
 
 	it('a layout saves and reads back checked', () => {
