@@ -547,7 +547,9 @@ fn heard_late(late: usize, holds: bool) -> (RunState, f64, Option<f64>, Option<S
     sysid.nfft = 512;
     cfg.control.as_mut().unwrap().review_hold = false;
     #[allow(deprecated)]
-    let table = ChannelTable::nonuniform_default_8ch();
+    let mut table = ChannelTable::nonuniform_default_8ch();
+    // The seed's 5 g control input cannot read these pulses.
+    table.channels[0].range_max = 100.0;
     let inner = SimConfig::new()
         .resonances(Vec::new())
         .feedthrough(1.0)
