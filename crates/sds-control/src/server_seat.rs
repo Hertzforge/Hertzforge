@@ -528,10 +528,11 @@ impl Service {
                     .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
                     .collect()
             };
-            let fields = seat_protected::table_changes(
-                &rows(&inner.table.table.channels),
-                &rows(&new.channels),
-            );
+            let (before, after) = (rows(&inner.table.table.channels), rows(&new.channels));
+            let mut fields = seat_protected::table_changes(&before, &after);
+            for (method, setup) in self.baselines().iter() {
+                fields.extend(seat_protected::renamed(method, setup, &before, &after));
+            }
             return fields;
         }
         let Some(p) = seat_protected::of(method) else {

@@ -50,6 +50,8 @@ pub enum RecorderStation {
     Ni,
     /// A DT9837A: its backend states no group delay, and none has been measured.
     Dt9837,
+    /// A LAN-XI module: its guide gives no group delay, and none has been measured.
+    Lanxi,
 }
 
 impl RecorderStation {
@@ -63,6 +65,7 @@ impl RecorderStation {
                 2,
             )),
             RecorderStation::Dt9837 => None,
+            RecorderStation::Lanxi => None,
         }
     }
 }

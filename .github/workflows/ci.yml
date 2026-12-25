@@ -73,8 +73,10 @@ jobs:
     if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # The core suite takes about eight minutes on four workers on a recent
-    # Mac; hosted runners take several times that.
-    timeout-minutes: 45
+    # Mac; hosted runners take several times that. The job has run from 33 to
+    # over 45 minutes on the same code, so the limit leaves room for a slow
+    # runner.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

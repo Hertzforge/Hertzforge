@@ -265,3 +265,81 @@ def test_a_click_places_a_node_where_it_lands():
                                        'id': 50}, 'm-kg-N-s')
     row = int(np.flatnonzero(geometry.node_id == 50)[0])
     assert geometry.node_xyz[row] == pytest.approx([0.2, -0.1, 0.3])
+
+
+def _node_row(geometry):
+    """Add Node's row in the action table, with a geometry's Nodes picked in the tree, checked
+    against the protocol's schema."""
+    import json
+    from pathlib import Path
+
+    from jsonschema import Draft202012Validator
+
+    from hertzforge.service.actions import actions
+
+    made = hertzforge.Project()
+    made.add('Geometry', geometry)
+    table = actions(made, ['Geometry'], {},
+                    {'name': 'Geometry', 'kind': 'part:nodes', 'id': 'nodes'})['table']
+    column = next(c for c in table['columns'] if c.get('current'))
+    row = next(r for r in column['rows'] if r['id'] == 'project.add_node')
+    schema = json.loads((Path(__file__).parents[1] / 'schema' / 'protocol.schema.json')
+                        .read_text(encoding='utf-8'))
+    Draft202012Validator({'$defs': schema['$defs'], '$ref': '#/$defs/actionRow'}).validate(row)
+    return row
+
+
+DEGREES = {'unit': '°', 'step': 1.0}
+CYLINDRICAL = {'x': {'label': 'R'}, 'y': {'label': 'θ', **DEGREES}, 'z': {'label': 'Z'}}
+SPHERICAL = {'x': {'label': 'R'}, 'y': {'label': 'θ from Z', **DEGREES},
+             'z': {'label': 'φ', **DEGREES}}
+
+
+def test_the_add_node_form_names_its_fields_by_the_placement_system():
+    """R, an angle in degrees and Z in the cylindrical system, two angles in the spherical
+    one; the cartesian system keeps X, Y and Z, and so says nothing."""
+    geometry = Geometry([1], [[0.0, 0.0, 0.0]], length_unit='m')
+    first = int(geometry.cs_id[0])
+    geometry.add_coordinate_system(cs_id=5, cs_type=1)
+    geometry.add_coordinate_system(cs_id=7, cs_type=2)
+    fields = _node_row(geometry)['fields']
+    assert fields == {'placement_cs': {'5': CYLINDRICAL, '7': SPHERICAL}}
+    assert str(first) not in fields['placement_cs']
+
+
+def test_the_form_names_the_system_a_zero_stands_for():
+    """Placement CS 0 is the first system where none is numbered 0, so a geometry whose
+    first is cylindrical asks for R, theta and Z before anything is typed."""
+    geometry = Geometry([1], [[0.0, 0.0, 0.0]], length_unit='m', cs_id=[4], cs_type=[1],
+                        cs_matrix=[np.vstack([np.eye(3), np.zeros(3)])],
+                        node_def_cs=[4], node_disp_cs=[4])
+    assert _node_row(geometry)['fields'] == {
+        'placement_cs': {'0': CYLINDRICAL, '4': CYLINDRICAL}}
+
+
+def test_cartesian_systems_leave_the_form_as_it_is():
+    geometry = Geometry([1], [[0.0, 0.0, 0.0]], length_unit='m')
+    geometry.add_coordinate_system(origin=ORIGIN, rotation=AXES, cs_id=2)
+    assert 'fields' not in _node_row(geometry)
+
+
+def test_the_form_and_the_node_tables_use_the_same_names(project):
+    """A coordinate is called the same thing where it is typed and where it is read."""
+    from hertzforge.service.ops_geometry import entity_columns
+
+    geometry = project['Geometry']
+    geometry.add_coordinate_system(cs_id=7, cs_type=2)
+    fields = _node_row(geometry)['fields']['placement_cs']
+    for cs, placement in (('2', 'cylindrical'), ('7', 'spherical')):
+        heads = entity_columns(geometry, 'nodes', placement)[1:4]
+        assert heads == [f"{fields[cs][p]['label']} [{fields[cs][p].get('unit', 'm')}]"
+                         for p in 'xyz']
+
+
+def test_only_the_table_the_node_went_into_says_it_was_added(project):
+    """Beside a cartesian table, the cylindrical one names the node; the other does not."""
+    views = _run(project, 'project.add_node',
+                 {'x': 0.1, 'y': 45.0, 'z': 0.0, 'id': 9, 'placement_cs': 2}, 'm-kg-N-s')
+    titles = [v['title'] for v in views if v['view'] == 'table']
+    assert titles == ['Nodes of Geometry (cartesian placement)',
+                      'Nodes of Geometry: added node 9 (cylindrical placement)']

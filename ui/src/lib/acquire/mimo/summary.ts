@@ -64,7 +64,7 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		out.push({
 			section: 'channels',
 			title: 'Channels',
-			state: `${plural(c.controls.length, 'control', 'controls')}, ${plural(c.drives.length, 'drive', 'drives')}${c.limits.length ? `, ${plural(c.limits.length, 'limit', 'limits')}` : ''}; ${space}`,
+			state: `${plural(c.controls.length, 'control', 'controls')}, ${plural(c.drives.length, 'drive', 'drives')}${c.limits.length ? `, ${plural(c.limits.length, 'limit', 'limits')}` : ''}${d.virtual_limits.length ? `, ${plural(d.virtual_limits.length, 'virtual limit', 'virtual limits')}` : ''}; ${space}`,
 			missing,
 			errors: n,
 			warnings: x.counts.channels.warnings

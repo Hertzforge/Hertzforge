@@ -28,7 +28,8 @@ model/
 The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
 A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
 `model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again. A measurement that stops early leaves a model of the levels
+already holds one is never written again. The one file added later is `checked.json`, the folder's
+mark of its checks (The Check Ledger); it is outside the content hash. A measurement that stops early leaves a model of the levels
 it finished, with no closing survey, or no folder when it finished none.
 
 ## Conventions
@@ -395,7 +396,7 @@ burst's response is the later. With no line to fit, nothing is taken out.
 | `worst_third_octave` | object | yes | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
 | `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db`, `damping_before` and `damping_after` (the damping ratios fitted in the stored response and in the new one) and `moved` (whether the shift is more than the fit's own scatter) |
 | `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
-| `resonances_gone` | list | yes | Resonances of the stored table not found now: `mode` and `f_hz`. Empty when there are none |
+| `resonances_gone` | list | yes | Resonances of the stored response not found now: `f_hz`, and `mode` when the stored table names it. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
 | `worst_gauge` | object | no | The gauge with the largest band when each is read by itself: `channel`, `value` and `center_hz`, over the bands that could be judged |
 | `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines. Left out when there are none |
@@ -733,8 +734,9 @@ absent is left out, by the rule under Conventions.
 ## The Check Ledger
 
 A project lists a model by its `content_hash` and keeps the model's ledger with that listing.
-The ledger is not in the model's folder, so a check never touches the model. It is one JSON
-object:
+The ledger is not in the model's folder, so a check never touches the model's own files. The control
+service keeps it beside the folder, as `<folder>.ledger.json`, the folder being the real one when it
+is reached by a link. It is one JSON object:
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -748,6 +750,66 @@ reordered. `seq` counts from 1 with no gaps. A program that replaces a stored le
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
 that is not the ledger's `model`.
+
+**The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
+an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
+`hertzforge-model-checked/1`, `model` the content hash, and `entries` how many the ledger now has. A
+mark that is another model's or cannot be read says that the model was used and that how often is not
+known; a program that adds an entry leaves it as it is. A folder with no mark and no ledger was never
+checked. The ledger cannot be used when it cannot be read, when it is of another model, when the
+folder is marked and it is not there, when it has fewer entries than the mark, or when the mark is
+one of the two that say the history is not known. A copy of the folder takes the mark along, so the
+ledger is copied with it, under the copy's name. From then on each has a ledger of its own, and they
+still have their open holds in common, by the register below.
+
+A run that would use a model whose ledger cannot be used holds for a person. The person's
+acknowledgment starts a new ledger, whose entry says that the earlier history could not be read, and
+why. The old file is kept beside it as `<folder>.ledger.unusable-1.json`, or the next free number.
+
+**The register of holds.** A ledger is known to one folder only, and a hold is about the article on its
+setup. So the control service also keeps every open hold itself, under its data root, in `model_holds/`:
+one file for each measurement, named by a digest of the run that measured it (`provenance.run.run_uid`)
+and the SHA-256 of `model.bin`. Models with one `content_hash` have a file in common, and so has the same
+identification stored with other words about the article. The file has each hold with its ledger entry,
+the folder and the run it was raised on and the station's channels that run used, and each
+acknowledgment with who gave it, the reason, the folder and the run. It also has the folders that a run
+was armed with and has not gone on from, so that a hold only the ledger could take is found later.
+
+**The rule.** A hold follows the article on its setup, and the measurement it was raised for. The setup
+is the station's channels the test uses: its controls, limit channels and drives. What the channel table
+calls them is no part of it, and tests that share a channel are on one setup. The service cannot see
+which article is on them, so the next article on those channels meets the hold too, until a person
+acknowledges it. While a hold is open:
+
+- A run in Step or Start at Level holds for a person after its check, from any folder of the
+  measurement (one stored a second time, a copy made before the first check or after it, a folder that
+  links to the files) and from any other model on the setup, measured before the hold or since.
+- A run with a saved identification set, however old, holds for a person before anything is driven at level.
+- A run that identifies from scratch is not held for it, since it measures the article as it is. Its
+  status says that the hold is open and why. It closes nothing. When it compares that identification with
+  a model (Compare) and finds the change at one gauge, or at a channel whose row states the other
+  polarity, it holds for that: it was measured through the same gauge.
+- A person's acknowledgment closes every hold of the measurement and of the setup. It is taken only when
+  the register has it, and it goes into the ledger of the model in use too when that can be written. The
+  hold stays when the folder it was raised on is deleted.
+
+What a hold does not follow:
+
+- An article taken to other channels. The service cannot tell that it is the same one, unless the run
+  uses the same measurement.
+- A loaded identification set while no hold is open on the channels in front. A set says nothing of the
+  article it was measured on, so it is judged by the setup it is loaded on and by nothing else.
+- Another data root. A service with one of its own, on another computer for instance or in Simulate
+  mode, which has its own under `simulate/`, knows only what the ledger beside the folder says.
+- Somebody with access to the disk who edits both the ledger and the register. They are plain files, and
+  the service cannot see that. The record of the run that raised the hold stays in that run's folder.
+
+**When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
+the register cannot be written, the ledger alone has it, and the hold is entered in the register at the
+next load of any stored model on that setup, also after a restart. While the register cannot be
+written, the service starts nothing from any stored model, since it could not keep a hold. A register
+that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
+another name when the new one is started.
 
 Each entry:
 
@@ -807,11 +869,13 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
 | `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
+| `over_prediction` | That gauge or its setup: it read far over what the model predicts, so the check's signal was ended early. There is no reading, the verdict is `not_judged_setup`, `gain_change_db` is how far over it read and `note` has the figures |
 
-Three findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
+Five findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
 them, and each can be read from the entry: the larger of `worst_third_octave.value` and
-`worst_gauge.value` is above `changed_above`, `sorting` has a `common_gain`, or `sorting` has a
-`one_gauge`.
+`worst_gauge.value` is above `changed_above`, a resonance appeared or went, `sorting` has a
+`common_gain`, a `one_gauge` or an `over_prediction`. A reading that would be `changed` on the model's own
+setup always has one of the first two.
 
 `extent` has a `kind`, the narrowest of these that holds all of the change:
 
@@ -838,7 +902,13 @@ result), `person` and `note`:
 
 A `stopped_for_person` entry says in `note` why the run stopped. The entry is written once its action
 is known: `accepted_by_person` is written when the run takes up the model, not when the person
-answers.
+answers. A run that does not take it up writes none. So a person's answer after a check that was ended
+early, or after a comparison, is in the service's register alone, which closes the hold.
+
+**An open hold** is a `stopped_for_person` entry with one of those five findings, and no later
+`accepted_by_person` entry. No other entry closes it, whatever it reads: near a gate one check reads
+over it and the next under it. It counts on any unit, because a serial number is only what somebody
+stated. The next test that would use the model holds for a person too.
 
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the

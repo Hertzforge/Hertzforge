@@ -508,6 +508,13 @@ impl Service {
                     "station calibration does not support the DT9837A station yet",
                 ));
             }
+            // The same: neither has been tried on it.
+            Selection::Lanxi { .. } => {
+                return Err(refused(
+                    "plan_refused",
+                    "station calibration does not support the LAN-XI station yet",
+                ));
+            }
         };
         let m = self.meter_for(a.meter.as_deref(), bench.as_ref(), flags)?;
         let spec_name = m
@@ -555,7 +562,7 @@ impl Service {
         // station's policy applies them: the as-found condition.
         let in_force = match &selection {
             // Refused when the shape was planned, above.
-            Selection::Sim | Selection::Dt9837 { .. } => Vec::new(),
+            Selection::Sim | Selection::Dt9837 { .. } | Selection::Lanxi { .. } => Vec::new(),
             Selection::Ni { .. } => {
                 let root = self.opts.data_root.clone();
                 let policy = hertzforge_station::calibration::StationPolicy::read(&root)

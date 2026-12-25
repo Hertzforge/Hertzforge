@@ -864,6 +864,36 @@ def test_a_ledger_starts_with_its_first_entry(tmp_path):
         am.append_entry(path, _entry(), 'sha256:' + '0' * 64)
 
 
+def test_the_folder_beside_a_ledger_is_marked_as_checked(tmp_path):
+    folder = tmp_path / 'bracket'
+    shutil.copytree(GOLDEN, folder)
+    model = am.read(folder)
+    mark = folder / am.CHECKED_FILE
+    # A project's own listing is not beside the folder, so the folder does not count it.
+    am.append_entry(tmp_path / 'listing.json', _entry(), model)
+    assert not mark.exists()
+    ledger = tmp_path / 'bracket.ledger.json'
+    for entries in (1, 2):
+        am.append_entry(ledger, _entry(), model)
+        assert json.loads(mark.read_text()) == {
+            'format': 'hertzforge-model-checked/1', 'model': model.content_hash,
+            'entries': entries}
+    # A ledger that lost its entries does not lower the count.
+    ledger.unlink()
+    am.append_entry(ledger, _entry(), model)
+    assert json.loads(mark.read_text())['entries'] == 2
+    # One that is damaged, another model's or of another format says that the history is not
+    # known, and a new entry does not make it known.
+    good = mark.read_text()
+    for unknown in ('{', good.replace(model.content_hash, 'sha256:' + '0' * 64),
+                    good.replace('checked/1', 'checked/9')):
+        mark.write_text(unknown)
+        am.append_entry(ledger, _entry(), model)
+        assert mark.read_text() == unknown
+    # The mark is no part of the model.
+    assert am.read(folder).content_hash == model.content_hash
+
+
 def test_a_stored_entry_is_never_changed_removed_or_moved(tmp_path):
     path = tmp_path / 'ledger.json'
     shutil.copy(LEDGER, path)

@@ -1380,6 +1380,14 @@ display unit system (the server puts its name in), `si` for the stored values.
 **Export's formats.** The Export row carries `formats`, each `{"value","label","suffix"}`: what that
 object can be written in, `.hforge` first. The desktop app lists them as the save window's file types.
 
+**What a field is, by another's value.** A row may carry `fields`,
+`{param: {value: {field: {"label","unit"?,"step"?}}}}`: while `param` holds `value`, the form shows
+each `field` under that label. A field given a `unit` is a number in that unit and no longer a
+length, so the display system neither labels nor rescales it. The operation is sent the number as
+typed either way. Add Node (`project.add_node`) names its coordinates by `placement_cs`: `x`, `y`
+and `z` are R, θ in degrees and Z in a cylindrical system, and R, θ from Z and φ in a spherical
+one. A geometry whose systems are all cartesian has no `fields`.
+
 **A row's own words.** A row may carry `labels`, `{param: {option value: words}}`, the words its
 form shows for a param's options in place of the descriptor's; the form offers only the options it
 names. For a param with no options of its own, `labels` are the options it offers, valued as the
@@ -1417,7 +1425,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"fields"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -2095,6 +2103,9 @@ plain words: it never names a protocol method.
 | `no_ni_devices` | `refused` | The scan found no NI devices | |
 | `dt9837_driver_unavailable` | `refused` | The DT9837A driver library is not installed on this computer | |
 | `no_dt9837_devices` | `refused` | The scan found no DT9837A | |
+| `no_lanxi_addresses` | (an entry's `unavailable`) | No LAN-XI module has been added by its address | |
+| `lanxi_no_answer` | `refused` | Nothing at the address answered as a LAN-XI module | `address` |
+| `lanxi_hardware_off` | `refused` | The module is a physical one, and this build of the service runs on the emulator alone | `device` |
 | `device_not_chosen` | `refused` | The DT9837A scan found more than one device and the selection named none | `found` |
 | `unsupported_product` | `refused` | The selected device is not a DT9837A (another variant) | `device`, `product` |
 | `experimental_not_acknowledged` | `refused` | A physical DT9837A was selected without `acknowledge_experimental` | `device` |
@@ -2129,11 +2140,13 @@ plain words: it never names a protocol method.
 | `model_incomplete_lines` | `refused` | `mimo_random.model.load`: the model does not know the response on every line of the test | |
 | `start_at_level_refused` | `refused` | `mimo_random.model.load` (or the start that uses it) with mode `start_at_level` on another unit, a setup that is not the model's own, or a manual schedule | `identity` |
 | `refresh_not_built` | `refused` | `mimo_random.model.load` or `mimo_random.model.check` with `refresh` | |
-| `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place | |
+| `acknowledgment_awaited` | `refused` | `mimo_random.model.check` while the last check's reading waits for a person: another check does not take its place; or `proceed`, `override` or `exclude` while the run holds at `earlier_hold` | |
 | `check_playing` | `refused` | `mimo_random.model.acknowledge` while a check burst plays: there is no reading to acknowledge yet | |
-| `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts | |
-| `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was measured on the simulator | `identity` |
-| `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` on a hardware station: the model was computed and not measured | `identity` |
+| `no_check_left` | `refused` | `mimo_random.model.check` in a run that has played its three check bursts; a person may acknowledge with a reason, and the run identifies in its own way | |
+| `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
+| `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
+| `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, while the service's register of holds cannot be written | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -2169,6 +2182,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more), `max_lines_out_zero` (0 trips at 1 line, as 1 does), `abort_above_ceiling` (a `drive_abort_vrms` above `drive_ceiling_vrms`, which holds the drive under it, never fires) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
+| MIMO virtual limits | `virtual_limit_shape` (not one weight per control), `virtual_limit_refused` (a clash of names, a ceiling that does not cover the band, or a `table_coordinates.json` that is not this setup's, or weights too large or too small to work a level out from), `out_of_range` | `virtual_limit_under_reference` (on some line of the band the reference itself gives the combination more than the ceiling at full level, so the limit will hold the whole drive down there from the start; the message says by how much and on how many lines), `virtual_limit_out_of_reach` (the ceiling is more than 30 dB over that level on every line, so the limit cannot act unless the response rises that much; 30 dB is this project's own number: room left on purpose is some 10 or 20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band, and degrees taken for radians are 35 dB), `limit_trips_by_scatter` (a limit channel or a virtual limit held exactly at its ceiling would read past its `abort_margin_db` by the scatter of one loop's estimate in more than 1 % of runs of 100 loops with 20 lines at the ceiling, defaults of this project's own; the message states the chances and the frames or margin that would lower them, and nothing is changed), `reference_motions_not_held` (the reference's folder carries limited motions and the setup does not ask to hold them; the message names them), `reference_motions_unread` (the file beside the reference could not be read, or is another reference's, and is not used) |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
 | Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
@@ -2263,7 +2277,7 @@ the station's administrator, and the client's own.
 
 | Reason | What |
 |---|---|
-| `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
+| `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. While the MIMO Random setup has a virtual limit (`channels.virtual_limits` or `channels.reference_limits`), whose weights go to the controls by position, so are the setup's list of control channels (`channels.controls[0].channel`) and, in the table, those channels' `description`, `node` and `direction`. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
 | `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
 | `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once every symlink along it is followed, a dangling one included (a link to a file not yet written outside the folder is outside). A person's calls are not checked. `detail.param` names the member. |
 | `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
@@ -2906,8 +2920,9 @@ operator's action or the controller's event.
 
 | Method | Params | Result |
 |---|---|---|
-| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837],"selected"}` |
-| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}` or `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` | `{"selected"}` |
+| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837, lanxi],"selected"}` |
+| `station.addresses` | `{"kind":"lanxi","addresses":[address...]}` | the `station.list` result |
+| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` or `{"kind":"lanxi","devices":[address...],"acknowledge_experimental","ptp"}` | `{"selected"}` |
 
 The station is the one hardware and simulation setup every module runs on: no module's
 configuration names a station or a simulator model, and each takes the selection when it
@@ -2929,6 +2944,14 @@ by name instead.
              "parent":null,"slot":null,"timing_family":null,
              "inputs":[{"id":"DT9837A-1/ai0","label":"ai0"}, ...],
              "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":true}]}
+{"kind":"lanxi","title":"LAN-XI","experimental":true,"available":true,"unavailable":null,
+ "scanned_unix":1793577600,"addresses":["192.168.1.20","192.168.1.21"],
+ "devices":[{"id":"192.168.1.20","product":"3050-B-040","serial":"100123","simulated":false,
+             "parent":null,"slot":null,"timing_family":null,
+             "inputs":[{"id":"192.168.1.20/ai1","label":"ai1"}, ...],"outputs":[],
+             "experimental":true,"firmware":"2.10.0.344",
+             "sample_rates_hz":[131072,65536, ...],"in_use":null}],
+ "unanswered":[{"address":"192.168.1.21","message":"no LAN-XI module answers at ..."}]}
 ```
 
 - The simulator is a fixed plant with two resonances (near 200 and 550 Hz) on one shared sample
@@ -2943,6 +2966,35 @@ by name instead.
   emulator is not. The emulator (`simulated: true`) is listed only when the service runs with
   `HERTZFORGE_DT9837_EMULATOR=1`. A device's channels are its four inputs and its output, bound
   in the channel table as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
+- A LAN-XI module is on a network, so it is not found by a scan: the operator gives its address,
+  and the service asks the addresses it was given and no others. An address is an IPv4 address,
+  with a port only where it is not 80 (`192.168.1.20`, `127.0.0.1:8080`). A host name is refused,
+  because none is looked up. `station.addresses` sets the list, 16 at most, in place of the one
+  held, asks each and answers with the station list. It is refused `not_controller`, `run_active`,
+  `simulate_only` (in Simulate mode) and `bad_params`: another `kind`, text that is not one
+  module's address, one address twice, or a list without the selected module's. Only a person may
+  send it. The list is held while the service runs and is not saved.
+- On `lanxi`, `addresses` is the list held, `devices` the modules that answered and `unanswered`
+  the addresses with no module, each with the reason. `available` is false with
+  `no_lanxi_addresses` before one is given and `lanxi_no_answer` when none answers. The rescan
+  asks every address again, except while a run is on: the last answers stand until it ends. Each
+  device also carries its `firmware`, the `sample_rates_hz` it lists, which are the only ones it
+  runs at, and `in_use`, the state it is in when another program has it, null when it is idle.
+- The LAN-XI station reads the inputs of one module or of several, bound as `<address>/ai1` and up. No
+  physical module has had its output measured, so `outputs` is empty whatever the module has, a drive
+  row finds no channel to bind, and a run that drives is refused. The emulator lists its outputs,
+  `<address>/ao1` and up, and one emulated module or several can be driven. The station is
+  experimental, as the DT9837A station is, and has been run against its emulator only. The emulator (`simulated: true`) is a module played on this
+  computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it, and with a
+  number up to 4 it starts that many, which can be selected together.
+- Several LAN-XI modules sample as one by PTP, the precision time protocol. The first of `devices`
+  gives the others the time, and `ptp` says how: `domain`, 0 to 127 (45 when left out), which nothing
+  else on the network may use, and `switch`, `ptp` (when left out) or `nonptp` for a network switch
+  that is not set up for it. `selected` then carries `ptp`: `{"master","domain","switch"}`. With one
+  module `ptp` is refused, because it would do nothing. When a run arms, the service waits until
+  every module says its clock is locked and its inputs are synchronized, and refuses the arm
+  otherwise. How closely the modules keep time has not been measured, so the run's clock is
+  recorded as `unknown`.
 - `simulated` is the driver's own statement that no physical device is behind the id. It is
   never inferred from a name.
 - A chassis is listed as a device without channels; its modules name it as `parent` with their
@@ -3008,19 +3060,23 @@ and `sha256`).
 
 `class` is `sim` (the simulator's plant), `ni_simulated` (driver-simulated NI devices: the real
 driver and tasks, no physical signal), `ni_real` (physical NI devices), `dt9837_emulated` (the
-DT9837A emulator) or `dt9837_real` (a physical DT9837A). `source` follows from it: `HARDWARE` for
-`ni_real` and `dt9837_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
-simulator. On `dt9837`, `selected` also carries `experimental` (the device is a physical card)
+DT9837A emulator), `dt9837_real` (a physical DT9837A), `lanxi_emulated` (the LAN-XI emulator) or
+`lanxi_real` (a physical LAN-XI module). `source` follows from it: `HARDWARE` for `ni_real`,
+`dt9837_real` and `lanxi_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
+simulator. On `dt9837` and `lanxi`, `selected` also carries `experimental` (the device is a physical one)
 and `acknowledged_experimental` (the operator acknowledged it when selecting).
 
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
-kind, `ni` with no devices, or `dt9837` without exactly one device), `not_controller`,
+kind, `ni` or `lanxi` with no devices, `dt9837` without exactly one, or a `ptp` that does not apply), `not_controller`,
 `run_active`, `ni_driver_unavailable`, `no_ni_devices`, `scan_failed`, `devices_absent`,
 `mixed_simulated_and_real`, `mixed_timing_families`, `hardware_busy`, and `simulate_only` for
-`ni` or `dt9837` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
+`ni`, `dt9837` or `lanxi` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
 `no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
 is selected only with `acknowledge_experimental: true`, which a client sends after the operator
-has confirmed it. Selecting opens nothing: devices are opened when a run
+has confirmed it. On `lanxi` also `lanxi_no_answer`, `lanxi_hardware_off` for a physical module on a
+service not built to run on one, and `experimental_not_acknowledged`, the same way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
+(a type that works alone, or no sample rate in common) are refused `arm_refused`, an emulated one
+with a physical one `mixed_simulated_and_real`, and the addresses are added to the list held. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
 
@@ -3155,7 +3211,8 @@ input wired to a voltage source, such as a loopback from an output or a signal g
 listed under Refusals. On the simulator, `physical` is kept but not used or checked. On an NI
 station, every enabled row must be bound to a channel of the selected devices in the right
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
-all in one timing family. An enabled input row whose Range x Sensitivity asks for more volts than
+all in one timing family. A DT9837A or LAN-XI station is held to the same rules but the last: the
+one is a single device, and the modules of the other keep time by PTP, which the arm checks. An enabled input row whose Range x Sensitivity asks for more volts than
 its device measures is refused `range_over_input`, naming the largest Range that fits; the check
 runs only for a device whose input ranges the scan read, and the arm checks the same limit again
 when it opens the devices. Selecting another station checks the table again: `channels.get`
@@ -3554,7 +3611,7 @@ and its `kind`'s facts. A trip during system identification has `at_loop` 0 and 
 
 | `kind` | Facts |
 |---|---|
-| `envelope` | `abort_lines`, `worst_db` |
+| `envelope` | `abort_lines`, `worst_db`; in MIMO Random also `channel` for a limit channel and `virtual_limit` (its label) for a virtual limit |
 | `kinematic` | `channel`, `axis` (`accel`, `velocity` or `displacement`), `value`, `limit` |
 | `drive_vrms` | `realized_vrms`, `limit_vrms` |
 | `divergence` | `consecutive_loops`, `divergent_bins` |
@@ -3840,7 +3897,7 @@ what every index on the wire counts.
 | `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured` | `{"model"}` |
 | `mimo_random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mimo_random.model.check` | `{}` | `review`, `model_check` | status |
-| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | status |
+| `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` or `earlier_hold` | status |
 | `mimo_random.reference.build_breakpoints` | see "MIMO Random Reference" | any | the reference result |
 | `mimo_random.reference.build_rigid_body` | as there | any | the rigid-body result |
 | `mimo_random.reference.validate` | as there | any | the reference result |
@@ -3856,7 +3913,9 @@ a saved set before `mimo_random.start`: it is checked against the setup and the 
 they stand (the channels, their sensitivities, the transformations and the grid), refused
 `identification_mismatch` when they differ, and the start that follows skips the noise floor and
 identification and goes to the gates. `{"identification"}` is
-`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's.
+`{"path","setup_hash","frames","level_db","drive_vrms"}`. Both are the controller's. When a check of
+a stored model left a hold open on this setup, the run holds at `earlier_hold` once the set is loaded,
+until `mimo_random.model.acknowledge`; see `setup_hold` under "MIMO Random Stored Models".
 
 ### MIMO Random Stored Models
 
@@ -3875,7 +3934,9 @@ channels and the station it was measured on. All of these methods but
   calibration come from the service. Every control, limit channel and drive needs its place in the
   channel table (`node` and `direction`, and `channel_type` for a gauge). An identification that was
   loaded, or that has had controls excluded, is not stored. `{"model"}` is `{"path","content_hash",
-  "ledger","design","unit","source","overall_db","band_hz","df_hz"}`.
+  "ledger","already_stored_at","design","unit","source","overall_db","band_hz","df_hz"}`. One
+  identification may be stored more than once: `already_stored_at` lists the folders that have it
+  already, which have their holds in common with the new one.
 - **`mimo_random.model.load`** reads the model in `path` onto the setup before the start.
   `content_hash` names the model that is meant. `mode` is `compare` (the test identifies as always,
   and its identification is compared with the model; nothing of the model is used), `step` (the
@@ -3884,7 +3945,9 @@ channels and the station it was measured on. All of these methods but
   `level` `{"overall_db"}` asks for the nearest to a response instead. `identity` says what is on
   the station now, as in a store. `untouched` `{"reason"}` is a person's word that the unit and the
   setup were not touched since the model was measured; without it the setup is `remounted`.
-  `check_after` plays the check once more after a run that completed. A load takes the place of
+  `check_after` plays the check once more after a run that completed. On a hardware station
+  nothing made from a model is played: `step`, `start_at_level` and `check_after` with any mode are
+  refused, `model_hardware_off`, at the load and again at the arm. A load takes the place of
   an identification set named before it, and the other way round.
 - **`mimo_random.model.preview`** reads the model in `path` and says what it is and what a load of
   it would answer now. It changes nothing: no model is loaded, no ledger entry is written and no
@@ -3898,11 +3961,53 @@ channels and the station it was measured on. All of these methods but
   a check is refused, `acknowledgment_awaited`.
 - **`mimo_random.model.acknowledge`** goes on while `waiting` is `acknowledge`, with the person's
   `reason`. The run keeps the setup's schedule. It is refused while a burst plays,
-  `check_playing`. The ledger says `accepted_by_person` once the run has taken the model.
+  `check_playing`. The ledger says `accepted_by_person` once the run has taken the model. While
+  `waiting` is `identify` it lets the run identify in its own way: `mode_in_force` becomes
+  `compare`, `held` false, the model is only compared with the identification, and the ledger has
+  nobody accept it. After a burst that was ended early (`over_prediction`) `waiting` becomes `check`,
+  or the run identifies in its own way when no burst is left. After a comparison in `compare` the run
+  goes on with its own identification. These two are kept in the service's register of holds alone.
 
 A run holds for a person's acknowledgment after a check that read `changed`, and after any other
-verdict but the two not judged whose `alarms` has a true member, `compared_only` among them. A
-check that is not judged holds for another check. Below that, `compared_only` goes on in `step`.
+verdict but the two not judged whose `alarms` has a true member, `compared_only` among them: a
+reading whose `would_read` is `changed` always has one. A burst that was ended early because a
+response read far over the model's prediction holds for it too, though its verdict is
+`not_judged_setup`. Any other check that is not judged holds for another check, and once no burst is
+left `waiting` is `identify`. Below that, `compared_only` goes on in `step`.
+
+A run in `compare` holds for one thing, at `model_check` once it has identified: its own
+identification differs from the model at one gauge (`one_gauge`), or at a channel whose row states
+the other `polarity`. No polarity is applied to samples, so the comparison turns such a channel. The
+identification was measured through that gauge. While it holds, `mimo_random.proceed` and
+`mimo_random.override` are refused, `acknowledgment_awaited`.
+
+A hold nobody acknowledged carries over, to its measurement and to its setup. A setup is known by the
+station's channels that the test uses (its controls, limit channels and drives), which an agent cannot
+change; what the table calls them is no part of it, and two setups that share a channel are one here.
+While a hold is open for either, the next run in `step` or `start_at_level` holds for acknowledgment
+after its check, whichever model it uses, whatever the check reads and whatever serial number is stated
+(`earlier_hold`), and a run with a loaded identification set holds at `earlier_hold` before anything is
+driven at level. A run that identifies is not held; its status says that the hold is open. `open_hold`
+is the newest hold, in the ledger beside the folder or in the register the service keeps under its data
+root, whichever folder it was raised on. Only a person's acknowledgment closes the holds, all of those
+of the measurement and of the setup. While the ledger's `problem` is not null the next run holds in the
+same way (`ledger_unusable`): the ledger, the mark in the model's folder or the register cannot be used.
+The acknowledgment starts a new one, the old file kept beside it. The acknowledgment is refused,
+`model_hold_not_recorded`, unless the register has it. While the register cannot be written, a load or an
+arm in `step` or `start_at_level` is refused by the same name, for any stored model. The preview's
+`ledger` and the load's `history` have it before the start, in `not_recorded`. A hold that only a ledger
+took is entered in the register at the next load of any stored model on that setup.
+
+The status's `setup_hold` is present only in a run that uses no stored model (or only compares with
+one) while a hold is open on its setup, and from the load of an identification set on:
+
+| Member | Meaning |
+|---|---|
+| `open_hold` | The newest open hold, as in a preview's `ledger`, or null when only a register or a ledger that cannot be used is the reason |
+| `because` | `earlier_hold`, `ledger_unusable`, or both |
+| `message` | What the run does about it and why, in words |
+| `waiting` | True while the run holds for it at `earlier_hold`; always false in a run that identifies |
+| `acknowledged` | `{"by","reason","recorded_in"}` or null, as in `model` |
 
 The `preview`:
 
@@ -3913,7 +4018,7 @@ The `preview`:
 | `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
 | `band_hz`, `df_hz` | The band and line spacing measured |
 | `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
-| `ledger` | `{"path","checks","last","last_own","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `problem` says why a ledger that is there cannot be used, or null |
+| `ledger` | `{"path","checks","last","last_own","open_hold","problem","not_recorded"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `open_hold` is the newest check that held for a person and that no person has acknowledged, on any unit, with `why` it held and the `run_uid` of the run it held; or null. It is of this folder, of any other with the same measurement or of the setup in front, and has the `folder` it was raised on; its `seq` is null when that folder's ledger does not have it. `problem` says why the record of earlier checks cannot be used, or null: the ledger cannot be read, is of another model, has fewer entries than the mark in the model's folder says, or is missing from a model that was checked; the mark is damaged or another model's; or the service's register of holds cannot be read. `not_recorded` says why the service could not keep a hold now, or which one it could not write, or null; `modes` does not count it |
 | `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
 | `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
@@ -3929,21 +4034,21 @@ each change of it:
 | Member | Meaning |
 |---|---|
 | `path`, `content_hash`, `ledger`, `source`, `design`, `unit` | The model: its folder, its hash, the ledger beside it, and what it says of itself |
-| `history` | What that ledger said when the model was loaded, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
+| `history` | What that ledger said when the model was loaded, and once a run is armed when it was, as a preview's `ledger`: `last_own` is the last check on the model's own unit and setup, whose verdict is the model's, or null |
 | `level` | The level read: `{"index","of","overall_db","chosen","asked_db"}`, `chosen` `highest` or `nearest` |
 | `outside` | Where this test asks for more than was measured, `{"band_hz","overall_db","gauges","message"}`, or null |
 | `lines` | `{"known","band"}`: the test's lines the model knows, and all of them |
 | `gates` | `{"current_below","changed_above","basis"}`, `basis` `repeat` (from the model's own repeated survey) or `floor` |
 | `mode`, `mode_in_force`, `mode_reason` | The mode asked for, the one the run is in, and why they differ, or null |
-| `held` | Whether the run uses the model, unchanged throughout |
+| `held` | Whether the run uses the model, unchanged throughout: false in `compare`, asked for or in force |
 | `check_after`, `declared_by` | As asked; `declared_by` is `{"by","reason"}` or null |
 | `identity` | The comparison: `setup` (`same`, `remounted`, `other_unit` or `partial`), `unit`, `differences` (each `{"part","name","outcome","model","test"}`, with the test's `channel` for a row), `only_in_model`, `only_in_test`, and `not_same_because` in words |
-| `waiting` | What the run holds for: `check`, `acknowledge`, or null |
-| `hold` | Why the last check left the run holding, `{"because","message"}`, or null. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge` (the `alarms`), `resonance` (one came or went), `over_prediction` (a response far over the model ended the burst), `setup_fault` and `burst_not_judged` |
+| `waiting` | What the run holds for: `check`, `acknowledge`, `identify` (the bursts are spent and none could be judged) or null |
+| `hold` | Why the last check left the run holding, `{"because","message","recorded"}`, or null; `recorded` is false when neither the ledger nor the service's register of holds could take it. `because` has one or more of `over_upper_gate`, `common_gain`, `one_gauge`, `resonance` (one came or went; these are the `alarms`), `polarity` (a channel whose row states the other polarity, by number), `over_prediction` (a response far over the model ended the burst), `setup_fault`, `burst_not_judged`, `earlier_hold` (the `history` has an `open_hold`) and `ledger_unusable` (the ledger has a `problem`) |
 | `bursts` | Check bursts this run has `played`, and has `left` |
-| `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
+| `checks` | Every check: `kind` (`before_test`, `after_test`), `at_unix`, `verdict`, `would_read` (what a `compared_only` reading would have read on the model's own setup, else null), `message`, `alarms` (`over_upper_gate`, `common_gain`, `one_gauge`, `resonance`, each true or false on any setup), `gauges` (each gauge by itself in the test's order: `channel`, `label`, `judged`, the share of the band's lines it could be judged on, `changed`, and its `worst` band `{"center_hz","value"}` or null), `setup`, `reading`, `gates`, `sorting`, `extent`, `worst_band_noise`, `lines`, `repeat`, `overall_db`, `exposure` (`seconds`, `response_rms` per gauge, `drive_rms_v`), `action`, and its `ledger_seq`, null when the ledger could not be written |
 | `check_seconds` | How long the check bursts have driven the test article, s |
-| `acknowledged` | `{"by","reason"}` or null |
+| `acknowledged` | `{"by","reason","recorded_in"}` or null: `recorded_in` lists the files that have it, the model's ledger when it could be written and the service's register of holds; empty when a person let the run identify in its own way |
 | `start_checks` | A start at level's comparisons with the prediction, `{"level_db","lines_out","passed"}` each, `lines_out` the largest share of any control's lines |
 
 | `verdict` | What the run does |
@@ -3951,7 +4056,7 @@ each change of it:
 | `current` | Goes on, in the mode asked for |
 | `drifted` | Goes on with the setup's schedule |
 | `changed` | Holds until a person acknowledges it |
-| `not_judged_setup` | Holds; correct the setup and check again |
+| `not_judged_setup` | Holds; correct the setup and check again. After a burst that was ended early, holds until a person acknowledges it |
 | `not_judged_burst` | Plays the burst once more, then holds |
 | `compared_only` | Goes on with the setup's schedule; the setup is not the model's own, so nothing is judged |
 
@@ -3977,6 +4082,8 @@ each change of it:
 | `channels.controls` | (required) | The control channels, by their table `index` (each an enabled `control` row), each with its own `alarm_db` and `abort_db` bands (`[below, above]` in positive dB, defaults `[3,3]` and `[6,6]`) |
 | `channels.drives` | (required) | The drives, by table `index` (each an enabled `drive` row), each with its own `ceiling_vrms` (above 0, at most 10) and optional `abort_vrms` (above the ceiling), `peak_v` (the clip level, at least the ceiling and at most 10; default 3 times the ceiling, at most 10), `shaker` (the shaker record, as Random's feasibility takes it; absent: feasibility not evaluated for that drive) and `moving_mass_lb` (that shaker's own moving mass, default 0) |
 | `channels.limits` | none | Monitored responses the core holds under a ceiling: each an enabled `monitor` row by `index`, with its PSD `ceiling` (above 0, the unit squared per hertz, at full level) and `abort_margin_db` (above 0, default 3): a measured PSD that far above the ceiling aborts. `limit_unknown_channel` otherwise |
+| `channels.virtual_limits` | none | Ceilings on linear combinations of the controls, held and aborted on as a limit channel is (the prediction acts on the drives the law computes; during identification only the measured abort acts): each `{"label","weights","weights_im","unit","ceiling","abort_margin_db"}`. `label` is its own (not a control's, a limit channel's, a degree of freedom's or another virtual limit's); `weights` is one number per control, in their order, not all zero, with `weights_im` the imaginary parts (default none); `unit` is the combination's, for the record only; `ceiling` is one PSD (above 0, at full level) or `[[frequency, PSD], ...]`, frequencies rising from above 0, straight between the points on logarithmic axes, and covering the controlled band; `abort_margin_db` as for a limit channel. At most 24 with the ones below |
+| `channels.reference_limits` | none | `{"sha256","abort_margin_db"}`: hold the limited motions of the file `table_coordinates.json` in the reference's folder, named by the SHA-256 of its bytes. The reference must be a file and the control space virtual. Its sensors must be the control channels one for one, in their order, each under its channel's `description` or its `node` and `direction` together (`12X+`). Their weights are worked out from the sensors' positions and directions; refused (`virtual_limit_refused`, naming the channels) when the file changed, belongs to another reference, has a sensor that is missing, extra, named twice, out of order or fitting two channels, reads another unit than the controls, gives the motions it specifies other weights than `space.response_transform`, or states other weights for a limited motion (`limited_motions`) than its sensors give, or none. Read when the setup is checked and again when the run starts |
 | `channels.article_mass_lb` | 0 | The test article's mass, split equally across the shakers for feasibility |
 | `space` | physical | `{"kind":"physical"}`: control the channels themselves. `{"kind":"virtual","dofs":[names],"response_transform","drive_transform","dof_bands"}`: control the named degrees of freedom; `response_transform` is degrees of freedom by control channels, `drive_transform` (optional) drives by virtual drives. A transformation is `{"rows","cols","values"}`, real, row by row. `dof_bands` (optional) gives one `{"alarm_db","abort_db"}` per degree of freedom, in their order (defaults `[3,3]` and `[6,6]`): under virtual control the reference and its tolerances are in the control space, so the bands are the degrees of freedom's and the control rows' own bands are not used for tolerance |
 | `reference` | (required) | Inline, for a small reference: `{"kind":"inline","freqs_hz","n","re","im"}`, the packed matrices of `n` channels (or degrees of freedom) on the lines `freqs_hz` (at least 8, rising), at most 262,144 values; lines off the run's grid are interpolated onto it, each packed element linearly between the two reference lines around a grid line (a mix of two positive semi-definite matrices stays one), so a programmatic client need not build on the grid. By file, for a large one (which must already be on the run's line spacing, from 0 Hz; it may stop below the top of the run's grid, as the files the reference methods write stop at the analysis bandwidth `fs / 2.56`, and the lines above it then hold nothing; a file on another spacing, or one with lines past the top of the grid, is refused): `{"kind":"file","path","sha256"}`, a native reference file on the computer that runs the test, named with the SHA-256 of its bytes; the run reads it when it starts and refuses a file whose hash differs |
@@ -3985,7 +4092,7 @@ each change of it:
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
 | `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
-| `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}` or `{"kind":"dt9837"}`; must be the station selected (`backend_not_selected` otherwise) |
+| `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}`, `{"kind":"dt9837"}` or `{"kind":"lanxi"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
 | `specification` | none | `{"document","clause"}`: the test document the run answers, for its record |
 | `record` | `{"streams":true}` | `streams` false: the run's record keeps no time histories |
@@ -4028,6 +4135,25 @@ every connection as the `mimo_random.validate` text event (`{"run_id","validatio
 - `feasibility` lists every drive: `verdict` `pass`, `advisory`, `exceeded` or `not_evaluated`.
   Before identification the drive a test needs is not known, so a setup's report says
   `not_evaluated`; the prediction (below) gives the numbers before the loop engages.
+- `limits` is present when the setup has limit channels and no error: each as the run would hold
+  it, `{"channel","label","unit","ceiling","abort_margin_db"}`, `unit` the channel's (the ceiling
+  is in it squared per hertz).
+- `virtual_limits` is present when the setup has any and every one can be used: each as the run
+  would hold it, `{"label","source","unit","controls","weights","weights_im","ceiling_low",
+  "ceiling_high","abort_margin_db","headroom_low_db","headroom_high_db"}`, `controls` the name of the control each weight is for, `source` `setup` or `reference` (read beside the reference file), the
+  ceiling's lowest and highest value on the band, `weights_im` only when a weight has one.
+  `headroom_low_db` and `headroom_high_db` are the least and the greatest, over the lines of the
+  band, of the ceiling over the density the reference itself gives the combination at full level,
+  in dB: `w S w^H` with the reference matrix `S` and the weights `w`, as the limit's measured check
+  takes them from the measured matrix. Below 0 the reference is over the ceiling. A level that
+  cancels to nothing is taken as 120 dB under the sum of its terms' magnitudes, and a line the
+  reference leaves at 0 is passed over. Both are null when the reference does not say the
+  combination's level: under virtual control it says only that of combinations of the controlled
+  degrees of freedom, and a motion it leaves out is known only once the structure is measured.
+- `reference_motions` is present when the reference is a file whose folder carries limited motions
+  (`table_coordinates.json`): `{"sha256","motions","held"}`, the SHA-256 of that file (what
+  `channels.reference_limits` names, and where the limits of `source` `reference` came from), the
+  motions' names, and whether this setup holds them. Not held, they are also a warning.
 - `law.admitted` is false when the law is unknown, single-output, does not support the test's
   shape, or a parameter is unknown or out of its declared range.
 
@@ -4062,6 +4188,7 @@ alarm, faults or prediction.
 | `running` | `sysid_noise`, `sysid`, `engaged`, `full_level` | Driving: the noise floor with the drives off, identification, the ladder, full level |
 | `running` | `check_burst` | The check burst of a stored model is playing |
 | `review` | `model_check` | The run holds for a stored model: its check, or a person's acknowledgment (`model.waiting`); nothing drives |
+| `review` | `earlier_hold` | The run was given a saved identification set while a hold is open on its setup, and waits for a person's acknowledgment (`setup_hold`); nothing drives |
 | `review` | `awaiting_review`, `gate_failed`, `prediction_exceeded` | Identification is done; nothing drives until `proceed` (gates passed, prediction within every ceiling) or an `override` of what holds the run (a failed gate, or a prediction over a ceiling) |
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the level down |
 | `stopping` | `check_burst` | The run has completed and the check asked for after it is playing |
@@ -8984,7 +9111,7 @@ station with four recorded rows at 12 800 Hz and the configuration above:
   true once the run has started and all of them are the station's. The block is the power of two
   nearest 20 ms of the rate. The group delay is in frames as the station states it, to 0.01: on an
   NI input path 38.4 + 3.2e-6 times the rate (38.44 at 12 800 Hz), on the simulator 0. It is null
-  on a DT9837A, whose delay has not been measured.
+  on a DT9837A and on a LAN-XI module, whose delays have not been measured.
 - `outputs` is always `"none"`: a Recorder run opens no output.
 - `rows`: the recorded rows' `index`es, in column order.
 - `analysis`: the analysis rate (the station's rate over `decimation`), the line spacing, the

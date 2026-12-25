@@ -192,6 +192,9 @@ pub struct MimoStatus {
     /// The stored model the run was given, its checks and what was made of them, as
     /// the wire shows it (`mimoModel`).
     pub model: Option<serde_json::Value>,
+    /// A hold that is open on the run's setup, in a run that uses no stored model, as the
+    /// wire shows it (`mimoSetupHold`).
+    pub setup_hold: Option<serde_json::Value>,
 }
 
 /// One quantity a display asks for, with its selector resolved to positions
@@ -495,12 +498,11 @@ pub trait MimoRunDriver: Send {
     /// Use the identification set in the folder `path` for this run, before it
     /// starts: the run then skips the noise floor and identification. Refused
     /// (`identification_mismatch`) when it was measured on another setup, checked
-    /// against `table` as it stands.
+    /// against the channel table of `ctx` as it stands.
     fn load_identification(
         &mut self,
         _path: &std::path::Path,
-        _table: &hertzforge_channel_table::ChannelTable,
-        _by: &str,
+        _ctx: &StartContext,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Loading an identification set"))
     }

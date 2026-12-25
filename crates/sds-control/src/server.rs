@@ -165,7 +165,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 89] = [
+pub(crate) const DRIVE_METHODS: [&str; 91] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -182,6 +182,8 @@ pub(crate) const DRIVE_METHODS: [&str; 89] = [
     "mimo_random.proceed",
     "mimo_random.override",
     "mimo_random.exclude",
+    "mimo_random.model.check",
+    "mimo_random.model.acknowledge",
     "shock.arm",
     "shock.start",
     "shock.proceed",
@@ -268,7 +270,7 @@ pub fn served_methods() -> Vec<&'static str> {
 
 /// The methods this service serves, for the unknown-method message.
 pub(crate) const METHODS: &str = "session.state, session.claim, session.release, station.list, \
-    station.select, channels.get, channels.set, channels.apply, random.configure, random.arm, random.start, \
+    station.addresses, station.select, channels.get, channels.set, channels.apply, random.configure, random.arm, random.start, \
     random.proceed, random.level, random.mode, random.stop, random.abort, random.reset, \
     random.clear, random.state, random.config, random.log, random.subscribe, mimo_random.setup, \
     mimo_random.validate, mimo_random.start, mimo_random.proceed, mimo_random.override, \
@@ -2852,6 +2854,7 @@ impl Service {
             "calibrate.sensor.library" => Ok(self.calibrate_sensor_library().await),
 
             "station.list" => self.station_list(params).await,
+            "station.addresses" => self.station_addresses(conn, params).await,
             "station.select" => self.station_select(conn, params).await,
             "channels.get" => {
                 let inner = self.inner.lock().await;
@@ -3413,19 +3416,47 @@ impl Service {
             })
     }
 
+    /// Ask `addresses` for LAN-XI modules. An address with nothing at it costs a few
+    /// seconds, so this never holds the service's lock.
+    async fn scan_lanxi(&self, addresses: Vec<String>) -> Result<station::LanxiScan, MethodError> {
+        let scanner = self.opts.scanner.clone();
+        tokio::task::spawn_blocking(move || station::take_lanxi_scan(&*scanner, &addresses))
+            .await
+            .map_err(|e| {
+                MethodError::internal(format!("asking the LAN-XI modules did not finish: {e}"))
+            })
+    }
+
     async fn station_list(&self, params: &Map<String, Value>) -> Result<Value, MethodError> {
         let rescan = protocol::param_bool(params, "rescan")?.unwrap_or(false);
-        let (never, never_dt9837) = {
+        // A module in a run is not asked anything more: the last answers stand.
+        let (never, never_dt9837, ask_lanxi, addresses) = {
             let inner = self.inner.lock().await;
             (
                 inner.stations.last_scan().is_none(),
                 inner.stations.last_dt9837_scan().is_none(),
+                (rescan || inner.stations.last_lanxi_scan().is_none())
+                    && inner.run_active().is_ok(),
+                inner.stations.lanxi_addresses().to_vec(),
             )
         };
         // Simulate mode has no hardware station to scan for.
-        if (rescan || never || never_dt9837) && !self.opts.simulate {
-            let ni = (rescan || never).then_some(self.scan().await);
-            let dt9837 = (rescan || never_dt9837).then_some(self.scan_dt9837().await);
+        if (rescan || never || never_dt9837 || ask_lanxi) && !self.opts.simulate {
+            let ni = if rescan || never {
+                Some(self.scan().await)
+            } else {
+                None
+            };
+            let dt9837 = if rescan || never_dt9837 {
+                Some(self.scan_dt9837().await)
+            } else {
+                None
+            };
+            let lanxi = if ask_lanxi {
+                Some(self.scan_lanxi(addresses).await?)
+            } else {
+                None
+            };
             let mut inner = self.inner.lock().await;
             if let Some(scan) = ni {
                 inner.stations.record_scan(scan);
@@ -3433,10 +3464,47 @@ impl Service {
             if let Some(scan) = dt9837 {
                 inner.stations.record_dt9837_scan(scan);
             }
+            if let Some(scan) = lanxi {
+                inner.stations.record_lanxi_scan(scan);
+            }
             self.station_changed(&inner);
             return Ok(inner.stations.list());
         }
         Ok(self.inner.lock().await.stations.list())
+    }
+
+    /// `station.addresses`: the addresses to ask for LAN-XI modules, in place of the ones
+    /// held, asked now. No others are ever asked.
+    async fn station_addresses(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        {
+            let inner = self.inner.lock().await;
+            inner.session.require_controller(conn.id)?;
+            inner.run_active()?;
+        }
+        if self.opts.simulate {
+            return Err(station::no_hardware());
+        }
+        if protocol::named_str(params, "kind")? != Some("lanxi") {
+            return Err(MethodError::bad_params(
+                "kind",
+                "\"kind\" is \"lanxi\": the other stations are found without an address.",
+            ));
+        }
+        let addresses = station::lanxi_addresses_from(params.get("addresses"))?;
+        {
+            let mut inner = self.inner.lock().await;
+            inner.session.require_controller(conn.id)?;
+            inner.stations.set_lanxi_addresses(addresses.clone())?;
+        }
+        let scan = self.scan_lanxi(addresses).await?;
+        let mut inner = self.inner.lock().await;
+        inner.stations.record_lanxi_scan(scan);
+        self.station_changed(&inner);
+        Ok(inner.stations.list())
     }
 
     async fn station_select(
@@ -3555,10 +3623,50 @@ impl Service {
                 r?;
                 Ok(json!({"selected": inner.stations.selected_json()}))
             }
+            Some("lanxi") => {
+                if self.opts.simulate {
+                    return Err(station::no_hardware());
+                }
+                if !matches!(params.get("simulator"), None | Some(Value::Null)) {
+                    return Err(MethodError::bad_params(
+                        "simulator",
+                        "The simulator's models are set with the simulator, not with a LAN-XI \
+                         module.",
+                    ));
+                }
+                let chosen = station::lanxi_addresses_from(params.get("devices"))
+                    .map_err(|e| MethodError::bad_params("devices", e.message))?;
+                if chosen.is_empty() {
+                    return Err(MethodError::bad_params(
+                        "devices",
+                        "Selecting LAN-XI modules names the address of each.",
+                    ));
+                }
+                let sync = station::lanxi_sync_from(params.get("ptp"))?;
+                if chosen.len() == 1 && !matches!(params.get("ptp"), None | Some(Value::Null)) {
+                    return Err(MethodError::bad_params(
+                        "ptp",
+                        "One LAN-XI module keeps its own time; \"ptp\" is for several.",
+                    ));
+                }
+                let acknowledged =
+                    protocol::param_bool(params, "acknowledge_experimental")?.unwrap_or(false);
+                let scan = self.scan_lanxi(chosen.clone()).await?;
+                let busy = station::hardware_holder(&self.opts.data_root);
+                let mut inner = self.inner.lock().await;
+                inner.session.require_controller(conn.id)?;
+                inner.run_active()?;
+                let r = inner
+                    .stations
+                    .select_lanxi(chosen, sync, acknowledged, scan, busy);
+                self.station_changed(&inner);
+                r?;
+                Ok(json!({"selected": inner.stations.selected_json()}))
+            }
             other => Err(MethodError::bad_params(
                 "kind",
                 format!(
-                    "\"kind\" is \"sim\", \"ni\" or \"dt9837\", not {}",
+                    "\"kind\" is \"sim\", \"ni\", \"dt9837\" or \"lanxi\", not {}",
                     other.map_or("absent".to_owned(), |k| format!("\"{k}\""))
                 ),
             )),
@@ -3857,7 +3965,9 @@ impl Service {
         let fs_hz = run.view().grid.fs_hz;
         let plan = match inner.stations.selected() {
             Selection::Sim => inner.stations.sim_plan(fs_hz, &inner.table.table)?,
-            selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+            selected @ (Selection::Ni { .. }
+            | Selection::Dt9837 { .. }
+            | Selection::Lanxi { .. }) => {
                 station::hardware_plan(selected, &inner.table.table, fs_hz)?
             }
         };

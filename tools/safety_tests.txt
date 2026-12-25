@@ -124,6 +124,7 @@ hertzforge-engine       src/output.rs                          ramp_never_steps_
 hertzforge-random       src/service/ramp.rs                    a_stop_walks_its_depth_over_its_time_from_where_it_was_asked  stop-ramp  a Random stop walks down over its time
 hertzforge-random       tests/smooth_ramp.rs                   a_level_change_and_the_controlled_stop_ramp_block_by_block  stop-ramp     the controlled stop ramps block by block
 hertzforge-mimo-random  tests/end_to_end.rs                    a_whole_run_walks_every_step_and_takes_a_ramped_stop      stop-ramp      a multiple-output run ends with a ramped stop
+hertzforge-mimo-random  tests/long_delay.rs                    a_stop_is_played_to_the_end_of_its_ramp                   stop-ramp      a multiple-output stop is played to the end of its ramp on a station that is behind
 hertzforge-sine         tests/stop_ramp_protections.rs         the_ramp_walks_the_drive_down_rather_than_cliffing_it     stop-ramp      a Sine stop walks the drive down
 hertzforge-sine         tests/stop_ramp_protections.rs         a_genuine_hazard_during_the_ramp_still_aborts             stop-ramp      a hazard during the stop ramp still aborts
 hertzforge-sine         tests/stop_paths.rs                    an_operator_stop_stops_the_backend                        stop-ramp      an operator stop reaches the backend
@@ -165,6 +166,7 @@ sds-control             src/sine/run.rs                        an_abort_ends_wit
 sds-control             src/pulse/observe.rs                   a_stop_is_the_emergency_stop_while_the_abort_is_raised_and_only_then  abort-to-zero  a pulse run's abort is the emergency stop
 sds-control             tests/mixed_sim_run.rs                 an_abort_ends_operator_abort_without_the_ramp             abort-to-zero  a Mixed abort does not ramp
 sds-control             tests/mimo_service.rs                  an_abort_on_the_ladder_takes_the_drive_down_at_once       abort-to-zero  a multiple-output abort takes the drive down at once
+hertzforge-mimo-random  tests/virtual_limits.rs                a_virtual_limit_past_its_margin_aborts_with_the_drive_at_zero abort-to-zero  a virtual limit abort takes the drive to zero
 sds-control             tests/sim_run.rs                       an_abort_ends_the_run_as_stopped_and_says_why             abort-to-zero  a simulated Random abort ends the run
 sds-control             tests/mimo_shock_sim_run.rs            mimo_shock_stop_and_abort_mid_ladder_fire_nothing_after   abort-to-zero  nothing fires after a multiple-drive shock stop or abort
 hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_an_abort_walks_the_drive_to_zero_on_the_ramp  abort-to-zero  a multiple-drive sine abort takes every drive to zero
@@ -334,6 +336,12 @@ hertzforge-mimo-shock   tests/engine_service_changes.rs        mimo_shock_engine
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_a_limit_over_its_abort_in_identification_ends_the_run  envelope  a limit channel over its abort in identification ends the run
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_a_limit_predicted_over_its_abort_fires_nothing  envelope  a limit channel predicted over its abort fires nothing
 sds-control             tests/mimo_setup_fields.rs             a_limit_channel_aborts_the_run_past_its_ceiling           envelope       a multiple-output limit channel aborts past its ceiling
+sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_aborts_the_run_past_its_ceiling           envelope       a limit on a combination of the controls aborts past its ceiling
+hertzforge-mimo-random  tests/virtual_limits.rs                a_limited_rotation_stays_under_its_ceiling_and_the_record_says_where_it_acted envelope       a limited table motion is held under its ceiling
+hertzforge-mimo-random  tests/virtual_limits.rs                a_one_hot_row_limits_exactly_as_a_limit_channel_does      envelope       a virtual limit on one control acts as a limit channel does
+hertzforge-mimo-random  tests/virtual_limits.rs                a_limit_with_complex_weights_holds_the_combination_and_not_its_conjugate envelope       a combination with a phase is held, not its conjugate
+hertzforge-mimo-random  src/guards.rs                          a_limit_prediction_that_is_not_a_number_drives_nothing_on_its_line envelope       a limit prediction that is not a number drives nothing on its line
+hertzforge-mimo-random  src/service.rs                         a_measured_level_that_is_not_a_number_aborts_as_over_its_ceiling envelope       a measured limit level that is not a number aborts
 sds-control             tests/mixed_sim_run.rs                 the_random_parts_rms_abort_trips_and_names_no_part        envelope       the Mixed random RMS abort through the control service
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channel_on_the_article_trips_the_run_and_names_itself  envelope  a MIMO TWR limit channel past its bound ends the run
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name  envelope  a MIMO TWR control that stops responding ends the run
@@ -476,6 +484,8 @@ hertzforge-random       tests/scheduling_fault_rule.rs         a_hardware_statio
 hertzforge-random       tests/scheduling_fault_rule.rs         the_plant_loop_carries_the_station_it_armed_against       late-tick      the scheduling rule follows the station armed against
 hertzforge-sine         tests/rate_honesty.rs                  a_control_tick_longer_than_a_batch_refuses_arm            late-tick      a Sine control tick longer than a batch is refused
 hertzforge-explorer-host tests/arm_gate_consulted.rs           a_hardware_station_with_no_abort_latency_bound_is_refused  late-tick     a hardware station with no abort latency bound is refused
+hertzforge-shock-host   src/service/firer.rs                   mimo_twr_a_watched_play_arms_nothing_until_its_watch_is_running  late-tick  a watched play arms nothing until its watch's thread is running
+hertzforge-shock-host   src/service/firer.rs                   mimo_twr_a_play_whose_watch_never_starts_is_refused_with_nothing_armed  late-tick  a play whose watch never starts is refused with nothing armed
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget  late-tick  a slow watch ends the play late, holding the output no longer than its budget
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_out  late-tick  a watch late after the record is reported, not waited out
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_late_watch_is_not_called_again_once_the_fire_has_returned  late-tick  a late watch is not called after the fire returns
@@ -598,6 +608,11 @@ hertzforge-backendd     src/core.rs                            a_foreign_schema_
 hertzforge-protocol     tests/v5.rs                            the_omitted_safety_fields_default_to_the_safe_value       checked-input  omitted safety fields default to the safe value
 hertzforge-protocol     tests/sine_golden.rs                   a_dropped_required_field_is_refused_rather_than_defaulted  checked-input  a missing required field is refused, not defaulted
 sds-control             tests/mimo_service.rs                  a_setup_with_a_changed_reference_file_or_a_rank_deficient_transform_is_refused  checked-input  a multiple-output setup with a changed reference is refused
+sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_that_cannot_be_used_is_refused_by_name    checked-input  a virtual limit that cannot be used is refused
+sds-control             tests/mimo_virtual_limits.rs           the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refused checked-input  a limited-motions file that is not the setup's is refused
+sds-control             tests/mimo_virtual_limits.rs           a_sensor_that_is_not_its_control_channel_refuses_the_limited_motions checked-input  a limited-motions file whose sensors are not the control channels is refused
+sds-control             tests/agent_seat_fixes.rs              the_controls_a_virtual_limit_reads_are_a_persons         authority      an agent may not move or rename the controls a virtual limit reads
+sds-control             tests/mimo_virtual_limits.rs           a_reference_folder_the_analysis_side_wrote_is_read_and_its_limits_held envelope       limited motions read from the analysis side's own file are held under their ceilings
 
 # -------------------------------------------------------------------- authority
 hertzforge-backendd     src/lease.rs                           a_second_controller_is_refused_unless_it_asked_for_the_downgrade  authority  a second controller is refused
@@ -847,6 +862,20 @@ sds-control             tests/mimo_stored_model.rs             a_run_plays_three
 sds-control             tests/mimo_stored_model.rs             a_reading_on_under_half_of_the_band_is_no_verdict  arm-gate  a check that compared under half of the band gives no verdict and the run holds
 sds-control             tests/mimo_stored_model.rs             a_gauge_that_could_not_be_judged_is_named_and_never_current  arm-gate  a gauge that could not be judged keeps a check from reading current, and is named
 sds-control             tests/mimo_stored_model.rs             a_model_nobody_measured_is_refused_on_a_hardware_station  arm-gate  a computed model or a simulator model never stands in for an identification on a hardware station
+sds-control             tests/mimo_stored_model.rs             no_run_starts_from_a_stored_model_on_a_hardware_station  arm-gate  a hardware station starts no run from a stored model, whoever made it, until a bench pass
+sds-control             tests/mimo_stored_model.rs             a_new_resonance_under_the_gate_holds_the_run_on_any_setup  arm-gate  a resonance that came or went holds the run for a person on any setup, however little it changes the bands
+sds-control             tests/mimo_stored_model.rs             a_hold_nobody_answered_holds_the_next_run_whatever_its_check_reads  authority  a hold no person answered holds the next run too, on any unit, so neither trying again nor another serial number is a way past it
+sds-control             tests/mimo_stored_model.rs             no_check_burst_from_a_model_is_played_on_a_hardware_station  arm-gate  no check burst scaled by a stored model is played on a hardware station, with compare either
+sds-control             tests/mimo_stored_model.rs             a_channel_predicted_under_its_noise_that_reads_far_over_ends_the_burst  arm-gate  a check burst ends when a channel reads far over the model, also where the model predicts less than the channel's own noise
+sds-control             tests/mimo_stored_model.rs             a_ledger_that_cannot_be_used_holds_the_run_for_a_person  authority  a run that would use a model whose ledger is damaged, foreign, cut short or missing holds until a person acknowledges
+sds-control             tests/mimo_stored_model.rs             a_hold_that_cannot_be_written_keeps_the_model_from_starting_anything  authority  a hold that cannot be written to the ledger still holds, and nothing starts from the model until it is written
+sds-control             tests/mimo_stored_model.rs             a_hold_and_its_answer_are_kept_when_the_models_folder_is_read_only  authority  a hold on a model in a read-only folder is kept by the service, and a person's acknowledgment is refused unless it is kept too
+sds-control             tests/mimo_stored_model.rs             a_hold_is_met_in_every_folder_of_the_same_measurement  authority  an agent that stored one identification twice, or copied it before the first check, meets the hold of one folder in every other
+sds-control             tests/mimo_stored_model.rs             a_hold_raised_on_a_copy_outlives_the_copy  authority  a hold raised on a copy of a model holds the original until a person acknowledges, though the copy is deleted
+sds-control             tests/mimo_stored_model.rs             a_hold_is_met_by_every_measurement_on_the_same_setup  authority  a hold follows the article on its setup, so an agent that starts from an older or newer model, or rewords the channel table, meets it too
+sds-control             tests/mimo_stored_model.rs             a_loaded_identification_set_does_not_go_past_an_open_hold  authority  a run given a saved identification set waits for a person while a hold is open on its setup
+sds-control             tests/mimo_stored_model.rs             a_hold_only_the_ledger_took_is_met_after_a_restart  authority  a hold the register could not take is found in the ledger by a service started later, whichever model it loads first
+sds-control             src/mimo/model.rs                      a_model_that_would_be_played_is_refused_when_hardware_is_armed  arm-gate  a model loaded on the simulator is refused again when the run is armed on hardware
 hertzforge-mimo-random  tests/held_model.rs                    the_update_mode_never_touches_a_held_model  arm-gate  a held model is bit for bit the same after a run that asked for updates
 hertzforge-mimo-random  tests/held_model.rs                    a_response_far_over_the_prediction_ends_the_burst_at_its_first_step  arm-gate  a check burst whose response is far over the model's prediction ends at its first step, before it is louder
 hertzforge-mimo-random  tests/held_model.rs                    a_response_that_is_not_the_model_s_puts_the_own_schedule_back  arm-gate  a start at level whose response is not the model's goes back to the setup's own level ladder
@@ -890,3 +919,115 @@ sds-control             tests/series_rules.rs                  a_member_nobody_h
 sds-control             tests/series_service.rs                what_a_test_will_play_is_shown_in_engineering_units_before_the_first_signature  arm-gate  a series with a test that cannot be shown cannot be signed
 sds-control             tests/series_service.rs                a_test_does_not_run_on_a_table_with_its_channels_elsewhere_than_signed  arm-gate  a series drives no level at another place than it was signed for
 sds-control             tests/series_service.rs                a_signature_can_be_declined_and_a_series_put_down  authority  a series a person declined or put down drives nothing, and only a person does either
+
+# ------------------------------------------------------------ LAN-XI protocol
+hertzforge-lanxi-proto  src/scale.rs                          a_sample_is_worth_its_share_of_the_range_and_headroom    checked-input  a LAN-XI sample is worth its share of the input range, whichever form the scale factor takes
+hertzforge-lanxi-proto  src/scale.rs                          a_factor_for_another_range_is_refused                    checked-input  a LAN-XI scale factor that does not fit the range asked for is refused
+hertzforge-lanxi-proto  src/scale.rs                          a_stream_that_is_not_in_volts_or_has_no_factor_is_refused checked-input  a LAN-XI signal with no scale factor, or not in volts, is refused
+hertzforge-lanxi-proto  tests/stream.rs                       samples_keep_their_sign_order_and_signal                 checked-input  a LAN-XI sample keeps its sign and its channel
+hertzforge-lanxi-proto  tests/stream.rs                       quality_flags_are_read_for_the_signal_they_name          checked-input  a LAN-XI overrun, clipped or invalid flag is read for the signal it names
+hertzforge-lanxi-proto  tests/stream.rs                       a_damaged_stream_is_refused_and_says_why                 checked-input  a damaged LAN-XI message is refused, never read as samples
+hertzforge-lanxi-proto  tests/stream.rs                       a_refused_stream_stays_refused                           checked-input  a LAN-XI stream that lost its place is not read again
+hertzforge-lanxi-proto  tests/rest.rs                         a_slow_answer_ends_at_the_timeout                        checked-input  a LAN-XI command ends at its time limit, however slowly the module answers
+hertzforge-lanxi-proto  tests/rest.rs                         an_answer_cut_short_is_not_an_answer                     checked-input  a LAN-XI answer cut short is not read as one
+hertzforge-lanxi-proto  tests/rest.rs                         accepted_is_not_done                                     checked-input  a LAN-XI command the module has only accepted is not taken as done
+hertzforge-lanxi-proto  tests/rest.rs                         a_setup_streams_the_inputs_asked_for_in_volts_and_switches_the_rest_off checked-input  a LAN-XI setup is in volts, with the supplies nobody asked for off
+hertzforge-lanxi-proto  tests/rest.rs                         a_setup_the_module_cannot_do_is_refused_and_says_what_it_has checked-input  a LAN-XI rate, range, filter or input the module does not have is refused
+
+# ------------------------------------------------------------ LAN-XI backend
+hertzforge-hal-lanxi    src/ring.rs                           a_reader_one_sample_past_a_ring_behind_is_lapped          run-thread-failure  a LAN-XI reader one sample past a ring behind is told so
+hertzforge-hal-lanxi    src/ring.rs                           a_torn_read_is_never_passed_on                            run-thread-failure  LAN-XI samples overwritten during a read are never passed on
+hertzforge-hal-lanxi    src/shown.rs                          no_real_module_has_a_shown_feature                        arm-gate  no LAN-XI front-end feature is claimed for a real module
+hertzforge-hal-lanxi    tests/backend.rs                      it_claims_no_output_no_shared_clock_and_no_abort_time     arm-gate  a LAN-XI backend claims no output, no shared clock and no abort bound
+hertzforge-hal-lanxi    tests/backend.rs                      a_whole_run_sends_the_generator_nothing                   arm-gate  a LAN-XI run sends no generator command
+hertzforge-hal-lanxi    tests/backend.rs                      each_table_refusal_names_its_row                          arm-gate  a LAN-XI row the module cannot do, a drive row included, is refused by name
+hertzforge-hal-lanxi    tests/backend.rs                      an_iepe_row_on_a_module_with_no_shown_sensor_current_is_refused arm-gate  a LAN-XI IEPE row is refused until its sensor current is shown
+hertzforge-hal-lanxi    tests/backend.rs                      a_rate_the_module_does_not_list_is_refused                arm-gate  a LAN-XI rate the module does not list is refused, never moved
+hertzforge-hal-lanxi    tests/backend.rs                      an_iepe_input_settles_before_the_arm_returns_and_keeps_its_current arm-gate  LAN-XI IEPE inputs settle before arm returns
+hertzforge-hal-lanxi    tests/backend.rs                      an_iepe_input_that_does_not_settle_refuses_the_arm        arm-gate  a LAN-XI IEPE input that does not settle refuses the arm
+hertzforge-hal-lanxi    tests/backend.rs                      streams_that_do_not_begin_together_are_refused_at_the_arm checked-input  LAN-XI inputs that do not begin at one sample are refused
+hertzforge-hal-lanxi    tests/backend.rs                      a_block_is_the_signal_in_each_rows_units                  checked-input  a LAN-XI block is each row's own input, in its units
+hertzforge-hal-lanxi    tests/backend.rs                      a_dropped_socket_is_a_lost_connection                     dropped-controller  a LAN-XI socket lost mid-run is Disconnected
+hertzforge-hal-lanxi    tests/backend.rs                      an_engine_run_ends_by_name_when_the_module_goes           dropped-controller  an engine run on a lost LAN-XI module never ends as a finished test
+hertzforge-hal-lanxi    tests/backend.rs                      an_overrun_ends_the_read                                  run-thread-failure  a LAN-XI overrun ends the run, never skipped data
+hertzforge-hal-lanxi    tests/backend.rs                      samples_missing_with_no_word_from_the_module_end_the_read run-thread-failure  LAN-XI samples missing by their time stamps end the run
+hertzforge-hal-lanxi    tests/backend.rs                      a_stalled_stream_ends_the_read_and_is_named               run-thread-failure  a LAN-XI input that goes quiet ends the run by name
+hertzforge-hal-lanxi    tests/backend.rs                      a_module_that_sends_too_much_at_a_time_for_the_loop_is_refused_at_the_arm arm-gate  a LAN-XI module that sends too rarely for the loop is refused, not cut off mid-run
+hertzforge-hal-lanxi    tests/backend.rs                      a_loop_that_falls_behind_gets_an_overrun_not_a_gap        run-thread-failure  a loop that falls behind a LAN-XI stream gets an overrun
+hertzforge-hal-lanxi    tests/backend.rs                      bytes_that_are_not_the_protocol_end_the_read              checked-input  a damaged LAN-XI stream ends the run
+hertzforge-hal-lanxi    tests/backend.rs                      a_scale_that_stops_fitting_the_range_ends_the_read        checked-input  a LAN-XI scale that changes mid-run ends the run
+hertzforge-hal-lanxi    tests/backend.rs                      the_modules_clipped_and_invalid_flags_set_the_overload    overload  a LAN-XI module's clipped and invalid flags latch the overload
+hertzforge-hal-lanxi    tests/backend.rs                      a_fault_the_module_reported_before_the_start_is_the_runs  overload  a LAN-XI input already invalid at the start is overloaded from the first block
+hertzforge-hal-lanxi    tests/backend.rs                      a_sample_at_98_percent_of_the_rows_range_sets_the_overload overload  a LAN-XI input at 98 % of its row range latches its overload
+hertzforge-hal-lanxi    tests/backend.rs                      no_call_from_the_loop_waits_for_the_module                late-tick  no start, read, stop or abort waits for a LAN-XI module to answer
+hertzforge-hal-lanxi    tests/backend.rs                      an_arm_between_runs_waits_for_new_samples                 arm-gate  a LAN-XI stream that went quiet between runs refuses the arm
+hertzforge-hal-lanxi    tests/backend.rs                      an_arm_refused_part_way_puts_the_module_back              arm-gate  a LAN-XI arm refused part way leaves nothing recording
+hertzforge-hal-lanxi    tests/set.rs                          a_block_of_a_set_is_one_instant_on_every_module          checked-input  a block across LAN-XI modules is one sample on every module
+hertzforge-hal-lanxi    tests/set.rs                          a_set_is_told_in_the_guides_order                        arm-gate  a LAN-XI set is set up and started in the order its guide gives
+hertzforge-hal-lanxi    tests/set.rs                          a_set_whose_clocks_are_not_locked_is_refused_and_goes_on_locking arm-gate  a LAN-XI set whose clocks are not locked refuses the arm
+hertzforge-hal-lanxi    tests/set.rs                          inputs_that_do_not_settle_or_synchronize_refuse_the_arm  arm-gate  LAN-XI inputs that do not synchronize refuse the arm
+hertzforge-hal-lanxi    tests/set.rs                          time_stamps_that_do_not_agree_are_refused_at_the_arm     checked-input  LAN-XI modules whose time stamps disagree are refused
+hertzforge-hal-lanxi    tests/set.rs                          a_module_that_falls_out_of_step_ends_the_read_and_is_named run-thread-failure  a LAN-XI module that falls out of step ends the run by name
+hertzforge-hal-lanxi    tests/set.rs                          a_module_that_does_not_say_whether_it_is_in_step_ends_the_read run-thread-failure  a LAN-XI module that stops saying it is in step ends the run
+hertzforge-hal-lanxi    tests/set.rs                          each_refusal_of_a_set_names_the_module                   arm-gate  a LAN-XI module that cannot be in a set is refused by name
+hertzforge-hal-lanxi    tests/set.rs                          an_arm_of_a_set_refused_part_way_puts_every_module_back  arm-gate  a LAN-XI set refused part way leaves no module recording
+hertzforge-hal-lanxi    tests/set.rs                          a_lost_stream_of_one_module_ends_the_whole_set           dropped-controller  a stream lost on one LAN-XI module ends the run on them all
+hertzforge-hal-lanxi    tests/set.rs                          an_abort_of_a_set_does_not_wait_and_ends_it_on_every_module late-tick  an abort of a LAN-XI set waits for no module and ends every one
+hertzforge-hal-lanxi    tests/set.rs                          a_module_on_its_own_is_taken_out_of_its_set              arm-gate  a LAN-XI module used alone keeps its own time, not a set's
+hertzforge-hal-lanxi    tests/set.rs                          a_set_that_is_to_keep_time_another_way_is_set_again       arm-gate  a LAN-XI set given another master or domain is synchronized anew
+hertzforge-hal-lanxi    tests/set.rs                          a_set_part_of_which_does_not_open_is_not_left_open        arm-gate  a LAN-XI set that opens only in part leaves no module open
+hertzforge-hal-lanxi    tests/set.rs                          a_set_claims_no_shared_clock                             arm-gate  a LAN-XI set claims no shared clock and no abort bound
+hertzforge-lanxi-proto  src/generator.rs                      a_word_is_the_sample_in_the_upper_24_bits_low_byte_first checked-input  a LAN-XI drive sample is the word the module plays, at the right size and sign
+hertzforge-lanxi-proto  src/generator.rs                      a_sample_past_full_scale_is_refused_and_never_limited drive-ceiling  a LAN-XI drive sample past full scale, or not a number, is refused
+hertzforge-hal-lanxi    tests/loopback.rs                     a_level_over_the_limit_and_a_rate_it_does_not_have_are_refused_before_anything_is_sent drive-ceiling  the LAN-XI loopback test plays no more than 1 V peak
+hertzforge-hal-lanxi    tests/loopback.rs                     with_the_cable_off_it_ends_and_says_where_to_look drive-ceiling  the LAN-XI loopback test gets no louder when it does not read its signal back
+hertzforge-hal-lanxi    tests/loopback.rs                     what_comes_back_and_is_not_the_signal_is_not_sent_louder drive-ceiling  the LAN-XI loopback test gets no louder when what it reads back is not its signal
+hertzforge-hal-lanxi    tests/loopback.rs                     a_reading_over_the_limit_stops_the_output drive-abort  the LAN-XI loopback test stops the output when the input reads too much
+hertzforge-hal-lanxi    tests/loopback.rs                     a_real_module_plays_nothing_without_the_build_and_the_persons_word arm-gate  the LAN-XI loopback test plays nothing on a module unless the build and the person both say so
+hertzforge-hal-lanxi    tests/loopback.rs                     a_real_module_beside_an_emulated_one_plays_nothing_either arm-gate  with two modules, the LAN-XI loopback test plays on neither unless it may play on both
+hertzforge-hal-lanxi    tests/loopback.rs                     a_cable_in_the_wrong_place_is_named_and_nothing_louder_is_sent drive-ceiling  the LAN-XI loopback test gets no louder when an output is on an input that is not its own
+hertzforge-hal-lanxi    tests/loopback.rs                     a_signal_on_an_input_with_no_cable_ends_the_test_before_it_is_louder drive-ceiling  the LAN-XI loopback test gets no louder when it reads a signal where nothing is wired
+hertzforge-hal-lanxi    tests/loopback.rs                     one_cable_off_is_named_and_the_others_get_no_louder drive-ceiling  in the LAN-XI loopback test an output that has been read back gets no louder while another is looked for
+hertzforge-hal-lanxi    tests/loopback.rs                     a_reading_over_the_limit_at_one_input_stops_the_outputs_of_every_module drive-abort  one input that reads too much stops every output of the LAN-XI loopback test
+hertzforge-hal-lanxi    tests/loopback.rs                     a_module_that_is_lost_does_not_keep_the_other_from_being_stopped drive-abort  the LAN-XI loopback test stops the outputs of a module whether or not the other answers
+hertzforge-hal-lanxi    tests/output.rs                       the_drive_comes_out_from_the_start_in_volts_and_in_step_with_the_inputs checked-input  a LAN-XI drive comes out in volts, every sample once
+hertzforge-hal-lanxi    tests/output.rs                       a_stop_ramps_the_drive_to_zero_before_the_generator_is_stopped stop-ramp  a LAN-XI stop plays its ramp to zero before the output is stopped
+hertzforge-hal-lanxi    tests/output.rs                       an_abort_takes_the_drive_to_zero_within_its_bound       abort-to-zero  a LAN-XI abort is at zero within the time the backend states
+hertzforge-hal-lanxi    tests/output.rs                       an_abort_the_module_does_not_carry_out_ends_in_silence_within_its_bound abort-to-zero  a LAN-XI abort the module ignores is at zero within that time all the same
+hertzforge-hal-lanxi    tests/output.rs                       a_drive_that_runs_dry_ramps_down_and_ends_the_run       underrun  a LAN-XI output is ended with a ramp before the module runs out of samples
+hertzforge-hal-lanxi    tests/output.rs                       a_lost_link_ends_in_the_emergency_stop                  run-thread-failure  a LAN-XI connection lost or stalled mid-run ends with the output at zero
+hertzforge-hal-lanxi    src/backend.rs                        a_socket_thread_that_panics_stops_the_output_first      run-thread-failure  a panic on the thread that sends the LAN-XI drive ends with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_backend_that_is_dropped_mid_run_leaves_the_output_at_zero run-thread-failure  a LAN-XI backend dropped mid-run ends with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_loop_that_falls_behind_is_stopped_with_the_output_at_zero late-tick  a loop too slow for a LAN-XI output is stopped with the output at zero
+hertzforge-hal-lanxi    tests/output.rs                       a_module_that_sends_two_blocks_at_a_time_ticks_the_loop_evenly late-tick  long LAN-XI messages are not taken for a late loop, and no tick is short of samples
+hertzforge-hal-lanxi    src/pace.rs                           a_stream_held_up_for_longer_is_late                     late-tick  a LAN-XI stream late past what is allowed for still counts as a late tick
+hertzforge-hal-lanxi    tests/output.rs                       a_second_client_is_refused_and_the_running_output_plays_on arm-gate  a LAN-XI module that is driving is not taken by a second run
+hertzforge-hal-lanxi    tests/output.rs                       a_command_refused_at_the_arm_ends_it_and_is_not_sent_again arm-gate  a LAN-XI output that refuses its setup is never started
+hertzforge-hal-lanxi    tests/output.rs                       a_real_module_has_no_output_to_drive                    arm-gate  no output of a real LAN-XI module can be driven
+hertzforge-hal-lanxi    src/shown.rs                          no_real_module_has_a_shown_output                       arm-gate  no output is claimed as measured on a real LAN-XI module
+hertzforge-hal-lanxi    tests/output.rs                       each_drive_row_refusal_names_its_row                    arm-gate  a LAN-XI drive row the module cannot do is refused by name
+hertzforge-hal-lanxi    tests/output.rs                       the_gain_is_set_once_and_never_while_the_output_is_on   drive-ceiling  the gain of a LAN-XI output does not change while it drives
+hertzforge-hal-lanxi    tests/output.rs                       a_drive_past_its_limit_is_held_to_it                    drive-ceiling  a LAN-XI drive past its row's limit is held to it, and one that is not a number is zero
+hertzforge-hal-lanxi    tests/outputs.rs                      a_stop_ramps_every_output_to_zero_on_the_same_sample stop-ramp  a LAN-XI stop plays every output's ramp to zero, across modules
+hertzforge-hal-lanxi    tests/outputs.rs                      an_abort_stops_each_module_without_waiting_for_another abort-to-zero  a LAN-XI module slow to stop does not hold up another's abort
+hertzforge-hal-lanxi    tests/outputs.rs                      whatever_is_lost_on_one_module_ends_every_output run-thread-failure  a LAN-XI module lost mid-run ends every output at zero
+hertzforge-hal-lanxi    tests/outputs.rs                      each_output_is_held_to_its_own_rows_limit drive-ceiling  each LAN-XI output is held to its own row's limit
+hertzforge-hal-lanxi    tests/outputs.rs                      a_module_measured_by_itself_is_not_driven_in_a_set arm-gate  a LAN-XI module measured by itself is not driven with others
+hertzforge-hal-lanxi    tests/outputs.rs                      the_outputs_of_one_module_and_of_a_set_play_their_own_rows_in_step checked-input  each LAN-XI output plays its own row, all from one sample
+hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
+hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
+hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
+hertzforge-station      src/lanxi.rs                          no_release_is_built_with_lanxi_hardware                   arm-gate      nothing that makes a release turns physical LAN-XI modules on
+hertzforge-station      src/lanxi.rs                          every_lanxi_refusal_is_typed                              arm-gate      a LAN-XI output, a stray input or an unacknowledged module is refused by name
+hertzforge-station      src/lanxi.rs                          a_lanxi_module_another_client_has_is_refused              arm-gate      a LAN-XI module another program has is refused
+hertzforge-station      src/lanxi.rs                          lanxi_modules_that_cannot_be_one_station_are_refused     arm-gate  an emulated LAN-XI module is never in a run with a real one, nor modules with no rate in common
+hertzforge-station      src/lanxi.rs                          only_measured_lanxi_outputs_are_driven_by_one_module_and_by_a_set arm-gate  a driven LAN-XI run is on emulated outputs and nothing else
+sds-control             src/station.rs                        a_lanxi_plan_with_an_output_is_refused_at_the_build       arm-gate      a run that binds a LAN-XI output is refused before the module is opened
+sds-control             tests/lanxi_station.rs                a_run_that_drives_is_refused_on_a_lanxi_module            arm-gate      a run that drives is refused on a LAN-XI module and never simulated
+sds-control             tests/lanxi_station.rs                a_lanxi_address_is_one_modules_and_never_a_name           checked-input a LAN-XI address is one IPv4 address, checked before anything connects
+sds-control             tests/mimo_stored_model.rs             a_burst_ended_far_over_the_prediction_holds_for_a_person_and_stays_open  authority  a check burst ended early because a gauge read far over the model holds the run for a person, and so does the next run on the setup
+sds-control             tests/mimo_stored_model.rs             a_comparison_sees_a_reversed_polarity_and_holds_for_a_person  authority  a comparison names a channel whose polarity is stated the other way round, and holds the run for a person
+hertzforge-mimo-random  tests/long_delay.rs                    a_requested_end_that_the_station_took_is_no_trip          abort-to-zero  a stop or an abort somebody asked for is logged as that, and any other refusal of the station still trips the run
+sds-control             tests/lanxi_drive.rs                  a_module_lost_mid_run_ends_it_on_a_fault_with_the_output_at_zero run-thread-failure  a run whose LAN-XI module is lost ends on a fault with the output at zero
+sds-control             tests/lanxi_drive.rs                  an_unattended_run_ends_with_the_safe_stop_and_the_output_at_zero dropped-controller  a LAN-XI run whose controller goes away is ramped down to zero
+hertzforge-mimo-random  tests/long_delay.rs                    a_check_burst_is_judged_on_what_was_heard                  arm-gate       a step of a check burst is heard before a louder one is played, on a station that is behind

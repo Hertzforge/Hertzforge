@@ -69,7 +69,8 @@ row gets a role:
 | Limit | A monitored response the controller holds under its own ceiling | The PSD ceiling at full level, and the margin above it that aborts (by default 3 dB) |
 | Monitor | A response that is recorded and shown only | Unit and sensitivity |
 
-A limit channel is a monitor row with a limit entered. Control names must be distinct, since the
+A limit channel is a monitor row with a limit entered. A limit can also be put on a combination of
+the controls: see [Virtual limits](#virtual-limits). Control names must be distinct, since the
 reference and its tables are kept by name. The test article mass, entered at the foot of the
 table, is split equally across the shakers for the feasibility check.
 
@@ -253,7 +254,7 @@ from the published literature:
 | Shape-constrained (SVD) | Holds the drive on each line to the directions the plant responds to most (its leading right singular vectors), and runs the default law's correction inside that constraint | When the unconstrained drive is too high: much lower drive for some loss of fidelity in the cross terms between modes |
 | Buzz-test matched | Keeps the reference's autospectra and takes each pair's coherence and phase from the identification response, the structure's own response to uncorrelated drive; pairs below a coherence floor are left independent. Then runs the default law on that reference | When the reference's cross terms are unknown or should be what the structure does naturally |
 | Minimum drive | Keeps the reference's autospectra as far as a trade-off against drive power allows, and takes its cross terms from the drive that needs the least power to produce them (the Pareto-optimal target of Coletti, Davis and Schultz; Smallwood's minimum input trace at the exact-control end). The trade-off is picked at the knee of drive against residual, among those that keep every control's autospectrum within a largest shortfall of its specification on average over the band (3 dB by default) and inside the alarm lines, or set. Then runs the default law on that target | When the cross terms are free to choose and drive is the cost: the target that needs the least shaker power for the autospectra, at a trade-off you can see |
-| Band average | Solves, for each fractional-octave band, one drive cross-spectral matrix, flat across the band, so that each control's band-averaged response matches the reference's band average; how correlated the drives are comes out of the solve, so they can be fully correlated, uncorrelated or partly correlated, then corrects each band's gain from the measured response. Averaging the FRF over a band before inverting it keeps identification noise out of the drive | When a per-line inverse asks for too much drive or follows the noise in the FRF: lower drive and a smoother drive spectrum, for a line-by-line error that stays a decibel or two inside a band with resonances in it. It can also follow a plant that changes with level, with its FRF update on and the test's FRF mode at update |
+| Band average | Solves, for each fractional-octave band, one drive cross-spectral matrix, flat across the band, so that each control's band-averaged response matches the reference's band average; how correlated the drives are comes out of the solve, so they can be fully correlated, uncorrelated or partly correlated, then corrects each band's gain from the measured response. Averaging the FRF over a band before inverting it keeps identification noise out of the drive. With its cross terms on, it also controls each pair's band-averaged coherence and phase, and searches only the drives that can be played, with a price on drive energy. That solve suits about a dozen drives; with two dozen it can outlast the loop, and its Cross-term solve can be set to Fit | When a per-line inverse asks for too much drive or follows the noise in the FRF: lower drive and a smoother drive spectrum, for a line-by-line error that stays a decibel or two inside a band with resonances in it. It can also follow a plant that changes with level, with its FRF update on and the test's FRF mode at update |
 | Independent drives | Drives the shakers uncorrelated, and solves each drive's PSD on each line from the reference's autospectra through the squared magnitudes of the FRF; a drive whose solved PSD is negative is set to zero. Every loop it adds the solve of the measured autospectrum error, times the convergence factor, to the PSDs played, each PSD moving at most +100 or -67 percent a loop (+3.0 / -4.8 dB; the paper says "voltage", and read as amplitude the limit would be +300 / -89 percent of the PSD, looser than the core's own cap: set the two limits to choose). The negative-level count is, per line, the drive PSDs solved below zero before the negative rule and the limit: at the start it shows where uncorrelated drives cannot meet the autospectra; later it also counts a step that overshoots, and a counted PSD may still be played above zero where the fall limit holds it. A PSD set to zero on one line comes back from 60 dB below the drive's mean, doubling once a loop (about 19 loops for 60 dB); a negative-level floor above zero shortens this. A drive at zero on every line has no rise limit, and the core's change cap governs it | When only the autospectra are specified and the shakers should be independent, as for an acoustic-like environment. It does not match coherence or phase. Where no uncorrelated drives produce the autospectra, it settles off the reference. The convergence factor is 1 by default, the published whole step, which passes measurement noise to the drive on any structure: on a feasible, well-conditioned 3 x 3 structure with 1 percent noise and the published solve, the drive changed 1.70 dB a loop on average and up to 3.01 dB, while the worst control moved 0.11 dB; at 0.5, 0.74 dB on average and up to 1.25 dB. Lower it when the drive should be steadier. On an infeasible 3 x 3 structure with 1 percent noise, over loops 10 to 30, the defaults (Level solve nonnegative, Solve weighting none) moved the worst control 0.27 dB and the drive 0.45 dB a loop on average, against 0.30 dB and 0.48 dB for the published method. With Solve weighting set to target as well, where some PSDs are held at zero, noise moves the loop more: 0.63 dB and 2.65 dB, as the number of PSDs held at zero changed on 4 of those 21 loops; a convergence factor of 0.5 brought that to 0.41 dB and 1.43 dB. Uncorrelated drives can over-test where the field's own coherence is high (Schultz). By default it carries N. Hunter's non-negative least squares where the plain solve gives a negative PSD, instead of setting that PSD to zero; set Level solve to set_to_zero for the published method. His solve weighted by each control's target, so every control's error counts in proportion to its own level (the regularization then scaled to each drive's own column), can be set with Solve weighting, and is off by default here: Played directly, the weighted solve settles low where the targets cannot all be met, because an overshoot of a control costs more than the same undershoot; in N. Hunter's own law the weighted solve gives only the trial drives, whose level is set afterward. On the benchmark's tuning structures it ran 3 to 7 dB low on every case, and the non-negative solve without it had the level right. This default is Hertzforge's, to be confirmed with the author. |
 | Nearly independent drives | Keeps the reference's autospectra and takes each pair's coherence and phase from the response the independent drives would produce through the FRF; then runs the default law on that reference | When the cross terms are unknown and should be those of uncorrelated drive through this structure, with the autospectra met more closely than independent drives meet them. With more controls than drives the reference is in general out of reach: the loop settles at the part the drives can produce, a few decibels off on some controls. The weighting changes the trial PSDs and so the reference's coherence, so with more controls than drives the loop can settle further from the specified autospectra than the published method does, or closer: on the crate's 6 x 4 test structure 0.04 dB closer, on two other 6 x 4 structures 0.52 dB further and 0.57 dB closer. By default the trial PSDs are solved with both of N. Hunter's refinements above, the weighting included (here the trial PSDs only shape the reference, whose level is the specified one), and on a line where uncorrelated drives meet the autospectra exactly (relative residual 1e-10 or less) the loop starts from those uncorrelated drives where it can hold them. With more shakers than controls it cannot (nor where the FRF's inverse drops a direction): there it starts from its own drive, the least drive with the same response, and the Exact lines not held count says on how many lines. It also scales the first drive on every other line by N. Hunter's level set, so the total predicted power equals the total specified (with as many controls as drives or fewer the factor is 1). Set Level solve to set_to_zero, Solve weighting to none, Exactness tolerance to 0 and Level set off for the published method. Setting Loop to open gives his law as his note runs it: the same drive on every call while the FRF is held, formed again when the FRF changes, with the uncorrelated drives on every exact line. The open form does not correct from the response, so its error is whatever the FRF model's error is; the core's level, limits, ceilings and aborts act on it as on any law |
 | Broyden congruence | N. Hunter's law, from his unpublished note, used with his permission. Starts from the pseudo-inverse drive, then never forms a drive again: every loop it raises or lowers each drive and, with phase steering on, turns its phase, so the coherence between the drives stays what the first drive gave, except on a line where the law builds on the drive as played (it then carries that drive's coherence) or where the coherence cap acts. How far to move each drive comes from how each control's response follows each drive's level: first what the FRF says, then corrected every loop from what the last step actually did (a Broyden update), weighted by how far each measurement can be trusted and pulled a little back toward the FRF each loop. Each step is smaller at resonances, held so that no prediction of it exceeds the largest step (3 dB by default), and the drive is scaled down at once if a control would be driven far above its target. Broyden gain 0 turns the learning off | When only the autospectra are specified and the FRF may be wrong in level, as on a structure whose response changes with level: the learning corrects the sensitivity the FRF gave. It does not match coherence or phase. The author's own note calls it a prototype: on a nonlinear structure it settled 3.2 to 3.6 dB above the best a matched drive could do, and phase steering's benefit mostly disappears with realistic 30-average estimates (about 0.15 dB better where the response is noisy, 0.1 to 0.6 dB worse where the FRF is wrong) and needs the hardware to reproduce the phase between drives. On the simulator, on a resonant structure with a 5 percent complex FRF error, after 30 loops: with a reference the structure can reach exactly, learning made no difference (6 x 4: 0.079 dB rms either way); with a random reference whose autospectra the first drive's coherence cannot all meet, learning on ended at 2.38 dB rms against 4.23 dB off (6 x 4) and 1.37 against 2.25 dB (12 x 6). A line the controller holds back is stepped from the drive as played, so its command does not wind up. A limit of the method as built: the law moves each drive by a factor, so a drive pushed very far down on a line has almost no share in any response, gets almost no step, and does not come back on its own; in review, with a control reading 40 dB high on four lines for 60 loops, 140 loops after the reading returned the worst control there was still 3.09 dB off at the defaults (0.09 dB without the fault); with phase steering off it was 5.15 dB off (0.21 dB without the fault), one drive was 67 dB down on one of those lines, and a fault of 10 loops recovered |
@@ -348,8 +349,75 @@ has 120 s, once, with the outputs stopped; a first solve that takes longer is no
 goes no further. This budget is not a setting on this page yet.
 
 A cap on one drive is applied so that the drive matrix stays realizable and every pair's coherence
-is unchanged. Limit channels are protected the same way: where a limit channel's predicted PSD would
-pass its ceiling on a line, the whole drive on that line is scaled down.
+is unchanged. Limit channels act the same way on the drives the law computes: where a limit
+channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
+down. During system identification there is no prediction yet, and only the measured abort acts.
+
+### Virtual limits
+
+A virtual limit holds a linear combination of the control channels under a ceiling: for example a
+table's yaw, which the reference leaves out and which should still stay under a level. It is one
+weight per control, a name and a ceiling, and it acts as a limit channel does:
+
+- **Predicted, on every drive the law computes.** Before such a drive is played, the combination's
+  response to it is predicted from the identified FRF. On a line where the prediction is over the
+  ceiling the whole drive on that line is scaled down until it is not. Every drive comes down
+  together there, so the controlled motions come down with it.
+- **Measured, whenever the drives play.** When the measured level goes past the ceiling by the
+  abort margin (3 dB by default), the run aborts. During system identification the drive is not
+  the law's and nothing is predicted yet, so this abort is the only thing that acts on the limit.
+
+A limit on one control with a weight of 1 is the same as a limit channel on that response.
+
+- The ceiling is one PSD at full level, or a list of frequency and PSD points that covers the
+  controlled band, straight between them on logarithmic axes.
+- The combination is worked out from the controls only. A control that a virtual limit reads cannot
+  be excluded at the gate.
+- A reference written in table coordinates can carry limited motions beside it, in the file
+  `table_coordinates.json` in its folder. The setup asks for them by that file's checksum. The
+  file's sensors must be the control channels, in the same order and by name: each sensor has the
+  name of its channel, or the channel's node and direction (`12X+`). The controller works out each
+  motion's weights from the sensors' positions and directions, and checks them against the setup's
+  own transformation and the weights the file states. A file that does not match is refused before
+  arming, and the message names the channels.
+- Limited motions are held only when the setup asks. When a reference carries them and the setup
+  does not, its check warns and names them ("carried by the reference, not held in this run").
+- **Limits on Combinations of Controls**, under Channels, has the editor: a name, a unit, a weight
+  for each control, one ceiling or a spectrum, and the abort margin. When the reference's folder
+  carries limited motions, the choice to hold them is there too, off unless switched on, with a
+  warning naming them while it is off.
+- **Limits in Force** lists every limit channel and virtual limit as the service resolved it: what
+  it is on, its ceiling, its margin, and whether it came from the setup or from the reference's file
+  (with the start of that file's SHA-256). It is shown before arming and beside the run, and it is
+  read from the service, so a limit another client set is listed too.
+- The setup's check states each virtual limit's **headroom**: how far its ceiling is over the level
+  the reference itself gives the combination at full level, the least and the greatest over the
+  band, in dB. The editor shows it beside the limit. It warns in two cases and changes nothing:
+  - The reference is over the ceiling on some line. The limit will then hold the drive down there
+    from the start, and the controlled levels with it. The warning says by how much and on how many
+    lines.
+  - The ceiling is more than 30 dB over that level on every line. The limit cannot act unless the
+    response rises that much, which more often means a slip in the weights, the ceiling or a unit
+    than a real limit. The 30 dB is this project's own number: room left on purpose is some 10 or
+    20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band,
+    and degrees taken for radians are 35 dB.
+- The reference does not always say that level. Under virtual control it covers the controlled
+  motions only, so for a motion it leaves out, such as a limited yaw, the headroom is not known and
+  neither warning is given.
+- Weights so large or so small that no level can be worked out from them are refused.
+- A limit is held on what the controls measure. Motion the controls do not see is not limited.
+- The measured abort judges one loop's own estimate, which scatters. A level held exactly at its
+  ceiling reads past the margin now and then by that scatter alone, and stops a run that is within
+  its limit: with 8 frames per loop and a 3 dB margin, one line does in about 1 loop in 80, and
+  some line of 20 in 1 loop in 5. The setup's check works this out for limit channels and virtual
+  limits and warns when the chance over 100 loops, with 20 lines at the ceiling, is above 1 %.
+  Those three numbers are this project's own; no standard sets them. The warning states the frames
+  per loop or the margin that would bring the chance to 1 % or under, and changes neither.
+
+A limit, of either kind, that has to hold the drive down on 10 or more lines for many loops can end
+the run. The default law keeps asking for the drive the limit takes away, and the cap divergence
+abort then stops it. Lower the reference, or leave the motion more room, when the prediction shows
+a limit acting over a wide part of the band.
 
 ## Schedule
 
@@ -383,6 +451,12 @@ throughout.
 When identification has its frames, the outputs ramp to zero and stop. They stay stopped through
 the gates, an override and the prediction, however long those take, and start again when the loop
 engages.
+
+Some stations hold the drive for longer than one loop's record before they play it. On those,
+identification plays on until each level it tries is being heard, and measures the delay. The loop
+then waits the same way: the law acts once for each of its drives that has been heard, a new level is
+judged once it is heard, and a controlled stop goes on until the end of its ramp has been played. The
+delay is measured in records, so more points or more frames in a loop make it wait for fewer of them.
 
 ### The Gates and the Override
 
@@ -511,7 +585,7 @@ The controller also ends a run on its own:
 | Protection | What trips it |
 |---|---|
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
-| Limit | A limit channel's measured PSD beyond its ceiling by the abort margin |
+| Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
 | Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
 | Kinematic and input overload | As in single-output Random |
@@ -553,6 +627,8 @@ run id (`20261113-140000_mimo_random_m-0003`); a folder is never written over. T
   spectrum, with the setup hash they were measured on,
 - each loop's drive spectra and summary (errors, drive rms, what the guards did, timing), and each
   judged loop's control spectra and error against the reference,
+- each virtual limit's weights and ceiling, the loops it acted on for each line, and its last and
+  highest measured spectrum at full level; each loop's summary names the limits that acted,
 - the full control and drive spectral matrices at the first and last loop at full level and every
   30 seconds,
 - every call made to the law, with the inputs that change from call to call and the drive it
@@ -577,6 +653,10 @@ their sensitivities, the transformations and the frequency grid are compared by 
 from a different setup is refused with a message to identify again or restore the setup. These are
 messages of the control service's protocol (`schema/PROTOCOL.md`).
 
+A saved set does not measure the article as it is now. So when a check of a stored model left a hold
+open on this setup, the run holds once the set is loaded, until a person acknowledges it with a reason.
+See "What a hold follows" below. With no hold open nothing changes.
+
 ### Starting From a Stored Model
 
 A stored model is an identification kept with the test article it was measured on: the design and
@@ -599,7 +679,7 @@ showed, in one of three modes. A folder that has changed since the preview is re
 
 | Mode | What the test does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest. |
 | Step | Uses the model in place of the identification. The schedule is the setup's own. |
 | Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
 
@@ -613,7 +693,8 @@ more response or a wider band than the model was measured at, the load says wher
 lines are too coarse for the test, or that does not cover the test's band, is refused. On a
 hardware station, a model measured on the simulator and a model computed from a structure's
 definition are refused in Step and Start at Level, each by name: neither is a measurement of the
-article. The load also shows the last verdict the model had on its own unit and setup.
+article. A measured model is refused there too for now, see "What is not built" below. The load also
+shows the last verdict the model had on its own unit and setup.
 
 **On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
 Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
@@ -625,11 +706,16 @@ setup. The check, its reading and the acknowledgement of a changed response are 
 and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
 Run view opens the form on the Predict page.
 
-**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
-check: every drive plays independent low-level random noise for 40 s at the identification level,
-20 dB below full level when the setup does not say otherwise, and the response to each drive is
-compared with the model. A response far above the model's prediction ends the burst early. The time
-and the response it cost the test article are in the run's record and the ledger.
+**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the check:
+every drive plays independent low-level random noise for 40 s at the identification level, 20 dB below
+full level when the setup does not say otherwise, and the response to each drive is compared with the
+model. A response far above the model's prediction ends the burst early: more than 10 dB over the
+prediction and the gauge's own noise floor together, at any control or limit channel. The floor is the
+rms over the band each gauge read with the drives off, measured when the run was armed. So a gauge that
+reads only noise does not end the burst, and one the model predicts under its floor still ends it when
+it responds far more than it should. The burst rises to its level in three steps, and each is heard
+before the next is played, also on a station that holds more than a loop of drive. The time and the
+response the check cost the test article are in the run's record and the ledger.
 
 The reading is a relative difference: 0.05 means the response differs from the model by five percent
 of its size. The figure that decides is the worst third-octave band, over all the gauges together or
@@ -641,34 +727,112 @@ stored from a test has none.
 |---|---|---|
 | Current | The response is the model's | Goes on in the mode asked for |
 | Drifted | Between the gates, or a gauge could be judged on fewer than half of the lines | Goes on in Step, unless the change is at one gauge or is one gain on the drives. Look at what the check says changed. |
-| Changed | Over the upper gate, a resonance appeared, or one of the model's table is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
-| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
+| Changed | Over the upper gate, or a resonance appeared or is gone | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, one gain explains the whole change, or a response read so far over the prediction that the burst was ended | Holds. Correct the setup and check again. After a burst that was ended early, a person looks at the setup and gives a reason first. |
 | Not Judged (Burst) | The burst was too short or too quiet to tell, or fewer than half of the band's lines could be compared | Plays it once more, then holds. |
 | Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step, or holds as below |
 
 **When it holds.** On any unit and any setup, Compared Only included, the run holds for a person when
-the reading is over the upper gate, when one gain on the drives explains the change, or when one
-gauge changed by more than noise. The status, the event and the ledger say which. A person goes on
-with a reason, in Step, or stops the run; an agent cannot. No other check is taken while the run
-waits for a person, so a second reading never takes the place of the first. A run plays three check
-bursts at most, repeats included, and shows how many are left. The ledger says a person accepted a
-change only once the run has taken up the model.
+the reading is over the upper gate, when a resonance came or went, when one gain on the drives explains
+the change, when one gauge changed by more than noise, or when a response far over the prediction ended
+the burst early. That last one is Not Judged, since there is no reading, and it holds like the others:
+with a person's reason the check can be played again, or, once no burst is left, the run identifies in
+its own way. So a reading that would be Changed on the model's own setup always holds. The verdict stays
+Compared Only, and beside it the check says what it would have read. The status, the event and the
+ledger say why the run held. A person goes on with a reason, in Step, or stops the run; an agent cannot.
+No other check is taken while the run waits for a person, so a second reading never takes the place of
+the first. A run plays three check bursts at most, repeats included, and shows how many are left. The
+ledger says a person accepted a change only once the run has taken up the model.
+
+**What holds in Compare.** In Compare the run uses nothing of the model, so it is not held for an
+earlier hold or for a changed article, which it measures as it is. It holds for one finding of its own:
+the change is at one gauge, or at a channel whose row in the channel table states the other polarity
+than the model's. Polarity is not applied to the samples, so the comparison turns such a channel and
+names it. That gauge measured the run's own identification too. A person goes on with a reason, or stops
+the run.
+
+**A hold nobody answered.** A run stopped at such a hold leaves it open in the model's ledger, and the
+next run that would use a model on this setup holds for a person after its check, whatever the check
+reads and whatever serial number is stated. Near a gate one burst reads over it and the next under it,
+so trying again is no answer. The preview and the load say that a hold is open before the run starts,
+and name the unit and the run it was raised on, and the folder that run had the model from. Only a
+person's acknowledgment closes it. The run says that it is an earlier hold that awaits a person, and
+what it was for. That stays so when the cause has been put right since, a gain on the drives for one:
+the check then reads Current, and a person still answers the hold. A check that was not judged and found
+nothing to look at, such as a lost gauge, leaves no hold open, because the next run plays its own burst
+and finds it again.
+
+**What a hold follows.** A hold follows the article on its setup. The setup is the station's channels
+the test uses, its controls, limit channels and drives, and not what the channel table calls them. The
+service cannot see which article is on them. So a hold is met by the next article on the same channels
+too, until a person acknowledges it. The service keeps the hold in the ledger beside the model and in a
+register of its own, in `model_holds` under its data root. While a hold is open:
+
+| The next run on the setup | What it does |
+|---|---|
+| Starts from a stored model, whichever folder or measurement it is, older or newer | Holds for a person after its check |
+| Loads a saved identification set, however old | Holds for a person before anything is driven at level |
+| Identifies from scratch, or uses Compare | Goes on past that hold, since it measures the article as it is, and says that a hold is open and why |
+
+A person's acknowledgment closes it for the setup and for every folder of the measurement. The words of
+the hold name the folder and the run that raised it. A run that identifies closes nothing. After a check
+that was ended early, or a comparison, the run does not take up the model, so the person's answer is
+kept in the register and not in the ledger. That closes the hold all the same.
+
+A hold is not met in these cases: the article is taken to other channels and another measurement or a
+saved set is used; the service has a different data root, on another computer or in Simulate mode for
+instance, and so another register; or somebody with access to the disk edits both the ledger and the
+register, which are plain files. A saved set says nothing of the article it was measured on, so it is
+held only by a hold on the channels it is loaded on. The record of the run that raised a hold remains in
+that run's folder.
+
+**A ledger that cannot be used.** A model that was never checked has no ledger and is not held for
+it. The model's folder has a mark, `checked.json`, that it was checked. So the next run that would use
+the model holds for a person after its check when the ledger is damaged, is another model's, has lost
+entries, was deleted, or was not copied along with the folder. It holds as well when the mark itself is
+damaged or another model's, and when the service's register cannot be read. The run says what is wrong.
+Stop it and put the right file back, or go on with a reason: that starts a new ledger, whose entry says
+that the earlier history could not be read, and the old file is kept beside it under another name. To
+copy a model, copy the folder and the ledger beside it, `<folder>.ledger.json`, and give both the new
+name. A link to a folder uses the ledger of the folder itself.
+
+**A folder that cannot be written.** When the ledger cannot be written, the disk being full or the
+folder read-only, the service's register keeps the hold, also when the service is started again. A
+person's acknowledgment is taken when the register has it, and the run says which files it was recorded
+in. A damaged ledger in a read-only folder stays as it is, so the next run holds for it again. While the
+register cannot be written, every load of a stored model in Step or Start at Level is refused, and so
+is an acknowledgment, whether or not a hold is open; the service tries again each time. A hold that
+could be written nowhere is kept for as long as the service runs. One that only the ledger took is entered
+in the register at the next load of a stored model on the setup, also after a restart. Compare is still
+offered.
+
+**When no check could be judged.** Once the three bursts are spent without a verdict, a person may
+stop the run, or give a reason and let it identify in its own way. The model is then only compared
+with that identification, as in Compare. An agent cannot do this, and nothing in the ledger says that
+anybody accepted the model.
 
 Beside the verdict the check sorts what it saw, such as one gain on every gauge or one gauge that
 disagrees with the rest, and says how far the change reaches. A model stored from a test carries no
 resonance table. A check of one therefore shows a resonance that moved as a difference in the bands
-around it, and never as a named resonance that moved or is gone. One that moved far can read as a
-resonance that appeared at its new frequency.
+around it, and never as a named resonance that moved. One that is gone is still named, by its
+frequency and with no number. One that moved far can read as a resonance that is gone from the old
+frequency and one that appeared at the new.
 
 **What is not judged.** The check compares responses at a low level. It does not say that a test
 article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
 another unit or a re-mounted setup the difference includes the unit and the mounting, so it is given
 no verdict. The check can be asked for after the run as well; that reading is recorded and holds
-nothing.
+nothing, and it is offered on the simulator only.
 
 **What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
 compared step by step with the levels stored in the model. The check burst is the only comparison,
 and the run's own gates and aborts apply above it.
+
+Starting from a model is offered on the simulator only, until a bench pass has been made. On a
+hardware station nothing made from a stored model is played. A model can be stored, previewed and
+loaded in Compare there. Step and Start at Level are refused for every model, and so is a check after
+the run, whose burst is scaled by the model: at the load, and again when the run is armed. The check
+there is Compare's: the test's own identification is compared with the model, and nothing more.
 
 ### Replay
 

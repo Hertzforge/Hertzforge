@@ -14,6 +14,7 @@ import type {
 	MimoModelIdentity,
 	MimoModelIdentityItem,
 	MimoModelLoadParams,
+	MimoModelLedger,
 	MimoModelLedgerEntry,
 	MimoModelMode,
 	MimoModelPreview,
@@ -148,7 +149,8 @@ export function loadParams(d: ModelDraft, untouched: string | null, drives: numb
 		...(d.level_db !== null ? { level: { overall_db: d.level_db } } : {}),
 		identity: identityParams(d.identity, drives),
 		...(untouched !== null ? { untouched: { reason: untouched.trim() } } : {}),
-		check_after: d.check_after
+		// Compare plays nothing made from the model unless it is asked to, and the screen does not ask.
+		check_after: d.mode !== 'compare' && d.check_after
 	};
 }
 
@@ -236,7 +238,7 @@ export function sentence(s: string): string {
 }
 
 export const MODE_WORDS: Record<MimoModelMode, { label: string; help: string }> = {
-	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used.' },
+	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest.' },
 	step: { label: 'Step', help: "The model stands in for identification. The schedule is the setup's own." },
 	start_at_level: { label: 'Start at Level', help: "The model stands in for identification, and the start is shortened: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
 };
@@ -297,6 +299,7 @@ export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 	gauge_saturated: 'A gauge clipped',
 	coherence_lost: 'Coherence was lost',
 	gauge_not_judged: 'A gauge could be judged on too few lines',
+	over_prediction: 'A gauge read far over what the model predicts, so the burst was ended',
 	unsorted: 'The change fits none of the known patterns'
 };
 
@@ -306,10 +309,50 @@ export const HOLD_WORDS: Record<MimoModelHoldReason, string> = {
 	common_gain: 'One gain on the drives',
 	one_gauge: 'The change is at one gauge',
 	resonance: 'A resonance came or went',
+	polarity: 'A channel states the other polarity',
 	over_prediction: 'Far over the prediction',
 	setup_fault: 'A gauge could not be used',
-	burst_not_judged: 'The burst could not be judged'
+	burst_not_judged: 'The burst could not be judged',
+	earlier_hold: 'An earlier hold was not acknowledged',
+	ledger_unusable: 'The record of earlier checks cannot be used'
 };
+
+/** The hold an earlier run left open, and what it does to the next one. */
+export function openHoldWords(h: NonNullable<MimoModelLedger['open_hold']>): string {
+	return `A check of the model in ${h.folder} read ${VERDICT_WORDS[h.verdict].word}${h.unit_serial ? ` on serial ${h.unit_serial}` : ' on a unit whose serial number was not stated'} and held its run ${h.run_uid}${h.why ? `: ${h.why}` : ''}. Nobody has acknowledged it, so the next run from a stored model on this setup holds for a person after its check, whichever model it uses and whatever that reads.`;
+}
+
+/** A record of earlier checks that cannot be used, and what it does to the next run. */
+export function ledgerProblemWords(problem: string): string {
+	return `${problem} So a hold that nobody has acknowledged may be missed, and a run that uses this model holds for a person after its check. Put the right file back, or go on with a reason: that starts a new one, and the old file is kept.`;
+}
+
+/** A hold that cannot be kept now, which the service says, and what can be done meanwhile. */
+export function notRecordedWords(why: string): string {
+	return `${why} Each load in Step or Start at Level tries again. Compare uses nothing of the model and can be loaded.`;
+}
+
+/** Where a person's acknowledgment was kept: the model's ledger and the service's register, or
+ * the register alone, `ledger` saying whether the ledger was left as it is on purpose. */
+export function recordedWords(files: string[], ledger = false): string {
+	if (!files.length) return '';
+	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : ledger ? `Recorded in the service's register of holds, ${files[0]}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
+}
+
+/** The folders that have this identification already. */
+export function alreadyStoredWords(folders: string[]): string {
+	return `The same measurement is already stored in ${folders.join(', ')}. A hold on one of these folders is a hold on all of them.`;
+}
+
+/** Whether the run waits on a person's reason only for what came before it. */
+export function onlyEarlierHold(m: MimoModelStatus | null | undefined): boolean {
+	return !!m?.hold && m.hold.because.every((b) => b === 'earlier_hold' || b === 'ledger_unusable');
+}
+
+/** Whether the run waits because a response far over the model's prediction ended the burst. */
+export function overPrediction(m: MimoModelStatus | null | undefined): boolean {
+	return !!m?.hold?.because.includes('over_prediction');
+}
 
 /** How many check bursts a run may still play. */
 export function burstsWords(b: MimoModelStatus['bursts']): string {
@@ -355,7 +398,7 @@ export function extentWords(e: MimoModelExtent | null): string | null {
 		case 'one_gauge':
 			return `The change is on one gauge${e.gauge ? `: ${gaugeWords(e.gauge)}` : ''}.`;
 		case 'one_drive':
-			return `The change is from one drive${e.drive ? `: ${gaugeWords(e.drive)}` : ''}.`;
+			return `The change is from one drive${e.drive !== undefined ? `: the model's channel ${e.drive}` : ''}.`;
 		case 'one_band':
 			return e.first_center_hz === undefined || e.last_center_hz === undefined || e.first_center_hz === e.last_center_hz
 				? `The change is in one third-octave band${e.first_center_hz !== undefined ? `, at ${formatNumber(e.first_center_hz, 4)} Hz` : ''}.`

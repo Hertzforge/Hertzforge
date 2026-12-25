@@ -160,6 +160,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
         &["seatSetupReady", "seatSetupReadyUnchanged"],
     ),
     ("station.list", "result", &["stationList"]),
+    ("station.addresses", "result", &["stationList"]),
     ("station.select", "result", &["stationSelectResult"]),
     ("channels.get", "result", &["channelTable"]),
     (

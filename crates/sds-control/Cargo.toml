@@ -172,6 +172,9 @@ url = "2"
 # `sds-control seat` (those `cargo test` builds included) reads the setting only from
 # the system configuration folder.
 seat-test-folder = []
+# Lets a run use a physical LAN-XI module. Off by default and off in every release
+# (`hertzforge-station`'s feature of the same name says why).
+lanxi-hardware = ["hertzforge-station/lanxi-hardware"]
 
 # The admin command's root check (`sds-control seat`: a change is root's alone, so
 # it is refused up front rather than after a prompt). The version and the crate
@@ -181,7 +184,7 @@ seat-test-folder = []
 nix = { version = "0.29", default-features = false, features = ["user"] }
 
 [dev-dependencies]
-# This package with its test feature (see `[features]`).
-sds-control = { path = ".", features = ["seat-test-folder"] }
+# This package with its test features (see `[features]`).
+sds-control = { path = ".", features = ["seat-test-folder", "lanxi-hardware"] }
 hertzforge-engine = { path = "../hertzforge-engine" }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake", "connect"] }

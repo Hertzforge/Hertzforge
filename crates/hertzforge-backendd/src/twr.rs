@@ -792,6 +792,7 @@ impl TwrHost {
         let build_fs = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
             BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Lanxi => return Err(crate::config::no_lanxi()),
             BackendKind::Sim => staged.fs_hz,
         };
         let station = build_twr_station(self.kind, &self.devices, &table, build_fs)?;
@@ -1432,6 +1433,7 @@ impl TwrHost {
         let build_fs = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
             BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Lanxi => return Err(crate::config::no_lanxi()),
             BackendKind::Sim => fs_hz,
         };
         if fs_hz > build_fs * (1.0 + 1e-9) {

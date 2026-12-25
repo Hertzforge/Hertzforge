@@ -77,7 +77,7 @@ import type { ActionColumn, ActionRow, Actions, ElementColors, ElementMax, Expor
 	TableView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
-import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
+import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
@@ -225,7 +225,10 @@ class AnalyzeState {
 		const next = { ...this.values };
 		for (const op of this.app.catalog?.operations ?? []) {
 			if (!next[op.id] || this.undefinedGeometry(op)) continue;
-			if (ratio !== null && op.params.some((p) => p.length)) next[op.id] = rescaled(op.params, next[op.id], ratio);
+			if (ratio !== null && op.params.some((p) => p.length)) {
+				// a field that is an angle for what the form holds keeps its number, in a closed form too
+				next[op.id] = rescaled(withFieldWords(op.params, this.fieldsOf[op.id], next[op.id]), next[op.id], ratio);
+			}
 			if (op.params.some((p) => p.quantity)) next[op.id] = rescaledQuantities(op.params, next[op.id], ratios);
 		}
 		this.values = next;
@@ -262,7 +265,7 @@ class AnalyzeState {
 	get formParams(): ParamDescriptor[] {
 		const row = this.formRow;
 		const values = this.currentValues;
-		return this.params
+		return withFieldWords(this.params, row?.fields, values)
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
 			.filter((p) => !p.in_view && !heldByRow(row, p))
@@ -290,6 +293,9 @@ class AnalyzeState {
 	selectProject(): void {
 		this.projectChanged();
 	}
+
+	/** Per operation, its row's `fields` when its form was last filled: a closed form keeps its values, and what they are. */
+	private fieldsOf: Record<string, ActionRow['fields']> = {};
 
 	/** Per operation, the source and its settings its form was last filled from. */
 	private filledFrom: Record<string, string> = {};
@@ -645,7 +651,12 @@ class AnalyzeState {
 	/** A row's operation, filled from the selection, with a format the object can be written in. */
 	private openRow(row: ActionRow): void {
 		this.fillFrom(row, row.fill ?? {});
+		this.holdRow(row);
+	}
+
+	private holdRow(row: ActionRow): void {
 		this.formRow = row;
+		this.fieldsOf[row.id] = row.fields;
 	}
 
 	/** A row's operation takes `fill`, and holds a format the row's object can be written in. */
@@ -683,7 +694,7 @@ class AnalyzeState {
 		this.keepOffered(row, fill);
 		const before = JSON.stringify(this.currentValues);
 		this.pickAction({ id: row.id, fill });
-		this.formRow = row;
+		this.holdRow(row);
 		// a reading with no Apply follows the picks: drawn again when they change what it reads
 		if (row.shows && JSON.stringify(this.currentValues) !== before) void this.run();
 	}

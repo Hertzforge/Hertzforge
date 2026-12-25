@@ -289,6 +289,11 @@ was configured with. A daemon emits a DT9837A class only when its config says
 talking to such a daemon gets a decode refusal on that one answer, not a misread command,
 and the client direction (commands toward the shaker) is unchanged.
 
+**`StationClass::LanxiEmulated` and `StationClass::LanxiReal`** (wire `lanxi_emulated`,
+`lanxi_real`; 2026-12-23). The LAN-XI station's two classes, both hardware. The version does
+not move for the same reason, and with less at stake: this daemon's configuration refuses a
+LAN-XI station, so it never emits either.
+
 ---
 
 ## v5 - Sine-on-NI + Shock-on-NI, wire bump #4

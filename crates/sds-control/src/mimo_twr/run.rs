@@ -2546,8 +2546,8 @@ mod tests {
     }
 
     /// The hardware guards (a ceiling on every drive, the unseen drive's stops)
-    /// bind every station that is not the simulator: NI and the DT9837A, emulated
-    /// or physical. The simulator takes a drive with no ceiling.
+    /// bind every station that is not the simulator: NI, the DT9837A and LAN-XI,
+    /// emulated or physical. The simulator takes a drive with no ceiling.
     ///
     /// RED-MUTATION: guard only `StationPlan::Ni` (the rule before the DT9837A
     /// was added) and the DT9837A plan arms with no ceiling on its drive.
@@ -2576,6 +2576,13 @@ mod tests {
                 fs_hz,
                 acknowledged: true,
             },
+            StationPlan::Lanxi {
+                addresses: vec!["192.168.1.20".into()],
+                sync: Default::default(),
+                inputs: vec![],
+                outputs: vec![],
+                acknowledged: true,
+            },
         ];
         for plan in &plans {
             let e = hardware_station_guards(plan, &c).expect_err("no ceiling on a drive");
@@ -2595,6 +2602,8 @@ mod tests {
             C::NiReal,
             C::Dt9837Emulated,
             C::Dt9837Real,
+            C::LanxiEmulated,
+            C::LanxiReal,
         ];
         for gate in all {
             for armed in all {

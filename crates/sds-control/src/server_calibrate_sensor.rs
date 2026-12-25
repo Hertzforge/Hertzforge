@@ -464,6 +464,13 @@ impl Service {
                     "accelerometer calibration does not support the DT9837A station yet",
                 ));
             }
+            // The same: neither has been tried on it.
+            Selection::Lanxi { .. } => {
+                return Err(refused(
+                    "plan_refused",
+                    "accelerometer calibration does not support the LAN-XI station yet",
+                ));
+            }
         };
         let r = find(
             &shape.input_names,
