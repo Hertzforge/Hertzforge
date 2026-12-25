@@ -1293,12 +1293,24 @@ fn beside(dir: &Path, ending: &str) -> PathBuf {
 /// the file is dropped. The lock is a file of its own, `<folder>.ledger.lock`: Windows lets
 /// nobody read a file that is locked, the program that locked it through another handle
 /// included. `None` where no file can be made or locked: the ledger is written all the same.
-fn one_at_a_time(dir: &Path) -> Option<std::fs::File> {
+/// A service that hangs on to it is not waited for longer than two seconds, since a run's
+/// thread asks and a stop is answered after it.
+fn one_at_a_time(dir: &Path) -> Result<Option<std::fs::File>, String> {
     let mut open = std::fs::File::options();
     let open = open.create(true).truncate(false).write(true);
-    let file = open.open(beside(dir, ".ledger.lock")).ok()?;
-    file.lock().ok()?;
-    Some(file)
+    let Ok(file) = open.open(beside(dir, ".ledger.lock")) else {
+        return Ok(None);
+    };
+    for _ in 0..200 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return Ok(None),
+        }
+    }
+    Err("another service is using it".into())
 }
 
 /// The folder with every link in its path followed; the path as given when it is not there.
@@ -1476,7 +1488,7 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
     }
     // Two services may check one model: the one that adds an entry waits for the other, or the
     // later one would write over it.
-    let _alone = one_at_a_time(dir);
+    let _alone = one_at_a_time(dir)?;
     still_holds(dir, model)?;
     let path = ledger_path(dir);
     if read_ledger(dir, model)?.is_none() {
@@ -1603,18 +1615,21 @@ mod tests {
         let base = std::env::temp_dir().join(format!("ledger-lock-{}", std::process::id()));
         let dir = base.join("bracket");
         m.copy_to(&dir).unwrap();
-        let alone = one_at_a_time(&dir).expect("a lock");
+        let alone = one_at_a_time(&dir).unwrap().expect("a lock");
         let read = ArticleModel::read(&dir).map(|m| m.content_hash().to_owned());
         let ledger = read_ledger(&dir, m.content_hash());
         let same = still_holds(&dir, m.content_hash());
         let kept = std::fs::File::open(beside(&dir, ".ledger.lock")).unwrap();
         let taken = matches!(kept.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        // One that hangs on to it keeps the entry out, and no run waiting.
+        let not_now = one_at_a_time(&dir).map(|_| ()).unwrap_err();
         drop((alone, kept));
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(read.unwrap(), m.content_hash());
         assert_eq!(ledger, Ok(None));
         assert_eq!(same, Ok(()));
         assert!(taken, "another service would not have waited");
+        assert!(not_now.contains("another service"), "{not_now}");
     }
 
     #[test]

@@ -382,6 +382,16 @@ async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
     stored_model::a_stop_beside_a_decided_burst_leaves_its_hold(&RANDOM, config).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_is_answered_while_another_service_has_the_register() {
+    stored_model::a_stop_is_answered_while_another_service_has_the_register(&RANDOM, config).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_end_says_that_only_the_register_failed() {
+    stored_model::the_end_says_that_only_the_register_failed(&RANDOM).await;
+}
+
 /// A hold is in the service's register before the ledger is written, and does not wait for it:
 /// here another service is writing the ledger when the burst ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

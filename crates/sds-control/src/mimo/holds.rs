@@ -47,29 +47,57 @@ struct Alone {
 
 /// The file in the register's folder that a service holds while it changes the register.
 const LOCK_FILE: &str = "in-use.lock";
-/// A change of the register takes milliseconds, so one waits this long for another at most.
-const LOCK_TRIES: u32 = 200;
+/// How often a change that waits for another service looks again.
 const LOCK_WAIT: Duration = Duration::from_millis(10);
+/// A change takes milliseconds, so one waits this many times for another. A run's thread asks
+/// too, and a stop or an abort is answered after it.
+const MOMENT: u32 = 10;
+/// How often the hold that found the register in use looks again, on a thread of its own.
+const PATIENCE: u32 = 200;
 
-fn alone(root: &Path) -> Alone {
-    let waiting = waiting();
+/// The lock on the register's folder; `None` when another service keeps it for `tries`. A disk
+/// that takes no locks or a folder that takes no file gives `Some(None)`: the register is
+/// written all the same.
+fn lock(root: &Path, tries: u32) -> Option<Option<File>> {
     let folder = root.join(FOLDER);
     std::fs::create_dir_all(&folder).ok();
     let mut open = File::options();
     let file = open.create(true).truncate(false).write(true);
-    let file = file.open(folder.join(LOCK_FILE)).ok();
-    // A disk that takes no locks, a folder that takes no file, or a service that hangs on to
-    // it: the register is written all the same.
-    let taken = |f: &File| {
-        (0..LOCK_TRIES).any(|n| {
-            if n > 0 {
-                std::thread::sleep(LOCK_WAIT);
-            }
-            !matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock))
-        })
+    let Ok(file) = file.open(folder.join(LOCK_FILE)) else {
+        return Some(None);
     };
-    let _file = file.filter(taken);
-    Alone { waiting, _file }
+    for n in 0..tries {
+        if n > 0 {
+            std::thread::sleep(LOCK_WAIT);
+        }
+        match file.try_lock() {
+            Ok(()) => return Some(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(_) => return Some(None),
+        }
+    }
+    None
+}
+
+/// The register for one change, or that another service has it. No thread is kept waiting for
+/// [`WAITING`] meanwhile: the file is asked for first.
+fn alone(root: &Path) -> Result<Alone, String> {
+    let _file = lock(root, MOMENT).ok_or("another service is using it")?;
+    Ok(Alone {
+        waiting: waiting(),
+        _file,
+    })
+}
+
+/// Write what waits as soon as the other service is done with the register, without keeping
+/// the caller. One that hangs on to it is not waited for longer than [`PATIENCE`]: the hold is
+/// written all the same.
+fn write_soon(root: &Path) {
+    let root = root.to_owned();
+    std::thread::spawn(move || {
+        let _file = lock(&root, PATIENCE).flatten();
+        waiting().retain(|(h, held)| h.root != root || h.add(held).is_err());
+    });
 }
 
 fn refused(message: String) -> MethodError {
@@ -133,12 +161,16 @@ impl Before {
         let mut result = Ok(());
         for (of, was) in &self.0 {
             if let Err(e) = of.write(was) {
-                let open = was.holds.iter().filter(|h| h.open);
-                waiting.extend(open.map(|h| (of.clone(), h.clone())));
+                waiting.extend(Self::open(of, was));
                 result = Err(e);
             }
         }
         result
+    }
+
+    fn open<'a>(of: &'a Holds, was: &'a Register) -> impl Iterator<Item = (Holds, Held)> + 'a {
+        let open = was.holds.iter().filter(|h| h.open);
+        open.map(|h| (of.clone(), h.clone()))
     }
 
     pub fn paths(&self) -> Vec<PathBuf> {
@@ -358,8 +390,8 @@ impl Holds {
     /// A run is armed with the model in `folder`: the register says so before anything is played,
     /// so a hold that only the ledger can take is found later.
     pub fn begin(&self, model: &str, folder: &str) -> Result<(), MethodError> {
-        let _alone = alone(&self.root);
         let begun = || {
+            let _alone = alone(&self.root)?;
             let mut r = self.usable()?;
             r.uses.retain(|u| u.folder != folder);
             r.uses.push(Use {
@@ -375,7 +407,9 @@ impl Holds {
     /// The run with the model in `folder` went on, so its check left nothing to be found. When
     /// this cannot be written the ledger is looked at once more than it needs to be.
     pub fn went_on(&self, folder: &str) {
-        let _alone = alone(&self.root);
+        let Ok(_alone) = alone(&self.root) else {
+            return;
+        };
         if let Ok(mut r) = self.read() {
             r.uses.retain(|u| u.folder != folder);
             self.write(&r).ok();
@@ -383,8 +417,17 @@ impl Holds {
     }
 
     /// Keep a hold. One that cannot be written waits, and [`Holds::gate`] refuses every start.
+    /// While another service has the register, the hold is written by a thread of its own, so
+    /// the run that raised it can be stopped meanwhile.
     pub fn raise(&self, held: Held) -> Result<(), String> {
-        let mut alone = alone(&self.root);
+        let mut alone = match alone(&self.root) {
+            Ok(alone) => alone,
+            Err(why) => {
+                waiting().push((self.clone(), held));
+                write_soon(&self.root);
+                return Err(why);
+            }
+        };
         let all = &mut alone.waiting;
         let written = self.add(&held);
         if written.is_err() {
@@ -396,12 +439,14 @@ impl Holds {
     /// The hold that the run `run_uid` left is entry `seq` of its model's ledger. When this
     /// cannot be written the hold stands without its place.
     pub fn placed(&self, run_uid: &str, seq: u64) {
-        let mut alone = alone(&self.root);
-        let all = &mut alone.waiting;
-        let waits = all.iter_mut().filter(|(h, _)| h.root == self.root);
-        for (_, held) in waits.filter(|(_, held)| held.run_uid() == run_uid) {
+        let here =
+            |(h, held): &&mut (Holds, Held)| h.root == self.root && held.run_uid() == run_uid;
+        for (_, held) in waiting().iter_mut().filter(here) {
             held.seq = Some(seq);
         }
+        let Ok(_alone) = alone(&self.root) else {
+            return;
+        };
         if let Ok(mut r) = self.read() {
             if let Some(h) = r.holds.iter_mut().find(|h| h.run_uid() == run_uid) {
                 h.seq = Some(seq);
@@ -417,19 +462,31 @@ impl Holds {
         if !self.waits() {
             return Ok(());
         }
-        let mut alone = alone(&self.root);
-        let all = &mut alone.waiting;
-        while let Some(at) = all.iter().position(|(h, held)| {
+        let ours = |(h, held): &(Holds, Held)| {
             h.root == self.root && held.channels.iter().any(|c| self.channels.contains(c))
-        }) {
+        };
+        let not_now = |held: &Held, e: &str| {
+            refused(format!(
+                "{} Nothing is driven on this setup's channels until then: make {} \
+                 writable, and start again.",
+                waits(held, e),
+                self.root.join(FOLDER).display()
+            ))
+        };
+        let mut alone = match alone(&self.root) {
+            Ok(alone) => alone,
+            Err(e) => {
+                return match waiting().iter().find(|w| ours(w)) {
+                    Some((_, held)) => Err(not_now(held, &e)),
+                    None => Ok(()),
+                }
+            }
+        };
+        let all = &mut alone.waiting;
+        while let Some(at) = all.iter().position(ours) {
             let (holds, held) = &all[at];
             if let Err(e) = holds.add(held) {
-                return Err(refused(format!(
-                    "{} Nothing is driven on this setup's channels until then: make {} \
-                     writable, and start again.",
-                    waits(held, &e),
-                    self.root.join(FOLDER).display()
-                )));
+                return Err(not_now(held, &e));
             }
             all.remove(at);
         }
@@ -440,7 +497,7 @@ impl Holds {
     /// it is of, and while the register could not take one that this start may raise. `beside`
     /// is what the ledger beside the folder has open, which the register then has too.
     pub fn gate(&self, beside: &[Held]) -> Result<(), MethodError> {
-        let mut alone = alone(&self.root);
+        let mut alone = alone(&self.root).map_err(|e| refused(self.cannot(&e)))?;
         let all = &mut alone.waiting;
         while let Some(at) = all.iter().position(|(h, _)| h.root == self.root) {
             let (holds, held) = &all[at];
@@ -496,7 +553,7 @@ impl Holds {
     /// them. Answers the registers as they were, for [`Holds::put_back`].
     pub fn close(&self, beside: Vec<Held>, answer: Answer) -> Result<Before, MethodError> {
         self.gate(&beside)?;
-        let mut alone = alone(&self.root);
+        let mut alone = alone(&self.root).map_err(|e| refused(self.cannot(&e)))?;
         let all = &mut alone.waiting;
         let mut before = Vec::new();
         let mut closed = || {
@@ -538,7 +595,15 @@ impl Holds {
     /// Nothing came of the acknowledgment: its holds are open again.
     pub fn put_back(before: &Before) -> Result<(), String> {
         match before.0.first() {
-            Some((of, _)) => before.put_back(&mut alone(&of.root).waiting),
+            Some((of, _)) => match alone(&of.root) {
+                Ok(mut alone) => before.put_back(&mut alone.waiting),
+                Err(why) => {
+                    let all = before.0.iter();
+                    waiting().extend(all.flat_map(|(of, was)| Before::open(of, was)));
+                    write_soon(&of.root);
+                    Err(why)
+                }
+            },
             None => Ok(()),
         }
     }
@@ -635,26 +700,60 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    /// Another service on the same data root that is changing the register is waited for, so
-    /// neither writes over the other's hold.
+    /// While another service on the same data root has the register, a hold is kept without a
+    /// wait and is met at once. It is written when the other is done, and what the other wrote
+    /// meanwhile stays.
     #[test]
-    fn a_change_waits_for_another_service() {
+    fn a_hold_raised_while_another_service_has_the_register_is_written_after_it() {
         let root = root("two");
         let h = register(&root, &["a"]);
         h.raise(held("r-1", &h.channels)).unwrap();
+        let in_file = || {
+            let r = h.read().unwrap();
+            let mut runs: Vec<String> = r.holds.iter().map(|h| h.run_uid().to_owned()).collect();
+            runs.sort();
+            runs
+        };
         let other = File::open(root.join(FOLDER).join(LOCK_FILE)).unwrap();
         other.lock().unwrap();
-        let ours = {
-            let h = h.clone();
-            std::thread::spawn(move || h.raise(held("r-2", &h.channels)))
-        };
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(!ours.is_finished());
-        assert_eq!(runs(&h), ["r-1"]);
-        drop(other);
-        ours.join().unwrap().unwrap();
+        let mut theirs = h.read().unwrap();
+        assert!(h.raise(held("r-2", &h.channels)).is_err());
+        h.placed("r-2", 7);
+        assert_eq!(in_file(), ["r-1"]);
         assert_eq!(runs(&h), ["r-1", "r-2"]);
+        for e in [
+            h.may_drive().unwrap_err(),
+            h.gate(&[]).unwrap_err(),
+            h.begin(MODEL, "models/bracket").unwrap_err(),
+        ] {
+            assert_eq!(e.reason.as_deref(), Some("model_hold_not_recorded"));
+            assert!(e.message.contains("another service"), "{}", e.message);
+        }
+        theirs.holds.push(held("r-3", &h.channels));
+        h.write(&theirs).unwrap();
+        drop(other);
+        written(&h);
+        assert_eq!(in_file(), ["r-1", "r-2", "r-3"]);
+        let seq = |r: &Register| r.holds.iter().find(|h| h.run_uid() == "r-2").unwrap().seq;
+        assert_eq!(seq(&h.read().unwrap()), Some(7));
+        h.may_drive().unwrap();
+
+        // One that never lets go of it does not keep the hold from the file.
+        let other = File::open(root.join(FOLDER).join(LOCK_FILE)).unwrap();
+        other.lock().unwrap();
+        assert!(h.raise(held("r-4", &h.channels)).is_err());
+        written(&h);
+        assert_eq!(in_file(), ["r-1", "r-2", "r-3", "r-4"]);
+        drop(other);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    fn written(h: &Holds) {
+        let began = std::time::Instant::now();
+        while h.waits() {
+            assert!(began.elapsed() < Duration::from_secs(30), "never written");
+            std::thread::sleep(LOCK_WAIT);
+        }
     }
 
     /// A hold that could be written nowhere stops every drive on its channels, and on no

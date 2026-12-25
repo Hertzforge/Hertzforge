@@ -867,7 +867,12 @@ the register cannot be written, the ledger alone has it, and the hold is entered
 next load of any stored model on that setup, also after a restart. While the register cannot be
 written, the service starts nothing from any stored model, since it could not keep a hold. A hold that
 neither file could take is kept for as long as the service runs, and until it is written the service
-arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A register
+arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A run
+does not wait for a register that another service is using: the hold is written once that service is done, or
+after two seconds in any case, and a stop or an abort meanwhile is answered without it. A start from a stored
+model or a person's word that comes at that moment is refused as `model_hold_not_recorded`, to be asked again. The end of a
+run says when only the ledger has its hold. An entry waits two seconds at most for a ledger that another
+service is using, and is then kept as if the ledger could not be written. A register
 that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
 another name when the new one is started.
 
