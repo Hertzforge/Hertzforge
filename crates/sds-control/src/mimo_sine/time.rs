@@ -111,6 +111,12 @@ impl Backend for TimeTap {
     fn stop(&mut self) -> Result<(), HalError> {
         self.inner.stop()
     }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        self.inner.pause()
+    }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = r {

@@ -13,14 +13,14 @@ use hertzforge_dsp::sine::AmplitudeServo;
 use hertzforge_dsp::sweep::SweepRate;
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_engine::ProcessStep;
-use hertzforge_sine::scheduler::BidirSweep;
+use hertzforge_sine::scheduler::{BidirSweep, DwellRun};
 use hertzforge_sine::service::engine::{
     ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild, StepHandles,
 };
 use hertzforge_sine::{
-    BidirSweepConfig, BlendConfig, BlendLaw, ColaWaveform, CompositeMode, DriveGuard, LadderConfig,
-    LadderPlan, NotchGovernor, NotchGovernorConfig, ProfileRow, RunMode, RungFor, SineProfile,
-    SweepDirection, SweepTarget, TripKind,
+    BidirSweepConfig, BlendConfig, BlendLaw, ColaWaveform, CompositeMode, DriveGuard, DwellFor,
+    DwellPlan, LadderConfig, LadderPlan, NotchGovernor, NotchGovernorConfig, ProfileRow, RunMode,
+    RungFor, SineProfile, SweepDirection, SweepTarget, TripKind,
 };
 use std::collections::VecDeque;
 
@@ -32,6 +32,10 @@ const TARGET_G: f64 = 0.25;
 const LIMIT_GAIN: f32 = 4.0;
 
 fn step() -> (SineProcessStep, StepHandles) {
+    SineProcessStep::new(parts())
+}
+
+fn parts() -> StepBuild {
     let mut ctrl = SineProfile::new("flat");
     ctrl.push(
         ProfileRow::accel(40.0, TARGET_G)
@@ -57,7 +61,7 @@ fn step() -> (SineProcessStep, StepHandles) {
         target: SweepTarget::Sweeps(1),
     })
     .unwrap();
-    SineProcessStep::new(StepBuild {
+    StepBuild {
         fs_hz: FS_HZ,
         control_tick_frames: TICK_FRAMES,
         out_channels: 1,
@@ -122,7 +126,7 @@ fn step() -> (SineProcessStep, StepHandles) {
         tracking_lag_frames: LAG_FRAMES,
         ring_blocks: 8,
         block_frames: 64,
-    })
+    }
 }
 
 /// Sweep down from 100 Hz past 80 Hz on a unity plant `LAG_FRAMES` late; the limit
@@ -178,4 +182,60 @@ fn the_lowest_bound_between_two_frequencies_finds_a_step_between_rows() {
     );
     // Out of band at both ends: none.
     assert_eq!(p.min_accel_g_pk_between(1.0, 2.0), None);
+}
+
+/// A limit channel is over its bound on a station that holds 1.3 s of drive: what it reads
+/// is the response to a drive from then, and the notch divides by that one. Divided by the
+/// drive in force, the cut is asked for again until it is heard, and the drive swings.
+///
+/// RED-MUTATION: put `current_drive_scale` back in the notch's request, and this reds.
+#[test]
+fn a_cut_not_heard_yet_is_not_made_again() {
+    let lag = (1.3 * FS_HZ) as usize;
+    let mut bound = SineProfile::new("flat");
+    for hz in [40.0, 200.0] {
+        bound.push(ProfileRow::accel(hz, 0.7).with_abort_db(20.0, 20.0));
+    }
+    let mut ctrl = SineProfile::new("flat");
+    for hz in [40.0, 200.0] {
+        ctrl.push(ProfileRow::accel(hz, TARGET_G).with_abort_db(20.0, 20.0));
+    }
+    let (mut s, handles) = SineProcessStep::new(StepBuild {
+        profile: ctrl,
+        limit_channels: vec![LimitChannelSpec {
+            input_slot: 1,
+            channel_index: 5,
+            profile: bound,
+            sysid_h: None,
+        }],
+        scheduler: SchedulerBuild::Dwell(
+            DwellRun::new(DwellPlan {
+                freq_hz: 100.0,
+                for_: DwellFor::Seconds(600.0),
+            })
+            .unwrap(),
+        ),
+        tracking_lag_frames: lag,
+        ..parts()
+    });
+    s.allow_for_unheard_drive();
+    let mut line: VecDeque<f32> = VecDeque::from(vec![0.0f32; lag]);
+    let (mut drive, mut input) = (Vec::new(), vec![0.0f32; TICK_FRAMES * 2]);
+    let mut reads = Vec::new();
+    for _ in 0..3_000 {
+        s.process(&input, TICK_FRAMES, &mut drive);
+        assert!(!handles.abort.is_tripped());
+        reads.push(f64::from(LIMIT_GAIN) * s.drive_scale());
+        for (k, &d) in drive.iter().enumerate() {
+            line.push_back(d);
+            let y = line.pop_front().unwrap();
+            (input[2 * k], input[2 * k + 1]) = (y, y * LIMIT_GAIN);
+        }
+    }
+    let lowest = reads.iter().copied().fold(f64::MAX, f64::min);
+    assert!(lowest > 0.55, "cut to {lowest} g for a bound of 0.7 g");
+    let settled = &reads[1_500..];
+    let most = settled.iter().copied().fold(0.0, f64::max);
+    let least = settled.iter().copied().fold(f64::MAX, f64::min);
+    assert!(most < 0.72 && most - least < 0.05, "{least} to {most} g");
 }

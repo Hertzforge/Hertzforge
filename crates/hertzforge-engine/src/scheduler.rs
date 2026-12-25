@@ -443,9 +443,17 @@ impl Engine {
                 min_lookahead_frames: 4,
                 underrun_policy: hertzforge_hal::UnderrunPolicy::RampDownThenAbort,
             });
-        let mut output = OutputDelivery::new(contract, cfg.out_channels);
-        // Prime the lookahead with benign zero drive so the first ticks are covered.
-        output.prime_with_zeros(contract.min_lookahead_frames as usize);
+        // The queue behind the station's own buffer keeps the reserve the station asks for.
+        let reserve = backend.reserve_frames();
+        let mut output = OutputDelivery::new(
+            hertzforge_hal::OutputBufferContract {
+                min_lookahead_frames: reserve as u32,
+                ..contract
+            },
+            cfg.out_channels,
+        );
+        // Prime it with benign zero drive so the first ticks are covered.
+        output.prime_with_zeros(reserve);
 
         let mut budget = HealthBudget::from_rate(
             caps.sample_rate_hz,

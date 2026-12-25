@@ -11,12 +11,17 @@
 
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_dsp::shock::{CompensationConfig, CompensationShape};
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+};
 use hertzforge_hal_sim::{SimBackend, SimConfig};
 use hertzforge_shock_common::{LadderAdvance, ShockLevelSchedule};
+use hertzforge_shock_host::service::firer::FireControl;
 use hertzforge_shock_host::service::pacer::VirtualPacer;
+use hertzforge_shock_host::service::report::EventKind;
 use hertzforge_shock_host::{
     BackendPulseFirer, ClassicalControl, ClassicalPulseSpec, ClassicalShape, ClassicalShockService,
-    ClassicalTestConfig, HeldReason, Polarity, RunState,
+    ClassicalTestConfig, HeldReason, Polarity, PulseFirer, RunState,
 };
 
 const FS: f64 = 5120.0;
@@ -468,4 +473,173 @@ fn bins_the_identification_did_not_excite_do_not_shrink_the_seed() {
         part.2,
         whole.2
     );
+}
+
+/// The simulator as a station that holds the drive itself (`holds`), or as the
+/// same station that does not say so.
+struct Late {
+    inner: SimBackend,
+    holds: bool,
+}
+
+impl Backend for Late {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn reserve_frames(&self) -> usize {
+        let whole = self.inner.reserve_frames();
+        if self.holds {
+            whole / 4
+        } else {
+            whole
+        }
+    }
+    /// Open again for a second run, which the simulator takes only once closed.
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.close()?;
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        self.inner.read_input(out)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        self.inner.write_drive(drive)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn input_overloads(&mut self) -> Vec<bool> {
+        self.inner.input_overloads()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+}
+
+/// A run on a wire heard `late` frames after it is driven, identified in blocks
+/// of 0.1 s: the state it ended in, the identification's coherence, the first
+/// pulse's error in percent and the delay the log states.
+fn heard_late(late: usize, holds: bool) -> (RunState, f64, Option<f64>, Option<String>) {
+    let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
+    let sysid = &mut cfg.control.as_mut().unwrap().sysid;
+    sysid.nfft = 512;
+    cfg.control.as_mut().unwrap().review_hold = false;
+    #[allow(deprecated)]
+    let table = ChannelTable::nonuniform_default_8ch();
+    let inner = SimConfig::new()
+        .resonances(Vec::new())
+        .feedthrough(1.0)
+        .transport_delay_samples(late)
+        .sample_rate_hz(FS)
+        .noise_level(0.0)
+        .shared_clock(true)
+        .build();
+    let class = hertzforge_module_abi::StationClass::HertzforgeSim;
+    let firer = BackendPulseFirer::new(Late { inner, holds }, table.clone(), class).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "hertzforge-shock-late-{late}-{holds}-{}",
+        std::process::id()
+    ));
+    let mut s = ClassicalShockService::new(cfg, table, firer, Some(dir)).unwrap();
+    s.set_pacer(Box::new(VirtualPacer::new(0.010)));
+    s.assess_feasibility().unwrap();
+    s.arm().unwrap();
+    if s.identify().unwrap() == RunState::Firing {
+        s.run_auto(100).unwrap();
+    }
+    let data = s.report_data();
+    let said = s.log().events().iter().find_map(|e| match &e.kind {
+        EventKind::Note { text } if text.contains("ms late") => Some(text.clone()),
+        _ => None,
+    });
+    (
+        s.state(),
+        data.identification.as_ref().unwrap().coherence_mean,
+        data.pulses.first().and_then(|p| p.error_pct),
+        said,
+    )
+}
+
+/// The delay is measured at the identification and taken off every play, so a run
+/// heard 20 ms late in blocks of 0.1 s is the run that is not late. Left in, 10 ms
+/// of it holds the run before its first pulse.
+#[test]
+fn a_station_that_holds_the_drive_is_read_as_late_as_it_is_heard() {
+    let (end, coherence, error, said) = heard_late(0, true);
+    assert_eq!((end, said), (RunState::Stopped, None));
+    let error = error.unwrap();
+    for (late, ms) in [(20, "3.91 ms"), (51, "9.96 ms"), (102, "19.92 ms")] {
+        let (end, c, e, said) = heard_late(late, true);
+        assert_eq!(end, RunState::Stopped, "{late} frames late");
+        assert!(said.unwrap().contains(ms), "{late} frames are {ms}");
+        assert!((c - coherence).abs() < 1e-6, "{late}: {c} for {coherence}");
+        let e = e.unwrap();
+        assert!((e - error).abs() < 1e-3, "{late}: {e} % for {error} %");
+    }
+    let (end, c, pulse, said) = heard_late(51, false);
+    assert_eq!((end, pulse, said), (RunState::Held, None, None), "{c}");
+}
+
+/// Sample `k` of a play is sample `k` of its drive once the delay is set, no
+/// sample of it is lost, and the next run is read as it comes. A station that
+/// begins its output and input together is never read late.
+#[test]
+fn a_set_delay_moves_what_is_read_until_the_next_arm() {
+    let drive: Vec<f64> = (0..600).map(|i| f64::from(i % 97) / 100.0).collect();
+    for (holds, moved) in [(true, 20), (false, 0)] {
+        #[allow(deprecated)]
+        let table = ChannelTable::nonuniform_default_8ch();
+        let inner = SimConfig::new()
+            .resonances(Vec::new())
+            .feedthrough(1.0)
+            .transport_delay_samples(20)
+            .sample_rate_hz(FS)
+            .noise_level(0.0)
+            .shared_clock(true)
+            .build();
+        let class = hertzforge_module_abi::StationClass::HertzforgeSim;
+        let mut f = BackendPulseFirer::new(Late { inner, holds }, table, class).unwrap();
+        let play = |f: &mut BackendPulseFirer<Late>| {
+            let heard = f.fire(&drive, 0.0, &mut FireControl::none());
+            heard.unwrap().unwrap()
+        };
+        let reads = |heard: &[f64], late: usize| {
+            assert_eq!(heard.len(), drive.len());
+            let off = heard[late..].iter().zip(&drive).map(|(h, d)| (h - d).abs());
+            off.fold(0.0, f64::max) < 1e-6
+        };
+        f.arm().unwrap();
+        assert!(reads(&play(&mut f), 20));
+        f.set_delay_frames(20);
+        assert!(reads(&play(&mut f), 20 - moved), "holds: {holds}");
+        f.set_delay_frames(1 << 20);
+        assert_eq!(play(&mut f).len(), drive.len());
+        f.arm().unwrap();
+        assert!(
+            reads(&play(&mut f), 20),
+            "the last run's delay is not this one's"
+        );
+    }
 }

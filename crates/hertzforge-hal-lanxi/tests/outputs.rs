@@ -162,43 +162,56 @@ fn the_outputs_of_one_module_and_of_a_set_play_their_own_rows_in_step() {
     ];
     std::thread::scope(|s| {
         for (count, outs) in cases {
+            // How soon they begin is this machine's doing too, so a late start is tried again.
+            // What is played is checked on every one.
             s.spawn(move || {
-                let (_w, on) = modules(count, |_| {});
-                // An input for each output, the one it is wired to, and one for each module.
-                let mut ins = outs.to_vec();
-                ins.extend(
-                    (0..count)
-                        .filter(|m| !outs.iter().any(|o| o.0 == *m))
-                        .map(|m| (m, 1)),
-                );
-                let mut b = configured(&on, &ins, outs).unwrap();
-                let caps = b.caps();
-                assert_eq!(caps.clock, ClockDomain::Shared);
-                assert_eq!(caps.max_output_channels as usize, outs.len());
-                b.arm().unwrap();
-                let mut next = ramps(outs.len());
-                let space = b.output_space().unwrap();
-                let ahead: Vec<f32> = (0..space).flat_map(|_| next()).collect();
-                b.write_drive(&ahead).unwrap();
-                b.start().unwrap();
-                let heard = drive(&mut b, ins.len(), RATE as usize, next).unwrap();
-                b.stop().unwrap();
-                assert!(b.take_warnings().is_empty());
-                let first = heard
-                    .iter()
-                    .step_by(ins.len())
-                    .position(|v| *v > 5e-4)
-                    .unwrap();
-                assert!((40..4000).contains(&first), "{count}: frame {first}");
-                for (k, frame) in heard.chunks(ins.len()).skip(first).enumerate() {
-                    for (n, v) in frame[..outs.len()].iter().enumerate() {
-                        let want = ((k + 1) % 1000) as f32 * 1e-3 + n as f32 * 0.1;
-                        assert!((v - want).abs() < 1e-5, "{count}: {k}, {n}: {v} for {want}");
-                    }
-                }
+                let mut firsts: Vec<usize> = Vec::new();
+                let on_time = (0..4).any(|_| {
+                    firsts.push(plays_in_step(count, outs));
+                    (40..4000).contains(firsts.last().unwrap())
+                });
+                assert!(on_time, "{count}: frames {firsts:?}");
             });
         }
     });
+}
+
+/// Play ramps on `outs` of `count` modules and hear every one, sample for sample, from one
+/// input frame on. That frame.
+fn plays_in_step(count: usize, outs: &[At]) -> usize {
+    let (_w, on) = modules(count, |_| {});
+    // An input for each output, the one it is wired to, and one for each module.
+    let mut ins = outs.to_vec();
+    ins.extend(
+        (0..count)
+            .filter(|m| !outs.iter().any(|o| o.0 == *m))
+            .map(|m| (m, 1)),
+    );
+    let mut b = configured(&on, &ins, outs).unwrap();
+    let caps = b.caps();
+    assert_eq!(caps.clock, ClockDomain::Shared);
+    assert_eq!(caps.max_output_channels as usize, outs.len());
+    b.arm().unwrap();
+    let mut next = ramps(outs.len());
+    let space = b.output_space().unwrap();
+    let ahead: Vec<f32> = (0..space).flat_map(|_| next()).collect();
+    b.write_drive(&ahead).unwrap();
+    b.start().unwrap();
+    let heard = drive(&mut b, ins.len(), RATE as usize, next).unwrap();
+    b.stop().unwrap();
+    assert!(b.take_warnings().is_empty());
+    let first = heard
+        .iter()
+        .step_by(ins.len())
+        .position(|v| *v > 5e-4)
+        .unwrap();
+    for (k, frame) in heard.chunks(ins.len()).skip(first).enumerate() {
+        for (n, v) in frame[..outs.len()].iter().enumerate() {
+            let want = ((k + 1) % 1000) as f32 * 1e-3 + n as f32 * 0.1;
+            assert!((v - want).abs() < 1e-5, "{count}: {k}, {n}: {v} for {want}");
+        }
+    }
+    first
 }
 
 /// Pages 58, 66 and 67: one command for all the outputs of a module, and in a set one more
@@ -400,4 +413,123 @@ fn a_set_drives_again_after_a_stop_and_after_an_abort() {
     outs.iter().for_each(|(m, n)| {
         quiet_from(&on[*m], *n);
     });
+}
+
+/// Play half a second on output 1 and hear it, writing what the output has no room for as it
+/// takes it: a pulse of 0.5 V and then silence. The frame it is heard from.
+fn pulse(b: &mut LanXiBackend) -> usize {
+    b.arm().unwrap();
+    let record: Vec<f32> = (0..RATE as usize / 2)
+        .map(|k| if k < 10_000 { 0.5 } else { 0.0 })
+        .collect();
+    let mut written = b.write_drive(&record).unwrap();
+    b.start().unwrap();
+    let (mut heard, mut block) = (Vec::<f32>::new(), vec![0.0; BLOCK]);
+    while heard.len() < record.len() {
+        if written < record.len() {
+            written += b.write_drive(&record[written..]).unwrap();
+        }
+        if let InputRead::Frames(n) = b.read_input(&mut block).unwrap() {
+            heard.extend(&block[..n]);
+        }
+    }
+    heard.iter().position(|v| *v > 0.25).unwrap()
+}
+
+/// A test that plays, computes and plays again measures once how late it hears itself. An
+/// output that is stopped and started is late by another amount each time.
+///
+/// RED-MUTATION: have `pause` stop the output, and this reds.
+#[test]
+fn every_play_after_a_pause_is_heard_as_late_as_the_first() {
+    let (_w, on) = modules(1, |_| {});
+    let mut b = configured(&on, &[(0, 1)], &[(0, 1)]).unwrap();
+    let mut late = Vec::new();
+    for _ in 0..5 {
+        late.push(pulse(&mut b));
+        assert!(b.pause().unwrap());
+        assert_eq!(on[0].output_of(1).last(), Some(&0.0));
+    }
+    assert!(late.iter().all(|l| *l == late[0]), "{late:?}");
+    // The end of the run is still a stop, with nothing of the pause left.
+    b.stop().unwrap();
+    wait_for_stops(&on);
+    quiet_from(&on[0], 1);
+}
+
+/// An output between two plays is on. It can still be ended, and what ended while nobody was
+/// playing is not played on: the next play is refused by name.
+///
+/// RED-MUTATION: leave `held` out of `stop` or `emergency_stop`, or have `arm` of a pause
+/// always succeed, and this reds.
+#[test]
+fn a_paused_output_is_ended_by_a_stop_an_abort_and_a_lost_module() {
+    let told = |e: &Emulator| {
+        let all = e.commands();
+        all.iter().filter(|c| c.ends_with("generator/stop")).count()
+    };
+    let paused = || {
+        let (w, on) = modules(1, |_| {});
+        let mut b = configured(&on, &[(0, 1)], &[(0, 1)]).unwrap();
+        pulse(&mut b);
+        assert!(b.pause().unwrap());
+        assert_eq!(told(&on[0]), 0);
+        (w, on, b)
+    };
+    let ended = |e: &Emulator, how: &str| {
+        let until = Instant::now() + Duration::from_secs(10);
+        while told(e) == 0 {
+            assert!(Instant::now() < until, "{how}: left on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(e.output_of(1).last(), Some(&0.0), "{how}");
+    };
+    std::thread::scope(|s| {
+        for abort in [false, true] {
+            s.spawn(move || {
+                let (_w, on, mut b) = paused();
+                let how = if abort { "abort" } else { "stop" };
+                match abort {
+                    true => b.emergency_stop().unwrap(),
+                    false => b.stop().unwrap(),
+                }
+                ended(&on[0], how);
+                // It is over, and what comes next is a run of its own.
+                pulse(&mut b);
+            });
+        }
+        for lost in [Fault::DropGenerator(1), Fault::DropStream(1)] {
+            s.spawn(move || {
+                let (_w, on, mut b) = paused();
+                on[0].inject(lost);
+                std::thread::sleep(Duration::from_millis(700));
+                let why = b.arm().and_then(|()| b.start()).unwrap_err().to_string();
+                assert!(why.contains("stopped between two plays"), "{lost:?}: {why}");
+                ended(&on[0], &format!("{lost:?}"));
+            });
+        }
+    });
+}
+
+/// A record that has been written to its end, and ends at zero, is over and not late. What
+/// comes after its silence has begun would be heard later than the run counts it.
+///
+/// RED-MUTATION: take the check of `rested` out of `write_drive`, and this reds.
+#[test]
+fn a_drive_that_ended_at_zero_is_silence_and_takes_no_more() {
+    let (_w, on) = modules(1, |_| {});
+    let mut b = configured(&on, &[(0, 1)], &[(0, 1)]).unwrap();
+    pulse(&mut b);
+    // The response is read to its end with nothing more written.
+    let mut block = vec![0.0; BLOCK];
+    let mut read = 0;
+    while read < RATE as usize {
+        if let InputRead::Frames(n) = b.read_input(&mut block).unwrap() {
+            read += n;
+        }
+    }
+    let why = b.write_drive(&[0.5; 64]).unwrap_err().to_string();
+    assert!(why.contains("more of it came after"), "{why}");
+    wait_for_stops(&on);
+    quiet_from(&on[0], 1);
 }

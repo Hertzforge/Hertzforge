@@ -2581,6 +2581,7 @@ mod tests {
                 sync: Default::default(),
                 inputs: vec![],
                 outputs: vec![],
+                fs_hz,
                 acknowledged: true,
             },
         ];

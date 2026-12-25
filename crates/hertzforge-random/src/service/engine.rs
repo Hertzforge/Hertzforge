@@ -1333,9 +1333,18 @@ impl PlantLoop {
     /// later. 0 on a station that declares no output buffer.
     pub fn held_frames(&self) -> usize {
         let caps = self.backend.caps();
-        caps.output_buffer
-            .map(|c| 3 * c.min_lookahead_frames as usize)
-            .unwrap_or(0)
+        match self.held_ahead() {
+            0 => caps
+                .output_buffer
+                .map_or(0, |c| 3 * c.min_lookahead_frames as usize),
+            held => held,
+        }
+    }
+
+    /// What a station that holds the drive itself has ahead of the first record, frames; 0
+    /// on any other.
+    pub fn held_ahead(&self) -> usize {
+        self.backend.held_ahead(self.ecfg.frames_per_tick)
     }
 
     /// Deliberately stop the device tasks for an operator-length hold (the
@@ -1362,6 +1371,14 @@ impl PlantLoop {
     pub fn suspend(&mut self) {
         let _ = self.halt_feeder();
         let _ = self.backend.stop();
+        self.mark_drive_discontinuity();
+    }
+
+    /// [`Self::suspend`] for a hold the run goes on from: the lag it has measured is the
+    /// lag it resumes with ([`Backend::pause`]).
+    pub fn pause(&mut self) {
+        let _ = self.halt_feeder();
+        let _ = self.backend.pause();
         self.mark_drive_discontinuity();
     }
 
@@ -1701,7 +1718,7 @@ impl PlantLoop {
                     .backend
                     .caps()
                     .output_buffer
-                    .map(|c| c.min_lookahead_frames as usize)
+                    .map(|_| self.backend.reserve_frames())
                     .unwrap_or(0);
                 let n_out = self.n_out;
                 let leadin_frames = leadin.len() / n_out;
