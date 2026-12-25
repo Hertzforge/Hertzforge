@@ -4,7 +4,7 @@
  * sends those, and the screen shows them as they are. Pure.
  */
 
-import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm } from '$lib/protocol/series';
+import type { SeriesActor, SeriesChoice, SeriesDecision, SeriesRule, SeriesSaved, SeriesState, SeriesStep, SeriesStepKind, SeriesTerm, SeriesVerb } from '$lib/protocol/series';
 import { formatNumber } from '$lib/viz/format';
 import { sentence, type Mark } from '../model/model';
 
@@ -15,6 +15,16 @@ export const NO_AGENT_SIGNS = "A signature is a person's act. An agent or a rule
 
 /** On the test's own screen, where the acts at a check are refused while a series is under way. */
 export const BELONGS = 'This test belongs to a series: decide on the Series board.';
+
+/** Why an act waits that the series does not take as it stands. */
+export function notNow(verb: SeriesVerb, state: SeriesState): string {
+	if (state === 'running') return verb === 'stop' ? 'No step is under way.' : 'The series is under way. Stop it first.';
+	if (verb === 'load' || verb === 'unload') return "The series is stopped with its test's run held. Release the stop first, for example with End the Series.";
+	if (verb === 'sign' || verb === 'decline') return 'Nothing waits for a signature now.';
+	if (verb === 'put_aside') return 'No proposal waits for an answer now.';
+	if (verb === 'release') return 'The series is not stopped for a person now.';
+	return verb === 'stop' ? 'No step is under way, so there is nothing to stop.' : 'The series is not ready to start.';
+}
 
 export type StateMark = 'none' | 'sign' | 'ready' | 'running' | 'stopping' | 'stopped' | 'done' | 'ended';
 
@@ -130,6 +140,9 @@ const ACT_WORDS: Record<Exclude<SeriesDecision['rule'], SeriesRule>, string> = {
 	started: 'Started',
 	stop_asked: 'Stop Asked For',
 	released: 'Stop Released',
+	release_given: 'Release Given',
+	release_not_done: 'Release Not Carried Out',
+	table_changed: 'The Channel Table Changed',
 	declared_untouched: 'Setup Declared Untouched',
 	proposed: 'Proposed by an Agent',
 	put_aside: 'Proposal Put Aside',
@@ -167,6 +180,12 @@ const RELEASE_LABELS: Record<SeriesChoice, string> = {
 	end: 'End the Series'
 };
 
+/** The releases of the two stops a no makes, as the rules have them (schema/golden/series_rules.json). */
+export const DECLINED: Record<'revision_declined' | 'signing_declined', SeriesChoice[]> = {
+	revision_declined: ['end', 'leave_out', 'tailor_again', 'go_on'],
+	signing_declined: ['end', 'again']
+};
+
 const AGAIN: Record<SeriesStepKind, string> = {
 	model: 'The article model is made or read again from the beginning, and judged again.',
 	tailor: 'The test is tailored again and judged again.',
@@ -201,6 +220,36 @@ export function releaseWords(choice: SeriesChoice, rule: SeriesRule, step: Serie
 			return { label, does: 'The series goes on from here. A test that was checked and not started is checked again first.' };
 		case 'end':
 			return { label, does: 'The series ends here and cannot go on. What has run stays recorded.' };
+	}
+}
+
+/** What a no at the second signature leads to: of one test by its name, of all of it (''), or of what is yet to be said. */
+export function declineMeans(what: string | null): string {
+	const then = (choices: SeriesChoice[]) => choices.map((c) => RELEASE_LABELS[c]).join(', ').replace(/, ([^,]*)$/, ' or $1');
+	const all = `the stop then offers ${then(DECLINED.signing_declined)}`;
+	const one = `the stop then offers ${then(DECLINED.revision_declined)}`;
+	const offers = what === null ? `For one test, ${one}. For all of it, ${all}.` : `${what ? one : all}.`.replace(/^t/, 'T');
+	return `The series stops for a person. ${offers} Nothing is driven, and your no is recorded.`;
+}
+
+/** The bar's line for each state, so none speaks of a run or a stop there is not. `held` is whether a run waits on the station. */
+export function barWords(state: SeriesState, stopping: boolean, held: boolean): string {
+	switch (state) {
+		case 'running':
+			return stopping ? 'Stopping. The test under way ramps down, or the step ends, and then the series waits for a person.' : STOP_WORDS;
+		case 'stopped':
+			return held ? 'The run is held on the station with nothing playing, and the series waits for a person.' : 'Nothing plays, and the series waits for a person.';
+		case 'waiting_for_signature':
+			return 'Nothing plays, and nothing goes on before the second signature.';
+		case 'unsigned':
+			return 'Nothing plays, and nothing begins before the first signature.';
+		case 'ready':
+			return 'Nothing plays until a person starts the series.';
+		case 'completed':
+		case 'ended':
+			return 'The series is over, and nothing is left to stop.';
+		case 'none':
+			return '';
 	}
 }
 
@@ -250,6 +299,7 @@ const plainName = (n: string) => n.trim().split(/\s+/).join(' ').toLowerCase();
 export function nameWanting(name: string): string | null {
 	const n = name.trim();
 	if (!n) return 'Give your full name: it is kept in the record.';
+	if (!/\p{L}/u.test(n)) return 'Give your full name: a name has letters in it.';
 	return n.length < 2 ? 'Give your full name: one letter does not say who you are.' : null;
 }
 
@@ -273,6 +323,25 @@ export function changeWords(change: unknown): string {
 		default:
 			return JSON.stringify(change);
 	}
+}
+
+/** A reading in words: how much, of what and where. */
+const readingAt = (value: unknown, of: string, center: unknown) => `${share(Number(value))}, ${of}, in the band at ${formatNumber(Number(center))} Hz`;
+const TOGETHER = 'all gauges together';
+
+/** The number a check's verdict was made on (`saw.decided`), with whose it is and what else decided. */
+export function madeOn(on: Obj): string {
+	const besides = on.by === 'resonance' ? '. A resonance came or went, which reads Changed at any difference' : on.by === 'gauge_not_judged' ? '. A gauge could not be judged, so it does not read Current' : '';
+	return `${readingAt(on.value, on.gauge ? `${str(on.gauge)} by itself` : TOGETHER, on.center_hz)}${besides}`;
+}
+
+/** The reading beside it that the verdict was not made on, or null where there is none. */
+export function otherReading(reading: Obj, on: Obj, gauges: readonly { channel: number; label: string }[]): string | null {
+	const whole = obj(reading.worst_third_octave);
+	const one = obj(reading.worst_gauge);
+	if (on.gauge) return readingAt(whole.value, TOGETHER, whole.center_hz);
+	const name = gauges.find((g) => g.channel === one.channel)?.label ?? `the gauge on channel ${str(one.channel)}`;
+	return typeof one.value === 'number' ? readingAt(one.value, `${name} by itself, the most of any one gauge`, one.center_hz) : null;
 }
 
 /** The start of a hash, for a line that is read; the whole one is beside it wherever it is signed. */

@@ -31,7 +31,7 @@
 	import SeriesStopPanel from './SeriesStopPanel.svelte';
 	import SeriesTerms from './SeriesTerms.svelte';
 	import { nowWords } from './seriesProgress';
-	import { SIMULATOR_ONLY, STATE_WORDS, says, stepTitle, STOP_WORDS, TAKE_BACK, TAKE_BACK_FROM_ANOTHER } from './seriesWords';
+	import { barWords, SIMULATOR_ONLY, STATE_WORDS, says, stepTitle, TAKE_BACK, TAKE_BACK_FROM_ANOTHER } from './seriesWords';
 
 	interface Props {
 		app: AppState;
@@ -45,7 +45,6 @@
 	const status = $derived(series.status);
 	const lost = $derived(!series.connected && series.loaded);
 	const mark = $derived(lost ? { word: `Connection Lost. Last Known: ${STATE_WORDS[series.state].word}`, mark: 'stopped' as const } : series.stopping ? { word: 'Stopping', mark: 'stopping' as const } : STATE_WORDS[series.state]);
-	const over = $derived(series.state === 'completed' || series.state === 'ended');
 	const seat = $derived(acq.session?.controller ?? null);
 	const canClaim = $derived(acq.connected && !acq.isController && (acq.asksBack || !seat || !seat.present));
 	const seatFeed = agentSeatFeed();
@@ -66,7 +65,7 @@
 		void series.state;
 		if (document.activeElement === document.body || document.activeElement === null) where?.focus({ preventScroll: true });
 	});
-	const doing = $derived(status && !lost ? nowWords(status, mimo.isLive ? mimo.status : null) : null);
+	const doing = $derived(status && !lost ? nowWords(status, mimo.status ?? null, series.stopping) : null);
 
 	onMount(() => {
 		series.opened();
@@ -82,7 +81,7 @@
 	});
 	const orphanLeft = $derived(mimo.isLive && acq.orphanDeadline !== null ? Math.max(0, Math.ceil((acq.orphanDeadline - now) / 1000)) : null);
 
-	const startWhy = $derived(series.whyNot ?? (series.hardware ? SIMULATOR_ONLY : null));
+	const startWhy = $derived(series.whyNo('start'));
 	const stopWhy = $derived(!series.connected ? 'The control service is not connected.' : series.stopping ? 'A stop is asked for: it takes effect at the end of the ramp or the step.' : !series.isLive ? 'No step is under way, so there is nothing to stop.' : null);
 
 	const abortWhy = $derived(series.connected ? null : 'The control service is not connected: use the amplifier or the hardware stop.');
@@ -176,7 +175,7 @@
 					{#if mimo.isLive}
 						<button class="btn" data-testid="series-watch" onclick={() => tests.choose('mimo_random')} title="The run's own screen. The top bar comes back here.">Watch the Run</button>
 					{/if}
-					<p class="says" data-testid="series-stop-words">{series.stopping ? 'Stopping. The test under way ramps down, or the step ends, and then the series waits for a person.' : over ? 'The series is over, and nothing is left to stop.' : STOP_WORDS}</p>
+					<p class="says" data-testid="series-stop-words">{barWords(series.state, series.stopping, !!status && !status.takes.includes('load'))}</p>
 					<div class="ends">
 						<button class="btn stop" class:off={!!stopWhy} aria-disabled={!!stopWhy} title={stopWhy ?? undefined} data-testid="series-stop-act" onclick={() => !stopWhy && series.stop()}>
 							<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -241,7 +240,7 @@
 					{#if ['unsigned', 'ready', 'waiting_for_signature', 'stopped'].includes(status.state)}<SeriesPutDown {series} />{/if}
 					{#if status.given && !status.to_sign}
 						<section class="aq-panel" aria-labelledby="sp-title" data-testid="series-signed">
-							<div class="aq-head"><h2 id="sp-title">Signed Policy and Terms</h2><span class="aq-sub">{status.given.design}, serial {status.given.unit}</span></div>
+							<div class="aq-head"><h2 id="sp-title">{status.signatures.some((s) => !s.void) ? 'Signed Policy and Terms' : 'Policy and Terms, Not Signed'}</h2><span class="aq-sub">{status.given.design}, serial {status.given.unit}</span></div>
 							<SeriesPolicy policy={status.given.policy} />
 							<h3>Terms</h3>
 							<SeriesTerms terms={status.given.terms} />

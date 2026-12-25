@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
-import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesList, type SeriesProposal, type SeriesSheet, type SeriesStatus, type SeriesStop, type SeriesTerm } from '$lib/protocol/series';
+import { SERIES_CHOICES, SERIES_RULES, type SeriesCurves as Curves, type SeriesDecision, type SeriesList, type SeriesProposal, type SeriesSheet, type SeriesStatus, type SeriesStop, type SeriesTerm, type SeriesVerb } from '$lib/protocol/series';
 import { AGENT_HOLDS, PERSON_HOLDS, fakeControl } from '$lib/agent/fixtures/seatData';
 import type { SessionState } from '$lib/protocol/types';
 import type { MimoStatus } from '$lib/protocol/mimo';
@@ -26,7 +26,7 @@ import SeriesScreen from './SeriesScreen.svelte';
 import SeriesStopPanel from './SeriesStopPanel.svelte';
 import { curvesView, largestChange } from './seriesCurves';
 import { SeriesStore } from './seriesStore.svelte';
-import { BELONGS, afterRestart, decisionTitle, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
+import { BELONGS, DECLINED, afterRestart, barWords, declineMeans, obj, decisionTitle, nameWanting, NO_AGENT_SIGNS, plainWords, releaseWords, RULE_WORDS, SIMULATOR_ONLY, STATE_WORDS, STEP_STATE_WORDS, STEP_WORDS } from './seriesWords';
 
 const at = (path: string) => readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), 'utf-8');
 const golden = <T>(name: string): T => JSON.parse(at(`schema/golden/series/${name}.json`)).result as T;
@@ -47,6 +47,9 @@ const TWO_PEOPLE = (value: 'required' | 'not_required'): SeriesTerm => ({ term: 
 const withTerm = (s: SeriesStatus, term: SeriesTerm): SeriesStatus => ({ ...s, to_sign: { ...s.to_sign!, terms: [...s.to_sign!.terms.filter((t) => t.term !== term.term), term] } });
 const record = () => golden<{ entries: SeriesDecision[] }>('response_record').entries;
 
+/** What the service takes in each state; its own test holds these to its answers (`series_takes.json`). */
+const TAKES = Object.fromEntries(JSON.parse(at('schema/golden/series_takes.json')).map((r: { state: string; takes: SeriesVerb[] }) => [r.state, r.takes])) as Record<SeriesStatus['state'] | 'stopped_held' | 'stopped_proposal', SeriesVerb[]>;
+
 /** A check that read Changed, as the service stops on it. */
 function stopped(over: Partial<SeriesStop> = {}): SeriesStatus {
 	const s = second();
@@ -64,7 +67,7 @@ function kept(): Storage {
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
 
-async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; run?: Partial<MimoStatus>; entries?: SeriesDecision[]; list?: SeriesList } = {}) {
+async function board(status: SeriesStatus | null, session: SessionState = PERSON_HOLDS, more: { hardware?: boolean; mimoLive?: boolean; run?: Partial<MimoStatus>; entries?: SeriesDecision[]; list?: SeriesList; takes?: SeriesVerb[] } = {}) {
 	const control = fakeControl();
 	control.answers['series.record'] = { entries: more.entries ?? [], last: 0 };
 	control.answers['series.list'] = more.list ?? { prepared: [], saved: [], models: [], data_folder: '/data' };
@@ -73,7 +76,7 @@ async function board(status: SeriesStatus | null, session: SessionState = PERSON
 	acq.session = session;
 	if (more.hardware) Object.defineProperty(acq, 'selected', { get: () => ({ source: 'HARDWARE' }) });
 	const series = new SeriesStore(acq, { local: null });
-	if (status) control.emit('series.changed', status as never);
+	if (status) control.emit('series.changed', { ...status, takes: more.takes ?? TAKES[status.state] } as never);
 	await settled();
 	const app = { series, acquire: acq, analysis: { isOpen: false }, project: null, mimo: { isLive: more.mimoLive ?? !!more.run, status: more.run ?? null, refusal: null, wire: null }, tests: { canLeave: true, takeFocus: () => false } };
 	const html = () => render(SeriesScreen, { props: { app: app as never } }).body.replace(/<!--[^]*?-->/g, '');
@@ -267,6 +270,8 @@ describe('words', () => {
 	it('takes a whole name and not a letter', () => {
 		expect(nameWanting(' ')).toContain('full name');
 		expect(nameWanting('K')).toContain('one letter');
+		for (const n of ['--', '12', '. .']) expect(nameWanting(n), n).toContain('letters in it');
+		expect(nameWanting('Ångström Ö')).toBeNull();
 		expect(nameWanting('Robin Person')).toBeNull();
 	});
 });
@@ -331,6 +336,15 @@ describe('the first signature', () => {
 
 	it('says what only a measurement can tell', async () => {
 		expect(words(part((await board(first())).html(), 'sheet-later'))).toContain('the check before each test measures it');
+	});
+
+	it('says of a no at the second signature the releases its stop has, and no others', () => {
+		const rules = JSON.parse(at('schema/golden/series_rules.json')) as { rule: keyof typeof DECLINED; choices: string[] }[];
+		for (const { rule, choices } of rules.filter((r) => r.rule in DECLINED)) expect(DECLINED[rule], rule).toEqual(choices);
+		expect(declineMeans('A')).toContain('The stop then offers End the Series, Leave the Test Out, Tailor Again or Go On.');
+		expect(declineMeans('')).toContain('The stop then offers End the Series or Do the Step Again.');
+		expect(declineMeans('')).not.toContain('Leave the Test Out');
+		expect(declineMeans(null)).toMatch(/For one test, the stop.*Leave the Test Out.*For all of it, the stop then offers End the Series or Do the Step Again\./);
 	});
 
 	it('can be declined, and the series put down', async () => {
@@ -411,6 +425,49 @@ describe('the second signature', () => {
 	});
 });
 
+describe('the buttons', () => {
+	/** Each act's button with everything typed that a person types, by its test id. */
+	const BUTTONS: Record<string, SeriesVerb> = { 'sign-act': 'sign', 'series-start': 'start', 'series-stop-act': 'stop', 'release-act': 'release', 'unload-act': 'unload', 'series-load-act': 'load', 'plan-build': 'build' };
+	const live = (html: string, id: string) => {
+		const button = new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0];
+		return button === undefined ? null : !button.includes('aria-disabled="true"');
+	};
+
+	it('are live only for an act the service takes in that state', async () => {
+		const states: [string, SeriesStatus][] = [
+			['unsigned', first()],
+			['ready', { ...second(), state: 'ready', to_sign: null }],
+			['running', { ...second(), state: 'running', to_sign: null }],
+			['waiting_for_signature', second()],
+			['stopped', stopped()],
+			['stopped_held', stopped()],
+			['completed', { ...second(), state: 'completed', to_sign: null }],
+			['ended', { ...second(), state: 'ended', to_sign: null }]
+		];
+		for (const [name, status] of states) {
+			const takes = TAKES[name as keyof typeof TAKES];
+			const { series, html } = await board(status, PERSON_HOLDS, { takes });
+			series.setPath('prepared/one');
+			series.setOperator('A. Engineer');
+			for (const [id, verb] of Object.entries(BUTTONS)) if (live(html(), id)) expect(takes, `${name}: ${id}`).toContain(verb);
+			for (const verb of Object.values(BUTTONS)) expect(series.whyNo(verb) === null, `${name}: ${verb}`).toBe(takes.includes(verb));
+		}
+		const held = await board(stopped(), PERSON_HOLDS, { takes: TAKES.stopped_held });
+		held.series.setOperator('A. Engineer');
+		expect(live(held.html(), 'unload-act')).toBe(false);
+		expect(words(part(held.html(), 'unload-why'))).toContain('Release the stop first');
+	});
+
+	it('wait on a hardware station, but for ending, declining and putting down', async () => {
+		const { series } = await board(first(), PERSON_HOLDS, { hardware: true });
+		for (const verb of ['build', 'load', 'sign'] as const) expect(series.whyNo(verb), verb).toBe(SIMULATOR_ONLY);
+		for (const verb of ['decline', 'unload'] as const) expect(series.whyNo(verb), verb).toBeNull();
+		const at = await board(stopped(), PERSON_HOLDS, { hardware: true });
+		expect(at.series.whyNo('release', 'go_on')).toBe(SIMULATOR_ONLY);
+		expect(at.series.whyNo('release', 'end')).toBeNull();
+	});
+});
+
 describe('a stop', () => {
 	it('shows the rule, what was measured against its gates, and only the releases that rule allows', async () => {
 		const html = (await board(stopped())).html();
@@ -442,7 +499,7 @@ describe('a stop', () => {
 
 	it("shows an agent's proposal beside the reasons, as an agent's by word and by shape, and lets a person put it aside", async () => {
 		expect((await board(stopped())).html()).not.toContain('data-testid="proposal-');
-		const { series, html } = await board(stopped({ proposals: [PROPOSED] }));
+		const { series, html } = await board(stopped({ proposals: [PROPOSED] }), PERSON_HOLDS, { takes: TAKES.stopped_proposal });
 		const shown = part(html(), 'proposal-9');
 		expect(words(shown)).toContain('An Agent Proposes: Go On');
 		expect(words(shown)).toContain('Bench agent (agent)');
@@ -472,6 +529,13 @@ describe('a stop', () => {
 });
 
 describe('the bar', () => {
+	it('calls the policy signed only while a signature stands', async () => {
+		const over = { ...second(), state: 'ended', to_sign: null } as SeriesStatus;
+		expect(words(part((await board(over)).html(), 'series-signed'))).toContain('Signed Policy and Terms');
+		const none = { ...over, signatures: over.signatures.map((s) => ({ ...s, void: true })) };
+		expect(words(part((await board(none)).html(), 'series-signed'))).toContain('Policy and Terms, Not Signed');
+	});
+
 	it('says that nothing is left to stop once the series is over', async () => {
 		const html = (await board({ ...second(), state: 'completed', to_sign: null } as SeriesStatus)).html();
 		expect(words(part(html, 'series-stop-words'))).toContain('The series is over');
@@ -528,6 +592,10 @@ describe('how a step is going', () => {
 		expect(words(part(html, 'series-now')).trim()).toBe('At -3 dB, full level in 4 s, then 60 s to run; about 2 min left in the series.');
 		expect(nowWords(going(4), { ...RUN, level_db: 0, remaining_at_level_s: 20 } as MimoStatus)!.text).toBe('At full level, 20 s to run; about 60 s left in the series');
 		expect(left(going(3), null)).toBe(150);
+		// A test left out takes none of it, whatever is still ahead of the others.
+		const out = going(3);
+		const rest = { ...out, steps: out.steps.map((s) => (s.index >= 3 ? { ...s, state: 'left_out' as const } : s)) };
+		expect(left(rest, null)).toBe(0);
 	});
 
 	it('says how long a check takes, and that time a person holds is not counted', async () => {
@@ -537,6 +605,55 @@ describe('how a step is going', () => {
 		expect(nowWords({ ...s, tests: s.tests.map((t) => ({ ...t, levels: [[-3, null], [0, 60]] })) }, null)!.text).toContain('and the time a person holds a level');
 		expect(nowWords({ ...s, tests: s.tests.map((t) => ({ ...t, levels: null })) }, null)!.text).toBe('Low-level check, about 40 s');
 		expect(span(5400)).toBe('1 h 30 min');
+	});
+
+	/** Every state of the series, with every state of the station's run it can meet, against each line of the bar. */
+	const RUNS: Record<string, Partial<MimoStatus> | null> = {
+		none: null,
+		before: { ...RUN, state: 'finished', run_id: 'another' },
+		starting: { ...RUN, state: 'armed', phase: 'sysid', level_db: null, remaining_at_level_s: null },
+		climbing: RUN,
+		held: { ...RUN, state: 'review', phase: 'awaiting_review' },
+		stopping: { ...RUN, state: 'stopping' },
+		over: { ...RUN, state: 'finished', run_id: 'this' }
+	};
+	const LINES: [step: number, run: string, stop: boolean, says: RegExp][] = [
+		[0, 'none', false, /^The article model is being read; about/],
+		[0, 'none', true, /^The article model is being read to its end, and then the series stops$/],
+		[1, 'before', false, /^The test is being tailored and its response predicted; about/],
+		[1, 'before', true, /^The test is being tailored to its end, and then the series stops$/],
+		[3, 'starting', false, /^Low-level check, about 40 s; about/],
+		[3, 'stopping', true, /^The check is being stopped: its run ramps down$/],
+		[4, 'starting', false, /^The test is starting; about/],
+		[4, 'climbing', false, /^At -3 dB, full level in 4 s/],
+		[4, 'held', false, /^The test is held before it goes on; about/],
+		[4, 'over', false, /^The test has ended, and its record is being read and judged$/],
+		[4, 'climbing', true, /^The test is being stopped: it ramps down$/],
+		[4, 'stopping', true, /^The test is being stopped: it ramps down$/],
+		[4, 'stopping', false, /^The test is being stopped: it ramps down$/],
+		[4, 'over', true, /^What was playing has ended, and its record is being read$/],
+		[5, 'stopping', true, /^The check is being stopped: its run ramps down$/]
+	];
+
+	it('says for every step and run only what is so: no time left once it stops or is over, and no start of a test that ends', () => {
+		for (const [step, run, stop, says] of LINES) {
+			const text = nowWords({ ...going(step), run_id: 'this' }, RUNS[run] as MimoStatus | null, stop)?.text ?? '';
+			expect(text, `${step} ${run} ${stop}`).toMatch(says);
+			if (stop || run === 'stopping' || run === 'over') expect(text, `${step} ${run} ${stop}`).not.toMatch(/left in the series|starting/);
+		}
+		expect(nowWords(going(2), null)).toBeNull();
+		for (const state of ['unsigned', 'ready', 'waiting_for_signature', 'stopped', 'completed', 'ended', 'none'] as const) expect(nowWords({ ...going(4), state }, RUNS.climbing as MimoStatus), state).toBeNull();
+	});
+
+	it('has a line of the bar for every state, and speaks of a stop only where there is one to ask for or under way', () => {
+		const lines = (Object.keys(STATE_WORDS) as SeriesStatus['state'][]).flatMap((s) => [[s, barWords(s, false, false)], [s, barWords(s, false, true)]] as const);
+		for (const [state, line] of lines) {
+			expect(line.includes('Stop the Series ramps'), state).toBe(state === 'running');
+			expect(line.startsWith('Stopping'), state).toBe(false);
+			if (!['running', 'none', 'completed', 'ended'].includes(state)) expect(line, state).toMatch(/[Nn]othing play/);
+		}
+		expect(barWords('running', true, true)).toMatch(/^Stopping\. The test under way ramps down/);
+		expect(barWords('stopped', false, true)).toContain('held on the station');
 	});
 
 	it('tells an alarm by word and shape, and nothing while the series waits', async () => {
@@ -599,11 +716,24 @@ describe('what a step found', () => {
 		const saw = record().find((e) => e.rule === 'before_changed')!.saw!;
 		const gauge = (channel: number, label: string, value: number) => ({ channel, label, judged: 1, changed: value > 0.1, worst: { center_hz: 400, value } });
 		const html = found({ ...saw, shown: { gauges: [gauge(1, '1X+', 0.04), gauge(2, '2X+', 0.163)], exposure: { seconds: 47.3, response_rms: [{ channel: 1, label: '1X+', unit: 'g', rms: 0.12 }] } } });
-		expect(words(part(html, 'found-check'))).toContain('30% of the response, at 400 Hz');
+		expect(words(part(html, 'found-decided'))).toContain('30%, all gauges together, in the band at 400 Hz');
 		expect(words(part(html, 'found-check'))).toContain('Under 5% it is Current, over 10% Changed');
-		expect(words(part(html, 'found-worst-gauge'))).toContain('2X+: 16.3%, at 400 Hz');
 		expect(words(part(html, 'found-exposure'))).toContain('47.3 s: 1X+ 0.12 g rms');
 		expect(words(part(html, 'found-gauges'))).toMatch(/1X\+ 4% .* 2X\+ 16\.3%/);
+	});
+
+	it('shows the number the verdict was made on, whose it is, and the other reading as the other', () => {
+		const saw = record().find((e) => e.rule === 'before_changed')!.saw!;
+		const entry = obj(saw.entry);
+		const reading = { ...obj(entry.reading), worst_third_octave: { center_hz: 500, value: 0.0201 }, worst_gauge: { channel: 2, center_hz: 400, value: 0.12 } };
+		const gauges = [{ channel: 1, label: '1X+', judged: 1, changed: false, worst: { center_hz: 500, value: 0.02 } }, { channel: 2, label: '2X+', judged: 1, changed: true, worst: { center_hz: 400, value: 0.12 } }];
+		const one = found({ ...saw, entry: { ...entry, reading }, shown: { gauges }, decided: { by: 'value', value: 0.12, center_hz: 400, channel: 2, gauge: '2X+' } });
+		expect(words(part(one, 'found-decided'))).toContain('The verdict was made on 12%, 2X+ by itself, in the band at 400 Hz');
+		expect(words(part(one, 'found-other'))).toContain('The other reading 2.01%, all gauges together, in the band at 500 Hz');
+		const less = { ...reading, worst_gauge: { channel: 2, center_hz: 400, value: 0.01 } };
+		const all = found({ ...saw, entry: { ...entry, reading: less }, shown: { gauges }, decided: { by: 'resonance', value: 0.0201, center_hz: 500, channel: null, gauge: null } });
+		expect(words(part(all, 'found-decided'))).toContain('2.01%, all gauges together, in the band at 500 Hz. A resonance came or went');
+		expect(words(part(all, 'found-other'))).toContain('1%, 2X+ by itself, the most of any one gauge, in the band at 400 Hz');
 	});
 
 	it('gives an early end its level, its seconds at full level, its folder, and what doing it again adds', () => {

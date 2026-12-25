@@ -15,7 +15,7 @@
 	import SeriesMark from './SeriesMark.svelte';
 	import SeriesSheet from './SeriesSheet.svelte';
 	import UntouchedField from './UntouchedField.svelte';
-	import { list, nameWanting, NO_AGENT_SIGNS, obj, sameName, str, untouchedMeans } from './seriesWords';
+	import { declineMeans, list, nameWanting, NO_AGENT_SIGNS, obj, sameName, str, untouchedMeans } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -29,11 +29,11 @@
 	// What was read is this digest: another one to sign is read again, and the panel is made anew.
 	// svelte-ignore state_referenced_locally
 	const draft = series.draftFor(`${status.folder}/${toSign.digest}`);
-	const signedFirst = $derived(first ? null : (status.signatures.find((s) => s.phase === 'series')?.by ?? null));
+	const signedFirst = $derived(first ? null : (status.signatures.findLast((s) => s.phase === 'series' && !s.void)?.by ?? null));
 	const same = $derived(signedFirst !== null && series.operator.trim() !== '' && sameName(signedFirst, series.operator));
 	const twoPeople = $derived(toSign.terms.find((t) => t.term === 'two_people')?.value !== 'not_required');
 	const why = $derived(
-		series.whyNot ??
+		series.whyNo('sign') ??
 			(toSign.sheet === null
 				? `What cannot be shown cannot be signed. ${toSign.not_shown ?? ''}`.trim()
 				: toSign.would_stop.length
@@ -53,7 +53,7 @@
 	// svelte-ignore state_referenced_locally
 	let not = $state<string | null>(first || revisions.length === 1 ? '' : null);
 	let because = $state('');
-	const declineWhy = $derived(series.whyNot ?? nameWanting(series.operator) ?? (not === null ? 'Say what you do not sign.' : null));
+	const declineWhy = $derived(series.whyNo('decline') ?? nameWanting(series.operator) ?? (not === null ? 'Say what you do not sign.' : null));
 
 	async function sign() {
 		if (why) return;
@@ -111,11 +111,14 @@
 		{:else}It says that these exact tests may be driven, as tailored to the article as measured. {twoPeople ? `Somebody other than ${signedFirst} gives it.` : 'The person who gave the first signature may give it too.'} Each test is read again before it runs, and one that is not as signed here stops the series.{/if}
 	</p>
 
+	{#if status.signatures.some((s) => s.void)}
+		<p class="lead" role="status" data-testid="sign-void"><ModelMark mark="warn" word="Signed Before" /> The channel table was changed after it was signed, so the earlier signatures no longer stand. The record says what changed.</p>
+	{/if}
 	{#if toSign.sheet && toSign.would_stop.length}
 		<div class="ahead" role="status" data-testid="sign-would-stop">
 			<p><ModelMark mark="warn" word="This Series Would Stop" /> The service knows this now, with nothing measured, so it cannot be signed yet.</p>
 			<ul>{#each toSign.would_stop as w, i (i)}<li><strong>{w.test ?? 'The whole series'}:</strong> {w.message}</li>{/each}</ul>
-			<p class="aq-small">To change a test's setup, put this series down at the end of the page, then build it again and load it. The channel table is judged again as soon as it is changed.</p>
+			<p class="aq-small">To change a test's setup, put this series down at the end of the page, then build it again and load it. The channel table is judged again as soon as it is changed, and an earlier hold as soon as it is answered.</p>
 		</div>
 	{/if}
 	{#if toSign.sheet}
@@ -150,7 +153,7 @@
 				{/if}
 				<label class="aq-small" for="decline-reason">Reason, if you want one kept</label>
 				<input id="decline-reason" class="field" bind:value={because} autocomplete="off" data-testid="decline-reason" />
-				<p class="aq-small">{first ? 'The series ends here. Nothing is driven, and your no is recorded.' : 'The series stops for a person, who may tailor again, leave a test out or end it. Nothing is driven, and your no is recorded.'}</p>
+				<p class="aq-small">{first ? 'The series ends here. Nothing is driven, and your no is recorded.' : declineMeans(not)}</p>
 				<div class="aq-actions">
 					<button class="btn" class:off={!!declineWhy} aria-disabled={!!declineWhy} aria-describedby="decline-why" data-testid="decline-act" onclick={decline}>Record That I Do Not Sign</button>
 					<span id="decline-why" class="aq-small" data-testid="decline-why" aria-live="polite">{declineWhy ?? `Kept as ${series.operator.trim()}.`}</span>

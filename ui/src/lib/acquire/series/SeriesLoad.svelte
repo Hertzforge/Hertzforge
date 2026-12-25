@@ -17,7 +17,7 @@
 	const saved = $derived(series.list?.saved ?? []);
 	/** The latest one, when nobody ended it or put it down. */
 	const left = $derived(!series.loaded && saved[0] && !saved[0].put_down && ['running', 'stopped', 'waiting_for_signature'].includes(saved[0].state ?? '') ? saved[0] : null);
-	const waits = $derived(series.whyNot);
+	const waits = $derived(series.whyNo('load'));
 	const typed = $derived(waits ?? (!series.path.trim() ? "Give the series' folder." : null));
 	const when = (unix: number | null) => (unix === null ? '' : new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
 	const article = (s: SeriesPrepared | SeriesSaved) => (s.design ? `${s.design}${s.unit ? `, serial ${s.unit}` : ''}` : '');

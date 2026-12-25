@@ -35,6 +35,10 @@
 	</tbody>
 </table>
 
+<h3>Channel Table, With What Ends a Run</h3>
+<ul data-testid="sheet-table">{#each sheet.table as w, i (i)}<li>{w}</li>{/each}</ul>
+<p class="aq-small">It is signed too. When any of it is changed, both signatures are needed again.</p>
+
 <h3>Tests, in Order</h3>
 {#each sheet.tests as t, i (t.test)}
 	<article data-testid="sheet-test-{i}">

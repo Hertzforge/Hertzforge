@@ -8,11 +8,11 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesList, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesWhole } from '$lib/protocol/series';
+import { SERIES_TOPIC, type SeriesChoice, type SeriesCurves, type SeriesDecision, type SeriesList, type SeriesRecord, type SeriesStatus, type SeriesStep, type SeriesToSign, type SeriesVerb, type SeriesWhole } from '$lib/protocol/series';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { SeriesPlanDraft } from './seriesPlan.svelte';
-import { obj, str } from './seriesWords';
+import { notNow, obj, SIMULATOR_ONLY, str } from './seriesWords';
 
 const PATH_KEY = 'hertzforge.acquire.series.path.v1';
 
@@ -155,6 +155,17 @@ export class SeriesStore {
 		if (!this.isController) return 'Take control first: a series is signed, started and released by the person who holds the station.';
 		if (this.busy !== null) return `${this.busy} is under way.`;
 		return null;
+	}
+
+	/**
+	 * Why the service would refuse one act now, or null: who is in control, what the series takes
+	 * as it stands (the status says it), and the station. Ending a series needs no simulator.
+	 */
+	whyNo(verb: SeriesVerb, choice: SeriesChoice | null = null): string | null {
+		if (this.whyNot) return this.whyNot;
+		if (this.status && !this.status.takes.includes(verb)) return notNow(verb, this.state);
+		const drives = verb === 'build' || verb === 'load' || verb === 'sign' || verb === 'start' || (verb === 'release' && choice !== 'end');
+		return drives && this.hardware ? SIMULATOR_ONLY : null;
 	}
 
 	// --- reading ------------------------------------------------------------------------------

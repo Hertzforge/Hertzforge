@@ -23,7 +23,8 @@ export interface PlanTest {
 	name: string;
 	specification: string;
 	revision: string;
-	sha256: string | null;
+	/** The specification's object that the test was filled from, and the name and revision it belongs to: another one typed is another specification. */
+	source: { sha256: string; name: string; revision: string } | null;
 	setup: Record<string, unknown>;
 	start: 'compare' | 'step' | 'at_level';
 	/** As typed; empty is not asked for. */
@@ -155,7 +156,7 @@ export function readPlan(text: string, id: () => number): Draft {
 				name: str(t.name),
 				specification: str(spec.name),
 				revision: str(spec.revision),
-				sha256: str(spec.sha256) || null,
+				source: str(spec.sha256) ? { sha256: str(spec.sha256), name: str(spec.name).trim(), revision: str(spec.revision).trim() } : null,
 				setup: obj(t.setup),
 				start: one(t.start_mode, ['step', 'compare', 'at_level'], 'start_mode'),
 				lines: number(c.lines_percent, '100'),
@@ -225,7 +226,8 @@ export class SeriesPlanDraft {
 			name: this.free(title),
 			specification: from?.object ?? title,
 			revision: '',
-			sha256: from?.checksum ?? null,
+			// Its revision is the person's to type.
+			source: from?.checksum ? { sha256: from.checksum, name: from.object, revision: '' } : null,
 			setup,
 			start: 'step',
 			lines: '100',
@@ -244,7 +246,7 @@ export class SeriesPlanDraft {
 
 	copy(i: number): void {
 		const t = $state.snapshot(this.draft.tests[i]) as PlanTest;
-		this.draft.tests.splice(i + 1, 0, { ...t, id: this.next++, name: this.free(t.name) });
+		this.draft.tests.splice(i + 1, 0, { ...t, id: this.next++, name: this.free(t.name), source: t.source && { ...t.source, revision: t.source.revision || t.revision.trim() } });
 	}
 
 	move(i: number, by: -1 | 1): void {
@@ -324,6 +326,12 @@ export class SeriesPlanDraft {
 	}
 }
 
+/** The hash of the specification a test names, while it still names the one the hash is of. */
+function hashOf(t: PlanTest): string | null {
+	const s = t.source;
+	return s && s.name === t.specification.trim() && (!s.revision || s.revision === t.revision.trim()) ? s.sha256 : null;
+}
+
 function testWire(t: PlanTest): SeriesPlanTest {
 	const conditions: SeriesPlanConditions = { alarms: t.alarms };
 	const put = (k: 'lines_percent' | 'time_percent' | 'full_level_s' | 'limit_over_db', text: string) => {
@@ -337,7 +345,7 @@ function testWire(t: PlanTest): SeriesPlanTest {
 	return {
 		name: t.name.trim(),
 		module: 'mimo_random',
-		specification: { name: t.specification.trim(), revision: t.revision.trim(), sha256: t.sha256 },
+		specification: { name: t.specification.trim(), revision: t.revision.trim(), sha256: hashOf(t) },
 		setup: t.setup,
 		start_mode: t.start,
 		conditions,

@@ -7,7 +7,7 @@
 	 */
 	import type { SeriesStatus, SeriesStop } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
-		import OperatorField from './OperatorField.svelte';
+	import OperatorField from './OperatorField.svelte';
 	import SeriesFound from './SeriesFound.svelte';
 	import SeriesMark from './SeriesMark.svelte';
 	import SeriesProposals from './SeriesProposals.svelte';
@@ -30,12 +30,12 @@
 	const taken = $derived(stop.proposals.find((p) => p.seq === draft.taking) ?? null);
 	const need = $derived(choice !== null && choice !== 'resume');
 	const why = $derived(
-		series.whyNot ??
+		series.whyNo('release', choice) ??
 			(choice === null
 				? 'Choose what to do.'
 				: need && !draft.reason.trim()
 					? 'Give the reason: it is kept in the record.'
-					: need && nameWanting(series.operator)
+					: (need || draft.untouched !== null) && nameWanting(series.operator)
 						? nameWanting(series.operator)
 						: draft.untouched !== null && !draft.untouched.trim()
 							? 'Say how you know nobody has touched the setup, or turn that statement off.'
@@ -75,7 +75,7 @@
 	</div>
 	<label class="lbl" for="st-reason">Reason{choice === 'resume' ? ', if you want one kept' : ''}</label>
 	<textarea id="st-reason" class="field" rows="2" bind:value={draft.reason} data-testid="release-reason" placeholder="In your own words. It is kept in the record as written."></textarea>
-	<OperatorField {series} id="release" optional={choice === 'resume'} />
+	<OperatorField {series} id="release" optional={choice === 'resume' && draft.untouched === null} />
 	{#if choice !== null && choice !== 'end'}<UntouchedField bind:value={draft.untouched} id="release" means={untouchedMeans(status.given?.terms ?? [])} />{/if}
 	<div class="aq-actions">
 		<button class="btn primary" class:off={!!why} aria-disabled={!!why} aria-describedby="st-why" data-testid="release-act" onclick={release}>{choice === null ? 'Release the Stop' : releaseWords(choice, stop.rule, step?.step ?? 'run').label}</button>

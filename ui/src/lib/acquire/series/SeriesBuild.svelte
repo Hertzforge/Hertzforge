@@ -6,6 +6,7 @@
 	 * its first signature. It signs nothing and plays nothing.
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
+	import { formatNumber } from '$lib/viz/format';
 	import { saveFile } from '$lib/viz/saveFile';
 	import ModelMark from '../model/ModelMark.svelte';
 	import type { RunEntry, SavedSetupEntry, SetupListing, TestSetupObject } from '../setupFiles/setupFile';
@@ -27,7 +28,9 @@
 	const other = $derived(!!model?.unit && d.unit.trim() !== model.unit);
 	const hasProject = $derived(app.analysis.isOpen && !!app.project?.summary);
 	const onScreen = $derived(app.mimo.wire ?? null);
-	const whyNot = $derived(series.whyNot ?? plan.wants[0] ?? null);
+	/** Building loads the series too, so both are asked. */
+	const refused = $derived(series.whyNo('build') ?? series.whyNo('load'));
+	const whyNot = $derived(refused ?? plan.wants[0] ?? null);
 	const when = (unix: number | null) => (unix === null ? '' : new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
 
 	let listing = $state.raw<SetupListing | null>(null);
@@ -123,7 +126,7 @@
 				<select class="field" value={d.model?.content_hash ?? ''} data-testid="plan-model" onchange={(e) => plan.choose(models.find((m) => m.content_hash === e.currentTarget.value) ?? null)}>
 					<option value="">Choose one</option>
 					{#if d.model && !model}<option value={d.model.content_hash}>Not in this data folder: {d.model.path}</option>{/if}
-					{#each models as m (m.content_hash)}<option value={m.content_hash}>{m.design ?? 'No design'}, serial {m.unit ?? 'not known'}{m.highest_db === null ? '' : `, measured to ${m.highest_db} dB`}{m.source === 'SIM' ? ', simulated' : ''}. {when(m.at_unix)}. {m.path}</option>{/each}
+					{#each models as m (m.content_hash)}<option value={m.content_hash}>{m.design ?? 'No design'}, serial {m.unit ?? 'not known'}{m.highest_db === null ? '' : `, measured to ${formatNumber(m.highest_db, 3)} dB`}{m.source === 'SIM' ? ', simulated' : ''}. {when(m.at_unix)}. {m.path}</option>{/each}
 				</select>
 			</label>
 			<label>Serial number on the table<input class="field" bind:value={d.unit} autocomplete="off" data-testid="plan-unit" /></label>
@@ -232,7 +235,7 @@
 		<button class="btn primary" class:off={!!whyNot} aria-disabled={!!whyNot} aria-describedby="plan-why" data-testid="plan-build" onclick={() => !whyNot && series.build()}>Build and Load the Series</button>
 		<span id="plan-why" class="aq-small" aria-live="polite" data-testid="plan-why">{whyNot ?? 'Ready to build. Nothing is signed and nothing plays.'}</span>
 	</div>
-	{#if !series.whyNot && plan.wants.length > 1}
+	{#if !refused && plan.wants.length > 1}
 		<details><summary>{plan.wants.length} things are still wanted</summary><ul class="wants" data-testid="plan-wants">{#each plan.wants as w (w)}<li>{w}</li>{/each}</ul></details>
 	{/if}
 </section>

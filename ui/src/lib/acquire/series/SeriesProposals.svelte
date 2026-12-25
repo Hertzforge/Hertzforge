@@ -6,7 +6,7 @@
 	 */
 	import type { SeriesProposal, SeriesStepKind, SeriesStop } from '$lib/protocol/series';
 	import type { SeriesStore } from './seriesStore.svelte';
-	import { releaseWords } from './seriesWords';
+	import { nameWanting, releaseWords } from './seriesWords';
 
 	interface Props {
 		series: SeriesStore;
@@ -18,7 +18,7 @@
 	}
 	let { series, stop, step, taking, ontake }: Props = $props();
 
-	const why = $derived(series.whyNot ?? (!series.operator.trim() ? 'Give your name below first: it is kept with your answer.' : null));
+	const why = $derived(series.whyNo('put_aside') ?? (!series.operator.trim() ? 'Give your name below first: it is kept with your answer.' : nameWanting(series.operator)));
 	const time = (unix: number) => new Date(unix * 1000).toLocaleTimeString();
 </script>
 

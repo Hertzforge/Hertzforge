@@ -56,6 +56,18 @@ describe('a new plan', () => {
 		const p = new SeriesPlanDraft(null);
 		p.add('', SETUP, { kind: 'seed', object: 'Shaker Qualification', checksum: 'ab12' });
 		expect(p.wire().tests[0].specification).toEqual({ name: 'Shaker Qualification', revision: '', sha256: 'ab12' });
+		// The hash is of that object: its revision may be typed, and another name or revision is another specification.
+		p.draft.tests[0].revision = 'C';
+		expect(p.wire().tests[0].specification.sha256).toBe('ab12');
+		p.copy(0);
+		p.draft.tests[1].revision = 'D';
+		expect(p.wire().tests[1].specification.sha256).toBeNull();
+		p.draft.tests[1].revision = 'C';
+		expect(p.wire().tests[1].specification.sha256).toBe('ab12');
+		p.draft.tests[1].specification = 'Another';
+		expect(p.wire().tests[1].specification.sha256).toBeNull();
+		p.remove(1);
+		p.draft.tests[0].revision = '';
 	});
 });
 

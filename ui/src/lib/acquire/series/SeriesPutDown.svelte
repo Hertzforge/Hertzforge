@@ -9,7 +9,7 @@
 	}
 	let { series }: Props = $props();
 	let reason = $state('');
-	const why = $derived(series.whyNot ?? nameWanting(series.operator));
+	const why = $derived(series.whyNo('unload') ?? nameWanting(series.operator));
 </script>
 
 <details class="aq-panel" data-testid="series-put-down">

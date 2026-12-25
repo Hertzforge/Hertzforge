@@ -59,7 +59,7 @@ export interface SeriesStop {
 
 export type SeriesTestEnd =
 	| 'not_run' | 'completed' | 'not_passed' | 'not_judged' | 'started_above' | 'stopped_by_person'
-	| 'stopped_by_agent' | 'ended_early' | 'end_not_known' | 'did_not_leave_check' | 'left_out';
+	| 'stopped_by_agent' | 'ended_by_protection' | 'ended_early' | 'end_not_known' | 'did_not_leave_check' | 'left_out';
 
 export interface SeriesProposal {
 	/** Its entry in the record. */
@@ -77,6 +77,8 @@ export interface SeriesSignature {
 	by: string;
 	seat: string | null;
 	at_unix: number;
+	/** The channel table was changed since: it stands for nothing. */
+	void: boolean;
 	digest: string;
 }
 
@@ -130,8 +132,9 @@ export interface SeriesPolicyWords {
 export interface SeriesSheet {
 	article: string[];
 	model: string[];
-	/** `places`: where the channel table has each channel of the test. */
-	tests: { test: string; rows: SeriesWords[]; notes: SeriesNote[]; places: { channel: number; place: string | null }[] }[];
+	/** The channel table signed on, one line for each channel. */
+	table: string[];
+	tests: { test: string; rows: SeriesWords[]; notes: SeriesNote[] }[];
 	policy: SeriesPolicyWords;
 	gates: string[];
 	/** What always stops the series, whatever the terms say. */
@@ -147,6 +150,9 @@ export interface SeriesSheet {
 	notes: SeriesNote[];
 }
 
+/** An act of a person's on a series, by its method's name after `series.`. */
+export type SeriesVerb = 'build' | 'load' | 'unload' | 'sign' | 'decline' | 'start' | 'stop' | 'release' | 'put_aside';
+
 /** `series.status`, the answer of every method but `series.record`, and the event's data. */
 export interface SeriesStatus {
 	state: SeriesState;
@@ -160,6 +166,10 @@ export interface SeriesStatus {
 	tests: { test: string; end: SeriesTestEnd; words: string; levels: SeriesLevel[] | null }[];
 	/** About how long a low-level check plays. */
 	check_s: number;
+	/** The run on the station the series made last, for a test or its checks. */
+	run_id: string | null;
+	/** What the service would take now from the person in control; it refuses the rest. */
+	takes: SeriesVerb[];
 	/** What the series came to, in the words of its record; null while it goes on. */
 	outcome: string | null;
 	/** How many times it has stopped for a person. */
@@ -378,7 +388,7 @@ export interface SeriesDecision {
 	step: number | null;
 	kind: string | null;
 	test: string | null;
-	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'declared_untouched' | 'proposed' | 'put_aside' | 'declined' | 'put_down' | 'series_completed' | 'series_ended';
+	rule: SeriesRule | 'signed_series' | 'signed_setups' | 'started' | 'stop_asked' | 'released' | 'release_given' | 'release_not_done' | 'table_changed' | 'declared_untouched' | 'proposed' | 'put_aside' | 'declined' | 'put_down' | 'series_completed' | 'series_ended';
 	by: SeriesActor;
 	/** The seat a person who signed or released held. */
 	seat: string | null;

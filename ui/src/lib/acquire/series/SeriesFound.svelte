@@ -5,9 +5,9 @@
 	 */
 	import type { MimoModelGates, MimoModelGaugeReading, MimoModelSetupState, MimoModelSorting, MimoModelVerdict } from '$lib/protocol/mimo';
 	import ModelMark from '../model/ModelMark.svelte';
-	import { gateWords, gaugeReadingWords, sentence, SETUP_WORDS, sortingWords, VERDICT_WORDS, worstGauge } from '../model/model';
+	import { gaugeReadingWords, sentence, SETUP_WORDS, sortingWords, VERDICT_WORDS } from '../model/model';
 	import { formatNumber } from '$lib/viz/format';
-	import { changeWords, folderName, list, obj, share, str, VALUE_WORDS, verdictWords } from './seriesWords';
+	import { changeWords, folderName, list, madeOn, obj, otherReading, share, str, VALUE_WORDS, verdictWords } from './seriesWords';
 
 	interface Props {
 		saw: Record<string, unknown> | null;
@@ -16,14 +16,14 @@
 
 	const entry = $derived(obj(saw?.entry));
 	const reading = $derived(obj(entry.reading));
-	const worst = $derived(obj(reading.worst_third_octave));
 	const gates = $derived(obj(entry.gates));
 	const verdict = $derived(VERDICT_WORDS[entry.verdict as MimoModelVerdict] ?? null);
-	const against = $derived(typeof worst.value === 'number' && typeof gates.current_below === 'number' ? gateWords({ reading, gates, verdict: entry.verdict } as unknown as Parameters<typeof gateWords>[0]) : null);
 	/** The module's own table of the check, where the service kept it: each gauge by itself. */
 	const shown = $derived(obj(saw?.shown));
 	const gauges = $derived(list(shown.gauges) as MimoModelGaugeReading[]);
-	const worstOne = $derived(gauges.length ? worstGauge({ gauges }) : null);
+	/** The number the verdict was made on, and the other of the two readings. */
+	const on = $derived(obj(saw?.decided));
+	const other = $derived(otherReading(reading, on, gauges));
 	const setup = $derived(SETUP_WORDS[entry.setup as MimoModelSetupState] ?? null);
 	const seconds = $derived(obj(shown.exposure).seconds ?? entry.time_at_level_s);
 	const exposure = $derived(list(obj(shown.exposure).response_rms).map(obj).filter((x) => typeof x.rms === 'number'));
@@ -38,10 +38,10 @@
 	<table class="aq-table" data-testid="found-check">
 		<tbody>
 			<tr><td>Verdict</td><td>{#if verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{:else}{str(entry.verdict)}{/if}</td></tr>
-			{#if typeof worst.value === 'number'}
-				<tr><td>Worst third-octave band</td><td>{share(worst.value)} of the response, at {formatNumber(Number(worst.center_hz))} Hz{against ? `. ${against}` : ''}</td></tr>
+			{#if typeof on.value === 'number'}
+				<tr data-testid="found-decided"><td>{verdict?.word.startsWith('Not Judged') ? 'The larger reading' : 'The verdict was made on'}</td><td>{madeOn(on)}</td></tr>
+				{#if other}<tr data-testid="found-other"><td>The other reading</td><td>{other}</td></tr>{/if}
 			{/if}
-			{#if worstOne?.worst}<tr data-testid="found-worst-gauge"><td>Worst gauge by itself</td><td>{worstOne.label}: {share(worstOne.worst.value)}, at {formatNumber(worstOne.worst.center_hz)} Hz</td></tr>{/if}
 			{#if typeof gates.current_below === 'number'}<tr><td>The gates</td><td>Under {share(gates.current_below)} it is Current, over {share(gates.changed_above)} Changed, and between them Drifted.</td></tr>{/if}
 			{#each shifts as s, i (i)}<tr><td>Resonance {str(s.mode)}</td><td>{formatNumber(Number(s.f_before_hz), 5)} Hz in the model, {formatNumber(Number(s.f_after_hz), 5)} Hz now</td></tr>{/each}
 			{#each list(reading.resonances_appeared).map(obj) as s, i (i)}<tr><td>Resonance appeared</td><td>{formatNumber(Number(s.f_hz), 5)} Hz</td></tr>{/each}
@@ -62,7 +62,7 @@
 			</tbody>
 		</table>
 	{/if}
-	<p class="aq-small">A difference is the change of the response as a share of it: 5% is a twentieth of the response.</p>
+	<p class="aq-small">A difference is the change of the response in its worst third-octave band, as a share of it: 5% is a twentieth of the response. It is read for all gauges together and for the one gauge that reads the most, and the verdict is made on the larger.</p>
 {:else if saw?.outcome === 'ended'}
 	<table class="aq-table" data-testid="found-ended">
 		<tbody>
