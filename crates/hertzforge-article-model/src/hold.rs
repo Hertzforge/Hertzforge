@@ -997,10 +997,13 @@ fn reasons(r: &Reading) -> Vec<HoldReason> {
         return vec![unjudged(r)];
     }
     if r.alarms.over_upper_gate {
-        out.push((
-            "over_upper_gate",
-            "the reading is over the upper gate".into(),
-        ));
+        let words = match r.verdict {
+            Verdict::NotJudgedBurst | Verdict::NotJudgedSetup => {
+                "the difference read is over the upper gate, but it could not be judged"
+            }
+            _ => "the reading is over the upper gate",
+        };
+        out.push(("over_upper_gate", words.into()));
     }
     if r.alarms.common_gain {
         out.push((
@@ -1214,6 +1217,20 @@ mod tests {
             assert_eq!(h.mode().0, Mode::Step, "never at level");
             assert_eq!(h.acknowledged(), Some(("Kim", "looked at it")));
         }
+    }
+
+    #[test]
+    fn a_difference_that_could_not_be_judged_is_not_said_to_be_over_the_gate_alone() {
+        let said = |verdict| reasons(&read(verdict, OVER));
+        for verdict in [Verdict::NotJudgedBurst, Verdict::NotJudgedSetup] {
+            let r = said(verdict);
+            assert_eq!(r[0].0, "over_upper_gate");
+            assert!(r[0].1.ends_with("but it could not be judged"), "{r:?}");
+        }
+        assert_eq!(
+            said(Verdict::Changed)[0].1,
+            "the reading is over the upper gate"
+        );
     }
 
     #[test]
