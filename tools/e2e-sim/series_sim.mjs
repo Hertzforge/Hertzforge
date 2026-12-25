@@ -7,7 +7,7 @@
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
 // of its own), the analysis service (a free port) for the report, and the shell's dev server (a free
 // port), and stops them. The simulator plays a structure of two gauges and two drives from a plant
-// file, in real time; the whole takes some twenty-five minutes, and `--only` runs the parts named. Not part of `npm test`. No hardware: the
+// file, in real time; the whole takes some thirty minutes, and `--only` runs the parts named. Not part of `npm test`. No hardware: the
 // last parts run on `series_test_service`, an example of the `sds-control` package for tests only,
 // whose hardware station is made up and whose agent connects without a certificate.
 //
@@ -32,6 +32,11 @@
 //    the saved setup and the screen's, save the plan and load it back, sign twice and run it to its end.
 // 7. A second unit of the design, signed to go on where a check can only compare; a gauge moved between
 //    two tests; and a test left out.
+// 8. The check before a test that cannot judge: the article answers under its own noise, then one
+//    gauge has gone quiet. Then that gauge is missing from the channel table. Each stops the series
+//    before the test, in words that say what to look at, and with all of it put back the test runs.
+// 9. The station faults with a test at full level: the drive goes to zero, the series waits, and the
+//    test runs again behind a new check.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>-<theme>.png` (prefix `series`), each in both themes.
 
@@ -146,16 +151,17 @@ async function fill(locator, value) {
 }
 
 // ---- the structure, and the same with one resonance moved ---------------------------------------
-function structure(name, second) {
+function structure(name, second, { noise = 0.0005, quiet } = {}) {
 	const mode = (f_hz, drive_shape, output_shape) => ({ f_hz, q: 25, drive_shape, output_shape, response: 'acceleration' });
+	const reads = (shape) => shape.map((v, i) => (i === quiet ? 0 : v));
 	const text = JSON.stringify({
 		kind: 'modal',
 		name,
 		outputs: [1, 2].map((n) => ({ dof: `${n}X+`, quantity: 'acceleration', unit: 'g' })),
 		drives: [5, 6].map((n) => ({ dof: `${n}Z+`, unit: 'V' })),
-		modes: [mode(180, [1, 0.4], [0.8, 0.5]), mode(second, [0.5, -1], [0.7, -0.9]), mode(1100, [0.9, 0.8], [-0.5, 1])],
-		residual: [2, 0.3, 0.3, 2],
-		noise_rms: 0.0005
+		modes: [mode(180, [1, 0.4], reads([0.8, 0.5])), mode(second, [0.5, -1], reads([0.7, -0.9])), mode(1100, [0.9, 0.8], reads([-0.5, 1]))],
+		residual: [2, 0.3, 0.3, 2].map((v, i) => (Math.floor(i / 2) === quiet ? 0 : v)),
+		noise_rms: noise
 	});
 	const file = path.join(DATA_ROOT, `${name}.json`);
 	fs.writeFileSync(file, text);
@@ -481,6 +487,8 @@ const proposed = prepare('proposed', 'Bracket, Proposed', ['step'], hash, [{ nam
 const OWN = { name: 'run.pass_conditions', version: 1, parameters: { lines_percent: 90, alarms: 'recorded' } };
 const unit = prepare('unit', 'Bracket, Second Unit', ['step', 'step', 'step'], hash, [OWN], { unit: 'SN 2', identity: { ...IDENTITY, unit: { serial: 'SN 2' } }, on_compared: 'step' });
 const moved = prepare('moved', 'Bracket, Changed', ['step', 'step'], hash, [{ name: 'random.within_tolerance', version: 1 }]);
+const checked = prepare('checked', 'Bracket, Checked', ['step'], hash, [OWN]);
+const faulted = prepare('faulted', 'Bracket, Faulted', ['step'], hash, [OWN]);
 const stopped = prepare('stopped', 'Bracket, Stopped', ['step'], hash, [OWN]);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
@@ -752,11 +760,44 @@ try {
 	check('a test left out is counted as one, and the series does not call itself completed', (await stateOf(a)) === 'ended' && /left out/.test(await text(a, 'series-outcome')), `${await stateOf(a)}: ${(await stateOf(a)) === 'stopped' ? await text(a, 'stop-why') : await text(a, 'series-outcome')}`);
 	await shot(a, '27_left_out');
 	}
+
+	// ---- 8: a check that cannot judge, and a gauge missing from the table ------------------------------
+	if (part(8)) {
+	await restation(a, structure('noisy', 420, { noise: 3 }));
+	await begin(a, checked);
+	await until(a, 'the check to stop the series', async (p) => (await stateOf(p)) === 'stopped', 240_000);
+	const went = (await rules(a)).filter((r) => r.startsWith('before_'));
+	check('a check whose burst cannot be read is repeated once, then stops the series', went.reverse().join(' ') === 'before_burst_again before_burst', `${went.join(' ')}: ${await text(a, 'stop-why')}`);
+	check('it says Not Judged, and the test was not run', /Not Judged/.test(await text(a, 'series-stop')) && (await text(a, 'series-runs')) === '0 of 1' && !(await releases(a)).includes('go_on'), await releases(a));
+	await shot(a, '30_not_judged_burst');
+	const next = async (rule, reason) => {
+		const seen = await text(a, 'series-stops');
+		await release(a, 'again', reason, 'Only the station was looked at');
+		await until(a, `a stop by ${rule}`, async (p) => (await stateOf(p)) === 'stopped' && (await text(p, 'series-stops')) !== seen, 240_000);
+		return attr(a, 'series-stop', 'data-rule');
+	};
+	await restation(a, structure('quiet', 420, { quiet: 1 }));
+	let rule = await next('before_setup_fault', 'The noise is gone');
+	check('a gauge that has gone quiet stops the series and is named', rule === 'before_setup_fault' && /2X\+/.test(await text(a, 'series-stop')), `${rule}: ${await text(a, 'stop-why')}`);
+	await shot(a, '31_not_judged_setup');
+	await restation(a, BRACKET, ROWS.filter((r) => r.index !== 2));
+	rule = await next('revision_changed', 'The cable is back');
+	check('a gauge missing from the channel table stops the series before anything is driven, and is named', rule === 'revision_changed' && /2X\+/.test(await text(a, 'stop-why')), `${rule}: ${await text(a, 'stop-why')}`);
+	await shot(a, '32_gauge_missing');
+	await restation(a, BRACKET);
+	// The stopped runs left a hold open, and only a person closes one.
+	rule = await next('before_alarm', 'The gauge is on the table again');
+	check('put back, the check reads Current, and the hold left open is said and offered to a person', rule === 'before_alarm' && /read Current.*earlier hold/s.test(await text(a, 'stop-why')) && (await releases(a)).includes('go_on'), `${rule}: ${await text(a, 'stop-why')}`);
+	await shot(a, '34_earlier_hold');
+	await release(a, 'go_on', 'The gauge was quiet, and it is replaced');
+	await reached(a, 'completed', 240_000);
+	check('answered by a person, the test runs and the series completes', (await text(a, 'series-runs')) === '1 of 1', await text(a, 'series-outcome'));
+	}
 	await tid(a, 'release').click();
 	await a.close();
 	service.child.kill('SIGTERM');
 
-	if (part(4) || part(5)) {
+	if (part(4) || part(5) || part(9)) {
 	// ---- 4: the abort key, and an agent's proposals ----------------------------------------------------
 	const made = start('series_test_service', path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'series_test_service.exe' : 'series_test_service'), [SERVICE_ROOT], { stdio: ['pipe', 'pipe', 'pipe'] });
 	await waitFor('the test service', () => made.log.join('').includes('\n'), 30_000);
@@ -821,6 +862,23 @@ try {
 	await tid(a, 'release').click();
 	await a.close();
 	agent.close();
+	}
+
+	// ---- 9: the station faults during a test -----------------------------------------------------------
+	if (part(9)) {
+	a = await openBoard(ctx, urlOf(at.people));
+	await takeControl(a);
+	await begin(a, faulted);
+	await testRuns(a);
+	made.child.stdin.write('fault\n');
+	await stoppedBy(a, 'run_ended', 15_000);
+	check('a station fault ends the test, and the series says so', /station faulted/.test(await text(a, 'stop-why')) && /to zero/.test(await text(a, 'stop-why')), await text(a, 'stop-why'));
+	await shot(a, '33_station_fault');
+	await release(a, 'again', 'The module is back', 'Nobody went near it');
+	await reached(a, 'completed', 240_000);
+	check('run again behind a new check, the series completes', (await rules(a)).filter((r) => r === 'before_current').length === 2, (await rules(a)).join(' '));
+	await tid(a, 'release').click();
+	await a.close();
 	}
 
 	// ---- 5: a hardware station -------------------------------------------------------------------------

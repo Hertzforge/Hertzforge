@@ -3,7 +3,7 @@
     "Bracket, unit SN 1"
   ],
   "model": [
-    "The stored model sha256:792866ddf4940ca0c095d00265b2547aafbc214154ebd0bc6f3284308d162b59 is read. Nothing is driven before the second signature."
+    "The stored model sha256:042b5e59095c90f836a9f637a2f052cd7d59e10af81a04be9c8349111859c93a is read. Nothing is driven before the second signature."
   ],
   "tests": [
     {
@@ -316,7 +316,7 @@
     "A tailored test is not one the policy allows at all.",
     "A test cannot be tailored.",
     "A tailored test is not as it was signed.",
-    "A check raises an alarm: its reading is over the upper gate, one gain explains the difference, or one gauge differs from the rest.",
+    "A check raises an alarm: its reading is over the upper gate, one gain explains the difference, one gauge differs from the rest, a resonance has come or gone, or an earlier hold on the setup is still open.",
     "A check reads Changed.",
     "A gauge has moved, been added or is missing.",
     "A check cannot be judged twice running.",

@@ -1121,6 +1121,13 @@ fn under_step_a_small_change_is_recorded_and_a_large_one_still_stops() {
             (vec![Start::Step], vec![Start::Step])
         );
     }
+    // A run its module holds for a person goes no further by itself, whatever the check read.
+    for v in ["current", "drifted", "compared_only"] {
+        let mut held = entry(When::Before, v, 0.02);
+        held["action"] = json!({"kind": "stopped_for_person"});
+        let (r, _, _) = run(&raw, Script::default().with("before A", checked(held)));
+        assert_eq!(stopped_by(&r), Rule::BeforeAlarm, "{v}");
+    }
     // Large: a person's, whatever the terms say.
     for (when, k) in [(When::Before, "before A"), (When::After, "after A")] {
         let mut alarmed = entry(when, "drifted", 0.08);

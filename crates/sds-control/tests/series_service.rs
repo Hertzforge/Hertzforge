@@ -1181,6 +1181,35 @@ async fn a_stop_asked_while_a_release_is_carried_out_wins() {
     assert_eq!(e["reason"], "not_running", "{e}");
 }
 
+/// Stopping a held run does not answer its hold, so the next check holds the run again though it
+/// reads Current. The way on is a person's, and it is offered at the check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_earlier_hold_nobody_answered_stops_the_series_until_a_person_answers_it() {
+    let (b, mut c, _a) = held_at_a_change("earlier").await;
+    let end =
+        json!({"choice": "end", "reason": "The article is put right first", "operator": PERSON});
+    c.ok("series.release", end).await;
+    select(&mut c, &b.structure).await;
+    under_way(&b, &mut c).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "before_alarm", "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(why.contains("The check read Current"), "{why}");
+    assert!(why.contains("an earlier hold still awaits"), "{why}");
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["model"]["waiting"], "acknowledge", "{run}");
+    let checks = b.ledger().len();
+    let go = json!({"choice": "go_on", "reason": "The bolt was tightened, and it reads as before",
+                    "operator": PERSON});
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "the test ran: {s}");
+    let ledger = b.ledger();
+    let accepted = &ledger[checks]["action"];
+    assert_eq!(accepted["kind"], "accepted_by_person", "{accepted}");
+    b.schema.assert_valid(&s, Some("seriesStatus"));
+}
+
 /// The refusal sent a person to `series.stop`, which a series already stopped refuses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_load_refused_by_a_series_stopped_with_a_run_held_says_what_ends_it() {

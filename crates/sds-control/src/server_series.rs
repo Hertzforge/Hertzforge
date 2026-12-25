@@ -2372,6 +2372,10 @@ fn name_of(names: &[(u32, String)], channel: u32) -> String {
 /// Which channels are not where they were signed at, or none.
 fn moved_words(signed: &Value, now: &Value) -> Option<String> {
     let at = |v: &Value| v.as_str().unwrap_or("no place").to_owned();
+    let is_at = |v: &Value| match v.as_str() {
+        Some(p) => format!("is at {p}"),
+        None => "has no row with a node and a direction now".to_owned(),
+    };
     let moved: Vec<String> = signed
         .as_array()?
         .iter()
@@ -2382,10 +2386,10 @@ fn moved_words(signed: &Value, now: &Value) -> Option<String> {
                 .find(|n| n["channel"] == s["channel"])?;
             (here["place"] != s["place"]).then(|| {
                 format!(
-                    "channel {} was signed at {} and is at {}",
+                    "channel {} was signed at {} and {}",
                     s["channel"],
                     at(&s["place"]),
-                    at(&here["place"])
+                    is_at(&here["place"])
                 )
             })
         })
@@ -2479,6 +2483,21 @@ async fn look(stop: &mut watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gauge_moved_or_gone_from_the_table_is_named_with_where_it_was() {
+        let table = |second: Value| json!([{"channel": 1, "place": "1X+"}, {"channel": 2, "place": second}]);
+        let signed = table(json!("2X+"));
+        assert_eq!(moved_words(&signed, &signed), None);
+        let said = |now: Value| moved_words(&signed, &table(now)).unwrap();
+        assert!(said(json!("7X+")).contains("channel 2 was signed at 2X+ and is at 7X+."));
+        let gone = said(Value::Null);
+        assert!(
+            gone.contains("channel 2 was signed at 2X+ and has no row"),
+            "{gone}"
+        );
+        assert!(!gone.contains("channel 1"), "{gone}");
+    }
 
     #[test]
     fn a_person_is_told_when_the_record_lacks_the_end_of_the_series() {

@@ -10,7 +10,7 @@ use super::tailored::{self, Prediction, Tailored};
 use crate::sequence::Problem;
 use hertzforge_article_model::check::Alarms;
 use hertzforge_article_model::header::{Reading, Source};
-use hertzforge_article_model::ledger::{CheckKind, Entry, SetupState, Verdict};
+use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -1154,6 +1154,7 @@ impl Runner {
         }
         self.m.last_entry = e.seq;
         let alarms = e.judgment().alarms();
+        let held = e.action.kind == ActionKind::StoppedForPerson;
         let read = Read {
             verdict: e.verdict,
             value: e.reading.as_ref().map(worst),
@@ -1191,9 +1192,14 @@ impl Runner {
                 std::iter::once(said).chain(module_words(shown)).collect(),
             ),
             Verdict::Changed => stops(Rule::BeforeChanged, said),
-            _ if alarms.any() => Does::Stops(
+            // The module holds a run for more than this check's alarms, such as an earlier hold
+            // that nobody answered. The run cannot go on until a person does.
+            _ if alarms.any() || (before && held) => Does::Stops(
                 pick(Rule::BeforeAlarm, Rule::AfterAlarm),
-                std::iter::once(said).chain(alarm_words(alarms)).collect(),
+                std::iter::once(said)
+                    .chain(alarm_words(alarms))
+                    .chain(module_words(shown).filter(|_| held))
+                    .collect(),
             ),
             Verdict::Drifted if self.given.on_drifted == OnFinding::Person => {
                 stops(pick(Rule::BeforeDrifted, Rule::AfterDrifted), said)
@@ -2224,6 +2230,7 @@ fn alarm_words(a: Alarms) -> impl Iterator<Item = String> {
         (a.over_upper_gate, "The reading is over the upper gate."),
         (a.common_gain, "One gain on the drives explains the change."),
         (a.one_gauge, "The change is at one gauge."),
+        (a.resonance, "A resonance has come or gone."),
     ]
     .into_iter()
     .filter(|(is, _)| *is)

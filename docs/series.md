@@ -63,6 +63,10 @@ refused, `bad_policy`: such a band holds nothing, and a band for no notch would 
 Its schedule must step its levels by itself (`schedule.mode` `auto`, the default). One whose levels a
 person steps is refused, `manual_levels`: in a series nobody would.
 
+A setup whose pre-run checks warn is not started: the series stops at that test's check (`before_failed`)
+and the reasons are the warnings. One to look for before signing is a limit gauge whose abort margin is
+inside the scatter of its own averages, such as 3 dB with 16 frames a loop.
+
 Each level it states has a time above 0 s, or it is refused, `no_level_time`: a run without a time at full
 level goes on until somebody stops it.
 
@@ -150,8 +154,9 @@ the same ones.
   Step), repeat the check, leave the test out, or end the series."
 
 Whatever the terms say, the series stops for a person when a check reads Changed; when it raises an
-alarm (the reading over the upper gate, one gain that explains the difference, or one gauge that
-differs from the rest); when a gauge has moved, been added or is missing; and when a check cannot be
+alarm (the reading over the upper gate, one gain that explains the difference, one gauge that
+differs from the rest, or a resonance that has come or gone); when an earlier hold on the setup is
+still open; when a gauge has moved, been added or is missing; and when a check cannot be
 judged twice running. After a test there is no test left to leave out, so that release is not offered.
 
 A test's `start_mode`:
@@ -317,7 +322,7 @@ running a series may do. "A person may" lists the releases offered at a stop.
 | `before_drifted` | check_before | Drifted, and the series says `person` | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_compared_step` | check_before | Compared Only on another unit or a re-mounted setup, and the series says `step` | Runs the test in Step | |
 | `before_compared` | check_before | Compared Only, and the series says `person`, or a gauge moved, was added or is missing | Stops | `end`, `leave_out`, `again`, `go_on` |
-| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, or the change is at one gauge | Stops | `end`, `leave_out`, `again`, `go_on` |
+| `before_alarm` | check_before | Under any verdict above: the reading is over the upper gate, one gain explains the change, the change is at one gauge, or a resonance has come or gone; or the run holds for a person for another reason, such as an earlier hold on this setup that nobody has answered | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_changed` | check_before | Changed | Stops | `end`, `leave_out`, `again`, `go_on` |
 | `before_setup_fault` | check_before | Not Judged (Setup) | Stops | `end`, `leave_out`, `again` |
 | `before_burst_again` | check_before | Not Judged (Burst), the first time | Has the check repeated, once | |
@@ -447,6 +452,11 @@ at a stop whose `go_on` takes it further. Any other release stops it first. Goin
 module itself holds for a person gives the module that person's reason (`mimo_random.model.acknowledge`),
 which its ledger records.
 
+Stopping a held run does not answer its hold. Where a check left one open (docs/mimo-random.md,
+"A hold nobody answered"), the next check before a test holds the run again, even one that reads
+Current. The series stops there by `before_alarm` and says which hold is open, and a person who goes
+on with a reason answers it.
+
 **After a restart.** The runner's state is written out and read back whole. A step that was under
 way is not taken as done: its outcome is not known, so the series stops there. Between two steps it
 stops as well, and a test that had been checked and not started is checked again.
@@ -564,7 +574,9 @@ stopped, run again and resumed after a restart of the service. Its last parts, a
 the notice on a hardware station, run on a service for tests only (`series_test_service`), whose hardware
 station is a made-up list of modules. One part is a person alone: they measure the article, store the
 model, save a setup, build a series of three tests, save and load its plan, sign and run it. `--only 6` runs
-that part by itself. What the board shows with a real station selected has not been seen.
+that part by itself. Another has a check that cannot judge, first because the noise is over the response
+and then because a gauge has gone quiet, and a gauge missing from the channel table; and the last has the
+station fault in the middle of a test. What the board shows with a real station selected has not been seen.
 
 ## The Report of a Series
 

@@ -560,7 +560,8 @@ pub fn always_stops(rule: Rule) -> Option<&'static str> {
         Rule::RevisionChanged => "A tailored test is not as it was signed.",
         Rule::BeforeAlarm | Rule::AfterAlarm => {
             "A check raises an alarm: its reading is over the upper gate, one gain explains the \
-             difference, or one gauge differs from the rest."
+             difference, one gauge differs from the rest, a resonance has come or gone, or an \
+             earlier hold on the setup is still open."
         }
         Rule::BeforeChanged | Rule::AfterChanged | Rule::AfterChangedDuring => {
             "A check reads Changed."
