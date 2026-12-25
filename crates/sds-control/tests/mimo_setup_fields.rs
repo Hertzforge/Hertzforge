@@ -541,7 +541,12 @@ async fn virtual_control_takes_its_tolerance_bands_per_degree_of_freedom() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_prediction_over_a_ceiling_engages_only_on_its_own_acknowledgement() {
     let schema = Schema::load();
-    let svc = Service::with_options(real_options());
+    // Paced: drives held at their ceilings end this run on the change cap within
+    // seven loops. An unpaced simulator is there before the status follower's next
+    // sample, so the loop was never seen engaged.
+    let mut o = real_options();
+    o.sim_speed = 20.0;
+    let svc = Service::with_options(o);
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
     controller(&mut c, table(4, 0, 4)).await;

@@ -754,8 +754,8 @@ try {
 	await faultRun('Bracket Model, Stopped in the Closing Survey');
 	await inClosing(light);
 	// The part is told before its first frame is played: stop it once it has driven.
-	const before = await text(light, 'run-driven');
-	await until(light, 'the closing survey driving', async () => (await text(light, 'run-driven')) !== before, 60_000, 25);
+	const drivenThen = await text(light, 'run-driven');
+	await until(light, 'the closing survey driving', async () => (await text(light, 'run-driven')) !== drivenThen, 60_000, 25);
 	await tid(light, 'act-stop').click();
 	await finished(light);
 	check('a run stopped in its closing survey says the survey was started and stopped, not that it was not played', (await attr(light, 'mf-end-left-out', 'data-part')) === 'closing_survey' && /started and stopped before it was finished/.test(await text(light, 'mf-end')) && !/was not played/.test(await text(light, 'mf-end')) && !/Completed/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
