@@ -127,6 +127,7 @@
 					<p class="say strong">{climb.abrupt_words}</p>
 				{/if}
 				<p class="say">{climb.ended_words}</p>
+				{#if climb.left_out.length}<div class="survey" data-testid="model-left-out"><FinderMark mark="warn" word="Not Finished, Left Out" />{#each climb.left_out as words, i (i)}<p class="say">{words.replace(/^Not finished, left out: ([a-z])/, (_, c) => c.toUpperCase())}</p>{/each}<p class="sub">The model has no reading of it.</p></div>{/if}
 				{#if climb.abrupt.length || climb.notes.length}
 					<ul class="said">
 						{#each climb.abrupt as b, i (i)}<li>{b.level === null ? 'A burst no level holds' : `Level ${b.level}`}, asked {dbWords(b.asked_db)}: {b.reasons.length ? b.reasons.join(' ') : 'the step was abrupt.'}</li>{/each}
@@ -227,7 +228,7 @@
 							<thead><tr><th>Level</th><th>Asked</th><th>Reached</th><th>Drives (V rms)</th><th class="r">Time</th></tr></thead>
 							<tbody>
 								{#each parts.exposure.rows as r, i (i)}
-									<tr><td>{r.what === 'level' ? `${r.level}, ${levelKind(r.kind ?? '')}` : SURVEYS[r.what]}</td><td>{typeof r.asked_db === 'number' ? dbWords(r.asked_db) : ''}</td><td>{r.what === 'level' ? dbWords(r.reached_db) : ''}</td><td>{r.drive_rms_v?.map((v) => Number(v.toPrecision(3))).join(', ') ?? ''}</td><td class="r">{timeWords(r.time_at_level_s, r.lower_bound)}</td></tr>
+									<tr><td>{r.what === 'level' ? `${r.level}, ${levelKind(r.kind ?? '')}` : `${SURVEYS[r.what]}${r.left_out ? ', not finished, left out' : ''}`}</td><td>{typeof r.asked_db === 'number' ? dbWords(r.asked_db) : ''}</td><td>{r.what === 'level' ? dbWords(r.reached_db) : ''}</td><td>{r.drive_rms_v?.map((v) => Number(v.toPrecision(3))).join(', ') ?? ''}</td><td class="r">{timeWords(r.time_at_level_s, r.lower_bound)}</td></tr>
 								{/each}
 							</tbody>
 							<tfoot><tr><th colspan="4">Total</th><td class="r">{timeWords(parts.exposure.total_s, parts.exposure.lower_bound)}</td></tr></tfoot>

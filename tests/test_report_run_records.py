@@ -332,6 +332,19 @@ def test_a_record_with_no_end_says_the_run_did_not_end_cleanly(projects):
     assert 'completed' not in text
 
 
+def test_what_an_abort_broke_off_is_in_the_outcome(projects):
+    words = ('Not finished, left out: the burst 6.0 dB under the ceiling. It was aborted by A after '
+             '3.2 s of drive. The reading nearest to a cut was gauge 1, 4.0 dB under its limit at '
+             '143.00 Hz.')
+
+    def change(record):
+        record.end['end']['left_out'] = {'part': 'climb', 'burst': 2, 'message': words}
+    project = _changed(projects['random'], change)
+    assert words.rstrip('.') in rr.draft(rr.chronology(project))
+    _html, _blocks, page = _page(project, _report(project))
+    assert 'left out: the burst 6.0 dB under the ceiling' in page
+
+
 def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
     def change(record):
         record.log.append({'seq': 99, 'at_unix': record.log[-1]['at_unix'] + 1,

@@ -340,6 +340,9 @@ def facts(record: Any) -> RunFacts:
     if outcome:
         words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
         message = str(end.get('message') or '').strip()
+        left_out = end.get('left_out')  # what the end broke off, which gave no reading
+        if isinstance(left_out, Mapping) and left_out.get('message'):
+            message = f'{message} {left_out["message"]}'.strip()
         outcome_text = f'{words}: {message}' if message else words
         if end.get('emergency_stop') is True:
             outcome_text += '; the emergency stop was issued'

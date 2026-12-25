@@ -742,7 +742,8 @@
    "at_unix": 1700000224.0,
    "stopped_at": null,
    "part": "closing_survey",
-   "hold": null
+   "hold": null,
+   "left_out": null
   }
  }
 }

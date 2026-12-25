@@ -741,6 +741,7 @@ impl FinderRun {
             lost: None,
             on_setup,
             left_open: false,
+            broken_off: None,
             entered: None,
             told: false,
             origin: Origin {
@@ -1176,18 +1177,27 @@ impl FinderRun {
         }
     }
 
-    /// Who or what ended what was playing, in words after "It was".
-    fn broken_off_by(&self, live: &Live) -> String {
+    /// Who or what ended what was playing: its name, the person, and words after "It was".
+    fn broken_off_by(&self, live: &Live) -> (&'static str, Option<String>, String) {
         let own = matches!(
             live.finder.state(),
             FinderState::Aborted(Trip::Kinematic { .. } | Trip::DriveRms { .. })
         );
         match self.requested() {
-            _ if own => "ended by a protection of the run".into(),
-            Some(r) if r.outcome == "aborted" => format!("aborted by {}", r.by),
-            _ if live.lost.is_some() => "stopped because the run's record is incomplete".into(),
-            Some(r) => format!("stopped by {}", r.by),
-            None => "ended by a fault".into(),
+            _ if own => (
+                "protection",
+                None,
+                "ended by a protection of the run".into(),
+            ),
+            Some(r) if r.outcome == "aborted" => {
+                ("abort", Some(r.by.clone()), format!("aborted by {}", r.by))
+            }
+            _ if live.lost.is_some() => {
+                let words = "stopped because the run's record is incomplete";
+                ("record", None, words.into())
+            }
+            Some(r) => ("stop", Some(r.by.clone()), format!("stopped by {}", r.by)),
+            None => ("fault", None, "ended by a fault".into()),
         }
     }
 
@@ -1319,11 +1329,22 @@ impl FinderRun {
         while live.bursts.len() < m.bursts().len() {
             let k = live.bursts.len();
             let mut line = view::burst_json(m, f, k, hands[k].0);
+            let ended = matches!(
+                m.state(),
+                FinderState::Aborted(_) | FinderState::Done(Ending::Stopped)
+            );
+            let off = matches!(
+                m.bursts()[k].outcome,
+                BurstOutcome::Stopped | BurstOutcome::Cut { .. }
+            );
+            if ended && off && m.bursts()[k].level.is_none() {
+                live.broken_off = Some(k);
+            }
             if m.bursts()[k].outcome == BurstOutcome::Stopped {
                 line["outcome"]["message"] = Value::from(format!(
                     "It was {} after {:.1} s, before its level was measured. The level is not in \
                      the model.",
-                    self.broken_off_by(live),
+                    self.broken_off_by(live).2,
                     m.bursts()[k].time_s
                 ));
             }
@@ -1362,6 +1383,38 @@ impl FinderRun {
             self.shared.add_log("note", words.clone());
         }
         live.notes = m.notes().len();
+    }
+
+    /// The burst or the survey the end of the run broke off; null when it broke off none.
+    fn left_out(&self, live: &Live) -> Value {
+        let (ended_by, by, how) = self.broken_off_by(live);
+        let (m, f) = (&live.finder, &self.facts);
+        let (what, part, burst, asked_db, time_s, highest) = match (live.broken_off, m.broken_off())
+        {
+            (Some(k), _) => {
+                let b = &m.bursts()[k];
+                let what = format!("the burst {}", view::under_ceiling(b.asked_db));
+                let line = &live.bursts[k];
+                let (asked, highest) = (line["asked_db"].clone(), line["highest"].clone());
+                (what, "climb", Some(k + 1), asked, b.time_s, highest)
+            }
+            (None, Some((state, time_s))) => {
+                let (which, part) = match state {
+                    FinderState::ClosingSurvey => ("closing", "closing_survey"),
+                    FinderState::OpeningSurvey(2) => ("second opening", "opening_survey_2"),
+                    _ => ("first opening", "opening_survey_1"),
+                };
+                let what = format!("the {which} survey");
+                (what, part, None, Value::Null, time_s, Value::Null)
+            }
+            (None, None) => return Value::Null,
+        };
+        let mut message = format!("{LEFT_OUT}{what}. It was {how} after {time_s:.1} s of drive.");
+        if let Some(b) = live.broken_off.and_then(|k| m.bursts()[k].highest) {
+            message = format!("{message} {}", view::highest_words(f, &b));
+        }
+        json!({"part": part, "burst": burst, "asked_db": asked_db, "time_s": num(time_s),
+               "highest": highest, "ended_by": ended_by, "by": by, "message": message})
     }
 
     fn read(&self, live: &Live, state: &'static str, next: Option<&Prediction>) -> FinderView {
@@ -1450,6 +1503,12 @@ impl FinderRun {
         }
         // The abort may have met a cut.
         self.enter_hold(&mut live);
+        self.keep(&mut live);
+        end.left_out = self.left_out(&live);
+        if let Some(words) = end.left_out["message"].as_str() {
+            live.finder.note(words);
+            self.keep(&mut live);
+        }
         end.stopped_at = live.finder.stopped_at();
         end.part = self.view().json["part"].clone();
         if let Some(d) = live
@@ -1859,6 +1918,10 @@ type HoldWords = (&'static str, String, Vec<String>);
 
 type Mark = (FinderState, usize, usize, usize);
 
+/// How the words on what the end of a run broke off begin, in a stored model's notes too. The
+/// analysis side knows such a note by it (`core.article_model_reading.LEFT_OUT`).
+const LEFT_OUT: &str = "Not finished, left out: ";
+
 /// Said of a hold that was not released.
 const STAYS_OPEN: &str = "The hold stays open on these channels until a person acknowledges it.";
 
@@ -1900,6 +1963,8 @@ struct Live {
     origin: Origin,
     /// There is a hold that no person released.
     left_open: bool,
+    /// The burst the end of the run broke off, by its place.
+    broken_off: Option<usize>,
     /// The hold of this run that is in the register.
     entered: Option<Decided>,
     /// The run has waited at it and told of it.
@@ -1974,6 +2039,8 @@ pub(super) struct End {
     part: Value,
     /// The hold it leaves open on its channels; null when it leaves none.
     hold: Value,
+    /// The burst or the survey it broke off; null when it broke off none.
+    left_out: Value,
 }
 
 impl End {
@@ -1988,6 +2055,7 @@ impl End {
             stopped_at: None,
             part: Value::Null,
             hold: Value::Null,
+            left_out: Value::Null,
         }
     }
 
@@ -1995,7 +2063,7 @@ impl End {
         json!({"outcome": self.outcome, "reason": self.reason, "message": self.message,
                "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix),
                "stopped_at": self.stopped_at.map(|s| json!({"samples": s.samples, "of": s.of})),
-               "part": self.part, "hold": self.hold})
+               "part": self.part, "hold": self.hold, "left_out": self.left_out})
     }
 }
 

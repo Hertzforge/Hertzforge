@@ -396,6 +396,21 @@ fn an_abort_inside_a_frame_stops_within_a_block_and_nothing_is_driven_after_it()
         assert!(time_s > 0.0 && said.starts_with(&who), "{said}");
         assert!(last["highest"]["over_db"].is_number(), "{last}");
         assert!(last["verdict"].is_null());
+        // The end says it whole, for the screen and the report.
+        let out = &v["end"]["left_out"];
+        assert_eq!((&out["part"], &out["burst"]), (&json!("climb"), &last["n"]));
+        assert_eq!(
+            (&out["ended_by"], &out["by"]),
+            (&json!("abort"), &json!("Test"))
+        );
+        assert_eq!(out["time_s"], last["time_s"]);
+        assert_eq!(out["highest"], last["highest"]);
+        let said = out["message"].as_str().unwrap();
+        assert!(
+            said.starts_with("Not finished, left out: the burst "),
+            "{said}"
+        );
+        assert!(said.contains(" its limit at "), "{said}");
     }
 }
 
@@ -1493,9 +1508,12 @@ fn a_record_that_fails_with_the_hold_does_not_lose_it() {
         |v: &Value| v["part"] == "climb" && v["bursts"].as_array().is_some_and(|b| b.len() == 1);
     let gone = |run: &FinderRun| {
         let folder = run.view().json["record"]["folder"].clone();
-        std::fs::remove_dir_all(folder.as_str().unwrap()).unwrap();
-        // The step goes on once the run can know.
         let end = Instant::now() + Duration::from_secs(20);
+        // The record's writer may put a file there while the folder is being taken away.
+        while std::fs::remove_dir_all(folder.as_str().unwrap()).is_err() {
+            assert!(Instant::now() < end, "the folder would not go");
+        }
+        // The step goes on once the run can know.
         while run.view().json["record"]["problem"].is_null() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1678,6 +1696,8 @@ fn an_abort_as_a_gauge_passes_its_limit_leaves_the_hold() {
     assert!(said.starts_with("Aborted by Test"), "{said}");
     let last = v["bursts"].as_array().unwrap().last().unwrap();
     assert_eq!(last["outcome"]["what"], "cut", "{last}");
+    assert_eq!(v["end"]["left_out"]["highest"], last["highest"]);
+    assert_eq!(v["end"]["left_out"]["ended_by"], "abort");
     assert!(said.contains("over its limit"), "{said}");
     assert_eq!(open_holds(&b).len(), 1, "{said}");
     assert!(
@@ -1733,13 +1753,26 @@ fn a_stop_at_the_end_of_a_level_or_a_survey_says_what_was_left_out() {
             let said = last["outcome"]["message"].as_str().unwrap();
             assert!(said.starts_with("It was stopped by Test after"), "{said}");
             assert!(said.contains("not in the model"), "{said}");
+            assert_eq!(v["end"]["left_out"]["burst"], last["n"]);
         } else {
             assert!(
                 said.contains("The closing survey was not finished"),
                 "{said}"
             );
             assert!(v["closing"]["verdict"].is_null(), "{}", v["closing"]);
+            assert_eq!(v["end"]["left_out"]["part"], "closing_survey");
         }
+        // A reader of the stored model alone is told too.
+        let out = &v["end"]["left_out"];
+        assert_eq!(
+            (&out["ended_by"], &out["by"]),
+            (&json!("stop"), &json!("Test"))
+        );
+        let folder = Path::new(v["model"]["folder"].as_str().unwrap());
+        let header = std::fs::read_to_string(folder.join("model.json")).unwrap();
+        let header: Value = serde_json::from_str(&header).unwrap();
+        let notes = header["climb"]["notes"].as_array().unwrap();
+        assert!(notes.contains(&out["message"]), "{notes:?}");
     }
 }
 

@@ -192,6 +192,7 @@ def _climb(model: ReadModel, later: Sequence[Mapping[str, Any]] = ()) -> list[di
         lines.append(f'Abrupt change at {at}, asked {row["asked_db"]:+.1f} dB. '
                      + ' '.join(map(_sentence, row['reasons'])))
     lines += [said['abrupt_words']] if said['abrupt'] else []
+    lines += [f'△ {_sentence(words)}' for words in said['left_out']]
     lines += [_sentence(note) for note in said['notes']]
     if said['closing']:
         lines.append(_survey('At the end of the run', said['closing']))

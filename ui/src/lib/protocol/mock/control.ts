@@ -1382,7 +1382,9 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		clientName,
 		abruptAt: options.modelFinderAbruptAt,
 		holdWhat: options.modelFinderHold,
-		noRegister: options.modelFinderNoRegister,
+		get noRegister() {
+			return options.modelFinderNoRegister;
+		},
 		earlierHold: options.modelFinderEarlierHold,
 		closingStageDb: options.modelFinderClosingStage,
 		closingOverLimit: options.modelFinderClosingOverLimit,

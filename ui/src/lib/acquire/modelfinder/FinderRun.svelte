@@ -23,6 +23,7 @@
 	import FinderProtections from './FinderProtections.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { burstView, FRF_SHOWN, frfView, type FrfOver, type FrfShown } from './finderViews';
+	import type { FinderLeftOut } from '$lib/protocol/modelFinder';
 	import { overLimitWords, BURST_KIND_WORDS, BURST_OUTCOME_WORDS, budgetFrom, budgetWords, closingMark, FINDER_PART_WORDS, nearestCut, playingNow, playingStep, repeatWords, shortLevel, stageWords, verdictMark } from './finderWords';
 
 	interface Props {
@@ -62,7 +63,8 @@
 	const ended = $derived(!!s?.end);
 	/** The closing survey's own reading, which a survey taken again does not replace. */
 	const closed = $derived(s?.closing?.original ?? s?.closing ?? null);
-	const notMeasured = $derived(ended ? 'Not measured' : 'To come');
+	const leftOut = $derived(s?.end?.left_out ?? null);
+	const notMeasured = (part: FinderLeftOut['part']) => (leftOut && leftOut.part === part ? `Not finished, left out. ${timeWords(leftOut.time_s)} driven.` : ended ? 'Not measured' : 'To come');
 	/** The survey's own frame, which the service's state does not carry. */
 	const surveyFrame = $derived(finder.driven.frame ? ` Frame ${finder.driven.frame} of ${finder.driven.frames}.` : '');
 	/** The latest finished burst that left a level: what the headroom shown is of. */
@@ -133,6 +135,7 @@
 							{#if burst}<label>Burst <select class="field" value={finder.shown.burst ?? 'latest'} onchange={(e) => (finder.shown.burst = e.currentTarget.value === 'latest' ? null : Number(e.currentTarget.value))} data-testid="mf-burst-pick"><option value="latest">Latest</option>{#each s.bursts as b (b.n)}<option value={b.n}>{b.n}, {shortLevel(b.asked_db)}</option>{/each}</select></label>{/if}
 						</div>
 						{#if burst}
+							{#if leftOut && leftOut.burst === burst.n}<p class="aq-notice warn aq-small" data-testid="mf-burst-left-out"><span>{leftOut.message}</span></p>{/if}
 							{#if drawn}
 								<div class="plot" data-testid="mf-burst-plot"><SpectrumPane view={drawn.view} styles={drawn.styles} showTitle minHeight={190} wheelNeedsKey scaleToggle scaleOf="model_finder_burst" /></div>
 							{:else if finder.spectraError}<p class="say" role="alert">{finder.spectraError}</p>{/if}
@@ -160,20 +163,20 @@
 						<div class="aq-head"><h2 id="mf-steps-t">Steps</h2></div>
 						<ol data-testid="mf-steps">
 							{#each ['opening_survey_1', 'opening_survey_2'] as const as part (part)}
-								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? repeatWords(s.repeat, s.hold?.what === 'not_repeatable' || s.released.some((r) => r.hold === 'not_repeatable')) : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{#if part === 'opening_survey_2' && s.repeat && apart(s.repeat)}<span class="said" data-testid="mf-repeat-apart">{apart(s.repeat)}</span>{/if}{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+								<li class:later={!surveyed(part)}><span class="lev">{FINDER_PART_WORDS[part]}</span>{#if surveyed(part)}<span class="said">{part === 'opening_survey_2' && s.repeat ? repeatWords(s.repeat, s.hold?.what === 'not_repeatable' || s.released.some((r) => r.hold === 'not_repeatable')) : `${timeWords(surveyed(part)?.time_s ?? 0)} driven.`}</span>{#if part === 'opening_survey_2' && s.repeat && apart(s.repeat)}<span class="said" data-testid="mf-repeat-apart">{apart(s.repeat)}</span>{/if}{:else if s.part === part && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured(part)}</span>{/if}</li>
 							{/each}
 							{#each s.bursts as b (b.n)}
 								{@const v = verdictMark(b)}
 								<li data-testid="mf-step-{b.n}" data-verdict={b.verdict?.what ?? 'not_judged'} data-outcome={b.outcome.what}>
 									<button class="lev" title="Show this burst" onclick={() => (finder.shown.burst = b.n)}>{b.n}. {shortLevel(b.asked_db)}</button>
-									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if b.outcome.what !== 'completed' && v.word !== BURST_OUTCOME_WORDS[b.outcome.what]}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
+									<span class="marks"><FinderMark mark={v.mark} word={v.word} />{#if BURST_KIND_WORDS[b.kind]}<span class="tag">{BURST_KIND_WORDS[b.kind]}</span>{/if}{#if leftOut?.burst === b.n}<span class="tag">Left Out</span>{/if}{#if b.outcome.what !== 'completed' && v.word !== BURST_OUTCOME_WORDS[b.outcome.what]}<span class="tag">{BURST_OUTCOME_WORDS[b.outcome.what]}</span>{/if}</span>
 									{#if b.outcome.what !== 'completed'}<span class="said">{b.outcome.message}</span>{/if}
 									{#if b.verdict && b.verdict.what !== 'as_predicted'}<span class="said">{b.verdict.message}{#each b.verdict.reasons as r, i (i)}{' '}{r}{/each}</span>{/if}
 								</li>
 							{/each}
 							{#if playing && s.part === 'climb'}<li class="on" data-testid="mf-playing"><span class="lev">{playingStep(s)}</span><span class="now">{playing.line}</span></li>{/if}
 							{#each later as r, i (i)}<li class="later" data-testid="mf-upcoming"><span class="lev">{shortLevel(r.asked_db)}</span><span class="said">To come{BURST_KIND_WORDS[r.kind] ? `, ${BURST_KIND_WORDS[r.kind].toLowerCase()}` : ''}</span></li>{/each}
-							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if closed}<span class="marks"><FinderMark mark={closingMark(closed)} word={closed.label} /></span>{#if closed.stage_db}<span class="said" data-testid="mf-closing-stage">{stageWords(closed.stage_db)}</span>{/if}{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured}</span>{/if}</li>
+							<li class:later={!surveyed('closing_survey')}><span class="lev">{FINDER_PART_WORDS.closing_survey}</span>{#if closed}<span class="marks"><FinderMark mark={closingMark(closed)} word={closed.label} /></span>{#if closed.stage_db}<span class="said" data-testid="mf-closing-stage">{stageWords(closed.stage_db)}</span>{/if}{:else if s.part === 'closing_survey' && playing}<span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span>{:else}<span class="said">{notMeasured('closing_survey')}</span>{/if}</li>
 							{#each s.closing?.again ?? [] as a, i (i)}<li data-testid="mf-step-again"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="marks"><FinderMark mark={closingMark(a)} word={a.label} /></span></li>{/each}
 							{#if s.part === 'survey_again' && playing}<li class="on"><span class="lev">{FINDER_PART_WORDS.survey_again}</span><span class="now" data-testid="mf-playing">{playing.line}{surveyFrame}</span></li>{/if}
 						</ol>

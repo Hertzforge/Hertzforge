@@ -67,7 +67,7 @@ describe('the article model page', () => {
 	});
 
 	it('says that the response jumped in the climb, what that means and who let the run go on', async () => {
-		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', notes: ['Continued after a hold: go on (by A. Operator)'], closing: null, again: [] };
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [{ asked_db: -8.5, level: 1, reasons: ['The resonance at 84.17 Hz is gone.'] }], abrupt_words: 'Do not rely on the model here.', left_out: [], notes: ['Continued after a hold: go on (by A. Operator)'], closing: null, again: [] };
 		const jumped = await page({ read: { ...goldenAnswer('read'), climb } });
 		expect(jumped.html).toMatch(/data-testid="model-climb" data-abrupt="1"/);
 		for (const said of ['The Response Jumped at One Level', 'Do not rely on the model here.', 'Level 1, asked -8.5 dB: The resonance at 84.17 Hz is gone.', 'by A. Operator']) expect(jumped.text).toContain(said);
@@ -75,8 +75,18 @@ describe('the article model page', () => {
 		expect((await page()).html).not.toContain('model-climb');
 	});
 
+	it('says what the end of the run broke off is not finished and left out, in words and in the time driven', async () => {
+		const climb = { ended: 'stopped', ended_words: 'It ended early.', abrupt: [], abrupt_words: null, left_out: ['Not finished, left out: the burst 6.0 dB under the ceiling. It was stopped by A. Operator after 3.2 s of drive.'], notes: [], closing: null, again: [] };
+		const exposure = goldenAnswer('exposure');
+		const { html, text } = await page({ read: { ...goldenAnswer('read'), climb }, exposure: { ...exposure, rows: [...exposure.rows, { what: 'burst', level: null, asked_db: -8.5, time_at_level_s: 3.2, lower_bound: false, left_out: true }] } });
+		expect(html).toContain('data-testid="model-left-out"');
+		expect(text).toMatch(/Not Finished, Left Out .*The burst 6\.0 dB under the ceiling\. It was stopped by A\. Operator after 3\.2 s of drive\./);
+		expect(text).toMatch(/not finished, left out\s+-8\.5 dB/);
+		expect((await page({ read: { ...goldenAnswer('read'), climb: { ...climb, left_out: [] } } })).html).not.toContain('model-left-out');
+	});
+
 	it('keeps the closing reading the model was stored with beside each later survey', async () => {
-		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, notes: [], closing: { state: 'different', label: 'Different at the End of the Run', mark: 'warn', message: 'It did not match.' }, again: [{ when: '2026-12-24 10:00 UTC', by: 'Shell', label: 'Came Back After 25 min', mark: 'pass', message: 'It matches the opening one.' }] };
+		const climb = { ended: 'completed', ended_words: 'Every level it could reach was measured.', abrupt: [], abrupt_words: null, left_out: [], notes: [], closing: { state: 'different', label: 'Different at the End of the Run', mark: 'warn', message: 'It did not match.' }, again: [{ when: '2026-12-24 10:00 UTC', by: 'Shell', label: 'Came Back After 25 min', mark: 'pass', message: 'It matches the opening one.' }] };
 		const { html, text } = await page({ read: { ...goldenAnswer('read'), climb } });
 		expect(text).toMatch(/At the end of the run .*Different at the End of the Run .*Surveyed again 2026-12-24 10:00 UTC, by Shell .*Came Back After 25 min/);
 		expect(html).toContain('data-state="different"');

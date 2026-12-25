@@ -7,7 +7,7 @@
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { finderIsLive } from './finderVerbs';
-	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, openHoldWords, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
+	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, leftOutFacts, levelsWords, lostWords, limitsPassed, openHoldWords, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -77,6 +77,13 @@
 			<div class="closing" data-testid="mf-end-hold" data-what={s.end.hold?.what} data-recorded={s.end.hold?.recorded}>
 				<FinderMark mark={s.end.hold?.recorded ? 'warn' : 'fail'} word={open.title} />
 				<p>{open.why} {open.next}</p>
+			</div>
+		{/if}
+		{#if s.end.left_out}
+			<div class="closing" data-testid="mf-end-left-out" data-part={s.end.left_out.part} data-ended-by={s.end.left_out.ended_by}>
+				<FinderMark mark="warn" word="Not Finished, Left Out" />
+				<dl>{#each leftOutFacts(s.end.left_out, label) as [term, said] (term)}<div><dt>{term}</dt><dd>{said}</dd></div>{/each}</dl>
+				<p class="aq-small aq-muted">It counts in the time and the exposure and gave no reading.</p>
 			</div>
 		{/if}
 		{#if s.released.length}

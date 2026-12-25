@@ -24,7 +24,8 @@ import {
 	type FinderProtectionId,
 	type FinderReleaseAction,
 	type FinderRun,
-	type FinderState
+	type FinderState,
+	type FinderLeftOut
 } from '../modelFinder';
 import type { ReportItem } from '../types';
 import type { ShockMockHost } from './shock';
@@ -241,6 +242,17 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 	const predicted = (r: FinderRun): FinderPlan => ({ ...r.plan, rows: r.plan.rows.map((x) => (x.part !== 'level' || r.bursts.some((b) => b.asked_db === x.level_db) ? x : { ...x, predicted: predictionOf(r, x.level_db as number) })) });
 	const levelsOf = (r: FinderRun) => r.plan.rows.filter((x) => x.part === 'level').map((x) => x.level_db as number);
 
+	/** What an end breaks off: whatever was playing. */
+	function leftOut(outcome: NonNullable<FinderRun['end']>['outcome'], by: string | null): FinderLeftOut | null {
+		const part = run?.part;
+		const how = outcome === 'aborted' ? 'aborted' : outcome === 'operator_stop' ? 'stopped' : null;
+		if (!run || run.state !== 'running' || !how || !part || part === 'noise' || part === 'survey_again') return null;
+		const p = part === 'climb' ? run.playing : null;
+		if (part === 'climb' && !p) return null;
+		const what = p ? `the burst ${-p.asked_db} dB under the ceiling` : `the ${part === 'closing_survey' ? 'closing' : part === 'opening_survey_1' ? 'first opening' : 'second opening'} survey`;
+		return { part, burst: p ? run.bursts.length + 1 : null, asked_db: p?.asked_db ?? null, time_s: clock, highest: p?.highest ?? null, ended_by: how === 'aborted' ? 'abort' : 'stop', by, message: `Not finished, left out: ${what}. It was ${how} by ${by} after ${clock.toFixed(1)} s of drive.` };
+	}
+
 	function finish(outcome: NonNullable<FinderRun['end']>['outcome'], message: string, by: string | null, emergency = false, reason: FinderEndReason | null = null) {
 		if (!run) return;
 		if (timer) clearInterval(timer);
@@ -258,7 +270,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			progress: { ...run.progress, left_s: 0 },
 			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, reached_db: round((run.bursts.at(-1)?.response_db ?? -20) - 0.8), band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
 			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : outcome === 'failed' ? 'A run that failed stores no model.' : 'The opening surveys were not both measured.',
-			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null, part: run.part, hold: open && { what: open.what, part: open.part, recorded: !host.noRegister } }
+			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null, part: run.part, hold: open && { what: open.what, part: open.part, recorded: !host.noRegister }, left_out: leftOut(outcome, by) }
 		});
 		say('end', message);
 	}
@@ -456,6 +468,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				host.own(conn);
 				simOnly();
 				need('start', 'armed');
+				recordable();
 				outcome = 'completed';
 				queue = ['noise', 'opening_survey_1', 'opening_survey_2', 'climb'];
 				update({ state: 'running', part: 'noise', clock: { ...(run as FinderRun).clock, started_unix: Date.now() / 1000 } });

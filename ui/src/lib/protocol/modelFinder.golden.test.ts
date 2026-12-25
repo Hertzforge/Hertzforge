@@ -27,6 +27,7 @@ const row = (index: number, role: ChannelRow['role']) => ({ index, role, enabled
 describe('the Model Finder goldens', () => {
 	it('are all here', () => {
 		expect(FILES).toEqual([
+			'event_model_finder_aborted.json',
 			'event_model_finder_came_back.json',
 			'event_model_finder_earlier_hold.json',
 			'event_model_finder_failed.json',
@@ -131,7 +132,7 @@ describe('the Model Finder goldens', () => {
 		const s = readJson('event_model_finder_failed.json').data as FinderRun;
 		expect(keys(s)).toEqual(STATE_KEYS);
 		expect([s.end?.outcome, s.end?.reason, s.model, s.bursts.length]).toEqual(['failed', 'poor_coherence', null, 0]);
-		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'hold', 'message', 'outcome', 'part', 'reason', 'stopped_at']);
+		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'hold', 'left_out', 'message', 'outcome', 'part', 'reason', 'stopped_at']);
 		expect(s.end!.part).toBe('opening_survey_1');
 	});
 
@@ -141,6 +142,16 @@ describe('the Model Finder goldens', () => {
 		expect([held.hold?.what, held.hold?.actions]).toEqual(['control_gauge', ['continue', 'end_climb']]);
 		const ended = readJson('event_model_finder_gauge_ended.json').data as FinderRun;
 		expect([ended.end?.outcome, ended.end?.reason, ended.end?.hold, ended.closing?.set_aside[0].channel]).toEqual(['climb_ended', 'control_gauge', null, 1]);
+	});
+
+	it('an end names what it broke off, with its length, its highest reading and who ended it', () => {
+		const s = readJson('event_model_finder_aborted.json').data as FinderRun;
+		expect(keys(s)).toEqual(STATE_KEYS);
+		const out = s.end!.left_out!;
+		expect(keys(out)).toEqual(['asked_db', 'burst', 'by', 'ended_by', 'highest', 'message', 'part', 'time_s']);
+		const last = s.bursts.at(-1)!;
+		expect([out.burst, out.asked_db, out.time_s, out.highest]).toEqual([last.n, last.asked_db, last.time_s, last.highest]);
+		expect([last.outcome.what, last.verdict, last.controls[0].measured_rms]).toEqual(['stopped', null, null]);
 	});
 
 	it('an end names the hold it leaves open, and whether the register has it', () => {

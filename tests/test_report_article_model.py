@@ -147,6 +147,17 @@ def test_the_closing_reading_and_each_later_survey_are_told_beside_it():
     assert first < since
 
 
+def test_what_the_end_of_the_run_broke_off_is_told_as_left_out():
+    from hertzforge.io import article_model
+
+    model = article_model.read(GOLDEN / 'article_model_climb')
+    header = copy.deepcopy(model.header)
+    header['climb']['notes'] = [('Not finished, left out: the closing survey. It was stopped by A '
+                                'after 3.2 s of drive.')]
+    (said,) = section._climb(dataclasses.replace(model, header=header))
+    assert '- △ Not finished, left out: the closing survey. It was stopped by A after' in said['text']
+
+
 def test_the_checks_give_each_verdict_by_word_and_mark():
     table, said = built(held())[-2:]
     assert [row[3] for row in table['rows']] == [

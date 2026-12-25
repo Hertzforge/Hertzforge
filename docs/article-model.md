@@ -985,7 +985,9 @@ From the top:
   not to be relied on near or above that level until you know what changed. Under it is how the closing
   survey read when the model was stored, and then each survey a person took with Survey Again since, with
   when and by whom. The model itself does not change with those: they come from the log of its run. After
-  another survey, press Show the Model on the run's page to bring it here.
+  another survey, press Show the Model on the run's page to bring it here. When a stop broke off a burst or
+  a survey, **Not Finished, Left Out** names it, who stopped it and how long it was driven: the model has no reading of it, and Time
+  Driven counts it as left out.
 - **Response at Every Level** names each level by the response it reached against the highest test. The
   run's own screen names it by what was asked, from its ceiling. The panel draws one gauge's response to one drive with every random level over
   the others. Each level has its own line style and its name in the legend, and its button takes it

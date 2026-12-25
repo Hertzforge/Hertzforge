@@ -667,7 +667,8 @@
     "what": "burst_over_limit",
     "part": "climb",
     "recorded": false
-   }
+   },
+   "left_out": null
   }
  }
 }

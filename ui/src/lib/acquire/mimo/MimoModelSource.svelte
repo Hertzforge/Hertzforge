@@ -8,6 +8,7 @@
 	import NumberField from '../NumberField.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import type { MimoModelMode } from '$lib/protocol/mimo';
+	import { refusalFacts } from '../words';
 	import MimoModelIdentity from './MimoModelIdentity.svelte';
 	import MimoModelMark from './MimoModelMark.svelte';
 	import { MODE_WORDS, SETUP_WORDS, VERDICT_WORDS, differenceWords, ledgerProblemWords, ledgerWords, levelWords, levelsWords, madeWords, modelName, notRecordedWords, openHoldWords, sentence } from './mimoModel';
@@ -148,7 +149,7 @@
 						</ul>
 						{#if compared.lines}<p class="aq-small">The model knows {compared.lines.known} of the test's {compared.lines.band} lines.</p>{/if}
 						{#if compared.outside}<p class="aq-small">{compared.outside.message}</p>{/if}
-						{#if wouldRefuse}<p class="aq-notice warn aq-small" data-testid="model-would-refuse">{wouldRefuse.message}</p>{/if}
+						{#if wouldRefuse}<p class="aq-notice warn aq-small" data-testid="model-would-refuse">{[wouldRefuse.message, ...refusalFacts(wouldRefuse.reason, undefined)].join(' ')}</p>{/if}
 					{:else}
 						<h4>Against This Setup</h4>
 						<p class="aq-small" data-testid="model-not-compared">Not compared. {p.modes.step.refusal?.message ?? ''}</p>

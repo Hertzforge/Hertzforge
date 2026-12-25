@@ -242,7 +242,7 @@
 		verb: 'Going on',
 		confirm: 'Go On With This Reason',
 		send: (text) => mimo.acknowledgeModel(text),
-		refusal: mimo.refusal && ACK_VERBS.includes(mimo.refusal.verb) ? `${mimo.refusal.title}: ${mimo.refusal.message}` : null,
+		refusal: mimo.refusal && ACK_VERBS.includes(mimo.refusal.verb) ? [`${mimo.refusal.title}: ${mimo.refusal.message}`, ...mimo.refusal.facts].join(' ') : null,
 		busy: mimo.busy !== null
 	}}
 />

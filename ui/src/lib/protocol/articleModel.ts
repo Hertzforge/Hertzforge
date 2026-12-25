@@ -62,6 +62,8 @@ export interface ArticleModelSummary {
 		/** The bursts whose response jumped from the level before. */
 		abrupt: { asked_db: number; level: number | null; reasons: string[] }[];
 		abrupt_words: string | null;
+		/** A sentence for each burst or survey the end of the run broke off: the model has no reading of it. */
+		left_out: string[];
 		notes: string[];
 		/** How the closing survey read when the model was stored; null when the model does not say. */
 		closing: ArticleModelSurvey & { state: string } | null;
@@ -134,6 +136,8 @@ export interface ArticleModelExposure {
 		reached_db?: number | null;
 		gauges?: (number | null)[];
 		drive_rms_v?: number[];
+		/** There when the end of the run broke it off: it gave no reading. */
+		left_out?: true;
 	}[];
 	total_s: number;
 	lower_bound: boolean;

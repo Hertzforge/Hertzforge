@@ -227,7 +227,7 @@ describe('a gauge that fell, and a hold left open', () => {
 			expect(lost.next).toMatch(/no Model Finder run is armed.*has room.*Leave the control service running/);
 		}
 		expect(refusalTitle('model_hold_not_recorded', 'refused')).toBe('The Register of Holds Cannot Be Written');
-		expect(refusalFacts('model_hold_not_recorded', undefined)[0]).toMatch(/has room.*Leave the control service running/);
+		expect(refusalFacts('model_hold_not_recorded', undefined).join(' ')).toMatch(/^Nothing was played by this request\. .*has room.*Leave the control service running/);
 	});
 });
 

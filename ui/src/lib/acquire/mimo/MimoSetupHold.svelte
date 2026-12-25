@@ -46,7 +46,7 @@
 		verb: 'Going on',
 		confirm: 'Go On With This Reason',
 		send: (text) => mimo.acknowledgeSetupHold(text),
-		refusal: mimo.refusal?.verb === VERB ? `${mimo.refusal.title}: ${mimo.refusal.message}` : null,
+		refusal: mimo.refusal?.verb === VERB ? [`${mimo.refusal.title}: ${mimo.refusal.message}`, ...mimo.refusal.facts].join(' ') : null,
 		busy: mimo.busy !== null
 	}}
 />

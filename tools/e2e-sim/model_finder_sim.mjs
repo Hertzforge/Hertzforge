@@ -265,6 +265,36 @@ if (!exe) {
 }
 // a debug build beside it: only that one can be told that a simulated gauge has failed
 let debugExe = flag('--debug-exe');
+/** The register of holds the simulator keeps: a file put in its place takes no hold. */
+const REGISTER = path.join(DATA_ROOT, 'simulate', 'model_holds');
+const breakRegister = () => {
+	fs.mkdirSync(REGISTER, { recursive: true });
+	fs.renameSync(REGISTER, `${REGISTER}.aside`);
+	fs.writeFileSync(REGISTER, 'not a folder');
+};
+const mendRegister = () => {
+	fs.rmSync(REGISTER);
+	fs.renameSync(`${REGISTER}.aside`, REGISTER);
+};
+/** Arm, and then Start on an armed run, while the register cannot be written. */
+const registerRefusesStart = async (p) => {
+	const refused = async (what, left) => {
+		await until(p, `the refusal of ${what}`, (q) => tid(q, 'refusal').isVisible(), 30_000);
+		const said = await text(p, 'refusal');
+		check(`${what} is refused while the register of holds cannot be written: what happened, that nothing was played and what to check`, (await attr(p, 'refusal', 'data-reason')) === 'model_hold_not_recorded' && /Nothing was played by this request/.test(said) && /has room.*model_holds may be written/s.test(said) && (await state(p)) === left, said);
+	};
+	breakRegister();
+	await tid(p, 'act-arm').click();
+	await refused('Arm', 'configured');
+	mendRegister();
+	await tid(p, 'act-arm').click();
+	await until(p, 'the run armed', async (q) => (await state(q)) === 'armed', 30_000);
+	breakRegister();
+	await tid(p, 'act-start').click();
+	await refused('Start', 'armed');
+	await shot(p, 'register_refused_start', 'light');
+	mendRegister();
+};
 if (!debugExe) {
 	console.log('building the control service (debug)');
 	execFileSync('cargo', ['build', '-q', '-p', 'sds-control', '--locked'], { cwd: ROOT, stdio: 'inherit' });
@@ -348,6 +378,7 @@ try {
 	await until(light, 'what Start is about to do', (p) => tid(p, 'mf-before').isVisible(), 30_000);
 	check('beside Start: how high, how long, and what ends it', /of the highest test/.test(await text(light, 'mf-before')) && /closing survey/.test(await text(light, 'mf-before')), await text(light, 'mf-before'));
 	await shot(light, 'first_before', 'light');
+	await registerRefusesStart(light);
 	await tid(light, 'act-start').click();
 	await until(light, 'the first survey playing', async (p) => (await attr(p, 'mf-run', 'data-part')) === 'opening_survey_1', 60_000, 50);
 	await until(light, 'the survey counting', async (p) => /Frame \d+ of \d+/.test(await text(p, 'mf-playing')) && !/^0 s/.test(await text(p, 'run-driven')), 30_000);
@@ -370,6 +401,8 @@ try {
 	await until(light, 'the top bar quiet again', async (p) => !(await tid(p, 'run-pill-abort').isVisible()), 20_000);
 	await light.evaluate(() => (location.hash = '#acquire'));
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 20_000);
+	check('what the abort broke off is named as left out, with who aborted it and how long it was driven', (await attr(light, 'mf-end-left-out', 'data-ended-by')) === 'abort' && /Not Finished, Left Out/.test(await text(light, 'mf-end-left-out')) && /Aborted by .* Driven For [\d.]+ s/s.test(await text(light, 'mf-end-left-out')), await text(light, 'mf-end-left-out'));
+	await shot(light, 'end_left_out', 'light');
 	check('the abort key ends the run from another workspace', (await attr(light, 'mf-end', 'data-outcome')) === 'aborted', await text(light, 'mf-end'));
 	await tid(light, 'act-reset').click();
 	await until(light, 'the run put away', async (p) => (await state(p)) !== 'finished', 20_000);
@@ -722,7 +755,7 @@ try {
 	await inClosing(light);
 	await tid(light, 'act-stop').click();
 	await finished(light);
-	check('a run stopped in its closing survey says the survey was started and stopped, not that it was not played', /started and stopped before it was finished/.test(await text(light, 'mf-end')) && !/was not played/.test(await text(light, 'mf-end')) && !/Completed/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
+	check('a run stopped in its closing survey says the survey was started and stopped, not that it was not played', (await attr(light, 'mf-end-left-out', 'data-part')) === 'closing_survey' && /started and stopped before it was finished/.test(await text(light, 'mf-end')) && !/was not played/.test(await text(light, 'mf-end')) && !/Completed/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
 	await both('end_stopped_in_closing');
 	await shut();
 
@@ -838,15 +871,12 @@ try {
 	await finished(light);
 	check('released, the climb ended by that name, and the gauge is set aside', (await attr(light, 'mf-end', 'data-reason')) === 'control_gauge' && /A Control Gauge Read Far Too Low/.test(await text(light, 'mf-end')) && /Control gauge 1/.test(await text(light, 'mf-end')) && (await tid(light, 'mf-set-aside').isVisible()) && !(await tid(light, 'mf-end-hold').isVisible()), await text(light, 'mf-end'));
 	await both('end_control_gauge');
-	const register = path.join(DATA_ROOT, 'simulate', 'model_holds');
-	fs.renameSync(register, `${register}.aside`);
-	fs.writeFileSync(register, 'not a folder');
+	breakRegister();
 	await tid(light, 'mf-survey-again').click();
 	await until(light, 'the refusal', (p) => tid(p, 'refusal').isVisible(), 30_000);
 	check('while the register of holds cannot be written a survey is refused, and the screen says what to do', (await attr(light, 'refusal', 'data-reason')) === 'model_hold_not_recorded' && /The Register of Holds Cannot Be Written/.test(await text(light, 'refusal')) && /has room/.test(await text(light, 'refusal')) && (await state(light)) === 'finished', await text(light, 'refusal'));
 	await shot(light, 'register_refused', 'light');
-	fs.rmSync(register);
-	fs.renameSync(`${register}.aside`, register);
+	mendRegister();
 	await shut();
 
 	await faultRun('Bracket Model, Its Folder Deleted');

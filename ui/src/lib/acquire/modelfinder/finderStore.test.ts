@@ -28,7 +28,7 @@ const REFERENCE = JSON.parse(readFileSync(`${DIR}request_model_finder_configure.
 const row = (index: number, role: ChannelRow['role']) => ({ index, enabled: true, description: `${role} ${index}`, role, physical: null, interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: role === 'drive' ? 1000 : 100, range_max: 10, polarity: 'positive', control_group: null, abort: { enabled: false } }) as unknown as ChannelRow;
 
 async function screen(options: ControlServerOptions = {}) {
-	const server = createControlServer({ speed: 200, ...options });
+	const server = createControlServer(Object.assign(options, { speed: options.speed ?? 200 }));
 	const connect = async () => {
 		const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
 		const acq = new AcquireState(client, { session: null, local: null, checkDelayMs: 0 });
@@ -375,7 +375,32 @@ describe('the Model Finder store', () => {
 		await applied(mf);
 		await mf.start();
 		expect(mf.refusal).toMatchObject({ reason: 'model_hold_not_recorded', title: 'The Register of Holds Cannot Be Written' });
-		expect(mf.refusal?.facts[0]).toContain('has room');
+		expect(mf.refusal?.facts.join(' ')).toMatch(/Nothing was played.*has room/);
+	});
+
+	it('refuses the start of a run armed before the register failed, plays nothing and leaves it armed', async () => {
+		const options: ControlServerOptions = {};
+		const { mf } = await screen(options);
+		await applied(mf);
+		expect(await mf.arm()).toBe(true);
+		options.modelFinderNoRegister = true;
+		expect(await mf.start()).toBe(false);
+		expect([mf.refusal?.reason, mf.now?.state]).toEqual(['model_hold_not_recorded', 'armed']);
+		expect(mf.refusal?.facts.join(' ')).toMatch(/Nothing was played.*has room/);
+		options.modelFinderNoRegister = false;
+		expect(await mf.start()).toBe(true);
+	});
+
+	it('names what a stop or an abort broke off', async () => {
+		for (const [end, how] of [['stop', 'stop'], ['abort', 'abort']] as const) {
+			const { mf } = await screen({ speed: 20 });
+			await applied(mf);
+			await mf.start();
+			await until(() => !!mf.now?.playing && mf.now.part === 'climb');
+			await mf[end]();
+			await until(() => mf.now?.state === 'finished');
+			expect(mf.now?.end?.left_out).toMatchObject({ part: 'climb', burst: mf.now!.bursts.length + 1, ended_by: how });
+		}
 	});
 
 	it('tells an article on its way back from one that changed', async () => {

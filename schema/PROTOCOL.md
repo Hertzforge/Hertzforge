@@ -1007,7 +1007,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
-| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","made_words","measured_words","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `made_words` and `measured_words` say how the model was made and when it was measured. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
+| `article_model.read` | `{"path"}` or `{"object"}` | `{"path"` or `"object","content_hash","verified","ignored","design","unit"?,"channels","station","declared"?,"provenance","made_words","measured_words","grid","storage","level_reference","levels","highest_level","validity","climb"?}`. `made_words` and `measured_words` say how the model was made and when it was measured. `climb` has `ended`, `ended_words`, `abrupt`, `abrupt_words`, `left_out`, `notes`, `closing` (how the closing survey read when the model was stored, or null) and `again` (each survey a person took after the climb, from the log of the run the model's folder lies in) |
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
@@ -1996,7 +1996,7 @@ hashes do not match is refused. `ignored` lists the members of a later minor ver
 service does not know, empty otherwise, and a client says so. `climb` is there for a model a climb
 made: `ended` and `ended_words`; `abrupt`, the bursts whose response jumped, each with its
 `asked_db` (against the level reference, as a level's), `level` (null when no level holds it) and `reasons`, and `abrupt_words`, what that means
-for using the model; and `notes`, which say who released a hold and how the closing survey came out.
+for using the model; `left_out`, a sentence for each burst or survey the end of the run broke off, which the model has no reading of; and `notes`, which say who released a hold and how the closing survey came out.
 
 `article_model.response` forms the frequency response at `level`, or at the level that reached the
 response nearest `overall_db`, or at the highest. `outside` says whether `overall_db` is `above` or
@@ -2053,7 +2053,7 @@ the model's `content_hash` and `source` (`SIM` or `HARDWARE`).
 - `article_model.exposure` is the time the article was driven: `rows` for each level and for each
   survey or burst no level holds (`what` is `opening` or `closing`, at the response of `level`, or
   `burst`, one that was cut or held, with a null `level`), and `total_s`. Every closing survey of a
-  climb has its row. `lower_bound` marks a time known only from the averaged record.
+  climb has its row. A row with `left_out` was broken off by the end of the run and gave no reading. `lower_bound` marks a time known only from the averaged record.
 - `article_model.directions` says, for each random level, which drive directions it measured:
   `strengths`, a row a direction, the strongest first, with the lines it was `measured` on,
   `carried` on (from which level) and `unknown` on; and `spans`, the runs of lines with one set of
@@ -2192,7 +2192,7 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
 | `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
-| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, or `model_finder.arm`, `release` or `survey_again`, while the service's register of holds cannot be written | |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, or `model_finder.arm`, `start`, `release` or `survey_again`, while the service's register of holds cannot be written | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -9967,7 +9967,7 @@ Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_se
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap, the limit gauge drop or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_to_survey`, `model_hold_not_recorded` (`arm`, `release` and `survey_again`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
+`nothing_to_survey`, `model_hold_not_recorded` (`arm`, `start`, `release` and `survey_again`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -10082,7 +10082,7 @@ again after each burst. A level that has been played keeps the last one.
 | `model` | The stored model, below; null until it is stored |
 | `model_problem` | Why no model was stored, in words, or null |
 | `record` | `{"folder","streams","problem"}` from arm on, null before |
-| `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at","part"}`, below |
+| `end` | Null, or `{"outcome","reason","message","emergency_stop","by","at_unix","stopped_at","part","hold","left_out"}`, below |
 | `released` | Each hold a person released, in order: `hold` (its `what`), `asked_db` (the level of the burst before it, dB against the ceiling; null at a survey), `action`, `reason`, `by` and `at_unix` |
 
 Every gauge and drive is named by its channel table `index`.
@@ -10240,7 +10240,16 @@ run that was stopped in `closing_survey` had started the closing survey and has 
 `what` is a name of `hold.what`, or `burst_over_limit`: a burst was cut on a response limit and the run ended before a later
 one was played to its end. Nobody is waited for at that one, so it is never a `hold` of the state; it is here and in an entry
 of the log of kind `hold`. `part` is where the hold was decided. `recorded` is false while the service's register of holds
-could not take it: `arm`, `release` and `survey_again` are then refused `model_hold_not_recorded`.
+could not take it as the run ended: `arm`, `start`, `release` and `survey_again` are refused `model_hold_not_recorded` until it
+has. The service tries it again every two seconds, and `recorded` does not change when it is written later.
+
+**`end.left_out`** is the burst or the survey that the end of the run broke off, or null when it broke off none:
+`{"part","burst","asked_db","time_s","highest","ended_by","by","message"}`. It gave no level and no survey reading, and a client shows it as
+not finished and left out, never as a reading that is missing or zero. `part` is the part it was in (`climb` for a burst), `burst` its number `n` and `asked_db` its
+level, both null for a survey. `time_s` is as long as it was driven. `highest` is a burst's reading nearest to a cut up to the last
+sample there was, as in a burst, or null. `ended_by` is `abort`, `stop`, `protection` (the run's own), `record` (the record could not be kept) or
+`fault`, and `by` the person of the first two. `message` says all of it in a sentence that begins "Not finished, left out: ". A model stored
+after a stop has that sentence among its `climb.notes`. A survey taken again after the run that is broken off is an entry of `closing.again` with the verdict `not_measured`.
 
 ### Model Finder Spectra
 

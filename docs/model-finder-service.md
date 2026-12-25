@@ -119,6 +119,9 @@ planned end is never a level's or a survey's finished reading. It is left out of
   not completed.
 - **A survey** gives no reading. `end.message` names it and its length, and its time and exposure are counted.
 
+`end.left_out` has what the end broke off in one place, burst or survey: its part, the burst's number and level, its length, its highest reading, who or what
+ended it, and all of it in a sentence. A model stored after a stop has that sentence among its notes, so its page and its report say it too.
+
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
 does, for up to 300 seconds of drive in all (three surveys at least) and within the exposure budget.
@@ -319,7 +322,7 @@ until a person configures or clears.
 | `arm_refused` | The station or the law could not be opened |
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
-| `model_hold_not_recorded` | `arm`, `release` or `survey_again` while the service's register of holds cannot be written. Check the data folder's disk, its room and the rights on `model_holds`, and leave the service running: it writes the hold as soon as it can |
+| `model_hold_not_recorded` | `arm`, `start`, `release` or `survey_again` while the service's register of holds cannot be written. Nothing was played by the request, and an armed run stays armed. Check the data folder's disk, its room and the rights on `model_holds`, and leave the service running: it writes the hold as soon as it can |
 | `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
 | `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` | A spectrum that does not exist was asked for |
 

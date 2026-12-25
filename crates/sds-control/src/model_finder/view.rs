@@ -271,6 +271,17 @@ pub fn survey_part(n: u8) -> &'static str {
     }
 }
 
+/// The reading of a burst that came nearest to a cut, against its gauge's limit.
+pub fn highest_words(f: &Facts, w: &WorstMeasured) -> String {
+    let side = if w.at.over_db < 0.0 { "under" } else { "over" };
+    format!(
+        "The reading nearest to a cut was gauge {}, {:.1} dB {side} its limit at {:.2} Hz.",
+        f.channel(w.at.gauge),
+        w.at.over_db.abs(),
+        f.hz(w.at.line)
+    )
+}
+
 /// The level each burst was predicted from and the one it left, by place in the
 /// engine's levels.
 pub fn hands(bursts: &[Burst]) -> Vec<(usize, Option<usize>)> {

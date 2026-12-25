@@ -385,6 +385,23 @@ export interface FinderEnd {
 	part: FinderPart | null;
 	/** The hold it leaves open on its channels; null when it leaves none. */
 	hold: { what: FinderOpenHoldWhat; part: FinderPart; recorded: boolean } | null;
+	/** The burst or the survey the end broke off, which gave no reading; null when it broke off none. */
+	left_out: FinderLeftOut | null;
+}
+
+/** What the end of a run broke off. It is left out: never a reading that is missing or zero. */
+export interface FinderLeftOut {
+	part: 'opening_survey_1' | 'opening_survey_2' | 'climb' | 'closing_survey';
+	/** The burst's number and level; null for a survey. */
+	burst: number | null;
+	asked_db: number | null;
+	/** As long as it was driven. */
+	time_s: number;
+	/** A burst's reading nearest to a cut, up to the last sample there was. */
+	highest: FinderWorst | null;
+	ended_by: 'abort' | 'stop' | 'protection' | 'record' | 'fault';
+	by: string | null;
+	message: string;
 }
 
 export interface FinderIdentity {

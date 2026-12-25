@@ -232,15 +232,18 @@ def exposure(model: ArticleModel) -> dict[str, Any]:
               'time_at_level_s': survey['time_at_level_s'], 'lower_bound': False}
              for survey in surveys.get('opening', ()) if 'level' not in survey]
     for part in driven:
-        if part['part'] == 'burst' and 'level' not in climb['bursts'][part['burst']]:
+        if part['part'] == 'burst' and 'level' not in (burst := climb['bursts'][part['burst']]):
             rows.append({'what': 'burst', 'level': None, 'time_at_level_s': part['time_s'],
-                         'lower_bound': False,
-                         'asked_db': _asked(climb, climb['bursts'][part['burst']])})
+                         'lower_bound': False, 'asked_db': _asked(climb, burst),
+                         **({'left_out': True} if burst['outcome'] == 'stopped' else {})})
     closing = [part['time_s'] for part in driven if part['part'] == 'closing_survey']
     if not closing and 'closing' in surveys and 'level' not in surveys['closing']:
         closing = [surveys['closing']['time_at_level_s']]
     rows += [{'what': 'closing', 'level': surveys['reference_level'], 'time_at_level_s': time_s,
               'lower_bound': False} for time_s in closing]
+    if closing and climb.get('ended') == 'stopped' and 'closing_reading' not in surveys:
+        # The run ended in its first closing survey, so none of them gave a reading.
+        rows[-1]['left_out'] = True
     return {'rows': rows, 'total_s': float(sum(row['time_at_level_s'] for row in rows)),
             'lower_bound': any(row['lower_bound'] for row in rows)}
 
@@ -252,6 +255,10 @@ ENDED = {'completed': 'Every level it could reach was measured.',
          'budget': 'It ended early: the time or the bursts allowed were used up.',
          'refused': 'It ended early: the next level was not allowed.',
          'stopped': 'It ended early: a limit, a person or a fault ended it.'}
+
+#: how a note begins that names what the end of the run broke off (the control
+#: service's `model_finder::run::LEFT_OUT`)
+LEFT_OUT = 'Not finished, left out: '
 
 #: what an abrupt change means for whoever uses the model
 ABRUPT = ('The response jumped between levels here. Do not rely on the model between this level '
@@ -300,7 +307,9 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
         `ended` and `ended_words`; `abrupt`, a row for each burst whose
         response jumped, with its `asked_db`, the `level` that holds it (None
         when none does) and the `reasons` recorded; `abrupt_words`, what that
-        means (None with no such burst); `notes`, the maker's own, which
+        means (None with no such burst); `left_out`, a sentence for each burst
+        or survey the end of the run broke off, which the model has no reading
+        of; `notes`, the maker's other ones, which
         say who released a hold and how the closing survey came out; `closing`,
         how the closing survey read when the model was stored (`state`,
         `label`, `mark` and `message`; None when the model does not say); and
@@ -314,9 +323,15 @@ def climb(model: ArticleModel, later: Sequence[Mapping[str, Any]] = ()) -> dict[
     abrupt = [{'asked_db': _asked(held, burst), 'level': burst.get('level'),
                'reasons': list(burst.get('reasons', ()))}
               for burst in held['bursts'] if burst.get('verdict', {}).get('step') == 'abrupt']
+    notes = held.get('notes', ())
+    left_out = [note for note in notes if note.startswith(LEFT_OUT)]
+    if not left_out:
+        left_out = [f'{LEFT_OUT}the burst asked for {_asked(held, burst):+.1f} dB.'
+                    for burst in held['bursts']
+                    if burst['outcome'] == 'stopped' and 'level' not in burst]
     return {'ended': held['ended'], 'ended_words': _words(ENDED, held['ended']),
-            'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None,
-            'notes': list(held.get('notes', ())), 'closing': _closing(model, held.get('closing_state')),
+            'abrupt': abrupt, 'abrupt_words': ABRUPT if abrupt else None, 'left_out': left_out,
+            'notes': [note for note in notes if not note.startswith(LEFT_OUT)], 'closing': _closing(model, held.get('closing_state')),
             'again': [_again(survey, model.header['provenance']['measured'].get('utc_offset_s'))
                       for survey in later]}
 

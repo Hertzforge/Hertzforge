@@ -38,6 +38,24 @@ function finder(now: FinderRun | null, over: Record<string, unknown> = {}) {
 	return { now, isLive: !!now && now.state !== 'finished', isController: true, setupStatus: 'applied', runsHere: { allowed: true, reason: null, message: null } as FinderCheck['runs_here'], setting: settingAction(c), again: surveyAgainAction({ ...c, run: now }), gauges: now?.plan.gauges ?? [], gauge: now?.plan.gauges[0] ?? null, shown: { gauge: null, drive: null, burst: null }, live: null, holdAction: (a: never, r: string) => releaseAction(c, a, r), record: null, status: now as FinderState | null, driven: { driven_s: now?.clock.driven_s ?? 0, left_s: now?.clock.left_s ?? 0, frame: null, frames: null }, ...over } as never;
 }
 
+describe('what the end of a run broke off', () => {
+	const ABORTED = golden('event_model_finder_aborted').data as FinderRun;
+	const card = (now: FinderRun) => words(render(FinderEndCard, { props: { finder: finder(now), opener: OPENER, modelOpener: OPENER } }).body);
+	const opener = OPENER;
+	const steps = (now: FinderRun) => words(render(FinderRunPanel, { props: { finder: finder(now, { actions: finderActions(ctx({ run: now, setup: 'applied' })), primary: null, run: { state: now.state }, chip: { state: now.state, label: now.state, detail: '' }, burst: null, log: [{ seq: 1, at_unix: 1, frame: 0, kind: 'note', text: 'The resonance at 92.0 Hz is 1.4 lines wide at half power.' }], logs: [] }), abortKeys: 'Esc', opener, modelOpener: opener } }).body);
+	it('is on the end card with its length, its highest reading and who ended it', () => {
+		expect(card(ABORTED)).toMatch(/Not Finished, Left Out .*Burst 2, .*Aborted by Shell .*3\.[23] s .*4\.0 dB under its limit at 143 Hz/);
+		expect(card(DONE)).not.toContain('Left Out');
+	});
+	it('is said of the burst and of the survey in the steps, and never as not measured', () => {
+		expect(steps(ABORTED)).toMatch(/Left Out .*It was aborted by Shell after 3\.2 s/);
+		const out = { ...ABORTED.end!.left_out!, part: 'closing_survey' as const, burst: null, asked_db: null, highest: null };
+		const said = steps({ ...ABORTED, bursts: ABORTED.bursts.slice(0, 1), end: { ...ABORTED.end!, outcome: 'operator_stop', part: 'closing_survey', left_out: out } });
+		expect(said).toMatch(/Closing Survey Not finished, left out\./);
+		expect(card({ ...ABORTED, end: { ...ABORTED.end!, left_out: { ...out, ended_by: 'fault', by: null } } })).toMatch(/Closing Survey .*Ended by a fault/);
+	});
+});
+
 describe('the end of a run whose article read different', () => {
 	const done = { outcome: 'completed', reason: null } as const;
 	it('is no plain Completed, and sends the person to a later survey, until one finds it back', () => {

@@ -2,7 +2,7 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderLeftOut, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
@@ -217,6 +217,19 @@ export function openHoldWords(h: NonNullable<FinderEnd['hold']>): { title: strin
 	return h.recorded
 		? { title: 'A Hold Stays Open', why, next: `${look} The next run on these channels, here or from a stored model, holds until a person acknowledges it.` }
 		: { title: 'A Hold Stays Open and Could Not Be Recorded', why, next: `${look} The service cannot write its register of holds, so no Model Finder run is armed, no survey is taken again and nothing starts from a stored model. ${REGISTER_HELP}` };
+}
+
+const ENDED_BY: Record<FinderLeftOut['ended_by'], string> = { abort: 'Aborted', stop: 'Stopped', protection: "Ended by a protection of the run", record: 'Stopped because the record could not be kept', fault: 'Ended by a fault' };
+
+/** What the end of a run broke off, as facts: which, who ended it, how long it was driven and its highest reading. */
+export function leftOutFacts(o: FinderLeftOut, name: (channel: number) => string): [string, string][] {
+	const out: [string, string][] = [
+		['What', o.burst === null ? FINDER_PART_WORDS[o.part] : `Burst ${o.burst}, ${shortLevel(o.asked_db ?? 0)}`],
+		['Ended', `${ENDED_BY[o.ended_by]}${o.by ? ` by ${o.by}` : ''}`],
+		['Driven For', `${o.time_s.toFixed(1)} s`]
+	];
+	if (o.highest) out.push(['Nearest to a Cut', `${name(o.highest.channel)}, ${overWords(o.highest.over_db)} its limit at ${o.highest.hz.toFixed(0)} Hz`]);
+	return out;
 }
 
 /** What a release means for using the model; null when none was for an abrupt step. */

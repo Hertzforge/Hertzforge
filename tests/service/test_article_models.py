@@ -364,6 +364,30 @@ def test_a_climb_with_an_abrupt_change_says_so_and_who_let_it_go_on(validate):
     assert smooth['climb']['ended'] == 'refused'
 
 
+def test_what_the_end_of_the_run_broke_off_is_left_out_and_said(validate):
+    said_so = 'Not finished, left out: the burst 6.0 dB under the ceiling. It was stopped by A after 3.2 s.'
+
+    def stopped(header, notes=('Went on', said_so)):
+        climb = header['climb']
+        climb['ended'] = 'stopped'
+        (held,) = (burst for burst in climb['bursts'] if burst['outcome'] == 'held')
+        held['outcome'] = 'stopped'
+        climb['notes'] = list(notes)
+        header['surveys'].pop('closing_reading', None)
+        climb.pop('closing_state', None)
+
+    model = climbed(stopped)
+    said = article_models.summary(model)
+    validate(said, 'articleModelSummary')
+    assert said['climb']['left_out'] == [said_so] and said['climb']['notes'] == ['Went on']
+    cut = [row['what'] for row in reading.exposure(model)['rows'] if row.get('left_out')]
+    assert cut == ['burst', 'closing']
+    # a maker that noted nothing: the burst is named all the same
+    (bare,) = article_models.summary(climbed(lambda h: stopped(h, ['Went on'])))['climb']['left_out']
+    assert bare.startswith('Not finished, left out: the burst asked for ')
+    assert not any('left_out' in row for row in reading.exposure(climbed())['rows'])
+
+
 def test_a_climbs_exposure_counts_each_closing_survey_and_each_burst_that_was_cut():
     def again(header):
         header['climb']['exposure'].append({'part': 'closing_survey', 'time_s': 4.125,

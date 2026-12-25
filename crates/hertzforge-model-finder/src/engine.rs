@@ -946,7 +946,8 @@ impl ModelFinder {
         self.player.as_mut().ok_or_else(closed)
     }
 
-    fn note(&mut self, words: impl Into<String>) {
+    /// Keep `words` with the run, and with the model it stores.
+    pub fn note(&mut self, words: impl Into<String>) {
         self.notes.push(words.into());
     }
 

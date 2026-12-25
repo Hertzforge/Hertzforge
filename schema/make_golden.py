@@ -7527,7 +7527,7 @@ MODEL_FINDER_FAILED = {
                        "or the station's delay longer than can be found. Check the wiring and the "
                        'sensitivities, or raise the survey.',
             'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None,
-            'part': 'opening_survey_1', 'hold': None},
+            'part': 'opening_survey_1', 'hold': None, 'left_out': None},
 }
 
 _MF_GAUGE_FELL = 'Control gauge 1 read 20 dB under what the levels before predict.'
@@ -7605,7 +7605,7 @@ MODEL_FINDER_FINISHED = {
     'end': {'outcome': 'climb_ended', 'reason': 'ended_at_hold',
             'message': 'The climb was ended at a hold.',
             'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
-            'stopped_at': None, 'part': 'closing_survey', 'hold': None},
+            'stopped_at': None, 'part': 'closing_survey', 'hold': None, 'left_out': None},
 }
 
 #: The run a fallen control gauge held, once a person let it go on to its closing survey.
@@ -7639,6 +7639,32 @@ MODEL_FINDER_HOLD_OPEN = {
                        'can be, and a person has acknowledged it.',
             'part': 'climb',
             'hold': {'what': 'burst_over_limit', 'part': 'climb', 'recorded': False}},
+}
+
+_MF_BROKEN_OFF = {
+    **MODEL_FINDER_HELD['bursts'][1], 'verdict': None, 'headroom': [], 'time_s': 3.25,
+    'outcome': {'what': 'stopped', 'worst': None,
+                'message': 'It was aborted by Shell after 3.2 s, before its level was measured. The '
+                           'level is not in the model.'},
+    'highest': {'over_db': -4.0, 'channel': 1, 'hz': 143.0, 'frames': 1, 'stage_db': 0.0},
+    'controls': [{**c, 'measured_rms': None, 'error_rms_db': None, 'largest_error_db': None,
+                  'largest_error_hz': None} for c in MODEL_FINDER_HELD['bursts'][1]['controls']],
+}
+
+#: A run a person aborted inside its second burst: what it broke off is left out and named.
+MODEL_FINDER_ABORTED = {
+    **MODEL_FINDER_HOLD_OPEN, 'bursts': [MODEL_FINDER_HELD['bursts'][0], _MF_BROKEN_OFF],
+    'resonances': MODEL_FINDER_GAUGE_HELD['resonances'],
+    'model': None, 'model_problem': 'An aborted run stores no model.',
+    'end': {'outcome': 'aborted', 'reason': None, 'message': 'Aborted by Shell. The drives are at zero.',
+            'emergency_stop': True, 'by': 'Shell', 'at_unix': _MF_START + 131,
+            'stopped_at': {'samples': 256, 'of': 4096}, 'part': 'climb', 'hold': None,
+            'left_out': {'part': 'climb', 'burst': 2, 'asked_db': _MF_BROKEN_OFF['asked_db'],
+                         'time_s': 3.25, 'highest': _MF_BROKEN_OFF['highest'],
+                         'ended_by': 'abort', 'by': 'Shell',
+                         'message': 'Not finished, left out: the burst 3.0 dB under the ceiling. It '
+                                    'was aborted by Shell after 3.2 s of drive. The reading nearest '
+                                    'to a cut was gauge 1, 4.0 dB under its limit at 143.00 Hz.'}},
 }
 
 _MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0, 'stage_db': 0.0,
@@ -7781,6 +7807,9 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_hold_open': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 433, 'data': MODEL_FINDER_HOLD_OPEN,
+    },
+    'event_model_finder_aborted': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 434, 'data': MODEL_FINDER_ABORTED,
     },
     'response_error_model_finder_hold_not_recorded': {
         'type': 'response', 'id': 235,

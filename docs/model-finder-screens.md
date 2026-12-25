@@ -183,6 +183,11 @@ project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open
 the run itself. When no model was stored the card gives the reason and still names the article. An
 aborted run stores none, and the card says how far into its frame the drives stopped.
 
+A stop, an abort, a protection or a fault breaks off whatever is playing. The card then says **Not Finished, Left Out**: which burst or
+survey it was, who or what ended it, how long it was driven, and for a burst the reading nearest to a cut. It counts in the time and the
+exposure and gives no reading, because the drives came down in it. In Steps that burst has the tag **Left Out**, and a survey says "Not
+finished, left out" and not "Not measured". The page and the report of a model stored after a stop say the same.
+
 **Report** on the model's page makes a report of the model, to print or save. So does **The recorded
 run's test** in Report, when the project holds a Model Finder run.
 
@@ -247,10 +252,11 @@ change. Its page and its report show the same readings once you press Show the M
 ### When a Hold Cannot Be Recorded
 
 The control service keeps every open hold in a register, in the folder `model_holds` of its data folder (under `simulate` there, with the simulator). While it cannot
-write there, Arm, a hold's release and Survey Again are refused as **The Register of Holds Cannot Be Written**, since a hold that is not kept would not be met.
+write there, Arm, Start, a hold's release and Survey Again are refused as **The Register of Holds Cannot Be Written**, since a hold that is not kept would not be met.
+So is a start from a stored model in MIMO Random, in Step or at a level. Nothing is played by a request that is refused, and an armed run stays armed: press Start again once the folder can be written.
 A run that raised a hold then ends with **A Hold Stays Open and Could Not Be Recorded**. Check that the disk is there and has
-room, and that the folder may be written. Leave the control service running until then: it writes the hold as soon as it
-can, and loses it when it is closed before.
+room, and that the folder may be written. Leave the control service running until then: it tries to write the hold every
+two seconds, and loses it when it is closed before.
 
 ## What the Screens Do Not Do
 
