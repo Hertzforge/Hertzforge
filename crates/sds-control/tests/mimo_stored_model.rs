@@ -3085,7 +3085,7 @@ async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test() {
 /// The check after a run on a drifted article keeps its burst beside the model, and the next
 /// run starts from that and is still judged by the first measurement too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it() {
+async fn a_refresh_is_kept_beside_the_model_and_the_next_run_starts_from_it() {
     let b = Bench::new("drift");
     let plain = || softening(StandardPlant::Modal4x4.build());
     let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
