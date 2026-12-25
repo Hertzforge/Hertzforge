@@ -192,7 +192,9 @@ impl Test {
         } else {
             format!(
                 "This test identifies in about {own:.0} s, and the check burst that takes its \
-                 place in step takes about {burst:.0} s."
+                 place in step takes about {burst:.0} s. What step is for is a verdict on the test \
+                 article before the test: the run also holds for the check, so it may start no \
+                 sooner."
             )
         };
         json!({"identification_s": own, "check_burst_s": burst,

@@ -138,11 +138,13 @@ once one is previewed, the Identification section warns where the drive is set w
 identification answers above the test at full level, in rms or in peak, and by how much.
 
 **The check burst** plays the identification's band-limited random, also in a test that identifies
-with a chirp. It is never louder than the identification, in rms and in peak, the drive the model was
-measured with, the limit on the drive, or the test: the stored model says how large the response will
+with a chirp. It is planned to be no louder than the identification, in rms and in peak, the drive the
+model was measured with, the limit on the drive, or the test's peak: the stored model says how large the response will
 be, and its peak is held to the largest value of the reference at full level, at the control and at
-every channel with a limit. A TWR reference is short and noise is not, so at the same peak the
-burst's rms can be above the test's, and it is far longer than a play. The load and the card say so
+every channel with a limit. **The cap is on the peak, not on the rms or the length.** A TWR reference is short
+and noise is not, so at the same peak the burst's rms can be above the test's, and it is far longer than
+a play. The table below has the figures of one test. An article that has changed can answer louder than
+the model says, up to where the burst is ended. The load and the card say so
 before it is played: its rms and peak, both against the test in dB, how long it takes, and how many
 plays of the test it is in rms squared times seconds. Each of its four plays (three steps and the recording) is one start and one stop of the
 station, so each measures the output lag again. A TWR drive has to be right in time, and a model has
@@ -184,11 +186,27 @@ check after the test before, and it is spent either way.
 | From scratch | 4.25 s | 4.25 s | 0.111 V | 2.07 % | 1.37 % | 1.35 % |
 | Step | 53.75 s | 1.00 s | 0.111 V | 1.51 % | 1.39 % | 1.36 % |
 
-The percentages are each play's rms error. **A model costs a single TWR test time:** the check burst
-takes about 53 s where this test's own identification takes 4 s. What it offers is a first drive from a model
-that was checked against the structure. The drive is as good as an identification's, not better: the
-difference on the first play is the structure still ringing, as the reference starts, from the
-excitation that came before. These are simulator figures; no hardware has run it.
+The percentages are each play's rms error. The drive is as good as an identification's here, not
+better: the difference on the first play is the structure still ringing, as the reference starts, from
+the excitation that came before.
+
+**A model costs a single TWR test time**, about 50 s here. What it gives is a verdict on the article
+before the test, and a first drive from a model that was checked against the structure. This is how
+hard each drives the article, at the control:
+
+| What Plays | rms | Peak | For | rms Squared Times Seconds |
+|---|---|---|---|---|
+| One play of the test at full level | 0.081 g | 0.689 g | 1 s of record, 2.25 s in all | 0.0065 g²s |
+| The check burst, as planned from the model | 0.120 g | 0.689 g | 53 s, 44 s of it at this level | 0.65 g²s, as much as 99 plays |
+| The test's own identification, as measured | 0.503 g | 2.18 g | 4.25 s | 1.07 g²s, as much as 165 plays |
+
+So the burst stands at the test's peak, 3.5 dB over its rms, and drives for 53 s where a play takes 2.25 s.
+Against the identification it is the gentler one, 12.4 dB lower in rms, 10.0 dB lower in peak and about
+0.6 times in rms squared times seconds, and it lasts 12 times as long. Compare plays only the
+identification. Another setup has other figures: the identification's drive is set in volts, and the
+card gives the burst and the identification against the test before either is played. These are
+simulator figures; no hardware has run them. The other modules' are in [random.md](random.md), "What a
+Start From a Model Costs".
 
 ## Control
 

@@ -177,16 +177,18 @@ either way.
 
 | Start | To Full Level, With the Burst | Without It | Floor Error at Full Level | Error Over the Floor's Lines, rms | Tone Error |
 |---|---|---|---|---|---|
-| From scratch | 99 s | 99 s | 0.01 dB | 0.46 dB | 0.06 dB |
-| Step | 130 s | 73 s | -0.02 dB | 0.45 dB | 0.09 dB |
-| Start at Level | 102 s | 44 s | 0.00 dB | 0.42 dB | -0.12 dB |
+| From scratch | 99 s | 99 s | 0.02 dB | 0.45 dB | 0.29 dB |
+| Step | 130 s | 73 s | -0.02 dB | 0.45 dB | -0.10 dB |
+| Start at Level | 102 s | 44 s | 0.01 dB | 0.44 dB | 0.15 dB |
 
-**A single test saves no time.** Its own identification is shorter than the check burst, which records
-for 40 s whatever the test, so Step costs about 30 s and Start at Level wins that back from the
-schedule. A model pays in a series, or when the identification or the schedule below full level is
-longer than in this test. The errors are read from the last live frame at full level, and
-differences this small are the estimate's own scatter. These are simulator figures; no hardware has
-run it.
+**A single test starts no sooner.** The check burst takes 57 s where this test's own identification
+takes 26 s, so Step comes 31 s later, and Start at Level wins about that back by leaving out the lower
+levels. Nor is the article driven less by the check: the burst plays at the identification's level, for
+more than twice as long. It is planned at 0.146 g rms with a peak of 0.835 g at the control nearest to
+the test, 19.6 dB under the floor's 1.39 g rms and 7.96 g at full level. What the model gives is a
+verdict on the article before the test. The errors are read from the last live frame at full level,
+and differences this small are the estimate's own scatter. These are simulator figures; no hardware
+has run them. The other modules' are in [random.md](random.md), "What a Start From a Model Costs".
 
 ## Control
 

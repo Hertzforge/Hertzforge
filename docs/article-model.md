@@ -979,7 +979,8 @@ model has not been checked and has no verdict, which a reader does not take for 
 
 ### Refreshes
 
-A check after a test may find that the article has drifted a little. The burst is then kept as a
+A check after a test may read a small difference, called a drift. It does not say whether the difference
+lasts or the article is still recovering from the test. The burst is then kept as a
 **refresh**: a model of its own in the folder `<model>-after-<run_uid>`, with `made_by` `refreshed`
 and the hash of the model that was measured in `parent_model`, never that of another refresh. The
 `burst_refresh` entry in the ledger of the measured model names it. The measured model and its levels

@@ -76,7 +76,7 @@ would answer now, and changes nothing.
 |---|---|
 | Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run. One gauge that disagrees by itself does, before the run drives: the identification was measured through it. A person goes on with a name and a reason, as past any other hold; an agent's Proceed does not. |
 | Step | Uses the model in place of the identification. The schedule is the test's own. |
-| Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
+| Start at Level | Uses the model, and leaves out the lower levels. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
 
 A load that names no mode gets Step, or Compare where the check burst drives the article for longer
 than the test's own identification does. The load and the preview give both times. Step is then a
@@ -99,10 +99,11 @@ measures it coherent, as after an identification.
 ### The Check
 
 Before it uses the model the run holds, with nothing driven. `random.model.check` plays the check
-burst: the identification's own noise. It is never louder than the identification, the drive the
-model was measured with, the limit on the drive, or the test: the stored model says how large the
-response will be, and its peak is held to the test's own at full level, on every control and limit
-channel. The load says its level before it is played, in rms and peak and in dB against the test, and
+burst: the identification's own noise. It is planned to be no louder than the identification, the
+drive the model was measured with, the limit on the drive, or the test: the stored model says how
+large the response will be, and its peak is held to the test's own at full level, on every control and
+limit channel. The cap is on the peak and rests on the model: an article that has changed can answer
+louder, up to where the burst is ended. The load says its level before it is played, in rms and peak and in dB against the test, and
 how long it takes. The burst rises to that in three steps, 20 dB below, 10 dB below and there, and
 then records for 40 s. A response more than 10 dB over the model's prediction at a step ends the
 burst before the next. Every protection of an identification applies, and Stop and Abort end the
@@ -178,6 +179,10 @@ stays complete.
 | A small drift from the model | The burst is kept beside the model as its refresh, and the ledger names it. The model is never changed. Go on loading the model: the next test starts from its newest refresh |
 | A change from the model, or since the check before the test | It is recorded as a hold, and the next run that uses the model waits for a person |
 
+This check reports a difference and its size. It cannot tell a change that lasts from one the article
+is still recovering from in the minutes after a test. When that matters, check again later, before the
+next test.
+
 A refresh holds the test's own band at the check's level and nothing else. A test that asks for
 other lines or channels starts from an older refresh that has them, or from the model.
 
@@ -197,26 +202,47 @@ driven the station since. Otherwise it is refused, and a burst is asked for. The
 ledger name the entry it relied on. The five minutes are a limit on what can happen unseen: the
 program cannot tell that somebody touched the article.
 
-### What It Saves
+### What a Start From a Model Costs
 
-On the simulator, a structure with resonances that soften as it responds, one shaker and two controls
-was run from scratch and on a model stored from an earlier run of the same structure. The test had
-671 lines from 160 to 1500 Hz, an identification of ten control loops, a control loop of 8 s, and
-levels of -12, -9, -6 and -3 dB held for 8 s each before full level. The times are the station's own,
-to the nearest control loop, and leave out the time a run waited for a person. They are given with the
-check burst, 64 s with its steps, and without it: in a series the burst is the check after the test
-before, and it is spent either way.
+A stored model does not make a test start sooner in general. The check burst records for 40 s and
+takes about a minute with its steps, whatever the test, and many identifications are shorter. What a
+model gives is knowing before the test whether the article still answers as it did. Whether the
+article is driven less depends on the module and the test, as measured here:
+
+| Module, Simulator | Own Identification | Check Burst | Burst Against the Test at Full Level, rms and Peak | To the Start of the Test, Own | Step | Start at Level |
+|---|---|---|---|---|---|---|
+| Random | 112 s | 64 s | -19.7 dB, -19.7 dB | 200 s | 152 s | 104 s |
+| Mixed Mode | 26 s | 57 s | -19.6 dB, -19.6 dB | 99 s | 130 s | 102 s |
+| TWR | 4 s | 53 s | +3.5 dB, 0.0 dB | 4.25 s | 53.75 s | Not offered |
+| MIMO Random | 58 s | 54 s | -19.3 dB, -19.3 dB | 103.5 s | 108 s | 76.5 s |
+
+The start of the test is full level, and in TWR the first play. Each row is one test on a simulated
+structure, and the times leave out what the run waited for a person. On hardware the one measurement
+is MIMO Random on an electrical loopback bench, with a build that let it play from a model: the burst
+took 44.8 s against an identification of about 7 s, and full level came 36 to 39 s later than from the
+test's own identification.
+
+In a series the check after one test can stand for the one before the next. The burst is then played
+at the end of a test and not at the start of the next. That moves the time and does not remove it.
+
+**Random's own figures.** On the simulator, a structure with resonances that soften as it responds,
+one shaker and two controls was run from scratch and on a model stored from an earlier run of the
+same structure. The test had 671 lines from 160 to 1500 Hz, an identification of ten control loops, a
+control loop of 8 s, and levels of -12, -9, -6 and -3 dB held for 8 s each before full level.
 
 | Start | To Full Level, With the Burst | Without It | Overall Control Error at Full Level | Error Over the Lines, rms |
 |---|---|---|---|---|
 | From scratch | 200 s | 200 s | -0.03 dB | 0.41 dB |
-| Step | 152 s | 88 s | 0.02 dB | 0.43 dB |
+| Step | 152 s | 88 s | 0.02 dB | 0.38 dB |
 | Start at Level | 104 s | 40 s | -0.02 dB | 0.40 dB |
 
-The errors are read from the last live frame at full level, and differences this small are the
-estimate's own scatter. The time saved is a matter of the test: a shorter identification or schedule
-leaves less to save, and the check burst takes its 40 s whatever they are. These are simulator
-figures; no hardware has run it.
+This identification is long, so here the start from the model is the shorter one. A shorter
+identification turns that round, as in Mixed Mode. The burst is planned at 0.143 g rms with a peak of
+0.824 g at the control nearest to the test, against 1.39 g rms and 7.96 g for the test at full level,
+for 64 s. The identification it stands in for plays at about that level, 20 dB below full level, for
+112 s. Start at Level also leaves out the time at the lower levels. The errors are read from the last
+live frame at full level, and differences this small are the estimate's own scatter. These are
+simulator figures; no hardware has run them.
 
 ### What Is Not Built
 

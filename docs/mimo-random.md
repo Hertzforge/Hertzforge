@@ -682,7 +682,7 @@ showed, in one of three modes. A folder that has changed since the preview is re
 |---|---|
 | Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. It holds for a person when one gauge disagrees with the rest. |
 | Step | Uses the model in place of the identification. The schedule is the setup's own. |
-| Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
+| Start at Level | Uses the model, and leaves out the lower levels. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
 
 Start at Level is only for the same unit on a setup nobody has touched since the model was
 measured, and somebody has to say so, with a reason. On another unit, or a setup that was taken
@@ -712,9 +712,10 @@ After a run that identified, Store as a Model on the Run view opens the form on 
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the check:
 every drive plays independent low-level random noise for 40 s at the identification level, 20 dB below
 full level when the setup does not say otherwise, and the response to each drive is compared with the
-model. The burst is never louder than the identification, the drives the model was measured with, the
-limits on the drives, or the test itself: the model says how large each response will be, and its peak
-is held to the test's own at full level. Before it is played the load and the card say its rms and
+model. The burst is planned to be no louder than the identification, the drives the model was measured
+with, the limits on the drives, or the test itself: the model says how large each response will be, and
+its peak is held to the test's own at full level. An article that has changed can answer louder, up to
+where the burst is ended. Before it is played the load and the card say its rms and
 peak, in volts for each drive and in dB against the test for each gauge, what set its level, and how
 long it takes on this station. A station that holds more than a loop of drive takes longer, since each
 step is waited for: 108 s on one with a long delay, against 54 s. A response far above the model's prediction ends the burst early: more than 10 dB over the
@@ -838,6 +839,18 @@ then kept beside the model as its refresh, which the next run starts from, and e
 read against the measurement and the refresh both. A change is recorded as a hold, and the next run on
 the setup that would use a model waits for a person ([random.md](random.md), "The Check After the
 Run").
+
+**What a start costs.** A stored model does not make this test start sooner in general. On the simulator,
+a test of four drives and four controls with levels of -12, -9, -6 and -3 dB below full level took
+103.5 s to full level from its own identification, 108 s in Step and 76.5 s in Start at Level, not
+counting what the run waited for a person. Start at Level is shorter there because it leaves out the
+lower levels. The burst took 54 s against 58 s for the identification, planned at 0.281 g rms with a
+peak of 1.61 g at the control nearest to the test, 19.3 dB under it. On an electrical loopback bench,
+with a build that let the run play from a model, the burst took 44.8 s against an identification of
+about 7 s: full level came after 23.6 to 23.9 s from scratch, 63.0 to 63.1 s in Step and 59.8 s in Start
+at Level. The worst control error was the same to 0.003 dB. So the start from the model took
+36 to 39 s longer there. What it gave was a verdict on the setup before the test. The other modules' figures are in
+[random.md](random.md), "What a Start From a Model Costs".
 
 **What is not built.** On another unit or a re-mounted setup, the levels of the run's schedule are not
 compared step by step with the levels stored in the model. The check burst is the only comparison,
