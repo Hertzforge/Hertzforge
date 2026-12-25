@@ -54,6 +54,8 @@ PATTERNS = {
     'gauge_missing': 'A gauge is missing', 'gauge_saturated': 'A gauge clipped',
     'coherence_lost': 'Coherence was lost',
     'gauge_not_judged': 'A gauge could be judged on too few lines',
+    'over_prediction': 'A gauge read far over what the model predicts, so the burst was ended: that '
+                       'gauge or its setup',
     'unsorted': 'The change fits none of the known patterns'}
 
 #: how a model was made
