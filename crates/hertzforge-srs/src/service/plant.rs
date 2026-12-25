@@ -207,14 +207,19 @@ pub trait PulsePlant {
     /// PARK the plant: stop the device task and unreserve it, leaving the plant
     /// re-armable by the next [`Self::fire`]. The clean-stop teardown
     /// ("complete the current pulse, cancel at the next inter-pulse boundary,
-    /// park"), and what entering the review hold runs so nothing stays
-    /// reserved-and-running through a minutes-long operator pause.
+    /// park").
     ///
     /// Returns the underlying failure rather than swallowing it: a teardown that
     /// fails silently is the same class of defect as a driver warning collected
     /// where nobody can read it. Callers on a terminal path LOG it and continue -
     /// a failed park must never block reaching a safe state.
     fn stop(&mut self) -> Result<(), String>;
+
+    /// Park the plant for a hold the run goes on from ([`Backend::pause`]), so nothing
+    /// stays reserved and running through a minutes-long operator pause.
+    fn pause(&mut self) -> Result<(), String> {
+        self.stop()
+    }
 
     /// EMERGENCY teardown: taper and kill the task now. The abort path.
     ///
@@ -285,6 +290,15 @@ impl FirePath {
     pub fn stop(&mut self) -> Result<(), String> {
         match self {
             FirePath::Host(p) => p.stop(),
+            FirePath::Delegated(_) => Ok(()),
+        }
+    }
+
+    /// Park the fire path for a hold. A no-op on Path A, same reason as
+    /// [`Self::stop`].
+    pub fn pause(&mut self) -> Result<(), String> {
+        match self {
+            FirePath::Host(p) => p.pause(),
             FirePath::Delegated(_) => Ok(()),
         }
     }
@@ -673,7 +687,7 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
         // taper starts from 0.0 and is a measured no-op here - the park is the
         // unreserve, not the ramp.
         self.backend
-            .stop()
+            .pause()
             .map_err(|e| PlantError::Failed(e.to_string()))?;
         self.armed = false;
 
@@ -686,6 +700,11 @@ impl<B: Backend> PulsePlant for HalPulsePlant<B> {
     fn stop(&mut self) -> Result<(), String> {
         self.armed = false;
         self.backend.stop().map_err(|e| e.to_string())
+    }
+
+    fn pause(&mut self) -> Result<(), String> {
+        self.armed = false;
+        self.backend.pause().map(drop).map_err(|e| e.to_string())
     }
 
     fn emergency_stop(&mut self) -> Result<(), String> {

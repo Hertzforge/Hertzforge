@@ -286,13 +286,13 @@ fn the_uncompensated_loop_overdrives_and_the_compensated_one_does_not() {
     );
 }
 
-/// The clamp on an implausible lag. A lag longer than a second is a broken
+/// The clamp on an implausible lag. A lag longer than four seconds is a broken
 /// measurement, and compensating against one would beat the reference off the
 /// signal as badly as not compensating at all - so it is clamped, not trusted.
 #[test]
 fn an_implausible_lag_is_clamped_rather_than_trusted() {
     // 10 s of frames at 51.2 kHz. Construction must not panic or allocate a
-    // half-gigabyte ring; the clamp caps it at one second.
+    // half-gigabyte ring; the clamp caps it at four seconds.
     let b = build(
         SchedulerBuild::Dwell(
             DwellRun::new(DwellPlan {
@@ -305,8 +305,72 @@ fn an_implausible_lag_is_clamped_rather_than_trusted() {
         10 * FS as usize,
     );
     let (mut step, _h) = SineProcessStep::new(b);
+    assert_eq!(step.tracking_lag_frames(), 4 * FS as usize);
     let input = vec![0.0f32; BLOCK_FRAMES];
     let mut out = Vec::new();
     step.process(&input, BLOCK_FRAMES, &mut out);
     assert_eq!(out.len(), BLOCK_FRAMES);
+}
+
+/// A dwell on a station that holds 1.3 s of drive, whose plant answers `gain` times what it
+/// is sent, read through a filter `tracking_hz` wide. The drive scale after each block.
+fn dwell_on_held_drive(told: bool, gain: f32, tracking_hz: f64) -> Vec<f64> {
+    let lag = (1.3 * FS) as usize;
+    let (mut step, _h) = SineProcessStep::new(StepBuild {
+        tracking_bw: BandwidthMode::FixedHz(tracking_hz),
+        ..dwell_build(lag)
+    });
+    if told {
+        step.allow_for_unheard_drive();
+    }
+    let (mut sent, mut out): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+    let mut scales = Vec::new();
+    for _ in 0..500 {
+        let input: Vec<f32> = (sent.len()..sent.len() + BLOCK_FRAMES)
+            .map(|k| k.checked_sub(lag).map_or(0.0, |k| gain * sent[k]))
+            .collect();
+        step.process(&input, BLOCK_FRAMES, &mut out);
+        sent.extend(&out);
+        scales.push(step.drive_scale());
+    }
+    scales
+}
+
+/// The identified plant is 2 dB off, so the loop has a correction to make, and hears what it
+/// did 1.3 s later. Told so, it makes it once. Not told, it makes it again on every tick
+/// until the first is heard, and the level swings.
+///
+/// RED-MUTATION: hand the law `measured` in place of `reading_to_come`, and this reds.
+#[test]
+fn a_correction_not_heard_yet_is_not_made_again() {
+    let gain = 10f32.powf(2.0 / 20.0);
+    let wanted = 1.0 / f64::from(gain);
+    let off = |scale: &f64| 20.0 * (scale / wanted).log10();
+    let told = dwell_on_held_drive(true, gain, 10.0);
+    let lowest = told.iter().map(off).fold(f64::MAX, f64::min);
+    assert!(lowest > -0.3, "it went {lowest} dB past the level");
+    for s in &told[250..] {
+        assert!(off(s).abs() < 0.1, "{} dB", off(s));
+    }
+    let untold = dwell_on_held_drive(false, gain, 10.0);
+    let lowest = untold.iter().map(off).fold(f64::MAX, f64::min);
+    assert!(
+        lowest < -3.0,
+        "the delay is not one that matters: {lowest} dB"
+    );
+}
+
+/// The first of the run is heard 1.3 s in, and through a narrow filter it takes most of
+/// another second to come up. A response half heard is not a level to raise.
+///
+/// RED-MUTATION: leave `jump_hold_remaining` as it was in `allow_for_unheard_drive`, and
+/// this reds.
+#[test]
+fn the_drive_holds_until_the_first_of_it_is_heard_in_full() {
+    let scales = dwell_on_held_drive(true, 1.0, 1.0);
+    let highest = scales.iter().copied().fold(0.0, f64::max);
+    assert!(
+        highest < 1.02,
+        "raised to {highest} on a plant that is right"
+    );
 }

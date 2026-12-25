@@ -66,8 +66,14 @@ enum Phase {
     /// Set up and taking samples.
     Ready,
     Playing,
+    /// The run's drive ended at zero and it wrote no more. Silence until it stops.
+    Resting,
     /// What is queued is played, its taper last, and then silence.
     Ending,
+    /// The same, but the modules are not told to stop: the next run goes on from here.
+    Pausing,
+    /// Silence between two runs. What the next one writes waits for its start.
+    Paused,
     Aborting,
 }
 
@@ -94,6 +100,8 @@ struct Feed {
     /// then or later, by up to `late` frames.
     from: Option<u64>,
     late: u64,
+    /// The sample the run began with. Not 0 after a pause.
+    run_at: u64,
     /// The input frame that is due.
     clock: u64,
     /// The frame after the taper's last.
@@ -143,6 +151,7 @@ impl Output {
                 sent: 0,
                 from: None,
                 late: 0,
+                run_at: 0,
                 clock: 0,
                 ends_at: None,
                 stop_asked: false,
@@ -226,7 +235,7 @@ impl Output {
         f.phase = Phase::Ready;
         f.lines = sockets.into_iter().map(line).collect();
         f.queue.clear();
-        (f.sent, f.from, f.late) = (0, None, 0);
+        (f.sent, f.from, f.late, f.run_at) = (0, None, 0, 0);
         (f.ends_at, f.stop_asked) = (None, false);
         f.on.fill(true);
         f.refused.fill(None);
@@ -283,6 +292,25 @@ impl Output {
         Ok(())
     }
 
+    /// Go on after a pause with what was written since, made up to the lookahead with
+    /// silence. The input frame at which its first sample is due, counted as
+    /// [`Self::starting`] counts it. The modules never stopped, so what is heard is as late
+    /// after that frame as it was in the run before, to the sample.
+    pub fn resume(&self) -> Result<u64, String> {
+        let mut f = self.lock();
+        let (Phase::Paused, Some(from)) = (f.phase, f.from) else {
+            return Err("it was stopped between two runs".into());
+        };
+        let more = self.lookahead.saturating_sub(self.queued(&f)) * self.outputs.len();
+        if more > 0 {
+            f.queue.extend(std::iter::repeat_n(0.0, more));
+            f.lines.iter_mut().for_each(|l| l.last_queued = 0.0);
+        }
+        f.run_at = f.sent;
+        f.phase = Phase::Playing;
+        Ok(from + f.run_at)
+    }
+
     // ------------------------------------------------ the run's thread
 
     /// Frames that wait here.
@@ -294,12 +322,19 @@ impl Output {
     pub fn free(&self) -> usize {
         let f = self.lock();
         match f.phase {
+            Phase::Paused => self.limit.saturating_sub(self.queued(&f)),
             Phase::Ready | Phase::Playing => {
-                let there = f.sent.saturating_sub(played(&f)) as usize;
+                let there = f.sent.saturating_sub(played(&f).max(f.run_at)) as usize;
                 self.limit.saturating_sub(self.queued(&f) + there)
             }
             _ => 0,
         }
+    }
+
+    /// Whether the drive ended at zero and its silence has begun. What is written now would
+    /// come out later than the run counts it.
+    pub fn rested(&self) -> bool {
+        self.lock().phase == Phase::Resting
     }
 
     /// Queue as many frames of `drive` as there is room for, in volts. The count, and how
@@ -341,8 +376,13 @@ impl Output {
                 f.phase = Phase::Ending;
                 taper
             }
+            // On their way to zero.
+            Phase::Resting | Phase::Pausing => {
+                f.phase = Phase::Ending;
+                Vec::new()
+            }
             // Never started, so there is nothing to play out.
-            Phase::Ready => {
+            Phase::Ready | Phase::Paused => {
                 f.queue.clear();
                 f.phase = Phase::Ending;
                 self.ask_to_stop(&mut f);
@@ -350,6 +390,47 @@ impl Output {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Taper what is queued to zero and play silence after it, with the modules left on.
+    /// The taper, in frames. Nothing if no output is playing.
+    pub fn pause(&self) -> Option<Vec<f32>> {
+        let mut f = self.lock();
+        let taper = match f.phase {
+            Phase::Playing => self.taper(&f, |l| l.last_queued, STOP_TAPER_MS),
+            Phase::Resting => Vec::new(),
+            _ => return None,
+        };
+        f.queue.extend(&taper);
+        f.phase = Phase::Pausing;
+        Some(taper)
+    }
+
+    /// Wait until what was queued at the pause has been played. On memory, never on a
+    /// socket.
+    pub fn wait_paused(&self, limit: Duration) -> Result<(), String> {
+        let until = Instant::now() + limit;
+        let mut f = self.lock();
+        loop {
+            match f.phase {
+                Phase::Paused => return Ok(()),
+                Phase::Pausing => {}
+                _ => return Err("it was stopped".into()),
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("its last samples were not played in time".into());
+            }
+            f = self
+                .changed
+                .wait_timeout(f, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.lock().phase == Phase::Paused
     }
 
     /// Ask every module to stop at once, and end the samples with a taper from the last one
@@ -428,14 +509,24 @@ impl Output {
         f.clock = f.clock.max(clock);
         let played = played(f);
         while f.sent < played + LEAD {
-            if f.queue.is_empty() {
-                if matches!(f.phase, Phase::Ready | Phase::Playing) {
-                    break;
+            let silent = f.queue.is_empty() || f.phase == Phase::Paused;
+            if silent {
+                match f.phase {
+                    Phase::Ready => break,
+                    Phase::Playing if !rests(f, played) => break,
+                    Phase::Playing => f.phase = Phase::Resting,
+                    _ => {}
                 }
-                f.ends_at.get_or_insert(f.sent);
+                if f.phase != Phase::Paused {
+                    f.ends_at.get_or_insert(f.sent);
+                }
             }
             for (line, o) in f.lines.iter_mut().zip(&self.outputs) {
-                let next = f.queue.pop_front().unwrap_or(0.0);
+                let next = if silent {
+                    0.0
+                } else {
+                    f.queue.pop_front().unwrap_or(0.0)
+                };
                 line.last_sent = next;
                 if line.socket.is_some() {
                     let part = (f64::from(next) / o.shown.full_scale_v).clamp(-TOP, TOP);
@@ -461,8 +552,16 @@ impl Output {
             return Ok(());
         }
         sent?;
-        if f.phase == Phase::Ending && f.ends_at.is_some_and(|at| played >= at + f.late) {
-            self.ask_to_stop(f);
+        if f.ends_at.is_some_and(|at| played >= at + f.late) {
+            match f.phase {
+                Phase::Ending => self.ask_to_stop(f),
+                Phase::Pausing => {
+                    f.phase = Phase::Paused;
+                    f.ends_at = None;
+                    self.changed.notify_all();
+                }
+                _ => {}
+            }
         }
         if f.from.is_some() && handed(f) < played + LOW {
             return Err(if f.phase == Phase::Playing && f.queue.is_empty() {
@@ -530,6 +629,13 @@ impl Output {
 /// Frames played, or a few more: it counts from the start command.
 fn played(f: &Feed) -> u64 {
     f.from.map_or(0, |from| f.clock.saturating_sub(from))
+}
+
+/// Whether the drive is over rather than late: it is about to run out, and its last sample
+/// was zero on every output. A test that plays a record writes the last of it and then
+/// only reads, until the response is in.
+fn rests(f: &Feed, played: u64) -> bool {
+    f.from.is_some() && f.sent < played + LOW && f.lines.iter().all(|l| l.last_sent == 0.0)
 }
 
 /// Samples every connection that is still wanted has taken.

@@ -44,6 +44,7 @@ use hertzforge_shock_common::law_guard::{
     LawCall, LawCallRecord, LawFault, LawRecordRing, MissCounter, OutputRule,
 };
 use hertzforge_shock_common::LadderTick;
+use hertzforge_twr::player::measure_lag_xcorr;
 use hertzforge_twr::sysid::SysIdConfig;
 
 /// What the identification view shows: the plant on the identification's own
@@ -231,6 +232,27 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             )));
         }
 
+        // A station that holds the drive itself is heard late, by a time of its
+        // own at each run's start and the same at every play after it. Left in,
+        // the delay shifts the response inside the estimate's blocks, which
+        // lowers the coherence and the gain of a short one, and each drive is
+        // moved forward by it into the taper of its own quiet margin.
+        let late = match self.firer.delay_search_frames() {
+            0 => 0,
+            most => measure_lag_xcorr(&drive, &response, most.min(control.sysid.nfft / 2))
+                .map_or(0, |(l, _)| l),
+        };
+        if late > 0 {
+            self.firer.set_delay_frames(late);
+            self.log.push(EventKind::Note {
+                text: format!(
+                    "the output is heard {:.2} ms late; every pulse is read that much later",
+                    1e3 * late as f64 / fs
+                ),
+            });
+        }
+        let heard = drive.len() - late;
+
         // Estimate with no gate, then judge the coherence here, so a held
         // run still reports what it measured.
         let est = SysIdConfig {
@@ -238,7 +260,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             ..control.sysid.clone()
         };
         let measured = est
-            .estimate(&drive, &response, fs)
+            .estimate(&drive[..heard], &response[late..], fs)
             .map_err(|e| ServiceError::Fire(format!("identification: {e}")))?;
         let mut believed = measured.clone();
         if self.identification_scale_db != 0.0 {

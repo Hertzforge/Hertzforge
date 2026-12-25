@@ -808,6 +808,16 @@ impl SrsShockService {
         Ok(())
     }
 
+    /// Park the fire path for a review: the shots after it are heard as late as the
+    /// identification was, where the station can go on from here.
+    fn hold_plant(&mut self) {
+        if let Err(e) = self.path.pause() {
+            self.log.push(EventKind::Note {
+                text: format!("plant park (hold) reported: {e}"),
+            });
+        }
+    }
+
     /// Park the fire path on a clean terminal path. Best effort: a
     /// teardown that fails is LOGGED, never allowed to block reaching a terminal
     /// state.
@@ -1019,7 +1029,7 @@ impl SrsShockService {
                     .into(),
             });
             self.transition(RunState::AwaitingReview);
-            self.park_plant();
+            self.hold_plant();
             return Ok(());
         }
 
@@ -1042,7 +1052,7 @@ impl SrsShockService {
             // through one is what produced the `-200279` input overrun 11 ms after
             // Proceed on the Random side (2026-08-02). The cold-task shape makes
             // this free: the next fire re-arms and starts anyway.
-            self.park_plant();
+            self.hold_plant();
             return Ok(());
         }
         self.arm_drive()

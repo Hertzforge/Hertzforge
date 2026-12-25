@@ -1043,7 +1043,7 @@ impl<B: Backend> BackendReferencePlayer<B> {
             self.configured = false;
             self.backend.emergency_stop()
         } else {
-            self.backend.stop()
+            self.backend.pause().map(drop)
         };
         match played {
             Err(StreamError::Cancelled { .. }) if tripped.is_some() => {
@@ -1222,7 +1222,7 @@ const XCORR_MIN_WINDOW: usize = 64;
 /// `tests/measured_lag.rs`; the chirp is the one that would break a borrowed
 /// noise-only assumption, which is why it has its own test rather than a
 /// comment claiming it works.
-fn measure_lag_xcorr(drive: &[f64], raw: &[f64], max_lag: usize) -> Option<(usize, f64)> {
+pub fn measure_lag_xcorr(drive: &[f64], raw: &[f64], max_lag: usize) -> Option<(usize, f64)> {
     if drive.is_empty() || raw.len() <= max_lag {
         return None;
     }

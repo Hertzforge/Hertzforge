@@ -1419,7 +1419,7 @@ impl MimoRandomService {
         self.gap_input = None;
         self.heard();
         if let Some(p) = self.plant_loop.as_mut() {
-            p.suspend();
+            p.pause();
         }
     }
 

@@ -689,6 +689,19 @@ impl Default for FrameContext {
     }
 }
 
+/// The longest drive-to-response lag taken for one, seconds.
+const LONGEST_LAG_S: f64 = 4.0;
+
+/// The drive of the last ticks, on a station that plays it long after it is sent.
+struct UnheardDrive {
+    /// Each tick's drive scale and frequency, the oldest first: the one being heard now.
+    sent: std::collections::VecDeque<(f64, f64)>,
+    /// The lag, in ticks.
+    ticks: usize,
+    /// The frequency the drive in force was set at.
+    hz: f64,
+}
+
 /// The persistent sine control step. Owns the NCO, the tracking-filter
 /// bank, the THD bank, the servo, the blend law + feedforward, the notch
 /// governor, the scheduler + ladder, and the per-tick accumulators. Publishes
@@ -819,6 +832,9 @@ pub struct SineProcessStep {
     /// The drive scale actually applied this tick window (for the notch
     /// sensitivity ratio and the status).
     current_drive_scale: f64,
+    /// The drive sent and not heard yet, on a station that holds it for long
+    /// ([`Self::allow_for_unheard_drive`]).
+    unheard: Option<UnheardDrive>,
     /// Consecutive faulted control ticks (the servo-fault debounce).
     fault_streak: u32,
     /// Consecutive out-of-abort-band control ticks (the scalar-abort debounce).
@@ -1099,12 +1115,16 @@ impl SineProcessStep {
 
         let n_control = b.control_slots.len();
         let n_limit = b.limit_channels.len();
-        // A LAG LONGER THAN A SECOND IS NOT A LAG, it is a bad measurement, and
+        // A LAG LONGER THAN THIS IS NOT A LAG, it is a bad measurement, and
         // compensating against one would beat the reference off the signal by as
         // much as leaving it uncompensated. Clamp rather than trust; the sysID
-        // cross-correlation searches a bounded window anyway, so reaching this is
-        // a signal that something upstream is wrong, not a normal case.
-        let lag = b.tracking_lag_frames.min(b.fs_hz.max(1.0) as usize);
+        // cross-correlation searches a second past what the station holds, so
+        // reaching this is a signal that something upstream is wrong, not a
+        // normal case. A station that holds the drive itself has over a second
+        // of it at a low rate.
+        let lag = b
+            .tracking_lag_frames
+            .min((LONGEST_LAG_S * b.fs_hz.max(1.0)) as usize);
         let mut b = b;
         b.ladder.set_manual(matches!(b.run_mode, RunMode::Manual));
         let start_level_db = b.ladder.level_db();
@@ -1214,6 +1234,7 @@ impl SineProcessStep {
             bb_pub_buf: Vec::with_capacity(n_control),
             overload_pub_buf: Vec::with_capacity(n_control),
             current_drive_scale: b.start_level_scale,
+            unheard: None,
             fault_streak: 0,
             scalar_abort_streak: 0,
             settle_remaining: b.settle_ticks,
@@ -1341,6 +1362,75 @@ impl SineProcessStep {
 
     /// The station's output step, volts, from the backend
     /// (`hertzforge_hal::Backend::output_step_v`); `None` leaves it unknown.
+    /// The station holds the drive itself, for a large part of a second: the law is told
+    /// the reading the drive in force will give once it is heard
+    /// ([`Self::reading_to_come`]). Without it a servo corrects one error again on every
+    /// tick until the first correction is heard, and swings the level past its band.
+    ///
+    /// The drive holds until what the run plays first has been heard. The aborts arm when
+    /// they do on any other station.
+    pub fn allow_for_unheard_drive(&mut self) {
+        let dt = self.control_tick_frames as f64 / self.fs_hz;
+        let ticks = self
+            .tracking_lag_frames
+            .div_ceil(self.control_tick_frames.max(1));
+        let settling_s = self
+            .filters
+            .first()
+            .map_or(0.0, |t| t.settling_s(self.freq_hz()));
+        let heard = ticks as u32 + (settling_s / dt.max(1e-9)).ceil() as u32;
+        self.jump_hold_remaining = self.jump_hold_remaining.max(heard);
+        self.unheard = Some(UnheardDrive {
+            sent: std::collections::VecDeque::with_capacity(ticks + 1),
+            ticks,
+            hz: self.freq_hz(),
+        });
+    }
+
+    /// The drive whose response the inputs read now, and the frequency it was at: the drive
+    /// in force, unless the station holds it for long.
+    fn drive_heard(&self, f: f64) -> (f64, f64) {
+        self.unheard
+            .as_ref()
+            .and_then(|u| u.sent.front().copied())
+            .filter(|(drive, _)| *drive > 0.0)
+            .unwrap_or((self.current_drive_scale, f))
+    }
+
+    /// What the control channels will read once the drive in force is heard: what they read
+    /// now, times what the drive has changed by since the drive they are reading, times what
+    /// the identified gain changes by between the two frequencies. `measured` itself on a
+    /// station that does not hold the drive.
+    ///
+    /// Only the law is told this. What is shown, and what the aborts judge, is what was read.
+    fn reading_to_come(&self, f: f64, measured: f64) -> f64 {
+        if self.unheard.is_none() {
+            return measured;
+        }
+        let (drive, from) = self.drive_heard(f);
+        let gain_db = |hz: f64| {
+            let target = self.profile.target_accel_g_pk(hz).filter(|t| *t > 0.0)?;
+            Some(20.0 * target.log10() - self.feedforward.as_ref()?.ff_db(hz)?)
+        };
+        let gain = match (gain_db(from), gain_db(f)) {
+            (Some(then), Some(now)) => 10f64.powf((now - then) / 20.0),
+            _ => 1.0,
+        };
+        measured * gain * self.current_drive_scale / drive
+    }
+
+    /// Keep the drive in force, which the tick before this one set, as sent.
+    fn note_drive_sent(&mut self, f: f64) {
+        let drive = self.current_drive_scale;
+        if let Some(u) = self.unheard.as_mut() {
+            u.sent.push_back((drive, u.hz));
+            u.hz = f;
+            while u.sent.len() > u.ticks.max(1) {
+                u.sent.pop_front();
+            }
+        }
+    }
+
     pub fn set_output_step_v(&mut self, step: Option<f64>) {
         self.output_step_v = step.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
     }
@@ -2165,6 +2255,7 @@ impl SineProcessStep {
 
         // 4. Composite the control channels' tracked amplitudes.
         let measured = self.control_composite();
+        self.note_drive_sent(f);
 
         // 5. The target at this frequency and level, which the law controls to.
         let rung_scale = 10f64.powf(self.ladder.level_db() / 20.0);
@@ -2191,8 +2282,9 @@ impl SineProcessStep {
         } else {
             LawRecord::hold_code(hold)
         };
+        let to_come = self.reading_to_come(f, measured);
         let mut requested =
-            self.law_decision(f, dt, target_g, measured, (hold, hold_code), settling);
+            self.law_decision(f, dt, target_g, to_come, (hold, hold_code), settling);
         if self.law_stopped && self.ramping_down {
             // The law's misses (or its divergence) took the controlled stop on
             // this tick: nothing below runs on a drive the law no longer owns.
@@ -2574,7 +2666,7 @@ impl SineProcessStep {
                 sysid_h_mag: sysid_h,
             }
         }));
-        let scale = self.current_drive_scale;
+        let (scale, _) = self.drive_heard(f);
         let ceiling = {
             let gov = self.notch.as_mut().expect("checked above");
             let _ = gov.observe(scale, &ticks);
