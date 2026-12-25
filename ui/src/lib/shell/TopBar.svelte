@@ -171,6 +171,7 @@
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-md);
 		transition: border-color var(--dur-fast) var(--ease);
+		overflow: hidden;
 	}
 
 	.trigger:hover {

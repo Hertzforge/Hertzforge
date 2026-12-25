@@ -6,7 +6,6 @@
 	import { checkForUpdates, hasUpdater } from './updates';
 	import { tick } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { TEST_TYPES } from '$lib/acquire/testTypes.svelte';
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { fuzzyMatch, highlightRuns } from './fuzzy';
@@ -182,21 +181,6 @@
 				run: () => app.go(w.id)
 			})
 		);
-
-		for (const t of TEST_TYPES.filter((t) => t.ready)) {
-			out.push({
-				id: `test:${t.id}`,
-				group: 'Actions',
-				title: `Open ${t.title}`,
-				subtitle: 'Acquire & Control',
-				keywords: t.summary,
-				icon: 'acquire',
-				run: () => {
-					app.go('acquire');
-					app.tests.choose(t.id);
-				}
-			});
-		}
 
 		for (const op of app.catalog?.operations ?? []) {
 			out.push({

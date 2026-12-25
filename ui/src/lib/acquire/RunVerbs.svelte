@@ -347,6 +347,7 @@
 
 	/* A Run card: the verbs large and stacked, Stop and Abort side by side across the bottom. */
 	.actions.card {
+		--abort-ink: var(--status-fail-text);
 		flex-direction: column;
 		flex-wrap: nowrap;
 		align-items: stretch;
