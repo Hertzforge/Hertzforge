@@ -165,6 +165,20 @@ Logs of each launch are kept (the last ten): on macOS in `~/Library/Logs/org.her
 folder (`~/Library/Caches/org.hertzforge.app/` on macOS). Where the control service keeps runs is
 below (Run Folders).
 
+## Keeping the Computer Awake
+
+On macOS the control service holds off the computer's idle sleep while a run or a calibration is
+live, from arming until it has ended, been stopped or been aborted, on the simulator too. It uses
+Apple's `caffeinate`, which also lets go if the service dies. `pmset -g assertions` lists the hold
+during a run. With no run live, the computer sleeps as its settings say.
+
+- **Closing a laptop's lid** still puts it to sleep, and so does choosing Sleep from the Apple menu. The
+  hold prevents neither, so leave the lid open for the whole test.
+- The display may still go dark, and hiding the window does not slow the test: macOS slows the hidden
+  app (App Nap) and not the control service.
+- On Windows and Linux nothing holds off sleep. Turn off automatic sleep in the system's power settings
+  before a long test.
+
 ## Run Folders
 
 Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
