@@ -354,7 +354,8 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	ceiling_needs_person: 'A Person Raises the Ceiling',
 	nothing_measured: 'Nothing Is Measured Yet',
 	nothing_to_survey: 'Nothing to Survey Again',
-	no_such_burst: 'No Burst by That Number'
+	no_such_burst: 'No Burst by That Number',
+	no_such_level: 'That Level Was Not Measured'
 };
 
 /** Why a live law parameter was not changed (`adjust_refused`'s `why`). */
