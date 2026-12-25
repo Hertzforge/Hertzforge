@@ -302,3 +302,65 @@ async fn without_the_flag_the_end_of_standard_input_changes_nothing() {
         "unconfigured"
     );
 }
+
+// ---- the computer stays awake while a run is live ----------------------------------
+
+/// The idle sleep holds macOS itself lists as made for process `pid`.
+#[cfg(target_os = "macos")]
+fn sleep_holds_for(pid: u32) -> usize {
+    let out = Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .expect("macOS lists its sleep assertions");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("PreventUserIdleSystemSleep"), "{text}");
+    text.matches(&format!("on behalf of Process ID {pid}\n"))
+        .count()
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_sleep_holds(pid: u32, want: usize, when: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sleep_holds_for(pid) != want {
+        assert!(
+            Instant::now() < deadline,
+            "{when}: {} idle sleep holds, not {want}",
+            sleep_holds_for(pid)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_sleep_is_held_off_while_a_run_is_live_and_no_longer() {
+    for (verb, outcome) in [
+        ("random.stop", "operator_stop"),
+        ("random.abort", "operator_abort"),
+    ] {
+        let p = Process::start(&[]);
+        let pid = p.child.id();
+        let mut c = Client::connect(p.addr).await;
+        wait_sleep_holds(pid, 0, "before the run").await;
+        driving(&mut c).await;
+        wait_sleep_holds(pid, 1, "while the run drives").await;
+        c.ok(verb, json!({})).await;
+        let end = c.wait_state("finished", LONG).await;
+        assert_eq!(end["end"]["outcome"], outcome, "{end}");
+        wait_sleep_holds(pid, 0, &format!("after {verb}")).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_that_dies_mid_run_leaves_no_hold_on_sleep() {
+    let mut p = Process::start(&[]);
+    let pid = p.child.id();
+    let mut c = Client::connect(p.addr).await;
+    driving(&mut c).await;
+    wait_sleep_holds(pid, 1, "while the run drives").await;
+    // Killed outright, so nothing of the service's own can let the hold go.
+    p.child.kill().unwrap();
+    p.child.wait().unwrap();
+    wait_sleep_holds(pid, 0, "after the service died").await;
+}
