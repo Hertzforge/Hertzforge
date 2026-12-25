@@ -676,11 +676,15 @@ async fn shocks_are_played_one_after_another_and_pass() {
     let limits = json!({"drive_vpk_ceiling": 3, "drive_vpk_abort": 3.5});
     let schedule = json!({"mode": "auto", "levels_db": [-6, 0], "pulses": [1, 3],
                           "advance": "on_pass", "max_pulses_per_level": 5});
-    let shock = json!({"title": "Shock on LAN-XI",
-        "pulse": {"shape": "half_sine", "amplitude_g": 5, "duration_ms": 11},
-        "acquisition": {"fs_hz": 65_536}, "schedule": schedule, "spacing": spacing,
-        "identification": {"duration_s": 2, "nfft": 8192, "review": false}, "limits": limits});
-    completes("shock", 1, |_| shock.clone(), None).await;
+    // Identified in blocks of 0.125 s, which a delay left in the response spoils first.
+    for (fs, frame) in RATES {
+        let shock = json!({"title": "Shock on LAN-XI",
+            "pulse": {"shape": "half_sine", "amplitude_g": 5, "duration_ms": 11},
+            "acquisition": {"fs_hz": fs}, "schedule": schedule, "spacing": spacing,
+            "identification": {"duration_s": 2, "nfft": 2 * frame, "review": false},
+            "limits": limits});
+        completes("shock", 1, |_| shock.clone(), None).await;
+    }
     let srs = json!({"title": "SRS on LAN-XI", "target": {"kind": "flat", "accel_g": 5},
         "bands": {"f_lo_hz": 100, "f_hi_hz": 2000, "bands_per_octave": 3, "q": 10},
         "acquisition": {"fs_hz": 65_536}, "schedule": schedule, "spacing": spacing,
