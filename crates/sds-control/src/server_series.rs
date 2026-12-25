@@ -589,6 +589,19 @@ impl Service {
         Ok(json!({"entries": entries, "last": all.len()}))
     }
 
+    /// A series is carried out, or holds a run at a check.
+    pub(super) fn series_has_the_station(&self) -> bool {
+        let slot = self.series_slot();
+        slot.loaded.as_ref().is_some_and(Loaded::guards)
+    }
+
+    /// Whether the computer's idle sleep is held off. Between two of its runs a series has no
+    /// run live, and it goes on.
+    #[cfg(target_os = "macos")]
+    pub async fn keeps_awake(&self) -> bool {
+        self.inner.lock().await.anything_live() || self.series_has_the_station()
+    }
+
     /// While a series is carried out, or holds a run at a check, nothing else drives the
     /// station or changes what the run starts from. Reading and stopping always pass.
     pub(super) fn series_gate(
@@ -605,13 +618,7 @@ impl Service {
                 Class::Run | Class::Prepare | Class::PersonOnly
             )
         });
-        if !acts
-            || !self
-                .series_slot()
-                .loaded
-                .as_ref()
-                .is_some_and(Loaded::guards)
-        {
+        if !acts || !self.series_has_the_station() {
             return Ok(());
         }
         Err(refused(

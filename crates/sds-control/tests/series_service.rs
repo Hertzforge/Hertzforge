@@ -336,6 +336,9 @@ struct Bench {
     start_limit: Option<Start>,
     /// How long a check may take, when not the service's own time.
     check_limit: Option<Duration>,
+    /// The last service, which this does not keep alive.
+    #[cfg(target_os = "macos")]
+    svc: std::sync::Mutex<std::sync::Weak<Service>>,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
@@ -364,6 +367,8 @@ impl Bench {
             line: None,
             start_limit: None,
             check_limit: None,
+            #[cfg(target_os = "macos")]
+            svc: std::sync::Mutex::default(),
             at: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
@@ -554,6 +559,10 @@ impl Bench {
         }
         if let Some(most) = self.start_limit {
             svc.set_series_start_limit(most);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            *self.svc.lock().unwrap() = Arc::downgrade(&svc);
         }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let agents = listener.local_addr().unwrap();
@@ -2390,6 +2399,47 @@ async fn what_would_stop_a_series_is_said_and_refuses_each_signature_until_it_is
     sign_only(&mut c, &s).await;
     c.ok("series.stop", json!({})).await;
     b.assert_events(&c);
+}
+
+/// The computer does not go to sleep between two steps of a series, where no run is live.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_computer_stays_awake_from_a_series_first_step_to_its_last() {
+    let b = Bench::new("awake", &["step"]).await;
+    let (mut c, _a) = b.service(9).await;
+    let svc = b.svc.lock().unwrap().upgrade().unwrap();
+    let s = b.load(&mut c).await;
+    sign(&mut c, &s, json!({})).await;
+    assert!(!svc.keeps_awake().await, "nothing has begun");
+    c.ok("series.start", json!({})).await;
+    let mut between = 0;
+    let mut signed = false;
+    loop {
+        let run = c.ok("mimo_random.status", json!({})).await["state"].clone();
+        let awake = svc.keeps_awake().await;
+        let s = c.ok("series.status", json!({})).await;
+        match s["state"].as_str().unwrap() {
+            // It was under way before `awake` was asked for, and it still is.
+            "running" => {
+                assert!(awake, "the run is {run}: {s}");
+                between += usize::from(run != "running");
+            }
+            "waiting_for_signature" if !signed => {
+                signed = true;
+                let untouched = json!({"untouched": {"reason": "Nothing was moved"}});
+                sign(&mut c, &s, untouched).await;
+            }
+            end => {
+                assert_eq!(end, "completed", "{s}");
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(between > 0, "a step with no run live was seen");
+    while svc.keeps_awake().await {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// A stored model that cannot stand in for a test is known before anything is signed.

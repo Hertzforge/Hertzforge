@@ -1931,8 +1931,7 @@ impl Service {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     tick.tick().await;
-                    let live = svc.inner.lock().await.anything_live();
-                    awake.set(live);
+                    awake.set(svc.keeps_awake().await);
                 }
             });
         }
