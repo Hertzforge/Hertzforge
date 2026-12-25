@@ -241,6 +241,9 @@ under its data root, in `model_holds/`, in one register with the holds of the ru
 - A register that fails later, in a run, cannot undo a hold. The run is held all the same, and `end.message` says that the hold was not
   written. The service keeps it in memory, tries to write it every two seconds for as long as it runs, and once more when it is shut down.
   The log of the shutdown names a hold that could not be written then.
+- A run does not wait while another service on the same data root is using the register: its hold stands at once and is written when that
+  service is done, or after about two seconds in any case. An `arm`, `start`, `release` or `survey_again` that comes at that moment is
+  refused `model_hold_not_recorded`, to be asked again. A run that is held stays held.
 - **What remains.** A service that is killed, or a computer that loses its power, while a hold waits in memory loses that hold. The next
   run does not know of it. After a crash, before the next run, look at the last run's folder under the records: a `run.json` that is not `complete`, or a log
   with `held`, `A hold was raised` or `the hold is not in the service's register of holds yet`, means that a person has to look at the article and its gauges first.
@@ -341,7 +344,7 @@ until a person configures or clears.
 | `arm_refused` | The station or the law could not be opened |
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
-| `model_hold_not_recorded` | `arm`, `start`, `release` or `survey_again` while the service's register of holds cannot be written. Nothing was played by the request, and an armed run stays armed. Check the data folder's disk, its room and the rights on `model_holds`, and leave the service running: it writes the hold as soon as it can |
+| `model_hold_not_recorded` | `arm`, `start`, `release` or `survey_again` while the service's register of holds cannot be written, or another service is using it at that moment. Nothing was played by the request, and an armed run stays armed. Check the data folder's disk, its room and the rights on `model_holds`, and leave the service running: it writes the hold as soon as it can |
 | `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
 | `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` | A spectrum that does not exist was asked for |
 

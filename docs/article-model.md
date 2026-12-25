@@ -852,7 +852,10 @@ is reached by a link. It is one JSON object:
 reordered. `seq` counts from 1 with no gaps. A program that replaces a stored ledger first checks
 that the stored entries are the first entries of the new one, and refuses otherwise. A program that
 adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
-that is not the ledger's `model`.
+that is not the ledger's `model`. It is refused too while the folder holds another model, or a header
+that cannot be read. Two control services that check one model write one after the other: the one that
+writes holds a lock on the empty file `<folder>.ledger.lock`, which stays there and says nothing. No
+file of the model is ever locked, since on Windows a locked file cannot be read.
 
 **The folder's mark.** A ledger that is lost would take an open hold with it. So a program that adds
 an entry to the ledger beside a model's folder then writes `checked.json` into the folder: `format`
@@ -911,13 +914,18 @@ What a hold does not follow:
   the service cannot see that. The record of the run that raised the hold stays in that run's folder.
 
 **When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
-the register cannot be written, the ledger alone has it. The service tries again every two seconds and once more when it is
-shut down, and the hold is entered in the register at the
-next load of any stored model on that setup, also after a restart. While the register cannot be
+the register cannot be written, the ledger alone has it. The service tries again every two seconds and once
+more when it is shut down, and the hold is entered in the register at the next load of any stored model on
+that setup, also after a restart. While the register cannot be
 written, the service starts nothing from any stored model, since it could not keep a hold: it writes a file there
 and reads it back before each start. A hold that
 neither file could take is kept for as long as the service runs, and until it is written the service
-arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A register
+arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A run
+does not wait for a register that another service is using: the hold is written once that service is done, or
+after two seconds in any case, and a stop or an abort meanwhile is answered without it. A start from a stored
+model or a person's word that comes at that moment is refused as `model_hold_not_recorded`, to be asked again. The end of a
+run says when only the ledger has its hold. An entry waits two seconds at most for a ledger that another
+service is using, and is then kept as if the ledger could not be written. A register
 that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
 another name when the new one is started.
 
@@ -945,6 +953,10 @@ Each entry:
 | `extent` | object | no | How far the change reaches, below |
 | `worst_band_noise` | number | no | What noise alone would make the worst third-octave band read, on the scale of `worst_third_octave.value` |
 | `action` | object | yes | What was done |
+
+A gauge that is a `limit` in one of the model and the test and a `monitor` in the other leaves the setup
+`same`, while one that is a `control` in only one of them makes it `remounted`, and in both cases a person's
+word that nothing was moved since the model was measured is still needed for `same`.
 
 `setup_sha256` is the SHA-256 of the canonical form (The Content Hash) of an object with two members,
 `channels` and `station`, stated for the setup that was checked exactly as `identity.setup` states

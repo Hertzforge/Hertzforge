@@ -117,7 +117,7 @@ async fn a_refresh_is_beside_the_folder_however_its_path_was_written() {
 /// Whatever became of a ledger with an open hold in it, the next run waits for a person,
 /// whose word starts a new ledger and keeps the old file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_ledger_that_cannot_be_used_holds_the_run_for_a_person() {
+async fn a_ledger_gone_emptied_damaged_or_swapped_holds_the_run_for_a_person() {
     let b = Bench::new(&RANDOM, "ledger");
     let (hash, mut c) = with_an_open_hold(&b).await;
     let path = b.dir.join("models/bracket.ledger.json");
