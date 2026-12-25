@@ -34,6 +34,11 @@ WORKED_OUT = {
         ('sds-control/src/mimo_mixed/config.rs', 'pub fn tone_law(', '\n}\n')],
     ('server_approvals.rs', 'reason'): [
         ('sds-control/src/server_seat.rs', 'fn series_hold(', '\n    }\n')],
+    ('server_series.rs', 'r.reason'): [
+        ('sds-control/src/series/runner.rs', 'Refused::new(', ','),
+        ('sds-control/src/series/signing.rs', 'Refused::new(', ',')],
+    ('server_series.rs', 'e.reason'): [
+        ('sds-control/src/series_record.rs', 'reason: "', ',')],
     ('station.rs', 'self.reason'): [
         ('sds-control/src/station.rs', 'reason: "', ','),
         ('sds-control/src/server.rs', 'reason: "', ',')],
@@ -60,6 +65,11 @@ WORKED_OUT = {
     ('modal_test/run.rs', 'e.reason'): [
         ('hertzforge-modal-test/src/session.rs', ' refused(', ','),
         ('hertzforge-modal-test/src/session.rs', '(refused(', ',')]}
+
+
+#: what the rules of a series answer the service itself with, when it hands them the
+#: outcome of another step: no client is told of it
+NOT_SENT = {'wrong_outcome'}
 
 
 @functools.cache
@@ -166,7 +176,8 @@ def test_every_refusal_reason_is_in_the_protocol():
     assert {'no_such_level', 'protected_setting', 'person_only', 'controller_held',
             'scan_failed', 'ends_not_at_rest', 'adjust_not_built'} <= set(names)
     listed = set(SCHEMA['$defs']['reason']['enum'])
-    missing = {name: where[0] for name, where in sorted(names.items()) if name not in listed}
+    missing = {name: where[0] for name, where in sorted(names.items())
+               if name not in listed | NOT_SENT}
     assert not missing, f'not in the schema\'s list of reasons: {missing}'
 
 
