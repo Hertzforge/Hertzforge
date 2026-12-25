@@ -12,15 +12,18 @@
 use super::driver::StartContext;
 use super::setup::MimoSetup;
 use crate::protocol::{ErrorCode, MethodError};
+use crate::random::record::{drive_rows, input_rows};
 use hertzforge_article_model::holds::{Answer, Held, Register, Use};
 use hertzforge_article_model::ledger::Entry;
 use hertzforge_article_model::{sha256, ArticleModel};
 use hertzforge_capture::write_atomic;
-use hertzforge_channel_table::ChannelTable;
+use hertzforge_channel_table::{Channel, ChannelTable};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+/// The simulator's kind.
+const SIM: &str = "sim";
 /// The register's folder under the data root.
 pub const FOLDER: &str = "model_holds";
 /// The register's file of one measurement.
@@ -51,9 +54,12 @@ fn unstopped(words: &str) -> &str {
 }
 
 /// The station's channels a setup uses, by names that only a person can change: the station's
-/// kind and the front-end channel each row is bound to, or the station's devices and the row's
-/// number when it is not bound. What an agent can write (a label, a node, the design, the
-/// order of the controls) is in none of them.
+/// kind and the front-end channel each row is bound to. A row that is not bound is named twice
+/// with the station's devices: by the terminal it is played on, its place among the enabled
+/// inputs or drives, which stays the same when the rows are numbered anew, and by its number.
+/// The simulator plays by place whatever a row is bound to. Setups that share a name share the
+/// channel. What an agent can write (a label, a node, the design, the order of the controls) is
+/// in none of them.
 pub fn channels_of(setup: &MimoSetup, table: &ChannelTable, ctx: &StartContext) -> Vec<String> {
     let mut devices = ctx.selection.devices();
     devices.sort();
@@ -70,13 +76,22 @@ pub fn channels_on(
     let used = (setup.controls.iter().map(|c| c.channel))
         .chain(setup.limits.iter().map(|l| l.channel))
         .chain(setup.drives.iter().map(|d| d.channel));
-    used.map(|index| {
+    let terminal = |index: u32| {
+        let of = |rows: Vec<&Channel>| rows.iter().position(|c| c.index == index);
+        let input = of(input_rows(table)).map(|at| format!("{kind} {devices} input {at}"));
+        input.or_else(|| of(drive_rows(table)).map(|at| format!("{kind} {devices} output {at}")))
+    };
+    used.flat_map(|index| {
         let row = table.channels.iter().find(|c| c.index == index);
-        match row.and_then(|c| c.physical.as_ref()) {
-            Some(p) => format!("{kind} {}/{}", p.device_id, p.channel),
-            None => format!("{kind} {devices} channel {index}"),
-        }
+        let bound = row.and_then(|c| c.physical.as_ref());
+        let bound = bound.map(|p| format!("{kind} {}/{}", p.device_id, p.channel));
+        let by_place = bound.is_none() || kind == SIM;
+        let number = bound
+            .is_none()
+            .then(|| format!("{kind} {devices} channel {index}"));
+        [bound, terminal(index).filter(|_| by_place), number]
     })
+    .flatten()
     .collect()
 }
 
