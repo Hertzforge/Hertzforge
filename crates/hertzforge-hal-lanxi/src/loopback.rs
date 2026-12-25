@@ -51,6 +51,9 @@ const TRIP_V: f64 = 1.3;
 const GAIN: f64 = 0.1;
 /// The samples of the first signals, as fractions of digital full scale.
 pub const FIND_LEVELS: [f64; 5] = [0.001, 0.003, 0.01, 0.05, 0.2];
+/// The least samples of tone in a finding signal. It is measured in windows of 1024 samples and
+/// needs three, however late the module starts: a quarter second at the lowest rate left 31 ms.
+const FIND_TONE: usize = 8_192;
 /// Outputs further apart than this did not start on the same sample, or did not stay.
 const SAME_SAMPLE: f64 = 0.5;
 /// How much of another output an input may hear.
@@ -1050,7 +1053,7 @@ fn find_levels(
         for n in every.clone().filter(|n| known[*n].is_none()) {
             levels[n] = level;
         }
-        let take = bench.play(&levels, set.rate as usize / 4, End::Stop)?;
+        let take = bench.play(&levels, (set.rate as usize / 4).max(FIND_TONE), End::Stop)?;
         let peaks: Vec<f64> = take.heard.iter().map(|v| Quiet::of(v).peak).collect();
         // One that is barely there gives a poor figure, and the next is larger.
         let there = |i: usize| peaks[i] > 5.0 * quiet[i].peak;

@@ -74,6 +74,18 @@ fn a_generator_that_does_all_it_should_has_no_problems_and_the_right_figures() {
     near(&f["closed"]["quiet_after_samples"], 0.0, 4.0);
 }
 
+/// An output that begins 110 ms after its command is measured, at the lowest rate too.
+/// RED-MUTATION: find the level with a quarter second of tone at every rate, and this reds.
+#[test]
+fn an_output_that_starts_late_is_measured_all_the_same() {
+    let r = measured(GeneratorParams {
+        delay: 1800,
+        ..GeneratorParams::default()
+    });
+    assert_eq!(r.problems, Vec::<String>::new());
+    near(&r.figures["full_scale_v"], 10.0, 0.01);
+}
+
 #[test]
 fn an_output_that_is_upside_down_is_said_to_be() {
     let r = measured(GeneratorParams {
