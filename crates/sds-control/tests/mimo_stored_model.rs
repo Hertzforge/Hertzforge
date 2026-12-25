@@ -324,7 +324,6 @@ impl Bench {
     }
 
     /// The register can be written, or a file is where its folder would be.
-    #[cfg(unix)]
     fn register_writable(&self, yes: bool) {
         let (folder, away) = (self.dir.join("model_holds"), self.dir.join("holds-away"));
         if yes {
@@ -3085,7 +3084,7 @@ async fn a_burst_is_said_before_it_plays_and_is_never_louder_than_the_test() {
 /// The check after a run on a drifted article keeps its burst beside the model, and the next
 /// run starts from that and is still judged by the first measurement too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_small_drift_is_kept_beside_the_model_and_the_next_test_starts_from_it() {
+async fn a_refresh_is_kept_beside_the_model_and_the_next_run_starts_from_it() {
     let b = Bench::new("drift");
     let plain = || softening(StandardPlant::Modal4x4.build());
     let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
@@ -3199,6 +3198,80 @@ async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
         assert_eq!(because(&m), ["earlier_hold"], "{title}: {m}");
         end_by(&mut c, "stop").await;
     }
+}
+
+/// Another service has the register when a burst's result holds the run: a stop and an abort
+/// end it at once, the end says that only the ledger has the hold, and the hold is written
+/// though the other service never lets go of the register.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_is_answered_while_another_service_has_the_register() {
+    for verb in ["stop", "abort"] {
+        let title = format!("Many drives {verb} while the register is in use");
+        let b = Bench::new(&format!("in-use-{verb}"));
+        let plain = || softening(StandardPlant::Modal4x4.build());
+        let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
+        let mut moved = plain();
+        moved.modes[MOVED_MODE].f_hz *= 0.95;
+        let moved = structure_file(&b.dir, "moved", &moved);
+        let mut setup = setup();
+        setup["title"] = json!(title);
+        let (mut c, _) = b.service_with(&moved, rows(), setup).await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        start(&mut c).await;
+        let gate = fault_injection::hold(&title, At::Result, false);
+        c.ok("mimo_random.model.check", json!({})).await;
+        tokio::task::block_in_place(|| gate.reached());
+        let other = std::fs::File::open(b.dir.join("model_holds/in-use.lock")).unwrap();
+        other.lock().unwrap();
+        c.ok(&format!("mimo_random.{verb}"), json!({})).await;
+        let began = std::time::Instant::now();
+        drop(gate);
+        let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        let took = began.elapsed();
+        assert!(took < one_drive::SOON, "{title}: {took:?}");
+        one_drive::only_the_ledger_has_it(&s, &title);
+        // The run's start is in the register already, and its hold is not.
+        let holds = || {
+            let text = std::fs::read_to_string(b.registers().pop().unwrap()).unwrap();
+            let r: Value = serde_json::from_str(&text).unwrap();
+            r["holds"].as_array().unwrap().clone()
+        };
+        while holds().is_empty() {
+            assert!(
+                began.elapsed() < one_drive::WRITTEN,
+                "{title}: never written"
+            );
+            c.pump(Duration::from_millis(20)).await;
+        }
+        assert_eq!(holds()[0]["seq"], 1, "{title}");
+        drop(other);
+    }
+}
+
+/// The service's register alone cannot be written: the run's end says so, and not only the
+/// refusal of the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_end_says_that_only_the_register_failed() {
+    let b = Bench::new("register-only");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
+    let mut moved = plain();
+    moved.modes[MOVED_MODE].f_hz *= 0.95;
+    let moved = structure_file(&b.dir, "moved", &moved);
+    let mut c = b.service(&moved, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    b.register_writable(false);
+    let m = check(&mut c).await;
+    assert_eq!(m["checks"][0]["ledger_seq"], 1, "{m}");
+    end_by(&mut c, "stop").await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    one_drive::only_the_ledger_has_it(&s, "MIMO Random");
+    drop(c);
+    let mut c = b.service(&moved, rows()).await;
+    let e = c.refused("mimo_random.start", json!({})).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    b.register_writable(true);
 }
 
 /// A channel's abort limit cuts a check burst no later into its drive than it cuts the test's

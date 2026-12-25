@@ -1275,13 +1275,42 @@ fn now_unix() -> f64 {
 /// A model's ledger is beside its folder: `<folder>.ledger.json`. The folder is the real one,
 /// so a link to it has no ledger of its own.
 pub fn ledger_path(dir: &Path) -> PathBuf {
+    beside(dir, ".ledger.json")
+}
+
+/// The file beside a model's folder with the folder's name and `ending`.
+fn beside(dir: &Path, ending: &str) -> PathBuf {
     let dir = real_folder(dir);
     let mut name = dir
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_else(|| "model".into());
-    name.push(".ledger.json");
+    name.push(ending);
     dir.with_file_name(name)
+}
+
+/// Wait until no other service adds to the ledger beside the folder, and keep them out until
+/// the file is dropped. The lock is a file of its own, `<folder>.ledger.lock`: Windows lets
+/// nobody read a file that is locked, the program that locked it through another handle
+/// included. `None` where no file can be made or locked: the ledger is written all the same.
+/// A service that hangs on to it is not waited for longer than two seconds, since a run's
+/// thread asks and a stop is answered after it.
+fn one_at_a_time(dir: &Path) -> Result<Option<std::fs::File>, String> {
+    let mut open = std::fs::File::options();
+    let open = open.create(true).truncate(false).write(true);
+    let Ok(file) = open.open(beside(dir, ".ledger.lock")) else {
+        return Ok(None);
+    };
+    for _ in 0..200 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return Ok(None),
+        }
+    }
+    Err("another service is using it".into())
 }
 
 /// The folder with every link in its path followed; the path as given when it is not there.
@@ -1352,19 +1381,28 @@ pub fn full_path(path: &Path) -> Result<(), MethodError> {
 }
 
 /// Refuse a folder that was given another model since this one was read from it: the ledger
-/// beside it, and the mark in it, are that model's.
+/// beside it, and the mark in it, are that model's. A header that is there and cannot be read
+/// may be another model's too. A folder with no header has no other model.
 fn still_holds(dir: &Path, model: &str) -> Result<(), String> {
-    let header = dir.join(HEADER_FILE);
-    if !header.is_file() {
-        return Ok(());
-    }
-    let text = std::fs::read_to_string(header).unwrap_or_default();
+    let unknown = |e: String| {
+        format!(
+            "the model in {} cannot be read now, so whether its ledger is this model's is not \
+             known: {e}",
+            dir.display()
+        )
+    };
+    let text = match std::fs::read_to_string(dir.join(HEADER_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(unknown(e.to_string())),
+    };
     match hertzforge_article_model::content_hash(&text) {
-        Ok(now) if now != model => Err(format!(
+        Ok(now) if now == model => Ok(()),
+        Ok(now) => Err(format!(
             "{} holds another model now, {now}, so its ledger is not this model's",
             dir.display()
         )),
-        _ => Ok(()),
+        Err(e) => Err(unknown(e.to_string())),
     }
 }
 
@@ -1449,11 +1487,8 @@ pub fn append(dir: &Path, model: &str, entry: &Entry) -> Result<(u64, Option<Str
         return Err(format!("{} is not there", dir.display()));
     }
     // Two services may check one model: the one that adds an entry waits for the other, or the
-    // later one would write over it. A disk that takes no locks is written all the same.
-    let header = dir.join(HEADER_FILE);
-    let one_at_a_time =
-        (header.is_file().then(|| std::fs::File::open(header))).and_then(Result::ok);
-    let _held = one_at_a_time.as_ref().map(std::fs::File::lock);
+    // later one would write over it.
+    let _alone = one_at_a_time(dir)?;
     still_holds(dir, model)?;
     let path = ledger_path(dir);
     if read_ledger(dir, model)?.is_none() {
@@ -1570,6 +1605,53 @@ mod tests {
         let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
         std::fs::remove_dir_all(&base).unwrap();
         assert!(e.contains("holds another model now"), "{e}");
+        assert!(!begun);
+    }
+
+    #[test]
+    fn a_model_is_read_while_its_ledger_is_written() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-lock-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        let alone = one_at_a_time(&dir).unwrap().expect("a lock");
+        let read = ArticleModel::read(&dir).map(|m| m.content_hash().to_owned());
+        let ledger = read_ledger(&dir, m.content_hash());
+        let same = still_holds(&dir, m.content_hash());
+        let kept = std::fs::File::open(beside(&dir, ".ledger.lock")).unwrap();
+        let taken = matches!(kept.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        // One that hangs on to it keeps the entry out, and no run waiting.
+        let not_now = one_at_a_time(&dir).map(|_| ()).unwrap_err();
+        drop((alone, kept));
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(read.unwrap(), m.content_hash());
+        assert_eq!(ledger, Ok(None));
+        assert_eq!(same, Ok(()));
+        assert!(taken, "another service would not have waited");
+        assert!(not_now.contains("another service"), "{not_now}");
+    }
+
+    #[test]
+    fn no_ledger_is_begun_beside_a_model_that_cannot_be_read() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden");
+        let m = ArticleModel::read(&golden.join("article_model")).unwrap();
+        let l = Ledger::read(&golden.join("model_ledger.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("ledger-unread-{}", std::process::id()));
+        let dir = base.join("bracket");
+        m.copy_to(&dir).unwrap();
+        // Not a header, and not a file that can be read as text.
+        let tried = [&b"{"[..], b"\xff"].map(|header| {
+            std::fs::write(dir.join(HEADER_FILE), header).unwrap();
+            let e = append(&dir, m.content_hash(), &l.entries[0]).unwrap_err();
+            (e, set_aside(&dir, m.content_hash()).unwrap_err())
+        });
+        let begun = ledger_path(&dir).exists() || dir.join(ledger::CHECKED_FILE).exists();
+        std::fs::remove_dir_all(&base).unwrap();
+        for (e, aside) in tried {
+            assert!(e.contains("cannot be read now"), "{e}");
+            assert!(aside.contains("cannot be read now"), "{aside}");
+        }
         assert!(!begun);
     }
 

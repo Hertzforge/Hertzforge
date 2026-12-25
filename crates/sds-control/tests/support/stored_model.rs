@@ -1044,6 +1044,103 @@ pub async fn a_stop_beside_a_decided_burst_leaves_its_hold(
     }
 }
 
+/// The longest a stop or an abort is answered after a burst's result here. A run that waited
+/// for the register would take five.
+pub const SOON: Duration = Duration::from_secs(2);
+
+/// The longest the hold then takes to be written; the service waits two seconds.
+pub const WRITTEN: Duration = Duration::from_secs(30);
+
+/// Another service has the register when a burst's result holds the run: a stop and an abort
+/// are answered at once, the end says that only the ledger has the hold, and the hold is
+/// written though the other service never lets go of the register.
+pub async fn a_stop_is_answered_while_another_service_has_the_register(
+    kind: &'static Kind,
+    config: fn() -> Value,
+) {
+    for verb in ["stop", "abort"] {
+        let b = Bench::new(kind, &format!("in-use-{verb}"));
+        let hash = b.store(&b.original()).await;
+        let mut c = b.service(&moved(&b, "moved", 0.95)).await;
+        let title = format!("{} {verb} while the register is in use", kind.module);
+        let mut config = config();
+        config["title"] = json!(title);
+        c.configure(config).await;
+        c.done("model.load", b.load(&hash, "step")).await;
+        start(&mut c).await;
+        let gate = fault_injection::hold(&title, At::Result, false);
+        c.done("model.check", json!({})).await;
+        tokio::task::block_in_place(|| gate.reached());
+        let other = std::fs::File::open(b.dir.join("model_holds/in-use.lock")).unwrap();
+        other.lock().unwrap();
+        let method = c.name(verb);
+        let id = c.send(&method, json!({})).await;
+        c.pump(Duration::from_millis(300)).await;
+        let began = std::time::Instant::now();
+        drop(gate);
+        let answer = c.answer(id, LONG).await.unwrap();
+        let took = began.elapsed();
+        assert!(answer.get("error").is_none(), "{title}: {answer}");
+        let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        let ended = began.elapsed();
+        assert!(took < SOON && ended < SOON, "{title}: {took:?}, {ended:?}");
+        only_the_ledger_has_it(&s, &title);
+
+        while b.registered().is_empty() {
+            assert!(began.elapsed() < WRITTEN, "{title}: never written");
+            c.pump(Duration::from_millis(20)).await;
+        }
+        assert_eq!(b.registered()[0]["seq"], 1, "{title}");
+        drop((other, c));
+        let mut c = b.service(&b.original()).await;
+        c.done("model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        assert_eq!(because(&m), ["earlier_hold"], "{title}: {m}");
+        c.done("stop", json!({})).await;
+    }
+}
+
+/// What the end of a run says when its hold is in the ledger and not in the register.
+pub fn only_the_ledger_has_it(state: &Value, title: &str) {
+    let said = state["end"]["message"].as_str().unwrap();
+    for words in [
+        "leaves a hold",
+        "Only the model's ledger has the hold",
+        "register of holds could not be written",
+        "nothing is driven on these channels",
+    ] {
+        assert!(said.contains(words), "{title}: {said}");
+    }
+}
+
+/// The service's register alone cannot be written: the run's end says so, and not only the
+/// refusal of the next start.
+pub async fn the_end_says_that_only_the_register_failed(kind: &'static Kind) {
+    let b = Bench::new(kind, "register-only");
+    let hash = b.store(&b.original()).await;
+    let mut c = b.service(&moved(&b, "moved", 0.95)).await;
+    c.done("model.load", b.load(&hash, "step")).await;
+    start(&mut c).await;
+    let (folder, away) = (b.dir.join("model_holds"), b.dir.join("holds-away"));
+    std::fs::rename(&folder, &away).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
+    c.done("model.check", json!({})).await;
+    let m = reading(&mut c).await;
+    assert_eq!(m["checks"][0]["ledger_seq"], 1, "{m}");
+    c.done("stop", json!({})).await;
+    let s = wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    only_the_ledger_has_it(&s, kind.module);
+    c.done("reset", json!({})).await;
+    let e = c.not_done("arm", json!({})).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&away, &folder).unwrap();
+    c.done("arm", json!({})).await;
+    assert_eq!(b.registered().len(), 1);
+    c.done("abort", json!({})).await;
+}
+
 /// A person can follow a burst on the simulator, and stop it: it takes its own time of the
 /// simulator's clock.
 pub async fn a_burst_takes_its_own_time_on_the_simulator(kind: &'static Kind) {

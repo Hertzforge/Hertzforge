@@ -314,6 +314,16 @@ async fn a_stop_beside_a_decided_burst_leaves_its_hold() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_is_answered_while_another_service_has_the_register() {
+    stored_model::a_stop_is_answered_while_another_service_has_the_register(&MIXED, config).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_end_says_that_only_the_register_failed() {
+    stored_model::the_end_says_that_only_the_register_failed(&MIXED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification() {
     let line = |rows: &mut Value| rows[0]["abort"]["accel_g"] = json!(5e-6);
     stored_model::a_protection_cuts_a_burst_as_fast_as_the_tests_own_identification(
