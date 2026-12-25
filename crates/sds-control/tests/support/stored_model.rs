@@ -450,7 +450,52 @@ pub async fn reading(c: &mut Seated) -> Value {
             e.topic() == topic && checks.as_array().is_some_and(|k| !k.is_empty())
         })
         .await;
-    c.events[i].data()["model"].clone()
+    let m = c.events[i].data()["model"].clone();
+    for check in m["checks"].as_array().unwrap() {
+        assert_decided(check);
+    }
+    m
+}
+
+/// The number said beside a verdict is the one the verdict was decided on, so it is on the
+/// verdict's side of the gates, or what else decided is said with it. Answers whether the
+/// worst band of all the gauges together is on another side.
+pub fn assert_decided(check: &Value) -> bool {
+    let (d, read) = (&check["decided"], &check["reading"]);
+    if read.is_null() {
+        assert!(d.is_null(), "{check}");
+        return false;
+    }
+    let of = |v: &Value| v["value"].as_f64().unwrap_or(0.0);
+    let (whole, gauge) = (&read["worst_third_octave"], &read["worst_gauge"]);
+    let worst = if of(gauge) > of(whole) { gauge } else { whole };
+    assert_eq!(d["value"], worst["value"], "{check}");
+    assert_eq!(d["center_hz"], worst["center_hz"], "{check}");
+    assert_eq!(d["channel"], worst["channel"], "{check}");
+    let gate = |at: &str| check["gates"][at].as_f64().unwrap();
+    let side = |v: f64| match v {
+        v if v > gate("changed_above") => "changed",
+        v if v < gate("current_below") => "current",
+        _ => "drifted",
+    };
+    let verdict = if check["verdict"] == "compared_only" {
+        &check["would_read"]
+    } else {
+        &check["verdict"]
+    };
+    if !verdict
+        .as_str()
+        .is_some_and(|v| v.starts_with("not_judged"))
+    {
+        let expected = match d["by"].as_str().unwrap() {
+            "value" => side(of(d)),
+            "resonance" => "changed",
+            "gauge_not_judged" => "drifted",
+            by => panic!("decided by {by}: {check}"),
+        };
+        assert_eq!(verdict, expected, "{check}");
+    }
+    side(of(whole)) != side(of(d))
 }
 
 /// The run holds for a person, and nothing but the check burst was ever driven.
@@ -1511,6 +1556,17 @@ pub async fn a_burst_too_quiet_to_judge_is_not_raised(kind: &'static Kind, silen
     ] {
         assert!(words.contains(said), "{words}");
     }
+    // Nothing holds, so the count alone ends the checks.
+    for played in 2..=3 {
+        c.done("model.check", json!({})).await;
+        let s = wait(&mut c, "the next reading", |d| {
+            d["phase"] == "model_check" && d["model"]["bursts"]["played"] == played
+        })
+        .await;
+        assert_eq!(s["model"]["waiting"], "identify", "{s}");
+    }
+    let e = c.not_done("model.check", json!({})).await;
+    assert_eq!(e["reason"], "no_check_left", "{e}");
     let go_on = signed("Let it identify");
     c.done("model.acknowledge", go_on).await;
     wait(&mut c, "its own identification", |d| d["phase"] == "sysid").await;
@@ -1825,6 +1881,28 @@ async fn kept_end(folder: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(folder.join("end.json")).unwrap()).unwrap()
 }
 
+/// The channel table changed after the test was configured: a preview says so, and one after the
+/// test is configured again does not.
+pub async fn a_preview_says_that_the_table_changed_since(kind: &'static Kind) {
+    let b = Bench::new(kind, "table");
+    let structure = b.original();
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure).await;
+    let ask = preview_of(&b.load(&hash, "compare"));
+    let changed = |r: &Value| r["preview"]["comparison"]["table_changed"].clone();
+    let r = c.done("model.preview", ask.clone()).await;
+    assert!(r["preview"]["comparison"].is_object(), "{r}");
+    assert_eq!(changed(&r), Value::Null, "{r}");
+    let mut rows = rows();
+    rows[1]["description"] = json!("Moved to the tip");
+    set_rows(&mut c, rows).await;
+    let r = c.done("model.preview", ask.clone()).await;
+    assert_eq!(changed(&r), true, "{r}");
+    c.configure((kind.config)()).await;
+    let r = c.done("model.preview", ask).await;
+    assert_eq!(changed(&r), Value::Null, "{r}");
+}
+
 /// Every resonance at `by` of its frequency, and what the second gauge answers times `k`.
 fn drifted(b: &Bench, by: f64, k: f64) -> (String, String) {
     let mut p = softening(StandardPlant::Modal4x4.build(), 1.0);
@@ -1840,12 +1918,13 @@ fn drifted(b: &Bench, by: f64, k: f64) -> (String, String) {
 pub async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others(kind: &'static Kind) {
     let b = Bench::new(kind, "apart");
     let hash = b.store(&b.original()).await;
-    let mut drifts = 0;
+    let (mut drifts, mut split) = (0, 0);
     for (step, k) in (0..=8).map(|n| (n, 1.0)).chain([(2, 1.3)]) {
         let mut c = b.service(&drifted(&b, 1.0 - 0.0005 * step as f64, k)).await;
         c.done("model.load", b.load(&hash, "step")).await;
         let m = start_and_check(&mut c).await;
         let check = &m["checks"][0];
+        split += usize::from(assert_decided(check));
         let sorted = check["sorting"].as_array().unwrap();
         let blamed = sorted.iter().find(|f| f["pattern"] == "one_gauge");
         let over = check["gauges"].as_array().unwrap().iter();
@@ -1870,6 +1949,11 @@ pub async fn a_gauge_is_named_only_when_it_stands_apart_from_the_others(kind: &'
         wait(&mut c, "the end", |d| d["state"] == "finished").await;
     }
     assert!(drifts > 0, "no step read as a drift");
+    // The case that matters was met: one gauge decided, and all of them together read otherwise.
+    assert!(
+        split > 0,
+        "no gauge was on another side of a gate than the whole"
+    );
 }
 
 /// A station that answers late, by a fifth of a second: the burst takes as long as was said

@@ -13,7 +13,7 @@ pub const SERVICE: &str = "control";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The interface version in `hello` (schema/PROTOCOL.md, "Interface Version"):
 /// major.minor, the minor raised for an additive change, the major for a breaking one.
-pub const INTERFACE: &str = "1.2";
+pub const INTERFACE: &str = "2.0";
 
 /// The request id used when a request is too malformed to carry a readable one.
 /// The contract gives no rule for this case; `-1` cannot collide with a client id
@@ -301,7 +301,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&hello()).unwrap(),
             format!(
-                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}","interface":"1.2"}}"#
+                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}","interface":"2.0"}}"#
             )
         );
     }

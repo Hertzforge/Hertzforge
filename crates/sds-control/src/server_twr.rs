@@ -249,6 +249,7 @@ impl Service {
             shared: shared.clone(),
             data,
             config: raw,
+            table: inner.table.table.clone(),
             derived: derived.to_json(),
             prepared: Arc::new(prepared),
             wire: wire.clone(),

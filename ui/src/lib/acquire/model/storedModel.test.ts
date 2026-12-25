@@ -107,6 +107,16 @@ describe('choosing and loading', () => {
 		expect([model.previewed, model.draft.hash]).toEqual([null, '']);
 	});
 
+	it('asks to apply the setup when the preview says the table changed since', async () => {
+		const read = structuredClone(PREVIEW);
+		read.comparison = { ...read.comparison!, table_changed: true };
+		const { model } = await screen({ 'random.model.preview': () => ({ preview: read }) });
+		fill(model);
+		expect(model.setupDiffers).toBe(false);
+		await model.preview();
+		expect([model.setupDiffers, model.applyBeforeLoad]).toEqual([true, true]);
+	});
+
 	it('asks for the check after the run only when it is ticked, in Compare too', () => {
 		const d = { ...defaultModelDraft(), path: '/m', hash: MODEL.content_hash, mode: 'compare' as const };
 		expect(d.check_after).toBe(false);

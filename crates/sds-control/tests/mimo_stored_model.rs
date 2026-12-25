@@ -596,6 +596,7 @@ async fn a_changed_structure_blocks_the_run_until_a_person_acknowledges_it() {
     let m = start_and_check(&mut c).await;
     println!("changed: {}", m["checks"][0]["reading"]);
     assert_eq!(m["checks"][0]["verdict"], "changed", "{}", m["checks"][0]);
+    one_drive::assert_decided(&m["checks"][0]);
     assert_eq!(m["waiting"], "acknowledge");
 
     // Nothing but a person's acknowledgment goes on, and nothing is driven.
@@ -662,6 +663,7 @@ async fn a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run() {
         .await;
     let m = start_and_check(&mut c).await;
     assert_eq!(m["checks"][0]["verdict"], "drifted", "{}", m["checks"][0]);
+    one_drive::assert_decided(&m["checks"][0]);
     assert_eq!(m["mode_in_force"], "step", "{m}");
     assert!(m["mode_reason"].is_string());
     wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
@@ -687,6 +689,16 @@ async fn a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run() {
         )
         .await;
     assert_eq!(e["reason"], "wrong_state", "{e}");
+    // No hold is open, so the count alone ends the checks.
+    for played in 2..=3 {
+        c.ok("mimo_random.model.check", json!({})).await;
+        wait(&mut c, "the next reading", |d| {
+            d["phase"] == "model_check" && d["model"]["bursts"]["played"] == played
+        })
+        .await;
+    }
+    let e = c.refused("mimo_random.model.check", json!({})).await;
+    assert_eq!(e["reason"], "no_check_left", "{e}");
     c.ok("mimo_random.stop", json!({})).await;
     let end = wait(&mut c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");

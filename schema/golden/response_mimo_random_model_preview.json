@@ -80,6 +80,12 @@
      "worst_third_octave": {
       "center_hz": 630,
       "value": 0.31
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.31,
+      "center_hz": 630,
+      "channel": null
      }
     },
     "last_own": {
@@ -93,6 +99,12 @@
      "worst_third_octave": {
       "center_hz": 500,
       "value": 0.0157
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.0162,
+      "center_hz": 500,
+      "channel": 1
      }
     },
     "open_hold": {
@@ -106,6 +118,12 @@
      "worst_third_octave": {
       "center_hz": 500,
       "value": 0.199
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.214,
+      "center_hz": 500,
+      "channel": 1
      },
      "why": "the reading is over the upper gate",
      "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
@@ -123,6 +141,12 @@
       "worst_third_octave": {
        "center_hz": 500,
        "value": 0.199
+      },
+      "decided": {
+       "by": "value",
+       "value": 0.214,
+       "center_hz": 500,
+       "channel": 1
       },
       "why": "the reading is over the upper gate",
       "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",

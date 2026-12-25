@@ -12,6 +12,7 @@ pub mod view;
 
 use crate::protocol::{ErrorCode, MethodError};
 use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use run::{Cmd, LogEntry, RunShared};
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
@@ -28,6 +29,8 @@ pub struct RandomRun {
     /// The configuration as accepted, for `random.reset` and `random.config`.
     pub config: serde_json::Value,
     setup: config::WireConfig,
+    /// The channel table as it was when the run was configured.
+    table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: serde_json::Value,
     /// Its reference and bands on the requested grid, for the reference view.
@@ -41,6 +44,7 @@ impl RandomRun {
         shared: Arc<RunShared>,
         tx: mpsc::Sender<Cmd>,
         setup: config::WireConfig,
+        table: ChannelTable,
         derived: serde_json::Value,
         reference: Arc<view::Lines>,
     ) -> RandomRun {
@@ -49,6 +53,7 @@ impl RandomRun {
             shared,
             config: setup.raw.clone(),
             setup,
+            table,
             derived,
             reference,
             tx: Mutex::new(tx),
@@ -217,6 +222,10 @@ impl ModelSlot for RandomRun {
 
     fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
         Arc::new(model::Setup::asked(&self.setup))
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
     }
 
     fn own(&self) -> Option<Arc<stored_model::Own>> {

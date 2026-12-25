@@ -3,7 +3,8 @@
 mod common;
 
 use common::{golden, golden_dir, Scratch};
-use hertzforge_article_model::header::{ResonanceAppeared, WorstGauge};
+use hertzforge_article_model::check::DecidedBy;
+use hertzforge_article_model::header::{ResonanceAppeared, ResonanceGone, WorstGauge};
 use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
 use hertzforge_article_model::{refresh, Ledger, ModelError};
 use serde_json::{json, Value};
@@ -431,4 +432,48 @@ fn a_models_folder_remembers_that_it_was_checked() {
     std::fs::write(dir.join(CHECKED_FILE), "{").unwrap();
     unknown(&hash, "cannot be read");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The number said beside a verdict is the larger of the worst band and the worst gauge, and
+/// what else decided is said with it.
+#[test]
+fn the_number_beside_a_verdict_is_the_one_it_was_decided_on() {
+    let decided = |whole: f64, gauge: Option<f64>, edit: &dyn Fn(&mut Entry)| {
+        let mut e = next();
+        let r = e.reading.as_mut().unwrap();
+        (r.worst_third_octave.center_hz, r.worst_third_octave.value) = (400.0, whole);
+        r.worst_gauge = gauge.map(|value| WorstGauge {
+            channel: 3,
+            center_hz: 100.0,
+            value,
+        });
+        (r.gauges_not_judged, r.resonances_gone) = (None, Vec::new());
+        edit(&mut e);
+        let d = e.judgment().decided().unwrap();
+        (d.by, d.value, d.center_hz, d.channel)
+    };
+    let none = |_: &mut Entry| {};
+    use DecidedBy::{GaugeNotJudged, Resonance, Value};
+    // The band is under the gate that the gauge is over.
+    let one = decided(0.0592, Some(0.104), &none);
+    assert_eq!(one, (Value, 0.104, 100.0, Some(3)));
+    let whole = decided(0.12, Some(0.03), &none);
+    assert_eq!(whole, (Value, 0.12, 400.0, None));
+    let alone = decided(0.02, None, &none);
+    assert_eq!(alone, (Value, 0.02, 400.0, None));
+    let unjudged = |e: &mut Entry| e.reading.as_mut().unwrap().gauges_not_judged = Some(vec![2]);
+    assert_eq!(decided(0.02, Some(0.03), &unjudged).0, GaugeNotJudged);
+    assert_eq!(decided(0.07, Some(0.03), &unjudged).0, Value);
+    let gone = |e: &mut Entry| {
+        e.reading.as_mut().unwrap().resonances_gone = vec![ResonanceGone {
+            mode: None,
+            f_hz: 250.0,
+        }]
+    };
+    assert_eq!(decided(0.02, Some(0.03), &gone).0, Resonance);
+    assert_eq!(decided(0.2, Some(0.03), &gone).0, Value);
+
+    let mut unread = next();
+    unread.reading = None;
+    assert_eq!(unread.judgment().decided(), None);
 }

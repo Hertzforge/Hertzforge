@@ -85,6 +85,8 @@ pub const LOAD_NOT_NOW: &str = "Loading a model (it is loaded before the run is 
 pub trait ModelSlot: Send + Sync {
     fn id(&self) -> &str;
     fn setup(&self) -> Arc<dyn TestSetup>;
+    /// The channel table as it was when the run was configured.
+    fn table(&self) -> &ChannelTable;
     /// The run's own identification, once it has measured one.
     fn own(&self) -> Option<Arc<Own>>;
     /// The model as the run shows it.

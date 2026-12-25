@@ -1772,6 +1772,8 @@ fn in_front(
         }),
         table: (ctx.table.clone())
             .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?,
+        // A MIMO setup names its channels, and is read on the table as it is.
+        table_changed: false,
         // The station's calibration is known once the station is built, so it is
         // compared again as the run arms.
         station: station_before_arm(ctx),

@@ -22,6 +22,12 @@
      "worst_third_octave": {
       "center_hz": 630,
       "value": 0.31
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.31,
+      "center_hz": 630,
+      "channel": null
      }
     },
     "last_own": {
@@ -35,6 +41,12 @@
      "worst_third_octave": {
       "center_hz": 500,
       "value": 0.0157
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.0162,
+      "center_hz": 500,
+      "channel": 1
      }
     },
     "open_hold": null,
@@ -240,6 +252,12 @@
       "gauges_not_judged": [
        2
       ]
+     },
+     "decided": {
+      "by": "value",
+      "value": 0.214,
+      "center_hz": 500,
+      "channel": 1
      },
      "gates": {
       "current_below": 0.05,

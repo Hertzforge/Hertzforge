@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
-import type { MimoModelPreview, MimoStatus } from '$lib/protocol/mimo';
+import type { MimoModelCheck, MimoModelPreview, MimoStatus } from '$lib/protocol/mimo';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import { AcquireState } from '../store.svelte';
@@ -26,7 +26,7 @@ import ModelBanner from './ModelBanner.svelte';
 import ModelCheck from './ModelCheck.svelte';
 import ModelRun from './ModelRun.svelte';
 import ModelSource from './ModelSource.svelte';
-import { answerOf, bannerWords, noMoreBursts, deciding, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
+import { answerOf, bannerWords, noMoreBursts, deciding, differsWords, ledgerWords, openHoldWords, verdictWords, defaultModelDraft, hz, loadWhy, movedTo, nextWords, notCheckedWords, openHolds, oneGaugeWords, onlyInRegister, plainWords, reasonWhy, refusedWords, setupWords, signed, type ModelStatus } from './model';
 
 const golden = (file: string) => JSON.parse(readFileSync(resolve(process.cwd(), `../schema/golden/${file}.json`), 'utf-8'));
 const MODEL = golden('event_random_model').data.model as ModelStatus;
@@ -87,7 +87,7 @@ describe('Compare on a changed article', () => {
 		const acq = screen({ state: 'running', phase: 'full_level', model: read('changed') });
 		expect(text(render(ModelBanner, { props: { model: acq.model } }).body)).toMatch(/Changed Since the Model.*goes on with its own identification/);
 		expect(bannerWords(read('changed'), 'finished')?.text).toMatch(/The run used its own identification/);
-		expect(bannerWords(read('changed'), 'running')?.text).toMatch(/ at [\d.]+ Hz\./);
+		expect(bannerWords(read('changed', { decided: { by: 'value', value: 0.214, center_hz: 500, channel: 1 } }), 'running')?.text).toMatch(/ by 21\.4% at 500 Hz on channel 1\./);
 
 		expect(bannerWords(read('current'), 'running')).toBeNull();
 		expect(bannerWords(copy({ held: true }), 'running')).toBeNull();
@@ -95,9 +95,68 @@ describe('Compare on a changed article', () => {
 
 	it('goes by the reading that decides: one against a refresh, not the one against the measurement', () => {
 		const c = structuredClone(MODEL.checks[0]);
-		const quiet = { ...c, against_refresh: { seq: 3, content_hash: 'x', verdict: 'current', would_read: null, alarms: c.alarms, decides: true, reading: { ...c.reading!, worst_third_octave: { center_hz: 200, value: 0.01 } } } };
+		const quiet = { ...c, against_refresh: { seq: 3, content_hash: 'x', verdict: 'current', would_read: null, alarms: c.alarms, decides: true, reading: c.reading, decided: { by: 'value', value: 0.01, center_hz: 200, channel: null } } };
 		expect(bannerWords(read('changed', { against_refresh: quiet.against_refresh }), 'running')).toBeNull();
 		expect(deciding(quiet as never)).toMatchObject({ value: 0.01, of: 'the refresh' });
+	});
+
+	/** A reading whose worst band and worst gauge are on different sides of a gate. */
+	const split = (verdict: 'changed' | 'drifted' | 'current', whole: number, gauge: number, by = 'value') => {
+		const decided = { by, value: gauge, center_hz: 400, channel: 2 };
+		const c = structuredClone(MODEL.checks[0]);
+		const reading = { ...c.reading!, worst_third_octave: { center_hz: 500, value: whole }, worst_gauge: { channel: 2, center_hz: 400, value: gauge } };
+		return { ...c, kind: 'before_test', verdict, would_read: null, against_refresh: undefined, reading, decided } as MimoModelCheck;
+	};
+
+	it('shows the number a verdict was decided on wherever one number stands beside it', () => {
+		for (const [c, shown, not] of [[split('changed', 0.0592, 0.104), '10.40%', '5.92%'], [split('drifted', 0.0321, 0.0598), '5.98%', '3.21%']] as const) {
+			const m = copy({ checks: [c], mode: 'step', mode_in_force: 'step', waiting: 'acknowledge' });
+			const entry = { ...HOLD, verdict: c.verdict, decided: c.decided, worst_third_octave: c.reading!.worst_third_octave };
+			const said = [
+				differsWords(c)!,
+				ledgerWords(entry as never),
+				openHoldWords(entry),
+				text(render(ModelRun, { props: { model: screen({ state: 'review', phase: 'model_check', model: m }).model } }).body),
+				verdictWords({ ...c, against_refresh: { seq: 3, content_hash: 'x', verdict: c.verdict, would_read: null, alarms: c.alarms, reading: c.reading, decided: c.decided } })!,
+				...(c.verdict === 'changed' ? [bannerWords(copy({ mode: 'compare', mode_in_force: 'compare', held: false, checks: [c] }), 'running')!.text] : [])
+			];
+			for (const s of said) {
+				expect(s).toContain(shown);
+				expect(s).toMatch(/channel 2/);
+				expect(s).not.toContain(not);
+			}
+			// The words of the reason dialog: the number, then the gates it is on the right side of.
+			expect(said[0]).toMatch(/channel 2.* 400 Hz\. Under 5% reads Current, over 10% reads Changed\.$/);
+		}
+	});
+
+	it('says what decided when the number alone would read otherwise', () => {
+		expect(differsWords(split('changed', 0.02, 0.03, 'resonance'))).toMatch(/by 3\.00%.* and a resonance came or went, which reads Changed at any difference\./);
+		expect(differsWords(split('drifted', 0.02, 0.03, 'gauge_not_judged'))).toMatch(/by 3\.00%.* and a gauge could not be judged, so it does not read Current\./);
+		const run = copy({ checks: [split('changed', 0.02, 0.03, 'resonance')], mode: 'step', mode_in_force: 'step' });
+		expect(text(render(ModelRun, { props: { model: screen({ state: 'running', model: run }).model } }).body)).toMatch(/Changed.*A resonance came or went, 3\.00%/);
+	});
+
+	it('is not called held while its check still plays', () => {
+		const run = copy({ checks: [], mode: 'step', mode_in_force: 'step', held: true, hold: null, waiting: null, playing: golden('event_mixed_model').data.model.playing });
+		const out = text(render(ModelRun, { props: { model: screen({ state: 'running', phase: 'check_burst', model: run }).model } }).body);
+		expect(out).toMatch(/Checking the Stored Model/);
+		expect(out).not.toMatch(/Stored Model Held/);
+	});
+
+	it('offers a start without a burst only where the module can use the last check', () => {
+		const acq = screen({ model: copy({ mode: 'step', history: { ...MODEL.history, open_hold: null, open_holds: [] } }) });
+		const shown = (takesRecent: boolean) => {
+			const model = acq.model;
+			model.draft.source = 'model';
+			model.previewed = { key: '', preview: { ...PREVIEW, time: MODEL.time! } };
+			(model as unknown as { host: object }).host = Object.create(model.host, { takesRecent: { value: takesRecent } });
+			return text(render(ModelSource, { props: { model } }).body);
+		};
+		expect(shown(true)).toMatch(/With a Check Burst Without One/);
+		const out = shown(false);
+		expect(out).toMatch(/With a Check Burst/);
+		expect(out).not.toMatch(/Without One|Without a burst/);
 	});
 
 	it('says so when one gauge stands apart', () => {

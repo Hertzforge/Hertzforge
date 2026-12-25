@@ -388,9 +388,14 @@ export class StoredModel {
 		return startAtLevelWhy({ said: this.said, key: comparedKey(this.load_), manual: this.host.manual, refused: this.levelRefused });
 	}
 
+	/** The setup on this screen, or the channel table, is not what the service would load onto. */
+	get setupDiffers(): boolean {
+		return this.host.setupDiffers || !!this.previewed?.preview.comparison?.table_changed;
+	}
+
 	/** A load is made onto the setup and the table the service holds: whether these go first. */
 	get applyBeforeLoad(): boolean {
-		return this.status?.state !== 'configured' || this.host.setupDiffers;
+		return this.status?.state !== 'configured' || this.setupDiffers;
 	}
 
 	private seatWhy(verb: string): string | null {
@@ -414,7 +419,7 @@ export class StoredModel {
 	 */
 	get refusedWhy(): string | null {
 		const p = this.previewed?.preview;
-		if (!p?.comparison || this.previewStale || this.host.setupDiffers || this.draft.mode === 'compare') return null;
+		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
 		const r = p.modes[this.draft.mode].refusal;
 		const own = r && r.reason !== 'wrong_state' ? r.message : null;
 		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;

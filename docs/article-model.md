@@ -407,7 +407,8 @@ gauge, the one of greatest strength: a gauge turned round can otherwise cancel t
 The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`: below
 `current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
 gauge in `gauges_not_judged`, what would be current is drifted. A resonance that appeared or went is
-changed whatever the value is. `current_below` is not above `changed_above`.
+changed whatever the value is. `current_below` is not above `changed_above`. That larger value is the
+one shown beside a verdict, with its gauge when it is a gauge's.
 
 **Which gauge is blamed.** A change is one gauge's (`one_gauge`) only when it departs from what the
 other gauges did: no other gauge reads over the lower gate, and its worst band is at least 2 times

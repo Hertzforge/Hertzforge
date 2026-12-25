@@ -244,6 +244,7 @@ impl Service {
         let run = Arc::new(MixedRun::new(
             run_id.clone(),
             raw,
+            inner.table.table.clone(),
             derived.to_json(),
             wire,
             core,

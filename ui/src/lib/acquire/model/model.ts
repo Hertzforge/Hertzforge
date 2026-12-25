@@ -24,6 +24,7 @@ import type {
 	MimoModelStatus,
 	MimoModelStoreParams,
 	MimoModelVerdict,
+	ModelDecided,
 	ModelBurst,
 	MimoModelHoldReason,
 	MimoModelPattern,
@@ -332,9 +333,20 @@ export function levelsWords(p: Pick<MimoModelPreview, 'levels' | 'level'>): stri
 	return p.levels.length === 1 ? levelWords(p) : `${db.join(', ')} dB. ${levelWords(p)}`;
 }
 
+/** What a verdict was decided on besides its number, for the end of a clause. */
+function besides(d: ModelDecided): string {
+	if (d.by === 'resonance') return ', and a resonance came or went, which reads Changed at any difference';
+	return d.by === 'gauge_not_judged' ? ', and a gauge could not be judged, so it does not read Current' : '';
+}
+
+/** The number a verdict was decided on, with the gauge it is of when it is a gauge's. */
+export function decidedWords(d: ModelDecided): string {
+	return `${change(d.value)} off in the band at ${hz(d.center_hz)} Hz${d.channel === null ? '' : ` on channel ${d.channel}`}${besides(d)}`;
+}
+
 /** One check in the ledger, beside its verdict: how far off, and on what unit. */
 export function ledgerWords(e: MimoModelLedgerEntry): string {
-	return [e.worst_third_octave ? `${change(e.worst_third_octave.value)} off in the band at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
+	return [e.decided ? decidedWords(e.decided) : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
 }
 
 export const PATTERN_WORDS: Record<MimoModelPattern, string> = {
@@ -391,7 +403,7 @@ export const holdKey = (h: Pick<ModelOpenHold, 'seq' | 'run_uid' | 'folder'>) =>
 export function openHoldWords(h: ModelOpenHold): string {
 	// What the check itself found is its own; the holds before it are in this list by themselves.
 	const why = h.why?.split(/, and (?:an earlier check|\d+ earlier checks) of this model/)[0];
-	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.worst_third_octave ? `, ${change(h.worst_third_octave.value)} off at ${formatNumber(h.worst_third_octave.center_hz, 4)} Hz` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
+	return `${when(h.at_unix)}: read ${VERDICT_WORDS[h.verdict].word}${h.decided ? `, ${decidedWords(h.decided)}` : ''}, on ${h.unit_serial ? `serial ${h.unit_serial}` : 'a unit whose serial number was not stated'}${why ? `. ${sentence(why)}` : '.'} Model in ${h.folder}, ${h.seq === null ? 'not in its ledger' : `ledger entry ${h.seq}`}.`;
 }
 
 /** The holds a person's word closed. */
@@ -609,17 +621,13 @@ export interface OtherReading {
 	id: 'refresh' | 'before';
 	label: string;
 	verdict: MimoModelVerdict;
-	value: number | null;
-	center_hz: number | null;
+	decided: ModelDecided | null;
 }
 
 /** The same burst against what else the service compared it with. The measurement's own reading is the check's. */
 export function otherReadings(c: MimoModelCheck, used?: RefreshUsed): OtherReading[] {
 	const out: OtherReading[] = [];
-	const row = (id: OtherReading['id'], label: string, x: { verdict: MimoModelVerdict; reading: MimoModelCheck['reading'] }) => {
-		const w = x.reading?.worst_third_octave ?? null;
-		out.push({ id, label, verdict: x.verdict, value: w?.value ?? null, center_hz: w?.center_hz ?? null });
-	};
+	const row = (id: OtherReading['id'], label: string, x: { verdict: MimoModelVerdict; decided?: ModelDecided | null }) => out.push({ id, label, verdict: x.verdict, decided: x.decided ?? null });
 	if (c.against_refresh) row('refresh', `Against ${refreshAt(c.against_refresh.seq, used)}`, c.against_refresh);
 	if (c.against_before) row('before', "Against this run's check before the test", c.against_before);
 	return out;
@@ -718,23 +726,45 @@ function refreshAt(seq: number, used?: RefreshUsed): string {
 	return used?.seq === seq ? `its refresh of ${when(used.at_unix)}` : `its refresh, ledger entry ${seq}`;
 }
 
+/** By how much, with the gauge when it is a gauge's, and what else decided. */
+function byWords(d: ModelDecided): string {
+	return `${change(d.value)}${d.channel === null ? '' : ` on channel ${d.channel}`}${besides(d)}`;
+}
+
+const readsCurrent = (x: Pick<MimoModelCheck, 'verdict' | 'would_read'>) => (x.verdict === 'compared_only' ? x.would_read : x.verdict) === 'current';
+
 /** The verdict in one line, with which reading it is about: a refresh in force decides, not the measurement. */
 export function verdictWords(c: MimoModelCheck, used?: RefreshUsed): string | null {
 	const a = c.against_refresh;
-	const own = c.reading?.worst_third_octave;
-	const theirs = a?.reading?.worst_third_octave;
+	const own = c.decided;
+	const theirs = a?.decided;
 	if (!a || !own || !theirs) return null;
 	const at = refreshAt(a.seq, used);
-	const measured = own.value < c.gates.current_below ? 'Reads as the model was measured' : `Differs from the measurement by ${change(own.value)}`;
-	const refresh = theirs.value < c.gates.current_below ? `reads as ${at}` : `differs from ${at} by ${change(theirs.value)}`;
+	const measured = readsCurrent(c) ? 'Reads as the model was measured' : `Differs from the measurement by ${byWords(own)}`;
+	const refresh = readsCurrent(a) ? `reads as ${at}` : `differs from ${at} by ${byWords(theirs)}`;
 	return `${measured}, and ${refresh}. ${a.decides ? 'The run starts from the refresh, so the verdict is the one against it.' : 'The verdict is the one against the measurement.'}`;
 }
 
-/** The reading a run goes by: the refresh's where it decides. */
-export function deciding(c: MimoModelCheck): { value: number; center_hz: number; of: string } | null {
+/** What the verdict a run goes by was decided on: the refresh's reading where that decides. */
+export function deciding(c: MimoModelCheck): (ModelDecided & { of: string }) | null {
 	const a = c.against_refresh;
-	const w = (a?.decides ? a.reading : c.reading)?.worst_third_octave;
-	return w ? { value: w.value, center_hz: w.center_hz, of: a?.decides ? 'the refresh' : 'the model' } : null;
+	const d = a?.decides ? a.decided : c.decided;
+	return d ? { ...d, of: a?.decides ? 'the refresh' : 'the model' } : null;
+}
+
+/** That number for a line with no room for more than what decided. */
+export function shortWords(d: ModelDecided): string {
+	const at = `${change(d.value)}${d.channel === null ? '' : ` on channel ${d.channel}`}`;
+	return d.by === 'resonance' ? `A resonance came or went, ${at}` : d.by === 'gauge_not_judged' ? `${at}, a gauge not judged` : at;
+}
+
+/** Where the number a person signs for stands against the gates. */
+export function differsWords(c: MimoModelCheck): string | null {
+	const d = deciding(c);
+	if (!d) return null;
+	const label = c.gauges.find((g) => g.channel === d.channel)?.label;
+	const gauge = d.channel === null ? '' : ` on channel ${d.channel}${label ? ` (${label})` : ''}`;
+	return `This check differs from ${d.of} by ${change(d.value)}${gauge}, in the third-octave band at ${hz(d.center_hz)} Hz${besides(d)}. Under ${gateValue(c.gates.current_below)} reads Current, over ${gateValue(c.gates.changed_above)} reads Changed.`;
 }
 
 /**
@@ -750,7 +780,7 @@ export function bannerWords(m: ModelStatus | null | undefined, state: string | n
 	const a = c.against_refresh?.decides ? c.against_refresh : c;
 	if (a.verdict === 'changed' || a.would_read === 'changed') {
 		const w = deciding(c);
-		return { head: a.verdict === 'changed' ? 'Changed Since the Model' : 'Would Read Changed', text: `The response differs from the stored model's${w ? ` by ${change(w.value)} at ${hz(w.center_hz)} Hz` : ''}. ${uses} ${ended ? 'Find' : 'Stop and find'} out why before trusting ${ended ? 'the test' : 'the article to it'}.` };
+		return { head: a.verdict === 'changed' ? 'Changed Since the Model' : 'Would Read Changed', text: `The response differs from the stored model's${w ? ` by ${change(w.value)} at ${hz(w.center_hz)} Hz${w.channel === null ? '' : ` on channel ${w.channel}`}${besides(w)}` : ''}. ${uses} ${ended ? 'Find' : 'Stop and find'} out why before trusting ${ended ? 'the test' : 'the article to it'}.` };
 	}
 	if (a.alarms.one_gauge) return { head: 'One Gauge Reads Apart From the Rest', text: `${oneGaugeWords(c)} ${uses}` };
 	return null;

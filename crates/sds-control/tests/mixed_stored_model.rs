@@ -326,3 +326,8 @@ async fn the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification() 
 async fn a_stop_ends_a_rise_and_a_review() {
     stored_model::a_stop_ends_a_rise_and_a_review(&MIXED).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_says_that_the_table_changed_since() {
+    stored_model::a_preview_says_that_the_table_changed_since(&MIXED).await;
+}

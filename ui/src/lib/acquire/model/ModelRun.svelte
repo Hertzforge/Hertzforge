@@ -7,7 +7,7 @@
 	import { formatDb } from '$lib/viz/format';
 	import ModelBeside from './ModelBeside.svelte';
 	import ModelMark from './ModelMark.svelte';
-	import { MODE_WORDS, VERDICT_WORDS, change, deciding, lastReading, modelName, sentence } from './model';
+	import { MODE_WORDS, VERDICT_WORDS, deciding, lastReading, modelName, sentence, shortWords } from './model';
 	import type { StoredModel } from './storedModel.svelte';
 
 	interface Props {
@@ -33,7 +33,7 @@
 {#if !compact}<ModelBeside {model} />{/if}
 {#if m}
 	<section class="held" class:waits={model.holding} class:person={forPerson} aria-label="Stored model" data-testid="model-run" data-held={m.held}>
-		<h3>{forPerson ? 'Holding for a Person' : model.holding ? 'Holding for Its Check' : m.held ? (ended && !used ? 'Stored Model Not Used' : 'Stored Model Held') : 'Compared With a Stored Model'}</h3>
+		<h3>{forPerson ? 'Holding for a Person' : model.holding ? 'Holding for Its Check' : model.playing || m.playing ? 'Checking the Stored Model' : m.held ? (ended && !used ? 'Stored Model Not Used' : 'Stored Model Held') : 'Compared With a Stored Model'}</h3>
 		{#if model.holding}<p role="status" data-testid="model-run-waits">{model.holdWhy}</p>{/if}
 		<p>{modelName(m)}</p>
 		{#if !compact && !model.holding && !model.playing}
@@ -41,7 +41,7 @@
 		{/if}
 		<dl>
 			<div><dt>Mode</dt><dd>{MODE_WORDS[m.mode_in_force].label}{m.mode_in_force !== m.mode ? `, asked for ${MODE_WORDS[m.mode].label}` : ''}</dd></div>
-			<div><dt>Last check</dt><dd data-testid="model-run-verdict">{#if model.playing}Playing{:else if check && verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{#if at}<span class="num">{change(at.value)}</span>{/if}{:else}None yet{/if}</dd></div>
+			<div><dt>Last check</dt><dd data-testid="model-run-verdict">{#if model.playing}Playing{:else if check && verdict}<ModelMark mark={verdict.mark} word={verdict.word} />{#if at}<span class="num">{shortWords(at)}</span>{/if}{:else}None yet{/if}</dd></div>
 			{#each m.start_checks as x, i (i)}
 				<div><dt>At {formatDb(x.level_db)}</dt><dd>{x.passed ? 'As predicted' : 'Not as predicted'}, {(x.lines_out * 100).toFixed(1)}% of lines out</dd></div>
 			{/each}

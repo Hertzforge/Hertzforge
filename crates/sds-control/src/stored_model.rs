@@ -1444,6 +1444,7 @@ impl<B> ModelRun<B> {
         if let Some(r) = &since {
             let j = &r.judgment;
             let shown = json!({"verdict": j.verdict, "reading": j.reading,
+                               "decided": j.decided(),
                                "alarms": alarms_json(j)});
             self.beside.insert("against_before".into(), shown);
         }

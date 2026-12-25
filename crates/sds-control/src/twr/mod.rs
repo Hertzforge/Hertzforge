@@ -19,6 +19,7 @@ use crate::pulse::rails::{Jobs, Shared};
 use crate::pulse::ring::PulseRing;
 use crate::random::run::LogEntry;
 use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use hertzforge_twr::player::SampleRing;
 use run::Cmd;
 use serde_json::Value;
@@ -224,6 +225,8 @@ pub struct TwrRun {
     pub data: Arc<RunData>,
     /// The configuration as accepted, for `twr.reset` and `twr.config`.
     pub config: serde_json::Value,
+    /// The channel table as it was when the run was configured.
+    pub table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: serde_json::Value,
     /// The prepared record, for the configuration's views.
@@ -318,6 +321,10 @@ impl ModelSlot for TwrRun {
 
     fn setup(&self) -> Arc<dyn stored_model::TestSetup> {
         self.setup.clone()
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
     }
 
     fn own(&self) -> Option<Arc<stored_model::Own>> {

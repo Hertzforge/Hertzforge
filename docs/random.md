@@ -79,7 +79,8 @@ would answer now, and changes nothing.
 | Start at Level | Uses the model, and leaves out the lower levels. The run engages 6 dB below full level, compares the response with what the model predicts for the drive that was played, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the test's own schedule comes back, and the level is not raised to reach it. |
 
 A load that names no mode gets Step, or Compare where the check burst drives the article for longer
-than the test's own identification does. The load and the preview give both times. Step is then a
+than the test's own identification does. That is for a client that sends a load by itself: the card
+always names the mode, and begins at Compare. The load and the preview give both times. Step is then a
 person's choice, and what it buys is a verdict on the article before the test rather than time.
 
 Start at Level is only for the same unit on a setup nobody has touched since the model was measured,

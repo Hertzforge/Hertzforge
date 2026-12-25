@@ -3966,6 +3966,7 @@ impl Service {
             shared.clone(),
             tx,
             cfg,
+            inner.table.table.clone(),
             derived.to_json(),
             reference,
         ));

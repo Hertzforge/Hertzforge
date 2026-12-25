@@ -85,6 +85,7 @@ impl Refreshes {
         let j = &judged.judgment;
         let shown = json!({"seq": r.named.seq, "content_hash": r.named.content_hash,
                            "verdict": j.verdict, "would_read": judged.would_read, "reading": j.reading,
+                           "decided": j.decided(),
                            "alarms": alarms_json(j)});
         let since = r.on.reading(&read, None, None, earlier_hold);
         let reading = reading.by_both(Some((&r.named, since)));

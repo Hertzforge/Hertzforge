@@ -413,3 +413,8 @@ async fn a_hold_is_registered_before_the_ledger_is_written() {
 async fn a_stop_ends_a_rise_and_a_review() {
     stored_model::a_stop_ends_a_rise_and_a_review(&RANDOM).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_says_that_the_table_changed_since() {
+    stored_model::a_preview_says_that_the_table_changed_since(&RANDOM).await;
+}

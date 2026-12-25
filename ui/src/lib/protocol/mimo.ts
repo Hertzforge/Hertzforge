@@ -569,6 +569,18 @@ export interface MimoModelLedgerEntry {
 	source: DataSource;
 	unit_serial: string | null;
 	worst_third_octave: { center_hz: number; value: number } | null;
+	decided?: ModelDecided | null;
+}
+
+/** The number a verdict was decided on, the one to show beside it: the larger of the worst
+ * third-octave band of the whole (`channel` null) and the worst gauge's. By `resonance`, one came or
+ * went, which reads changed at any value; by `gauge_not_judged`, a value under the lower gate reads
+ * drifted. Null when nothing was read. */
+export interface ModelDecided {
+	by: 'value' | 'resonance' | 'gauge_not_judged';
+	value: number;
+	center_hz: number;
+	channel: number | null;
 }
 
 /** A hold no person has answered: why that check held, the run it held and the folder that run had
@@ -634,7 +646,7 @@ export interface MimoModelPreview {
 	level: MimoModelStatus['level'];
 	ledger: MimoModelLedger;
 	/** Against the setup the service holds; null when there is none, or it could not be compared. */
-	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
+	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; /** The channel table is not the one the run was configured on any more. */ table_changed?: true; lines: MimoModelStatus['lines'] | null } | null;
 	/** Null when the test cannot be compared. */
 	time?: ModelTimes | null;
 	burst?: ModelBurst | null;
@@ -768,7 +780,7 @@ export interface MimoModelCheck {
 	would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 	message: string;
 	/** A check after the run: the same burst compared with the check before it. */
-	against_before?: { verdict: MimoModelVerdict; reading: MimoModelReading | null; alarms: MimoModelAlarms };
+	against_before?: { verdict: MimoModelVerdict; reading: MimoModelReading | null; decided?: ModelDecided | null; alarms: MimoModelAlarms };
 	/** The same burst compared with the model's refresh, when the model has one. */
 	against_refresh?: {
 		seq: number;
@@ -776,6 +788,7 @@ export interface MimoModelCheck {
 		verdict: MimoModelVerdict;
 		would_read: Exclude<MimoModelVerdict, 'compared_only'> | null;
 		reading: MimoModelReading | null;
+		decided?: ModelDecided | null;
 		alarms: MimoModelAlarms;
 		/** The run goes by this reading, not by the one against the model as it was measured. */
 		decides?: boolean;
@@ -790,6 +803,7 @@ export interface MimoModelCheck {
 	setup: MimoModelSetupState;
 	/** Null when nothing could be read. */
 	reading: MimoModelReading | null;
+	decided?: ModelDecided | null;
 	gates: MimoModelGates;
 	sorting: MimoModelSorting[];
 	extent: MimoModelExtent | null;

@@ -190,7 +190,7 @@
 						</div>
 						{#if model.previewStale}
 							<p class="aq-notice warn aq-small" data-testid="model-preview-stale">What is entered has changed since this comparison. Preview the model again.</p>
-						{:else if model.host.setupDiffers}
+						{:else if model.setupDiffers}
 							<p class="aq-notice warn aq-small" data-testid="model-preview-unapplied">Compared with the setup the control service holds, which is not the one on this screen. Apply the setup and preview the model again to compare that one.</p>
 						{/if}
 						{#if cannot}<p class="aq-notice warn aq-small" data-testid="model-would-refuse"><span><strong>{cannot}</strong> Compare can still be tried: it uses nothing of the model.</span></p>{/if}
@@ -203,7 +203,7 @@
 					{/if}
 					<div class="aq-actions">
 						<button class="btn sm" disabled={previewWhy !== null || previewing} title={previewWhy ?? undefined} onclick={() => model.preview()} data-testid="model-compare-again">Compare Again</button>
-						{#if !compared || model.host.setupDiffers}
+						{#if !compared || model.setupDiffers}
 							<button class="btn sm" disabled={previewWhy !== null || previewing || model.applyWhy !== null} title={model.applyWhy ?? (model.status?.state === 'finished' ? 'Applies the setup, which clears the finished run, and compares. Nothing is loaded.' : 'Applies the setup and compares. Nothing is loaded.')} onclick={() => model.applyAndPreview()} data-testid="model-apply-compare">Apply Setup and Compare</button>
 						{/if}
 					</div>
@@ -216,10 +216,10 @@
 					{#if time}
 						<h4>Drive Time Before the Schedule</h4>
 						<table class="aq-table">
-							<thead><tr><th>The Run</th><th class="num">With a Check Burst</th><th class="num">Without One</th></tr></thead>
+							<thead><tr><th>The Run</th><th class="num">With a Check Burst</th>{#if model.host.takesRecent}<th class="num">Without One</th>{/if}</tr></thead>
 							<tbody>
 								{#each timeRows(time) as t (t.id)}
-									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td><td class="num">{t.without}</td></tr>
+									<tr class:chosen={(t.id === 'identify') === (d.mode === 'compare')} data-testid="model-time-{t.id}"><td>{t.label}</td><td class="num">{t.burst}</td>{#if model.host.takesRecent}<td class="num">{t.without}</td>{/if}</tr>
 								{/each}
 							</tbody>
 						</table>

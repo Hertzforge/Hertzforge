@@ -531,8 +531,8 @@ describe('the words of a stored model', () => {
 		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
 		expect(levelsWords(PREVIEW)).toBe('The one level stored, -20.1 dB from the reference');
 		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe('-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the reference');
-		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.57% off in the band at 500 Hz, serial SN 1');
-		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null })).toBe('serial number not stated');
+		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('1.62% off in the band at 500 Hz on channel 1, serial SN 1');
+		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null, decided: null })).toBe('serial number not stated');
 	});
 
 	it('merges an event only into its own run', () => {

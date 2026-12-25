@@ -259,6 +259,7 @@ impl Service {
             run_id: run.id().to_owned(),
             setup: run.setup(),
             table: inner.table.table.clone(),
+            table_changed: *run.table() != inner.table.table,
             station: station_of(&json!({"kind": selection.kind(), "devices": devices,
                 "experimental": hertzforge_station::is_experimental(class)})),
         }

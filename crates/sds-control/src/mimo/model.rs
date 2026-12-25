@@ -1181,7 +1181,8 @@ impl CheckResult {
                        "changed": g.is_change, "worst": g.worst})
             })
             .collect();
-        let alarms = e.judgment().alarms();
+        let judgment = e.judgment();
+        let alarms = judgment.alarms();
         json!({
             "kind": e.kind,
             "at_unix": e.time.unix,
@@ -1194,6 +1195,7 @@ impl CheckResult {
             "gauges": gauges,
             "setup": e.setup,
             "reading": e.reading,
+            "decided": judgment.decided(),
             "gates": e.gates,
             "sorting": e.sorting,
             "extent": e.extent,
@@ -1235,6 +1237,7 @@ fn entry_json(e: &Entry) -> Value {
         "source": e.source,
         "unit_serial": e.checked.unit_serial,
         "worst_third_octave": e.reading.as_ref().map(|r| &r.worst_third_octave),
+        "decided": e.judgment().decided(),
     })
 }
 

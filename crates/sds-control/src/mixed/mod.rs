@@ -14,6 +14,7 @@ pub mod view;
 use crate::protocol::{ErrorCode, MethodError};
 use crate::random::run::LogEntry;
 use crate::stored_model::{self, ModelCmd, ModelSlot, RunLog};
+use hertzforge_channel_table::ChannelTable;
 use run::{Cmd, RunShared};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Mutex};
@@ -30,6 +31,8 @@ pub struct MixedRun {
     pub id: String,
     /// The configuration as accepted, for `mixed.reset` and `mixed.config`.
     pub config: Value,
+    /// The channel table as it was when the run was configured.
+    table: ChannelTable,
     /// Its derived values, as configure returned them.
     pub derived: Value,
     /// The configuration as parsed.
@@ -47,6 +50,7 @@ impl MixedRun {
     pub fn new(
         id: String,
         config: Value,
+        table: ChannelTable,
         derived: Value,
         wire: Arc<config::WireMixed>,
         core: Arc<hertzforge_mixed::MixedConfig>,
@@ -57,6 +61,7 @@ impl MixedRun {
         MixedRun {
             id,
             config,
+            table,
             derived,
             wire,
             core,
@@ -124,6 +129,10 @@ impl ModelSlot for MixedRun {
             core: self.core.clone(),
             fs_hz: self.wire.fs_hz(),
         })
+    }
+
+    fn table(&self) -> &ChannelTable {
+        &self.table
     }
 
     fn own(&self) -> Option<Arc<stored_model::Own>> {

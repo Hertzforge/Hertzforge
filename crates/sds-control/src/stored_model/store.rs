@@ -15,7 +15,7 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::check_burst::{
     CheckBurst, Identified, Spectra, StoredResponse, SPECTRA_OVERLAP,
 };
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -87,6 +87,8 @@ pub struct InFront {
     pub run_id: String,
     pub setup: Arc<dyn TestSetup>,
     pub table: ChannelTable,
+    /// The table is not the one the run was configured on any more.
+    pub table_changed: bool,
     /// The station as it is selected; its calibration is known once it is built, so
     /// it is compared again as the run arms.
     pub station: Result<Station, String>,
@@ -117,11 +119,16 @@ pub fn preview(
 ) -> Result<Value, MethodError> {
     let article = front.as_ref().map_or("", |(f, _)| f.setup.article());
     let seen = Previewed::open(params, article, by)?;
+    let older = matches!(&front, Ok((f, _)) if f.table_changed);
     let (not_now, test) = match front {
         Ok((front, not_now)) => (not_now, seen.stated().and_then(|s| front.test(s))),
         Err(e) => (Some(e.clone()), Err(e)),
     };
-    seen.json(not_now, place, test)
+    let mut said = seen.json(not_now, place, test)?;
+    if older && said["comparison"].is_object() {
+        said["comparison"]["table_changed"] = json!(true);
+    }
+    Ok(said)
 }
 
 // ---- what was measured -------------------------------------------------------------------

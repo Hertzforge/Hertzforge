@@ -1012,10 +1012,17 @@ MODEL_IDENTITY = {
     'amplifier_gains': [{'channel': 3, 'setting': '80 %'}],
 }
 
+
+def _decided(value, center_hz, channel=None, by='value'):
+    """The number a verdict was decided on, and what it is of."""
+    return {'by': by, 'value': value, 'center_hz': center_hz, 'channel': channel}
+
+
 MODEL_LEDGER_ENTRY = {
     'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
     'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
     'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
+    'decided': _decided(0.0162, 500, 1),
 }
 
 #: What the ledger beside a model says of it.
@@ -1023,7 +1030,8 @@ MODEL_LEDGER = {
     'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
     'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
              'verdict': 'compared_only', 'unit_serial': 'SN 2',
-             'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
+             'worst_third_octave': {'center_hz': 630, 'value': 0.31},
+             'decided': _decided(0.31, 630)},
     'last_own': MODEL_LEDGER_ENTRY, 'open_hold': None, 'open_holds': [], 'problem': None,
     'not_recorded': None,
 }
@@ -1032,6 +1040,7 @@ MODEL_LEDGER = {
 MODEL_OPEN_HOLD = {
     **MODEL_LEDGER_ENTRY, 'seq': 1, 'at_unix': 1794495600, 'verdict': 'changed',
     'worst_third_octave': {'center_hz': 500, 'value': 0.199},
+    'decided': _decided(0.214, 500, 1),
     'why': 'the reading is over the upper gate',
     'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
     'folder': '/home/operator/hertzforge/models/bracket',
@@ -1109,6 +1118,7 @@ MODEL_LOADED = {
             'significant_line_fraction': 0.857,
             'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': 0.214},
             'gauges_not_judged': [2]},
+        'decided': _decided(0.214, 500, 1),
         'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
         'sorting': [{'pattern': 'unsorted'},
                     {'pattern': 'gauge_not_judged', 'gauges': [{'channel': 2}]}],
@@ -1131,6 +1141,7 @@ MODEL_LOADED = {
 MODEL_OPEN_HOLDS = [
     {**MODEL_LEDGER_ENTRY, 'seq': seq, 'at_unix': at, 'verdict': 'changed',
      'worst_third_octave': {'center_hz': 400, 'value': value},
+     'decided': _decided(value, 400),
      'why': 'the reading is over the upper gate', 'run_uid': uid,
      'folder': '/home/operator/hertzforge/models/bracket'}
     for seq, at, value, uid in (
@@ -1176,6 +1187,27 @@ MODEL_ANSWERED = {
         'ledger_seq': 6}],
 }
 
+
+def _read(value, gauge):
+    """A reading of every gauge, with what its verdict was decided on."""
+    read = {**MODEL_LOADED['checks'][0]['reading'],
+            'whole_band_median': round(value / 2, 4), 'significant_line_fraction': 0.12,
+            'worst_third_octave': {'center_hz': 500, 'value': value},
+            'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': gauge}}
+    del read['gauges_not_judged']
+    return {'reading': read, 'decided': _decided(gauge, 500, 1)}
+
+
+#: What a check that found little or nothing has in place of the one that held.
+MODEL_QUIET = {
+    'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
+               'resonance': False},
+    'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': False,
+                'worst': {'center_hz': 500, 'value': 0.021}},
+               {'channel': 2, 'label': 'Control Y', 'judged': 1, 'changed': False,
+                'worst': {'center_hz': 800, 'value': 0.018}}],
+    'sorting': [], 'extent': {'kind': 'nowhere'}}
+
 #: The same model in a Random run that completed: it took an earlier run's check for its
 #: own, and the check after it renewed the model.
 MODEL_AFTER = {
@@ -1184,8 +1216,7 @@ MODEL_AFTER = {
     'checks': [
         {**MODEL_LOADED['checks'][0], 'verdict': 'current', 'would_read': None,
          'message': 'The response is the model\'s. The run goes on in step.',
-         'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
-                    'resonance': False},
+         **MODEL_QUIET, **_read(0.018, 0.021),
          'relied_on': {'seq': 4, 'run_uid': '0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04',
                        'at_unix': 1794750000},
          'exposure': {**MODEL_LOADED['checks'][0]['exposure'], 'seconds': 0},
@@ -1198,12 +1229,15 @@ MODEL_AFTER = {
                                         'rms': 0.282, 'peak': 1.31}]},
          'verdict': 'drifted', 'would_read': None,
          'message': 'The response has drifted a little from the model.',
-         'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
-                    'resonance': False},
+         **MODEL_QUIET, **_read(0.048, 0.061),
+         'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
+                     'worst': {'center_hz': 500, 'value': 0.061}},
+                    {'channel': 2, 'label': 'Control Y', 'judged': 1, 'changed': False,
+                     'worst': {'center_hz': 800, 'value': 0.018}}],
+         'sorting': [{'pattern': 'unsorted'}],
+         'extent': {'kind': 'one_band', 'first_center_hz': 500, 'last_center_hz': 630},
          'against_before': {
-             'verdict': 'current', 'reading': MODEL_LOADED['checks'][0]['reading'],
-             'alarms': {'over_upper_gate': False, 'common_gain': False, 'one_gauge': False,
-                        'resonance': False}},
+             'verdict': 'current', **_read(0.018, 0.021), 'alarms': MODEL_QUIET['alarms']},
          'renewed': {'path': '/home/operator/hertzforge/models/bracket-after-r-0007',
                      'content_hash': MODEL_HASH},
          'action': {'kind': 'burst_refresh', 'child_model': MODEL_HASH}, 'ledger_seq': 6}],

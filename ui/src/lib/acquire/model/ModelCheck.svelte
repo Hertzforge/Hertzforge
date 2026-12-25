@@ -23,7 +23,8 @@
 		burstsWords,
 		change,
 		closedWords,
-		deciding,
+		decidedWords,
+		differsWords,
 		extentWords,
 		gateValue,
 		gateWords,
@@ -82,7 +83,6 @@
 	const worst = $derived(c ? worstGauge(c) : null);
 	const own = $derived(m?.history.last_own ?? null);
 	const verdict = $derived(c ? VERDICT_WORDS[c.verdict] : null);
-	const by = $derived(c ? deciding(c) : null);
 	const both = $derived(c ? verdictWords(c, m?.refresh?.used) : null);
 	const extent = $derived(extentWords(c?.extent ?? null));
 	const moved = $derived(r ? movedTo(r) : null);
@@ -101,8 +101,9 @@
 	const answer = $derived(m ? answerOf(m, model.next) : null);
 	const about = $derived.by(() => {
 		if (early) return m?.hold?.message ?? because;
-		if (spent || !by || !c) return sentence(because || 'No check could be judged');
-		return `${earlierOnly ? '' : `${sentence(because)} `}This check differs from ${by.of} by ${change(by.value)} in its worst third-octave band, at ${hz(by.center_hz)} Hz; ${gateValue(c.gates.current_below)} reads Current, over ${gateValue(c.gates.changed_above)} reads Changed.`;
+		const differs = c ? differsWords(c) : null;
+		if (spent || !differs) return sentence(because || 'No check could be judged');
+		return `${earlierOnly ? '' : `${sentence(because)} `}${differs}`;
 	});
 	/** An answer that only allows another check, or lets the run identify, closes no hold. */
 	const closes = $derived(answer && !early && !spent ? holds : []);
@@ -232,8 +233,8 @@
 						</tr>
 						{#each others as x (x.id)}
 							<tr class="judged" data-testid="model-against-{x.id}" data-verdict={x.verdict}>
-								<td>{x.label}{x.center_hz !== null ? `, at ${hz(x.center_hz)} Hz` : ''}{x.id === 'refresh' && c.against_refresh?.decides ? ' (the run goes by this one)' : ''}</td>
-								<td class="num">{x.value === null ? '-' : change(x.value)}</td>
+								<td>{x.label}{x.decided ? `, at ${hz(x.decided.center_hz)} Hz${x.decided.channel === null ? '' : `, channel ${x.decided.channel}`}` : ''}{x.id === 'refresh' && c.against_refresh?.decides ? ' (the run goes by this one)' : ''}</td>
+								<td class="num">{x.decided ? change(x.decided.value) : '-'}</td>
 								<td><ModelMark mark={VERDICT_WORDS[x.verdict].mark} word={VERDICT_WORDS[x.verdict].word} /></td>
 							</tr>
 						{/each}
@@ -327,7 +328,7 @@
 				<h3>Earlier in This Run</h3>
 				<ul class="earlier aq-small" data-testid="model-earlier">
 					{#each earlier as x, i (i)}
-						<li><ModelMark mark={VERDICT_WORDS[x.verdict].mark} word={VERDICT_WORDS[x.verdict].word} /> <span>{when(x.at_unix)}{x.reading ? `, worst band ${change(x.reading.worst_third_octave.value)}` : ''}</span></li>
+						<li><ModelMark mark={VERDICT_WORDS[x.verdict].mark} word={VERDICT_WORDS[x.verdict].word} /> <span>{when(x.at_unix)}{x.decided ? `, ${decidedWords(x.decided)}` : ''}</span></li>
 					{/each}
 				</ul>
 			{/if}

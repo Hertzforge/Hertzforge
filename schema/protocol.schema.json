@@ -1760,7 +1760,16 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_resolution",
-               "start_at_level_not_offered", "model_hold_not_recorded", "no_recent_check", "model_is_refresh"]
+               "start_at_level_not_offered", "model_hold_not_recorded", "no_recent_check", "model_is_refresh",
+               "model_level", "no_name",
+               "above_client_ceiling", "above_site_ceiling", "agent_cannot_claim", "agent_holds",
+               "agent_not_connected", "agent_only", "amplifier_before_gate_2", "approval_void", "hold_change",
+               "level_too_low", "no_agent_holds", "no_such_request", "not_approved", "not_pending",
+               "not_your_request", "path_outside_data_root", "person_absent", "person_only",
+               "protected_setting", "seat_folder", "sequence_bound", "setup_not_ready", "simulate_only",
+               "simulator_speed", "start_pending", "stop_condition", "unclassified", "walk_away_lapsed",
+               "walk_away_no_channel", "walk_away_not_allowed", "walk_away_same_computer",
+               "walk_away_untested"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4513,6 +4522,7 @@
           "properties": {
             "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
             "reading": {"$ref": "#/$defs/mimoModelReading"},
+            "decided": {"$ref": "#/$defs/modelDecided"},
             "alarms": {"$ref": "#/$defs/mimoModelAlarms"}
           }
         },
@@ -4538,6 +4548,7 @@
           }}},
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "reading": {"$ref": "#/$defs/mimoModelReading"},
+        "decided": {"$ref": "#/$defs/modelDecided"},
         "gates": {"$ref": "#/$defs/mimoModelGates"},
         "sorting": {"type": "array", "items": {
           "type": "object", "required": ["pattern"], "properties": {"pattern": {"type": "string", "minLength": 1}}}},
@@ -4595,7 +4606,7 @@
         "seq": {"type": "integer", "minimum": 1}, "content_hash": {"$ref": "#/$defs/mimoModelHash"},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
         "would_read": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", null]},
-        "reading": {"$ref": "#/$defs/mimoModelReading"}, "alarms": {"$ref": "#/$defs/mimoModelAlarms"},
+        "reading": {"$ref": "#/$defs/mimoModelReading"}, "decided": {"$ref": "#/$defs/modelDecided"}, "alarms": {"$ref": "#/$defs/mimoModelAlarms"},
         "decides": {"description": "The run goes by this reading and not by the one against the model as it was measured.", "type": "boolean"}
       }
     },
@@ -4815,6 +4826,17 @@
         "not_recorded": {"description": "Why the service could not keep a hold now, or which one it could not write, in words; nothing starts from any stored model until it can.", "type": ["string", "null"], "minLength": 1}
       }
     },
+    "modelDecided": {
+      "description": "The number a verdict was decided on: the larger of the worst third-octave band of the whole and the worst gauge's. Null when nothing was read.",
+      "type": ["object", "null"], "required": ["by", "value", "center_hz", "channel"], "additionalProperties": false,
+      "properties": {
+        "by": {"description": "value: the gates judged it. resonance: one came or went, which reads changed at any value. gauge_not_judged: a value under the lower gate reads drifted.",
+               "enum": ["value", "resonance", "gauge_not_judged"]},
+        "value": {"type": "number", "minimum": 0},
+        "center_hz": {"type": "number", "exclusiveMinimum": 0},
+        "channel": {"description": "The gauge the value is of; null when it is the whole's.", "type": ["integer", "null"], "minimum": 0}
+      }
+    },
     "mimoModelLedgerEntry": {
       "type": ["object", "null"],
       "required": ["seq", "at_unix", "kind", "verdict", "setup", "source", "unit_serial", "worst_third_octave"],
@@ -4827,6 +4849,7 @@
         "setup": {"$ref": "#/$defs/mimoModelSetup"},
         "source": {"$ref": "#/$defs/source"},
         "unit_serial": {"type": ["string", "null"]},
+        "decided": {"$ref": "#/$defs/modelDecided"},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }
@@ -4847,6 +4870,7 @@
         "why": {"type": ["string", "null"]},
         "run_uid": {"type": "string", "minLength": 1},
         "folder": {"type": "string", "minLength": 1},
+        "decided": {"$ref": "#/$defs/modelDecided"},
         "worst_third_octave": {"type": ["object", "null"], "required": ["center_hz", "value"], "additionalProperties": false,
                                 "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}}
       }
@@ -4943,6 +4967,7 @@
                 }
               },
               "cannot_stand_in_because": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "table_changed": {"description": "The channel table is not the one the run was configured on any more; left out when it is.", "const": true},
               "lines": {"type": ["object", "null"], "required": ["known", "band"], "additionalProperties": false,
                         "properties": {"known": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
               "outside": {
