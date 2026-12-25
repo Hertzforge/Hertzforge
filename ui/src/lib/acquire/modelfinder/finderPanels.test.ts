@@ -16,6 +16,7 @@ import FinderMatrixPanel from './FinderMatrix.svelte';
 import FinderPlaying from './FinderPlaying.svelte';
 import FinderProtections from './FinderProtections.svelte';
 import FinderRunPanel from './FinderRun.svelte';
+import StateChip from '../StateChip.svelte';
 import { finderActions, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
@@ -71,6 +72,18 @@ describe('the end of a run whose article read different', () => {
 		}
 		expect(endWords(done, [], undefined, { verdict: 'not_judged_setup' }).next).toContain('Check the gauges');
 		expect(endWords(done, [], undefined, { verdict: 'coming_back' }).title).toBe('Completed, Not Back Within the Time Allowed');
+	});
+	it('has a tick in the header only where nothing is left to look into, and a triangle elsewhere', async () => {
+		const { ModelFinderStore } = await import('./finderStore.svelte');
+		const caution = Object.getOwnPropertyDescriptor(ModelFinderStore.prototype, 'outcomeCaution')!.get!;
+		const mark = (verdict: FinderClosingVerdict | null, released: { action: string }[] = [], outcome = 'completed') => {
+			const run = { ...DONE, end: { ...DONE.end!, outcome } } as FinderRun;
+			const html = render(StateChip, { props: { run: run as never, caution: caution.call({ now: { end: run.end, closing: verdict && { verdict }, released } }) } }).body;
+			return html.match(/data-mark="(\w+)"/)![1];
+		};
+		for (const verdict of [...VERDICTS, null]) expect(mark(verdict), String(verdict)).toBe(verdict === 'current' || verdict === 'came_back' ? 'check' : 'triangle');
+		expect(mark('current', [{ action: 'continue' }])).toBe('triangle');
+		expect(mark('different', [], 'operator_stop')).toBe('square');
 	});
 	it('says of a stop, in every part, what was played of the closing survey', () => {
 		const stop = (part: FinderPart | null, finished = 0) => endWords({ outcome: 'operator_stop', reason: null, part }, [], undefined, null, Array(finished).fill({ part: 'closing_survey' })).next;

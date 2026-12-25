@@ -314,9 +314,9 @@ describe('words, shapes and lines', () => {
 
 	it('says an article on its way back is not shown to be changed, and that unchanged is not linear', () => {
 		for (const verdict of ['coming_back', 'different', 'not_judged_setup'] as const) expect(closingHelp({ verdict, surveys: 1 })).toBeNull();
-		for (const verdict of ['current', 'came_back'] as const) expect(closingHelp({ verdict, surveys: 3 })).toMatch(/not say that it responds alike/);
+		for (const verdict of ['current', 'came_back'] as const) expect(closingHelp({ verdict, surveys: 3 })).toMatch(/not say that the article responds alike/);
 		// one that matched the first time was never seen away, so nothing came back
-		expect(closingHelp({ verdict: 'current', surveys: 1 })).toBe('This does not say that it responds alike at every level.');
+		expect(closingHelp({ verdict: 'current', surveys: 1 })).toBe('This does not say that the article responds alike at every level.');
 		expect(closingHelp({ verdict: 'current', surveys: 2 })).toContain('came back from the climb');
 	});
 

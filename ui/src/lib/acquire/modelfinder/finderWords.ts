@@ -281,8 +281,8 @@ export const closingMark = (r: Pick<FinderReading, 'verdict' | 'size'>): Mark =>
 /** What a closing verdict means for the article, beside the service's own message; null when that says it all. */
 export function closingHelp(c: Pick<FinderClosing, 'verdict' | 'surveys'>): string | null {
 	// One that matched the first time never saw the article away.
-	if (c.verdict === 'current') return `${c.surveys > 1 ? 'The article came back from the climb. ' : ''}This does not say that it responds alike at every level.`;
-	if (c.verdict === 'came_back') return 'The article had not come back when the run ended. This does not say that it responds alike at every level.';
+	if (c.verdict === 'current') return `${c.surveys > 1 ? 'The article came back from the climb. ' : ''}This does not say that the article responds alike at every level.`;
+	if (c.verdict === 'came_back') return 'The article had not come back when the run ended. This does not say that the article responds alike at every level.';
 	return null;
 }
 

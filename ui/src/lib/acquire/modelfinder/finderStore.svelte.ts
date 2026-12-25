@@ -391,6 +391,12 @@ export class ModelFinderStore {
 		if (found) return { ...FINDER_OUTCOME_WORDS, completed: `Completed, ${found}` };
 		return this.now?.released.some((r) => r.action === 'continue') ? { ...FINDER_OUTCOME_WORDS, completed: 'Completed, Hold Released' } : FINDER_OUTCOME_WORDS;
 	}
+	/** Completed, and the closing survey or a released hold leaves something to look into. */
+	get outcomeCaution(): boolean {
+		const s = this.now;
+		if (s?.end?.outcome !== 'completed') return false;
+		return !['current', 'came_back'].includes(s.closing?.verdict ?? '') || s.released.some((r) => r.action === 'continue');
+	}
 	readonly stateWords = FINDER_CHIP_WORDS;
 	readonly phaseWords = FINDER_PHASE_WORDS;
 

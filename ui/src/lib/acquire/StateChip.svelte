@@ -14,20 +14,22 @@
 		words?: Record<string, string>;
 		/** A test type's own words for its states (TWR's `held`); the shared ones otherwise. */
 		stateWords?: Record<string, string>;
+		/** A completed run whose words name something to look into: a triangle in place of the tick. */
+		caution?: boolean;
 	}
-	let { run, words, stateWords }: Props = $props();
+	let { run, words, stateWords, caution = false }: Props = $props();
 
 	const state = $derived(run?.state ?? 'unconfigured');
 	const outcome = $derived(run?.end?.outcome ?? null);
 	const tone = $derived(outcome ? outcomeTone(outcome) : null);
 	const word = $derived(state === 'finished' && outcome ? (words?.[outcome] ?? OUTCOME_WORDS[outcome] ?? outcome) : (stateWords?.[state] ?? STATE_WORDS[state] ?? state));
 	const shape = $derived.by(() => {
-		if (state === 'finished') return tone === 'pass' ? 'check' : tone === 'info' ? 'square' : 'octagon';
+		if (state === 'finished') return tone === 'pass' ? (caution ? 'triangle' : 'check') : tone === 'info' ? 'square' : 'octagon';
 		return state;
 	});
 </script>
 
-<span class="chip {state}" class:abort={tone === 'fail'} class:done={tone === 'pass'} data-testid="run-state" data-state={state} data-outcome={outcome ?? ''} role="status" aria-label="Run state: {word}">
+<span class="chip {state}" class:abort={tone === 'fail'} class:done={tone === 'pass' && !caution} class:caution={tone === 'pass' && caution} data-testid="run-state" data-state={state} data-outcome={outcome ?? ''} data-mark={shape} role="status" aria-label="Run state: {word}">
 	<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
 		{#if shape === 'unconfigured'}
 			<circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 2" />
@@ -49,6 +51,9 @@
 		{:else if shape === 'check'}
 			<circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.3" />
 			<path d="M4.2 7.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+		{:else if shape === 'triangle'}
+			<path d="M7 1.6l5.8 10.6H1.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+			<path d="M7 5.4v3.2M7 10.3v.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 		{:else if shape === 'square'}
 			<rect x="2.5" y="2.5" width="9" height="9" rx="1.3" fill="currentColor" />
 		{:else}
@@ -95,6 +100,7 @@
 	}
 
 	.chip.blocked,
+	.chip.caution,
 	.chip.held {
 		color: var(--amber-1);
 		border-color: var(--amber-line);
