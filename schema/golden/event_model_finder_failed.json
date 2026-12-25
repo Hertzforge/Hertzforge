@@ -330,7 +330,8 @@
    "by": null,
    "at_unix": 1700000025.0,
    "stopped_at": null,
-   "part": "opening_survey_1"
+   "part": "opening_survey_1",
+   "hold": null
   }
  }
 }

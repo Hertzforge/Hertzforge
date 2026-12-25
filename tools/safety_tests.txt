@@ -735,6 +735,7 @@ sds-control  src/model_finder/run_tests.rs  a_stop_while_a_cut_survey_rings_down
 sds-control  src/model_finder/run_tests.rs  a_stop_after_a_cut_burst_leaves_its_hold  arm-gate  a stop or an abort after a burst was cut on a limit leaves the hold for the next run
 sds-control  src/model_finder/run_tests.rs  a_record_that_fails_with_the_hold_does_not_lose_it  arm-gate  a record that fails in the step that raised a hold does not lose the hold
 sds-control  src/model_finder/run_tests.rs  a_hold_the_register_can_not_take_refuses_every_run  arm-gate  no run is armed while a hold could not be written to the register
+sds-control  src/model_finder/run_tests.rs  a_survey_again_is_refused_while_the_register_can_not_be_written  arm-gate  no survey is taken again while a hold it raised could not be kept
 sds-control  src/model_finder/run_tests.rs  a_hold_is_kept_by_a_run_whose_ending_breaks_down  arm-gate  a run whose ending breaks down has kept its hold
 sds-control  src/model_finder/run_tests.rs  a_survey_taken_again_that_is_cut_leaves_a_hold  arm-gate  a survey taken again that is cut holds the next run
 sds-control  src/model_finder/run_tests.rs  a_control_gauge_that_falls_holds_before_a_higher_level  envelope  a control gauge that falls holds the climb before a higher level and its exposure is counted without it

@@ -47,7 +47,9 @@ export type ModelFinderMockHost = Pick<ShockMockHost, 'speed' | 'own' | 'otherRu
 	/** The burst whose step is abrupt, from 1; none when absent. */
 	abruptAt?: number;
 	/** What that burst holds as; an abrupt step when absent. */
-	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge'>;
+	holdWhat?: Extract<FinderHoldWhat, 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge' | 'control_gauge'>;
+	/** The register of holds cannot be written: nothing is armed, released or surveyed again. */
+	noRegister?: boolean;
 	/** An earlier run left a hold open on these channels: the run holds before it drives. */
 	earlierHold?: boolean;
 	/** The level the closing survey stays at, dB under its own. */
@@ -142,7 +144,8 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			ceiling_db: round(ceiling_db),
 			burst: { frames: c.levels?.burst_frames ?? 32, time_s: PART_S, entry_db: [-6, -3] },
 			growth_cap_db: c.levels?.growth_cap_db ?? 3,
-			limit_gauge_drop_db: c.levels?.limit_gauge_drop_db ?? 10,
+			gauge_drop_db: c.levels?.gauge_drop_db ?? c.levels?.limit_gauge_drop_db ?? 10,
+			limit_gauge_drop_db: c.levels?.gauge_drop_db ?? c.levels?.limit_gauge_drop_db ?? 10,
 			budget_s: c.levels?.exposure_budget_s ?? round(3 * sum('ceiling_s')),
 			budget_from: c.levels?.exposure_budget_s == null ? 'plan' : 'configuration',
 			rows: list,
@@ -244,6 +247,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		timer = null;
 		const stored = outcome !== 'aborted' && run.surveys.length >= 2;
 		const design = config?.identity?.design;
+		const open = run.state === 'held' ? run.hold : null;
 		update({
 			state: 'finished',
 			part: null,
@@ -254,7 +258,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			progress: { ...run.progress, left_s: 0 },
 			model: stored ? { folder: `${run.record?.folder}/model`, content_hash: `sha256:${'0f'.repeat(32)}`, made_by: 'model_finder', design: { name: design?.name ?? config?.article ?? '', part_number: design?.part_number, revision: design?.revision }, unit: { serial: config?.identity?.unit?.serial }, levels: 1 + run.bursts.length, highest_db: run.bursts.at(-1)?.response_db ?? null, reached_db: round((run.bursts.at(-1)?.response_db ?? -20) - 0.8), band_hz: run.plan.grid.band_hz, df_hz: run.plan.grid.df_hz, stored_unix: Date.now() / 1000 } : null,
 			model_problem: stored ? null : outcome === 'aborted' ? 'An aborted run stores no model.' : outcome === 'failed' ? 'A run that failed stores no model.' : 'The opening surveys were not both measured.',
-			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null, part: run.part }
+			end: { outcome, reason, message, emergency_stop: emergency, by, at_unix: Date.now() / 1000, stopped_at: outcome === 'aborted' ? { samples: 256, of: 4096 } : null, part: run.part, hold: open && { what: open.what, part: open.part, recorded: !host.noRegister } }
 		});
 		say('end', message);
 	}
@@ -345,10 +349,10 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 			if (what) {
 				if (timer) clearInterval(timer);
 				timer = null;
-				queue = [more === null || what === 'far_over' || what === 'limit_gauge' ? 'closing_survey' : 'climb'];
-				if (what === 'far_over' || what === 'limit_gauge') [outcome, endedBy] = ['climb_ended', what];
-				const said = { abrupt: 'The last step was abrupt.', not_judged: 'The last step could not be judged.', far_over: 'A burst read far over a response limit.', limit_gauge: 'A limit gauge read far under its prediction.' }[what];
-				return update({ state: 'held', hold: { what, message: `${said} The drives are at zero until a person releases the run.`, reasons: what === 'far_over' ? ['Gauge 1 read 7.5 dB over its limit at 143.00 Hz, over 2 frames at the level asked for.'] : (b.verdict?.reasons ?? []), part: 'climb', since_unix: at_unix, actions: ['continue', 'end_climb'] } });
+				queue = [more === null || endsClimb(what) ? 'closing_survey' : 'climb'];
+				if (endsClimb(what)) [outcome, endedBy] = ['climb_ended', what];
+				const said = { abrupt: 'The last step was abrupt.', not_judged: 'The last step could not be judged.', far_over: 'A burst read far over a response limit.', limit_gauge: 'A limit gauge fell far under its prediction.', control_gauge: 'A control gauge fell far under its prediction.' }[what];
+				return update({ state: 'held', hold: { what, message: `${said} The drives are at zero until a person releases the run.`, reasons: what === 'far_over' ? ['Gauge 1 read 7.5 dB over its limit at 143.00 Hz, over 2 frames at the level asked for.'] : what === 'control_gauge' ? ['Control gauge 1 read 20 dB under what the levels before predict.'] : (b.verdict?.reasons ?? []), part: 'climb', since_unix: at_unix, actions: ['continue', 'end_climb'] } });
 			}
 			queue = [more === null ? 'closing_survey' : 'climb'];
 		} else if (part !== 'noise') {
@@ -363,6 +367,10 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 		if (queue[0] === 'climb') update({ next: predictionOf(run, levelsOf(run)[run.bursts.length]) });
 		update({ next: null, playing: playingOf(run), upcoming: upcoming(run.plan, run.bursts.length + (queue[0] === 'climb' ? 1 : 0)) });
 	}
+	const endsClimb = (what: FinderHoldWhat): what is 'far_over' | 'limit_gauge' | 'control_gauge' => what === 'far_over' || what === 'limit_gauge' || what === 'control_gauge';
+	const recordable = () => {
+		if (host.noRegister) refuse('model_hold_not_recorded', "The service's register of holds cannot be written.");
+	};
 	let outcome: 'completed' | 'climb_ended' = 'completed';
 	let endedBy: FinderEndReason = 'ended_at_hold';
 
@@ -440,6 +448,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				simOnly();
 				const r = need('arm', 'configured');
 				if (host.otherRun()) refuse('run_active', 'Another run is live.');
+				recordable();
 				update({ state: 'armed', record: { folder: host.recordFolder(r.run_id), streams: config?.record?.streams ?? true, problem: null } });
 				return run;
 			},
@@ -463,9 +472,10 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				const action = params.action as FinderReleaseAction;
 				if (!r.hold?.actions.includes(action)) refuse('wrong_state', 'The hold does not take that.');
 				const reason = reasonOf(params);
+				recordable();
 				if (action === 'end_climb') {
 					queue = ['closing_survey'];
-					[outcome, endedBy] = ['climb_ended', r.hold.what === 'far_over' || r.hold.what === 'limit_gauge' ? r.hold.what : 'ended_at_hold'];
+					[outcome, endedBy] = ['climb_ended', endsClimb(r.hold.what) ? r.hold.what : 'ended_at_hold'];
 				}
 				say('operator', `released with ${action}: ${reason}`);
 				clock = 0;
@@ -481,6 +491,7 @@ export function createModelFinderMock(host: ModelFinderMockHost): ModelFinderMoc
 				simOnly();
 				const r = need('survey_again', 'finished');
 				if (!r.closing?.may_survey_again) refuse('nothing_to_survey', 'This run has nothing to survey again.');
+				recordable();
 				by = host.clientName(conn);
 				update({ state: 'starting', part: null });
 				clock = 0;

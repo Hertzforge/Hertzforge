@@ -168,8 +168,11 @@ def test_every_hold_and_every_end_of_a_model_finder_run_is_in_the_protocol():
     arms = re.findall(r'Hold::\w+[^=]*=> \(\s*"([a-z_]+)",', words)
     assert len(arms) == words.count('=> (')
     holds = {*arms, *_model_finder('pub const EARLIER_HOLD', ';')}
-    listed = SCHEMA['$defs']['modelFinderHold']['properties']['what']['enum']
-    assert holds == set(listed)
+    listed = set(SCHEMA['$defs']['modelFinderHold']['properties']['what']['enum'])
+    # One nobody is waited for at is never the state's hold, only what an end leaves open.
+    left = SCHEMA['$defs']['modelFinderEnd']['properties']['hold']['oneOf'][0]
+    assert holds == set(left['properties']['what']['enum'])
+    assert holds - listed == {'burst_over_limit'} and listed <= holds
     ends = _model_finder('fn failure_name(', '\n}\n')
     ends |= _model_finder('fn burst_refusal_name(', '\n}\n')
     ends |= _model_finder('const RECORD_INCOMPLETE', ';')

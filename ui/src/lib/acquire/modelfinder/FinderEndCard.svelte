@@ -7,7 +7,7 @@
 	import FinderMark from './FinderMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
 	import { finderIsLive } from './finderVerbs';
-	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
+	import { againWords, closingHelp, closingMark, dateWords, dependsWords, endWords, levelsWords, lostWords, limitsPassed, openHoldWords, releasedMeans, releasedWords, SET_ASIDE_HELP, setAsideWords, stoppedWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -30,6 +30,7 @@
 	/** The article: the stored model's own, or the run's when none was stored. */
 	const article = $derived(m ?? s?.identity ?? null);
 	const said = $derived(s?.end ? endWords(s.end, s.released, s.progress, s.closing, s.surveys) : null);
+	const open = $derived(s?.end?.hold ? openHoldWords(s.end.hold) : null);
 	const passed = $derived(limitsPassed(s?.bursts ?? []));
 	const depends = $derived(s ? [dependsWords(s.resonances, s.closing), lostWords(s.resonances, s.bursts, s.end?.reason)].filter(Boolean).join(' ') : '');
 	const label = (channel: number) => { const g = s?.plan.gauges.find((x) => x.channel === channel)?.label; return g ? `${channel}, ${g}` : `Channel ${channel}`; };
@@ -72,6 +73,12 @@
 		<p>{s.end.message}</p>
 		{#if !surveying}<p data-testid="mf-end-next"><strong>What to do next.</strong> {said.next}</p>{/if}
 		<p class="aq-small aq-muted">Ended {dateWords(s.end.at_unix)}{s.end.by ? ` by ${s.end.by}` : ''}. {stoppedWords(s.end.stopped_at) ?? ''}</p>
+		{#if open && !surveying}
+			<div class="closing" data-testid="mf-end-hold" data-what={s.end.hold?.what} data-recorded={s.end.hold?.recorded}>
+				<FinderMark mark={s.end.hold?.recorded ? 'warn' : 'fail'} word={open.title} />
+				<p>{open.why} {open.next}</p>
+			</div>
+		{/if}
 		{#if s.released.length}
 			<div class="closing" data-testid="mf-end-released">
 				<FinderMark mark="warn" word={s.released.length === 1 ? 'A Hold Was Released' : `${s.released.length} Holds Were Released`} />

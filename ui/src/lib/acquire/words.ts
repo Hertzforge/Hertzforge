@@ -347,7 +347,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	model_simulated: 'The Model Is of the Simulator',
 	model_computed: 'The Model Was Not Measured',
 	model_hardware_off: 'Starting From a Model Is Off on Hardware',
-	model_hold_not_recorded: 'A Hold Could Not Be Recorded',
+	model_hold_not_recorded: 'The Register of Holds Cannot Be Written',
 	person_only: 'Only a Person Can Do This',
 	simulator_only: 'Only on the Simulator',
 	protected_setting: 'A Person Sets This',
@@ -387,7 +387,11 @@ export function refusalTitle(reason: string | null | undefined, code?: string): 
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(', ') : String(v));
 
 /** The facts a refusal carries, in words. Only the facts the protocol names are shown. */
+/** What a person does when the service's register of holds cannot be written. */
+export const REGISTER_HELP = "Check that the data folder's disk is there and has room, and that its folder model_holds may be written. Leave the control service running: it writes the hold as soon as it can, and loses it when it is closed before.";
+
 export function refusalFacts(reason: string | null | undefined, detail: Record<string, unknown> | undefined): string[] {
+	if (reason === 'model_hold_not_recorded') return [REGISTER_HELP];
 	if (!detail) return [];
 	const out: string[] = [];
 	const has = (k: string) => detail[k] !== undefined && detail[k] !== null;

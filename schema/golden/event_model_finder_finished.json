@@ -693,7 +693,8 @@
    "by": "Shell",
    "at_unix": 1700000224.0,
    "stopped_at": null,
-   "part": "closing_survey"
+   "part": "closing_survey",
+   "hold": null
   }
  }
 }

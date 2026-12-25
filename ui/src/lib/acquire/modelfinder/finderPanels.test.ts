@@ -28,6 +28,7 @@ const NEXT = golden('event_model_finder_next').data as FinderRun;
 const FAILED = golden('event_model_finder_failed').data as FinderRun;
 const SIM_ONLY = golden('response_error_model_finder_simulator_only').error.message as string;
 const ctx = (over: Partial<FinderVerbContext> = {}): FinderVerbContext => ({ connected: true, controller: true, run: null, setup: 'none', setupErrors: 0, pending: null, busy: null, runsHere: { allowed: true, reason: null, message: null }, ...over });
+const OPENER = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
 /** Text of the markup, without tags or runs of space. */
 const words = (html: string) => html.replace(/<!--.*?-->/gs, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -152,6 +153,30 @@ describe('the panels', () => {
 		expect(words(html)).toContain('Held: The Closing Survey Went Over a Limit');
 		expect(words(html)).toContain('nothing says whether the article changed');
 		expect(html).not.toContain('mf-release-end_climb');
+	});
+
+	it('hold for a control gauge that fell, name it and suspect it and not the article', () => {
+		const held = golden('event_model_finder_gauge_held').data as FinderRun;
+		const html = render(FinderHoldCard, { props: { finder: finder(held) } }).body;
+		expect(words(html)).toContain('Held: A Control Gauge Reads Far Too Low');
+		expect(words(html)).toContain('Control gauge 1 read 20 dB under');
+		expect(words(html)).toMatch(/Suspect the gauge, its cable or its mounting, not the article.*firmly attached/);
+		expect(words(render(FinderHoldCard, { props: { finder: finder(HELD) } }).body)).not.toContain('Suspect the gauge');
+		const ended = golden('event_model_finder_gauge_ended').data as FinderRun;
+		const end = words(render(FinderEndCard, { props: { finder: finder(ended), opener: OPENER, modelOpener: OPENER } }).body);
+		expect(end).toMatch(/Climb Ended: A Control Gauge Read Far Too Low.*Control gauge 1 read 20 dB under/);
+		expect(end).toContain('held because a control gauge read far under its prediction');
+		expect(end).not.toContain('A Hold Stays Open');
+	});
+
+	it('name the hold an end leaves open, and say when the register could not take it', () => {
+		const open = golden('event_model_finder_hold_open').data as FinderRun;
+		const card = (now: FinderRun) => render(FinderEndCard, { props: { finder: finder(now), opener: OPENER, modelOpener: OPENER } }).body;
+		expect(card(open)).toMatch(/data-testid="mf-end-hold" data-what="burst_over_limit" data-recorded="false"/);
+		expect(words(card(open))).toMatch(/A Hold Stays Open and Could Not Be Recorded.*a burst was cut on a response limit.*Leave the control service running/);
+		const kept = words(card({ ...open, end: { ...open.end!, hold: { what: 'burst_over_limit', part: 'climb', recorded: true } } }));
+		expect(kept).toMatch(/A Hold Stays Open The run held.*holds until a person acknowledges it/);
+		expect(kept).not.toContain('Could Not Be Recorded');
 	});
 
 	it('hold before anything is driven for a hold an earlier run left', () => {

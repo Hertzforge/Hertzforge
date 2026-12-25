@@ -2,11 +2,11 @@
  * The Model Finder's words: its states, parts, outcomes and verdicts, each verdict with a mark of
  * its own shape. Display only; the service's own messages are shown as they come.
  */
-import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
+import type { FinderBurst, FinderClosing, FinderClosingVerdict, FinderEnd, FinderHold, FinderReading, FinderSetAside, FinderEndReason, FinderLowered, FinderHoldWhat, FinderOpenHoldWhat, FinderOutcome, FinderPlan, FinderPart, FinderProtectionId, FinderRelease, FinderResonance, FinderRowPart, FinderRun, FinderRunState, FinderWorst } from '$lib/protocol/modelFinder';
 import { timeWords } from '$lib/model/modelWords';
 import type { Mark as SharedMark } from '../mimo/mimoModel';
 import type { RunHead } from '../actions';
-import { db } from '../words';
+import { db, REGISTER_HELP } from '../words';
 
 /** The shared marks, and one of its own for an article on its way back. */
 export type Mark = SharedMark | 'returning';
@@ -66,6 +66,7 @@ export const HOLD_WORDS: Record<FinderHoldWhat, string> = {
 	overloaded: 'Held: An Input Overloaded',
 	survey_over_limit: 'Held: The Survey Went Over a Limit',
 	limit_gauge: 'Held: A Limit Gauge Reads Far Too Low',
+	control_gauge: 'Held: A Control Gauge Reads Far Too Low',
 	earlier_hold: 'Held: An Earlier Hold Was Not Acknowledged'
 };
 /** A hold's title; a closing survey's is named as that. */
@@ -81,6 +82,7 @@ export const CONTINUE_WORDS: Record<FinderHoldWhat, string> = {
 	overloaded: 'plays the part again.',
 	survey_over_limit: 'plays the part again.',
 	limit_gauge: 'goes to the closing survey. No higher level is played, since the gauge may not be guarding its limit.',
+	control_gauge: 'goes to the closing survey. No higher level is played, since the next one would drive the article harder to make up for the gauge.',
 	earlier_hold: 'acknowledges that hold and starts this run. Look at the article and its setup first.'
 };
 /** What Continue does at this hold. After a closing survey over a limit there is no climb left to end, so Stop is the other way on. */
@@ -91,7 +93,11 @@ export const continueWords = (h: Pick<FinderHold, 'what' | 'part'>): string =>
 export const END_CLIMB_WORDS = 'goes straight to the closing survey and stores the model.';
 
 /** The holds a person should read as gone wrong, not as a question of judgement. */
-export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit', 'limit_gauge', 'earlier_hold'];
+export const FAULT_HOLDS: readonly FinderHoldWhat[] = ['abrupt', 'far_over', 'survey_over_limit', 'limit_gauge', 'control_gauge', 'earlier_hold'];
+
+/** What a person looks at when a gauge fell: the gauge is suspected and not the article, and the next run needs it sound. */
+export const GAUGE_FELL_HELP = 'Suspect the gauge, its cable or its mounting, not the article. With the drives at zero, check that the gauge named above is firmly attached, that its cable is whole and seated at both ends, and that its input and sensitivity are right.';
+export const GAUGE_HOLDS: readonly FinderHoldWhat[] = ['limit_gauge', 'control_gauge'];
 
 /** What ended the run, by its name, and what to do about it. */
 export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: string }> = {
@@ -110,12 +116,14 @@ export const END_REASON_WORDS: Record<FinderEndReason, { title: string; next: st
 	law_failed: { title: 'Failed: A Drive Could Not Be Worked Out', next: 'Check that every drive moves the control gauges. If two drives do the same, take one out. Then start again.' },
 	not_worked_out: { title: 'Failed: A Result Could Not Be Worked Out', next: 'Read the message above. Check that no gauge is dead or overloaded and start again. If it happens again, keep the run folder and report it.' },
 	station_failed: { title: 'Failed: The Station Did Not Answer', next: "Check the station's connection and that nothing else uses it. Then start again." },
-	limit_gauge: { title: 'Climb Ended: A Limit Gauge Read Far Too Low', next: 'Check that gauge, its cable and its mounting: while it reads low, its limit protects nothing. The model holds the levels measured. If the gauge is sound, a resonance moved away from it; raise Limit Gauge Drop only when you know that.' },
+	limit_gauge: { title: 'Climb Ended: A Limit Gauge Read Far Too Low', next: 'Check that gauge, its cable and its mounting: while it reads low, its limit protects nothing. The model holds the levels measured. If the gauge is sound, a resonance moved away from it; raise Gauge Drop only when you know that.' },
 	record_incomplete: { title: "Failed: The Run's Folder Is Not Complete", next: "Note what the article has seen from this screen: the folder may not have it. Check that the folder's disk is there and has room, and that nothing deletes from it. Then start a new run." }
 };
 
 /** The same two names after another end: before a level was played there is no model, and a stop, an abort or a trip came first. */
 const LIMIT_GAUGE_DEAD = { title: 'Failed: A Limit Gauge Does Not Answer', next: 'No level was played. Check that gauge, its cable and its input, and start again. A person may also turn its limit off on the Channels tab; the next run records who did.' };
+/** A control gauge that fell in the climb: the levels under it are measured. */
+const CONTROL_GAUGE_FELL = { title: 'Climb Ended: A Control Gauge Read Far Too Low', next: 'Suspect that gauge, its cable or its mounting, not the article. Check that it is firmly attached and that its cable and its input are right before you climb again: every level is shaped to what it reads. The model holds the levels measured before it fell.' };
 
 /** What a person does next, after each other way a run ends. */
 export const NEXT_WORDS: Record<FinderOutcome, string> = {
@@ -168,6 +176,7 @@ export function endWords(
 	const short = end.outcome === 'completed' && progress && progress.levels_done < progress.levels_planned ? SHORT_OF_PLAN(progress.levels_done, progress.levels_planned) : undefined;
 	let named = end.reason ? END_REASON_WORDS[end.reason] : undefined;
 	if (end.reason === 'limit_gauge' && end.outcome === 'failed') named = LIMIT_GAUGE_DEAD;
+	if (end.reason === 'control_gauge' && end.outcome === 'climb_ended') named = CONTROL_GAUGE_FELL;
 	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
 	let said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
 	if (end.outcome === 'operator_stop') said = { ...said, next: `${said.next} ${stopSaid(end.part, surveys.filter((s) => s.part === 'closing_survey').length)}` };
@@ -184,7 +193,7 @@ export function endWords(
 	};
 }
 
-const HELD_FOR: Record<FinderHoldWhat, string> = {
+const HELD_FOR: Record<FinderOpenHoldWhat, string> = {
 	abrupt: 'the step was abrupt',
 	not_judged: 'the step could not be judged',
 	far_over: 'the burst read far over a limit',
@@ -193,11 +202,22 @@ const HELD_FOR: Record<FinderHoldWhat, string> = {
 	overloaded: 'an input overloaded',
 	survey_over_limit: 'the survey went over a limit',
 	limit_gauge: 'a limit gauge read far under its prediction',
+	control_gauge: 'a control gauge read far under its prediction',
+	burst_over_limit: 'a burst was cut on a response limit and the run ended before a later one was played to its end',
 	earlier_hold: 'a hold that an earlier run left on these channels was not acknowledged'
 };
 
 /** One hold that a person released: at which level and why the run held, who let it go on and the reason given. */
 export const releasedWords = (r: FinderRelease): string => `${r.hold === 'earlier_hold' ? 'Before anything was driven' : `At ${r.asked_db === null ? 'the survey' : shortLevel(r.asked_db)}`} the run held because ${HELD_FOR[r.hold] ?? r.hold}. ${r.by} ${r.action === 'continue' ? 'let it go on' : 'ended the climb'}: ${r.reason.trim().replace(/\.$/, '')}.`;
+
+/** The hold a run leaves open when it ends: why, what it stops, and what a person does. */
+export function openHoldWords(h: NonNullable<FinderEnd['hold']>): { title: string; why: string; next: string } {
+	const why = `The run held because ${HELD_FOR[h.what] ?? h.what}, and no person has acknowledged it.`;
+	const look = h.what === 'burst_over_limit' || h.what === 'survey_over_limit' || h.what === 'far_over' ? 'Look at the article and at that gauge first.' : h.what === 'limit_gauge' || h.what === 'control_gauge' ? 'Suspect that gauge, its cable or its mounting, not the article, and check them first.' : 'Look at the article and its setup first.';
+	return h.recorded
+		? { title: 'A Hold Stays Open', why, next: `${look} The next run on these channels, here or from a stored model, holds until a person acknowledges it.` }
+		: { title: 'A Hold Stays Open and Could Not Be Recorded', why, next: `${look} The service cannot write its register of holds, so no Model Finder run is armed, no survey is taken again and nothing starts from a stored model. ${REGISTER_HELP}` };
+}
 
 /** What a release means for using the model; null when none was for an abrupt step. */
 export const releasedMeans = (released: Pick<FinderRelease, 'hold'>[]): string | null =>
@@ -222,7 +242,7 @@ export function lostWords(resonances: Pick<FinderResonance, 'mode' | 'level_db'>
 	const lost = resonances.filter((r) => r.level_db === null || r.level_db < top - 0.01).map((r) => r.mode);
 	if (!lost.length) return null;
 	const one = lost.length === 1;
-	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' ? '. A limit gauge read far too low there, which can hide them' : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
+	return `${one ? 'Resonance' : 'Resonances'} ${lost.length > 6 ? `${lost.slice(0, 6).join(', ')} and ${lost.length - 6} more` : lost.join(', ')} ${one ? 'was' : 'were'} not found at ${shortLevel(top)}${reason === 'limit_gauge' || reason === 'control_gauge' ? `. A ${reason === 'limit_gauge' ? 'limit' : 'control'} gauge read far too low there, which can hide them` : `: ${one ? 'it' : 'they'} moved too far to follow, flattened out or left the band`}.`;
 }
 
 /** How far the article's resonances depend on level, in a sentence; null when none was followed. */

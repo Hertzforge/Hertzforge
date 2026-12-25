@@ -38,7 +38,7 @@
 		else if (c <= SETUP_CEILING_MAX) l.ceiling_percent = c;
 	}
 	const gate = $derived(finder.setting);
-	const shown = $derived(new Set(['ceiling_percent', 'ladder_db', 'burst_frames', 'growth_cap_db', 'limit_gauge_drop_db', 'exposure_budget_s'].flatMap((f) => E[`levels.${f}`] ?? [])));
+	const shown = $derived(new Set(['ceiling_percent', 'ladder_db', 'burst_frames', 'growth_cap_db', 'gauge_drop_db', 'exposure_budget_s'].flatMap((f) => E[`levels.${f}`] ?? [])));
 	const said = $derived([...under(E, 'levels').filter((m) => !shown.has(m)).map((message) => ({ level: 'error' as const, message })), ...under(finder.fieldWarnings, 'levels').filter((m) => !(finder.fieldWarnings['levels.ladder_db'] ?? []).includes(m)).map((message) => ({ level: 'warning' as const, message }))]);
 	const units = $derived([...new Set(plan?.gauges.filter((g) => g.role === 'control').map((g) => g.unit) ?? [])].join(', '));
 	const rms = (r: { channel: number; rms: number }[]) => r.map((c) => Number(c.rms.toPrecision(3))).join(', ');
@@ -92,7 +92,7 @@
 				<div class="aq-fields">
 					<NumberField id="mf-frames" label="Burst length" unit="frames" integer min={8} max={1024} bind:value={l.burst_frames} errors={E['levels.burst_frames'] ?? []} disabled={locked} testid="mf-frames" />
 					<NumberField id="mf-growth"  label="Growth beyond the step" unit="dB" help="How much more than the step itself a gauge may be expected to rise before the drive is lowered for it." min={0} max={20} bind:value={l.growth_cap_db} errors={E['levels.growth_cap_db'] ?? []} disabled={locked} testid="mf-growth" />
-					<NumberField id="mf-drop" label="Limit gauge drop" unit="dB" help="A gauge that has fallen off protects nothing. When a gauge with a response limit reads this far under its prediction, the run holds and climbs no higher." min={3} max={20} bind:value={l.limit_gauge_drop_db} errors={E['levels.limit_gauge_drop_db'] ?? []} disabled={locked} testid="mf-drop" />
+					<NumberField id="mf-drop" label="Gauge drop" unit="dB" help="A limit gauge that has fallen off protects nothing, and a control gauge that has makes the next level too high. When either reads this far under its prediction, the run holds and climbs no higher." min={3} max={20} bind:value={l.gauge_drop_db} errors={E['levels.gauge_drop_db'] ?? []} disabled={locked} testid="mf-drop" />
 					<NumberField id="mf-budget"  label="Exposure budget at the ceiling" unit="s" nullable="Three times the plan" help="Time at lower levels counts as the shorter time at the ceiling that carries the same power." fallback={120} bind:value={l.exposure_budget_s} errors={E['levels.exposure_budget_s'] ?? []} disabled={locked} testid="mf-budget" />
 				</div>
 				<p class="aq-small aq-muted aq-lead">After a step that depends on level, the run adds a half step by itself. After an abrupt one it holds for a person. Neither is in the plan.</p>

@@ -1417,9 +1417,18 @@ fn cut_everywhere(
         assert_eq!(open_holds(&b).len(), 1, "{name}: {}", v["end"]);
         let said = v["end"]["message"].as_str().unwrap();
         assert!(said.contains("The hold stays open"), "{name}: {said}");
+        assert_eq!(v["end"]["hold"]["recorded"], true, "{name}: {}", v["end"]);
         assert!(b.log().contains("\"kind\":\"hold\""), "{name}");
         if b.log().contains("held as the run ended") {
             assert!(said.contains("over its limit"), "{name}: {said}");
+            // The end names the hold that its message tells of.
+            let told = [
+                ("A burst was cut on a response limit", "burst_over_limit"),
+                ("A burst read far over a response limit", "far_over"),
+                ("A survey ran into a response limit", "survey_over_limit"),
+            ];
+            let (_, what) = told.iter().find(|(t, _)| said.contains(t)).unwrap();
+            assert_eq!(v["end"]["hold"]["what"], *what, "{name}: {}", v["end"]);
             look(&v);
             before_a_person = Some(b);
         }
@@ -1512,6 +1521,7 @@ fn a_hold_the_register_can_not_take_refuses_every_run() {
     let v = b.until("finished");
     let said = v["end"]["message"].as_str().unwrap();
     assert!(said.contains("could not be written"), "{said}");
+    assert_eq!(v["end"]["hold"]["recorded"], false, "{}", v["end"]);
     let next = Bench::new("no-register-next", configuration(), |_| Box::new(|_, _| {}));
     let mut ctx = next.arm_context();
     ctx.data_root = b.dir.0.clone();
@@ -1519,6 +1529,21 @@ fn a_hold_the_register_can_not_take_refuses_every_run() {
     assert_eq!(refused.reason, Some("model_hold_not_recorded"));
     std::fs::remove_file(&folder).unwrap();
     next_run_waits(&b, "no-register-after");
+}
+
+/// A survey taken again could raise a hold, so it needs the register as an arm does.
+#[test]
+fn a_survey_again_is_refused_while_the_register_can_not_be_written() {
+    let (b, _) = different_at_the_end("again-no-register");
+    let folder = b.dir.0.join("model_holds");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::write(&folder, "not a folder").unwrap();
+    let refused = survey_again(&b).unwrap_err();
+    assert_eq!(refused.reason, Some("model_hold_not_recorded"));
+    assert_eq!(b.run.view().state, "finished");
+    std::fs::remove_file(&folder).unwrap();
+    survey_again(&b).unwrap();
+    b.until("finished");
 }
 
 /// A run whose ending breaks down has kept its hold before.
@@ -1617,6 +1642,7 @@ fn a_control_gauge_that_falls_holds_before_a_higher_level() {
             assert_eq!(v["bursts"].as_array().unwrap().len(), bursts);
             assert_eq!(v["end"]["outcome"], "climb_ended", "{}", v["end"]);
             assert_eq!(v["end"]["reason"], "control_gauge");
+            assert!(v["end"]["hold"].is_null(), "{}", v["end"]);
             assert_eq!(
                 v["closing"]["set_aside"][0]["channel"], 1,
                 "{}",

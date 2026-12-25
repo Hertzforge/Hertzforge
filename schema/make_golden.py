@@ -7527,7 +7527,28 @@ MODEL_FINDER_FAILED = {
                        "or the station's delay longer than can be found. Check the wiring and the "
                        'sensitivities, or raise the survey.',
             'emergency_stop': True, 'by': None, 'at_unix': _MF_START + 25, 'stopped_at': None,
-            'part': 'opening_survey_1'},
+            'part': 'opening_survey_1', 'hold': None},
+}
+
+_MF_GAUGE_FELL = 'Control gauge 1 read 20 dB under what the levels before predict.'
+
+#: `model_finder.status` while a control gauge that fell holds the run.
+MODEL_FINDER_GAUGE_HELD = {
+    **MODEL_FINDER_HELD,
+    'bursts': [MODEL_FINDER_HELD['bursts'][0], {**MODEL_FINDER_HELD['bursts'][1], 'verdict': None}],
+    'resonances': [{'mode': 1, 'survey_hz': 143.0, 'hz': 141.0, 'level_db': -6.0,
+                    'change_percent': -1.5, 'survey_damping_percent': 1.25, 'damping_percent': 1.5,
+                    'by_level': [{'level_db': None, 'hz': 143.0, 'damping_percent': 1.25},
+                                 {'level_db': -6.0, 'hz': 141.0, 'damping_percent': 1.5}]}],
+    'hold': {'what': 'control_gauge',
+             'message': 'A control gauge fell far under its prediction. The drives are at zero until '
+                        'a person releases the run.',
+             'reasons': [_MF_GAUGE_FELL,
+                         ('Every level is shaped to what the control gauges read, so the next would '
+                          'drive the article harder to make up for this one. No higher level is played, '
+                          'and the model does not take this one. Check the gauge, its cable and its '
+                          'input.')],
+             'part': 'climb', 'since_unix': _MF_START + 130, 'actions': ['continue', 'end_climb']},
 }
 
 #: A run on channels where a check of a stored model held a run before it. Nothing is driven yet.
@@ -7584,7 +7605,40 @@ MODEL_FINDER_FINISHED = {
     'end': {'outcome': 'climb_ended', 'reason': 'ended_at_hold',
             'message': 'The climb was ended at a hold.',
             'emergency_stop': False, 'by': 'Shell', 'at_unix': _MF_START + 224,
-            'stopped_at': None, 'part': 'closing_survey'},
+            'stopped_at': None, 'part': 'closing_survey', 'hold': None},
+}
+
+#: The run a fallen control gauge held, once a person let it go on to its closing survey.
+MODEL_FINDER_GAUGE_ENDED = {
+    **MODEL_FINDER_FINISHED, 'bursts': MODEL_FINDER_GAUGE_HELD['bursts'],
+    'resonances': MODEL_FINDER_GAUGE_HELD['resonances'],
+    'released': [{'hold': 'control_gauge', 'asked_db': -3.0, 'action': 'continue',
+                  'reason': 'The gauge came off', 'by': 'Shell', 'at_unix': _MF_START + 199}],
+    'closing': {**MODEL_FINDER_FINISHED['closing'], 'verdict': 'not_judged_setup', 'size': None,
+                'label': 'Not Judged',
+                'message': 'Gauge 1 read 20 dB under the opening survey and the others did not, so it '
+                           'was set aside. The others match the opening survey.',
+                'reading': 1.5,
+                'set_aside': [{'channel': 1, 'under_db': 20.0, 'others_db': 0.0, 'silent': False}]},
+    'model': {**MODEL_FINDER_FINISHED['model'], 'levels': 2, 'highest_db': -6.0, 'reached_db': -6.5},
+    'end': {**MODEL_FINDER_FINISHED['end'], 'reason': 'control_gauge',
+            'message': f'{_MF_GAUGE_FELL} No higher level was played.', 'by': 'Shell'},
+}
+
+#: A run stopped after a burst was cut on a limit, and that the register could not take: nobody was
+#: waited for, and the hold stays open.
+MODEL_FINDER_HOLD_OPEN = {
+    **MODEL_FINDER_FINISHED, 'released': [], 'closing': None,
+    'surveys': MODEL_FINDER_HELD['surveys'],
+    'end': {**MODEL_FINDER_FINISHED['end'], 'outcome': 'operator_stop', 'reason': None,
+            'message': 'The run was stopped; the drives were ramped down. A hold was raised: A burst '
+                       'was cut on a response limit and the run ended there. Gauge 1 read 4.0 dB over '
+                       'its limit at 143.00 Hz. The hold stays open on these channels until a person '
+                       "acknowledges it. It could not be written to the service's register of holds. "
+                       'No Model Finder run is armed and nothing starts from a stored model until it '
+                       'can be, and a person has acknowledged it.',
+            'part': 'climb',
+            'hold': {'what': 'burst_over_limit', 'part': 'climb', 'recorded': False}},
 }
 
 _MF_BACK = {'label': 'Came Back After 25 min', 'size': None, 'reading': 2.0, 'stage_db': 0.0,
@@ -7718,6 +7772,22 @@ MODEL_FINDER_TEXT_GOLDENS = {
     },
     'event_model_finder_came_back': {
         'type': 'event', 'topic': 'model_finder.status', 'seq': 447, 'data': MODEL_FINDER_CAME_BACK,
+    },
+    'event_model_finder_gauge_held': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 421, 'data': MODEL_FINDER_GAUGE_HELD,
+    },
+    'event_model_finder_gauge_ended': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 432, 'data': MODEL_FINDER_GAUGE_ENDED,
+    },
+    'event_model_finder_hold_open': {
+        'type': 'event', 'topic': 'model_finder.status', 'seq': 433, 'data': MODEL_FINDER_HOLD_OPEN,
+    },
+    'response_error_model_finder_hold_not_recorded': {
+        'type': 'response', 'id': 235,
+        'error': {'code': 'refused', 'reason': 'model_hold_not_recorded',
+                  'message': "The service's register of holds in /home/operator/Hertzforge_Data/"
+                             'model_holds cannot be written: Permission denied. Nothing starts from '
+                             'a stored model, and no Model Finder run is armed, until it can be.'},
     },
     'response_error_model_finder_simulator_only': {
         'type': 'response', 'id': 230,

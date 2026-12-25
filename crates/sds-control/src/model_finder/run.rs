@@ -1441,8 +1441,16 @@ impl FinderRun {
         if live.left_open {
             end.message = format!("{} {STAYS_OPEN}", end.message);
         }
-        if live.left_open && live.origin.holds.waits() {
+        let recorded = !live.origin.holds.waits();
+        if live.left_open && !recorded {
             end.message = format!("{} {NOT_KEPT}", end.message);
+        }
+        if live.left_open {
+            let (what, part) = match &live.entered {
+                Some(d) => (view::hold_words(&self.facts, &d.hold).0, part_at(&d.at)),
+                None => (EARLIER_HOLD, "noise"),
+            };
+            end.hold = json!({"what": what, "part": part, "recorded": recorded});
         }
         // The drives are at zero: the folder may be looked at from here.
         if live.lost.is_none()
@@ -1924,6 +1932,8 @@ pub(super) struct End {
     stopped_at: Option<StoppedAt>,
     /// The part the run was in, as the state named it last; null before its first.
     part: Value,
+    /// The hold it leaves open on its channels; null when it leaves none.
+    hold: Value,
 }
 
 impl End {
@@ -1937,6 +1947,7 @@ impl End {
             at_unix: 0.0,
             stopped_at: None,
             part: Value::Null,
+            hold: Value::Null,
         }
     }
 
@@ -1944,7 +1955,7 @@ impl End {
         json!({"outcome": self.outcome, "reason": self.reason, "message": self.message,
                "emergency_stop": self.emergency_stop, "by": self.by, "at_unix": num(self.at_unix),
                "stopped_at": self.stopped_at.map(|s| json!({"samples": s.samples, "of": s.of})),
-               "part": self.part})
+               "part": self.part, "hold": self.hold})
     }
 }
 

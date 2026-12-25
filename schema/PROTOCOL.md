@@ -2192,7 +2192,7 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
 | `model_hardware_off` | `refused` | `mimo_random.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
-| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, or `model_finder.arm` or `release`, while the service's register of holds cannot be written | |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, or `model_finder.arm`, `release` or `survey_again`, while the service's register of holds cannot be written | |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
 | `law_unknown` | `not_found` | `laws.check` names an id the catalog does not hold | `id` |
@@ -9967,7 +9967,7 @@ Refusals, by `reason`: `simulator_only`, `person_only` (an agent), `protected_se
 `configure` that would change a drive ceiling, a limit, the climb's ceiling, the growth cap, the limit gauge drop or the
 exposure budget, or would go over a ceiling a person set with `model_finder.set_ceiling`, until a person configures or clears), `config_invalid`, `ceiling_needs_person`, `not_configured`, `wrong_state`,
 `run_active`, `arm_refused`, `record_unwritable`, `ending` (a stop or abort is already under way),
-`nothing_to_survey`, `model_hold_not_recorded` (`arm` and `release`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
+`nothing_to_survey`, `model_hold_not_recorded` (`arm`, `release` and `survey_again`), `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` (`frf_matrix`), and the arm gate's own.
 
 ### Model Finder Configuration
 
@@ -10235,6 +10235,12 @@ Equal when the stop came between two frames; null when nothing was playing.
 **`end.part`** is the part the run was in when it ended, as `part` names it; null when it ended before its first. A
 run that was stopped in `closing_survey` had started the closing survey and has no `closing`: the entries of
 `surveys` with that `part` are the closing surveys it had finished, none of which matched.
+
+**`end.hold`** is the hold the run leaves open on its channels, or null when it leaves none: `{"what","part","recorded"}`.
+`what` is a name of `hold.what`, or `burst_over_limit`: a burst was cut on a response limit and the run ended before a later
+one was played to its end. Nobody is waited for at that one, so it is never a `hold` of the state; it is here and in an entry
+of the log of kind `hold`. `part` is where the hold was decided. `recorded` is false while the service's register of holds
+could not take it: `arm`, `release` and `survey_again` are then refused `model_hold_not_recorded`.
 
 ### Model Finder Spectra
 

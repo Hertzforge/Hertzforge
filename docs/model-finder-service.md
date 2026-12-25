@@ -103,7 +103,8 @@ is counted at the ceiling.
 **The model.** `model` has the folder and the content hash once the run has stored it.
 
 **The end.** `end.message` says how the run ended. `end.reason` names what
-ended it and `end.part` the part it was in. After an abort `end.stopped_at` says how far into its frame the station was.
+ended it and `end.part` the part it was in. `end.hold` names the hold the run leaves open, and says whether the register has it:
+`burst_over_limit` there is a burst that was cut on a limit when the run ended before a later one was played to its end. After an abort `end.stopped_at` says how far into its frame the station was.
 
 **The closing survey.** An article that softens with level can take a while to come back after the
 top level. A closing survey that does not match the opening one is therefore taken again until one
@@ -296,6 +297,7 @@ until a person configures or clears.
 | `arm_refused` | The station or the law could not be opened |
 | `record_unwritable` | The run's record could not be started, so nothing is armed |
 | `ending` | A stop or an abort is already under way |
+| `model_hold_not_recorded` | `arm`, `release` or `survey_again` while the service's register of holds cannot be written. Check the data folder's disk, its room and the rights on `model_holds`, and leave the service running: it writes the hold as soon as it can |
 | `nothing_to_survey` | A survey again of a run with no closing survey, or whose article matches the opening one |
 | `nothing_measured`, `no_such_channel`, `no_such_burst`, `no_such_level` | A spectrum that does not exist was asked for |
 

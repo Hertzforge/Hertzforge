@@ -50,7 +50,7 @@ export interface FinderDraft {
 	article_mass_lb: number;
 	estimation: { fs_hz: number; n_pts: number };
 	tests: FinderTestDraft[];
-	levels: { ceiling_percent: number; ladder_db: number[]; burst_frames: number; growth_cap_db: number; limit_gauge_drop_db: number; exposure_budget_s: number | null };
+	levels: { ceiling_percent: number; ladder_db: number[]; burst_frames: number; growth_cap_db: number; gauge_drop_db: number; exposure_budget_s: number | null };
 	identity: IdentityDraft;
 	record: RecordDraft;
 	/** What a setup read from the service held that this screen does not edit; sent back as it was. */
@@ -78,11 +78,18 @@ export function defaultFinderSetup(): FinderDraft {
 		article_mass_lb: 0,
 		estimation: { fs_hz: 4096, n_pts: 4096 },
 		tests: [newTest('Qualification')],
-		levels: { ceiling_percent: SETUP_CEILING_MAX, ladder_db: [-18, -12, -9, -6, -3, 0], burst_frames: 32, growth_cap_db: 3, limit_gauge_drop_db: 10, exposure_budget_s: null },
+		levels: { ceiling_percent: SETUP_CEILING_MAX, ladder_db: [-18, -12, -9, -6, -3, 0], burst_frames: 32, growth_cap_db: 3, gauge_drop_db: 10, exposure_budget_s: null },
 		identity: defaultModelDraft().identity,
 		record: defaultRecord(),
 		carried: { law: null, seed: null }
 	};
+}
+
+/** The climb's settings as they are named now: an older setup has the gauge drop by its older name. */
+function namedNow<T extends { gauge_drop_db?: number; limit_gauge_drop_db?: number }>(l: T | undefined): Omit<T, 'limit_gauge_drop_db'> | undefined {
+	if (!l) return undefined;
+	const { limit_gauge_drop_db: older, ...rest } = l;
+	return older === undefined || rest.gauge_drop_db !== undefined ? rest : { ...rest, gauge_drop_db: older };
 }
 
 /** A draft kept across a reload, with what an older shell did not write filled in. */
@@ -92,7 +99,7 @@ export function mergeFinderSetup(p: Partial<FinderDraft>): FinderDraft {
 		...base,
 		...p,
 		estimation: { ...base.estimation, ...p.estimation },
-		levels: { ...base.levels, ...p.levels },
+		levels: { ...base.levels, ...namedNow(p.levels) },
 		identity: { ...base.identity, ...p.identity },
 		record: { ...base.record, ...p.record },
 		carried: { ...base.carried, ...p.carried },
@@ -185,7 +192,7 @@ export function fromFinderConfig(c: FinderConfig, from = 'From the setup the con
 		article_mass_lb: c.channels.article_mass_lb ?? 0,
 		estimation: { ...c.estimation },
 		tests: c.series.map((s) => ({ ...newTest(s.name), source: 'held', held: { reference: s.reference, from } })),
-		levels: { ...base.levels, ...c.levels, exposure_budget_s: c.levels?.exposure_budget_s ?? null, ladder_db: [...(c.levels?.ladder_db ?? base.levels.ladder_db)] },
+		levels: { ...base.levels, ...namedNow(c.levels), exposure_budget_s: c.levels?.exposure_budget_s ?? null, ladder_db: [...(c.levels?.ladder_db ?? base.levels.ladder_db)] },
 		identity: {
 			design: text(i.design?.name),
 			part_number: text(i.design?.part_number),
@@ -268,7 +275,7 @@ export function localErrors(d: FinderDraft, rows: ChannelRow[]): FieldErrors {
 	held('levels.ceiling_percent', l.ceiling_percent, (v) => v > 0 && v <= SETUP_CEILING_MAX, `The ceiling is above 0 and at most ${SETUP_CEILING_MAX}% here. After the setup is applied, a person may set it higher with Set Above ${SETUP_CEILING_MAX}%.`);
 	held('levels.burst_frames', l.burst_frames, (v) => Number.isInteger(v) && v >= 8 && v <= 1024, 'A burst is a whole number of frames from 8 to 1024.');
 	held('levels.growth_cap_db', l.growth_cap_db, (v) => v >= 0 && v <= 20, 'From 0 to 20 dB.');
-	held('levels.limit_gauge_drop_db', l.limit_gauge_drop_db, (v) => v >= 3 && v <= 20, 'From 3 to 20 dB.');
+	held('levels.gauge_drop_db', l.gauge_drop_db, (v) => v >= 3 && v <= 20, 'From 3 to 20 dB.');
 	held('levels.exposure_budget_s', l.exposure_budget_s, above0, 'The budget is above 0 s. Tick Three Times the Plan to leave it to the service.');
 	if (!l.ladder_db.length) add('levels.ladder_db', 'Give at least one level.');
 	else if (l.ladder_db.some((v) => !Number.isFinite(v))) add('levels.ladder_db', 'Every level is a number of dB, such as -18, -12, -6, 0.');

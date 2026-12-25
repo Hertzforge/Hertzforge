@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FINDER_END_REASONS, type FinderPlan, type FinderBurstSpectra, type FinderFrf, type FinderLive, type FinderMatrix, type FinderRun } from '$lib/protocol/modelFinder';
 import type { ChannelRow } from '$lib/protocol/types';
+import { refusalFacts, refusalTitle } from '../words';
 import { newBreakpoint } from '../setup';
-import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
+import { buildParams, defaultFinderSetup, finderChannels, finderSectionOf, keyOf, driveIsExample, findingWords, isExample, localErrors, localWarnings, fromFinderConfig, mergeFinderSetup, newTest, parseLadder, toFinderConfig, within } from './finderSetup';
 import { finderActions, finderPrimary, releaseAction, settingAction, surveyAgainAction, type FinderVerbContext } from './finderVerbs';
 import { aheadRows, burstView, frfView, hzPlace, hzTicks, liveView, matrixCells, matrixLevels, planView } from './finderViews';
 import { timeWords } from '$lib/model/modelWords';
-import { againWords, BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, continueWords, END_REASON_WORDS, endWords, HOLD_WORDS, holdTitle, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, protectionSettings, releasedWords, stageWords, stoppedWords, verdictMark } from './finderWords';
+import { againWords, BURST_OUTCOME_WORDS, closingHelp, closingMark, CONTINUE_WORDS, continueWords, END_REASON_WORDS, endWords, HOLD_WORDS, holdTitle, openHoldWords, LOWERED_WORDS, nearestCut, playingStep, NEXT_WORDS, overWords, playingNow, protectionSettings, releasedWords, stageWords, stoppedWords, verdictMark } from './finderWords';
 
 const DIR = `${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/golden/`;
 const golden = (name: string) => JSON.parse(readFileSync(`${DIR}${name}.json`, 'utf-8'));
@@ -179,18 +180,54 @@ describe('what a Model Finder run offers', () => {
 });
 
 describe('the bounds the service holds', () => {
-	it('names a limit gauge drop and a frame it would refuse, and calls what the simulator plays a structure', () => {
+	it('names a gauge drop and a frame it would refuse, and calls what the simulator plays a structure', () => {
 		const at = (drop: number, n_pts: number) => {
 			const d = defaultFinderSetup();
-			d.levels.limit_gauge_drop_db = drop;
+			d.levels.gauge_drop_db = drop;
 			d.estimation.n_pts = n_pts;
 			const e = localErrors(d, []);
-			return [e['levels.limit_gauge_drop_db']?.[0], e['estimation.n_pts']?.[0]];
+			return [e['levels.gauge_drop_db']?.[0], e['estimation.n_pts']?.[0]];
 		};
-		expect(defaultFinderSetup().levels.limit_gauge_drop_db).toBe(10);
+		expect(defaultFinderSetup().levels.gauge_drop_db).toBe(10);
 		expect([at(3, 1048576), at(20, 64)]).toEqual([[undefined, undefined], [undefined, undefined]]);
 		expect(at(2.9, 2097152)).toEqual(['From 3 to 20 dB.', 'The frame is a power of two from 64 to 1,048,576 samples, such as 2048 or 4096.']);
 		expect(findingWords({ reason: 'plant_unknown', message: 'the plant "A" has no output there; see the plant file' })).toBe('the structure "A" has no output there; see the plant file');
+	});
+});
+
+describe('a gauge that fell, and a hold left open', () => {
+	it('opens a setup that has the gauge drop by its older name', () => {
+		const levels = { ...defaultFinderSetup().levels, gauge_drop_db: undefined, limit_gauge_drop_db: 7 };
+		delete levels.gauge_drop_db;
+		expect(mergeFinderSetup({ levels } as never).levels).toMatchObject({ gauge_drop_db: 7 });
+		expect(mergeFinderSetup({ levels } as never).levels).not.toHaveProperty('limit_gauge_drop_db');
+		const c = toFinderConfig(defaultFinderSetup(), [], [null as never]);
+		const opened = fromFinderConfig({ ...c, levels: levels as never }).levels;
+		expect([opened.gauge_drop_db, 'limit_gauge_drop_db' in opened]).toEqual([7, false]);
+	});
+
+	it('suspects the gauge and not the article, and tells the one in the climb from the one in a survey', () => {
+		const fell = endWords({ outcome: 'climb_ended', reason: 'control_gauge' }, [], undefined, null);
+		expect(fell.title).toBe('Climb Ended: A Control Gauge Read Far Too Low');
+		expect(fell.next).toMatch(/Suspect that gauge, its cable or its mounting, not the article/);
+		expect(endWords({ outcome: 'failed', reason: 'control_gauge' }, [], undefined, null).title).toBe('Failed: A Control Gauge Does Not Answer');
+		expect(CONTINUE_WORDS.control_gauge).toContain('No higher level');
+	});
+
+	it('says of every hold an end can leave open why, and what a person does', () => {
+		const schema = JSON.parse(readFileSync(`${dirname(fileURLToPath(import.meta.url))}/../../../../../schema/protocol.schema.json`, 'utf-8'));
+		const names = schema.$defs.modelFinderEnd.properties.hold.oneOf[0].properties.what.enum as never[];
+		expect(names).toContain('burst_over_limit');
+		for (const what of names) {
+			const kept = openHoldWords({ what, part: 'climb', recorded: true });
+			expect(kept.why).not.toMatch(/because [a-z]*_/);
+			expect(kept.next).toMatch(/holds until a person acknowledges it/);
+			const lost = openHoldWords({ what, part: 'climb', recorded: false });
+			expect(lost.title).toBe('A Hold Stays Open and Could Not Be Recorded');
+			expect(lost.next).toMatch(/no Model Finder run is armed.*has room.*Leave the control service running/);
+		}
+		expect(refusalTitle('model_hold_not_recorded', 'refused')).toBe('The Register of Holds Cannot Be Written');
+		expect(refusalFacts('model_hold_not_recorded', undefined)[0]).toMatch(/has room.*Leave the control service running/);
 	});
 });
 

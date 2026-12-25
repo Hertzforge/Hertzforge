@@ -31,10 +31,14 @@ describe('the Model Finder goldens', () => {
 			'event_model_finder_earlier_hold.json',
 			'event_model_finder_failed.json',
 			'event_model_finder_finished.json',
+			'event_model_finder_gauge_ended.json',
+			'event_model_finder_gauge_held.json',
+			'event_model_finder_hold_open.json',
 			'event_model_finder_next.json',
 			'event_model_finder_playing.json',
 			'event_model_finder_status.json',
 			...['arm', 'burst', 'configure', 'frf', 'frf_matrix', 'live', 'release', 'set_ceiling', 'set_protection', 'start', 'stop', 'survey_again'].map((m) => `request_model_finder_${m}.json`),
+			'response_error_model_finder_hold_not_recorded.json',
 			'response_error_model_finder_simulator_only.json',
 			'response_model_finder_burst.json',
 			'response_model_finder_frf.json',
@@ -127,8 +131,23 @@ describe('the Model Finder goldens', () => {
 		const s = readJson('event_model_finder_failed.json').data as FinderRun;
 		expect(keys(s)).toEqual(STATE_KEYS);
 		expect([s.end?.outcome, s.end?.reason, s.model, s.bursts.length]).toEqual(['failed', 'poor_coherence', null, 0]);
-		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'message', 'outcome', 'part', 'reason', 'stopped_at']);
+		expect(keys(s.end!)).toEqual(['at_unix', 'by', 'emergency_stop', 'hold', 'message', 'outcome', 'part', 'reason', 'stopped_at']);
 		expect(s.end!.part).toBe('opening_survey_1');
+	});
+
+	it('a control gauge that fell holds the run and ends its climb by name', () => {
+		const held = readJson('event_model_finder_gauge_held.json').data as FinderRun;
+		expect(keys(held)).toEqual(STATE_KEYS);
+		expect([held.hold?.what, held.hold?.actions]).toEqual(['control_gauge', ['continue', 'end_climb']]);
+		const ended = readJson('event_model_finder_gauge_ended.json').data as FinderRun;
+		expect([ended.end?.outcome, ended.end?.reason, ended.end?.hold, ended.closing?.set_aside[0].channel]).toEqual(['climb_ended', 'control_gauge', null, 1]);
+	});
+
+	it('an end names the hold it leaves open, and whether the register has it', () => {
+		const s = readJson('event_model_finder_hold_open.json').data as FinderRun;
+		expect(keys(s)).toEqual(STATE_KEYS);
+		expect(s.end?.hold).toEqual({ what: 'burst_over_limit', part: 'climb', recorded: false });
+		expect(readJson('response_error_model_finder_hold_not_recorded.json').error.reason).toBe('model_hold_not_recorded');
 	});
 
 	it('the running response is on one list of lines', () => {

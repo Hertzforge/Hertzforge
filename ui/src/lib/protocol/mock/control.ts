@@ -138,7 +138,9 @@ export interface ControlServerOptions {
 	/** The Model Finder burst that holds the run, from 1. */
 	modelFinderAbruptAt?: number;
 	/** What that burst holds as; an abrupt step when absent. */
-	modelFinderHold?: 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge';
+	modelFinderHold?: 'abrupt' | 'not_judged' | 'far_over' | 'limit_gauge' | 'control_gauge';
+	/** The service's register of holds cannot be written. */
+	modelFinderNoRegister?: boolean;
 	/** An earlier run left a hold open on the channels. */
 	modelFinderEarlierHold?: boolean;
 	/** The closing survey stays this far under its level, dB; and the first one is held over a limit. */
@@ -1380,6 +1382,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		clientName,
 		abruptAt: options.modelFinderAbruptAt,
 		holdWhat: options.modelFinderHold,
+		noRegister: options.modelFinderNoRegister,
 		earlierHold: options.modelFinderEarlierHold,
 		closingStageDb: options.modelFinderClosingStage,
 		closingOverLimit: options.modelFinderClosingOverLimit,

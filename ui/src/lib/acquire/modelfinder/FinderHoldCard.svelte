@@ -3,7 +3,7 @@
 	import type { FinderReleaseAction } from '$lib/protocol/modelFinder';
 	import MimoModelMark from '../mimo/MimoModelMark.svelte';
 	import type { ModelFinderStore } from './finderStore.svelte';
-	import { continueWords, dateWords, END_CLIMB_WORDS, FAULT_HOLDS, holdTitle, repeatWords } from './finderWords';
+	import { continueWords, dateWords, END_CLIMB_WORDS, FAULT_HOLDS, GAUGE_FELL_HELP, GAUGE_HOLDS, holdTitle, repeatWords } from './finderWords';
 
 	interface Props {
 		finder: ModelFinderStore;
@@ -25,6 +25,7 @@
 			<p>{hold.message}</p>
 			{#if hold.reasons.length}<ul data-testid="mf-hold-reasons">{#each hold.reasons as r, i (i)}<li>{r}</li>{/each}</ul>{/if}
 			{#if hold.what === 'not_repeatable' && finder.now?.repeat}<p>{repeatWords(finder.now.repeat, true)}</p>{/if}
+			{#if GAUGE_HOLDS.includes(hold.what)}<p data-testid="mf-hold-gauge"><strong>{GAUGE_FELL_HELP}</strong></p>{/if}
 		</div>
 		<p class="aq-small aq-muted">Since {dateWords(hold.since_unix)}. A person releases it. Stop ends the run here{hold.what === 'earlier_hold' ? ' and leaves that hold open' : ', and the next run on these channels holds until a person acknowledges it'}.</p>
 		<ul class="ways">{#each hold.actions as a (a)}<li>{LABELS[a] ?? a}: {a === 'continue' ? continueWords(hold) : END_CLIMB_WORDS}</li>{/each}</ul>

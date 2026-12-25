@@ -31,6 +31,8 @@ export interface FinderLevels {
 	burst_frames?: number;
 	growth_cap_db?: number;
 	/** How far under its prediction a gauge with a limit may read before the climb is held, dB. */
+	gauge_drop_db?: number;
+	/** The older name of `gauge_drop_db`. */
 	limit_gauge_drop_db?: number;
 	/** Seconds at the ceiling the whole run may put on the article; null for three times the plan's. */
 	exposure_budget_s?: number | null;
@@ -106,6 +108,8 @@ export interface FinderPlan {
 	ceiling_db: number;
 	burst: { frames: number; time_s: number; entry_db: number[] };
 	growth_cap_db: number;
+	gauge_drop_db: number;
+	/** The same value, by its older name. */
 	limit_gauge_drop_db: number;
 	/** Null when it is not a number, as in every member the service works out. */
 	budget_s: number | null;
@@ -272,7 +276,9 @@ export interface FinderResonance {
 	by_level: { level_db: number | null; hz: number; damping_percent: number }[];
 }
 
-export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit' | 'limit_gauge' | 'earlier_hold';
+export type FinderHoldWhat = 'abrupt' | 'not_judged' | 'far_over' | 'not_repeatable' | 'not_reached' | 'overloaded' | 'survey_over_limit' | 'limit_gauge' | 'control_gauge' | 'earlier_hold';
+/** What an end can leave open: a cut burst is a hold only once the run has ended, so nobody waits at it. */
+export type FinderOpenHoldWhat = FinderHoldWhat | 'burst_over_limit';
 export type FinderReleaseAction = 'continue' | 'end_climb';
 
 export interface FinderHold {
@@ -377,6 +383,8 @@ export interface FinderEnd {
 	stopped_at: { samples: number; of: number } | null;
 	/** The part the run was in when it ended; null before the first. */
 	part: FinderPart | null;
+	/** The hold it leaves open on its channels; null when it leaves none. */
+	hold: { what: FinderOpenHoldWhat; part: FinderPart; recorded: boolean } | null;
 }
 
 export interface FinderIdentity {

@@ -352,6 +352,32 @@ describe('the Model Finder store', () => {
 		expect([mf.now?.bursts.length, mf.now?.end?.outcome, mf.now?.end?.reason]).toEqual([1, 'climb_ended', 'limit_gauge']);
 	});
 
+	it('plays no higher level after a control gauge falls, and a stop at the hold leaves it open', async () => {
+		const { mf } = await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'control_gauge' });
+		await applied(mf);
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.now?.hold?.what).toBe('control_gauge');
+		expect(await mf.releaseHold('continue', 'The gauge came off.')).toBe(true);
+		await until(() => mf.now?.state === 'finished');
+		expect([mf.now?.bursts.length, mf.now?.end?.outcome, mf.now?.end?.reason, mf.now?.end?.hold]).toEqual([1, 'climb_ended', 'control_gauge', null]);
+		const other = (await screen({ modelFinderAbruptAt: 1, modelFinderHold: 'control_gauge' })).mf;
+		await applied(other);
+		await other.start();
+		await until(() => other.now?.state === 'held');
+		await other.stop();
+		await until(() => other.now?.state === 'finished');
+		expect(other.now?.end?.hold).toEqual({ what: 'control_gauge', part: 'climb', recorded: true });
+	});
+
+	it('says why nothing is armed while the register of holds cannot be written', async () => {
+		const { mf } = await screen({ modelFinderNoRegister: true });
+		await applied(mf);
+		await mf.start();
+		expect(mf.refusal).toMatchObject({ reason: 'model_hold_not_recorded', title: 'The Register of Holds Cannot Be Written' });
+		expect(mf.refusal?.facts[0]).toContain('has room');
+	});
+
 	it('tells an article on its way back from one that changed', async () => {
 		const { mf } = await screen({ modelFinderComingBack: true });
 		await applied(mf);
