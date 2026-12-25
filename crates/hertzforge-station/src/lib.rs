@@ -1167,6 +1167,12 @@ impl Backend for TrackedBackend {
     fn stop(&mut self) -> Result<(), hertzforge_hal::HalError> {
         self.inner.stop()
     }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, hertzforge_hal::HalError> {
+        self.inner.pause()
+    }
     fn read_input(
         &mut self,
         out: &mut [f32],
@@ -2045,6 +2051,12 @@ mod tests {
             fn take_stop_drive(&mut self) -> Vec<f32> {
                 vec![0.1, 0.0]
             }
+            fn pause(&mut self) -> Result<bool, HalError> {
+                Ok(true)
+            }
+            fn reserve_frames(&self) -> usize {
+                3277
+            }
             fn output_step_v(&self) -> Option<f64> {
                 Some(0.0003)
             }
@@ -2056,7 +2068,24 @@ mod tests {
             }
         }
 
+        let nothing = calibration::CorrectionPlan {
+            inputs: vec![],
+            outputs: vec![],
+            corrections: vec![],
+        };
+        let mut corrected = calibration::wrap(Box::new(Reporting), Some(nothing));
+        assert!(corrected.pause().unwrap());
+        assert_eq!(corrected.reserve_frames(), 3277);
         let mut wrapped = TrackedBackend::wrap(Box::new(Reporting));
+        assert!(
+            wrapped.pause().unwrap(),
+            "the station wrapper stopped an output that was to go on"
+        );
+        assert_eq!(
+            wrapped.reserve_frames(),
+            3277,
+            "the station wrapper swallowed the backend's reserve"
+        );
         assert_eq!(
             wrapped
                 .read_teds("Dev1/ai0")

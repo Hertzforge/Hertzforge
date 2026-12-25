@@ -73,6 +73,15 @@ fn mode_of(m: WireMode) -> Mode {
     }
 }
 
+/// What the simulator plays, as a person reads it.
+fn structure_words(name: &str) -> String {
+    match name {
+        "resonator_bank" => "the simulator's own structure for one drive".to_owned(),
+        "structure_file" => "a structure given to the simulator as a file".to_owned(),
+        other => format!("the simulator's own structure {other}"),
+    }
+}
+
 // ---- the test ------------------------------------------------------------------------
 
 /// The test a model is read onto.
@@ -105,6 +114,9 @@ pub struct Test {
     /// How loud a check burst is.
     pub bursts: Bursts,
     pub identity: IdentityRecord,
+    /// What the simulator plays the test on ([`crate::station::structure_name`]), when the
+    /// station is the simulator. Whoever reads a model onto the test sets it.
+    pub structure: Option<String>,
 }
 
 /// Whether a start at level can be asked for.
@@ -562,6 +574,29 @@ impl Loaded {
                  without check_after.",
             )
             .with_detail(detail));
+        }
+        // The simulator has more than one structure of its own. Two of them compared are no
+        // change of the article, in any mode: nothing is driven and no hold is raised.
+        let measured_on = h
+            .climb
+            .as_ref()
+            .and_then(|c| c.simulated_structure.as_ref());
+        if let Some((model, here)) = measured_on.zip(test.structure.as_ref()) {
+            if model != here {
+                return Err(refused(
+                    "model_other_structure",
+                    format!(
+                        "The model was measured on {}, and this test would run on {}. Those are \
+                         two structures and not one that changed, so they are not compared. Select \
+                         the simulator, and a channel table, as they were for the model, or measure \
+                         a model as they are now.",
+                        structure_words(model),
+                        structure_words(here)
+                    ),
+                )
+                .with_detail(json!({"identity": comparison_json(&st),
+                                    "measured_on": model, "runs_on": here})));
+            }
         }
         // Before the station's own differences, which say less of why.
         if plays && test.identity.identity.setup.station.kind != "sim" {
@@ -2099,6 +2134,7 @@ mod tests {
             },
             bursts: Bursts::new(|_| Err::<BurstPlan, _>("not planned here"), None),
             identity,
+            structure: None,
         }
     }
 

@@ -1,0 +1,10 @@
+{
+ "type": "request",
+ "id": 71,
+ "method": "article_model.levels",
+ "params": {
+  "object": "Article Model",
+  "gauge": 3,
+  "drive": 4
+ }
+}

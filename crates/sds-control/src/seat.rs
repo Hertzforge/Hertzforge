@@ -493,6 +493,29 @@ pub const TABLE: &[Method] = &[
     m("modal_test.clear", Prepare),
     m("modal_test.state", Read),
     m("modal_test.log", Read),
+    // Model Finder (`server_model_finder.rs`).
+    dry("model_finder.configure"),
+    m("model_finder.validate", Plan),
+    m("model_finder.config", Read),
+    // How hard and how safely the climb drives: a person's, with a reason.
+    m("model_finder.set_ceiling", PersonOnly),
+    m("model_finder.set_protection", PersonOnly),
+    m("model_finder.arm", Run),
+    m("model_finder.start", Run),
+    // Going on after an abrupt step, or any other hold.
+    m("model_finder.release", PersonOnly),
+    // Another survey of an article that was different at the end of its run.
+    m("model_finder.survey_again", PersonOnly),
+    m("model_finder.stop", Stop),
+    m("model_finder.abort", Stop),
+    m("model_finder.reset", Prepare),
+    m("model_finder.clear", Prepare),
+    m("model_finder.status", Read),
+    m("model_finder.log", Read),
+    m("model_finder.frf", Read),
+    m("model_finder.burst", Read),
+    m("model_finder.live", Read),
+    m("model_finder.frf_matrix", Read),
     // Control laws: a law brought into the controller is a person's choice.
     m("laws.list", Read),
     m("laws.import", PersonOnly),
@@ -644,6 +667,7 @@ pub fn has_warnings(answer: &Value, state: &Value) -> bool {
     let review = &state["review"];
     listed(&answer["warnings"])
         || listed(&answer["validation"]["warnings"])
+        || listed(&answer["check"]["warnings"])
         || listed(&state["warnings"])
         || matches!(f["verdict"].as_str(), Some("advisory" | "exceeded"))
         || f["checks"]
@@ -1171,7 +1195,7 @@ mod tests {
     /// The run-level and person-only methods that start no drive and raise none, each
     /// with why. A method of those classes is here, in [`crate::server::DRIVE_METHODS`],
     /// or refused by name as not built.
-    const DRIVES_NOTHING: [(&str, &str); 36] = [
+    const DRIVES_NOTHING: [(&str, &str); 38] = [
         ("station.select", "names the station; nothing plays"),
         ("channels.apply", "sets the channel table while idle"),
         ("mimo_random.iterate_prediction", "computes at a hold"),
@@ -1226,6 +1250,11 @@ mod tests {
         ("calibrate.limits", "states a device's limits"),
         ("calibrate.review", "judges the corrections proposed"),
         ("calibrate.sensor.review", "judges the sensitivity proposed"),
+        ("model_finder.set_ceiling", "a limit of a run not armed yet"),
+        (
+            "model_finder.set_protection",
+            "a protection of a run not armed yet",
+        ),
     ];
 
     /// A run verb left out of the drive list could be called with no approval, and

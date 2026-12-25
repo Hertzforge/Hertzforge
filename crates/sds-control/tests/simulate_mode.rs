@@ -352,6 +352,7 @@ fn every_test_type_that_paces_a_run_reads_the_stations_speed() {
         "server_mimo_sine.rs",
         "server_mixed.rs",
         "server_modal_test.rs",
+        "server_model_finder.rs",
         "server_playback.rs",
         "server_shock.rs",
         "server_sine.rs",

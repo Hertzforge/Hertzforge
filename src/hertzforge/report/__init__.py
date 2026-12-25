@@ -302,6 +302,10 @@ def _report_payload(report, objects, unit_system=None, edit=False,
             from .prediction import build as build_prediction
 
             built = build_prediction(block, objects, us, object_groups)
+        elif block.get('kind') == 'article_model':
+            from .article_model import build as build_article_model
+
+            built = build_article_model(block, objects, object_groups)
         else:
             built = _build_block(_captioned(block) if captions else block,
                                  objects, us, object_groups)

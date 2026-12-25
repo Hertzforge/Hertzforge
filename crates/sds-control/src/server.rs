@@ -87,7 +87,7 @@ mod explorer_methods;
 #[path = "server_instruments.rs"]
 mod instrument_methods;
 #[path = "server_notes.rs"]
-mod note_methods;
+pub(crate) mod note_methods;
 pub use instrument_methods::BankProvider;
 #[path = "server_seat.rs"]
 mod seat_methods;
@@ -98,6 +98,8 @@ mod series_methods;
 pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
+#[path = "server_model_finder.rs"]
+mod model_finder_methods;
 #[path = "server_playback.rs"]
 mod playback_methods;
 #[path = "server_recorder.rs"]
@@ -128,7 +130,7 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 /// The calls that end or stop a run. None takes a path, and none waits on the
 /// seat-folder guard ([`Service::refuse_seat_paths`]): stopping is never delayed
 /// by a look at the file system.
-pub const PATHLESS_METHODS: [&str; 36] = [
+pub const PATHLESS_METHODS: [&str; 38] = [
     "calibrate.stop",
     "calibrate.abort",
     "calibrate.sensor.interrupt",
@@ -161,6 +163,8 @@ pub const PATHLESS_METHODS: [&str; 36] = [
     "modal_test.drive_stop",
     "modal_test.end",
     "modal_test.abort",
+    "model_finder.stop",
+    "model_finder.abort",
     "recorder.stop",
     "recorder.abort",
     "twr.stop",
@@ -169,7 +173,7 @@ pub const PATHLESS_METHODS: [&str; 36] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 98] = [
+pub(crate) const DRIVE_METHODS: [&str; 102] = [
     "calibrate.start",
     "calibrate.confirm",
     "calibrate.acknowledge",
@@ -237,6 +241,10 @@ pub(crate) const DRIVE_METHODS: [&str; 98] = [
     "modal_test.start",
     "modal_test.arm",
     "modal_test.drive_start",
+    "model_finder.arm",
+    "model_finder.start",
+    "model_finder.release",
+    "model_finder.survey_again",
     "recorder.start",
     "recorder.arm",
     "recorder.record",
@@ -342,7 +350,12 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.arm, modal_test.disarm, modal_test.accept, modal_test.reject, \
     modal_test.undo, modal_test.clear_point, modal_test.target_from_hit, modal_test.drive_start, \
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
-    modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
+    modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, \
+    model_finder.configure, model_finder.validate, model_finder.config, \
+    model_finder.set_ceiling, model_finder.set_protection, model_finder.arm, \
+    model_finder.start, model_finder.release, model_finder.stop, model_finder.abort, \
+    model_finder.reset, model_finder.clear, model_finder.status, model_finder.log, \
+    model_finder.survey_again, model_finder.frf, model_finder.burst, model_finder.live, model_finder.frf_matrix, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.judge, run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
@@ -730,6 +743,13 @@ struct Inner {
     modal_test_runs: u64,
     modal_test_state_key: String,
     modal_test_log_sent: (String, u64),
+    /// The configured Model Finder run, its count, and the log entries sent of it.
+    model_finder: Option<Arc<crate::model_finder::run::FinderRun>>,
+    model_finder_runs: u64,
+    /// The ceiling a person last set by hand, percent: no agent's configuration goes over
+    /// it until a person configures or clears.
+    model_finder_ceiling: Option<f64>,
+    model_finder_log_sent: (String, u64),
     sim: SimSlot,
     /// The last `random.state` sent, and how much of the current run's log.
     state_key: String,
@@ -815,6 +835,12 @@ impl Inner {
             .is_some_and(|s| s.view().state.is_live())
     }
 
+    fn model_finder_live(&self) -> bool {
+        self.model_finder
+            .as_ref()
+            .is_some_and(|s| s.view().is_live())
+    }
+
     fn modal_test_live(&self) -> bool {
         self.modal_test.as_ref().is_some_and(|s| s.view().is_live())
     }
@@ -837,6 +863,21 @@ impl Inner {
             || self.recorder_live()
             || self.playback_live()
             || self.modal_test_live()
+            || self.model_finder_live()
+    }
+
+    /// Any run live, a calibration's included: what the computer must stay awake for.
+    #[cfg(target_os = "macos")]
+    fn anything_live(&self) -> bool {
+        self.any_live()
+            || self
+                .calibration
+                .as_ref()
+                .is_some_and(|c| c.phase().is_live())
+            || self
+                .sensor_calibration
+                .as_ref()
+                .is_some_and(|c| c.phase().is_live())
     }
 
     fn sim_running(&self) -> bool {
@@ -1047,6 +1088,17 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
+        if let Some(s) = &self.model_finder {
+            let v = s.view();
+            if v.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!("Model Finder run {} is {}; stop it first.", s.id, v.state),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
         if let Some(s) = &self.recorder {
             let v = s.view();
             if v.state.is_live() {
@@ -1211,6 +1263,16 @@ pub struct Service {
             mpsc::UnboundedReceiver<crate::pulse::rails::Notice<crate::modal_test::run::ModalView>>,
         >,
     >,
+    /// Model Finder runs' publishes, in order.
+    model_finder_notify:
+        mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::model_finder::run::FinderView>>,
+    model_finder_notices: std::sync::Mutex<
+        Option<
+            mpsc::UnboundedReceiver<
+                crate::pulse::rails::Notice<crate::model_finder::run::FinderView>,
+            >,
+        >,
+    >,
     /// Playback runs' publishes, in order.
     playback_notify:
         mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::playback::run::PlaybackView>>,
@@ -1293,10 +1355,6 @@ fn unix_ms() -> u128 {
 }
 
 impl Service {
-    pub fn new() -> Arc<Service> {
-        Service::with_options(ServiceOptions::default())
-    }
-
     /// The table the service starts with: the one it kept, restored and waiting to
     /// be applied, when it keeps one and the file passes the service's checks;
     /// otherwise the starting table, with the reason the file was not used.
@@ -1363,6 +1421,7 @@ impl Service {
         let (recorder_notify, recorder_notices) = mpsc::unbounded_channel();
         let (playback_notify, playback_notices) = mpsc::unbounded_channel();
         let (modal_test_notify, modal_test_notices) = mpsc::unbounded_channel();
+        let (model_finder_notify, model_finder_notices) = mpsc::unbounded_channel();
         let mut stations = Stations::new(opts.scanner.clone());
         stations.play_files_in_mixed_and_twr(opts.plant_file_in_mixed_and_twr);
         let stations = if opts.simulate {
@@ -1454,6 +1513,10 @@ impl Service {
                 modal_test_runs: 0,
                 modal_test_state_key: String::new(),
                 modal_test_log_sent: (String::new(), 0),
+                model_finder: None,
+                model_finder_runs: 0,
+                model_finder_ceiling: None,
+                model_finder_log_sent: (String::new(), 0),
                 sim: SimSlot::default(),
                 state_key: String::new(),
                 log_sent: (String::new(), 0),
@@ -1508,6 +1571,8 @@ impl Service {
             playback_notices: std::sync::Mutex::new(Some(playback_notices)),
             modal_test_notify,
             modal_test_notices: std::sync::Mutex::new(Some(modal_test_notices)),
+            model_finder_notify,
+            model_finder_notices: std::sync::Mutex::new(Some(model_finder_notices)),
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
@@ -1824,6 +1889,19 @@ impl Service {
                 }
             });
         }
+        let model_finder_notices = self
+            .model_finder_notices
+            .lock()
+            .ok()
+            .and_then(|mut n| n.take());
+        if let Some(mut notices) = model_finder_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, view)) = notices.recv().await {
+                    svc.model_finder_changed(&run_id, &view).await;
+                }
+            });
+        }
         let recorder_notices = self.recorder_notices.lock().ok().and_then(|mut n| n.take());
         if let Some(mut notices) = recorder_notices {
             let svc = self.clone();
@@ -1842,6 +1920,22 @@ impl Service {
                 svc.orphan_clock().await;
             }
         });
+        // A task of its own, off the loop thread and outside the service's lock: starting
+        // the hold starts a process.
+        #[cfg(target_os = "macos")]
+        {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                let mut awake = crate::keep_awake::KeepAwake::default();
+                let mut tick = tokio::time::interval(Duration::from_millis(100));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    let live = svc.inner.lock().await.anything_live();
+                    awake.set(live);
+                }
+            });
+        }
         if self.opts.record.notify != crate::notify::Notifier::none() {
             let svc = self.clone();
             tokio::spawn(async move {
@@ -1953,6 +2047,7 @@ impl Service {
         let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
         let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
         let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
+        let finder = inner.model_finder.clone().filter(|s| s.view().is_live());
         let random = inner.random.clone();
         drop(inner);
         if let Some(s) = msine {
@@ -1966,6 +2061,9 @@ impl Service {
         }
         if let Some(s) = modal {
             modal_test_methods::end_modal_test(&s, by.into());
+        }
+        if let Some(s) = finder {
+            s.end("safe_stop", by);
         }
         if let Some(s) = recorder {
             recorder_methods::stop_recorder(&s, false, "safe_stop", by.into());
@@ -2013,7 +2111,18 @@ impl Service {
     /// nothing driving and every station released; connections are served throughout,
     /// so each screen sees the run end and keeps Stop and Abort. The result says what
     /// was stopped, for the log.
+    /// A hold that the register of holds could not take is tried once more at the end.
     pub async fn shutdown(&self) -> Option<String> {
+        let said = self.end_runs().await;
+        let root = self.opts.data_root.clone();
+        let lost = tokio::task::spawn_blocking(move || crate::mimo::holds::last_try(&root)).await;
+        match lost.ok().flatten() {
+            Some(lost) => Some(said.map_or(lost.clone(), |said| format!("{said}; {lost}"))),
+            None => said,
+        }
+    }
+
+    async fn end_runs(&self) -> Option<String> {
         self.closing.store(true, Ordering::SeqCst);
         drop(self.drive_gate.write().await);
         let mixed = self.inner.lock().await.mixed.clone();
@@ -2147,6 +2256,31 @@ impl Service {
                     Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
                     None => format!("run {} ended", s.id),
                 })
+            }
+        };
+        // A Model Finder run takes its controlled stop, and is aborted should it still be
+        // live well after.
+        let finder = self.inner.lock().await.model_finder.clone();
+        let finder_said = match finder.filter(|s| s.view().is_live()) {
+            None => None,
+            Some(s) => {
+                s.end("safe_stop", rrun::SHUTDOWN_BY);
+                let asked = Instant::now();
+                let patience = model_finder_methods::PATIENCE;
+                while s.view().is_live() && asked.elapsed() < patience + Duration::from_secs(5) {
+                    if asked.elapsed() > patience {
+                        s.end("aborted", rrun::SHUTDOWN_BY);
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let end = &s.view().json["end"];
+                let word = |k: &str| end[k].as_str().unwrap_or("").to_owned();
+                Some(format!(
+                    "run {} ended ({}): {}",
+                    s.id,
+                    word("outcome"),
+                    word("message")
+                ))
             }
         };
         let (random, sim, shock, srs, sine, twr, explorer, recorder) = {
@@ -2430,6 +2564,7 @@ impl Service {
                 .or(recorder_said)
                 .or(playback_said)
                 .or(modal_said)
+                .or(finder_said)
                 .or(calibration_said)
                 .or(sensor_said);
         };
@@ -3217,6 +3352,25 @@ impl Service {
             "modal_test.clear" => self.modal_test_clear(conn).await,
             "modal_test.state" => Ok(self.modal_test_state_now().await),
             "modal_test.log" => self.modal_test_log(params).await,
+            "model_finder.configure" => self.model_finder_configure(conn, params).await,
+            "model_finder.validate" => self.model_finder_validate(params).await,
+            "model_finder.config" => Ok(self.model_finder_config().await),
+            "model_finder.set_ceiling" => self.model_finder_set_ceiling(conn, params).await,
+            "model_finder.set_protection" => self.model_finder_set_protection(conn, params).await,
+            "model_finder.arm" => self.model_finder_arm(conn).await,
+            "model_finder.start" => self.model_finder_start(conn).await,
+            "model_finder.release" => self.model_finder_release(conn, params).await,
+            "model_finder.survey_again" => self.model_finder_survey_again(conn, params).await,
+            "model_finder.stop" => self.model_finder_end(conn, false).await,
+            "model_finder.abort" => self.model_finder_end(conn, true).await,
+            "model_finder.reset" => self.model_finder_reset(conn).await,
+            "model_finder.clear" => self.model_finder_clear(conn).await,
+            "model_finder.status" => Ok(self.model_finder_status_now().await),
+            "model_finder.log" => self.model_finder_log(params).await,
+            "model_finder.frf" => self.model_finder_spectra("frf", params).await,
+            "model_finder.burst" => self.model_finder_spectra("burst", params).await,
+            "model_finder.live" => self.model_finder_spectra("live", params).await,
+            "model_finder.frf_matrix" => self.model_finder_frf_matrix(params).await,
             "recorder.configure" => self.recorder_configure(conn, params).await,
             "recorder.config" => Ok(self.recorder_config().await),
             "recorder.start" => self.recorder_start(conn, params).await,
@@ -4106,6 +4260,7 @@ impl Service {
                 || inner.recorder_live()
                 || inner.playback_live()
                 || inner.modal_test_live()
+                || inner.model_finder_live()
                 || inner.mimo_shock_live()
                 || inner.mimo_sine_live()
                 || inner.mimo_twr_live()
@@ -4417,6 +4572,7 @@ impl Service {
             || inner.recorder_live()
             || inner.playback_live()
             || inner.modal_test_live()
+            || inner.model_finder_live()
             || inner.mimo_shock_live()
             || inner.mimo_sine_live()
             || inner.mimo_twr_live()

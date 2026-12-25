@@ -719,6 +719,49 @@ hertzforge-modal-test   tests/host.rs                          modal_test_shaker
 hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_run_thread_panic_ends_in_the_emergency_stop  run-thread-failure  a panic on the Modal Test run's own thread takes the drive to zero with the emergency stop
 hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_that_cannot_start_its_loop_closes_the_station  run-thread-failure  a Modal Test whose loop thread cannot start stops and closes the station
 sds-control             tests/modal_test_safety.rs             modal_test_no_drive_starts_after_an_end_or_an_abort  arm-gate  no Modal Test drive start is taken through the control service after an end or an abort
+
+# ---------------------------------------------------------------- Model Finder
+sds-control             src/model_finder/mod.rs                only_the_simulator_may_run_a_model_finder  arm-gate  only the simulator passes the gate Model Finder's arm, start and release go through
+sds-control             tests/model_finder_safety.rs           model_finder_refuses_every_starting_verb_on_a_hardware_station  arm-gate  every Model Finder verb that could drive is refused by name on a hardware station, whatever is set
+sds-control             tests/model_finder_safety.rs           an_agent_is_refused_what_is_a_persons_in_model_finder  arm-gate  an agent cannot release a Model Finder hold, turn a protection off or raise the ceiling
+sds-control             tests/model_finder_safety.rs           a_raised_ceiling_and_a_protection_turned_off_are_a_persons_and_recorded  drive-ceiling  a Model Finder ceiling over 75 percent is only set by a person, with a reason on record
+sds-control             tests/model_finder_safety.rs           model_finder_stop_ramps_down_and_abort_zeroes_at_once_while_it_drives  stop-ramp  a Model Finder stop ramps the drives down and an abort zeroes them at once
+sds-control             src/model_finder/run_tests.rs          an_abort_inside_a_frame_stops_within_a_block_and_nothing_is_driven_after_it  abort-to-zero  a Model Finder abort inside a frame stops the station within one block and nothing is driven after it
+sds-control             src/model_finder/run_tests.rs          a_burst_far_over_its_limit_holds_and_no_higher_level_is_played  envelope  a Model Finder burst far over a response limit holds the run and no higher level is played
+sds-control             tests/model_finder_safety.rs           model_finder_does_not_arm_without_its_record  arm-gate  a Model Finder run whose record cannot be opened does not arm
+sds-control             tests/model_finder_safety.rs           a_model_finder_run_nobody_controls_ends_in_the_safe_stop  dropped-controller  a Model Finder run nobody holds ends in the safe stop
+sds-control             tests/model_finder_safety.rs           the_shutdown_ends_a_model_finder_run_with_its_ramp  stop-ramp  the shutdown ends a Model Finder run with its ramp
+sds-control             src/model_finder/run_tests.rs          a_callers_stop_ramps_the_drives_down_from_the_next_block  stop-ramp  a series that runs Model Finder stops its drives from the next block
+sds-control             src/model_finder/run_tests.rs          a_stop_before_the_arm_drives_nothing  arm-gate  a Model Finder step stopped before it is armed drives nothing
+sds-control             src/model_finder/run_tests.rs          a_step_that_comes_to_a_hold_is_ended_there  envelope  a Model Finder step that comes to a hold is ended there
+sds-control             src/model_finder/run_tests.rs          a_survey_taken_again_can_be_stopped_and_aborted_and_is_counted  stop-ramp  a stop ramps down a survey taken again after a Model Finder run, and an abort zeroes it at once
+sds-control             tests/model_finder_sim_run.rs          an_abrupt_change_holds_the_run_until_a_person_releases_it  arm-gate  an abrupt step holds a Model Finder run at zero drive until a person releases it
+sds-control             tests/model_finder_edges.rs            a_dead_limit_gauge_refuses_the_climb_until_a_person_takes_it_out  envelope  a Model Finder climb is refused while a gauge with a response limit is dead
+sds-control             tests/model_finder_edges.rs            a_limit_gauge_that_falls_silent_in_the_climb_holds_it_for_a_person  envelope  a limit gauge that falls far under its prediction holds a Model Finder climb and no higher level is played
+sds-control             tests/model_finder_edges.rs            a_run_whose_folder_is_deleted_ends_and_says_so  stop-ramp  a Model Finder run whose record is lost brings its drives down and ends
+sds-control  tests/model_finder_edges.rs  a_gauge_that_fell_out_is_set_aside_by_the_closing_survey_and_named  checked-input  a dead gauge is not said to be a changed article
+sds-control  tests/model_finder_edges.rs  a_closing_survey_over_a_limit_is_cut_and_holds_the_run  envelope  a closing survey over a limit is cut and waits for a person
+sds-control  tests/model_finder_edges.rs  a_closing_survey_near_a_limit_is_held_lower_and_says_so  envelope  a closing survey near a limit stays under its level
+sds-control  tests/model_finder_edges.rs  an_excess_inside_a_frame_is_cut_within_the_frame  envelope  a gross excess in a Model Finder burst brings the drives down before the frame length ends
+sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_met_by_a_start_from_a_stored_model_on_the_same_channels  arm-gate  a hold of a Model Finder run nobody released holds the next start from a stored model on its channels
+sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_kept_while_another_service_has_the_register  arm-gate  a Model Finder hold raised while another service has the register is kept and written, and an abort is answered meanwhile
+sds-control  src/mimo/holds.rs  a_hold_that_met_a_busy_register_is_tried_until_it_is_written  arm-gate  a hold that met a busy register is tried again until it is written
+sds-control  tests/mimo_stored_model.rs  a_stored_models_hold_is_met_by_model_finder_before_it_drives  arm-gate  a hold a stored model's check raised holds the next Model Finder run on its channels before any drive
+sds-control  tests/plain_simulator_model.rs  a_model_of_another_simulated_structure_is_refused_before_anything_drives  arm-gate  a model measured on one simulated structure starts no run on another: it is refused at the load and at the arm, with nothing driven
+sds-control  src/model_finder/run_tests.rs  a_stop_while_a_cut_survey_rings_down_leaves_its_hold  arm-gate  a stop or an abort after a survey was cut on a limit leaves the hold for the next run
+sds-control  src/model_finder/run_tests.rs  a_stop_after_a_cut_burst_leaves_its_hold  arm-gate  a stop or an abort after a burst was cut on a limit leaves the hold for the next run
+sds-control  src/model_finder/run_tests.rs  a_record_that_fails_with_the_hold_does_not_lose_it  arm-gate  a record that fails in the step that raised a hold does not lose the hold
+sds-control  src/model_finder/run_tests.rs  a_hold_the_register_can_not_take_refuses_every_run  arm-gate  no run is armed while a hold could not be written to the register
+sds-control  src/model_finder/run_tests.rs  a_survey_again_is_refused_while_the_register_can_not_be_written  arm-gate  no survey is taken again while a hold it raised could not be kept
+sds-control  src/model_finder/run_tests.rs  a_hold_is_kept_by_a_run_whose_ending_breaks_down  arm-gate  a run whose ending breaks down has kept its hold
+sds-control  src/model_finder/run_tests.rs  a_survey_taken_again_that_is_cut_leaves_a_hold  arm-gate  a survey taken again that is cut holds the next run
+sds-control  src/model_finder/run_tests.rs  a_control_gauge_that_falls_holds_before_a_higher_level  envelope  a control gauge that falls holds the climb before a higher level and its exposure is counted without it
+sds-control  src/model_finder/run_tests.rs  a_limit_gauge_that_falls_a_little_at_every_burst_holds  envelope  a limit gauge that falls slowly is held against the opening survey
+sds-control  src/model_finder/run_tests.rs  a_burst_stopped_on_a_fallen_gauge_holds_the_next_run  envelope  a stopped burst that shows a fallen gauge holds the next run
+sds-control  src/model_finder/run_tests.rs  a_stop_or_an_abort_does_not_hide_a_trip  drive-abort  a trip beside a stop or an abort asked for is what the run ends as
+sds-control  src/model_finder/run_tests.rs  a_hold_is_met_after_the_rows_are_numbered_anew  arm-gate  a hold follows the channel and not the number of its row
+sds-control  src/model_finder/fault_injection.rs  a_fault_is_given_to_the_simulator_and_to_no_other_station  arm-gate  the fault hook of the tests is given to the simulator and to no other station
+sds-control  src/model_finder/fault_injection.rs  a_release_build_has_no_fault_hook  arm-gate  the fault hook of the tests cannot be compiled into a release build
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
 hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
 hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
@@ -1033,6 +1076,12 @@ hertzforge-hal-lanxi    tests/outputs.rs                      whatever_is_lost_o
 hertzforge-hal-lanxi    tests/outputs.rs                      each_output_is_held_to_its_own_rows_limit drive-ceiling  each LAN-XI output is held to its own row's limit
 hertzforge-hal-lanxi    tests/outputs.rs                      a_module_measured_by_itself_is_not_driven_in_a_set arm-gate  a LAN-XI module measured by itself is not driven with others
 hertzforge-hal-lanxi    tests/outputs.rs                      the_outputs_of_one_module_and_of_a_set_play_their_own_rows_in_step checked-input  each LAN-XI output plays its own row, all from one sample
+hertzforge-hal-lanxi    tests/outputs.rs                      a_drive_that_ended_at_zero_is_silence_and_takes_no_more underrun  a LAN-XI drive that ran out at zero is ended if more of it comes
+hertzforge-hal-lanxi    tests/outputs.rs                      a_paused_output_is_ended_by_a_stop_an_abort_and_a_lost_module abort-to-zero  a LAN-XI output left on between two plays is still stopped, and is not played on after a loss
+hertzforge-sine         tests/tracking_delay_comp.rs           a_correction_not_heard_yet_is_not_made_again              divergence     the Sine level does not swing on a station that holds a second of drive
+hertzforge-sine         tests/tracking_delay_comp.rs           the_drive_holds_until_the_first_of_it_is_heard_in_full    divergence     Sine does not raise its drive on a response half heard
+hertzforge-sine         tests/notch_lookahead.rs               a_cut_not_heard_yet_is_not_made_again                     divergence     Sine's notch does not swing the drive on a station that holds a second of it
+sds-control             src/mimo/adapter.rs                    every_wrapper_passes_on_a_pause_and_the_reserve           abort-to-zero  an abort that comes while a run pauses its station is an abort, in every wrapper
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
@@ -1057,6 +1106,58 @@ hertzforge-mimo-random  tests/long_delay.rs                    a_requested_end_t
 sds-control             tests/lanxi_drive.rs                  a_module_lost_mid_run_ends_it_on_a_fault_with_the_output_at_zero run-thread-failure  a run whose LAN-XI module is lost ends on a fault with the output at zero
 sds-control             tests/lanxi_drive.rs                  an_unattended_run_ends_with_the_safe_stop_and_the_output_at_zero dropped-controller  a LAN-XI run whose controller goes away is ramped down to zero
 hertzforge-mimo-random  tests/long_delay.rs                    a_check_burst_is_judged_on_what_was_heard                  arm-gate       a step of a check burst is heard before a louder one is played, on a station that is behind
+hertzforge-model-finder  src/shape.rs  a_line_grows_no_further_than_the_cap  drive-ceiling  a line of a Model Finder burst grows no further than its cap
+hertzforge-model-finder  src/shape.rs  a_dip_is_as_wide_as_the_shift_a_step_may_bring  drive-ceiling  a burst's dips cover a resonance that moves
+hertzforge-model-finder  src/shape.rs  a_spike_is_held_to_its_neighbors  drive-ceiling  a spike in a burst's drive is held to its neighbors
+hertzforge-model-finder  tests/run.rs  a_burst_predicted_over_a_drives_ceiling_is_not_played  drive-ceiling  a burst over a drive's ceiling is refused
+hertzforge-model-finder  tests/run.rs  a_burst_predicted_past_a_shakers_rating_is_not_played  kinematic  a burst past a shaker's rating is refused
+hertzforge-model-finder  tests/run.rs  a_limit_gauge_notches_the_drive_and_is_held  envelope  a limit gauge is held by the prediction
+hertzforge-model-finder  tests/run.rs  a_burst_is_cut_when_the_measured_response_passes_the_reference  envelope  a burst is cut on the measured response
+hertzforge-model-finder  tests/run.rs  the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit  envelope  a short average cuts before it reads its scatter over the limit
+hertzforge-model-finder  tests/run.rs  no_burst_asks_for_a_level_one_was_cut_at  envelope  after a cut the climb comes down
+hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the_next_would_pass_the_reference  envelope  a burst does not go up to a level projected over its limit
+hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
+hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb
+hertzforge-model-finder  tests/run.rs  a_stop_asked_for_ends_the_run_with_what_it_measured  stop-ramp  a Model Finder stop ramps the drives down
+hertzforge-model-finder  tests/run.rs  a_survey_starts_no_higher_than_the_drive_may_go  envelope  a Model Finder survey never passes a drive's own ceiling or survey limit
+hertzforge-model-finder  tests/run.rs  a_stop_before_a_bursts_first_frame_drives_nothing  stop-ramp  a stop between two Model Finder bursts leaves the drives at zero
+hertzforge-model-finder  tests/run.rs  a_change_late_in_a_burst_is_called_abrupt_in_that_burst  envelope  a change during a burst stops the climb after that burst
+hertzforge-model-finder  tests/run.rs  a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst  envelope  the frames that cut a burst are read for a change, and it stops the climb
+hertzforge-model-finder  tests/run.rs  the_survey_search_stops_for_a_limit_gauge_when_a_control_reads_low  envelope  the search for the survey's level holds every limit
+hertzforge-model-finder  tests/run.rs  a_control_that_does_not_answer_stops_the_survey_search_by_name  envelope  a dead control stops the survey search
+hertzforge-model-finder  tests/run.rs  a_survey_search_that_starts_over_a_limit_stops_and_does_not_come_down  envelope  a survey over a limit stops the run
+hertzforge-model-finder  tests/run.rs  a_limit_under_a_gauges_noise_stops_the_run_before_any_drive  envelope  a limit under the noise stops the run
+hertzforge-model-finder  tests/run.rs  the_survey_search_rises_by_no_more_than_its_step  envelope  the survey search rises in bounded steps
+hertzforge-model-finder  tests/run.rs  no_line_grows_past_the_step_and_the_cap  envelope  no line of a burst grows past the cap
+hertzforge-model-finder  tests/run.rs  no_line_of_a_burst_stands_over_its_neighbors_by_more_than_the_bound  envelope  no line stands out of its neighbors
+hertzforge-model-finder  tests/run.rs  the_response_to_the_expected_drive_cuts_before_the_running_spectrum_can  drive-abort  the expected-drive reading cuts a burst
+hertzforge-model-finder  tests/run.rs  a_gross_excess_cuts_in_the_frame_length_it_comes_in  drive-abort  a gross excess cuts within a frame length
+hertzforge-model-finder  tests/run.rs  a_drive_over_its_abort_level_ends_the_run_at_once  drive-abort  the drive rms abort
+hertzforge-model-finder  tests/run.rs  going_on_from_a_level_not_reached_ends_the_climb  envelope  a level not reached is not tried after a hold
+hertzforge-model-finder  tests/run.rs  a_cut_far_over_a_limit_ends_the_climb  envelope  a cut far over a limit ends the climb
+hertzforge-model-finder  tests/run.rs  after_a_cut_no_line_is_driven_as_hard_as_it_was  envelope  after a cut every line is driven less
+hertzforge-model-finder  tests/run.rs  a_setting_that_takes_a_protection_away_is_refused_or_named  envelope  a gutted protection is refused or named
+hertzforge-model-finder  tests/run.rs  a_step_that_can_not_be_judged_holds_the_climb  envelope  a step that cannot be judged holds
+hertzforge-model-finder  tests/run.rs  a_frame_shorter_than_the_stations_delay_finds_the_same_model  envelope  drive and response are paired however short the frame
+hertzforge-model-finder  tests/run.rs  a_delay_too_long_to_find_stops_the_run_before_the_climb  arm-gate  no climb on a survey that does not follow the drives
+hertzforge-model-finder  tests/run.rs  an_abort_inside_a_frame_stops_the_drives_there  abort-to-zero  nothing is driven after an abort inside a frame
+hertzforge-model-finder  src/engine.rs  a_burst_predicted_over_a_response_limit_is_refused  envelope  a predicted excess is refused
+hertzforge-model-finder  src/shape.rs  a_moved_resonance_is_read_less_the_scatter  envelope  a resonance beside its dip still holds a burst
+hertzforge-model-finder  tests/run.rs  a_burst_waits_at_its_entry_level_when_its_dips_no_longer_cover_the_resonances  envelope  a burst whose dips were left goes no higher
+hertzforge-model-finder  tests/run.rs  a_level_that_another_signal_finds_unsafe_is_refused_and_ends_the_climb  envelope  a level cut with another signal is not accepted
+hertzforge-model-finder  tests/run.rs  a_moderate_excess_is_cut_sooner_with_the_quick_cut  envelope  the quick cut ends a burst before the running spectrum does
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_enters_at_lower_levels  envelope  a survey after the climb starts under its level
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_held_under_a_level_that_would_pass_a_limit  envelope  a survey goes no higher when the next level would pass a limit
+hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_cut_at_its_first_level_when_it_is_far_over  envelope  a survey far over a limit is cut
+hertzforge-model-finder  tests/run.rs  an_excess_is_cut_inside_the_frame_length_it_comes_in  envelope  the frame watch cuts before the frame is over
+hertzforge-model-finder  tests/run.rs  the_drives_of_a_burst_fall_before_the_outputs_are_stopped  stop-ramp  the drives fall smoothly at the end of a burst and at a cut
+hertzforge-model-finder  src/inside.rs  a_line_far_over_brings_the_ramp_down_before_the_frame_is_over  envelope  a line far over brings the drives down inside the frame
+hertzforge-model-finder  tests/run.rs  a_stop_in_the_last_frame_length_leaves_no_reading_behind  envelope  a frame the drives came down in is no level, so the next burst is not worked out from it
+hertzforge-model-finder  tests/run.rs  an_aborted_burst_keeps_its_highest_reading_and_a_reading_over_the_limit_its_hold  authority  a reading over the limit before an abort leaves its hold
+sds-control             src/model_finder/run_tests.rs  a_hold_that_could_not_be_written_is_tried_until_it_is  authority  a hold the register could not take is written as soon as it can be
+sds-control             src/model_finder/run_tests.rs  a_shutdown_writes_a_hold_that_waits_or_says_that_it_is_lost  authority  a shutdown tries a hold that waits once more
+sds-control             src/model_finder/run_tests.rs  nothing_is_driven_while_the_register_can_not_be_written  arm-gate  no climb and no survey starts while a hold could not be kept
+sds-control             src/model_finder/run_tests.rs  an_abort_as_a_gauge_passes_its_limit_leaves_the_hold  authority  an abort in the block a gauge passes its limit in leaves the hold
 sds-control             tests/random_stored_model.rs           a_moved_resonance_on_a_setup_nobody_vouched_for_holds_for_a_person  arm-gate  Random on a stored model holds for a person when a resonance moved, whatever the setup is said to be, nothing driven above the check burst
 sds-control             tests/random_stored_model.rs           a_changed_verdict_is_not_cleared_by_checking_again  authority  in Random no other check is taken while a changed reading waits for a person, and going on keeps the test's own schedule
 sds-control             tests/random_stored_model.rs           a_stop_during_the_check_burst_ends_the_run_and_uses_nothing  abort-to-zero  a stop or an abort during a Random check burst ends the run, and the model is not used
@@ -1191,6 +1292,7 @@ hertzforge-mixed        tests/held_model.rs                    a_stop_after_a_li
 sds-control             src/mimo/holds.rs                      a_hold_is_met_by_the_same_channels_under_other_numbers  arm-gate  a hold is met by the station's channels, whatever numbers the table gives them
 sds-control             src/mimo/holds.rs                      a_hold_raised_while_another_service_has_the_register_is_written_after_it  arm-gate  a hold raised while another service has the register is met at once and written after it, and neither loses a hold
 sds-control             src/mimo/holds.rs                      a_hold_that_cannot_be_written_stops_the_drive_on_its_channels  arm-gate  nothing is armed on a channel of a hold that could be written nowhere
+sds-control             src/mimo/model.rs                      a_limit_gauge_that_is_a_monitor_here_is_the_same_setup  arm-gate  Start at Level is only for the model's own setup: a limit gauge watched as a monitor is, one that is a control in one of the two is not, and nobody's word makes it re-mounted
 sds-control             src/series_record.rs                  a_record_another_program_holds_is_refused_at_once_with_the_systems_reason  arm-gate  a decision on a series whose record cannot be written is refused at once and says why
 sds-control             tests/series_service.rs              a_trip_in_a_series_check_burst_leaves_a_hold_the_next_series_meets  authority  a trip in the check burst of a series leaves its hold, a stop beside it or not, and the next series waits for a person
 sds-control             tests/series_service.rs              a_stop_as_the_check_is_read_does_not_hide_the_reading  authority  a check that read Changed holds the series for a person, also when somebody stopped it as it was read

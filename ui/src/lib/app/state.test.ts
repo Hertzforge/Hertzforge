@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
+import { abortAny } from '$lib/app/liveRun';
 import type { ActionColumn, ActionRow, OperationDescriptor, ParamDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
@@ -2259,5 +2263,25 @@ describe('the mock DT9837A scan', () => {
 		expect(of('?mock_dt9837=card')).toEqual([true, false]);
 		expect(of('?mock_dt9837=emulator')).toEqual([false, true]);
 		expect(of('?mock_dt9837=both')).toEqual([true, true]);
+	});
+});
+
+describe('the live run, whatever its test type', () => {
+	it('has a store of its own for every test type', () => {
+		const { app } = make();
+		expect(Object.keys(app.runs).sort()).toEqual(app.tests.types.map((t) => t.id).sort());
+		expect(new Set(Object.values(app.runs)).size).toBe(app.tests.types.length);
+	});
+
+	it('offers a live Model Finder run away from its screen, with an abort that reaches the service', () => {
+		const { app } = make();
+		app.modelFinder.status = JSON.parse(readFileSync(`${dirname(fileURLToPath(import.meta.url))}/../../../../schema/golden/event_model_finder_playing.json`, 'utf-8')).data;
+		expect(app.tests.live).toBe('model_finder');
+		app.go('signals');
+		expect(app.runOnScreen).toBe(false);
+		vi.spyOn(app.control, 'status', 'get').mockReturnValue('open');
+		const abort = vi.spyOn(app.modelFinder, 'abort').mockResolvedValue(true);
+		expect(abortAny(app.runs)).toBe(true);
+		expect(abort).toHaveBeenCalledOnce();
 	});
 });

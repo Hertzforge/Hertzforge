@@ -4,6 +4,7 @@
  * is lost on the way back.
  */
 
+import { SERIES_RUN, type RunStores } from './liveRun';
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry } from '$lib/acquire/syncRetry';
@@ -45,6 +46,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
+import { ModelFinderStore } from '$lib/acquire/modelfinder/finderStore.svelte';
 import { CalibrateStore } from '$lib/acquire/calibrate/calibrateStore.svelte';
 import { SensorCalibrateStore } from '$lib/acquire/calibrate/sensorCalibrateStore.svelte';
 import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
@@ -81,6 +83,7 @@ import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, resca
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
+import { pageSession } from './pageSession';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -2043,11 +2046,8 @@ function readPrefs(): ShowPrefs {
 export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
 const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
 
-/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
-export const PAGE_SESSION: string =
-	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-		? crypto.randomUUID()
-		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+/** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
+export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
@@ -2281,8 +2281,7 @@ export class ProjectState {
 	 * nothing yet, otherwise imported into it. The service converts the folder; the objects it
 	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
 	 */
-	async takeRun(path: string): Promise<string[]> {
-		const fresh = this.empty;
+	async takeRun(path: string, fresh = this.empty): Promise<string[]> {
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
@@ -2354,7 +2353,6 @@ export class ProjectState {
 		return this.call('Starting a project', 'project.new', {}, false);
 	}
 
-	/** The service connected: every connection starts with an empty project, which the shell takes up. */
 	/**
 	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
 	 * project the service kept when the connection before broke off. A project the tree shows that
@@ -2961,6 +2959,9 @@ export class AppState {
 	readonly playbackRunOpen: RunOpen;
 	/** A finished Modal Test's way to its FRFs: the modal fit, in the Modal workspace. */
 	readonly modalTestRunOpen: RunOpen;
+	/** The same for a Model Finder run, and for the model it stored. */
+	readonly modelFinderRunOpen: RunOpen;
+	readonly modelFinderModelOpen: RunOpen;
 	/** MIMO Random's setup and run; the station and table are the Acquire store's. */
 	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
@@ -3021,6 +3022,8 @@ export class AppState {
 	readonly playbackViews: PlaybackViewsState;
 	/** The Modal Test's setup, its points, its hits and its live frame; the station and table (with each row's DOF) are the Acquire store's. */
 	readonly modalTest: ModalTestStore;
+	/** The Model Finder's setup, its climb and what it stored. */
+	readonly modelFinder: ModelFinderStore;
 	/** Station calibration (Calibrate, opened from Configure). */
 	readonly calibrate: CalibrateStore;
 	/** Sensor calibration (Calibrate's Accelerometer tab). */
@@ -3080,6 +3083,9 @@ export class AppState {
 		this.recorderRunOpen = new RunOpen(runHost, 'recorder');
 		this.playbackRunOpen = new RunOpen(runHost, 'playback');
 		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
+		this.modelFinderRunOpen = new RunOpen(runHost, 'model_finder');
+		// the stored model alone, imported from its own folder so that it opens on its page
+		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeRun(`${folder}/model.json`, false) }, 'model_finder');
 		this.mimo = new HeldMimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -3095,6 +3101,7 @@ export class AppState {
 		this.explorer = new ExplorerStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.recorder = new RecorderStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.modalTest = new ModalTestStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.modelFinder = new ModelFinderStore(this.acquire, config.popout ? { local: null, drafts: false } : { mimoReference: () => this.mimo.reference });
 		this.calibrate = new CalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.calibrateSensor = new SensorCalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
@@ -3335,7 +3342,17 @@ export class AppState {
 
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
-		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr, this.series);
+		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr, this.series, this.modelFinder);
+	}
+
+	/** Every test type's own store, for what the shell does with a run whatever its type. */
+	get runs(): RunStores {
+		return {
+			random: this.acquire, sine: this.sine, mixed: this.mixed, shock: this.shock, srs: this.srs, twr: this.twr,
+			recorder: this.recorder, explorer: this.explorer, playback: this.playback, modal_test: this.modalTest, model_finder: this.modelFinder,
+			series: SERIES_RUN,
+			mimo_random: this.mimo, mimo_shock: this.mimoShock, mimo_sine: this.mimoSine, mimo_mixed: this.mimoMixed, mimo_twr: this.mimoTwr
+		};
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
@@ -3420,6 +3437,9 @@ export class AppState {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modalTest, () => this.control.status === 'open'));
 			});
 			$effect(() => {
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modelFinder, () => this.control.status === 'open'));
+			});
+			$effect(() => {
 				const ws = this.workspace;
 				if (location.hash !== `#${ws}`) history.replaceState(null, '', `#${ws}`);
 			});
@@ -3440,6 +3460,7 @@ export class AppState {
 		this.mimoTwr.watch();
 		this.playback.watch();
 		this.modalTest.watch();
+		this.modelFinder.watch();
 		this.tests.watch();
 		this.display.watch();
 		this.mimoViews.watch();

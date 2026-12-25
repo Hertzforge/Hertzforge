@@ -17,6 +17,7 @@ schema/interface.json -text
 # swaps and the ledger's append in crates/hertzforge-article-model/tests; the reader's canonical
 # vectors): never converted to CRLF on checkout
 schema/golden/article_model*/model.json -text
+schema/golden/article_model*/model.bin binary
 schema/golden/article_model_bad.json -text
 schema/golden/canonical_json.json -text
 schema/golden/model_ledger.json -text

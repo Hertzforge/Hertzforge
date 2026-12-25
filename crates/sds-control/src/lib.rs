@@ -60,6 +60,8 @@ pub mod confirm_recipes;
 pub mod explorer;
 pub mod interface;
 pub mod judgment;
+#[cfg(target_os = "macos")]
+mod keep_awake;
 pub mod laws;
 pub mod mimo;
 pub mod mimo_mixed;
@@ -68,6 +70,7 @@ pub mod mimo_sine;
 pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
+pub mod model_finder;
 pub mod notify;
 pub mod octave;
 pub mod playback;

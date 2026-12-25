@@ -1,0 +1,9 @@
+{
+ "type": "response",
+ "id": 230,
+ "error": {
+  "code": "refused",
+  "reason": "simulator_only",
+  "message": "The Model Finder runs only on the simulator. Select the simulator to run it."
+ }
+}

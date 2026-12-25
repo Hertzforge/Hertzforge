@@ -124,7 +124,8 @@ def test_rust_reads_what_python_wrote(softening):
     _agrees(said, am.read(softening))
 
 
-@pytest.mark.parametrize('name', ['softening', 'article_model', 'article_model_partial'])
+@pytest.mark.parametrize('name', ['softening', 'article_model', 'article_model_partial',
+                                  'article_model_climb'])
 def test_python_reads_what_rust_wrote(softening, tmp_path, name):
     said = _rust('write', softening if name == 'softening' else GOLDEN / name, tmp_path / 'model')
     _agrees(said, am.read(tmp_path / 'model'))

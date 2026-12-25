@@ -118,6 +118,9 @@
 											{:else if t.id === 'series'}
 												<path d="M2 9h6v10H2zM14 9h6v10h-6zM26 9h6v10h-6z" />
 												<path d="M8 14h6M20 14h6" class="faint" />
+											{:else if t.id === 'model_finder'}
+												<path d="M2 25h9v-5h9v-5h9v-5h9" class="faint" />
+												<path d="M2 20c8 0 10-1 13-9 2-6 4-6 6 0 3 8 6 9 21 9" />
 											{:else}
 												<path d="M2 14c2.7-10.7 5.3-10.7 8 0s5.3 10.7 8 0 5.3-10.7 8 0 5.3 10.7 8 0 5.3-10.7 8 0" class="faint" />
 												<path d="M30 2v24" />

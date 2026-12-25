@@ -56,6 +56,7 @@ impl stored_model::TestSetup for Setup {
         let spec = &reference.spec;
         let full_db = setup.schedule.levels.last().map_or(0.0, |l| l.0);
         Ok(Test {
+            structure: None,
             run_id: run_id.to_owned(),
             module: "mimo_random",
             controls: setup.controls.iter().map(|c| c.channel).collect(),

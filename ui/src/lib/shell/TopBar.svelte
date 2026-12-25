@@ -7,7 +7,8 @@
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
-	import { db, STATE_WORDS } from '$lib/acquire/words';
+	import { db } from '$lib/acquire/words';
+	import { runLevel, runState } from '$lib/app/liveRun';
 	import SeriesMark from '$lib/acquire/series/SeriesMark.svelte';
 	import { STATE_WORDS as SERIES_STATE_WORDS, STOP_WORDS } from '$lib/acquire/series/seriesWords';
 	import Icon from './Icon.svelte';
@@ -18,8 +19,10 @@
 	let { app }: Props = $props();
 
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
-	/** A live Random run stays in reach from wherever it is not on screen: another workspace, or the test-type chooser. */
-	const away = $derived(app.acquire.isLive && !app.runOnScreen ? app.acquire : null);
+	/** A live run of any test type stays in reach from wherever it is not on screen: another workspace, the test-type chooser, or another window. */
+	const live = $derived(app.tests.live);
+	const away = $derived(live && live !== 'series' && !app.runOnScreen ? app.runs[live] : null);
+	const level = $derived(away ? runLevel(away) : null);
 	/** A series under way stays in reach too, from its run's own screen as well. */
 	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
 
@@ -75,7 +78,7 @@
 			<span class="runpill" data-testid="run-pill">
 				<button class="go" data-testid="run-pill-go" onclick={() => app.showRun()} title="Return to the run">
 					<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
-					Random {STATE_WORDS[away.run?.state ?? 'running'].toLowerCase()}{#if away.frame?.level_db !== null && away.frame?.level_db !== undefined}<span class="num lv">{db(away.frame.level_db)}</span>{/if}
+					{app.tests.type(live ?? 'random')?.title} {runState(away)}{#if level !== null}<span class="num lv">{db(level)}</span>{/if}
 				</button>
 				<button class="abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
 			</span>
@@ -122,7 +125,7 @@
 	.topbar {
 		display: grid;
 		/* The right side keeps its full width; the search, then the workspace's name, give way to it. */
-		grid-template-columns: minmax(170px, 1fr) minmax(36px, 400px) max-content;
+		grid-template-columns: minmax(170px, auto) minmax(36px, 400px) max-content;
 		align-items: center;
 		gap: var(--sp-4);
 		height: var(--topbar-height);
@@ -283,6 +286,14 @@
 	.themebtn span {
 		min-width: 5ch;
 		text-align: left;
+	}
+
+	/* the rail names the workspace too */
+	@media (max-width: 1400px) {
+		.sep,
+		.ws {
+			display: none;
+		}
 	}
 
 	@media (max-width: 1020px) {

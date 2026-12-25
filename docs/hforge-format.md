@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7 or 8   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7, 8 or 9   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -38,7 +38,8 @@ element shape set (`element_shapes/`, below) with its stress stored, which
 is read and no longer written. Schema 7 adds the time comparison (`time_comparison/`, below),
 and only a file holding one is stamped 7. Schema 8 stores an element shape
 set's elasticity in place of its stress, and only a file holding a set is
-stamped 8.
+stamped 8. Schema 9 adds the article model (`article_model/`, below), and only
+a file holding one is stamped 9.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -66,7 +67,8 @@ every earlier file starts with the first release that is not an alpha.
 A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
-`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `element_shapes/` or `scan/`. The loader recognizes the file by
+`predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`,
+`article_model/`, `element_shapes/` or `scan/`. The loader recognizes the file by
 the group it finds.
 
 A breakpoint table file is a single-object file too, holding one of a
@@ -640,6 +642,24 @@ A run record's `setup.config` has the same form, so a setup opened from
 a run and a saved one are read the same way. Opening either fills a
 test's draft only: the draft is checked by the control service as one
 typed in, and nothing is armed by opening it.
+
+## `article_model/`
+
+    article_model/  dsets:
+                      header       JSON: the model's header, as `model.json`
+                                   holds it
+                      block        uint8: the model's arrays, the bytes of
+                                   `model.bin`
+                      ledger       JSON: the ledger of its checks
+                      imported_by  optional JSON: who brought it into the
+                                   project
+
+A test article's measured response at rising levels, laid out in
+`docs/article-model.md`. Its header, arrays and ledger are kept as they
+were read, so the model's content hash is checked in the project as it is
+in a folder. A model whose hash does not match still loads with the
+project, and is refused wherever it is read. A model never checked has a
+ledger with no entries.
 
 ## Run Folders and Their Conversion
 

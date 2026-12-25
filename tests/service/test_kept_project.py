@@ -138,6 +138,39 @@ def test_a_page_that_closes_its_connection_leaves_nothing_kept_and_no_line(caplo
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+def test_a_page_that_reloads_takes_its_project_back(caplog):
+    """A browser closes with 1001 for a reload and for a closed tab alike."""
+    caplog.set_level(logging.WARNING, logger='hertzforge.service')
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        await socket.close(1001)
+        await ended(service)
+        assert service.kept['page-1'].held_s == server.RELOAD_S < server.KEPT_S
+        async with connect(url, max_size=None) as again:
+            await again.recv()
+            claimed = await call(again, 'project.claim', {'session': 'page-1'})
+            assert 'Time History' in names(claimed)
+            assert not service.kept
+
+    served(body)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_a_closed_tabs_project_is_let_go_after_the_time_a_reload_takes(monkeypatch):
+    monkeypatch.setattr(server, 'RELOAD_S', 0.0)
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        await socket.close(1001)
+        await ended(service)
+        await asyncio.sleep(0.01)
+        service.let_go()
+        assert not service.kept
+
+    served(body)
+
+
 def test_a_kept_project_is_let_go_after_its_time(monkeypatch):
     monkeypatch.setattr(server, 'KEPT_S', 0.0)
 

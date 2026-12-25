@@ -49,6 +49,7 @@ impl stored_model::TestSetup for Setup {
         let (core, fs_hz) = (cfg.clone(), self.fs_hz);
         let full_db = cfg.schedule.table_db.last().copied().unwrap_or(0.0);
         Ok(Test {
+            structure: None,
             run_id: run_id.to_owned(),
             module: "mixed",
             reference_rms: vec![rms; controls.len()],

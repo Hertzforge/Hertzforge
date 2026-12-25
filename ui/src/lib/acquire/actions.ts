@@ -162,6 +162,8 @@ export interface RunBarHost {
 	elapsed: number | null;
 	/** A test type's own words for its outcomes, states and phases; the shared words otherwise. */
 	outcomeWords?: Record<string, string>;
+	/** A completed run whose words name something to look into. */
+	outcomeCaution?: boolean;
 	stateWords?: Record<string, string>;
 	phaseWords?: Record<string, string>;
 	/** A test type with no level in dB (Explorer drives in volts): the bar shows no level readout. */

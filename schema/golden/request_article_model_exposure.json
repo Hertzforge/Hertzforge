@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 73,
+ "method": "article_model.exposure",
+ "params": {
+  "object": "Article Model"
+ }
+}

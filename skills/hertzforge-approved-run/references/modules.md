@@ -20,4 +20,5 @@ The module name in `seat.request` and `run.outcome` is the prefix of its methods
 | `explorer` | `explorer.configure` | yes | `explorer.start` | none | `explorer.state` | `explorer.stop`, `explorer.abort` |
 | `recorder` | `recorder.configure` | yes | `recorder.arm`, `recorder.start` | none | `recorder.state` | `recorder.stop`, `recorder.abort` |
 | `playback` | `playback.configure` | yes | `playback.start` | none | `playback.state` | `playback.stop`, `playback.abort` |
+| `model_finder` | `model_finder.configure` | yes | `model_finder.arm`, `model_finder.start` | none | `model_finder.status` | `model_finder.stop`, `model_finder.abort` |
 | `calibrate` | `calibrate.configure` | no | `calibrate.start` | none | `calibrate.state` | `calibrate.stop`, `calibrate.abort` |

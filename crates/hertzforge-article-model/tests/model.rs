@@ -326,13 +326,17 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     let mut blocks = rebuilt(&m);
     let extra = blocks.f64s(&[2], &[1.0, 2.0]).unwrap();
     let mut header: Value = serde_json::from_str(m.text()).unwrap();
-    header["format_minor"] = json!(1);
+    header["format_minor"] = json!(2);
     header["levels"][0]["later"] = serde_json::to_value(extra).unwrap();
     header["novel"] = json!({"a": null});
+    header["void"] = json!(null);
     let bytes = blocks.bytes().to_vec();
     let newer = parts(header, bytes.clone()).unwrap();
     assert!(newer.is_newer());
-    assert_eq!(newer.unknown_members(), ["levels[0].later", "novel"]);
+    assert_eq!(
+        newer.unknown_members(),
+        ["levels[0].later", "novel", "void"]
+    );
     assert_eq!(newer.response(1).unwrap().frf, m.response(1).unwrap().frf);
     // A copy keeps them, and the name.
     let scratch = Scratch::new("newer");
@@ -873,7 +877,7 @@ fn every_listed_bad_model_is_refused() {
 /// minor version, and the refusal says where it is.
 #[test]
 fn a_list_is_not_taken_for_an_object() {
-    for minor in [0, 1] {
+    for minor in [0, 1, 2] {
         for (path, list) in [
             ("/identity/unit", json!(["x"])),
             ("/provenance/measured", json!([1.0, 0])),

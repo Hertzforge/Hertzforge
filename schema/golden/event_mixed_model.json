@@ -69,6 +69,7 @@
      },
      "why": "the reading is over the upper gate",
      "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+     "test": "mixed",
      "folder": "/home/operator/hertzforge/models/bracket"
     },
     "open_holds": [
@@ -92,6 +93,7 @@
       },
       "why": "the reading is over the upper gate",
       "run_uid": "0f8c2a4e-5b1d-4c7a-9e36-7d2b8a5c1f04",
+      "test": "mixed",
       "folder": "/home/operator/hertzforge/models/bracket"
      },
      {
@@ -114,6 +116,7 @@
       },
       "why": "the reading is over the upper gate",
       "run_uid": "5a1d7c30-94e2-4b8f-a6c1-2e0f9b7d3c18",
+      "test": "mixed",
       "folder": "/home/operator/hertzforge/models/bracket"
      }
     ],

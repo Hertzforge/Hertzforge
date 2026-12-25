@@ -419,9 +419,8 @@ fn resolve_law(
     controls: usize,
     opts: &AdapterOptions,
 ) -> Result<ResolvedLaw, String> {
-    if let Some(b) = BuiltinMimo::from_id(id) {
-        let specs = builtin_mimo_manifest(b).law.params;
-        return Ok((LawChoice::new(id, params_of(&specs, params)), None, None));
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
     }
     let Some(cell) = opts.catalog.as_ref() else {
         return Err(format!(
@@ -437,6 +436,24 @@ fn resolve_law(
         *guard = Some(LawCatalog::open(&opts.data_root).map_err(|e| e.to_string())?);
     }
     let cat = guard.as_ref().ok_or("the law catalog did not open")?;
+    law_in(cat, id, params, controls)
+}
+
+fn builtin_law(id: &str, params: &Map<String, Value>) -> Option<ResolvedLaw> {
+    let specs = builtin_mimo_manifest(BuiltinMimo::from_id(id)?).law.params;
+    Some((LawChoice::new(id, params_of(&specs, params)), None, None))
+}
+
+/// [`resolve_law`] in the catalog at hand.
+pub(crate) fn law_in(
+    cat: &LawCatalog,
+    id: &str,
+    params: &Map<String, Value>,
+    controls: usize,
+) -> Result<ResolvedLaw, String> {
+    if let Some(law) = builtin_law(id, params) {
+        return Ok(law);
+    }
     let entry = cat
         .entry(id)
         .ok_or_else(|| format!("the law `{id}` is not in the catalog; import it first"))?;
@@ -494,7 +511,7 @@ fn catalog_entry(id: &str, opts: &AdapterOptions) -> Option<CatalogEntry> {
 
 /// A law as a run takes it: the choice, the factory for a law file (none for a
 /// built-in) and the law file's place in the catalog.
-type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
+pub(crate) type ResolvedLaw = (LawChoice, Option<Arc<dyn MimoLawFactory>>, Option<PathBuf>);
 
 /// The controller's configuration of `setup` on `table`.
 pub fn config_of(
@@ -621,6 +638,32 @@ pub fn sim_plant_for(inputs: usize, drives: usize) -> Option<SimStandardPlant> {
         .find(|p| p.dims() == (inputs, drives))
 }
 
+/// The simulator a test with several drives plays: the plant `given` on the table's rows,
+/// and with none the standard plant of the table's size, or why it has none.
+pub fn sim_station(
+    given: Option<&PlantFile>,
+    fs_hz: f64,
+    table: &ChannelTable,
+) -> Result<SimPlantSpec, MethodError> {
+    if let Some(p) = given {
+        let given = station::given_plant_on(p, fs_hz, table)?;
+        return Ok(station::sim_spec(fs_hz, Some(&given), None));
+    }
+    let (inputs, drives) = sim_size(table);
+    let plant = sim_plant_for(inputs, drives)
+        .ok_or_else(|| refused("arm_refused", sim_size_words(inputs, drives)))?;
+    Ok(SimPlantSpec {
+        sample_rate_hz: fs_hz,
+        noise_level: 1e-4,
+        shared_clock: true,
+        seed: 0x4D49_4D4F,
+        max_input_channels: inputs as u32,
+        max_output_channels: drives as u32,
+        plant: SimPlant::Modal(plant),
+        ..SimPlantSpec::default()
+    })
+}
+
 /// The size a table asks of the simulator, `(inputs, drives)`: its enabled input
 /// rows (every role but drive) and its enabled drive rows.
 pub fn sim_size(table: &ChannelTable) -> (usize, usize) {
@@ -662,7 +705,7 @@ pub fn sim_size_words(inputs: usize, drives: usize) -> String {
 /// The station wrapper the run drives through: paced on the simulator, and the
 /// drive to zero when it is dropped (the end of a run, a panic on the run thread, or
 /// the service dropping the run). Every call is forwarded explicitly.
-struct RunStation {
+pub(crate) struct RunStation {
     inner: Box<dyn Backend>,
     /// `(fs_hz, frames, pace)` on the simulator.
     pace: Option<(f64, u64, Arc<Mutex<Pace>>)>,
@@ -672,7 +715,7 @@ struct RunStation {
 }
 
 impl RunStation {
-    fn wrap(
+    pub(crate) fn wrap(
         inner: Box<dyn Backend>,
         pace: Option<(f64, Arc<Mutex<Pace>>)>,
         fault: Option<Arc<AtomicBool>>,
@@ -723,6 +766,12 @@ impl Backend for RunStation {
     }
     fn stop(&mut self) -> Result<(), HalError> {
         self.inner.stop()
+    }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        self.inner.pause()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         if self
@@ -1792,12 +1841,27 @@ fn in_front(
         }),
         table: (ctx.table.clone())
             .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?,
+        structure: structure_of(ctx, ctx.table.as_ref()),
         // A MIMO setup names its channels, and is read on the table as it is.
         table_changed: false,
         // The station's calibration is known once the station is built, so it is
         // compared again as the run arms.
         station: station_before_arm(ctx),
     })
+}
+
+/// What the simulator plays a run on `table` ([`station::structure_name`]); `None` on
+/// hardware, and where it has nothing to play, which the arm refuses.
+fn structure_of(ctx: &StartContext, table: Option<&ChannelTable>) -> Option<String> {
+    if ctx.kind != "sim" {
+        return None;
+    }
+    let name = station::structure_name;
+    if ctx.plant.is_some() {
+        return Some("structure_file".to_owned());
+    }
+    let (inputs, drives) = sim_size(table?);
+    sim_plant_for(inputs, drives).map(|p| name(&SimPlant::Modal(p)))
 }
 
 /// What is held on the channels a setup uses.
@@ -2711,30 +2775,12 @@ impl Actor {
             MethodError::internal("the MIMO run was started without the channel table")
         })?;
         // The station.
-        let (inputs, drives) = sim_size(&table);
         let fs = setup.estimation.fs_hz;
         let mut sim_identity = None;
         let built = if ctx.kind == "sim" {
             // The plant the station holds, on this table's rows; with none held, the
             // standard plant of the table's size.
-            let sim =
-                match &ctx.plant {
-                    Some(p) => {
-                        station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None)
-                    }
-                    None => SimPlantSpec {
-                        sample_rate_hz: fs,
-                        noise_level: 1e-4,
-                        shared_clock: true,
-                        seed: 0x4D49_4D4F,
-                        max_input_channels: inputs as u32,
-                        max_output_channels: drives as u32,
-                        plant: SimPlant::Modal(sim_plant_for(inputs, drives).ok_or_else(|| {
-                            refused("arm_refused", sim_size_words(inputs, drives))
-                        })?),
-                        ..SimPlantSpec::default()
-                    },
-                };
+            let sim = sim_station(ctx.plant.as_deref(), fs, &table)?;
             let spec = StationSpec {
                 sim,
                 ..StationSpec::default()
@@ -3412,7 +3458,7 @@ impl Actor {
                 held_frames: self.svc.as_ref().map_or(0, |s| s.held_frames()),
             };
             let stated = &loaded.request.stated;
-            let armed = station
+            let mut armed = station
                 .clone()
                 .and_then(|s| on.test(&a.ctx.run_id, a.table, s, stated))
                 .map_err(|e| {
@@ -3422,6 +3468,7 @@ impl Actor {
                     )
                 })?;
             let channels = setup_channels(&self.setup, a.table, a.ctx);
+            armed.structure = structure_of(a.ctx, Some(a.table));
             let loaded = loaded.at_arm(armed, channels)?;
             loaded.begin()?;
             self.model = Some(ModelRun::new(Arc::new(loaded)));
@@ -4708,6 +4755,137 @@ fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A station that holds the drive itself, and goes on playing between two runs.
+    struct LongStation(Arc<AtomicU64>);
+
+    impl Backend for LongStation {
+        fn caps(&self) -> Caps {
+            Caps {
+                output_buffer: Some(hertzforge_hal::OutputBufferContract {
+                    min_lookahead_frames: 16_384,
+                    underrun_policy: hertzforge_hal::UnderrunPolicy::RampDownThenAbort,
+                }),
+                ..hertzforge_hal_sim::SimConfig::default().build().caps()
+            }
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            _t: &ChannelTable,
+            _a: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            Err(HalError::NotConnected)
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn pause(&mut self) -> Result<bool, HalError> {
+            Ok(true)
+        }
+        fn reserve_frames(&self) -> usize {
+            410
+        }
+        fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
+            Ok(InputRead::NoDataYet)
+        }
+        fn write_drive(&mut self, _d: &[f32]) -> Result<usize, HalError> {
+            Ok(0)
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            BackendStatus::default()
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    /// What a run puts around its station says what the station does. One that forgets
+    /// `pause` stops the output between two plays, and the next is heard at another delay;
+    /// one that forgets `reserve_frames` has the drive held twice.
+    ///
+    /// RED-MUTATION: take either from any of them, and this reds with its name.
+    #[test]
+    fn every_wrapper_passes_on_a_pause_and_the_reserve() {
+        use crate::pulse::observe::{Observed, Watch};
+        use crate::random::backend::Interruptible;
+        use crate::record::tap::{self, Recording};
+        use std::sync::atomic::{AtomicBool, AtomicU8};
+        let stops = Arc::new(AtomicU64::new(0));
+        let station = || -> Box<dyn Backend> { Box::new(LongStation(stops.clone())) };
+        let tap = || tap::pair(1, 1, 1).0;
+        let count = || Arc::new(AtomicU64::new(0));
+        let watch = |abort| Watch {
+            asked: Arc::default(),
+            own: Arc::default(),
+            progress: Arc::default(),
+            expected: count(),
+            speed: 0.0,
+            abort: Some(Arc::new(AtomicBool::new(abort))),
+        };
+        let signal = |abort| {
+            Arc::new(AtomicU8::new(if abort {
+                crate::random::backend::ABORT
+            } else {
+                0
+            }))
+        };
+        let all: Vec<(&str, Box<dyn Backend>)> = vec![
+            ("RunStation", RunStation::wrap(station(), None, None)),
+            (
+                "TimeTap",
+                crate::mimo_sine::time::TimeTap::wrap(station(), Arc::default(), 1),
+            ),
+            (
+                "Recording",
+                Recording::wrap(station(), tap(), tap(), count()),
+            ),
+            (
+                "srs",
+                crate::srs::record::ShotRecording::wrap(station(), tap(), tap(), count(), count()),
+            ),
+            (
+                "shock",
+                crate::shock::record::ShotRecording::wrap(station(), tap(), tap(), count()),
+            ),
+            (
+                "Interruptible",
+                Interruptible::wrap(station(), signal(false)),
+            ),
+            ("Observed", Box::new(Observed::new(station(), watch(false)))),
+        ];
+        for (name, mut b) in all {
+            assert_eq!(b.reserve_frames(), 410, "{name}");
+            assert_eq!(b.held_ahead(512), 16_384 + 512 + 410, "{name}");
+            assert!(b.pause().unwrap(), "{name}");
+            assert_eq!(stops.load(Ordering::Relaxed), 0, "{name}");
+            // The end of a run may well stop its station, and that is not the pause's.
+            drop(b);
+            stops.store(0, Ordering::Relaxed);
+        }
+        // An abort that somebody asked for is not a pause.
+        let aborted: [Box<dyn Backend>; 2] = [
+            Interruptible::wrap(station(), signal(true)),
+            Box::new(Observed::new(station(), watch(true))),
+        ];
+        for (k, mut b) in aborted.into_iter().enumerate() {
+            assert!(!b.pause().unwrap(), "{k}");
+            assert_eq!(stops.swap(0, Ordering::Relaxed), 1, "{k}");
+        }
+    }
 
     /// A law file in the catalog's form, unchecked.
     fn imported_entry() -> CatalogEntry {

@@ -95,6 +95,10 @@ hertzforge-recorder.workspace = true
 # finished station backend and names none, and holds the Sim only as a
 # dev-dependency (tests/forbidden_deps.rs).
 hertzforge-modal-test.workspace = true
+# Model Finder (src/model_finder/): the measurement of an article model at rising
+# levels. It is handed a finished station backend and names none, and holds the Sim
+# only as a dev-dependency (tests/forbidden_deps.rs).
+hertzforge-model-finder = { path = "../hertzforge-model-finder" }
 # MIMO Shock: the engine the run thread drives, and the law choice (built-ins,
 # law files, the catalog's entries) and the law check's cases.
 hertzforge-mimo-shock = { path = "../hertzforge-mimo-shock" }

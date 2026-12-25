@@ -110,6 +110,15 @@ impl Backend for Interruptible {
         }
         self.inner.stop()
     }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        if !self.acted && self.signal.load(Ordering::SeqCst) == ABORT {
+            return self.stop().map(|()| false);
+        }
+        self.inner.pause()
+    }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         self.check()?;
         self.inner.read_input(out)

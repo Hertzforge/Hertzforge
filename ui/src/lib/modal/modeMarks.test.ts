@@ -8,6 +8,7 @@ describe('the confirmed modes on the fit plot', () => {
 		expect(marks.lines.map((l) => l.x)).toEqual([1129.341, 1131.2, 87.65432]);
 		expect(marks.lines.map((l) => l.label)).toEqual(['1129.3 Hz', '1131.2 Hz', '87.654 Hz']);
 		expect(marks.lines.every((l) => l.dash === DASH_STYLES.dotted.dash)).toBe(true);
+		expect(marks.lines[0].dash?.length).toBeGreaterThan(0);
 		expect(marks.points).toEqual([]);
 		expect(marks.box).toEqual([]);
 	});

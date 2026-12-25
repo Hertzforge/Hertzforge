@@ -547,12 +547,7 @@ impl MixedService {
         if limited.is_some() {
             return Ok(limited);
         }
-        let lag = lag_of(
-            &played.drive,
-            &played.controls,
-            rt.fs,
-            (MAX_LAG_S * rt.fs) as usize,
-        );
+        let lag = lag_of(&played.drive, &played.controls, rt.fs, rt.max_lag());
         let found = rt.spectra_of(&played, 0, lag);
         let (band, spectra) = (rt.band, found.spectra);
         let response_peak = || {

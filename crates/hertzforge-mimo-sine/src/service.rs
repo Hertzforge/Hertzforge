@@ -313,6 +313,8 @@ struct IdentStep<'a> {
     out_ch: usize,
     in_ch: usize,
     recorded: Vec<f32>,
+    /// Input frames let go by before the record starts.
+    skip: usize,
     rec: usize,
     extra: usize,
 }
@@ -324,6 +326,7 @@ impl<'a> IdentStep<'a> {
         drive_slots: &[usize],
         out_ch: usize,
         in_ch: usize,
+        skip: usize,
         extra: usize,
     ) -> Self {
         let frames = rows.first().map(|r| r.len()).unwrap_or(0);
@@ -341,6 +344,7 @@ impl<'a> IdentStep<'a> {
             out_ch,
             in_ch,
             recorded: vec![0.0; frames * in_ch],
+            skip,
             rec: 0,
             extra,
         }
@@ -371,7 +375,9 @@ impl ProcessStep for IdentStep<'_> {
                     .copy_from_slice(&self.rows[a..a + self.out_ch]);
             }
             self.pos += 1;
-            if self.rec < self.frames {
+            if self.skip > 0 {
+                self.skip -= 1;
+            } else if self.rec < self.frames {
                 let a = self.rec * self.in_ch;
                 self.recorded[a..a + self.in_ch]
                     .copy_from_slice(&input[f * self.in_ch..(f + 1) * self.in_ch]);
@@ -479,6 +485,8 @@ pub struct MimoSineService {
     sink: RecordSink,
     receivers: Option<(Receiver<TickRecord>, Receiver<Event>)>,
     parked: bool,
+    /// Parked by [`Backend::pause`] with its delay kept: it is not configured again.
+    held: bool,
     drained: u32,
     station_note: Option<String>,
     /// Each input's range, in the station's frame order, and the input that ended the run by it.
@@ -544,6 +552,7 @@ impl MimoSineService {
             sink,
             receivers: Some((ticks, events)),
             parked: false,
+            held: false,
             drained: 0,
             station_note: None,
             pending_start: None,
@@ -832,13 +841,15 @@ impl MimoSineService {
     ) -> Result<Vec<Vec<f64>>, ServiceError> {
         let slots = self.slots.clone().expect("built with slots");
         let ranges = self.ranges.clone();
+        let held = self.held_ahead();
         let mut step = IdentStep::new(
             &ranges,
             rows,
             &slots.drives,
             slots.out_channels,
             slots.in_channels,
-            extra,
+            held,
+            extra + held,
         );
         if let Some(phase) = start {
             self.start_station(phase)?;
@@ -854,6 +865,17 @@ impl MimoSineService {
             .chain(&slots.limits)
             .map(|&s| step.row(s))
             .collect())
+    }
+
+    /// The frames a station that holds the drive itself plays before a phase's first
+    /// drive frame, 0 on any other. They may be more than a record, where the lag's search
+    /// ends, so a phase is read from when they are over and they are put back in the lag.
+    fn held_ahead(&self) -> usize {
+        if !self.opts.real_time {
+            return 0;
+        }
+        self.backend
+            .held_ahead(self.actual.expect("armed").block_frames)
     }
 
     fn reference_peak(&self, grid: &[f64]) -> f64 {
@@ -945,6 +967,7 @@ impl MimoSineService {
         self.park();
         let frames_ahead = self.starts.last().map_or(0, StationStart::frames_ahead);
         let lag = ident::measure_lag(&rows, &resp, n);
+        let held = self.held_ahead();
         let est: Estimate =
             ident::estimate(&rows, &resp, n, realizations, fs, &band, lag).map_err(idf)?;
         let id = ident::law_identification(&est, nc, self.setup.identification.trust_coherence);
@@ -966,7 +989,7 @@ impl MimoSineService {
         };
         self.ident = Some(IdentificationReport {
             identification: id,
-            lag_frames: lag,
+            lag_frames: held + lag,
             frames_ahead,
             level_db,
             drive_rms_v,
@@ -999,7 +1022,7 @@ impl MimoSineService {
     }
 
     fn park(&mut self) {
-        let _ = self.backend.stop();
+        self.held = self.backend.pause().unwrap_or(false);
         self.parked = true;
     }
 
@@ -1133,15 +1156,17 @@ impl MimoSineService {
             // `run_batches`, with the count ahead of the first drive frame
             // checked against the identification's.
             let st = |e: hertzforge_hal::HalError| ServiceError::Station(e.to_string());
-            let block = self.actual.expect("armed").block_frames;
-            self.backend.close().map_err(st)?;
-            self.backend.open().map_err(st)?;
-            let acq = AcquisitionConfig::new(self.setup.fs_hz, block);
-            let again = self.backend.configure(&self.table, &acq).map_err(st)?;
-            if again.actual_rate_hz != self.actual.expect("armed").actual_rate_hz {
-                return Err(ServiceError::Station(
-                    "the station came back at another rate".into(),
-                ));
+            if !self.held {
+                let block = self.actual.expect("armed").block_frames;
+                self.backend.close().map_err(st)?;
+                self.backend.open().map_err(st)?;
+                let acq = AcquisitionConfig::new(self.setup.fs_hz, block);
+                let again = self.backend.configure(&self.table, &acq).map_err(st)?;
+                if again.actual_rate_hz != self.actual.expect("armed").actual_rate_hz {
+                    return Err(ServiceError::Station(
+                        "the station came back at another rate".into(),
+                    ));
+                }
             }
             self.backend.arm().map_err(st)?;
         }

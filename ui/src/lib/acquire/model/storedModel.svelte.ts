@@ -12,7 +12,7 @@ import { untrack } from 'svelte';
 import type { MimoModelLoadResult, MimoModelPreview, MimoModelPreviewResult, MimoModelStored, MimoModelStoreResult } from '$lib/protocol/mimo';
 import { canonical } from '../mimo/mimoSetup';
 import type { AcquireState } from '../store.svelte';
-import type { Refusal } from '../words';
+import { refusalFacts, type Refusal } from '../words';
 import {
 	comparedKey,
 	defaultModelDraft,
@@ -423,7 +423,7 @@ export class StoredModel {
 		const p = this.previewed?.preview;
 		if (!p?.comparison || this.previewStale || this.setupDiffers || this.draft.mode === 'compare') return null;
 		const r = p.modes[this.draft.mode].refusal;
-		const own = r && r.reason !== 'wrong_state' ? r.message : null;
+		const own = r && r.reason !== 'wrong_state' ? [r.message, ...refusalFacts(r.reason, undefined)].join(' ') : null;
 		return refusedWords(p.comparison, this.host.acq.rows, this.host.oneControl) ?? own;
 	}
 

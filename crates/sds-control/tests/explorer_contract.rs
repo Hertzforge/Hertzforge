@@ -31,12 +31,10 @@ const EXPLORER_METHODS: [&str; 15] = [
 
 #[tokio::test]
 async fn explorer_methods_are_served() {
-    // A data folder of its own: with none named the service would open the user's.
+    let root = std::env::temp_dir().join(format!("sds-explorer-contract-{}", std::process::id()));
     let svc = Service::with_options(ServiceOptions {
-        data_root: std::env::temp_dir().join(format!(
-            "sds-control-explorer-contract-{}",
-            std::process::id()
-        )),
+        data_root: root.clone(),
+        capture_root: Some(root),
         heartbeat: std::time::Duration::from_secs(60),
         ..ServiceOptions::default()
     });

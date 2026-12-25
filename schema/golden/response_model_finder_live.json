@@ -1,0 +1,45 @@
+{
+ "type": "response",
+ "id": 232,
+ "result": {
+  "run_id": "model-finder-0001",
+  "gauge": 1,
+  "unit": "g²/Hz",
+  "what": "burst",
+  "part": "climb",
+  "asked_db": -4.5,
+  "kind": "half_step",
+  "stage_db": -3.0,
+  "frames": 5,
+  "frequency_hz": [
+   100.0,
+   143.0,
+   200.0
+  ],
+  "asked": [
+   0.00025,
+   0.00025,
+   0.00025
+  ],
+  "predicted": [
+   0.00025,
+   0.000125,
+   0.00025
+  ],
+  "measured": [
+   0.00028125,
+   0.0001875,
+   0.00021875
+  ],
+  "limit": [
+   0.002,
+   0.002,
+   0.002
+  ],
+  "worst": {
+   "over_db": -7.5,
+   "channel": 1,
+   "hz": 143.0
+  }
+ }
+}

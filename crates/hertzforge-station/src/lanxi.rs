@@ -51,6 +51,9 @@ pub struct LanxiSelection {
     /// The outputs the channel table binds, `<address>/ao<n>`. One, on a module by itself.
     pub outputs: Vec<String>,
     pub derive_inputs: usize,
+    /// The rate the run is going to ask for, Hz, which the station states until it is
+    /// configured. 0 = not known yet.
+    pub rate_hz: f64,
     /// The operator acknowledged that a physical module is an experimental station.
     pub acknowledge_experimental: bool,
 }
@@ -352,8 +355,9 @@ pub fn lanxi_station_from_answers(
         })
         .collect();
     let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
-    let backend =
-        LanXiBackend::for_set(addrs, inputs, sel.sync, Limits::default()).with_outputs(outputs);
+    let backend = LanXiBackend::for_set(addrs, inputs, sel.sync, Limits::default())
+        .with_outputs(outputs)
+        .with_rate(sel.rate_hz);
     Ok(StationBackend {
         backend: calibration::wrap(Box::new(backend), cal.plan),
         station,

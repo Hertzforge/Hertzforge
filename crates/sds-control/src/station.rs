@@ -530,6 +530,14 @@ impl Stations {
         }
     }
 
+    /// What [`Stations::sim_plan`] plays ([`structure_name`]); `None` on hardware.
+    pub fn single_drive_structure(&self) -> Option<String> {
+        matches!(self.selected, Selection::Sim).then(|| match &self.sim_models.plant {
+            None => structure_name(&SimPlant::Resonators),
+            Some(_) => "structure_file".to_owned(),
+        })
+    }
+
     /// Refuse the arm of `module`, a test type that does not play a plant given as a
     /// file, while the simulator holds one. Such a type plays its own model, and a run
     /// on it would not be a run on the plant the station names.
@@ -1432,6 +1440,7 @@ pub enum StationPlan {
         sync: LanxiSync,
         inputs: Vec<String>,
         outputs: Vec<String>,
+        fs_hz: f64,
         acknowledged: bool,
     },
 }
@@ -1455,6 +1464,16 @@ impl StationPlan {
             StationPlan::Ni { .. } => "ni",
             StationPlan::Dt9837 { .. } => "dt9837",
             StationPlan::Lanxi { .. } => "lanxi",
+        }
+    }
+
+    /// What the simulator of the plan plays ([`structure_name`]); `None` on hardware.
+    pub fn structure(&self) -> Option<String> {
+        match self {
+            StationPlan::Sim { plant, .. } => Some(structure_name(
+                plant.as_ref().unwrap_or(&SimPlant::Resonators),
+            )),
+            StationPlan::Ni { .. } | StationPlan::Dt9837 { .. } | StationPlan::Lanxi { .. } => None,
         }
     }
 
@@ -1509,6 +1528,7 @@ impl StationPlan {
                 addresses,
                 sync,
                 inputs,
+                fs_hz,
                 acknowledged,
                 ..
             } => StationPlan::Lanxi {
@@ -1516,6 +1536,7 @@ impl StationPlan {
                 sync,
                 inputs,
                 outputs: Vec::new(),
+                fs_hz,
                 acknowledged,
             },
         }
@@ -1557,6 +1578,7 @@ impl StationPlan {
                 sync: *sync,
                 inputs,
                 outputs,
+                fs_hz,
                 acknowledged: *acknowledged,
             }),
         }
@@ -1678,6 +1700,22 @@ pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> S
         max_output_channels: outputs.unwrap_or(SIM_OUTPUTS),
         plant: plant.cloned().unwrap_or_default(),
         ..SimPlantSpec::default()
+    }
+}
+
+/// The name of what a simulator plays, by which a stored model says which one it was
+/// measured on: `resonator_bank`, a standard plant's own name, or `structure_file` for
+/// any plant given as a file.
+pub fn structure_name(plant: &SimPlant) -> String {
+    match plant {
+        SimPlant::Resonators => "resonator_bank".to_owned(),
+        SimPlant::Modal(p) => p.name().to_owned(),
+        SimPlant::Given(_) => "structure_file".to_owned(),
+        SimPlant::SineStructure(_) => "sine_structure".to_owned(),
+        SimPlant::TwrStructure(_) => "twr_structure".to_owned(),
+        other => (format!("{other:?}").split(['(', ' ', '{']).next())
+            .unwrap_or("plant")
+            .to_ascii_lowercase(),
     }
 }
 
@@ -1847,6 +1885,7 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             sync,
             inputs,
             outputs,
+            fs_hz,
             acknowledged,
         } => {
             let answers = answers_for(addresses, &scanner.scan_lanxi(addresses))?;
@@ -1856,6 +1895,7 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
                 inputs: inputs.clone(),
                 outputs: outputs.clone(),
                 derive_inputs: inputs.len().max(1),
+                rate_hz: *fs_hz,
                 acknowledge_experimental: *acknowledged,
             };
             hertzforge_station::lanxi_station_from_answers(answers, &sel).map_err(build_refusal)
@@ -2077,6 +2117,7 @@ mod tests {
             sync: LanxiSync::default(),
             inputs: vec![format!("{at}/ai1")],
             outputs: vec![format!("{at}/ao1")],
+            fs_hz: 16_384.0,
             acknowledged,
         };
         assert!(plan(true).is_hardware());
@@ -2091,6 +2132,9 @@ mod tests {
         );
         let built = build(&plan(true).without_outputs(), &DriverScanner).expect("inputs only");
         assert_eq!(built.station, StationClass::LanxiReal);
+        // Shock, SRS and both Mixed Modes ask a station for the rate it states before it
+        // is configured. One of 0 was refused at the arm.
+        assert_eq!(built.backend.caps().sample_rate_hz, 16_384.0);
         assert!(
             e.commands().iter().all(|c| c.starts_with("GET ")),
             "only read from: {:?}",

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { isAbortKey, runToAbort } from './abortKey';
+	import { abortAny, isAbortKey } from '$lib/app/liveRun';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import { openLogWindow } from '$lib/runlog/ownWindow';
 	/** The shell frame: top bar, workspace rail, the active workspace, and the command palette. */
@@ -122,11 +122,7 @@
 		if (app.config.popout) return;
 		// Abort a live run from anywhere in the shell, whatever has focus (Cmd or Ctrl and period).
 		if (isAbortKey(e)) {
-			const run = runToAbort(app);
-			if (run) {
-				e.preventDefault();
-				void run.abort();
-			}
+			if (abortAny(app.runs)) e.preventDefault();
 			return;
 		}
 		if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {

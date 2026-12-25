@@ -354,7 +354,7 @@ end. It is deterministic: the same run gives the same summary.
 
 | Member | What |
 |---|---|
-| `module` | The control module (`random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr`, `mimo_mixed`, `playback`, `modal_test`, `recorder`) |
+| `module` | The control module (`random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr`, `mimo_mixed`, `playback`, `modal_test`, `model_finder`, `recorder`) |
 | `reason` | How it ended: `completed`, `stop` (a stop command), `abort` (an abort command), `protection` (a protection or a gate of the controller's own), `safe_stop` (the service stopped it; for Playback and Modal Test, a stop or an end the service sent as it shut down), `fault`, `not_started` (it ended before it drove), or `other` |
 | `outcome`, `message` | The module's own outcome word and the end's words, as `end` has them |
 | `protection` | The protection that ended it, for `protection`; else null |
@@ -448,6 +448,10 @@ gives it as the run's "Against its tolerances" line.
   fault, the log has a `record` entry, and the state's `record.problem` says it
   in words. A log line or a result that cannot be written is reported the same
   way. The run goes on: recording never stops, stalls or aborts a control run.
+  Model Finder is the exception, since its record is what it is run for: when
+  its folder is gone or a result cannot be written, it ramps its drives down and
+  ends `record_incomplete`. Its `end.json` then has `record_problem`, and
+  `run.json` keeps `complete: false`.
 - **The end.** When `end.json` cannot be written, the folder keeps
   `complete: false`, and the reader says the run did not end cleanly.
 - **A Recorder run** refuses its start under its own free-space floor
@@ -1319,6 +1323,54 @@ What follows the wall clock is normalized: the wall times, the run's unique
 identity, the build fields, the folders' paths and the station frames when
 the run ended. Each stream is cut to its first 1024 frames, 512 in the shaker
 folder (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites them.
+
+## What a Model Finder Run Saves
+
+From the arm, before the station is opened: `run.json` (`test` `model_finder`),
+`table.json`, `setup.json`, `law.json` when the configuration names a control
+law, and `log.jsonl`. `setup.json` holds `config` as accepted; `check`, the
+check the run was configured with, whose `plan` is the levels, the ceiling, the
+expected time and the expected exposure; and `resolved`: `control` (open loop:
+each burst is shaped from the model in hand and not corrected while it plays),
+`law`, the `ceiling` and the `protections` in
+force, each with who changed it, when and why, and the `stop`. Then these, each checked against the golden run
+folder (`schema/golden/runs/model_finder/smooth/`) by
+`tests/test_run_folder_golden_model_finder.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame: the noise floor, the surveys, the bursts and the pauses between them |
+| `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. The station stops between the parts of a run and lets go of the drive it still holds. That drive, and a ramp the station makes on its own at a stop, have no input frame and are not in the file, so what follows a stop is still at its own frame of the inputs. This is tested on the simulator; Model Finder is not offered on a hardware station yet |
+| `results/finder_limit` | The full-level limit every burst was held under (`kind` `limit`, `layout` `["watched gauge","line"]`, the abscissa in Hz from the band's first line; the watched gauges are the controls and then the limit gauges): array `limit`, `f8` `[watched gauges, lines]`, unit squared per Hz |
+| `results/finder_bursts` | Repeating, a record per burst (`kind` `finder_burst`): the burst as the run's state gives it (`n`, `asked_db`, `kind`, `outcome`, `reached_db`, `stages_db`, `time_s`, `ceiling_s`, `controls`, `drives`, `headroom`, `worst_measured`, `highest`, `worst_expected`, `over_limit`, `lowered_lines`, `verdict`, as in `schema/PROTOCOL.md`), and its PSDs at the level it reached: arrays `asked` `[controls, lines]`, `predicted` and `measured` `[gauges, lines]` (`measured` is NaN for a burst that left no level) and `drives` `[drives, lines]`, unit squared per Hz |
+| `results/finder_outcome` | Once at the end (`kind` `finder_outcome`): the last state's `ceiling`, `protections`, `progress`, `surveys`, `repeat`, `resonances`, `exposure`, `closing`, `released`, `model` (its folder, `content_hash` and levels, or null with `model_problem`) and `end`; arrays `driven_s`, `ceiling_s` and `bursts`, each `f8` `[1]` |
+| `model` | The article model the run stored (`docs/article-model.md`), a folder: the response, coherence and noise at every level reached, the resonances and the limits. Its `made_by` is `model_finder` and it names this run. Absent when the run ended before both opening surveys were measured, or was aborted |
+| `end.json` | The end, as the run's state reports it, the `model`, each stream's frames, drops, gaps and fault, and the state itself |
+
+A burst's record is written when the burst ends, off the run's thread, so a run
+cut off part way keeps every burst before that.
+
+The log has an entry for each change a person made to the ceiling or a
+protection (`operator`, with `data.by` and `data.reason`), the arm and the
+start, each part and each burst with its verdict, each hold and its release
+(`data.by` is the name the person typed, `data.seat` the seat it was given from),
+a stop or an abort and who asked, the stored model and the outcome.
+
+An entry of kind `survey_again` is a survey a person took again after the run
+(`model_finder.survey_again`), appended after `end.json` with the next `seq`:
+its `data` is the entry of `closing.again` in schema/PROTOCOL.md, with the time
+since the run, the reading and the drive it took. Its samples are not kept, and
+the rest of the folder, the closing reading and the model with it, is unchanged.
+
+The analysis side opens the folder as a random vibration run: the inputs and
+drives as time histories with their channel table, and the results as arrays in
+the run record. It has no specification, since a Model Finder run controls to
+none.
+
+The golden folder is written by `cargo test -p sds-control --test
+model_finder_golden_run` on the simulator. What follows the wall clock is
+normalized and each stream is cut (`cut_from_frames`);
+`scripts/make_golden_runs.sh` rewrites it.
 
 ## What a Sensor Calibration Run Saves
 

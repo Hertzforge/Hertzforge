@@ -360,6 +360,34 @@ fn prefill_puts_the_contracted_lookahead_in_the_device_before_start() {
     assert_eq!(backend.output_filled(), 4);
 }
 
+/// A station that holds the drive itself is not asked to hold it twice: its buffer is filled
+/// to its lookahead, and what waits behind that is the reserve it asks for. All of it is
+/// silence ahead of the first drive the loop computes, and so a delay of the loop.
+///
+/// RED-MUTATION: build the engine's queue on the whole lookahead, and this reds.
+#[test]
+fn a_station_that_holds_the_drive_waits_for_its_lookahead_once() {
+    for (reserve, ahead) in [(None, 4 + 4), (Some(1), 4 + 1)] {
+        let table = table_1ch();
+        let mut backend = MockBackend::new(1)
+            .with_rate(1000.0)
+            .with_output_buffer(64, 8)
+            .with_script(script(8, 8));
+        if let Some(frames) = reserve {
+            backend = backend.with_reserve(frames);
+        }
+        backend.open().unwrap();
+        backend.arm().unwrap();
+        let mut engine = Engine::new(cfg(8), &table, &backend);
+        assert_eq!(engine.prefill_output(&mut backend).unwrap(), 4);
+        backend.start().unwrap();
+        let mut proc = CountingStep { next: 0.0 };
+        engine.run(&mut backend, &mut proc, &mut VecCaptureSink::new(), 100);
+        let first = backend.captured_drive.iter().position(|v| *v != 0.0);
+        assert_eq!(first, Some(ahead), "{reserve:?}");
+    }
+}
+
 /// The engine states how many frames of its own prefill the device took: the
 /// whole lookahead, part of it when the device had less room, and none when
 /// the caller declared the output primed.

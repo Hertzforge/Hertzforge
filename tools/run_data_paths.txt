@@ -32,6 +32,7 @@ crates/hertzforge-twr               waveform replication: its reference, plays a
 crates/hertzforge-explorer-host     Explorer: its setup, survey and records
 crates/hertzforge-playback          Playback: the drive file, its check report and the run outcome
 crates/hertzforge-modal-test        Modal Test: its setup, plan, hits, windows, FRF estimates and run outcome
+crates/hertzforge-model-finder      Model Finder: its plan, bursts, verdicts, exposure and the model it stores
 crates/hertzforge-recorder          the Recorder: what a recording holds on disk
 
 # What a run is recorded into, and what a setup is built from
@@ -46,6 +47,7 @@ crates/hertzforge-protocol          the control protocol's types: what a setup a
 crates/sds-control/src/explorer     Explorer's setup, run and records on the wire
 crates/sds-control/src/calibrate/sensor_run.rs  the sensor calibration's run folder: its timeline, points with their per-block tones, swap points and end
 crates/sds-control/src/playback     Playback's setup, check, run and records on the wire
+crates/sds-control/src/model_finder  Model Finder's setup, bursts, model and records on the wire
 crates/sds-control/src/modal_test   the Modal Test's setup, run and records on the wire
 crates/sds-control/src/mimo         multiple-output Random's setup, reference and run on the wire
 crates/sds-control/src/mimo_mixed   MIMO Mixed Mode's setup, run, law calls and records on the wire
@@ -76,6 +78,7 @@ crates/sds-control/src/server_mimo_twr_check.rs  the multiple-drive waveform rep
 crates/sds-control/src/server_mixed.rs     the Mixed Mode methods
 crates/sds-control/src/server_playback.rs  the Playback methods
 crates/sds-control/src/server_modal_test.rs  the Modal Test methods
+crates/sds-control/src/server_model_finder.rs  the Model Finder methods
 crates/sds-control/src/server_recorder.rs  the Recorder methods
 crates/sds-control/src/server_shock.rs     the classical shock methods
 crates/sds-control/src/server_srs.rs       the SRS shock methods
@@ -102,6 +105,7 @@ schema/PROTOCOL.md#time-waveform-replication  the waveform replication reference
 schema/PROTOCOL.md#explorer         the Explorer setup, run state and records
 schema/PROTOCOL.md#recorder         the Recorder setup, recordings and records
 schema/PROTOCOL.md#playback         the Playback setup, check report, run state and records
+schema/PROTOCOL.md#model-finder     the Model Finder setup, run state, spectra and records
 schema/PROTOCOL.md#modal-test       the Modal Test setup, run state, display and records
 schema/PROTOCOL.md#control-laws     a run's law identity and parameters
 
@@ -118,6 +122,8 @@ src/hertzforge/io/tables.py                channel and breakpoint tables as file
 src/hertzforge/io/reference_convert.py     writes the controller's reference file from a specification
 src/hertzforge/io/drive_convert.py         writes Playback's drive file from any form the analysis side reads
 src/hertzforge/io/article_model.py         reads and writes an article model and its check ledger
+src/hertzforge/core/article_model.py       an article model and its check ledger, as a project holds them
+src/hertzforge/io/article_model_files.py   brings an article model's folder and its check ledger into a project
 src/hertzforge/io/article_model_convert.py makes an article model of a saved MIMO Random identification and its run's folder
 src/hertzforge/io/setup_convert.py         the one mapping between each control table kind and its analysis object
 src/hertzforge/io/seeds.py                 what an analysis object fills of a test's setup, and its origin
@@ -127,4 +133,5 @@ docs/run-folder.md                         the run folder: what a control run le
 docs/drive-file.md                         the drive file Playback plays: its layout and its provenance
 docs/hforge-format.md#breakpoint_table     how a profile's breakpoint table is stored in a project
 docs/hforge-format.md#test_setup           how a test's setup is stored in a project
+docs/hforge-format.md#article_model        how an article model and its ledger are stored in a project
 docs/hforge-format.md#mimo-random-runs   how a MIMO Random run reaches a project

@@ -1610,7 +1610,7 @@ impl Service {
 /// The method that reads `module`'s run state.
 fn state_method_of(module: &str) -> String {
     match module {
-        "mimo_random" => "mimo_random.status".to_owned(),
+        "mimo_random" | "model_finder" => format!("{module}.status"),
         m => format!("{m}.state"),
     }
 }

@@ -23,8 +23,10 @@ fn service() -> std::sync::Arc<Service> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("sds-control-ws-server-{}-{n}", std::process::id());
+    let root = std::env::temp_dir().join(name);
     Service::with_options(ServiceOptions {
-        data_root: std::env::temp_dir().join(name),
+        data_root: root.clone(),
+        capture_root: Some(root),
         heartbeat: std::time::Duration::from_secs(60),
         ..ServiceOptions::default()
     })

@@ -40,7 +40,7 @@
 		</div>
 		{/if}
 		{#if refusal}
-			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {plainWords(refusal.message)}</span></p>
+			<p class="aq-notice warn aq-small" role="alert" data-testid="model-store-refusal"><span><strong>{refusal.title}.</strong> {[plainWords(refusal.message), ...refusal.facts].join(' ')}</span></p>
 		{/if}
 	{/if}
 	{#if stored}

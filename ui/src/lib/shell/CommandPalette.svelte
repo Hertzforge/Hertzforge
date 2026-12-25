@@ -159,6 +159,18 @@
 			)
 		];
 
+		for (const t of app.tests.types)
+			out.push({
+				id: `test:${t.id}`,
+				group: 'Workspaces',
+				title: `Open ${t.title}`,
+				subtitle: 'Acquire & Control, test type',
+				keywords: t.summary,
+				icon: 'acquire',
+				disabledReason: app.tests.canChoose(t.id) ? null : (app.tests.whyNot(t.id) ?? 'Another test is live'),
+				run: () => void app.openTest(t.id)
+			});
+
 		app.workspaces.forEach((w, i) =>
 			out.push({
 				id: `ws:${w.id}`,

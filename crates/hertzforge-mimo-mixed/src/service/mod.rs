@@ -503,6 +503,8 @@ pub struct MimoMixedService {
     pub(crate) ending: Option<RunEnd>,
     pub(crate) drain_left: u32,
     pub(crate) parked: bool,
+    /// Parked by [`Backend::pause`] with its delay kept: it is not configured again.
+    held: bool,
     // The station.
     pub(crate) actual: Option<ConfiguredActual>,
     pub(crate) fs: f64,
@@ -747,6 +749,7 @@ impl MimoMixedService {
             ending: None,
             drain_left: DRAIN_BATCHES,
             parked: true,
+            held: false,
             actual: None,
             fs,
             nfft: 0,
@@ -1156,6 +1159,9 @@ impl MimoMixedService {
         let actual = self
             .actual
             .ok_or_else(|| MimoMixedError::BadState("the station is not armed".into()))?;
+        if std::mem::take(&mut self.held) {
+            return self.backend.arm().map_err(plant);
+        }
         let _ = self.backend.close();
         self.backend.open().map_err(plant)?;
         let acq = AcquisitionConfig::new(actual.actual_rate_hz, actual.block_frames);
@@ -1290,9 +1296,19 @@ impl MimoMixedService {
         self.check_start(&start)
     }
 
+    /// The frames a station that holds the drive itself plays before a phase's first drive
+    /// frame, 0 on any other.
+    pub(crate) fn held_ahead(&self) -> usize {
+        if !self.real_time {
+            return 0;
+        }
+        self.backend
+            .held_ahead(self.actual.map_or(1, |a| a.block_frames))
+    }
+
     /// Park: the station's tasks stop with nothing playing.
     pub(crate) fn park(&mut self) {
-        let _ = self.backend.stop();
+        self.held = self.backend.pause().unwrap_or(false);
         self.engine = None;
         self.parked = true;
     }

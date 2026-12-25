@@ -1,7 +1,7 @@
-"""Every reason that Random, Mixed Mode, TWR and MIMO Random can give for a
-refusal, and for a hold on a stored model, is in the protocol.
+"""Every reason that Random, Mixed Mode, TWR, MIMO Random and Model Finder can
+give for a refusal, and for a hold on a stored model, is in the protocol.
 
-The reasons are read out of the source of these four modules and of what every
+The reasons are read out of the source of these five modules and of what every
 request to them goes through (the seat, the approvals, the table, the station),
 so one that is added there and not to `schema/protocol.schema.json` fails here
 by name. A reason that is worked out and not written at the refusal has its own
@@ -149,12 +149,12 @@ def test_every_refusal_reason_is_in_the_protocol():
     assert not missing, f"not in the schema's list of reasons: {missing}"
 
 
-def test_every_refusal_of_a_stored_model_has_its_row():
+def test_every_refusal_of_a_stored_model_and_of_model_finder_has_its_row():
     table = PROTOCOL[PROTOCOL.index('### Refusals'):]
     rows = set(re.findall(r'(?m)^\| `(\w+)` \|', table))
     said = {name: where[0] for name, where in _names().items()
             if any('model' in at or 'mimo/holds' in at for at in where)}
-    assert 'no_name' in said
+    assert {'no_name', 'simulator_only', 'nothing_to_survey', 'model_hold_not_recorded'} <= set(said)
     assert not {name: at for name, at in said.items() if name not in rows}
 
 

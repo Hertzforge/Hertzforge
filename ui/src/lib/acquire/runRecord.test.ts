@@ -299,6 +299,18 @@ describe('Open in Analysis', () => {
 		expect(o.at('/d/run-1')).toBe('done');
 	});
 
+	it('brings the folder in again once it has more, and only then', async () => {
+		const { h, brought } = host(async () => ['Model']);
+		const o = new RunOpen(h);
+		await o.open('/d/run-1/model', 0);
+		await o.open('/d/run-1/model', 0);
+		await o.open('/d/run-1/model');
+		expect(brought).toHaveLength(1);
+		await o.open('/d/run-1/model', 1);
+		await o.open('/d/run-1/model', 1);
+		expect(brought).toHaveLength(2);
+	});
+
 	it('copies the folder path, and says so when the clipboard cannot be written', async () => {
 		const o = new RunOpen(host(async () => []).h);
 		const got: string[] = [];
