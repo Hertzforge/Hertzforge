@@ -109,6 +109,13 @@ then records for 40 s. A response more than 10 dB over the model's prediction at
 burst before the next. Every protection of an identification applies, and Stop and Abort end the
 run.
 
+**A stop does not take a hold away.** Once a burst has a result, or a protection has tripped in it,
+the hold it raises is written down before the run ends, also when a stop or an abort was asked for at
+the same moment, and the end of the run says that a hold is left. A burst that was stopped or aborted
+before it was read has no result. The record and the model's ledger then have it as Not Judged (Burst)
+with the seconds it drove. It leaves no hold, and the next load on the model shows it as the last
+check. A stop that comes in the last moments of a burst can have this outcome too.
+
 The reading and its verdicts are those of MIMO Random
 ([mimo-random.md](mimo-random.md), "Starting From a Stored Model").
 

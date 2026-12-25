@@ -861,7 +861,9 @@ What a hold does not follow:
 **When a file cannot be used.** When the ledger cannot be written, the register alone has the hold. When
 the register cannot be written, the ledger alone has it, and the hold is entered in the register at the
 next load of any stored model on that setup, also after a restart. While the register cannot be
-written, the service starts nothing from any stored model, since it could not keep a hold. A register
+written, the service starts nothing from any stored model, since it could not keep a hold. A hold that
+neither file could take is kept for as long as the service runs, and until it is written the service
+arms no test that drives a channel of it. A hold goes into the register first and then into the ledger. A register
 that cannot be read holds the run for a person, as a ledger that cannot be used does. It is kept under
 another name when the new one is started.
 
@@ -903,7 +905,7 @@ them. Two entries with one value were made on one setup; the model's own is foun
 | `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged |
 | `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
+| `not_judged_burst` | The check's signal was cut short or was stopped before it was read, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A

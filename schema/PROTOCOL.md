@@ -2147,7 +2147,7 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
 | `model_hardware_off` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
-| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, while the service's register of holds cannot be written | |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, while the service's register of holds cannot be written; and the arm or start of any test, of any module, that drives a channel of a hold that could be written nowhere | |
 | `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
 | `no_recent_check` | `refused` | `random.model.check`, `mixed.model.check`, `twr.model.check` with `recent`: no earlier check stands in for this run's. The message says why | |
 | `model_is_refresh` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: the folder holds a refresh, made by a check after a test. The message names the model it was made of, which is the one to load | |
@@ -4043,7 +4043,7 @@ each change of it:
 | `drifted` | Goes on with the setup's schedule |
 | `changed` | Holds until a person acknowledges it |
 | `not_judged_setup` | Holds; correct the setup and check again. After a burst that was ended early, holds until a person acknowledges it |
-| `not_judged_burst` | Plays the burst once more, then holds |
+| `not_judged_burst` | Plays the burst once more, then holds. A burst that a stop or an abort ended before it was read has this verdict too, with the action `recorded` and no `drive_rms_v`: the run ends, and it leaves no hold |
 | `compared_only` | Goes on with the setup's schedule; the setup is not the model's own, so nothing is judged |
 
 ### MIMO Random Setup

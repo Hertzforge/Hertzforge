@@ -154,6 +154,10 @@ model's phase is turned by it.
 A burst held under a quiet test may be too near the noise to judge. It is not raised and not
 repeated. The run holds, and a person lets it identify in its own way or stops it.
 
+A recording in which the control's response has no peak above the noise gives no delay, so it cannot be
+read: Not Judged (Burst). It is played once more, and then the run holds. The record and the
+ledger have each of them, and the next load on the model shows the last one.
+
 **The check reads the control and every monitor the model holds.** A dead, reversed or miscalibrated
 one is named, and the run holds for a person. A monitor goes into the model when it has a node and
 direction of its own and answered. A monitor the model does not hold is not read, and the card and
