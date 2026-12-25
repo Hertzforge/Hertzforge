@@ -516,7 +516,8 @@ impl Service {
                     let (sheet, not_shown) = match sheet.map(|(_, s)| s) {
                         Some(Ok(v)) => (v.clone(), Value::Null),
                         Some(Err(why)) => (Value::Null, json!(why)),
-                        None => (Value::Null, json!("It is being read.")),
+                        // Still being read.
+                        None => (Value::Null, Value::Null),
                     };
                     let ahead = l.ahead.as_ref().filter(|(d, _)| *d == digest);
                     s["to_sign"]["would_stop"] = json!(ahead.map_or(&[][..], |(_, w)| w));

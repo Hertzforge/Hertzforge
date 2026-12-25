@@ -3671,7 +3671,7 @@
                   }
                 },
                 "sheet": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seriesSheet"}]},
-                "not_shown": {"type": ["string", "null"], "description": "Why there is no sheet: without one the series is not signed (not_shown)."},
+                "not_shown": {"type": ["string", "null"], "description": "Why there is no sheet: without one the series is not signed (not_shown). Null with no sheet while it is still being read."},
                 "terms": {"$ref": "#/$defs/seriesTerms"},
                 "phase": {"$ref": "#/$defs/seriesPhase"},
                 "digest": {"$ref": "#/$defs/seriesDigest"},

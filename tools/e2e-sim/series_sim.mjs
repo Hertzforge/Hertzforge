@@ -568,6 +568,7 @@ try {
 	await shot(a, '03_ready');
 	await tid(a, 'series-start').click();
 	await until(a, 'the second signature', async (p) => (await attr(p, 'series-sign', 'data-phase')) === 'setups', 60_000);
+	await until(a, 'what the second one shows', (p) => tid(p, 'sheet-test-0').isVisible(), 20_000);
 	const exact = await text(a, 'series-sign');
 	check('the second shows both exact revisions, by hash, what changed, and nothing outside', [1, 2].every((n) => exact.includes(sha(`Life ${n} B-t1`))) && /399 to 431 Hz/.test(exact) && /Nothing Is Outside/.test(await text(a, 'sign-outside')));
 	check('it asks for the name again', (await tid(a, 'sign-operator').inputValue()) === '');

@@ -35,7 +35,9 @@
 	const why = $derived(
 		series.whyNo('sign') ??
 			(toSign.sheet === null
-				? `What cannot be shown cannot be signed. ${toSign.not_shown ?? ''}`.trim()
+				? toSign.not_shown === null
+					? 'What is signed is still being read.'
+					: `What cannot be shown cannot be signed. ${toSign.not_shown}`
 				: toSign.would_stop.length
 					? 'It would stop, as listed at the top. Put that right first.'
 				: !draft.read
@@ -123,6 +125,8 @@
 	{/if}
 	{#if toSign.sheet}
 		<SeriesSheet sheet={toSign.sheet} terms={toSign.terms} under={first ? undefined : revision} />
+	{:else if toSign.not_shown === null}
+		<p class="lead" role="status" data-testid="sign-reading">What is signed is being read from the channel table and the model.</p>
 	{:else}
 		<p class="lead" role="status" data-testid="sign-not-shown"><ModelMark mark="warn" word="Not Shown" /> {toSign.not_shown}</p>
 	{/if}

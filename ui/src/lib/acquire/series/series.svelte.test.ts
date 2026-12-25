@@ -314,6 +314,12 @@ describe('the first signature', () => {
 		series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;
 		expect(words(part(html(), 'sign-why'))).toContain('What cannot be shown cannot be signed. Life 1 cannot be shown');
 		expect(html()).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
+		s.to_sign = { ...s.to_sign!, not_shown: null };
+		const reading = await board(s);
+		reading.series.setOperator('Robin Person');
+		expect(words(part(reading.html(), 'sign-why'))).toContain('still being read');
+		expect(reading.html()).toMatch(/aria-disabled="true"[^>]*data-testid="sign-act"/);
+		expect(reading.html()).not.toContain('Not Shown');
 		const good = await board(first());
 		good.series.setOperator('Robin Person');
 		good.series.draftFor(`${s.folder}/${s.to_sign.digest}`).read = true;

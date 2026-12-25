@@ -2484,7 +2484,8 @@ async fn judged_with_the_recording_off(name: &str, buffer_s: f64) -> (Client, Va
 async fn shown(c: &mut Client) -> Value {
     loop {
         let s = rests(c).await;
-        if s["to_sign"]["not_shown"] != "It is being read." {
+        let sign = &s["to_sign"];
+        if sign.is_null() || !sign["sheet"].is_null() || !sign["not_shown"].is_null() {
             return s;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

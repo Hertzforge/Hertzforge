@@ -2803,7 +2803,7 @@ that was edited is refused `record_altered`.
   engineering units, band, times, alarm and abort lines, limits, drives, start and pass conditions; the
   policy and its limits; what always stops the series; what only a measurement can tell; the check's gates; the terms the file does not
   state; and the author's own text apart, as notes. The service makes its words from the values it
-  enforces. A test that cannot be shown leaves `sheet` null with the reason in `not_shown`, and
+  enforces. A test that cannot be shown leaves `sheet` null with the reason in `not_shown` (both are null while it is still being read), and
   `series.sign` is refused `not_shown`. A sheet that has changed since it was shown is refused
   `not_what_is_signed`. `shown` is what
   the person must be shown before signing: the whole series, or each test's revision, changes, what of
