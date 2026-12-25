@@ -315,10 +315,14 @@ the table has no module in it.
   the next play is refused.
 - A record that ends at zero may be followed by silence. If more drive comes after the silence has begun, or
   the drive runs out anywhere but at zero, the run is ended.
-- The tests run these on the emulator: MIMO Random at all four rates, Random, Sine and MIMO Sine at the highest
+- The tests run these on the emulator: Random and MIMO Random at all four rates, Sine and MIMO Sine at the highest
   and the lowest, Shock, SRS, MIMO Shock, TWR, MIMO TWR and Playback at 65,536, Mixed Mode at 16,384 and MIMO
   Mixed Mode at 131,072. The other rates are accepted and are not covered by a test. The structure is a wire for
   each drive, some of them crossed, or a single resonance. Explorer and Modal Test with shakers have not been run.
+- At 32,768 and 16,384, give Shock an identification block of 0.25 s or longer: 8192 points at 32,768 and 4096 at
+  16,384. Each start is heard a few milliseconds late by an amount of its own. In a block of 0.125 s that lowers the
+  coherence of the low lines, and the run is held before its first pulse or its pulses fall short of their velocity
+  change.
 - On a Mac the thread that drives asks for the scheduling class macOS keeps for work a person is waiting on.
   Without it, a Sine run at the highest rate on the emulator was late, and was ended for it, in 7 runs of 8
   on one Mac, and with it in none of 8. Nothing like it is asked for on Windows or Linux.

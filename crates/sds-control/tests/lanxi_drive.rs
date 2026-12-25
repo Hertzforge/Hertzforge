@@ -22,6 +22,13 @@ use tokio::sync::Mutex;
 const FS: f64 = 65_536.0;
 /// The highest rate, at which the least is waiting to be heard.
 const RANDOM_FS: f64 = 131_072.0;
+/// Every rate a run may ask for, with a block for lines 16 Hz apart.
+const RATES: [(u32, u32); 4] = [
+    (131_072, 8192),
+    (65_536, 4096),
+    (32_768, 2048),
+    (16_384, 1024),
+];
 const LONG: Duration = Duration::from_secs(60);
 /// A tick that is late by half a block ends a run, on an emulated station as on a real
 /// one. So one run at a time, and [`until_on_time`].
@@ -763,11 +770,11 @@ async fn a_mixed_test_holds_its_floor_and_its_tones() {
     completes("mimo_mixed", 4, four, None).await;
 }
 
-/// At every rate under the module's highest that a run may ask for.
+/// Without stopping the output between the identification and the loop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn random_closes_its_loop_at_the_lower_rates() {
+async fn random_goes_from_its_identification_to_its_loop_at_every_rate() {
     let _one = ONE.lock().await;
-    for (fs, points) in [(65_536, 4096), (32_768, 2048), (16_384, 1024)] {
+    for (fs, points) in RATES {
         let config = |_| {
             let mut v = mimo(2);
             v["estimation"]["fs_hz"] = json!(fs);
@@ -779,11 +786,15 @@ async fn random_closes_its_loop_at_the_lower_rates() {
             assert!(e.as_f64().unwrap() < 1.5, "{fs}: {end}");
         }
     }
-    let one = |_| {
-        let mut v = random();
-        v["acquisition"]["fs_hz"] = json!(16_384);
-        v["acquisition"]["n_pts"] = json!(1024);
-        v
-    };
-    completes("random", 1, one, None).await;
+    // At the two highest, working out the identification takes longer than what the module
+    // has left to play, so the output has to be paused before it.
+    for (fs, points) in RATES {
+        let one = |_| {
+            let mut v = random();
+            v["acquisition"]["fs_hz"] = json!(fs);
+            v["acquisition"]["n_pts"] = json!(points);
+            v
+        };
+        completes("random", 1, one, None).await;
+    }
 }

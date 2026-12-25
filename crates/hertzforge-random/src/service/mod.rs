@@ -1328,6 +1328,12 @@ impl RandomService {
             ran += 1;
             self.publish_sysid_preview(&all_drive, &all_resp);
         }
+        // What follows takes longer than a station that holds the drive itself has left to
+        // play at a high rate. One that runs dry stops itself on a fault, and the run would
+        // go on from a restart, heard after a delay that is not the one measured here.
+        if let Some(p) = self.plant_loop.as_mut().filter(|p| p.held_ahead() > 0) {
+            p.pause();
+        }
         if all_drive.len() < min_record {
             self.log.push(EventKind::Note {
                 text: format!(
