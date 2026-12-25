@@ -30,6 +30,8 @@ WORKED_OUT = {
     ('server_mimo_mixed.rs', 'why'): [
         ('sds-control/src/mimo_mixed/config.rs', 'pub fn floor_law(', '\n}\n'),
         ('sds-control/src/mimo_mixed/config.rs', 'pub fn tone_law(', '\n}\n')],
+    ('server_approvals.rs', 'reason'): [
+        ('sds-control/src/server_seat.rs', 'fn series_hold(', '\n    }\n')],
     ('station.rs', 'self.reason'): [
         ('sds-control/src/station.rs', 'reason: "', ','),
         ('sds-control/src/server.rs', 'reason: "', ',')],
@@ -98,6 +100,17 @@ def _arguments(text: str, at: int) -> list[str]:
 MAKER = re.compile(r"(pub(?:\([^)]*\))? )?fn (\w+)\s*\(\s*(\w+): &'static str,[^{;]*?\)\s*->\s*MethodError\b")
 
 
+def _hands_on(text: str, at: int, reason: str) -> bool:
+    """Whether the call at `at` is in a function that makes a refusal of the
+    reason it is given, and hands that reason on."""
+    for m in MAKER.finditer(text):
+        if m[3] == reason and m.start() < at:
+            indent = text[text.rfind('\n', 0, m.start()) + 1:m.start()]
+            if at < text.find(f'\n{indent}}}', m.end()):
+                return True
+    return False
+
+
 def refusals() -> list[tuple[str, int, str]]:
     """Each refusal in the control service's source: its file, its line and
     the expression of its reason."""
@@ -114,10 +127,13 @@ def refusals() -> list[tuple[str, int, str]]:
             if made not in makers[name] and (own or made not in shared):
                 continue
             for m in re.finditer(rf'(?<!fn )(?<!MethodError::)\b{made}\(', text):
-                out.append((name, text[:m.start()].count('\n') + 1,
-                            _arguments(text, m.end())[0]))
+                reason = _arguments(text, m.end())[0]
+                if not _hands_on(text, m.start(), reason):
+                    out.append((name, text[:m.start()].count('\n') + 1, reason))
         for m in re.finditer(r'\bMethodError::named\(', text):
-            out.append((name, text[:m.start()].count('\n') + 1, _arguments(text, m.end())[1]))
+            reason = _arguments(text, m.end())[1]
+            if not _hands_on(text, m.start(), reason):
+                out.append((name, text[:m.start()].count('\n') + 1, reason))
     return out
 
 
@@ -126,10 +142,6 @@ def _names() -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     unknown = []
     for name, line, reason in refusals():
-        if reason == 'reason' and any(
-                m[3] == 'reason' for m in MAKER.finditer(_source(CONTROL / name))) and (
-                (name, reason) not in WORKED_OUT):
-            continue  # the function that makes the refusal, handing its reason on
         places = WORKED_OUT.get((name, reason))
         names = NAME.findall(reason) if places is None else [
             found for place in places for found in NAME.findall(_between(*place))]

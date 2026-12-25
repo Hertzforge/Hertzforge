@@ -1913,6 +1913,7 @@
                "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
                "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built",
                "acknowledgment_awaited", "check_playing", "no_check_left", "model_simulated", "model_computed", "model_hardware_off", "model_hold_not_recorded",
+               "person_absent", "walk_away_lapsed",
                "simulator_only", "ceiling_needs_person", "nothing_measured", "nothing_to_survey", "no_such_channel",
                "no_such_burst",
                "no_such_level", "protected_setting", "abort_below_ceiling", "above_client_ceiling",
