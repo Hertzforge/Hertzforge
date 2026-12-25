@@ -16,11 +16,6 @@ use hertzforge_module_abi::StationClass;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-/// The refusal of an arm without one.
-pub const NOT_TYPED: &str = "ceiling_not_typed";
-/// The refusal of a higher one once the run is armed.
-pub const RAISE: &str = "ceiling_raise";
-
 /// Whether a run on this station needs one: on every station but the simulator, the emulated
 /// ones included.
 pub fn needed(class: StationClass) -> bool {
@@ -94,12 +89,12 @@ pub fn rule(class: StationClass, typed: Option<&Typed>, now: &For) -> Result<(),
     }
     match typed {
         None => Err(refuse(
-            NOT_TYPED,
+            "ceiling_not_typed",
             "No ceiling has been typed for this article. Under Ceiling for This Article, type \
              the highest level the climb may play and your name. Then arm.",
         )),
         Some(t) if t.on != *now => Err(refuse(
-            NOT_TYPED,
+            "ceiling_not_typed",
             "The ceiling was typed for another article, unit or setup. Type it again for this \
              one under Ceiling for This Article, with your name. Then arm.",
         )),

@@ -364,7 +364,7 @@ impl FinderRun {
             let from = t.percent();
             if given.percent > from {
                 return Err(refuse(
-                    ceiling::RAISE,
+                    "ceiling_raise",
                     format!(
                         "The ceiling is {from} percent, and it is not raised once the run is \
                          armed. Press Stop, set up a new run and type the higher ceiling there. \

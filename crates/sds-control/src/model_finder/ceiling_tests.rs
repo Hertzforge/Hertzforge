@@ -142,12 +142,12 @@ async fn no_hardware_station_is_armed_without_a_ceiling_a_person_typed() {
         assert_eq!(s["ceiling"]["needed"], true, "{class:?}");
         assert!(s["ceiling"].get("typed").is_none());
         let arm = d.refused("model_finder.arm", json!({})).await;
-        assert_eq!(arm, ceiling::NOT_TYPED, "{class:?}");
+        assert_eq!(arm, "ceiling_not_typed", "{class:?}");
         // One nobody put a name to does not count, and a blank name is no name.
         let unnamed = json!({"ceiling_percent": 50, "reason": "Lower"});
         d.ok("model_finder.set_ceiling", unnamed).await;
         let arm = d.refused("model_finder.arm", json!({})).await;
-        assert_eq!(arm, ceiling::NOT_TYPED, "{class:?}");
+        assert_eq!(arm, "ceiling_not_typed", "{class:?}");
         let blank = json!({"ceiling_percent": 50, "reason": "Lower", "operator": " "});
         let r = d.refused("model_finder.set_ceiling", blank).await;
         assert_eq!(r, "no_name");
@@ -156,7 +156,7 @@ async fn no_hardware_station_is_armed_without_a_ceiling_a_person_typed() {
         let s = d.configure().await;
         assert!(s["ceiling"].get("typed").is_none(), "{s}");
         let arm = d.refused("model_finder.arm", json!({})).await;
-        assert_eq!(arm, ceiling::NOT_TYPED, "{class:?}");
+        assert_eq!(arm, "ceiling_not_typed", "{class:?}");
         let s = d.ok("model_finder.set_ceiling", typed(50.0)).await["state"].clone();
         let given = &s["ceiling"]["typed"]["given"][0];
         assert_eq!(given["by"], "A. Person");
@@ -199,7 +199,11 @@ fn a_ceiling_typed_for_another_article_unit_or_setup_does_not_count() {
                 Some(o) => ceiling::rule(class, Some(&t), o),
                 None => ceiling::rule(class, None, &on),
             };
-            assert_eq!(e.unwrap_err().reason, Some(ceiling::NOT_TYPED), "{class:?}");
+            assert_eq!(
+                e.unwrap_err().reason,
+                Some("ceiling_not_typed"),
+                "{class:?}"
+            );
         }
     }
     let sim = StationClass::HertzforgeSim;
@@ -236,12 +240,12 @@ async fn once_armed_the_ceiling_is_only_lowered_and_the_record_and_the_model_hav
     d.ok("model_finder.set_ceiling", typed(75.0)).await;
     d.ok("model_finder.arm", json!({})).await;
     let r = d.refused("model_finder.set_ceiling", typed(80.0)).await;
-    assert_eq!(r, ceiling::RAISE);
+    assert_eq!(r, "ceiling_raise");
     let s = d.ok("model_finder.set_ceiling", typed(60.0)).await["state"].clone();
     assert_eq!(s["ceiling"]["typed"]["given"][1]["percent"], 60, "{s}");
     // Not even back to the one it was armed with.
     let r = d.refused("model_finder.set_ceiling", typed(75.0)).await;
-    assert_eq!(r, ceiling::RAISE);
+    assert_eq!(r, "ceiling_raise");
     d.ok("model_finder.start", json!({})).await;
     let s = d.until("finished").await;
     closed(&s);
@@ -293,8 +297,8 @@ fn every_word_of_the_ceiling_is_in_the_protocol() {
     let known = |word: &str| schema.contains(&format!("\"{word}\""));
     for reason in [
         "simulator_only",
-        ceiling::NOT_TYPED,
-        ceiling::RAISE,
+        "ceiling_not_typed",
+        "ceiling_raise",
         "no_name",
         "wrong_state",
         "ending",
