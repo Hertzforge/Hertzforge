@@ -227,6 +227,19 @@ impl ClosingNotes {
         mine
     }
 
+    /// The note for a record of `test` that `entry` of its log is a copy of; it is
+    /// used up.
+    fn take_same(&self, test: &str, entry: &Value) -> Option<ClosingNote> {
+        let mut n = self.notes();
+        let at = n.iter().position(|c| {
+            c.test == test
+                && entry["kind"] == c.kind
+                && entry["text"] == c.text.as_str()
+                && entry["data"] == c.data
+        })?;
+        Some(n.remove(at))
+    }
+
     /// A record of `test` opens: a note whose run ended before it is not its.
     fn drop_ended(&self, test: &str) {
         self.notes().retain(|c| !(c.ended && c.test == test));
@@ -792,6 +805,8 @@ struct Writer {
     last_flush: Instant,
     /// The `seq` after the last log entry written: a closing note's.
     next_seq: u64,
+    /// This record's closing notes that came through its log before its end.
+    closing_held: Vec<ClosingNote>,
     /// The instruments' stream files, in the order their first samples came.
     instruments: Vec<InstrumentFile>,
 }
@@ -933,6 +948,7 @@ impl Writer {
             finished: false,
             last_flush: Instant::now(),
             next_seq,
+            closing_held: Vec::new(),
             instruments: Vec::new(),
         };
         for mut spec in begin.streams {
@@ -1018,7 +1034,17 @@ impl Writer {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
-            Msg::Log(entry) => self.append_log(&entry),
+            Msg::Log(entry) => {
+                // The service tells a run's log of the end it saw, and that end shows a
+                // moment before the run lets go of its record: the note kept to close
+                // this record with then comes here too. It is written once, at the close.
+                let test = self.manifest.get("test").and_then(Value::as_str);
+                let own = test.and_then(|t| self.options.closing.take_same(t, &entry));
+                match own {
+                    Some(note) => self.closing_held.push(note),
+                    None => self.append_log(&entry),
+                }
+            }
             Msg::Manifest(patch) => {
                 for (k, v) in patch {
                     self.manifest.insert(k, v);
@@ -1424,7 +1450,9 @@ impl Writer {
             .and_then(|e| e.get("outcome"))
             .cloned()
             .unwrap_or(Value::Null);
-        for note in self.options.closing.take_for(test) {
+        let mut notes = std::mem::take(&mut self.closing_held);
+        notes.extend(self.options.closing.take_for(test));
+        for note in notes {
             let mut data = match note.data {
                 Value::Object(m) => m,
                 _ => Map::new(),
@@ -1676,6 +1704,47 @@ mod tests {
         assert_eq!(m["instruments"][0]["driver"], "simulated_chamber");
         let e = read(&folder.join("end.json"));
         assert_eq!(e["instruments"]["chamber"]["lines"], 3, "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A run reads ended a moment before it lets go of its record. A service that sees
+    /// the end in that moment writes the note to the run's log as well as keeping it for
+    /// the close, and the folder has it once, last. Red before: it was there twice.
+    #[test]
+    fn a_closing_note_that_also_comes_through_the_log_is_written_once() {
+        let root = scratch("closing-twice");
+        let options = RecordOptions::default();
+        let (record, stream, _p) = opened(&root, options.clone());
+        let data = json!({"action": "series_scope_ended", "by": "Bench (agent)"});
+        let note = ClosingNote {
+            kind: "note",
+            owner: "seat",
+            test: "random".into(),
+            text: "the seat returns to Operator".into(),
+            data: data.clone(),
+            ended: true,
+        };
+        options.closing.set("seat", Some(note.clone()));
+        let status = record.status();
+        drop(stream);
+        let log = record.log();
+        log.append(json!({"seq": 1, "kind": "note", "text": note.text, "data": data}));
+        log.append(json!({"seq": 2, "kind": "note", "text": "another entry"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "completed"}));
+        record.finish(end);
+        wait_finished(&status);
+        let log = std::fs::read_to_string(status.folder.join("log.jsonl")).unwrap();
+        let entries: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let is_note = |e: &&Value| e["data"]["action"] == "series_scope_ended";
+        assert_eq!(entries.iter().filter(is_note).count(), 1, "{log}");
+        let last = entries.last().unwrap();
+        assert_eq!(last["text"], "the seat returns to Operator", "{log}");
+        assert_eq!(last["data"]["outcome"], "completed", "{log}");
+        assert!(options.closing.get("seat").is_none(), "used up");
         let _ = std::fs::remove_dir_all(&root);
     }
 
