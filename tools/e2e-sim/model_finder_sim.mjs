@@ -401,7 +401,7 @@ try {
 	await until(light, 'the top bar quiet again', async (p) => !(await tid(p, 'run-pill-abort').isVisible()), 20_000);
 	await light.evaluate(() => (location.hash = '#acquire'));
 	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 20_000);
-	check('what the abort broke off is named as left out, with who aborted it and how long it was driven', (await attr(light, 'mf-end-left-out', 'data-ended-by')) === 'abort' && /Not Finished, Left Out/.test(await text(light, 'mf-end-left-out')) && /Aborted by .* Driven For [\d.]+ s/s.test(await text(light, 'mf-end-left-out')), await text(light, 'mf-end-left-out'));
+	check('what the abort broke off is named as left out, with who aborted it and how long it was driven', (await attr(light, 'mf-end-left-out', 'data-ended-by')) === 'abort' && /Not Finished, Left Out/.test(await text(light, 'mf-end-left-out')) && /Aborted by .*Driven For\s*[\d.]+ s/s.test(await text(light, 'mf-end-left-out')), await text(light, 'mf-end-left-out'));
 	await shot(light, 'end_left_out', 'light');
 	check('the abort key ends the run from another workspace', (await attr(light, 'mf-end', 'data-outcome')) === 'aborted', await text(light, 'mf-end'));
 	await tid(light, 'act-reset').click();
@@ -753,6 +753,9 @@ try {
 
 	await faultRun('Bracket Model, Stopped in the Closing Survey');
 	await inClosing(light);
+	// The part is told before its first frame is played: stop it once it has driven.
+	const before = await text(light, 'run-driven');
+	await until(light, 'the closing survey driving', async () => (await text(light, 'run-driven')) !== before, 60_000, 25);
 	await tid(light, 'act-stop').click();
 	await finished(light);
 	check('a run stopped in its closing survey says the survey was started and stopped, not that it was not played', (await attr(light, 'mf-end-left-out', 'data-part')) === 'closing_survey' && /started and stopped before it was finished/.test(await text(light, 'mf-end')) && !/was not played/.test(await text(light, 'mf-end')) && !/Completed/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));

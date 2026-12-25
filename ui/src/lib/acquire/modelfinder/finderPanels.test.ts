@@ -105,15 +105,18 @@ describe('the end of a run whose article read different', () => {
 		expect(mark('different', [], 'operator_stop')).toBe('square');
 	});
 	it('says of a stop, in every part, what was played of the closing survey', () => {
-		const stop = (part: FinderPart | null, finished = 0) => endWords({ outcome: 'operator_stop', reason: null, part }, [], undefined, null, Array(finished).fill({ part: 'closing_survey' })).next;
+		const stop = (part: FinderPart | null, finished = 0, left_out: { part: 'closing_survey' } | null = null) => endWords({ outcome: 'operator_stop', reason: null, part, left_out }, [], undefined, null, Array(finished).fill({ part: 'closing_survey' })).next;
 		for (const part of [null, 'noise', 'opening_survey_1', 'opening_survey_2', 'climb'] as const) expect(stop(part)).toContain('The closing survey was not played');
-		expect(stop('closing_survey')).toContain('The closing survey was started and stopped before it was finished');
+		expect(stop('closing_survey', 0, { part: 'closing_survey' })).toContain('The closing survey was started and stopped before it was finished');
+		// stopped between the climb and the first frame of the survey: nothing of it was driven
+		expect(stop('closing_survey')).toContain('nothing was playing when it was stopped');
+		expect(stop('closing_survey')).not.toContain('started and stopped');
 		expect(stop('closing_survey', 1)).toContain('stopped after one closing survey, which did not match the opening one');
 		expect(stop('closing_survey', 3)).toContain('stopped after 3 closing surveys, none of which matched the opening one');
 		for (const n of [0, 1, 3]) expect(stop('closing_survey', n)).not.toContain('was not played');
 		// the card gives both to the words
 		const opener = { at: () => 'idle', open: () => {}, refusal: null, busy: false } as never;
-		const now = { ...DONE, closing: null, end: { ...DONE.end!, outcome: 'operator_stop' as const, part: 'closing_survey' as const }, surveys: DONE.surveys.filter((s) => s.part !== 'closing_survey') };
+		const now = { ...DONE, closing: null, end: { ...DONE.end!, outcome: 'operator_stop' as const, part: 'closing_survey' as const, left_out: { ...ABORTED.end!.left_out!, part: 'closing_survey' as const, burst: null, asked_db: null, highest: null } }, surveys: DONE.surveys.filter((s) => s.part !== 'closing_survey') };
 		const card = (over: Partial<FinderRun>) => words(render(FinderEndCard, { props: { finder: finder({ ...now, ...over }), opener, modelOpener: opener } }).body);
 		expect(card({})).toContain('stopped before it was finished');
 		expect(card({ surveys: DONE.surveys })).toContain('did not match the opening one');

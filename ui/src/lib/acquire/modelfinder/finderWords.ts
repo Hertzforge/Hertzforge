@@ -158,16 +158,17 @@ const NO_CLOSING = { title: 'No Closing Survey', next: 'Nothing says whether the
 /** What the closing survey found, in the words of a title; null when the article reads unchanged. */
 export const closingTitle = (c: Pick<FinderClosing, 'verdict'> | null): string | null => (c ? (CLOSING_WORDS[c.verdict]?.title ?? null) : NO_CLOSING.title);
 
-/** What a stopped run says of its article: the closing surveys it finished, and whether one was playing. */
-export function stopSaid(part: FinderPart | null | undefined, finished: number): string {
+/** What a stopped run says of its article: the closing surveys it finished, and whether one was playing (`leftOut`, what the stop broke off). */
+export function stopSaid(part: FinderPart | null | undefined, finished: number, leftOut: FinderPart | null = null): string {
 	if (finished > 0) return `It was stopped after ${finished === 1 ? 'one closing survey, which did not match the opening one' : `${finished} closing surveys, none of which matched the opening one`}. The article was not found back: let it rest, and look at it and its mounting first.`;
+	if (part === 'closing_survey' && leftOut !== part) return 'The run had come to its closing survey and nothing was playing when it was stopped, so nothing says whether the article changed.';
 	if (part === 'closing_survey') return 'The closing survey was started and stopped before it was finished, so nothing says whether the article changed.';
 	return 'The closing survey was not played, so nothing says whether the article changed.';
 }
 
 /** How a run ended and what to do next, in plain words. A plain "Completed" is a run no person let past a hold and whose article read unchanged at the end. */
 export function endWords(
-	end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'> & { part?: FinderPart | null },
+	end: Pick<NonNullable<FinderRun['end']>, 'outcome' | 'reason'> & { part?: FinderPart | null; left_out?: Pick<FinderLeftOut, 'part'> | null },
 	released: Pick<FinderRelease, 'hold' | 'action'>[],
 	progress: Pick<FinderRun['progress'], 'levels_done' | 'levels_planned'> | undefined,
 	closing: Pick<FinderClosing, 'verdict'> | null,
@@ -179,7 +180,7 @@ export function endWords(
 	if (end.reason === 'control_gauge' && end.outcome === 'climb_ended') named = CONTROL_GAUGE_FELL;
 	if (named && end.reason === 'record_incomplete' && end.outcome !== 'failed') named = { title: `${FINDER_OUTCOME_WORDS[end.outcome]}, and the Run's Folder Is Not Complete`, next: named.next };
 	let said = named ?? short ?? { title: FINDER_OUTCOME_WORDS[end.outcome] ?? end.outcome, next: NEXT_WORDS[end.outcome] ?? '' };
-	if (end.outcome === 'operator_stop') said = { ...said, next: `${said.next} ${stopSaid(end.part, surveys.filter((s) => s.part === 'closing_survey').length)}` };
+	if (end.outcome === 'operator_stop') said = { ...said, next: `${said.next} ${stopSaid(end.part, surveys.filter((s) => s.part === 'closing_survey').length, end.left_out?.part)}` };
 	const back = closing ? CLOSING_WORDS[closing.verdict] : end.outcome === 'completed' ? NO_CLOSING : null;
 	// One that an earlier run left says nothing of this one.
 	const past = released.filter((r) => r.action === 'continue' && r.hold !== 'earlier_hold');
