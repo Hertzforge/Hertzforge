@@ -623,3 +623,64 @@ async fn a_person_surveys_a_finished_run_again() {
     assert_events(&b, &schema);
     record_log(&again).await;
 }
+
+/// The samples of a stream of the record, a frame of `width` after another.
+fn stream(folder: &std::path::Path, name: &str, width: usize) -> Vec<Vec<f32>> {
+    let bytes = std::fs::read(folder.join(format!("streams/{name}/telemetry.f32"))).unwrap();
+    let all: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(all.len() % width, 0, "{name}");
+    (0..width)
+        .map(|c| all.iter().skip(c).step_by(width).copied().collect())
+        .collect()
+}
+
+/// The delay at which `heard` follows `driven` most closely, in frames.
+fn delay(driven: &[f32], heard: &[f32], most: usize) -> usize {
+    let at = |lag: usize| -> f64 {
+        let pairs = driven.iter().zip(&heard[lag..]);
+        pairs.map(|(d, h)| f64::from(*d) * f64::from(*h)).sum()
+    };
+    (0..most)
+        .max_by(|a, b| at(*a).abs().total_cmp(&at(*b).abs()))
+        .unwrap()
+}
+
+/// `streams/drives` is frame for frame with `streams/inputs` (`docs/run-folder.md`): the
+/// drives stop between the parts of a run, and what is played after a stop is still found
+/// at its own frame of the inputs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_drives_line_up_with_the_inputs_after_every_stop() {
+    let (plant, rows, config) = two_modes();
+    let mut b = Bench::on("line-up", &plant, rows, 0.0, LONG).await;
+    b.person
+        .ok("model_finder.configure", json!({"config": config}))
+        .await;
+    b.started().await;
+    let end = b.until("the end", |s| s["state"] == "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    record_log(&end).await;
+    let dir = folder(&end);
+    let inputs = stream(&dir, "inputs", 2);
+    let drive = stream(&dir, "drives", 1).remove(0);
+
+    // The delay from the drive to the response in the opening survey and in the closing one,
+    // which play the same shape at the same level, with every stop of the run between them.
+    let window = 8192;
+    let from = drive.iter().position(|v| *v != 0.0).unwrap();
+    let to = drive.iter().rposition(|v| *v != 0.0).unwrap() - 2 * window;
+    let at = |i: usize| delay(&drive[i..i + window], &inputs[0][i..], 2048);
+    let (opening, closing) = (at(from), at(to));
+    assert!(opening.abs_diff(closing) <= 1, "{opening} then {closing}");
+
+    assert_eq!(drive.len(), inputs[0].len());
+    for s in ["inputs", "drives"] {
+        let said = std::fs::read(dir.join(format!("streams/{s}/stream.json"))).unwrap();
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(said["frames"], drive.len(), "{s}: {said}");
+    }
+}
