@@ -1171,7 +1171,7 @@ mod tests {
     /// The run-level and person-only methods that start no drive and raise none, each
     /// with why. A method of those classes is here, in [`crate::server::DRIVE_METHODS`],
     /// or refused by name as not built.
-    const DRIVES_NOTHING: [(&str, &str); 28] = [
+    const DRIVES_NOTHING: [(&str, &str); 36] = [
         ("station.select", "names the station; nothing plays"),
         ("channels.apply", "sets the channel table while idle"),
         ("mimo_random.iterate_prediction", "computes at a hold"),
@@ -1205,6 +1205,23 @@ mod tests {
             "sequence.start",
             "each run it makes starts by its own module's methods",
         ),
+        ("series.build", "writes a series to be read and signed"),
+        ("series.load", "reads a series to be signed"),
+        (
+            "series.sign",
+            "each run it lets begin starts by its own module's methods",
+        ),
+        ("series.decline", "no signature, and nothing goes on"),
+        ("series.unload", "puts a series down"),
+        (
+            "series.start",
+            "each run it makes starts by its own module's methods",
+        ),
+        (
+            "series.release",
+            "a step it lets go on drives by its own module's methods",
+        ),
+        ("series.put_aside", "answers a proposal; the stop stays"),
         ("instrument.action", "commands an instrument, not a drive"),
         ("calibrate.limits", "states a device's limits"),
         ("calibrate.review", "judges the corrections proposed"),
