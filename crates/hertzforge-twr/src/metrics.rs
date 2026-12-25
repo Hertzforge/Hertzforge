@@ -3,16 +3,12 @@
 //! # The metrics
 //!
 //! - `rms_error_pct = 100 * ||e - mean(e)||_2 / ||r_L - mean(r_L)||_2` with
-//!   `e = y - r_L` (relative L2 error; the primary gate).
+//!   `e = y - r_L`, over the padded window (relative L2 error; the primary
+//!   gate). Both records live on the same grid, so residual ring-down in the
+//!   pads counts as REAL error.
 //! - `peak_error_pct = 100 * max|e - mean(e)| / peak|r_L - mean(r_L)|`.
 //!
-//! Both are taken from the section's start to the window's end. Residual ring-down
-//! in the lead-out counts as REAL error: this play's drive made it. The lead-in does
-//! not count: the target is zero there, and what the structure does is ring down from
-//! the drive before this play (the identification's, on the first one), so the error
-//! would say how the last drive ended and not how good this one is.
-//!
-//! Both are taken about the mean of that span, the 0 Hz bin of the error and of
+//! Both are taken about the record's mean, the 0 Hz bin of the error and of
 //! the target. A constant on the measured response is the input chain's (a
 //! DC-coupled channel's offset, measured at 0.7 mV on an NI loopback), not the
 //! plant's motion: a shaker cannot hold a constant acceleration over a record,
@@ -57,7 +53,7 @@ pub struct ErrorMetrics {
 
 impl ErrorMetrics {
     /// Compute the metrics for one play. `target` / `achieved` are the padded
-    /// time windows, whose section starts at `lead`; `r` / `y` their half-spectra; `mask` the law's trust mask.
+    /// time windows; `r` / `y` their half-spectra; `mask` the law's trust mask.
     pub fn compute(
         target: &[f64],
         achieved: &[f64],
@@ -65,11 +61,8 @@ impl ErrorMetrics {
         r: &[Cplx],
         y: &[Cplx],
         mask: &[bool],
-        lead: usize,
     ) -> ErrorMetrics {
         assert_eq!(target.len(), achieved.len());
-        let response_rms = hertzforge_dsp::stats::rms(achieved);
-        let (target, achieved) = (&target[lead..], &achieved[lead..]);
         // The 0 Hz bin of the error and of the target (the module docs say
         // why neither is judged).
         let n = target.len().max(1) as f64;
@@ -84,6 +77,7 @@ impl ErrorMetrics {
         let mut ref2 = 0.0f64;
         let mut err_pk = 0.0f64;
         let mut ref_pk = 0.0f64;
+        let mut resp2 = 0.0f64;
         for (&t, &a) in target.iter().zip(achieved.iter()) {
             let e = (a - t) - e_mean;
             let tc = t - t_mean;
@@ -91,6 +85,7 @@ impl ErrorMetrics {
             ref2 += tc * tc;
             err_pk = err_pk.max(e.abs());
             ref_pk = ref_pk.max(tc.abs());
+            resp2 += a * a;
         }
         let rms_error_pct = if ref2 > 0.0 {
             100.0 * (err2 / ref2).sqrt()
@@ -130,7 +125,7 @@ impl ErrorMetrics {
             } else {
                 0.0
             },
-            response_rms,
+            response_rms: (resp2 / target.len().max(1) as f64).sqrt(),
             drive_rms: hertzforge_dsp::stats::rms(drive),
         }
     }
@@ -229,7 +224,7 @@ mod tests {
         let t = vec![1.0, 0.0, -1.0, 0.0];
         let a = vec![1.1, 0.0, -1.0, 0.0];
         let d = vec![0.5; 4];
-        let m = ErrorMetrics::compute(&t, &a, &d, &[], &[], &[], 0);
+        let m = ErrorMetrics::compute(&t, &a, &d, &[], &[], &[]);
         // The error's mean is 0.025 (the target's is 0), so about it the
         // error is [0.075, -0.025, -0.025, -0.025]: ||e|| = sqrt(0.0075),
         // ||t|| = sqrt(2) -> 6.1237244%, and the peak 0.075 of 1 -> 7.5%.
@@ -250,7 +245,7 @@ mod tests {
             .collect();
         let d = vec![0.0; n];
         let shifted: Vec<f64> = t.iter().map(|v| v + 0.2).collect();
-        let m = ErrorMetrics::compute(&t, &shifted, &d, &[], &[], &[], 0);
+        let m = ErrorMetrics::compute(&t, &shifted, &d, &[], &[], &[]);
         assert!(m.rms_error_pct.abs() < 1e-9, "{m:?}");
         assert!(m.peak_error_pct.abs() < 1e-9, "{m:?}");
 
@@ -262,8 +257,8 @@ mod tests {
             .map(|(i, v)| v + 0.1 * (std::f64::consts::TAU * 24.0 * i as f64 / n as f64).sin())
             .collect();
         let both: Vec<f64> = wrong.iter().map(|v| v + 0.2).collect();
-        let a = ErrorMetrics::compute(&t, &wrong, &d, &[], &[], &[], 0);
-        let b = ErrorMetrics::compute(&t, &both, &d, &[], &[], &[], 0);
+        let a = ErrorMetrics::compute(&t, &wrong, &d, &[], &[], &[]);
+        let b = ErrorMetrics::compute(&t, &both, &d, &[], &[], &[]);
         assert!((a.rms_error_pct - 10.0).abs() < 1e-9, "{a:?}");
         assert!(
             (b.rms_error_pct - a.rms_error_pct).abs() < 1e-9,
@@ -275,33 +270,6 @@ mod tests {
         );
     }
 
-    /// What the structure does before the section starts is the drive before's; the
-    /// same motion after it is this play's.
-    #[test]
-    fn a_ring_in_the_lead_in_is_not_error_and_one_in_the_lead_out_is() {
-        let (n, lead) = (1024, 256);
-        let mut t = vec![0.0; n];
-        for (i, v) in t[lead..768].iter_mut().enumerate() {
-            *v = (std::f64::consts::TAU * i as f64 / 32.0).sin();
-        }
-        let ring = |from: usize| {
-            let mut a = t.clone();
-            for (i, v) in a[from..from + 256].iter_mut().enumerate() {
-                *v += 0.5 * (std::f64::consts::TAU * i as f64 / 32.0).sin();
-            }
-            ErrorMetrics::compute(&t, &a, &a, &[], &[], &[], lead)
-        };
-        let (before, after) = (ring(0), ring(768));
-        assert!(before.rms_error_pct.abs() < 1e-9, "{before:?}");
-        assert!(before.peak_error_pct.abs() < 1e-9, "{before:?}");
-        // Half the amplitude over half the length.
-        assert!(
-            (after.rms_error_pct - 100.0 * 0.125f64.sqrt()).abs() < 1e-6,
-            "{after:?}"
-        );
-        assert!((before.response_rms - after.response_rms).abs() < 1e-9);
-    }
-
     #[test]
     fn spectral_error_uses_masked_bins_and_clamps() {
         let t = vec![0.0; 4];
@@ -311,7 +279,7 @@ mod tests {
         let y = vec![(2.0, 0.0), (0.0, 0.0), (1.0, 0.0)];
         // Mask only bins 0 and 1: |6.02| dB and the 60 dB clamp -> mean 33.01.
         let mask = vec![true, true, false];
-        let m = ErrorMetrics::compute(&t, &a, &d, &r, &y, &mask, 0);
+        let m = ErrorMetrics::compute(&t, &a, &d, &r, &y, &mask);
         let expect = (20.0 * 2f64.log10() + 60.0) / 2.0;
         assert!((m.spectral_error_db - expect).abs() < 1e-9);
     }

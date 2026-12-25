@@ -30,10 +30,10 @@ impl Outcome {
         self.plays[k]["rms_error_pct"].as_f64().unwrap()
     }
 
-    /// The first drive and the plays are those of a run that identified for itself, the
-    /// first play included: the lead before the record, where the structure still rings
-    /// from the excitation, is in no play's error. What still rings when the record
-    /// starts is in the first play's, so its bound is wider.
+    /// The first drive and the plays are those of a run that identified for itself. The
+    /// first play's error is only gated: it takes in the lead before the record, where
+    /// the structure still rings from the excitation, so it says more of that than of
+    /// the drive.
     fn is_as_good_as(&self, scratch: &Outcome) {
         let ratio = self.seed_vpk / scratch.seed_vpk;
         assert!(
@@ -41,13 +41,8 @@ impl Outcome {
             "the first drive is {ratio} of it"
         );
         assert_eq!(self.plays.len(), scratch.plays.len());
-        for k in 0..self.plays.len() {
-            let (own, model) = (scratch.pct(k), self.pct(k));
-            let bound = if k == 0 { 1.0 } else { 0.2 };
-            assert!(
-                (model - own).abs() < bound,
-                "play {k}: {model} %, not {own} %"
-            );
+        for k in 1..self.plays.len() {
+            assert!((self.pct(k) - scratch.pct(k)).abs() < 0.2, "play {k}");
         }
         assert!(self.plays.iter().all(|p| p["gated"] == true));
     }

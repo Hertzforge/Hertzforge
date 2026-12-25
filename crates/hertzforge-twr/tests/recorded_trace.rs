@@ -55,11 +55,6 @@
 //! points in the sign flip's last diverging play), and the clip fixture's
 //! clipped counts by one to three samples. Every gate, state, level, iteration
 //! and end held, and both trips are of the same kind at the same play.
-//!
-//! Re-recorded when the rms and peak errors came to leave out the lead-in: only the
-//! plays' `rms_pct` and `peak_pct` and the trips' `error_pct` moved (at most 0.095 and
-//! 0.020 points, and 0.0064), and every drive hash, gate, clamp, clip, state, level and
-//! end held.
 
 mod common;
 

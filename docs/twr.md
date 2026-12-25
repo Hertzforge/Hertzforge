@@ -118,7 +118,7 @@ serves between two tests of a series, and what only a person may do are Random's
 
 | Mode | What the Test Does |
 |---|---|
-| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run: the run's page says so. |
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used, and a changed article does not hold the run: the run's page says so. One gauge that disagrees by itself does, before the first play, until a person goes on with a name and a reason. |
 | Step | Makes the first drive from the model in place of the identification: the reference through the model's inverse, on the lines the model trusts. The plays, the corrections, the gate and the level schedule are the test's own. |
 
 **Compare is what a load gets when it names no mode**, because the check burst takes longer than the
@@ -187,12 +187,13 @@ check after the test before, and it is spent either way.
 
 | Start | To First Play, With the Burst | Without It | First Drive, Peak | First Play, -12 dB | Second Play, -6 dB | First Play at Full Level |
 |---|---|---|---|---|---|---|
-| From scratch | 4.25 s | 4.25 s | 0.111 V | 2.07 % | 1.37 % | 1.35 % |
-| Step | 53.75 s | 1.00 s | 0.111 V | 1.51 % | 1.39 % | 1.36 % |
+| From scratch | 4.25 s | 4.25 s | 0.111 V | 5.72 % | 1.44 % | 1.42 % |
+| Step | 53.75 s | 1.00 s | 0.111 V | 1.62 % | 1.46 % | 1.42 % |
 
-The percentages are each play's rms error. The drive is as good as an identification's here, not
-better: the difference on the first play is the structure still ringing, as the reference starts, from
-the excitation that came before.
+The percentages are each play's rms error, read by the test's own gate in both. The drive is as good
+as an identification's here, not better: the gate reads the whole record with its quiet lead-in, and on
+the first play from scratch the structure still rings there from the identification that ended a moment
+before. A start from the model has no identification to ring from. By the second play the two agree.
 
 **A model costs a single TWR test time**, about 50 s here. What it gives is a verdict on the article
 before the test, and a first drive from a model that was checked against the structure. This is how
@@ -228,10 +229,8 @@ are the correction share, the growth limit, and a backoff for the first drive.
 
 - **The gate:** a play at or under this rms error meets the gate at its level. **Correction plays
   at one level** is how many a level may take without meeting it before the gate-fail policy
-  applies. The rms error compares the response with the target from the start of the reference to the
-  end of the record, about their means: a constant offset on the control input, as a DC-coupled
-  channel carries, is not counted. The quiet lead-in is not counted either, since the structure is
-  still ringing there from the drive before; what rings on after the reference is.
+  applies. The rms error compares the response with the target over the whole record, about their
+  means: a constant offset on the control input, as a DC-coupled channel carries, is not counted.
 - **What it trusts:** the correction band (inside the identification band); the coherence floor,
   under which a bin is not trusted; the inverse floor, a share of the peak gain that keeps the
   inverse from growing where the system barely answers; the reference floor, under which a bin of
