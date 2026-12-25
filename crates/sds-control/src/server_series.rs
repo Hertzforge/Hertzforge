@@ -1380,7 +1380,7 @@ impl Service {
             l.map(|l| l.record.clone())
         };
         let opened = read(move || {
-            let mine = mine.map(|r| lock(&r).in_use());
+            let mine = mine.and_then(|r| lock(&r).in_use());
             SeriesRecord::open(&folder, mine)
         })
         .await

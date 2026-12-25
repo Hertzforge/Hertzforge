@@ -10,9 +10,9 @@ use crate::series::Runner;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{File, TryLockError};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The record's own format, in its first line.
 pub const FORMAT: &str = "hertzforge-series-record/1";
@@ -47,30 +47,62 @@ fn unreadable(path: &Path, e: impl std::fmt::Display) -> Unreadable {
     }
 }
 
+/// The lock on a series' folder; None on a disk that takes no locks.
+type Lock = Option<Arc<File>>;
+
 /// That a service has a series loaded, for as long as this is kept.
 #[derive(Debug, Clone)]
-pub struct InUse(
-    /// None on a disk that takes no locks.
-    #[allow(dead_code)]
-    Option<Arc<File>>,
-);
+pub struct InUse {
+    lock: Lock,
+    /// The record, open for as long as the series is loaded and read and written through this
+    /// alone. On Windows nobody else can write to it, take its place or shut this service out of
+    /// it meanwhile. One at a time has it, since a read and a write share its place in the file.
+    record: Arc<Mutex<File>>,
+}
 
 impl InUse {
-    /// Take the series in `folder` for this service.
+    /// Take the series in `folder`, which has a record, for this service.
     fn take(folder: &Path) -> Result<InUse, Unreadable> {
+        InUse::with(InUse::lock(folder)?, folder, false)
+    }
+
+    /// The record in `folder`, a `new` one or the one there, beside the lock on the folder.
+    fn with(lock: Lock, folder: &Path, new: bool) -> Result<InUse, Unreadable> {
+        let path = folder.join(RECORD);
+        let mut open = File::options();
+        open.read(true).write(true).create_new(new);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            open.share_mode(FILE_SHARE_READ);
+        }
+        let file = free(&path, || open.open(&path)).map_err(|e| Unreadable {
+            reason: "record_unreadable",
+            message: format!("{} cannot be opened to go on with: {e}.", path.display()),
+        })?;
+        let record = Arc::new(Mutex::new(file));
+        Ok(InUse { lock, record })
+    }
+
+    fn record(&self) -> MutexGuard<'_, File> {
+        self.record.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock(folder: &Path) -> Result<Lock, Unreadable> {
         let path = folder.join(IN_USE);
         let mut open = File::options();
         open.create(true).truncate(false).write(true);
         let file = free(&path, || open.open(&path)).map_err(|e| unreadable(&path, e))?;
         match file.try_lock() {
-            Ok(()) => Ok(InUse(Some(Arc::new(file)))),
+            Ok(()) => Ok(Some(Arc::new(file))),
             Err(TryLockError::WouldBlock) => Err(Unreadable {
                 reason: "series_in_use",
                 message: "Another control service has this series loaded. Put it down there, or \
                           stop that service, before taking it up here."
                     .to_owned(),
             }),
-            Err(TryLockError::Error(_)) => Ok(InUse(None)),
+            Err(TryLockError::Error(_)) => Ok(None),
         }
     }
 }
@@ -79,7 +111,8 @@ impl InUse {
 #[derive(Debug)]
 pub struct SeriesRecord {
     folder: PathBuf,
-    in_use: InUse,
+    /// None when the folder was only looked at.
+    in_use: Option<InUse>,
     /// The lines last tried, written or not.
     tried: String,
     /// The lines written, and the bytes they take.
@@ -142,6 +175,34 @@ pub fn read_json(path: &Path) -> Result<Value, String> {
     settled(v).map_err(words)
 }
 
+/// The bytes of the open record `file`, from its start.
+fn whole(file: &mut File) -> std::io::Result<Vec<u8>> {
+    let mut held = Vec::new();
+    file.rewind()?;
+    file.read_to_end(&mut held)?;
+    Ok(held)
+}
+
+/// Whether `path` still leads to the open `file`. One that was removed, or that another file took
+/// the place of, would take lines that nobody can read.
+#[cfg(unix)]
+fn still_at(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let there = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let ours = file.metadata()?;
+    Ok((ours.dev(), ours.ino()) == (there.dev(), there.ino()))
+}
+
+/// On Windows an open record cannot be removed, renamed or replaced.
+#[cfg(not(unix))]
+fn still_at(_: &File, _: &Path) -> std::io::Result<bool> {
+    Ok(true)
+}
+
 fn write_through(path: &Path, text: &str) -> std::io::Result<()> {
     let mut f = free(path, || File::create(path))?;
     f.write_all(text.as_bytes())?;
@@ -179,12 +240,13 @@ impl SeriesRecord {
                 Err(e) => return Err(words(e)),
             }
         };
-        let started = InUse::take(&folder)
+        let started = InUse::lock(&folder)
             .map_err(|e| e.message)
-            .and_then(|in_use| {
+            .and_then(|lock| {
                 let given = runner.given().raw.to_string();
                 write_through(&folder.join(GIVEN), &given).map_err(words)?;
-                let mut record = SeriesRecord::empty(folder.clone(), in_use);
+                let in_use = InUse::with(lock, &folder, true).map_err(|e| e.message)?;
+                let mut record = SeriesRecord::empty(folder.clone(), Some(in_use));
                 let data = json!({"format": FORMAT, "name": runner.given().name, "source": "SIM",
                                   "digest": crate::series::signing::series_digest(runner.given()),
                                   "prepared": prepared.display().to_string()});
@@ -198,7 +260,7 @@ impl SeriesRecord {
         started
     }
 
-    fn empty(folder: PathBuf, in_use: InUse) -> SeriesRecord {
+    fn empty(folder: PathBuf, in_use: Option<InUse>) -> SeriesRecord {
         SeriesRecord {
             folder,
             in_use,
@@ -213,7 +275,7 @@ impl SeriesRecord {
     }
 
     /// This service's hold on the series, for taking the same one up again.
-    pub fn in_use(&self) -> InUse {
+    pub fn in_use(&self) -> Option<InUse> {
         self.in_use.clone()
     }
 
@@ -269,13 +331,16 @@ impl SeriesRecord {
     /// Whether the file holds what was written to it and nothing of anybody else: a line added
     /// to another record would hide that it was changed. `true` when this service's last write
     /// was cut short and left something behind.
-    fn untouched(&self, path: &Path) -> Result<bool, String> {
-        let held = match free(path, || std::fs::read(path)) {
-            Ok(b) => b,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            // Not read is not changed.
-            Err(e) => return Err(e.to_string()),
-        };
+    fn untouched(&self, file: &mut File) -> Result<bool, String> {
+        // Not read is not changed.
+        let read = still_at(file, &self.folder.join(RECORD)).and_then(|there| {
+            if there {
+                whole(file)
+            } else {
+                Ok(Vec::new())
+            }
+        });
+        let held = read.map_err(|e| e.to_string())?;
         let mine = usize::try_from(self.bytes)
             .ok()
             .and_then(|n| held.split_at_checked(n))
@@ -295,7 +360,11 @@ impl SeriesRecord {
     fn add(&mut self, new: &[(&str, Value)], at_unix: f64) -> Result<(), String> {
         let path = self.folder.join(RECORD);
         let words = |e: String| format!("{}: {e}", path.display());
-        let cut_short = self.untouched(&path).map_err(words)?;
+        let Some(in_use) = self.in_use.clone() else {
+            return Err(words("the series was only looked at".to_owned()));
+        };
+        let mut file = in_use.record();
+        let cut_short = self.untouched(&mut file).map_err(words)?;
         let (mut last, mut text) = (self.last.clone(), String::new());
         for (n, (kind, data)) in (self.lines + 1..).zip(new) {
             let body = json!({"n": n, "at_unix": at_unix, "kind": kind, "data": data,
@@ -305,15 +374,13 @@ impl SeriesRecord {
             text += &format!("{},\"sha256\":\"{last}\"}}\n", &body[..body.len() - 1]);
         }
         self.tried.clone_from(&text);
-        let write = || -> std::io::Result<()> {
+        let mut write = || -> std::io::Result<()> {
             if cut_short {
-                let mut open = File::options();
-                free(&path, || open.write(true).open(&path))?.set_len(self.bytes)?;
+                file.set_len(self.bytes)?;
             }
-            let mut open = File::options();
-            let mut f = free(&path, || open.create(true).append(true).open(&path))?;
-            f.write_all(text.as_bytes())?;
-            f.sync_data()
+            file.seek(SeekFrom::Start(self.bytes))?;
+            file.write_all(text.as_bytes())?;
+            file.sync_data()
         };
         write().map_err(|e| words(e.to_string()))?;
         self.whole.update(text.as_bytes());
@@ -326,22 +393,39 @@ impl SeriesRecord {
     /// What a series' folder holds, only to look at it: nothing is written, and a service that
     /// has the series loaded keeps it.
     pub fn look(folder: &Path) -> Result<Opened, Unreadable> {
-        SeriesRecord::open(folder, Some(InUse(None)))
+        let path = SeriesRecord::path(folder)?;
+        let held = free(&path, || std::fs::read(&path)).map_err(|e| unreadable(&path, e))?;
+        SeriesRecord::read(folder, None, held)
+    }
+
+    /// The record in `folder`, which has one.
+    fn path(folder: &Path) -> Result<PathBuf, Unreadable> {
+        let path = folder.join(RECORD);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(unreadable(&path, "it is not there"))
+        }
     }
 
     /// Read a series' folder and check every line and the state it names. `mine` is this
     /// service's own hold on it, when it has the series loaded already.
     pub fn open(folder: &Path, mine: Option<InUse>) -> Result<Opened, Unreadable> {
-        let path = folder.join(RECORD);
-        if !path.is_file() {
-            return Err(unreadable(&path, "it is not there"));
-        }
+        let path = SeriesRecord::path(folder)?;
+        let cannot = |e| unreadable(&path, e);
         let in_use = match mine {
-            Some(m) => m,
+            Some(m) if still_at(&m.record(), &path).map_err(cannot)? => m,
+            Some(m) => InUse::with(m.lock, folder, false)?,
             None => InUse::take(folder)?,
         };
-        let text =
-            free(&path, || std::fs::read_to_string(&path)).map_err(|e| unreadable(&path, e))?;
+        let held = whole(&mut in_use.record()).map_err(cannot)?;
+        SeriesRecord::read(folder, Some(in_use), held)
+    }
+
+    /// Check every line of the record that `held` is, and the state it names.
+    fn read(folder: &Path, in_use: Option<InUse>, held: Vec<u8>) -> Result<Opened, Unreadable> {
+        let path = folder.join(RECORD);
+        let text = String::from_utf8(held).map_err(|e| unreadable(&path, e))?;
         let mut record = SeriesRecord::empty(folder.to_path_buf(), in_use);
         let mut prepared = None;
         let mut state = None;
@@ -472,8 +556,8 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         std::fs::remove_dir_all(&folder).ok();
         std::fs::create_dir_all(&folder).unwrap();
-        let in_use = InUse::take(&folder).unwrap();
-        let mut r = SeriesRecord::empty(folder, in_use);
+        let in_use = InUse::with(InUse::lock(&folder).unwrap(), &folder, true).unwrap();
+        let mut r = SeriesRecord::empty(folder, Some(in_use));
         line(&mut r).unwrap();
         r
     }
@@ -487,31 +571,67 @@ mod tests {
         text.lines().count()
     }
 
-    /// The system's own reason is said, nothing is written, and the next save goes on from there.
+    /// A program that would hold the record from being opened again stops no series that is loaded:
+    /// it is not opened again.
     #[test]
-    fn a_record_another_program_holds_is_refused_at_once_with_the_systems_reason() {
+    fn a_loaded_series_is_written_whoever_would_hold_its_record() {
         let mut r = record("held");
         let path = r.folder.join(RECORD);
         hold(&path, u32::MAX);
-        let e = line(&mut r).unwrap_err();
-        assert!(e.contains("os error 32") && !e.contains("changed"), "{e}");
+        line(&mut r).unwrap();
+        assert_eq!(left(&path), u32::MAX, "it was opened again");
+        assert_eq!(lines(&r), 2);
+        std::fs::remove_dir_all(&r.folder).ok();
+    }
+
+    /// One held as the series is taken up is refused at once, in the system's own words and not as
+    /// one that was changed. Nothing of the series is kept from the next try.
+    #[test]
+    fn a_record_another_program_holds_is_refused_at_once_with_the_systems_reason() {
+        let r = record("held-first");
+        let (folder, path) = (r.folder.clone(), r.folder.join(RECORD));
+        drop(r);
+        hold(&path, u32::MAX);
+        let e = InUse::take(&folder).unwrap_err();
+        assert_eq!(e.reason, "record_unreadable");
+        assert!(e.message.contains("os error 32"), "{}", e.message);
         assert_eq!(left(&path), u32::MAX - 1, "it was tried once");
         hold(&path, 0);
-        assert_eq!(lines(&r), 1, "nothing was written");
+        InUse::take(&folder).unwrap();
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A record nobody can get at is not one that was changed.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_that_cannot_be_read_is_not_called_changed() {
+        let mut r = record("unread");
+        let aside = r.folder.with_extension("aside");
+        std::fs::rename(&r.folder, &aside).unwrap();
+        std::os::unix::fs::symlink(&r.folder, &r.folder).unwrap();
+        let e = line(&mut r).unwrap_err();
+        std::fs::remove_file(&r.folder).unwrap();
+        assert!(!e.contains("changed"), "{e}");
+        std::fs::rename(&aside, &r.folder).unwrap();
         line(&mut r).unwrap();
         assert_eq!(lines(&r), 2);
         std::fs::remove_dir_all(&r.folder).ok();
     }
 
+    /// An open file that was removed or replaced still takes lines, which nobody would read.
+    #[cfg(unix)]
     #[test]
-    fn a_record_that_cannot_be_read_is_not_called_changed() {
-        // A folder in the record's place cannot be read as a file on any system.
-        let mut r = record("unread");
+    fn a_record_that_was_replaced_takes_no_line() {
+        let mut r = record("replaced");
         let path = r.folder.join(RECORD);
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
+        let copy = r.folder.join("copy");
+        std::fs::copy(&path, &copy).unwrap();
+        std::fs::rename(&copy, &path).unwrap();
         let e = line(&mut r).unwrap_err();
-        assert!(!e.contains("changed"), "{e}");
+        assert!(e.contains("changed or removed"), "{e}");
+        assert_eq!(lines(&r), 1);
+        std::fs::remove_file(&path).unwrap();
+        assert!(line(&mut r).is_err());
         std::fs::remove_dir_all(&r.folder).ok();
     }
 
@@ -522,7 +642,14 @@ mod tests {
         let mut r = record("longer");
         let path = r.folder.join(RECORD);
         let mine = std::fs::read_to_string(&path).unwrap();
-        let more = |t: &str| std::fs::write(&path, format!("{mine}{t}")).unwrap();
+        // Through the open file: on Windows nobody else can write to it.
+        let file = r.in_use().unwrap();
+        let more = |t: &str| {
+            let mut file = file.record();
+            file.set_len(0).unwrap();
+            file.rewind().unwrap();
+            file.write_all(format!("{mine}{t}").as_bytes()).unwrap();
+        };
         for theirs in ["{\"n\":2}\n", "{\"n\":2", "\n"] {
             more(theirs);
             let e = line(&mut r).unwrap_err();
@@ -535,7 +662,7 @@ mod tests {
         r.tried = "{\"n\":2, a whole line}\n".to_owned();
         for part in [5, r.tried.len()] {
             more(&r.tried[..part]);
-            assert_eq!(r.untouched(&path), Ok(true));
+            assert_eq!(r.untouched(&mut file.record()), Ok(true));
         }
         line(&mut r).unwrap();
         assert_eq!(lines(&r), 2);
@@ -559,35 +686,45 @@ mod tests {
     }
 
     /// The same with a file really held: open for reading and shared with readers only, as a
-    /// copy made by the system has it.
+    /// copy made by the system has it. A series that is loaded cannot be held so, nor its record
+    /// changed or taken away, and everybody may read it.
     #[cfg(windows)]
     #[test]
-    fn a_record_a_copy_holds_on_windows_is_refused() {
+    fn a_loaded_series_keeps_its_record_from_a_copy_on_windows() {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
         let mut r = record("copied");
         let path = r.folder.join(RECORD);
         let hold_file = |path: &Path| {
             let mut o = std::fs::OpenOptions::new();
-            o.read(true).share_mode(FILE_SHARE_READ).open(path).unwrap()
+            o.read(true).share_mode(FILE_SHARE_READ).open(path)
         };
-        let hold = || hold_file(&path);
-        let file = hold();
-        let e = line(&mut r).unwrap_err();
-        assert!(e.contains("os error 32"), "{e}");
-        drop(file);
+        assert_eq!(hold_file(&path).unwrap_err().raw_os_error(), Some(32));
+        assert!(std::fs::write(&path, "").is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+        assert!(std::fs::rename(&path, r.folder.join("other")).is_err());
         line(&mut r).unwrap();
         assert_eq!(lines(&r), 2);
 
+        // Held before the series is taken up, it refuses that.
+        let folder = r.folder.clone();
+        drop(r);
+        let file = hold_file(&path).unwrap();
+        let e = InUse::take(&folder).unwrap_err();
+        assert_eq!(e.reason, "record_unreadable");
+        assert!(e.message.contains("os error 32"), "{}", e.message);
+        drop(file);
+        InUse::take(&folder).unwrap();
+
         // The same for a state file, which a save tried again writes over.
-        let state = r.folder.join("state-4.json");
+        let state = folder.join("state-4.json");
         std::fs::write(&state, "{").unwrap();
-        let file = hold_file(&state);
+        let file = hold_file(&state).unwrap();
         let e = write_through(&state, "{}").unwrap_err();
         assert_eq!(e.raw_os_error(), Some(32));
         drop(file);
         write_through(&state, "{}").unwrap();
         assert_eq!(std::fs::read_to_string(&state).unwrap(), "{}");
-        std::fs::remove_dir_all(&r.folder).ok();
+        std::fs::remove_dir_all(&folder).ok();
     }
 }

@@ -3426,6 +3426,10 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     let path = folder.join(RECORD);
     let whole = std::fs::read_to_string(&path).unwrap();
     let reason = || SeriesRecord::look(&folder).map(|_| ()).unwrap_err().reason;
+    // One that is loaded is not taken up a second time, and is once it is let go.
+    let e = SeriesRecord::open(&folder, None).map(|_| ()).unwrap_err();
+    assert_eq!(e.reason, "series_in_use", "{}", e.message);
+    drop(kept);
 
     // Any line changed, taken out or put in another order.
     let lines: Vec<&str> = whole.lines().collect();
@@ -3463,10 +3467,6 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
 
     // A line cut short as the service stopped is no edit, and the next takes its place.
     std::fs::write(&path, format!("{whole}{{\"at_unix\":")).unwrap();
-    // One that is loaded is not taken up a second time, and is once it is let go.
-    let e = SeriesRecord::open(&folder, None).map(|_| ()).unwrap_err();
-    assert_eq!(e.reason, "series_in_use", "{}", e.message);
-    drop(kept);
     let mut opened = SeriesRecord::open(&folder, None).unwrap();
     assert_eq!(opened.state, r.save());
     assert_eq!(opened.prepared, root);
@@ -3475,6 +3475,7 @@ fn a_record_is_read_back_as_it_was_left_and_refused_when_a_line_was_changed() {
     let again = std::fs::read_to_string(&path).unwrap();
     assert!(again.starts_with(&whole) && again.lines().count() == 5);
     SeriesRecord::look(&folder).unwrap();
+    drop(opened);
 
     std::fs::write(&path, "").unwrap();
     assert_eq!(reason(), "record_unreadable");
@@ -3500,7 +3501,9 @@ fn a_series_file_that_is_not_the_records_is_found_when_it_is_taken_up() {
 }
 
 /// A record changed under a loaded series takes no more lines: one more would have made it look
-/// whole, over a file that is not.
+/// whole, over a file that is not. On Windows nobody can change one meanwhile, which
+/// `a_loaded_series_keeps_its_record_from_a_copy_on_windows` shows.
+#[cfg(not(windows))]
 #[test]
 fn a_record_changed_while_the_series_is_loaded_takes_no_more_lines() {
     let dir = scratch("changed-under");
@@ -3522,19 +3525,24 @@ fn a_record_changed_while_the_series_is_loaded_takes_no_more_lines() {
         assert!(e.contains("was changed"), "{what}: {e}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{what}");
     }
-    std::fs::remove_file(&file).unwrap();
-    assert!(record.save(&r, 3.0).is_err());
     // What a write cut short left at the end is not a change.
     std::fs::write(&file, format!("{whole}{{\"n\"")).unwrap();
     record.save(&r, 4.0).unwrap();
     let folder = record.folder().to_path_buf();
     // Read back, it is held to the same.
-    let mut again = SeriesRecord::open(&folder, Some(record.in_use()))
-        .unwrap()
-        .record;
+    let mut again = SeriesRecord::open(&folder, record.in_use()).unwrap().record;
     again.save(&r, 5.0).unwrap();
+    let now = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, &whole).unwrap();
     assert!(again.save(&r, 6.0).is_err());
+    // Removed, it takes no line, and neither does a whole one put in its place until the series
+    // is taken up from it.
+    std::fs::remove_file(&file).unwrap();
+    assert!(again.save(&r, 7.0).is_err());
+    std::fs::write(&file, &now).unwrap();
+    assert!(again.save(&r, 7.0).is_err());
+    let mut last = SeriesRecord::open(&folder, again.in_use()).unwrap().record;
+    last.save(&r, 8.0).unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
 

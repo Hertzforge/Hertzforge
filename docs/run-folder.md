@@ -237,15 +237,21 @@ series is loaded, by a create that fails when the folder is there, so no series 
 A state is saved before a step is carried out and after it answers. When it cannot be written the step
 is not carried out and the series stops. A stop is not held up by any of this: it reaches the run first.
 
-On Windows a backup or a virus scanner can keep a file from being written while it copies it. Nothing waits
-for such a file. A person's act is refused `record_not_written` with the system's own reason, and the series
-and a run it holds stay as they were; do it again once the other program has let go. A step that was due is
-not carried out, and the series stops for a person. A series taken up is refused `record_unreadable`, with
-the system's reason too.
+The service opens the record once, as it creates or takes up the series, and reads, checks and writes it
+through that until the series is put down. On Windows it lets others read the record meanwhile and nothing
+more, so a backup or a virus scanner that comes to it later cannot keep a line from being written. A program
+that reads it there has to allow that it is being written; one that insists on having the file to itself is
+turned away. One that holds the record first refuses the series, `record_unreadable`, with the system's own
+reason; take it up again once that program has let go.
+
+The state is a new file each time. When it or the record cannot be written, on a full disk for example,
+nothing is waited for: a person's act is refused `record_not_written` with the reason, and the series and a
+run it holds stay as they were. A step that was due is not carried out, and the series stops for a person.
 
 Lines are only ever added at the end. Before one is, the file must still be the one the series wrote: with one
 that was edited, shortened, removed or written to by another program meanwhile, nothing is written and nothing more is carried out. `series.load` with `resume` checks every line, each against the one before it, and the last state
-against its hash; an edited one is refused `record_altered`. A last line cut short by the service's
+against its hash; an edited one is refused `record_altered`. A record that was removed or replaced while
+the series is loaded takes no more lines, also when a whole one is put in its place: load the series again. A last line cut short by the service's
 end is dropped. The chain finds an edit, not a forger: it is not a signature, and somebody who works
 out every hash again, or puts back a whole earlier copy of the folder, is not found out.
 

@@ -1156,7 +1156,8 @@ async fn a_stop_as_the_check_is_read_does_not_hide_the_reading() {
 async fn a_release_refused_did_nothing_or_says_what_it_did() {
     let (b, mut c, _a) = held_at_a_change("order").await;
     let s = c.ok("series.status", json!({})).await;
-    let record = b.folder(&s).join("record.jsonl");
+    // The folder's files, and so the state that a save writes first. The record itself is open.
+    let record = b.folder(&s);
     let run = c.ok("mimo_random.status", json!({})).await;
     let had = entries(&mut c).await.len();
     let go = json!({"choice": "go_on", "reason": "The bolt is the new one", "operator": PERSON});
