@@ -862,6 +862,20 @@ impl Inner {
             || self.model_finder_live()
     }
 
+    /// Any run live, a calibration's included: what the computer must stay awake for.
+    #[cfg(target_os = "macos")]
+    fn anything_live(&self) -> bool {
+        self.any_live()
+            || self
+                .calibration
+                .as_ref()
+                .is_some_and(|c| c.phase().is_live())
+            || self
+                .sensor_calibration
+                .as_ref()
+                .is_some_and(|c| c.phase().is_live())
+    }
+
     fn sim_running(&self) -> bool {
         self.sim.run.as_ref().is_some_and(|r| !r.is_finished())
     }
@@ -1893,6 +1907,22 @@ impl Service {
                 svc.orphan_clock().await;
             }
         });
+        // A task of its own, off the loop thread and outside the service's lock: starting
+        // the hold starts a process.
+        #[cfg(target_os = "macos")]
+        {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                let mut awake = crate::keep_awake::KeepAwake::default();
+                let mut tick = tokio::time::interval(Duration::from_millis(100));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    let live = svc.inner.lock().await.anything_live();
+                    awake.set(live);
+                }
+            });
+        }
         if self.opts.record.notify != crate::notify::Notifier::none() {
             let svc = self.clone();
             tokio::spawn(async move {

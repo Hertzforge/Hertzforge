@@ -476,6 +476,7 @@ impl RandomService {
             self.loop_cfg.fs_hz,
             self.band.1 as f64 * self.df_hz,
             self.loop_cfg.window_len(),
+            self.held_ahead(),
             true,
         );
         let late: Vec<Vec<f64>> = responses.iter().map(|r| r[from + lag..].to_vec()).collect();

@@ -759,6 +759,12 @@ impl Backend for RunStation {
     fn stop(&mut self) -> Result<(), HalError> {
         self.inner.stop()
     }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        self.inner.pause()
+    }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out);
         if let (Ok(InputRead::Frames(n)), Some((fs, frames, pace))) = (&r, &mut self.pace) {
@@ -4710,6 +4716,137 @@ fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A station that holds the drive itself, and goes on playing between two runs.
+    struct LongStation(Arc<AtomicU64>);
+
+    impl Backend for LongStation {
+        fn caps(&self) -> Caps {
+            Caps {
+                output_buffer: Some(hertzforge_hal::OutputBufferContract {
+                    min_lookahead_frames: 16_384,
+                    underrun_policy: hertzforge_hal::UnderrunPolicy::RampDownThenAbort,
+                }),
+                ..hertzforge_hal_sim::SimConfig::default().build().caps()
+            }
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            _t: &ChannelTable,
+            _a: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            Err(HalError::NotConnected)
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn pause(&mut self) -> Result<bool, HalError> {
+            Ok(true)
+        }
+        fn reserve_frames(&self) -> usize {
+            410
+        }
+        fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
+            Ok(InputRead::NoDataYet)
+        }
+        fn write_drive(&mut self, _d: &[f32]) -> Result<usize, HalError> {
+            Ok(0)
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            BackendStatus::default()
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    /// What a run puts around its station says what the station does. One that forgets
+    /// `pause` stops the output between two plays, and the next is heard at another delay;
+    /// one that forgets `reserve_frames` has the drive held twice.
+    ///
+    /// RED-MUTATION: take either from any of them, and this reds with its name.
+    #[test]
+    fn every_wrapper_passes_on_a_pause_and_the_reserve() {
+        use crate::pulse::observe::{Observed, Watch};
+        use crate::random::backend::Interruptible;
+        use crate::record::tap::{self, Recording};
+        use std::sync::atomic::{AtomicBool, AtomicU8};
+        let stops = Arc::new(AtomicU64::new(0));
+        let station = || -> Box<dyn Backend> { Box::new(LongStation(stops.clone())) };
+        let tap = || tap::pair(1, 1, 1).0;
+        let count = || Arc::new(AtomicU64::new(0));
+        let watch = |abort| Watch {
+            asked: Arc::default(),
+            own: Arc::default(),
+            progress: Arc::default(),
+            expected: count(),
+            speed: 0.0,
+            abort: Some(Arc::new(AtomicBool::new(abort))),
+        };
+        let signal = |abort| {
+            Arc::new(AtomicU8::new(if abort {
+                crate::random::backend::ABORT
+            } else {
+                0
+            }))
+        };
+        let all: Vec<(&str, Box<dyn Backend>)> = vec![
+            ("RunStation", RunStation::wrap(station(), None)),
+            (
+                "TimeTap",
+                crate::mimo_sine::time::TimeTap::wrap(station(), Arc::default(), 1),
+            ),
+            (
+                "Recording",
+                Recording::wrap(station(), tap(), tap(), count()),
+            ),
+            (
+                "srs",
+                crate::srs::record::ShotRecording::wrap(station(), tap(), tap(), count(), count()),
+            ),
+            (
+                "shock",
+                crate::shock::record::ShotRecording::wrap(station(), tap(), tap(), count()),
+            ),
+            (
+                "Interruptible",
+                Interruptible::wrap(station(), signal(false)),
+            ),
+            ("Observed", Box::new(Observed::new(station(), watch(false)))),
+        ];
+        for (name, mut b) in all {
+            assert_eq!(b.reserve_frames(), 410, "{name}");
+            assert_eq!(b.held_ahead(512), 16_384 + 512 + 410, "{name}");
+            assert!(b.pause().unwrap(), "{name}");
+            assert_eq!(stops.load(Ordering::Relaxed), 0, "{name}");
+            // The end of a run may well stop its station, and that is not the pause's.
+            drop(b);
+            stops.store(0, Ordering::Relaxed);
+        }
+        // An abort that somebody asked for is not a pause.
+        let aborted: [Box<dyn Backend>; 2] = [
+            Interruptible::wrap(station(), signal(true)),
+            Box::new(Observed::new(station(), watch(true))),
+        ];
+        for (k, mut b) in aborted.into_iter().enumerate() {
+            assert!(!b.pause().unwrap(), "{k}");
+            assert_eq!(stops.swap(0, Ordering::Relaxed), 1, "{k}");
+        }
+    }
 
     /// A law file in the catalog's form, unchecked.
     fn imported_entry() -> CatalogEntry {

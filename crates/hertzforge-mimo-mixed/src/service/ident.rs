@@ -241,14 +241,38 @@ impl MimoMixedService {
         10.0 * (a / r).log10()
     }
 
+    /// Work something out from a record while the drive in force plays on. At a high rate
+    /// it takes longer than a block, and a station that runs in real time is late by all of
+    /// it. The simulator waits, so a seeded run plays the same frames.
+    fn beside_the_drive<T: Send>(
+        &mut self,
+        work: impl FnOnce() -> T + Send,
+    ) -> Result<T, MimoMixedError> {
+        if !self.real_time {
+            return Ok(work());
+        }
+        let block = self.actual.map_or(1, |a| a.block_frames.max(1));
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(work);
+            while !worker.is_finished() {
+                self.ident_play(block).map_err(|e| self.fail_run(e))?;
+            }
+            worker.join().map_err(|_| {
+                self.fail_run(MimoMixedError::BadState(
+                    "the identification's estimate failed".into(),
+                ))
+            })
+        })
+    }
+
     /// Estimate a record: drive frame `t` against response frame `t + lag`,
     /// from `skip`.
     fn ident_estimate(
-        &self,
+        &mut self,
         rec: &IdentRec,
         skip: usize,
         lag: usize,
-    ) -> hertzforge_mimo_random::estimate::Estimate {
+    ) -> Result<hertzforge_mimo_random::estimate::Estimate, MimoMixedError> {
         let n = self.cfg.n();
         let len = rec.resp[0].len().saturating_sub(skip + lag);
         let resp: Vec<&[f64]> = rec
@@ -264,7 +288,7 @@ impl MimoMixedService {
             self.cfg.estimation.window,
             self.band,
         );
-        est.estimate(&resp, n, &drive)
+        self.beside_the_drive(|| est.estimate(&resp, n, &drive))
     }
 
     /// The identification: MIMO Random's level search and record, played
@@ -320,17 +344,22 @@ impl MimoMixedService {
         let search_frames = self.cfg.estimation.frames_per_loop.max(16);
         let nfft = self.nfft;
         let seg = |k: usize| nfft + hop * (k.max(1) - 1);
-        let max_lag = (MAX_LAG_S * self.fs)
-            .max(quarter as f64)
-            .min((seg(search_frames) + quarter).saturating_sub(nfft) as f64)
-            as usize;
+        //
+        // A station that holds the drive itself plays what it holds first, which may be more
+        // than the first record, so that record is longer by it.
+        let held = self.held_ahead();
+        let max_lag = held
+            + (MAX_LAG_S * self.fs)
+                .max(quarter as f64)
+                .min((seg(search_frames) + quarter).saturating_sub(nfft) as f64)
+                as usize;
         let target = -idc.below_reference_db;
         let mut steps = 0usize;
         let mut lag = 0usize;
         let mut level;
         loop {
             let rec = self
-                .ident_play(settle + seg(search_frames) + quarter.max(lag))
+                .ident_play(settle + seg(search_frames) + quarter.max(lag).max(held))
                 .map_err(|e| self.fail_run(e))?;
             if steps == 0 {
                 // `best_lag` pairs each control window with the drive that
@@ -340,9 +369,10 @@ impl MimoMixedService {
                     .iter()
                     .map(|r| &r[settle + max_lag..settle + max_lag + w])
                     .collect();
-                lag = best_lag(&ctl, &rec.drive[0][settle..settle + w + max_lag], max_lag);
+                let drive = &rec.drive[0][settle..settle + w + max_lag];
+                lag = self.beside_the_drive(|| best_lag(&ctl, drive, max_lag))?;
             }
-            let e = self.ident_estimate(&rec, settle, lag);
+            let e = self.ident_estimate(&rec, settle, lag)?;
             if let Some(end) = self.ident_limit_trip(&e) {
                 self.wind_down(end);
                 return Err(self.ended_error());
@@ -394,7 +424,7 @@ impl MimoMixedService {
         let rec = self
             .ident_play(self.nfft + seg(idc.frames) + quarter.max(lag))
             .map_err(|e| self.fail_run(e))?;
-        let e = self.ident_estimate(&rec, self.nfft, lag);
+        let e = self.ident_estimate(&rec, self.nfft, lag)?;
         if let Some(end) = self.ident_limit_trip(&e) {
             self.wind_down(end);
             return Err(self.ended_error());

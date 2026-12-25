@@ -377,6 +377,14 @@ impl Backend for Recording {
         }
         r
     }
+    fn reserve_frames(&self) -> usize {
+        self.inner.reserve_frames()
+    }
+    fn pause(&mut self) -> Result<bool, HalError> {
+        let r = self.inner.pause();
+        self.record_stop_drive();
+        r
+    }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out)?;
         if let InputRead::Frames(n) = r {

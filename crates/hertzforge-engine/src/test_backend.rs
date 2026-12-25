@@ -63,6 +63,8 @@ pub struct MockBackend {
     out_drain_per_read: usize,
     /// When true, `write_drive` answers `Ok(0)` however much space it reports.
     refuse_writes: bool,
+    /// What `reserve_frames` answers. `None`: the whole lookahead.
+    reserve: Option<usize>,
     /// `write_drive` calls seen (top-up policy observability: the top-up path issues
     /// ONE call per tick, the retired lockstep issued one per frame).
     pub write_calls: usize,
@@ -94,8 +96,15 @@ impl MockBackend {
             out_filled: 0,
             out_drain_per_read: 0,
             refuse_writes: false,
+            reserve: None,
             write_calls: 0,
         }
+    }
+
+    /// A station that holds the drive itself, and asks for `frames` behind its buffer.
+    pub fn with_reserve(mut self, frames: usize) -> Self {
+        self.reserve = Some(frames);
+        self
     }
 
     /// Give the mock an independent output buffer of `cap` frames, so
@@ -216,6 +225,10 @@ impl Backend for MockBackend {
             delegated_response_observable: false,
             clock_groups: vec![],
         }
+    }
+
+    fn reserve_frames(&self) -> usize {
+        self.reserve.unwrap_or(4)
     }
 
     fn open(&mut self) -> Result<(), HalError> {
