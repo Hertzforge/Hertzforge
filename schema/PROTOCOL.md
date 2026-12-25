@@ -2199,7 +2199,7 @@ plain words: it never names a protocol method.
 | `model_simulated` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was measured on the simulator | `identity` |
 | `model_computed` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it) on a hardware station: the model was computed and not measured | `identity` |
 | `model_hardware_off` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load`, `twr.model.load` in `step` or `start_at_level`, or with `check_after` in any mode (or the start that uses it), on a hardware station, whoever made the model: nothing made from a stored model is played but on the simulator, until a bench pass | `identity` |
-| `model_hold_not_recorded` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, while the service's register of holds cannot be written; and `model_finder.arm`, `start`, `release` or `survey_again` while it cannot be; and the arm or start of any test, of any module, that drives a channel of a hold that could be written nowhere | |
+| `model_hold_not_recorded` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in `step` or `start_at_level` (or the start that uses it), or `mimo_random.model.acknowledge`, `random.model.acknowledge`, `mixed.model.acknowledge` or `twr.model.acknowledge`, while the service's register of holds cannot be written or another service is using it; and `model_finder.arm`, `start`, `release` or `survey_again` then too; and the arm or start of any test, of any module, that drives a channel of a hold that could be written nowhere | |
 | `simulator_only` | `refused` | `model_finder.arm`, `start`, `release` or `survey_again` with hardware selected: Model Finder runs only on the simulator | |
 | `ending` | `refused` | A `model_finder.*` verb on a run that a stop or an abort is already ending | |
 | `nothing_to_survey` | `refused` | `model_finder.survey_again` on a run that had no closing survey, or whose article matches the opening one | |
@@ -4039,7 +4039,9 @@ The acknowledgment starts a new one, the old file kept beside it. The acknowledg
 `model_hold_not_recorded`, unless the register has it. While the register cannot be written, a load or an
 arm in `step` or `start_at_level` is refused by the same name, for any stored model. The preview's
 `ledger` and the load's `history` have it before the start, in `not_recorded`. A hold that only a ledger
-took is entered in the register at the next load of any stored model on that setup.
+took is entered in the register at the next load of any stored model on that setup. A stop or an abort
+does not wait for a register that another service is using, and the `end`'s `message` says when only the
+ledger has the hold.
 
 The status's `setup_hold` is present only in a run that uses no stored model (or only compares with
 one) while a hold is open on its setup, from the setup on, so a person reads it before the start:

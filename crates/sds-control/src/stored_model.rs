@@ -1746,7 +1746,14 @@ impl<B> ModelRun<B> {
         self.recorded = kept.anywhere();
         self.open |= kept.register.is_some();
         self.unrecorded = if seq.is_some() {
-            String::new()
+            match kept.register {
+                Some(Err(_)) => " Only the model's ledger has the hold, because the service's own \
+                                 register of holds could not be written. Until it is, nothing \
+                                 starts from a stored model and nothing is driven on these \
+                                 channels. Each start tries it again."
+                    .into(),
+                _ => String::new(),
+            }
         } else if self.recorded {
             " The model's ledger could not take the hold, so the service's own register of holds \
              keeps it."

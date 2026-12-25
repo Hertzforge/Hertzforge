@@ -840,10 +840,10 @@ export function onlyInRegister(m: MimoModelStatus): string {
 /** A refusal's words without the computer's own: no error numbers, whole hashes or file grammar. */
 export function plainWords(message: string): string {
 	return message
-		.replace(/Read-only file system(?: \(os error \d+\))?/g, 'that disk or folder can only be read, so nothing can be written there')
-		.replace(/Not a directory(?: \(os error \d+\))?/g, 'that is a file or runs through one, not a folder')
-		.replace(/Permission denied(?: \(os error \d+\))?/g, 'this computer does not let the control service in there')
-		.replace(/No such file or directory(?: \(os error \d+\))?/g, 'there is nothing at that path')
+		.replace(/(?:Read-only file system|The media is write protected\.)(?: \(os error \d+\))?/g, 'that disk or folder can only be read, so nothing can be written there')
+		.replace(/(?:Not a directory|The directory name is invalid\.)(?: \(os error \d+\))?/g, 'that is a file or runs through one, not a folder')
+		.replace(/(?:Permission denied|Access is denied\.)(?: \(os error \d+\))?/g, 'this computer does not let the control service in there')
+		.replace(/(?:No such file or directory|The system cannot find the (?:file|path) specified\.)(?: \(os error \d+\))?/g, 'there is nothing at that path')
 		.replace(/the text is not JSON this format accepts: line (\d+):[^.]*/g, 'the file is damaged or is not a model (line $1)')
 		.replace(/ \(os error \d+\)/g, '')
 		// a run's own name starts with the time it began, UTC
