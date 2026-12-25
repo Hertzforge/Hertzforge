@@ -2771,7 +2771,9 @@ an article model that is not the one named, or anything `series.load` would refu
 all of it in `problems`. It signs, loads and plays nothing.
 
 **The list.** `series.list` answers `{"prepared", "saved", "models", "data_folder"}`, the latest 50 of each and
-the path of the service's data folder. `prepared` are the
+the path of the service's data folder. A `path` in it, and in the answer of `series.build`, is relative to
+the data folder with a forward slash between folders on every system; `series.build` and `series.load`
+also take a backslash. `prepared` are the
 folders with a `series.json` in the service's data folder or in one folder of it, each with the
 `path` that `series.load` takes, the `name`, the article's `design` and `unit`, its `tests`, and the
 `problem` when it cannot be read. `saved` are the series loaded before, each with the `folder` that

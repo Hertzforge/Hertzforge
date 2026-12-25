@@ -348,6 +348,28 @@ pub fn write(
     Ok(format!("{FOLDER}/{folder}"))
 }
 
+/// A folder under `data` as the protocol and the files name it: relative to `data`, with a
+/// forward slash between folders on every system, so that what one machine wrote another reads.
+pub fn named(data: &Path, at: &Path) -> String {
+    let under = at.strip_prefix(data).unwrap_or(at);
+    slashed(&under.to_string_lossy(), std::path::MAIN_SEPARATOR)
+}
+
+/// `path` with a forward slash for each of a system's own `separator`.
+fn slashed(path: &str, separator: char) -> String {
+    path.replace(separator, "/")
+}
+
+/// The folder a caller names under `data`, with either slash between folders. A name that is
+/// there as it was given is taken so: a backslash can be part of a name on some systems.
+pub fn folder_named(data: &Path, path: &str) -> PathBuf {
+    let at = data.join(path);
+    if path.contains('\\') && !at.exists() {
+        return data.join(slashed(path, '\\'));
+    }
+    at
+}
+
 /// The article models under `data`, the latest first, one row for each content.
 pub fn models_in(data: &Path) -> Vec<Value> {
     fn look(at: &Path, deep: usize, left: &mut usize, out: &mut Vec<PathBuf>) {
@@ -380,7 +402,7 @@ pub fn models_in(data: &Path) -> Vec<Value> {
             continue;
         }
         out.push(json!({
-            "path": at.strip_prefix(data).unwrap_or(&at).to_string_lossy(),
+            "path": named(data, &at),
             "content_hash": hash, "design": h["identity"]["design"]["name"],
             "unit": h["identity"]["unit"]["serial"],
             "source": h["provenance"]["source"],
@@ -407,6 +429,25 @@ mod tests {
         );
         assert_eq!(slug("../../x"), "x");
         assert_eq!(slug(" ?? "), "series");
+    }
+
+    /// A listing or a file from a machine with the other separator must be read here.
+    #[test]
+    fn a_folder_is_named_with_forward_slashes_on_every_system() {
+        assert_eq!(slashed("prepared\\a\\model", '\\'), "prepared/a/model");
+        assert_eq!(slashed("prepared/a/model", '/'), "prepared/a/model");
+        let data = Path::new("data");
+        let at = data.join("prepared").join("model");
+        assert_eq!(named(data, &at), "prepared/model");
+        // No other place in the series' code makes a relative path for itself.
+        for (file, text, times) in [
+            ("series_build.rs", include_str!("series_build.rs"), 1),
+            ("server_series.rs", include_str!("server_series.rs"), 0),
+            ("series_record.rs", include_str!("series_record.rs"), 0),
+        ] {
+            let made = text.matches(concat!("strip_", "prefix(data)")).count();
+            assert_eq!(made, times, "{file} names a folder without `named`");
+        }
     }
 
     #[test]

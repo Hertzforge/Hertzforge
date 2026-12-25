@@ -829,7 +829,7 @@ impl Service {
         use crate::series_build::{self as build, Model, Plan};
         MethodError::only_params(params, &["plan"])?;
         self.series_person(conn, "Building a series").await?;
-        let raw = params.get("plan").cloned().unwrap_or(Value::Null);
+        let mut raw = params.get("plan").cloned().unwrap_or(Value::Null);
         let one = |step, reason, message: String| {
             not_built(&[Problem {
                 step,
@@ -851,13 +851,15 @@ impl Service {
                 format!("The plan is not in the format {}.", build::FORMAT),
             ));
         }
-        let at = self.opts.data_root.join(&plan.model.path);
+        let at = build::folder_named(&self.opts.data_root, &plan.model.path);
         if !seat_protected::inside_roots(&at, std::slice::from_ref(&self.opts.data_root)) {
             return Err(MethodError::bad_params(
                 "plan",
                 "The article model is in a folder of the service's data folder.",
             ));
         }
+        // Kept as every listing names it.
+        raw["model"]["path"] = json!(build::named(&self.opts.data_root, &at));
         let mut problems = build::problems(&plan);
         let from = at.clone();
         let model = read(move || {
@@ -929,7 +931,7 @@ impl Service {
     }
 
     async fn series_new(&self, path: &str) -> Result<Loaded, MethodError> {
-        let prepared = self.opts.data_root.join(path);
+        let prepared = crate::series_build::folder_named(&self.opts.data_root, path);
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
         if !seat_protected::inside_roots(&prepared, &roots) {
             return Err(MethodError::bad_params(
@@ -2424,11 +2426,7 @@ fn prepared_in(data: &Path, saved: &Path, parts: &dyn SeriesParts) -> Vec<Value>
     let mut out: Vec<Value> = found
         .iter()
         .map(|at| {
-            let path = at
-                .strip_prefix(data)
-                .unwrap_or(at)
-                .to_string_lossy()
-                .into_owned();
+            let path = crate::series_build::named(data, at);
             let made = std::fs::metadata(at.join(crate::series_record::GIVEN))
                 .and_then(|m| m.modified())
                 .ok()

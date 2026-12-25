@@ -2208,12 +2208,33 @@ async fn a_series_built_from_a_plan_is_signed_and_run() {
 
     let built = c.ok("series.build", json!({"plan": good})).await;
     assert_eq!(built["path"], "prepared/bracket-by-hand");
-    // Built again, it is another folder: the first is not written over.
-    let again = c.ok("series.build", json!({"plan": good})).await;
+    // Built again, it is another folder: the first is not written over. A path from a system
+    // that writes backslashes is taken, and kept as every listing names it.
+    let mut far = good.clone();
+    far["model"]["path"] = json!("prepared\\model");
+    let again = c.ok("series.build", json!({"plan": far})).await;
     assert_eq!(again["path"], "prepared/bracket-by-hand-2");
     assert_eq!(kept(), 2);
+    let plan = std::fs::read(b.prepared().join("bracket-by-hand-2/plan.json")).unwrap();
+    let plan: Value = serde_json::from_slice(&plan).unwrap();
+    assert_eq!(plan["model"]["path"], "prepared/model");
+    let l = c.ok("series.list", json!({})).await;
+    let mut paths = Vec::new();
+    for list in ["prepared", "models"] {
+        paths.extend(
+            l[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["path"].clone()),
+        );
+    }
+    assert!(paths.contains(&json!("prepared/model")), "{l}");
+    assert!(!json!(paths).to_string().contains('\\'), "{l}");
 
-    let s = c.ok("series.load", built).await;
+    let s = c
+        .ok("series.load", json!({"path": "prepared\\bracket-by-hand"}))
+        .await;
     b.schema.assert_valid(&s, Some("seriesStatus"));
     assert_eq!(s["runs"], json!({"done": 0, "of": 3}));
     let terms = s["given"].to_string();
