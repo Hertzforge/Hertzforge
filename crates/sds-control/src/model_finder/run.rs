@@ -602,7 +602,11 @@ impl FinderRun {
             self.shared.station_frame.clone(),
         );
         // The pace is kept here between steps, not by the station: a run waits at a hold.
-        let backend = RunStation::wrap(Interruptible::wrap(recorded, self.signal.clone()), None, None);
+        let backend = RunStation::wrap(
+            Interruptible::wrap(recorded, self.signal.clone()),
+            None,
+            None,
+        );
         let mut finder = ModelFinder::new(
             self.ready.finder.clone(),
             table.clone(),
@@ -1804,7 +1808,11 @@ impl FinderRun {
             tap(rrec::drive_rows(&ctx.table).len()),
             self.shared.station_frame.clone(),
         );
-        let backend = RunStation::wrap(Interruptible::wrap(recorded, self.signal.clone()), None, None);
+        let backend = RunStation::wrap(
+            Interruptible::wrap(recorded, self.signal.clone()),
+            None,
+            None,
+        );
         finder
             .survey_again(backend, now_unix())
             .map_err(|e| refuse("arm_refused", format!("The station refused to arm: {e}.")))?;
