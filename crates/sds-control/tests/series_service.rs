@@ -10,6 +10,7 @@ use hertzforge_hal_sim::{Discretization, ModalPlant, ModalSoftening, PlantModel}
 use hertzforge_sdm::{HermitianStack, C64};
 use hertzforge_station::StationBuildError;
 use sds_control::agent_client::{AgentClient, FixedCeiling};
+use sds_control::mimo::adapter::{self, AdapterOptions};
 use sds_control::seat::Level;
 use sds_control::sequence::{Answer, ConfirmProvider, ConfirmStep, Verdict};
 use sds_control::series::given::policy_sha256;
@@ -20,7 +21,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use support::schema::Schema;
@@ -306,6 +307,9 @@ struct Bench {
     /// whether a sample is lost is the disk's luck. This holds more than a whole run.
     buffer_s: f64,
     write_delay: Duration,
+    /// Raised, the simulator's next read of a MIMO Random run fails. With it a run takes a
+    /// quarter of its own time.
+    fault: Option<Arc<AtomicBool>>,
     /// Where the last service listens for a person.
     at: std::sync::Mutex<Option<std::net::SocketAddr>>,
 }
@@ -329,6 +333,7 @@ impl Bench {
             ceiling,
             buffer_s: 600.0,
             write_delay: Duration::ZERO,
+            fault: None,
             at: std::sync::Mutex::new(None),
         };
         let hash = b.store().await;
@@ -428,6 +433,14 @@ impl Bench {
         o.data_root = self.dir.clone();
         o.record.stream_buffer_s = self.buffer_s;
         o.record.write_delay = self.write_delay;
+        if self.fault.is_some() {
+            let mut a = AdapterOptions::local(&o.data_root, o.scanner.clone());
+            a.capture_root = o.capture_root.clone();
+            a.record = o.record.clone();
+            a.sim_speed = 4.0;
+            a.sim_fault = self.fault.clone();
+            o.mimo_driver = Some(adapter::factory(a));
+        }
         let svc = Service::with_options(o);
         svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
         svc.set_confirm_provider(Arc::new(Judge {
@@ -1810,6 +1823,50 @@ async fn what_a_test_will_play_is_shown_in_engineering_units_before_the_first_si
     assert_eq!(s["to_sign"]["sheet"], Value::Null, "{s}");
 }
 
+/// The station faults with a test at full level: the drive is let go, the series says what
+/// happened and waits, and nothing plays until a person has let it check the article again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_station_fault_during_a_test_stops_the_series_for_a_person() {
+    let mut b = Bench::new("fault", &["step"]).await;
+    let fault = Arc::new(AtomicBool::new(false));
+    b.fault = Some(fault.clone());
+    let (mut c, _a) = b.service(9).await;
+    under_way(&b, &mut c).await;
+    loop {
+        let st = c.ok("mimo_random.status", json!({})).await;
+        let s = c.ok("series.status", json!({})).await;
+        assert_eq!(s["state"], "running", "{s}");
+        if st["phase"] == "full_level" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    fault.store(true, Ordering::SeqCst);
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "stopped", "{s}");
+    assert_eq!(s["stop"]["rule"], "run_ended", "{s}");
+    let why = s["stop"]["why"].to_string();
+    assert!(
+        why.contains("station faulted") && why.contains("taken to zero"),
+        "{why}"
+    );
+    let ended = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(ended["end"]["outcome"], "fault", "{ended}");
+    let go = json!({"choice": "again", "reason": "The module is back", "operator": PERSON,
+                    "untouched": {"reason": "Nobody went near it"}});
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let st = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(
+        st["run_id"], ended["run_id"],
+        "nothing plays while it waits"
+    );
+
+    // Released, the article is checked first; then the test runs to its end.
+    c.ok("series.release", go).await;
+    let s = rests(&mut c).await;
+    assert_eq!(s["state"], "completed", "{s}");
+}
+
 /// Not signing is an act of its own: it drives nothing and says so.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signature_can_be_declined_and_a_series_put_down() {
@@ -1821,6 +1878,13 @@ async fn a_signature_can_be_declined_and_a_series_put_down() {
         assert_eq!(e["reason"], "person_only", "{m}: {e}");
         let e = c.refused(m, json!({"operator": " "})).await;
         assert_eq!(e["reason"], "no_name", "{m}: {e}");
+    }
+    // Nor does a second person, whose hands are not on the seat.
+    let at = b.at.lock().unwrap().unwrap();
+    let mut other = Client::connect(at).await;
+    for m in ["series.decline", "series.unload"] {
+        let e = other.refused(m, json!({"operator": "Sam Person"})).await;
+        assert_eq!(e["reason"], "not_controller", "{m}: {e}");
     }
     let no = json!({"operator": PERSON, "reason": "The level is too high"});
     let s = c.ok("series.decline", no.clone()).await;

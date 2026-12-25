@@ -17,15 +17,18 @@
 //!
 //! It keeps its data in `<folder>`, serves people and the agent on loopback ports the system
 //! picks, writes one JSON line to standard output, `{"people", "agents", "agent",
-//! "devices"}`, and ends when its standard input closes.
+//! "devices"}`, and ends when its standard input closes. A line `fault` there fails the
+//! simulator's next read of a MIMO Random run, as a module that drops out does.
 
 use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
 use sds_control::agent_client::{AgentClient, FixedCeiling};
+use sds_control::mimo::adapter::{self, AdapterOptions};
 use sds_control::seat::Level;
 use sds_control::server::{self, Service, ServiceOptions};
-use sds_control::station::FixedScanner;
-use std::io::Read;
+use sds_control::station::{FixedScanner, NiScanner};
+use std::io::BufRead;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -58,13 +61,19 @@ async fn main() {
         .await
         .expect("a loopback port");
     let url = format!("ws://{}/", listener.local_addr().expect("its address"));
+    let scanner: Arc<dyn NiScanner> = Arc::new(FixedScanner(Ok(vec![
+        device("Bench", 0, 0, 0),
+        device("BenchIn", 1, 4, 0),
+        device("BenchOut", 2, 0, 4),
+    ])));
+    let fault = Arc::new(AtomicBool::new(false));
+    let mut mimo = AdapterOptions::local(&dir, scanner.clone());
+    mimo.sim_speed = 1.0;
+    mimo.sim_fault = Some(fault.clone());
     let service = Service::with_options(ServiceOptions {
         bind: url.clone(),
-        scanner: Arc::new(FixedScanner(Ok(vec![
-            device("Bench", 0, 0, 0),
-            device("BenchIn", 1, 4, 0),
-            device("BenchOut", 2, 0, 4),
-        ]))),
+        scanner,
+        mimo_driver: Some(adapter::factory(mimo)),
         data_root: dir.clone(),
         capture_root: Some(dir),
         ..ServiceOptions::default()
@@ -86,9 +95,12 @@ async fn main() {
                            "devices": ["BenchIn", "BenchOut"]})
     );
     // Until standard input closes.
-    let _ = tokio::task::spawn_blocking(|| {
-        let mut sink = Vec::new();
-        let _ = std::io::stdin().read_to_end(&mut sink);
+    let _ = tokio::task::spawn_blocking(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if line == "fault" {
+                fault.store(true, Ordering::SeqCst);
+            }
+        }
     })
     .await;
     service.shutdown().await;

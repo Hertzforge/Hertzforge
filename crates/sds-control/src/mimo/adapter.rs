@@ -72,7 +72,7 @@ use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use hertzforge_station::{BackendKind, SimPlant, SimPlantSpec, SimStandardPlant, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -114,6 +114,9 @@ pub struct AdapterOptions {
     /// hardware this arm is the slow part of a start. Tests stand in for a slow arm
     /// with it; `None` in service.
     pub station_armed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Raised by a test: the simulator's next read fails, once, as a module that drops
+    /// out does. It is never looked at on a hardware station; `None` in service.
+    pub sim_fault: Option<Arc<AtomicBool>>,
 }
 
 impl AdapterOptions {
@@ -131,6 +134,7 @@ impl AdapterOptions {
             answer_wait: ANSWER_WAIT,
             station_built: None,
             station_armed: None,
+            sim_fault: None,
         }
     }
 }
@@ -658,14 +662,21 @@ struct RunStation {
     inner: Box<dyn Backend>,
     /// `(fs_hz, speed, started, frames)` when the simulator is paced.
     pace: Option<(f64, f64, Instant, Arc<AtomicU64>)>,
+    /// [`AdapterOptions::sim_fault`], on the simulator only.
+    fault: Option<Arc<AtomicBool>>,
     zeroed: bool,
 }
 
 impl RunStation {
-    fn wrap(inner: Box<dyn Backend>, pace: Option<(f64, f64)>) -> Box<dyn Backend> {
+    fn wrap(
+        inner: Box<dyn Backend>,
+        pace: Option<(f64, f64)>,
+        fault: Option<Arc<AtomicBool>>,
+    ) -> Box<dyn Backend> {
         Box::new(RunStation {
             inner,
             pace: pace.map(|(fs, s)| (fs, s, Instant::now(), Arc::new(AtomicU64::new(0)))),
+            fault,
             zeroed: false,
         })
     }
@@ -710,6 +721,15 @@ impl Backend for RunStation {
         self.inner.stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if self
+            .fault
+            .as_ref()
+            .is_some_and(|f| f.swap(false, Ordering::SeqCst))
+        {
+            return Err(HalError::Io(
+                "a fault raised by a test: the read failed".into(),
+            ));
+        }
         let r = self.inner.read_input(out);
         if let (Ok(InputRead::Frames(n)), Some((fs, speed, t0, frames))) = (&r, &self.pace) {
             let total = frames.fetch_add(*n as u64, Ordering::Relaxed) + *n as u64;
@@ -2830,6 +2850,7 @@ impl Actor {
         let backend = RunStation::wrap(
             Interruptible::wrap(recorded, self.shared.signal.clone()),
             pace,
+            self.opts.sim_fault.clone().filter(|_| !hardware),
         );
         let class = built.station;
         let provenance = built.provenance.clone();

@@ -74,6 +74,7 @@ impl Service {
                     answer_wait: crate::mimo::adapter::ANSWER_WAIT,
                     station_built: None,
                     station_armed: None,
+                    sim_fault: None,
                 })
                 .on_station(ctx),
             ),
