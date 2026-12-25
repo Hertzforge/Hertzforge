@@ -59,7 +59,7 @@ fn golden_config() -> Value {
                 {"freq_hz": 160, "psd_g2_hz": 0.02},
                 {"freq_hz": 200, "slope_db_oct": -3}
             ],
-            "alarm_db": [1, 1], "abort_db": [6, 6]
+            "alarm_db": [3, 3], "abort_db": [6, 6]
         },
         "acquisition": {"fs_hz": 1280, "n_pts": 64, "n_avg": 2},
         "schedule": {"mode": "auto", "levels": [{"db": -3, "dwell_s": 0.25}, {"db": 0}],
