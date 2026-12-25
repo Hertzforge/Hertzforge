@@ -132,6 +132,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .drive_prediction import TIKHONOV, inverse_from_svd, regularized_inverse, through
+from .stress_scalars import mean_square_von_mises
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .matrix_checks import Realizability
@@ -1117,12 +1118,6 @@ def error_report(frequency: Any, predicted: Any, wanted: Any, *, gauges: Any = N
 
 # ---- stress and strain ---------------------------------------------------------------
 
-#: von Mises squared as a quadratic form of xx, yy, zz, xy, yz, xz
-_MISES = np.zeros((6, 6))
-_MISES[:3, :3] = 1.5 * np.eye(3) - 0.5
-_MISES[3:, 3:] = 3.0 * np.eye(3)
-
-
 def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.ndarray:
     """The rms stress, or strain, at chosen locations under random modal
     responses.
@@ -1145,11 +1140,7 @@ def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.nda
     f = _axis(frequency)
     q = np.asarray(modal_density, dtype=np.complex128)
     shapes = np.asarray(stress_shapes, dtype=float)
-    if shapes.ndim == 2:
-        form = np.einsum('ml,nl->lmn', shapes, shapes)
-    elif shapes.ndim == 3 and shapes.shape[2] == 6:
-        form = np.einsum('mlc,cd,nld->lmn', shapes, _MISES, shapes)
-    else:
+    if not (shapes.ndim == 2 or shapes.ndim == 3 and shapes.shape[2] == 6):
         raise ValueError(f'the stress shapes are {shapes.shape}, not (modes, locations) or '
                          '(modes, locations, 6)')
     if q.shape != (len(f), len(shapes), len(shapes)):
@@ -1158,8 +1149,11 @@ def rms_stress(frequency: Any, modal_density: Any, stress_shapes: Any) -> np.nda
     if not (np.isfinite(q).all() and np.isfinite(shapes).all()):
         raise ValueError('the modal density or the stress shapes hold a value that is not a '
                          'number; a rigid-body mode has no displacement at 0 Hz')
-    # the form is symmetric, so the imaginary parts of the cross terms cancel
-    density = np.einsum('lmn,fmn->fl', form, np.real(q))
+    if shapes.ndim == 3:
+        # the form is symmetric, so the imaginary parts of the cross terms cancel
+        density = np.array([mean_square_von_mises(shapes, line) for line in np.real(q)])
+    else:
+        density = np.einsum('ml,fmn,nl->fl', shapes, np.real(q), shapes, optimize=True)
     return np.array([rms(f, np.maximum(column, 0.0)) for column in density.T])
 
 

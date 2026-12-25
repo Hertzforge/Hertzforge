@@ -32,6 +32,10 @@ LABELS = {'von_mises': 'Von Mises stress', 'tresca': 'Tresca stress',
           **{c: f'Stress {c}' for c in COMPONENTS}}
 #: how many tensors of a clip are summed at once when its peak is found, which bounds the work arrays
 CHUNK = 500_000
+#: von Mises squared as a quadratic form of xx, yy, zz, xy, yz, xz
+MISES = np.zeros((6, 6))
+MISES[:3, :3] = 1.5 * np.eye(3) - 0.5
+MISES[3:, 3:] = 3.0 * np.eye(3)
 
 
 def signed(scalar: str) -> bool:
@@ -101,6 +105,30 @@ def modal_stress(shapes: Any, coordinates: Any) -> np.ndarray:
     if q.ndim == 1:
         return np.einsum('m,mec->ec', q, s)
     return np.einsum('ms,mec->sec', q, s)
+
+
+def mean_square_von_mises(shapes: Any, covariance: Any) -> np.ndarray:
+    """The mean square of von Mises stress at each place under modal displacements of a known
+    covariance: trace(G C), with C the covariance and G the place's stress shapes through von
+    Mises' quadratic form. It is exact for any zero-mean response, whatever its distribution.
+
+    The product is taken through C S, so the (modes, modes) form of a place is never made: over
+    a mesh those would be far larger than the shapes.
+
+    Args:
+        shapes: (modes, places, 6), each mode's stress per unit modal displacement.
+        covariance: (modes, modes), real and symmetric.
+
+    Returns:
+        (places,), never below zero.
+    """
+    s = _tensor(shapes)
+    c = np.asarray(covariance, dtype=np.float64)
+    if s.ndim != 3 or c.shape != (s.shape[0], s.shape[0]):
+        raise ValueError(f'stress shapes of {s.shape} and a covariance of {c.shape}: not (modes, '
+                         'places, 6) and (modes, modes)')
+    moved = (c @ s.reshape(s.shape[0], -1)).reshape(s.shape)
+    return np.maximum(np.einsum('mpc,mpc->p', s @ MISES, moved), 0.0)
 
 
 def _reach(tensor: np.ndarray, scalar: str) -> np.ndarray:
