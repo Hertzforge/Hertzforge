@@ -181,7 +181,9 @@ says how far the resonances moved with level. The highest level is the one reach
 for beside it when they differ. The card also says whether the closing survey matches the opening one, and where the
 model is stored, with its identity and whole content hash. **Open the Model** adds the model to the
 project and opens its page (`docs/article-model.md`, "Reading the Page"). **Open in Analysis** opens
-the run itself. When no model was stored the card gives the reason and still names the article. An
+the run itself. To start a Random, Mixed Mode, TWR or MIMO Random test from the model, copy the folder shown here into that
+test's **Start From a Stored Model**, and state the same design and serial number there: without the serial number
+its check is compared and never judged (`docs/random.md`, "Starting From a Stored Model"). When no model was stored the card gives the reason and still names the article. An
 aborted run stores none, and the card says how far into its frame the drives stopped.
 
 A stop, an abort, a protection or a fault breaks off whatever is playing. The card then says **Not Finished, Left Out**: which burst or

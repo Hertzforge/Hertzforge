@@ -513,6 +513,8 @@ const finderState = (p) => attr(p, 'mf-run', 'data-state');
 async function climb(p) {
 	await until(p, 'a setup with nothing missing', async () => (await attr(p, 'mf-ready', 'data-ready')) === 'true', 60_000);
 	await tid(p, 'proceed-to-run').click();
+	await until(p, 'the setup or the last run', async () => ['configured', 'finished'].includes(await finderState(p)), 30_000);
+	if ((await finderState(p)) === 'finished') await tid(p, 'act-reset').click();
 	await until(p, 'Start', async () => (await finderState(p)) === 'configured' && (await tid(p, 'act-start').isEnabled()), 30_000);
 	await tid(p, 'act-start').click();
 }
@@ -573,6 +575,8 @@ async function fromModelFinder() {
 	await card(a);
 	await toRun(a);
 	check('Model Finder\'s hold is said beside Start', /Open Hold/.test(await text(a, 'model-beside-start')) && /Model Finder run held/.test(await text(a, 'model-beside-start')), await text(a, 'model-beside-start'));
+	check('with a model chosen it is this run that stops for it', /the next run from a stored model on this setup stops for a person/.test(await text(a, 'model-beside-start')) && !/This run is not held/.test(await text(a, 'model-beside-start')));
+	check('and is read whole in its narrow column', await tid(a, 'model-beside-start').evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= (el.parentElement?.getBoundingClientRect().right ?? 0) + 1));
 	await shot(a, 'finder_beside_start');
 	await card(a);
 	await preview(a);
@@ -588,6 +592,7 @@ async function fromModelFinder() {
 	await goOn(a, 'The bracket was looked at and is sound');
 	await showCheck(a);
 	check('the reason is kept with the name of who gave it', /The bracket was looked at and is sound.*Bench Script/.test(await text(a, 'model-acknowledged')), await text(a, 'model-acknowledged'));
+	check('what was said before the reason is told as past', /^Before the reason below was given:/.test(await text(a, 'model-message')), await text(a, 'model-message'));
 	await shot(a, 'finder_acknowledged');
 	await stop(a);
 	await leave(a);
