@@ -521,7 +521,8 @@ def climb_model() -> tuple[dict, bytes]:
         'ceiling_share': 0.75, 'ladder_db': [-6, -3], 'exposure_budget_s': 120,
         'protections': {
             'measured_limit': {'false_cut': 0.01, 'cut_db': 2, 'hold_db': 1,
-                               'early_db': 2.5, 'move_shift': 0.02, 'move_db': 3},
+                               'early_db': 2.5, 'move_shift': 0.02, 'move_db': 3,
+                               'quick_db': 3, 'frame_db': 5},
             'widened_dips': {'shift': 0.02, 'slack_db': 3}, 'growth_cap_db': 3},
         'bursts': [
             {'asked_db': -6, 'kind': 'ladder', 'outcome': 'completed', 'stage_db': 0, 'level': 1,

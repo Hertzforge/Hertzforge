@@ -332,6 +332,8 @@ What a client written for the first version of these messages has to change. Eac
 | `surveys[].stage_db`, `closing.stage_db`, `closing.original.stage_db`, `closing.again[].stage_db`, always there | | The level the survey was taken at under the opening one's, dB: 0, -6 or -12. Under 0 the message says so |
 | `hold.what` `survey_over_limit` | At the cut | After the ring-down, up to a dozen frame lengths later. The state is `running` until then |
 | The plan's closing survey row, `clock.left_s` | | With the entry levels of the closing survey |
+| `protections.measured_limit.settings`, new members, always there | | `quick_db` (3) and `frame_db` (5), dB: the cut on few frames and the cut inside a frame length. Neither can be set through the protocol |
+| A burst's `outcome` `cut`, its `highest` and `time_s` | At the end of a frame length | A burst can be cut inside a frame length: `highest.frames` can then be 1. The exposure still counts the frame length whole |
 | `hold.what` | | `limit_gauge`: `continue` goes to the closing survey, as after `far_over` |
 | `end.reason` | | `limit_gauge`, with `failed` or `climb_ended`; `record_incomplete`, with `failed`, or with the outcome of a stop, an abort or a trip that came first |
 | `released`, always there | Only in the record | A list, empty before the first: `hold`, `asked_db`, `action`, `reason`, `by`, `at_unix` |
@@ -346,7 +348,7 @@ What a client written for the first version of these messages has to change. Eac
 | `clock.left_s` | One closing survey | The most its repeats may still take, once one did not match |
 | A tripped drive's message | Three decimals | Four |
 | The log | | An entry of kind `survey_again` in the run's folder. An `operator` entry with action `limit_removed` when a person takes a limit gauge out after it was dead |
-| The stored model | | `climb.closing_state` (`unchanged`, `not_back`, `different`, `not_judged`); a hold's note ends with who released it; a level lists only the resonances found in it |
+| The stored model | | `climb.closing_state` (`unchanged`, `not_back`, `different`, `not_judged`); a hold's note ends with who released it; a level lists only the resonances found in it; `climb.protections.measured_limit` may have `quick_db` and `frame_db`; a closing survey held under its level has a note |
 
 ## What Is Not Built
 

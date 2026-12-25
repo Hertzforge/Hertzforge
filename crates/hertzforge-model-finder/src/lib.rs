@@ -42,8 +42,8 @@ pub mod within;
 pub mod words;
 
 pub use config::{
-    BurstLaw, BurstSettings, FinderConfig, FrameWatch, MeasuredLimit, NeighborBound, ProtectionSet,
-    QuickCut, RepeatLevel, SeriesReference, SurveySettings, Trial, VerdictBands, WidenedDips,
+    BurstLaw, BurstSettings, FinderConfig, MeasuredLimit, NeighborBound, ProtectionSet,
+    RepeatLevel, SeriesReference, SurveySettings, Trial, VerdictBands, WidenedDips,
 };
 pub use engine::{
     Burst, BurstKind, BurstOutcome, Closing, CutOn, FinderError, FinderState, Hold, LevelRecord,

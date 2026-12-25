@@ -126,7 +126,8 @@ pub fn protections_json(o: &Overrides) -> Value {
             Protection::MeasuredLimit => d.measured_limit.map_or(Value::Null, |m| {
                 json!({"cut_db": num(m.cut_db), "hold_db": num(m.hold_db),
                        "early_db": num(m.early_db), "false_cut_percent": num(100.0 * m.false_cut),
-                       "move_shift_percent": num(100.0 * m.move_shift), "move_db": num(m.move_db)})
+                       "move_shift_percent": num(100.0 * m.move_shift), "move_db": num(m.move_db),
+                       "quick_db": m.quick_db.map(num), "frame_db": m.frame_db.map(num)})
             }),
             Protection::WidenedDips => d.widened_dips.map_or(
                 Value::Null,

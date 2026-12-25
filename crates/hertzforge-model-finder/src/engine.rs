@@ -1495,10 +1495,10 @@ impl ModelFinder {
             let looks = 8.0 * self.looks(frames, p.stages.len());
             let lines = ((self.band.1 - self.band.0) * self.cfg.n_watched()) as f64;
             let set = self.cfg.protections.measured_limit;
-            let guard = set.zip(self.cfg.trial.frame_watch).map(|(m, w)| Guard {
+            let guard = set.zip(set.and_then(|m| m.frame_db)).map(|(m, db)| Guard {
                 alone: scatter_ratio(1, m.false_cut / (lines * looks))
                     * 10f64.powf(-m.early_db / 10.0),
-                changed: 10f64.powf(w.changed_db / 10.0),
+                changed: 10f64.powf(db / 10.0),
             });
             let known = self.known_at(&p.target());
             self.player()?.guard(guard, known);
@@ -1750,8 +1750,8 @@ impl ModelFinder {
                 }
             }
         }
-        let quick = protect.and(self.cfg.trial.quick_cut);
-        if let (Heard::Going, Some(q)) = (&heard, quick) {
+        let quick = protect.and_then(|m| m.quick_db);
+        if let (Heard::Going, Some(quick_db)) = (&heard, quick) {
             // The fewest latest frames that measure every direction, with one part to spare.
             let least = 2 * self.cfg.drives.len() + 2;
             let (mut from, mut have) = (p.parts.len(), 0);
@@ -1764,7 +1764,7 @@ impl ModelFinder {
                 let tail = tail.fold(None, |a, e| Some(merge(a, e)));
                 let tail = Measured::new(tail.expect("a part"), band).map_err(numbers)?;
                 let w = worst_of(&referred(&tail, &p.target()));
-                if w.over_db > q.over_db {
+                if w.over_db > quick_db {
                     cut_parts = p.parts.len() - from;
                     expected.get_or_insert(w);
                     heard = Heard::Cut(w, CutOn::ExpectedDrive);

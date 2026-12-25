@@ -10091,7 +10091,7 @@ Every gauge and drive is named by its channel table `index`.
 
 | Protection | What it does | `settings` |
 |---|---|---|
-| `measured_limit` | Reads the running spectrum of every watched gauge each frame against the full-level limit. A burst is cut when it passes it, and stays at a lower entry level when the next is predicted over it | `cut_db`, `hold_db`, `early_db`, `false_cut_percent`, and `move_shift_percent` and `move_db`: a burst stays where it is when its response, with a resonance moved by that much, would read that far over the limit |
+| `measured_limit` | Reads the running spectrum of every watched gauge, eight times in each frame length, against the full-level limit. A burst is cut when it passes it, and stays at a lower entry level when the next is predicted over it | `cut_db`, `hold_db`, `early_db`, `false_cut_percent`, and `move_shift_percent` and `move_db`: a burst stays where it is when its response, with a resonance moved by that much, would read that far over the limit. `quick_db`: how far over the limit the response to the drive's expected spectrum cuts a burst when it is read from few frames. `frame_db`: the cut inside a frame length: how far over the limit a line must read there, with the scatter of the drive taken out |
 | `widened_dips` | Widens each dip the drive has at a resonance, so that a resonance that moves stays in it | `shift_percent`, `slack_db` |
 | `neighbor_bound` | Bounds each line of the drive against its neighbors, so that a deep anti-resonance calls for no spike | `octaves`, `over_db` |
 

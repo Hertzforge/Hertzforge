@@ -9,5 +9,5 @@
 {"seq":8,"at_unix":1794240000.25,"frame":143360,"kind":"burst","text":"burst 2 6.0 dB under the ceiling: Played to its level. As Predicted.","data":{"burst":2,"outcome":"completed","verdict":"as_predicted"}}
 {"seq":9,"at_unix":1794240000.25,"frame":187392,"kind":"burst","text":"burst 3 at the ceiling: Played to its level. As Predicted.","data":{"burst":3,"outcome":"completed","verdict":"as_predicted"}}
 {"seq":10,"at_unix":1794240000.25,"frame":187392,"kind":"part","text":"closing survey","data":{"part":"closing_survey"}}
-{"seq":11,"at_unix":1794240000.25,"frame":221184,"kind":"model","text":"model stored: sha256:3022952ec34d8f3be7f67c7b40189fa7db6dda8b4a8e1b65306186dd2c0b738a","data":{"content_hash":"sha256:3022952ec34d8f3be7f67c7b40189fa7db6dda8b4a8e1b65306186dd2c0b738a","folder":"golden-smooth/model"}}
+{"seq":11,"at_unix":1794240000.25,"frame":221184,"kind":"model","text":"model stored: sha256:20b7bf27361ce1057ede0985c0410a10034b1577f3abe86033395e853d0a08ef","data":{"content_hash":"sha256:20b7bf27361ce1057ede0985c0410a10034b1577f3abe86033395e853d0a08ef","folder":"golden-smooth/model"}}
 {"seq":12,"at_unix":1794240000.25,"frame":221184,"kind":"outcome","text":"ended (completed): Every level was measured.","data":{"outcome":"completed","emergency_stop":false,"by":null}}

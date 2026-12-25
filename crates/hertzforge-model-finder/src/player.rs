@@ -168,7 +168,10 @@ impl Player {
         let band = cfg.series[0].spec.band;
         let kinematic = KinematicMonitor::new(table, lc.fs_hz, 5.0, 1, 5.0);
         let ramp = Arc::new(DriveRamp::new(STOP_DEPTH_DB, cfg.burst.stop_ramp_s));
-        let guarded = cfg.trial.frame_watch.is_some() && cfg.protections.measured_limit.is_some();
+        let guarded = cfg
+            .protections
+            .measured_limit
+            .is_some_and(|m| m.frame_db.is_some());
         let inside = guarded.then(|| {
             let set = Watched {
                 slots: slots[..cfg.n_watched()].to_vec(),
@@ -490,7 +493,9 @@ impl Player {
             Some((r, d)) => (join(&r, &chunk.responses), join(&d, &chunk.drives)),
             None => (chunk.responses, chunk.drives),
         };
-        let tail = |x: &[Vec<f64>]| x.iter().map(|v| v[v.len() - n..].to_vec()).collect();
+        // A frame and a half, for [`Self::estimate_to_cut`] when the next chunk is cut early.
+        let last = |v: &Vec<f64>| v[v.len().saturating_sub(n + half)..].to_vec();
+        let tail = |x: &[Vec<f64>]| x.iter().map(last).collect();
         self.overlap = Some((tail(&r), tail(&d)));
         self.averages(&r, &d)
     }

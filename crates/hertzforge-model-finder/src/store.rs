@@ -484,6 +484,8 @@ impl Writer<'_> {
                     early_db: Some(m.early_db),
                     move_shift: Some(m.move_shift),
                     move_db: Some(m.move_db),
+                    quick_db: m.quick_db,
+                    frame_db: m.frame_db,
                     cut_db: m.cut_db,
                     hold_db: m.hold_db,
                 }),

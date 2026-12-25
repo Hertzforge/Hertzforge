@@ -9,13 +9,13 @@
 #[cfg(not(debug_assertions))]
 compile_error!("a release build has no fault hook");
 
-use hertzforge_module_abi::StationClass;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
+use hertzforge_module_abi::StationClass;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct Quiet {
@@ -23,6 +23,11 @@ struct Quiet {
     input: usize,
     gain: f32,
     on: Arc<AtomicBool>,
+    /// Sample frames still to be driven before the change, whatever the flag.
+    wait: usize,
+    /// The largest drive written before the change.
+    largest: f32,
+    driven: Arc<AtomicUsize>,
 }
 
 /// The environment variable that names the file of a fault given from outside.
@@ -42,12 +47,29 @@ static QUIET: Mutex<Vec<Quiet>> = Mutex::new(Vec::new());
 /// The next run titled `title` reads its input `input`, counted from zero, at `gain` of what
 /// it gives while the flag returned is raised.
 pub fn quiet_input(title: &str, input: usize, gain: f32) -> Arc<AtomicBool> {
+    input_from(title, input, gain, 0)
+}
+
+/// [`quiet_input`], raised, from the time the run has driven `wait` sample frames on.
+/// Answers the sample frames written since then whose drive is over a twentieth of the
+/// largest before.
+pub fn input_after(title: &str, input: usize, gain: f32, wait: usize) -> Arc<AtomicUsize> {
+    let on = input_from(title, input, gain, wait);
+    on.store(true, Ordering::SeqCst);
+    let asked = QUIET.lock().unwrap_or_else(|p| p.into_inner());
+    asked.last().expect("one was just asked for").driven.clone()
+}
+
+fn input_from(title: &str, input: usize, gain: f32, wait: usize) -> Arc<AtomicBool> {
     let on = Arc::new(AtomicBool::new(false));
     let quiet = Quiet {
         title: title.to_owned(),
         input,
         gain,
         on: on.clone(),
+        wait,
+        largest: 0.0,
+        driven: Arc::default(),
     };
     QUIET.lock().unwrap_or_else(|p| p.into_inner()).push(quiet);
     on
@@ -70,6 +92,7 @@ pub(super) fn station(
             quiet: None,
             file,
             inputs: 1,
+            outputs: 1,
         });
     }
     let mut asked = QUIET.lock().unwrap_or_else(|p| p.into_inner());
@@ -79,6 +102,7 @@ pub(super) fn station(
             quiet: Some(asked.remove(i)),
             file: None,
             inputs: 1,
+            outputs: 1,
         }),
         None => inner,
     }
@@ -89,12 +113,16 @@ struct QuietInput {
     quiet: Option<Quiet>,
     file: Option<PathBuf>,
     inputs: usize,
+    outputs: usize,
 }
 
 impl QuietInput {
     fn now(&self) -> Option<(usize, f32)> {
         match (&self.quiet, &self.file) {
-            (Some(q), _) => q.on.load(Ordering::SeqCst).then_some((q.input, q.gain)),
+            (Some(q), _) => {
+                let raised = q.wait == 0 && q.on.load(Ordering::SeqCst);
+                raised.then_some((q.input, q.gain))
+            }
             (None, Some(path)) => given(path).filter(|(input, _)| *input < self.inputs),
             _ => None,
         }
@@ -120,6 +148,7 @@ impl Backend for QuietInput {
         acq: &AcquisitionConfig,
     ) -> Result<ConfiguredActual, HalError> {
         self.inputs = crate::random::record::input_rows(table).len().max(1);
+        self.outputs = crate::random::record::drive_rows(table).len().max(1);
         self.inner.configure(table, acq)
     }
     fn arm(&mut self) -> Result<(), HalError> {
@@ -141,7 +170,20 @@ impl Backend for QuietInput {
         Ok(read)
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
-        self.inner.write_drive(drive)
+        let written = self.inner.write_drive(drive)?;
+        let Some(q) = &mut self.quiet else {
+            return Ok(written);
+        };
+        let frames = drive.chunks(self.outputs).take(written);
+        for size in frames.map(|f| f.iter().fold(0f32, |a, x| a.max(x.abs()))) {
+            if q.wait > 0 {
+                q.largest = q.largest.max(size);
+                q.wait -= usize::from(size > 0.0);
+            } else if size > 0.05 * q.largest {
+                q.driven.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        Ok(written)
     }
     fn output_space(&mut self) -> Option<usize> {
         self.inner.output_space()
@@ -176,5 +218,99 @@ mod tests {
         std::fs::write(&path, r#"{"input": 1"#).unwrap();
         assert_eq!(given(&path), None);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// An input that reads one, and takes no drive.
+    struct Ones;
+
+    impl Backend for Ones {
+        fn caps(&self) -> Caps {
+            unimplemented!()
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn configure(
+            &mut self,
+            _: &ChannelTable,
+            _: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            unimplemented!()
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+            out.fill(1.0);
+            Ok(InputRead::Frames(out.len()))
+        }
+        fn write_drive(&mut self, _: &[f32]) -> Result<usize, HalError> {
+            Ok(0)
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            unimplemented!()
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            Ok(())
+        }
+    }
+
+    /// The hook takes hold of the simulator and of no other station, asked for or not.
+    #[test]
+    fn a_fault_is_given_to_the_simulator_and_to_no_other_station() {
+        for class in [
+            StationClass::NiReal,
+            StationClass::NiSimulated,
+            StationClass::Dt9837Real,
+            StationClass::Dt9837Emulated,
+            StationClass::LanxiReal,
+            StationClass::LanxiEmulated,
+            StationClass::HertzforgeSim,
+        ] {
+            let title = format!("a fault asked for on {class:?}");
+            quiet_input(&title, 0, 0.5).store(true, Ordering::SeqCst);
+            let mut built = station(&title, class, Box::new(Ones));
+            let mut read = [0.0; 4];
+            built.read_input(&mut read).unwrap();
+            let expected = if class == StationClass::HertzforgeSim {
+                0.5
+            } else {
+                1.0
+            };
+            assert_eq!(read, [expected; 4], "{class:?}");
+        }
+    }
+
+    /// Everything that names the hook is out of a build without debug assertions, and no
+    /// profile of a release puts those back. The compiler refuses this file in such a build.
+    #[test]
+    fn a_release_build_has_no_fault_hook() {
+        let guard = "#[cfg(debug_assertions)]";
+        let named = |text: &str, name: &str| {
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            let at: Vec<usize> = (0..lines.len())
+                .filter(|&i| lines[i].contains(name))
+                .collect();
+            assert_eq!(at.len(), 1, "{name} is named in {at:?}");
+            let from = at[0].saturating_sub(4);
+            assert!(lines[from..at[0]].contains(&guard), "{name} has no guard");
+        };
+        named(include_str!("mod.rs"), "mod fault_injection");
+        named(include_str!("run.rs"), "fault_injection::");
+        assert!(include_str!("fault_injection.rs").contains("compile_error!"));
+        let profiles = include_str!("../../../../Cargo.toml");
+        let release = profiles.split("[profile.release").nth(1).unwrap_or("");
+        let release = release.split("\n[").next().unwrap_or("");
+        assert!(!release.contains("debug-assertions"), "{release}");
+        assert!(!profiles.contains("debug-assertions = true"));
     }
 }

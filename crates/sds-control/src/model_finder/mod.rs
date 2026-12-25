@@ -99,6 +99,8 @@ mod tests {
             StationClass::NiSimulated,
             StationClass::Dt9837Real,
             StationClass::Dt9837Emulated,
+            StationClass::LanxiReal,
+            StationClass::LanxiEmulated,
         ] {
             let e = simulator_only(class).unwrap_err();
             assert_eq!(e.reason, Some("simulator_only"), "{class:?}");

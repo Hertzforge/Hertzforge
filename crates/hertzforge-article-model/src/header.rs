@@ -854,6 +854,10 @@ pub struct ClimbMeasuredLimit {
     pub move_shift: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub move_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_db: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

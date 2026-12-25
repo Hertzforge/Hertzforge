@@ -259,7 +259,9 @@
      "early_db": 2.5,
      "false_cut_percent": 1.0,
      "move_shift_percent": 2.0,
-     "move_db": 3.0
+     "move_db": 3.0,
+     "quick_db": 3.0,
+     "frame_db": 5.0
     },
     "changed": null
    },

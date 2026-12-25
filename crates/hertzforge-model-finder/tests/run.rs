@@ -16,8 +16,8 @@ use hertzforge_model_finder::config::at_level;
 use hertzforge_model_finder::shape::Shaper;
 use hertzforge_model_finder::{
     Burst, BurstKind, BurstLaw, BurstOutcome, BurstRefusal, CutOn, Ending, FinderConfig,
-    FinderError, FinderState, FrameWatch, Hold, ModelFinder, PlanPart, ProtectionSet, QuickCut,
-    Reason, Refusal, RepeatLevel, Stated, Trip, Verdict,
+    FinderError, FinderState, Hold, ModelFinder, PlanPart, ProtectionSet, Reason, Refusal,
+    RepeatLevel, Stated, Trip, Verdict,
 };
 use hertzforge_module_abi::StationClass;
 use hertzforge_shaker_db::{RatingValue, ShakerRecord};
@@ -488,9 +488,10 @@ fn first_cut(bursts: &[Burst]) -> usize {
 
 #[test]
 fn no_burst_asks_for_a_level_one_was_cut_at() {
-    let c = jumps(3.0, 2.0);
+    // By no more: a burst cut far over a limit ends the climb.
+    let c = jumps(1.8, 2.0);
     let mut cfg = c.config();
-    // The exposure is counted from the response, which is 3 times what was planned.
+    // The exposure is counted from the response, more than was planned.
     cfg.exposure_budget_s = Some(1e4);
     let bursts = bursts_past_holds(&c, cfg.clone());
     let at = first_cut(&bursts);
@@ -516,6 +517,7 @@ fn the_running_spectrum_cuts_before_it_reads_its_whole_scatter_over_the_limit() 
         m.cut_db = 6.0;
         m.hold_db = 6.0;
         m.move_db = 12.0;
+        (m.quick_db, m.frame_db) = (None, None);
         let bursts = bursts_past_holds(&c, cfg);
         bursts[first_cut(&bursts)].time_s
     };
@@ -588,13 +590,11 @@ fn a_burst_is_cut_when_the_measured_response_passes_the_reference() {
 
 #[test]
 fn a_burst_stays_at_its_entry_level_when_the_next_would_pass_the_reference() {
-    // Up by 9 dB from the first entry level of the last burst on: within the reference
-    // there, and over it at the level asked for.
-    let c = jumps(2.8, 1.7);
-    let mut f = c.finder(c.config());
-    run(&mut f);
-    let held = f
-        .bursts()
+    // Up by 6 dB within the burst at the top. The one after it is within the reference at
+    // its entry levels, and over it at the level asked for.
+    let c = jumps(1.9, 1.6);
+    let bursts = bursts_past_holds(&c, c.config());
+    let held = bursts
         .iter()
         .find(|b| matches!(b.outcome, BurstOutcome::Held { .. }));
     let held = held.expect("a burst was held");
@@ -828,12 +828,22 @@ fn a_change_late_in_a_burst_is_called_abrupt_in_that_burst() {
 /// The frames that cut a burst are the ones that show the change, so they are compared too.
 #[test]
 fn a_change_that_cuts_the_burst_is_called_abrupt_in_that_burst() {
+    // By either way of cutting. The cut inside a frame leaves less of the change to compare.
+    for frame_db in [None, Some(5.0)] {
+        called_abrupt_when_cut(frame_db);
+    }
+}
+
+fn called_abrupt_when_cut(frame_db: Option<f64>) {
     let mut c = case(Family::Unchanged);
     let mut after = c.structure.clone();
     let shapes = after.modes.iter_mut().flat_map(|m| &mut m.output_shape);
     shapes.for_each(|v| *v *= 4.0);
     c.after = Some((after, f64::INFINITY));
-    let f = changed_when(&c, c.config(), |f| {
+    let mut cfg = c.config();
+    let set = cfg.protections.measured_limit.as_mut().unwrap();
+    set.frame_db = frame_db;
+    let f = changed_when(&c, cfg, |f| {
         f.bursts().len() == 3
             && f.playing_at()
                 .is_some_and(|(db, frames)| db == 0.0 && frames >= 16)
@@ -924,6 +934,7 @@ fn the_response_to_the_expected_drive_cuts_before_the_running_spectrum_can() {
     let mut cfg = c.config();
     let m = cfg.protections.measured_limit.as_mut().unwrap();
     (m.early_db, m.hold_db, m.move_db) = (0.0, 6.0, 12.0);
+    (m.quick_db, m.frame_db) = (None, None);
     let bursts = bursts_past_holds(&c, cfg);
     let cut = &bursts[first_cut(&bursts)];
     let BurstOutcome::Cut { on, from, .. } = cut.outcome else {
@@ -1092,7 +1103,7 @@ fn going_on_from_a_level_not_reached_ends_the_climb() {
 
 #[test]
 fn after_a_cut_no_line_is_driven_as_hard_as_it_was() {
-    let c = jumps(3.0, 2.0);
+    let c = jumps(1.8, 2.0);
     let cfg = c.config();
     let drop = cfg.retry_drop_db;
     let bursts = bursts_past_holds(&c, cfg);
@@ -1164,7 +1175,7 @@ fn a_setting_that_takes_a_protection_away_is_refused_or_named() {
         |c| c.survey.entry_db = [-1.0, -0.5],
         |c| c.survey.entry_db = [-6.0, 0.0],
         |c| c.survey.entry_db = [f64::NAN, -6.0],
-        |c| c.trial.frame_watch = Some(FrameWatch { changed_db: 60.0 }),
+        |c| c.protections.measured_limit.as_mut().unwrap().frame_db = Some(60.0),
     ];
     for (i, change) in refused.into_iter().enumerate() {
         assert!(said(change).is_err(), "setting {i}");
@@ -2034,7 +2045,7 @@ fn a_moderate_excess_is_cut_sooner_with_the_quick_cut() {
     let c = jumps(1.4, f64::INFINITY);
     let cut = |quick| {
         let mut cfg = c.config();
-        cfg.trial.quick_cut = quick;
+        cfg.protections.measured_limit.as_mut().unwrap().quick_db = quick;
         let f = with_change(&c, cfg, |f, last, now| {
             f.playing().unwrap().asked_db == 0.0 && last < 0.0 && now == 0.0
         });
@@ -2044,7 +2055,7 @@ fn a_moderate_excess_is_cut_sooner_with_the_quick_cut() {
         };
         (b.time_s, from)
     };
-    let (slow, quick) = (cut(None), cut(Some(QuickCut { over_db: 3.0 })));
+    let (slow, quick) = (cut(None), cut(Some(3.0)));
     assert_eq!(quick.1, CutOn::ExpectedDrive);
     assert!(quick.0 <= slow.0 - 2.0, "{quick:?} {slow:?}");
 }
@@ -2142,7 +2153,7 @@ fn a_stop_before_a_bursts_first_frame_drives_nothing() {
 /// was from the first closing survey on.
 fn surveyed_after(c: &Case, watch: bool) -> ModelFinder {
     let mut cfg = c.config();
-    cfg.trial.frame_watch = watch.then_some(FrameWatch { changed_db: 5.0 });
+    cfg.protections.measured_limit.as_mut().unwrap().frame_db = watch.then_some(5.0);
     let (backend, switch) = c.watched_backend();
     let mut f = c.finder_on(cfg, backend);
     while !f.idle() {
@@ -2209,9 +2220,9 @@ fn an_excess_is_cut_inside_the_frame_length_it_comes_in() {
     // The running spectrum cuts both when the frame length is over.
     for gain in [20.0, 2.5] {
         let c = jumps(gain, f64::INFINITY);
-        let cut = |watch: Option<FrameWatch>| {
+        let cut = |watch: Option<f64>| {
             let mut cfg = c.config();
-            cfg.trial.frame_watch = watch;
+            cfg.protections.measured_limit.as_mut().unwrap().frame_db = watch;
             let f = with_change(&c, cfg, |f, _, now| {
                 f.playing().unwrap().asked_db == 0.0 && now == 0.0 && f.playing_at().unwrap().1 >= 8
             });
@@ -2224,7 +2235,7 @@ fn an_excess_is_cut_inside_the_frame_length_it_comes_in() {
             assert!(matches!(b.outcome, BurstOutcome::Cut { .. }), "{b:?}");
             b
         };
-        let (late, soon) = (cut(None), cut(Some(FrameWatch { changed_db: 5.0 })));
+        let (late, soon) = (cut(None), cut(Some(5.0)));
         let (late, soon) = (late.dose.unwrap(), soon.dose.unwrap());
         assert!(
             soon.equivalent_s[0] < 0.85 * late.equivalent_s[0],
