@@ -1198,6 +1198,7 @@ sds-control             tests/series_service.rs              an_article_its_own_
 sds-control             tests/series_service.rs              a_release_refused_did_nothing_or_says_what_it_did  authority  a release of a series that cannot be recorded ends nothing and closes no hold
 sds-control             tests/series_service.rs              a_series_another_live_service_has_loaded_is_not_taken_up  authority  two services never carry out one series
 sds-control             tests/series_service.rs              a_stop_reaches_the_run_whatever_holds_the_record  abort-to-zero  a stop of a series reaches its run without waiting for the record
+sds-control             tests/series_service.rs              a_register_in_use_loses_no_hold_and_keeps_no_stop_waiting  abort-to-zero  while another service has the register of holds a stop of a series still ends its held run at once, the hold is not lost, and a release that would answer it is refused with nothing done
 sds-control             tests/series_service.rs              a_check_that_is_not_read_in_its_time_is_ended  arm-gate  a check of a series that is not read in its time has its run ended
 sds-control             tests/series_service.rs              a_recipe_nobody_can_judge_by_refuses_the_signature  arm-gate  a series whose tests nobody could judge cannot be signed
 sds-control             tests/series_service.rs              a_run_that_would_start_higher_than_allowed_never_leaves_its_hold  arm-gate  a run of a series that would start higher than its checks allow is ended before it drives a level

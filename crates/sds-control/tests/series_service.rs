@@ -1190,6 +1190,71 @@ async fn a_release_refused_did_nothing_or_says_what_it_did() {
     assert!(accepted.to_string().contains(PERSON), "{accepted}");
 }
 
+/// While another service has the register of holds, a stop still ends the held run at once, its
+/// hold is not lost and the next series meets it, and a release that would answer a hold is
+/// refused with nothing done, to be given again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_register_in_use_loses_no_hold_and_keeps_no_stop_waiting() {
+    let in_use = |b: &Bench| {
+        let other = std::fs::File::open(b.dir.join("model_holds/in-use.lock")).unwrap();
+        other.lock().unwrap();
+        other
+    };
+    let title = "Series beside a register in use";
+    let b = Bench::new("in-use-stop", &["step"]).await;
+    b.titled(title);
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let (mut c, mut a) = b.service(9).await;
+    select(&mut c, &moved).await;
+    let gate = fault_injection::hold(title, At::Result, false);
+    under_way(&b, &mut c).await;
+    tokio::task::block_in_place(|| gate.reached());
+    let other = in_use(&b);
+    let from = std::time::Instant::now();
+    a.ok("series.stop", json!({})).await;
+    let answered = from.elapsed();
+    drop(gate);
+    let from = std::time::Instant::now();
+    run_until(&mut c, "the end", |d| d["state"] == "finished").await;
+    let ended = from.elapsed();
+    println!("answered {answered:?}, ended {ended:?}");
+    assert!(answered < Duration::from_millis(250), "{answered:?}");
+    // The hold's own thread waits two seconds for the register.
+    assert!(ended < Duration::from_millis(1500), "{ended:?}");
+    let s = rests(&mut c).await;
+    assert_eq!(s["stop"]["rule"], "before_changed", "{s}");
+    let end = json!({"choice": "end", "reason": "Not today", "operator": PERSON});
+    c.ok("series.release", end).await;
+    let s = b.load(&mut c).await;
+    let ahead = &s["to_sign"]["would_stop"];
+    assert_eq!(ahead[0]["reason"], "open_hold", "{ahead}");
+    drop(other);
+    let from = std::time::Instant::now();
+    while b.holds().is_empty() {
+        assert!(from.elapsed() < Duration::from_secs(30), "never written");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(b.holds()[0]["open"], true);
+
+    let (b, mut c, _a) = held_at_a_change("in-use-release").await;
+    let go = json!({"choice": "go_on", "reason": "The bolt is the new one", "operator": PERSON});
+    let other = in_use(&b);
+    let e = c.refused("series.release", go.clone()).await;
+    assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
+    let said = e["message"].as_str().unwrap();
+    assert!(
+        said.contains("another service is using it") && said.contains("Nothing was done"),
+        "{said}"
+    );
+    let run = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(run["model"]["waiting"], "acknowledge", "{run}");
+    assert_eq!(b.holds()[0]["open"], true);
+    drop(other);
+    c.ok("series.release", go).await;
+    rests(&mut c).await;
+    assert_eq!(b.holds()[0]["open"], false);
+}
+
 /// One live service has a series. One that has put it down or died does not keep it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_series_another_live_service_has_loaded_is_not_taken_up() {
