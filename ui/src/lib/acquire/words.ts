@@ -373,6 +373,7 @@ const MORE_REFUSAL_TITLES: Record<string, string> = {
 	nothing_to_survey: 'Nothing to Survey Again',
 	no_such_burst: 'No Burst by That Number',
 	no_such_level: 'That Level Was Not Measured',
+	model_other_structure: 'The Model Is of Another Simulated Structure',
 	model_is_refresh: 'This Is a Refresh of Another Model',
 	no_recent_check: 'No Recent Check Can Stand In',
 	start_at_level_not_offered: 'This Test Type Has No Start at Level'

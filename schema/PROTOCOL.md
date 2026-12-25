@@ -2210,6 +2210,7 @@ plain words: it never names a protocol method.
 | `model_resolution` | `refused` | `random.model.load`, `mixed.model.load`, `twr.model.load`: a resonance of the model is narrower than its lines can hold, so the response between them is not known | |
 | `no_recent_check` | `refused` | `random.model.check`, `mixed.model.check`, `twr.model.check` with `recent`: no earlier check stands in for this run's. The message says why | |
 | `model_is_refresh` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load`: the folder holds a refresh, made by a check after a test. The message names the model it was made of, which is the one to load | |
+| `model_other_structure` | `refused` | `mimo_random.model.load`, `random.model.load`, `mixed.model.load` or `twr.model.load` in any mode (or the start that uses it) on the simulator: a Model Finder run measured the model on another simulated structure than this test would play, so a comparison would read as a change of the article. Nothing is driven and no hold is raised. `measured_on` and `runs_on` are `resonator_bank`, a built-in structure's name or `structure_file` | `identity`, `measured_on`, `runs_on` |
 | `start_at_level_not_offered` | `refused` | `twr.model.load` in `start_at_level`: the module offers no start at level | `identity` |
 | `law_import_failed` | `refused` | The file is not a control law this program can run, or cannot be read | `path` |
 | `catalog_unavailable` | `refused` | The control-law catalog in the data folder cannot be read | |
@@ -10240,8 +10241,9 @@ model holds.
 `runs_here` says whether the selected station may run it: with hardware selected `allowed` is false
 and `reason` is `simulator_only`. It is not an error of the configuration. `plan` is null when the
 configuration has errors. On the simulator the error `plant_unknown` (`field` is `config.channels`)
-says that it has no structure for the table's gauges and drives: it has its own for 1 by 1, 2 by 1,
-4 by 4, 12 by 6, 24 by 24 and 72 by 24 (gauges by drives), and any other table needs one given with
+says that it has no structure for the table's gauges and drives. With one drive it plays the structure
+the single-drive tests play, for 1 to 8 gauges; with several it plays the one MIMO Random plays, for
+4 by 4, 12 by 6, 24 by 24 and 72 by 24 (gauges by drives). Any other table needs a structure given with
 the station.
 
 ### Model Finder Plan

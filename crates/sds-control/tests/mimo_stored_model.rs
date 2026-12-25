@@ -3577,3 +3577,55 @@ async fn a_stored_models_hold_is_met_by_model_finder_before_it_drives() {
     let e = p.refused("model_finder.arm", json!({})).await;
     assert_eq!(e["reason"], "model_hold_not_recorded", "{e}");
 }
+
+/// On the simulator with no structure given to it, Model Finder and MIMO Random play the same
+/// one, so a model just stored reads Current; with a structure given after the load, the model
+/// is refused before anything drives and no hold is raised.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_finder_model_of_the_plain_simulator_reads_current_in_mimo_random() {
+    let b = Bench::new("finder-plain");
+    let given = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let select = |plant: Value| json!({"kind": "sim", "simulator": {"plant": plant}});
+    let file = select(json!({"path": given.0, "sha256": given.1}));
+    let mut c = b.service(&given, rows()).await;
+    c.ok("station.select", select(Value::Null)).await;
+    finder_started(&mut c).await;
+    let end = finder_until(&mut c, "the end", |s| s["state"] == "finished").await;
+    assert!(end["model"].is_object(), "{}", end["end"]);
+    let of = |k: &str| end["model"][k].as_str().expect(k).to_owned();
+    let mut load = b.load(&of("content_hash"), "step");
+    load["path"] = json!(of("folder"));
+    // The Model Finder setup says nothing of a fixture.
+    load["identity"] = support::finder::config()["identity"].clone();
+
+    let mut c = b.service(&given, rows()).await;
+    let e = c.refused("mimo_random.model.load", load.clone()).await;
+    assert_eq!(e["reason"], "model_other_structure", "{e}");
+    assert_eq!(e["detail"]["measured_on"], "modal-4x4", "{e}");
+    assert_eq!(e["detail"]["runs_on"], "structure_file", "{e}");
+    c.ok("station.select", select(Value::Null)).await;
+    c.ok("mimo_random.model.load", load.clone()).await;
+    c.ok("station.select", file).await;
+    let e = c.refused("mimo_random.start", json!({})).await;
+    assert_eq!(e["reason"], "model_other_structure", "{e}");
+    assert_eq!(b.registers(), Vec::<PathBuf>::new());
+
+    let mut c = b.service(&given, rows()).await;
+    c.ok("station.select", select(Value::Null)).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    let worst = &check["reading"]["worst_third_octave"];
+    eprintln!("mimo_random {worst}");
+    assert_eq!(check["verdict"], "current", "{check}");
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    end_by(&mut c, "stop").await;
+    for register in b.registers() {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(register).unwrap()).unwrap();
+        assert_eq!(v["holds"], json!([]), "{v}");
+    }
+}

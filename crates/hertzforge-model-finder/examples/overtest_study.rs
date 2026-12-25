@@ -600,6 +600,7 @@ fn stated(case: &Case) -> Stated {
             dirty: None,
         },
         parent_model: None,
+        simulated_structure: None,
     }
 }
 

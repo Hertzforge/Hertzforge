@@ -362,7 +362,19 @@ async fn a_burst_over_its_limit_is_cut_and_a_lower_one_is_tried() {
 /// check, before anyone arms, and not only when it is started.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_small_table_runs_on_the_simulators_own_structure_and_an_odd_one_is_told_in_the_check() {
-    let (plant, rows, config) = two_modes();
+    let (plant, rows, mut config) = two_modes();
+    // The band of that structure is 28 lines, and one frame of them scatters by several dB on
+    // the simulator's own, whose resonances are at 200 and 550 Hz: a band that holds both.
+    let freqs: Vec<f64> = (16..=250).map(|k| f64::from(k) * 4.0).collect();
+    for (test, g2) in config["series"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([0.0005, 0.001])
+    {
+        test["reference"] = json!({"kind": "inline", "freqs_hz": freqs, "n": 1,
+            "re": vec![g2; freqs.len()], "im": vec![0.0; freqs.len()]});
+    }
     let mut b = Bench::on("own", &plant, rows, 0.0, LONG).await;
     let sim = json!({"kind": "sim", "simulator": null});
     b.person.ok("station.select", sim).await;
@@ -376,10 +388,10 @@ async fn a_small_table_runs_on_the_simulators_own_structure_and_an_odd_one_is_to
     let end = b.until("the end", |s| s["state"] == "finished").await;
     assert!(end["model"].is_object(), "{}", end["end"]);
 
-    // A third gauge: the simulator has nothing of three gauges and one drive.
+    // Nine gauges: with one drive the simulator takes eight.
     let now = b.person.ok("channels.get", json!({})).await;
     let mut rows = now["channels"].as_array().unwrap().clone();
-    rows.push(plant_row(4, "monitor", 3, "X+"));
+    rows.extend((4..=10).map(|k| plant_row(k, "monitor", k + 10, "X+")));
     b.person
         .ok(
             "channels.set",
@@ -395,7 +407,7 @@ async fn a_small_table_runs_on_the_simulators_own_structure_and_an_odd_one_is_to
         e["message"]
             .as_str()
             .unwrap()
-            .contains("3 gauges and 1 drive"),
+            .contains("9 gauges and 1 drive"),
         "{e}"
     );
 }

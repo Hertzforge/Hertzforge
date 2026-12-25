@@ -634,6 +634,32 @@ pub fn sim_plant_for(inputs: usize, drives: usize) -> Option<SimStandardPlant> {
         .find(|p| p.dims() == (inputs, drives))
 }
 
+/// The simulator a test with several drives plays: the plant `given` on the table's rows,
+/// and with none the standard plant of the table's size, or why it has none.
+pub fn sim_station(
+    given: Option<&PlantFile>,
+    fs_hz: f64,
+    table: &ChannelTable,
+) -> Result<SimPlantSpec, MethodError> {
+    if let Some(p) = given {
+        let given = station::given_plant_on(p, fs_hz, table)?;
+        return Ok(station::sim_spec(fs_hz, Some(&given), None));
+    }
+    let (inputs, drives) = sim_size(table);
+    let plant = sim_plant_for(inputs, drives)
+        .ok_or_else(|| refused("arm_refused", sim_size_words(inputs, drives)))?;
+    Ok(SimPlantSpec {
+        sample_rate_hz: fs_hz,
+        noise_level: 1e-4,
+        shared_clock: true,
+        seed: 0x4D49_4D4F,
+        max_input_channels: inputs as u32,
+        max_output_channels: drives as u32,
+        plant: SimPlant::Modal(plant),
+        ..SimPlantSpec::default()
+    })
+}
+
 /// The size a table asks of the simulator, `(inputs, drives)`: its enabled input
 /// rows (every role but drive) and its enabled drive rows.
 pub fn sim_size(table: &ChannelTable) -> (usize, usize) {
@@ -1792,12 +1818,27 @@ fn in_front(
         }),
         table: (ctx.table.clone())
             .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?,
+        structure: structure_of(ctx, ctx.table.as_ref()),
         // A MIMO setup names its channels, and is read on the table as it is.
         table_changed: false,
         // The station's calibration is known once the station is built, so it is
         // compared again as the run arms.
         station: station_before_arm(ctx),
     })
+}
+
+/// What the simulator plays a run on `table` ([`station::structure_name`]); `None` on
+/// hardware, and where it has nothing to play, which the arm refuses.
+fn structure_of(ctx: &StartContext, table: Option<&ChannelTable>) -> Option<String> {
+    if ctx.kind != "sim" {
+        return None;
+    }
+    let name = station::structure_name;
+    if ctx.plant.is_some() {
+        return Some("structure_file".to_owned());
+    }
+    let (inputs, drives) = sim_size(table?);
+    sim_plant_for(inputs, drives).map(|p| name(&SimPlant::Modal(p)))
 }
 
 /// What is held on the channels a setup uses.
@@ -2690,30 +2731,12 @@ impl Actor {
             MethodError::internal("the MIMO run was started without the channel table")
         })?;
         // The station.
-        let (inputs, drives) = sim_size(&table);
         let fs = setup.estimation.fs_hz;
         let mut sim_identity = None;
         let built = if ctx.kind == "sim" {
             // The plant the station holds, on this table's rows; with none held, the
             // standard plant of the table's size.
-            let sim =
-                match &ctx.plant {
-                    Some(p) => {
-                        station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None)
-                    }
-                    None => SimPlantSpec {
-                        sample_rate_hz: fs,
-                        noise_level: 1e-4,
-                        shared_clock: true,
-                        seed: 0x4D49_4D4F,
-                        max_input_channels: inputs as u32,
-                        max_output_channels: drives as u32,
-                        plant: SimPlant::Modal(sim_plant_for(inputs, drives).ok_or_else(|| {
-                            refused("arm_refused", sim_size_words(inputs, drives))
-                        })?),
-                        ..SimPlantSpec::default()
-                    },
-                };
+            let sim = sim_station(ctx.plant.as_deref(), fs, &table)?;
             let spec = StationSpec {
                 sim,
                 ..StationSpec::default()
@@ -3390,7 +3413,7 @@ impl Actor {
                 held_frames: self.svc.as_ref().map_or(0, |s| s.held_frames()),
             };
             let stated = &loaded.request.stated;
-            let armed = station
+            let mut armed = station
                 .clone()
                 .and_then(|s| on.test(&a.ctx.run_id, a.table, s, stated))
                 .map_err(|e| {
@@ -3400,6 +3423,7 @@ impl Actor {
                     )
                 })?;
             let channels = setup_channels(&self.setup, a.table, a.ctx);
+            armed.structure = structure_of(a.ctx, Some(a.table));
             let loaded = loaded.at_arm(armed, channels)?;
             loaded.begin()?;
             self.model = Some(ModelRun::new(Arc::new(loaded)));

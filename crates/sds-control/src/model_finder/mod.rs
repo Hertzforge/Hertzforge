@@ -22,9 +22,13 @@ pub mod run;
 mod run_tests;
 pub mod view;
 
+use crate::mimo::adapter::{sim_plant_for, sim_size, sim_sizes_words};
 use crate::protocol::{ErrorCode, MethodError};
+use crate::sim_plant::PlantFile;
+use crate::station::{sim_spec, SIM_INPUTS, SIM_OUTPUTS};
+use hertzforge_channel_table::ChannelTable;
 use hertzforge_module_abi::StationClass;
-use hertzforge_station::SimStandardPlant;
+use hertzforge_station::SimPlantSpec;
 
 /// Whether the Model Finder may drive the selected station: the one check behind every
 /// verb that starts or resumes it (`arm`, `start` and `release`), and the configuration
@@ -43,53 +47,87 @@ pub fn simulator_only(class: StationClass) -> Result<(), MethodError> {
     ))
 }
 
-/// The structure the simulator plays a table of `inputs` gauges by `drives` drives on
-/// when the station holds none of its own, or why it has none of that size.
-pub fn sim_structure(inputs: usize, drives: usize) -> Result<SimStandardPlant, String> {
-    let known = || {
-        SimStandardPlant::SMALL
-            .into_iter()
-            .chain(SimStandardPlant::ALL)
-    };
-    if let Some(p) = known().find(|p| p.dims() == (inputs, drives)) {
-        return Ok(p);
+/// The simulator a run plays: with several drives what a test with several drives plays,
+/// and with one what the single-drive tests play, so a stored model and the test that
+/// starts from it meet the same structure. Otherwise why it has none of the table's size.
+pub fn sim_station(
+    given: Option<&PlantFile>,
+    fs_hz: f64,
+    table: &ChannelTable,
+) -> Result<SimPlantSpec, MethodError> {
+    let (gauges, drives) = sim_size(table);
+    let bank = drives == SIM_OUTPUTS as usize && gauges <= SIM_INPUTS as usize;
+    if given.is_none() && bank {
+        return Ok(sim_spec(fs_hz, None, None));
+    }
+    if given.is_some() || sim_plant_for(gauges, drives).is_some() {
+        return crate::mimo::adapter::sim_station(given, fs_hz, table);
     }
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-    let mut sizes: Vec<String> = Vec::new();
-    for (i, d) in known().map(SimStandardPlant::dims) {
-        let words = format!("{i} by {d}");
-        if !sizes.contains(&words) {
-            sizes.push(words);
-        }
-    }
-    let last = sizes.pop().unwrap_or_default();
-    Err(format!(
-        "The simulator has no test structure with {} and {}. It has {} or {last} (gauges by \
-         drives): turn on that many rows in the channel table, or give the simulator a \
-         structure of your own from a project.",
-        count(inputs, "gauge"),
-        count(drives, "drive"),
-        sizes.join(", ")
+    Err(MethodError::named(
+        ErrorCode::Refused,
+        "arm_refused",
+        format!(
+            "The simulator has no test structure with {} and {}. With 1 drive it takes 1 to \
+             {SIM_INPUTS} gauges, and with more it has {} (gauges by drives): turn on that many \
+             rows in the channel table, or give the simulator a structure of your own from a \
+             project.",
+            count(gauges, "gauge"),
+            count(drives, "drive"),
+            sim_sizes_words()
+        ),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hertzforge_channel_table::ChannelRole;
+    use hertzforge_station::{SimPlant, SimStandardPlant};
 
-    /// The one-drive table a first setup starts with has a structure to run on, and a
-    /// size the simulator has none of is said with the sizes it has.
+    /// A table with one drive plays what the single-drive tests play, one with several what
+    /// a test with several drives plays, and a size the simulator has none of is said with
+    /// the sizes it has.
     #[test]
-    fn a_small_table_has_a_structure_and_an_odd_one_is_told_the_sizes() {
-        assert_eq!(sim_structure(1, 1), Ok(SimStandardPlant::Modal1x1));
-        assert_eq!(sim_structure(2, 1), Ok(SimStandardPlant::Modal2x1));
-        assert_eq!(sim_structure(4, 4), Ok(SimStandardPlant::Modal4x4));
-        let words = sim_structure(3, 2).unwrap_err();
+    fn a_table_plays_what_the_tests_play_and_an_odd_one_is_told_the_sizes() {
+        let table = |gauges: u32, drives: u32| {
+            let channels = (1..=gauges + drives).map(|i| {
+                let mut c = hertzforge_channel_table::Channel::new(i);
+                c.enabled = true;
+                c.role = if i > gauges {
+                    ChannelRole::Drive
+                } else {
+                    ChannelRole::Control
+                };
+                c
+            });
+            ChannelTable {
+                channels: channels.collect(),
+                ..ChannelTable::default()
+            }
+        };
+        let on = |g, d| sim_station(None, 4096.0, &table(g, d));
+        for gauges in [1, 2, 3, 8] {
+            assert_eq!(on(gauges, 1).unwrap().plant, SimPlant::Resonators);
+        }
+        let (own, tests) = (on(4, 4).unwrap(), table(4, 4));
+        let tests = crate::mimo::adapter::sim_station(None, 4096.0, &tests).unwrap();
+        assert_eq!(own.plant, SimPlant::Modal(SimStandardPlant::Modal4x4));
+        assert_eq!((own.plant, own.seed), (tests.plant, tests.seed));
+        let words = on(3, 2).unwrap_err().message;
         assert!(words.contains("3 gauges and 2 drives"), "{words}");
         assert!(
-            words.contains("1 by 1, 2 by 1, 4 by 4, 12 by 6, 24 by 24 or 72 by 24"),
+            words.contains("With 1 drive it takes 1 to 8 gauges"),
             "{words}"
         );
+        assert!(
+            words.contains("4 by 4, 12 by 6, 24 by 24 or 72 by 24"),
+            "{words}"
+        );
+        assert!(on(9, 1)
+            .unwrap_err()
+            .message
+            .contains("9 gauges and 1 drive"));
     }
 
     #[test]

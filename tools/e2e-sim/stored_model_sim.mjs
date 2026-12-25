@@ -3,8 +3,11 @@
 // shows.
 //
 //   npm --prefix tools/e2e-sim ci
-//   node tools/e2e-sim/stored_model_sim.mjs --type random|mixed|twr [--from-model-finder]
+//   node tools/e2e-sim/stored_model_sim.mjs --type random|mixed|twr [--from-model-finder [--shipped]]
 //                                           [--shots <dir>] [--headed]
+//
+// With --shipped the service is `sds-control` itself, as it ships, and the simulator plays what it
+// plays when no structure is given: part A alone, Random by a start at level.
 //
 // It builds and starts the control service as `stored_model_bench` (an example of `sds-control`: the
 // service itself plays no structure from a file in Mixed Mode and TWR), release, simulations only,
@@ -60,7 +63,8 @@ const flag = (name) => {
 const TYPE = flag('--type') ?? 'random';
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-stored-model'));
 const HEADED = args.includes('--headed');
-const FROM_FINDER = args.includes('--from-model-finder');
+const SHIPPED = args.includes('--shipped');
+const FROM_FINDER = SHIPPED || args.includes('--from-model-finder');
 
 // ---- the test types ---------------------------------------------------------------------------
 const psd = (freq_hz) => ({ freq_hz, kind: 'psd', psd_g2_hz: 1e-3, slope_db_oct: null, alarm_db: null, abort_db: null });
@@ -315,7 +319,7 @@ async function station(port, plant) {
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
 	await call('session.claim', { name: 'Station setup' });
-	await call('station.select', { kind: 'sim', simulator: { plant } });
+	await call('station.select', { kind: 'sim', simulator: { plant, speed: Number(SPEED) } });
 	const { revision } = await call('channels.get');
 	await call('channels.set', { revision, channels: ROWS });
 	await call('session.release');
@@ -475,19 +479,20 @@ async function goOn(p, reason) {
 
 // ---- the run ----------------------------------------------------------------------------------
 console.log('building the control service (release)');
-execFileSync('cargo', ['build', '--release', '-q', '-j', '4', '-p', 'sds-control', '--example', 'stored_model_bench', '--locked'], { cwd: ROOT, stdio: 'inherit' });
+execFileSync('cargo', ['build', '--release', '-q', '-j', '4', '-p', 'sds-control', ...(SHIPPED ? ['--bin', 'sds-control'] : ['--example', 'stored_model_bench']), '--locked'], { cwd: ROOT, stdio: 'inherit' });
 const servicePort = await freePort();
 const shellPort = await freePort();
 const TARGET = process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(ROOT, 'target');
-const exe = path.join(TARGET, 'release', 'examples', process.platform === 'win32' ? 'stored_model_bench.exe' : 'stored_model_bench');
-const service = start('stored_model_bench', exe, [String(servicePort), DATA_ROOT, SPEED], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
+const NAME = SHIPPED ? 'sds-control' : 'stored_model_bench';
+const exe = path.join(TARGET, 'release', SHIPPED ? '' : 'examples', process.platform === 'win32' ? `${NAME}.exe` : NAME);
+const service = start(NAME, exe, SHIPPED ? ['--simulate', '--port', String(servicePort)] : [String(servicePort), DATA_ROOT, SPEED], { env: { ...process.env, HERTZFORGE_DATA_ROOT: DATA_ROOT } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
 	shell: process.platform === 'win32'
 });
 const URL_ = `http://127.0.0.1:${shellPort}/?control=ws://127.0.0.1:${servicePort}/&theme=light#acquire`;
 await waitFor('the shell dev server', async () => (await fetch(`http://127.0.0.1:${shellPort}/`)).ok, 60_000);
-await station(servicePort, structure('bracket', 420));
+await station(servicePort, SHIPPED ? null : structure('bracket', 420));
 
 const browser = await chromium.launch({ channel: 'chrome', headless: !HEADED });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -540,10 +545,11 @@ async function fromModelFinder() {
 	await shot(a, 'finder_card');
 	await tid(a, 'model-preview').scrollIntoViewIfNeeded();
 	await shot(a, 'finder_preview');
-	await tid(a, 'model-mode-step').click();
+	const mode = SHIPPED && TYPE === 'random' ? 'start_at_level' : 'step';
+	await tid(a, `model-mode-${mode}`).click();
 	await fill(tid(a, 'model-serial'), 'SN 1');
 	await untouched(a);
-	await load(a, 'Step');
+	await load(a, mode === 'step' ? 'Step' : 'Start at Level');
 	check('it is the same unit on the same setup', /Same Setup/.test(await text(a, 'model-report')), await text(a, 'model-report'));
 	await top(a, 'model-report');
 	await shot(a, 'finder_loaded');
@@ -558,6 +564,7 @@ async function fromModelFinder() {
 	check('the run completed from the model', (await attr(a, 'run-state', 'data-outcome')) === 'completed', await text(a, 'model-run'));
 	await shot(a, 'finder_run_done');
 	await leave(a);
+	if (SHIPPED) return;
 
 	await station(servicePort, structure('bracket-moves', 420, 0.0005, { modes: [0], reference_rms: [5e-8], fraction: 0.35 }));
 	f = await openScreen(ctx, URL_, 'model_finder');

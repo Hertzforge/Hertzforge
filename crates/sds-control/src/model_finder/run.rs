@@ -37,7 +37,7 @@ use hertzforge_model_finder::{
 };
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random_laws::MimoLawFactory;
-use hertzforge_station::{BackendKind, SimPlantSpec, StationBackend, StationSpec};
+use hertzforge_station::{BackendKind, StationBackend, StationSpec};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -531,25 +531,7 @@ impl FinderRun {
     /// The simulator, built for this run.
     fn station(&self, ctx: &ArmContext) -> Result<(StationBackend, StationSpec), MethodError> {
         let fs = self.ready.loop_cfg.fs_hz;
-        let table = &ctx.table;
-        let arm_refused = |m: String| refuse("arm_refused", m);
-        let sim = match &ctx.plant {
-            Some(p) => station::sim_spec(fs, Some(&station::given_plant_on(p, fs, table)?), None),
-            None => {
-                let (inputs, drives) = crate::mimo::adapter::sim_size(table);
-                let plant = super::sim_structure(inputs, drives).map_err(arm_refused)?;
-                SimPlantSpec {
-                    sample_rate_hz: fs,
-                    noise_level: 1e-4,
-                    shared_clock: true,
-                    seed: 0x4D49_4D4F,
-                    max_input_channels: inputs as u32,
-                    max_output_channels: drives as u32,
-                    plant: hertzforge_station::SimPlant::Modal(plant),
-                    ..SimPlantSpec::default()
-                }
-            }
-        };
+        let sim = super::sim_station(ctx.plant.as_deref(), fs, &ctx.table)?;
         let spec = StationSpec {
             sim,
             ..StationSpec::default()
@@ -743,6 +725,7 @@ impl FinderRun {
                 dirty: build["dirty"].as_bool(),
             },
             parent_model: None,
+            simulated_structure: Some(station::structure_name(&spec.sim.plant)),
         };
         Ok(Live {
             finder,

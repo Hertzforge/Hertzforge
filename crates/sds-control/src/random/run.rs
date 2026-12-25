@@ -844,9 +844,10 @@ impl Actor {
             loop_cfg: svc.loop_config().clone(),
         };
         let channels = setup_channels(ctx.station.kind(), ctx.station.devices(), &table);
+        let on = (&as_model, ctx.station.structure());
         let judged = self
             .seat
-            .at_arm(&self.plan.run_id, &as_setup, &table, &as_model, channels)?;
+            .at_arm(&self.plan.run_id, &as_setup, &table, on, channels)?;
 
         // The run's record, before any sample: refused here, the arm is refused and
         // the station released (nothing has been driven).

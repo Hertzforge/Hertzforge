@@ -747,6 +747,7 @@ sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_met_by_a_start_f
 sds-control  tests/mimo_stored_model.rs  a_model_finder_hold_is_kept_while_another_service_has_the_register  arm-gate  a Model Finder hold raised while another service has the register is kept and written, and an abort is answered meanwhile
 sds-control  src/mimo/holds.rs  a_hold_that_met_a_busy_register_is_tried_until_it_is_written  arm-gate  a hold that met a busy register is tried again until it is written
 sds-control  tests/mimo_stored_model.rs  a_stored_models_hold_is_met_by_model_finder_before_it_drives  arm-gate  a hold a stored model's check raised holds the next Model Finder run on its channels before any drive
+sds-control  tests/plain_simulator_model.rs  a_model_of_another_simulated_structure_is_refused_before_anything_drives  arm-gate  a model measured on one simulated structure starts no run on another: it is refused at the load and at the arm, with nothing driven
 sds-control  src/model_finder/run_tests.rs  a_stop_while_a_cut_survey_rings_down_leaves_its_hold  arm-gate  a stop or an abort after a survey was cut on a limit leaves the hold for the next run
 sds-control  src/model_finder/run_tests.rs  a_stop_after_a_cut_burst_leaves_its_hold  arm-gate  a stop or an abort after a burst was cut on a limit leaves the hold for the next run
 sds-control  src/model_finder/run_tests.rs  a_record_that_fails_with_the_hold_does_not_lose_it  arm-gate  a record that fails in the step that raised a hold does not lose the hold

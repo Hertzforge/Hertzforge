@@ -449,6 +449,7 @@ changes nothing about how the levels are read, so a reader may ignore it.
 | `exposure` | list | yes | Every part that drove the article: `part` (`opening_survey`, `burst`, `closing_survey`), `burst` (its index, for a burst only), `time_s`, and `ceiling_s`, the equivalent seconds at the ceiling, both as measured |
 | `ended` | string | yes | `completed`, `budget`, `refused` or `stopped` |
 | `closing_state` | string | no | How the closing survey read when the model was stored: `unchanged`; `not_back` (it differed from the opening survey and was coming nearer, or the exposure allowed ran out); `different` (it differed for as long as the closing surveys went on); `not_judged`. It says what was measured and not why. Its size is `surveys.closing_reading` against `surveys.gates`. A survey taken after the model was stored does not change it. Absent when there was no closing survey, or when the writer did not say |
+| `simulated_structure` | string | no | On the simulator, the structure it was measured on: `resonator_bank` (the one the single-drive tests play), a built-in structure's name such as `modal-4x4`, or `structure_file` for any that was given as a file. A test that would play another one refuses the model (`model_other_structure`). Absent from a measurement on hardware |
 | `notes` | list of strings | no | What the operator was told, and at each hold who let the climb go on or ended it, and why |
 
 A burst has:

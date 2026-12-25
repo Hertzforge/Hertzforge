@@ -129,16 +129,10 @@ pub enum StandardPlant {
     Modal24x24,
     Modal72x24,
     RigidPlate12x6,
-    /// One gauge and one drive, and two gauges on one drive: [`StandardPlant::SMALL`].
-    Modal1x1,
-    Modal2x1,
 }
 
 impl StandardPlant {
-    /// The small structures with one drive, for a test that takes a single shaker. They
-    /// are not in [`StandardPlant::ALL`], the set the multiple-drive tests play.
-    pub const SMALL: [StandardPlant; 2] = [StandardPlant::Modal1x1, StandardPlant::Modal2x1];
-    /// Every standard plant of the multiple-drive tests.
+    /// Every standard plant.
     pub const ALL: [StandardPlant; 6] = [
         StandardPlant::Modal4x4,
         StandardPlant::Modal12x6,
@@ -157,17 +151,12 @@ impl StandardPlant {
             StandardPlant::Modal24x24 => "modal-24x24",
             StandardPlant::Modal72x24 => "modal-72x24",
             StandardPlant::RigidPlate12x6 => "rigid-plate-12x6",
-            StandardPlant::Modal1x1 => "modal-1x1",
-            StandardPlant::Modal2x1 => "modal-2x1",
         }
     }
 
     /// The plant with this name, if it is one of the set.
     pub fn from_name(name: &str) -> Option<StandardPlant> {
-        StandardPlant::ALL
-            .into_iter()
-            .chain(StandardPlant::SMALL)
-            .find(|p| p.name() == name)
+        StandardPlant::ALL.into_iter().find(|p| p.name() == name)
     }
 
     /// `(n_inputs, n_drives)`.
@@ -178,8 +167,6 @@ impl StandardPlant {
             StandardPlant::Modal24x24 => (24, 24),
             StandardPlant::Modal72x24 => (72, 24),
             StandardPlant::RigidPlate12x6 => (12, 6),
-            StandardPlant::Modal1x1 => (1, 1),
-            StandardPlant::Modal2x1 => (2, 1),
         }
     }
 
@@ -202,8 +189,6 @@ impl StandardPlant {
             StandardPlant::Modal24x24 => random_modal(&spec(24, 24, 40, 0x4D4F_4441_4C24_2401)),
             StandardPlant::Modal72x24 => random_modal(&spec(72, 24, 40, 0x4D4F_4441_4C72_2401)),
             StandardPlant::RigidPlate12x6 => rigid_plate_12x6(),
-            StandardPlant::Modal1x1 => random_modal(&spec(1, 1, 6, 0x4D4F_4441_4C01_0101)),
-            StandardPlant::Modal2x1 => random_modal(&spec(2, 1, 6, 0x4D4F_4441_4C02_0101)),
         };
         p.name = self.name().to_string();
         p

@@ -37,6 +37,8 @@ pub struct Stated {
     pub run: Option<Run>,
     pub software: Software,
     pub parent_model: Option<String>,
+    /// On the simulator, the structure it plays.
+    pub simulated_structure: Option<String>,
 }
 
 /// One channel row of the identity, as the channel table has it.
@@ -375,7 +377,7 @@ impl Writer<'_> {
         })
     }
 
-    fn climb(&mut self) -> Result<Climb, ModelError> {
+    fn climb(&mut self, stated: &Stated) -> Result<Climb, ModelError> {
         let cfg = self.run.config();
         let gauges = cfg.gauges();
         let mut bursts = Vec::new();
@@ -515,6 +517,7 @@ impl Writer<'_> {
                 | None => ClimbEnd::Stopped,
             },
             closing_state: self.run.closing().map(Closing::state),
+            simulated_structure: stated.simulated_structure.clone(),
             notes: Some(self.run.notes().to_vec()).filter(|n| !n.is_empty()),
         })
     }
@@ -611,7 +614,7 @@ impl ModelFinder {
                 .collect(),
         };
         let limits = w.limits().map_err(failed)?;
-        let climb = w.climb().map_err(failed)?;
+        let climb = w.climb(stated).map_err(failed)?;
         let time = |unix: f64| Time {
             unix,
             utc_offset_s: stated.measured.utc_offset_s,

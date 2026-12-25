@@ -1,9 +1,8 @@
 # The Plant File, Laid Out
 
 The simulator plays standard plants of its own: a resonator bank for the single-drive tests, and
-named or sized structures for the multiple-drive ones. The Model Finder also has two small ones of
-one drive, `modal-1x1` and `modal-2x1`. A study of a real test article needs that
-article instead: its modes, or its measured frequency response functions (FRFs), at the test's
+named or sized structures for the multiple-drive ones. The Model Finder plays the same ones. None of
+them changes with level. A study of a real test article needs that article instead: its modes, or its measured frequency response functions (FRFs), at the test's
 own drives and gauges. A **plant file** carries one such plant to the control service. This page
 is its layout.
 

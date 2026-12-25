@@ -9,10 +9,16 @@ page goes through its screens. `docs/model-finder.md` describes the measurement 
 and gives the service's reason. A setup can still be made and checked there. Arm and Start are not
 offered, and the service refuses them.
 
-Without a structure of its own the simulator plays one of the channel table's size: 1 by 1, 2 by 1,
-4 by 4, 12 by 6, 24 by 24 or 72 by 24, gauges by drives. The table a first setup starts with has one.
-For any other table the setup says which sizes there are. A project can give the simulator another
-structure (`docs/plant-file.md`).
+Without a structure from a project the simulator plays the one that a test on the same channel table
+plays, so a test can start from the model at once. With one drive that is the structure of Random, Mixed
+Mode and TWR, for 1 to 8 gauges. With several it is the structure of MIMO Random, for 4 by 4, 12 by 6,
+24 by 24 or 72 by 24, gauges by drives. For any other table the setup says which sizes there are.
+
+These structures answer the same at every level, so their resonance tracks are flat. To see an article
+change with level on the simulator, give it a structure file with `softening` from a project
+(`docs/plant-file.md`). A model remembers what it was measured on, and a test that would run on another
+simulated structure refuses it by name. Random and MIMO Random play a structure file; Mixed Mode and TWR
+do not.
 
 While a run is live its state and Abort are in the top bar of every workspace and every tab. Cmd or
 Ctrl and period aborts it from any of them.

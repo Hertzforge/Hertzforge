@@ -814,6 +814,10 @@ pub struct Climb {
     /// model that does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closing_state: Option<ClimbClosing>,
+    /// On the simulator, the structure it was measured on: `resonator_bank`, a built-in
+    /// structure's name, or `structure_file`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simulated_structure: Option<String>,
     /// What was noted during the run, a person's reasons for going on among it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,

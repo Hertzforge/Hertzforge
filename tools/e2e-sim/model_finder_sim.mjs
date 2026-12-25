@@ -177,7 +177,7 @@ const row = (index, role, node, direction, description) => ({
 const ROWS = [row(1, 'control', 1, 'X+', 'Base'), row(2, 'monitor', 2, 'X+', 'Cover'), row(3, 'drive', 5, 'Z+', 'Shaker')];
 
 /** Put a structure and its channel table on the service from a connection of its own, then let go. */
-async function station(port, plant, speed, table = ROWS, then = null) {
+async function station(port, plant, speed, table = ROWS, then = null, params = {}) {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
 	const pending = new Map();
 	let id = 0;
@@ -190,7 +190,7 @@ async function station(port, plant, speed, table = ROWS, then = null) {
 			else if (v.type === 'response') {
 				const p = pending.get(v.id);
 				pending.delete(v.id);
-				if (v.error) p?.reject(new Error(`${p.method}: ${v.error.message}`));
+				if (v.error) p?.reject(new Error(`${p.method} ${v.error.reason}: ${v.error.message}`));
 				else p?.resolve(v.result);
 			}
 		};
@@ -204,7 +204,7 @@ async function station(port, plant, speed, table = ROWS, then = null) {
 	await call('station.select', { kind: 'sim', simulator: { plant, speed } });
 	const { revision } = await call('channels.get');
 	await call('channels.set', { revision, channels: table });
-	const said = then ? await call(then).catch((e) => e.message) : null;
+	const said = then ? await call(then, params).catch((e) => e.message) : null;
 	await call('session.release');
 	ws.close();
 	return said;
@@ -826,8 +826,8 @@ try {
 	check('the project is still open after the page is reloaded', true, `${objects.length} objects`);
 	await shot(light, 'reloaded', 'light');
 	await shut();
-	const nothing = await station(controlPort, article, 4, ROWS, 'model_finder.survey_again');
-	check('the service refuses a survey there is no use for', /model_finder.survey_again: /.test(nothing), nothing);
+	const nothing = await station(controlPort, article, 4, ROWS, 'model_finder.survey_again', { operator: 'Bench Script' });
+	check('the service refuses a survey there is no use for', /^model_finder.survey_again nothing_to_survey: There is nothing to survey again/.test(nothing), nothing);
 
 	await faultRun('Bracket Model, a Gauge Off');
 	await inClosing(light);

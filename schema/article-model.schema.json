@@ -710,6 +710,7 @@
         },
         "ended": {"enum": ["completed", "budget", "refused", "stopped"]},
         "closing_state": {"enum": ["unchanged", "not_back", "different", "not_judged"]},
+        "simulated_structure": {"$ref": "#/$defs/text"},
         "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
       }
     },
