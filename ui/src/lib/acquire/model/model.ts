@@ -290,7 +290,7 @@ export function timeRows(t: ModelTimes): { id: string; label: string; burst: str
 export const MODE_WORDS: Record<MimoModelMode, { label: string; help: string }> = {
 	compare: { label: 'Compare', help: 'The run identifies as it always does, then says how that differs from the model. Nothing of the model is used, and no check burst is played. A changed article does not stop the run: the run page says so. One gauge apart from the rest does, for your review.' },
 	step: { label: 'Step', help: "A check burst plays first. If the response is the model's, the model stands in for identification, and the schedule is the setup's own." },
-	start_at_level: { label: 'Start at Level', help: "A check burst plays first. If the response is the model's, the model stands in for identification, and the start is shortened: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
+	start_at_level: { label: 'Start at Level', help: "A check burst plays first. If the response is the model's, the model stands in for identification, and the lower levels are left out: the run engages 6 dB below full level, compares the response with the model's prediction, and goes to full level. Too far off, it goes back to the setup's schedule." }
 };
 
 export type Mark = 'pass' | 'warn' | 'fail' | 'unknown' | 'compared';
@@ -402,7 +402,7 @@ export function closedWords(closes: ModelClosedHold[]): string {
 }
 
 /** Where a person's word was kept: the model's ledger and the service's register of holds. `ledger`
- * says that the ledger was left as it is on purpose. */
+ * says that it took the check, so it was left as it is on purpose. */
 export function recordedWords(files: string[], ledger = false): string {
 	if (!files.length) return '';
 	return files.length > 1 ? `Recorded in ${files.join(' and ')}.` : ledger ? `Recorded in the service's register of holds, ${files[0]}.` : `The model's ledger could not take it. Recorded in the service's register of holds only, ${files[0]}.`;
@@ -693,7 +693,7 @@ export function answerOf(m: ModelStatus, n: WhatNext): Answer {
 	const title = onlyEarlierHold(m) ? (because.includes('ledger_unusable') ? 'Go On With a New Ledger' : 'Go On After an Earlier Hold') : 'Go On With This Reading';
 	const step = m.mode === 'start_at_level' ? " Start at Level becomes Step: the run keeps the setup's own schedule." : '';
 	return n.review
-		? { confirm: 'Go On With This Reason', title, then: m.mode === 'compare' ? sentence(`when you confirm, ${nextWords(n)}`) : `When you confirm, the run takes the model and ${nextWords(n)}${step}` }
+		? { confirm: 'Go On With This Reason', title, then: m.mode === 'compare' ? sentence(`when you confirm, ${nextWords(n)}`) : `When you confirm, the run takes the model and ${nextWords(n).replace(/^the run /, '')}${step}` }
 		: { confirm: 'Start the Schedule With This Reason', title, then: `${sentence(nextWords(n).replace('at once', 'as soon as you confirm'))}${step}` };
 }
 

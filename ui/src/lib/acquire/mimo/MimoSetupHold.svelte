@@ -6,7 +6,7 @@
 	 */
 	import ModelMark from '../model/ModelMark.svelte';
 	import ModelReason from '../model/ModelReason.svelte';
-	import { closedWords, holdKey, openHoldWords, recordedWords, type Answer } from '../model/model';
+	import { closedWords, holdKey, openHoldWords, plainWords, recordedWords, type Answer } from '../model/model';
 	import type { MimoState } from './mimoStore.svelte';
 
 	interface Props {
@@ -32,7 +32,7 @@
 			<span class="aq-spacer"></span>
 			{#if h.acknowledged}<ModelMark mark="pass" word="Acknowledged" />{:else}<ModelMark mark="fail" word={h.open_holds.length > 1 ? `${h.open_holds.length} Open Holds` : 'Open Hold'} />{/if}
 		</div>
-		<p class="aq-notice aq-small" class:warn={!h.acknowledged} role={h.waiting ? 'alert' : 'status'} data-testid="setup-hold-message">{h.message}</p>
+		<p class="aq-notice aq-small" class:warn={!h.acknowledged} role={h.waiting ? 'alert' : 'status'} data-testid="setup-hold-message">{plainWords(h.message)}</p>
 		{#if h.open_holds.length}
 			<ul class="aq-small" data-testid="setup-hold-list" data-count={h.open_holds.length}>
 				{#each h.open_holds as o (holdKey(o))}<li data-seq={o.seq}>{openHoldWords(o)}</li>{/each}

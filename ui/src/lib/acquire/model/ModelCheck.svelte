@@ -200,7 +200,7 @@
 			{/if}
 		{/if}
 		{#if m.acknowledged}
-			<p class="aq-small" data-testid="model-acknowledged">Reason given: "{m.acknowledged.reason}" ({m.acknowledged.by}, {when(m.acknowledged.at_unix)}). {closedWords(m.acknowledged.closes)}{#if m.acknowledged.recorded_in.length}{' '}<span class="path" data-testid="model-acknowledged-in">{recordedWords(m.acknowledged.recorded_in, m.mode === 'compare')}</span>{/if}</p>
+			<p class="aq-small" data-testid="model-acknowledged">Reason given: "{m.acknowledged.reason}" ({m.acknowledged.by}, {when(m.acknowledged.at_unix)}). {closedWords(m.acknowledged.closes)}{#if m.acknowledged.recorded_in.length}{' '}<span class="path" data-testid="model-acknowledged-in">{recordedWords(m.acknowledged.recorded_in, typeof m.checks.at(-1)?.ledger_seq === 'number')}</span>{/if}</p>
 		{/if}
 		{#if !m.acknowledged && m.mode !== 'compare'}<ModelHolds {holds} />{/if}
 

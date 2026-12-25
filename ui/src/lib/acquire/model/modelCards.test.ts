@@ -65,6 +65,7 @@ describe('a hold nobody has answered', () => {
 		const before = render(MimoSetupHold, { props: { mimo } }).body;
 		expect(before).toMatch(/data-testid="setup-hold-list" data-count="2"/);
 		expect(text(before)).toMatch(/2 Open Holds.*Model in \/m\/other, not in its ledger/);
+		expect(text(before)).not.toMatch(/\d{8}-\d{6}-[0-9a-f]{8}/);
 		expect(before).not.toMatch(/data-testid="setup-hold-acknowledge"/);
 		mimo.status = { ...st, setup_hold: { ...st.setup_hold!, open_holds } };
 		// The run waits on it, on its own page: it is not said a second time beside the run.
@@ -121,6 +122,17 @@ describe('answering a hold', () => {
 		expect(held(true, null)).toMatch(/register of holds keeps it\.$/);
 		expect(held(true, 3)).toBe('');
 		expect(held(false, null)).toBe('');
+	});
+
+	it('blames the ledger only when it did not take the check', () => {
+		const last = MODEL.checks.at(-1)!;
+		const said = (ledger_seq: number | null) => {
+			const acknowledged = { reason: 'The gauge was looked at', by: 'Kim', at_unix: 1798156800, closes: [], recorded_in: ['/d/model_holds/1.json'] };
+			const model = copy({ mode: 'step', checks: [{ ...last, ledger_seq }], acknowledged } as never);
+			return text(render(ModelCheck, { props: { model: screen({ state: 'review', phase: 'model_check', model }).model } }).body);
+		};
+		expect(said(3)).toMatch(/Recorded in the service's register of holds, \/d\/model_holds/);
+		expect(said(null)).toMatch(/ledger could not take it\. Recorded in the service's register of holds only/);
 	});
 
 	it('says that nothing is driven when it only allows another check', () => {

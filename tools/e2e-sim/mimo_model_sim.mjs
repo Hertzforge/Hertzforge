@@ -642,7 +642,7 @@ try {
 	await load(a, 'Step');
 	await startToCheck(a);
 	await runCheck(a);
-	check('a burst ended far over the prediction is Not Judged and still holds for a person, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_setup' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /far over the prediction/.test(await text(a, 'model-hold')) && /A person must look at the setup/.test(await text(a, 'model-message')), `${await text(a, 'model-hold')}; ${await text(a, 'model-message')}`);
+	check('a burst ended far over the prediction is Not Judged and still holds for a person, by word and shape', (await attr(a, 'model-check', 'data-verdict')) === 'not_judged_setup' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /far over the prediction/.test(await text(a, 'model-hold')) && /The run holds until a person acknowledges it with a reason/.test(await text(a, 'model-message')), `${await text(a, 'model-hold')}; ${await text(a, 'model-message')}`);
 	await noSecondCheck(a);
 	await tid(a, 'model-check').scrollIntoViewIfNeeded();
 	await shot(a, 'check_over_prediction');
