@@ -583,8 +583,8 @@ or accept it. Only *Profile below its limit* blocks. The
 findings on table coordinates are under
 [Several Shakers](#several-shakers).
 
-![Simulated: the Shape stage with the form of Shape Profile and its band, and its preview: three spectra, the limit over
-them and a profile of five breakpoints, and below it how far the profile stands over the limit](screenshots/specify-stage-shape.png)
+![Simulated: the Shape stage with the form of Shape Profile and its band, and its preview: how far the
+profile stands over the limit, and three spectra, the limit over them and a profile of eight breakpoints](screenshots/specify-stage-shape.png)
 
 ### Margin and Duration
 
@@ -1349,7 +1349,7 @@ limit, which ask over 10 times the drive of the least (this project's own number
 a method that matches every control can do it with drives no shaker has. The Tikhonov weight of 0.001 is
 this project's own.
 
-![Simulated: Derive Reference Matrix at Combine, with the levels of six channels and the coherence of their pairs](screenshots/specify-several-shakers.png)
+![Simulated: Derive Reference Matrix at Combine, previewed, with what it gives and the levels of three channels](screenshots/specify-several-shakers.png)
 
 ## Data Quality and Gaps
 
