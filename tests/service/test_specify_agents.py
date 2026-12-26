@@ -804,6 +804,9 @@ def judged(recipe, project=None, run=None, agent=None, **parameters):
     out = acting.running_as(agent, recipes.request, 'recipe.run', params, project)
     assert project is None or (hashes(project), list(project.journal)) == before
     assert recipes.request('recipe.verify', {'verdict': out}) == {'genuine': True}
+    # none fails without a reason
+    unsaid = [each for each in out['checks'] if each['result'] == 'fail' and not each.get('why')]
+    assert not unsaid and (out['verdict'] == 'pass' or out['reasons']), (unsaid, out['reasons'])
     return out
 
 
@@ -957,8 +960,16 @@ def test_a_tailored_revision_is_held_to_its_policy():
     assert said['verdict'] == 'pass', said['checks']
     assert any(each['criterion'] == 'notch_in_policy' for each in said['checks'])
     step = next(each for each in p[name].steps if each['operation'] == 'project.tailor_notches')
-    p[step['produced'][0]['name']].ordinate[:] *= 0.5
-    assert failed(judged('specify.tailored_in_policy', p, derivation=name)) == {'as_worked_out'}
+    made = step['produced'][0]['name']
+    p[made].ordinate[:] *= 0.5
+    said = judged('specify.tailored_in_policy', p, derivation=name)
+    assert failed(said) == {'as_worked_out'} and 'by no step' in ' '.join(said['reasons'])
+    p[made].ordinate[:] *= 2.0
+    tailor.run(p, 'project.set_breakpoint', specification=made, row=3, column='101Z+',
+               value='0.0001', derivation=name)
+    said = judged('specify.tailored_in_policy', p, derivation=name)
+    assert failed(said) == {'as_worked_out'}
+    assert f'by step {len(p[name].steps)} (' in ' '.join(said['reasons']), said['reasons']
 
 
 def test_a_revision_outside_its_policy_fails():
