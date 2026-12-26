@@ -14,6 +14,7 @@
 	import RunFolderActions from '$lib/acquire/RunFolderActions.svelte';
 	import { runRecordFolder } from './files';
 	import { canDragOut } from './files';
+	import { projectName } from './names';
 
 	interface Props {
 		app: AppState;
@@ -67,14 +68,14 @@
 	let newTitle = $state('');
 	function startTitle() {
 		if (!p.summary || p.busy !== null) return;
-		newTitle = p.summary.title;
+		newTitle = projectName(p.summary.title, p.summary.file);
 		titling = true;
 	}
 	async function commitTitle() {
 		if (!titling) return;
 		titling = false;
 		const to = newTitle.trim();
-		if (to && to !== p.summary?.title) await p.retitle(to);
+		if (to && to !== projectName(p.summary?.title, p.summary?.file)) await p.retitle(to);
 	}
 	function focusAndSelect(node: HTMLInputElement) {
 		node.focus();
@@ -90,7 +91,7 @@
 		{@const old = file.endsWith('.vdyn')}
 		<span class="cline" title={old ? `Opened from ${file}. Save asks for a new file: this one is not written back to.` : `Save writes to ${file}`} data-testid="project-file">
 			<span class="clead">{old ? 'Opened from' : 'Saves to'}</span>
-			<span class="cdesc mono">{file}</span>
+			<span class="cdesc mono"><bdi dir="ltr">{file}</bdi></span>
 		</span>
 	{/if}
 {/snippet}
@@ -149,7 +150,7 @@
 		{:else}
 			<button type="button" class="choice" class:on={!p.selection.objects.length} aria-pressed={!p.selection.objects.length} data-testid="project-select" title={canDragOut() ? 'The project: Save, Open, Import and the acts that take no object. Double-click to rename it. Drag it to a folder to save a copy there. Delete starts a new, empty project.' : 'The project: Save, Open, Import and the acts that take no object. Double-click to rename it. Delete starts a new, empty project.'} onclick={(e) => { p.clearSelection(); e.currentTarget.focus(); }} ondblclick={startTitle} onkeydown={projectKey} onpointerdown={projectDown} onpointermove={projectMove} onpointerup={projectUp} onpointercancel={projectUp}>
 				<span class="ctitle">
-					{p.summary.title}
+					<span class="cname">{projectName(p.summary.title, p.summary.file)}</span>
 					{#if p.summary.modified}<span class="unsaved" data-testid="project-unsaved">Unsaved</span>{/if}
 				</span>
 				{@render fileLine(p.summary.file)}
@@ -316,6 +317,11 @@
 		font-size: var(--text-sm);
 		font-weight: var(--weight-medium);
 		color: var(--text-1);
+	}
+
+	.cname {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.cline {

@@ -18,6 +18,7 @@
 	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
 	import type { Modifiers } from './selection';
 	import { tick } from 'svelte';
+	import { nameParts } from './names';
 	import { spans, ticks } from './brackets';
 	import { draggedElements, movesInto } from './elementDrag';
 	import { landsBefore, reordered, treeOrder } from './order';
@@ -592,9 +593,6 @@
 						<line x1={x} y1={top} x2={x} y2={bottom} />
 						{#each ys as y, k (k)}<line x1={x} y1={y} x2={x + 4} y2={y} />{/each}
 					</g>
-					{#if span.name && bottom - top > 40}
-						<text x={x - 1} y={bottom - 4} transform="rotate(-90 {x - 1} {bottom - 4})" fill={span.color} font-size="8" textLength={Math.min(bottom - top - 8, span.name.length * 5)} lengthAdjust="spacingAndGlyphs">{span.name}</text>
-					{/if}
 				{/if}
 			{/each}
 			{#each striped as t (t.row)}
@@ -684,8 +682,9 @@
 					onblur={() => void commitRename()}
 				/>
 			{:else}
-				<!-- a long name takes a second line, and is cut at the end of it; the row in focus shows it whole -->
-				<span class="name">{o.name}</span>
+				<!-- a long name takes a second line, cut in the middle so its end is always read; the row in focus shows it whole -->
+				{@const long = nameParts(o.name)}
+				{#if long}<span class="name long"><span class="start">{long[0]}</span><span class="end">{long[1]}</span></span>{:else}<span class="name">{o.name}</span>{/if}
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
 				{#if o.issue}<span class="mark" data-testid="issue-{o.name}" title={o.issue.message}>to check</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
@@ -1041,6 +1040,35 @@
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
+	}
+
+	.name.long {
+		display: block;
+		flex: 1 1 0;
+	}
+
+	.name.long .start {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.name.long .end {
+		display: block;
+		white-space: pre;
+	}
+
+	.row:focus-visible .name.long .start,
+	.row:focus-visible .name.long .end {
+		display: inline;
+		overflow: visible;
+		white-space: normal;
+	}
+
+	.name.long ~ .holds {
+		flex: none;
+		max-width: 88px;
 	}
 
 	.row:focus-visible .name {

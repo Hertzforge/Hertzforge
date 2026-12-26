@@ -11,6 +11,7 @@
 	import { unitsLong, unitsSaid } from '$lib/app/unitNames';
 	import SeriesMark from '$lib/acquire/series/SeriesMark.svelte';
 	import { STATE_WORDS as SERIES_STATE_WORDS, STOP_WORDS } from '$lib/acquire/series/seriesWords';
+	import { nameParts, projectName } from '$lib/project/names';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -26,6 +27,12 @@
 	/** A series under way stays in reach too, from its run's own screen as well. */
 	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
 
+	/** The open project's name, once it has one or a file: the rail says which workspace this is. */
+	const named = $derived.by(() => {
+		const said = projectName(app.project.summary?.title, app.project.summary?.file);
+		return said === 'Project' ? '' : said;
+	});
+
 	/** Another test's run holds the screen, so the board cannot be opened: the pill then says it. */
 	const seriesWhyNot = $derived(app.tests.whyNot('series'));
 
@@ -36,7 +43,7 @@
 </script>
 
 <header class="topbar" class:pills={away || seriesAway}>
-	<div class="brand">
+	<div class="brand" class:named>
 		<button
 			class="btn ghost icon sm railbtn"
 			data-testid="rail-toggle"
@@ -60,7 +67,12 @@
 		</svg>
 		<span class="name">Hertzforge</span>
 		<span class="sep" aria-hidden="true">/</span>
-		<span class="ws">{app.info.title}</span>
+		{#if named}
+			{@const parts = nameParts(named)}
+			<span class="proj" data-testid="bar-project" title="{named}{app.project.summary?.file ? `, saves to ${app.project.summary.file}` : ''}"><span class="start">{parts ? parts[0] : named}</span>{#if parts}<span class="end">{parts[1]}</span>{/if}</span>
+		{:else}
+			<span class="ws">{app.info.title}</span>
+		{/if}
 	</div>
 
 	<button class="trigger" data-testid="palette-trigger" onclick={() => (app.paletteOpen = true)} aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}>
@@ -170,6 +182,26 @@
 		font-size: var(--text-sm);
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	/* a long name is cut in its middle: projects of one program often differ only at the end */
+	.proj {
+		display: flex;
+		min-width: 0;
+		max-width: 200px;
+		color: var(--text-2);
+		font-size: var(--text-sm);
+	}
+
+	.proj .start {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: pre;
+	}
+
+	.proj .end {
+		flex: none;
+		white-space: pre;
 	}
 
 	.trigger {
@@ -366,8 +398,12 @@
 		}
 	}
 
-	/* the rail names the workspace too */
+	/* the rail names the workspace too, and an open project's name says more than the product's */
 	@media (max-width: 1400px) {
+		.brand.named .name {
+			display: none;
+		}
+
 		.sep,
 		.ws {
 			display: none;

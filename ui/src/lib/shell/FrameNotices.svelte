@@ -4,6 +4,7 @@
 	 * of the work when it returned; work kept from a session that ended without a save; a file act
 	 * refused where the project's own panel is not on show; and who is at the station, asked once.
 	 */
+	import { projectName } from '$lib/project/names';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { tick } from 'svelte';
 	import { broughtSaid, broughtTogether } from '$lib/app/specifyStages';
@@ -20,7 +21,7 @@
 	/** The panel that shows a file act's refusal is the analysis module's; its box shows its own. */
 	const unheard = $derived(!!p.error && !p.asking && !p.lost && app.workspace !== 'signals');
 	/** A project nobody named is the project. */
-	const called = (title: string, starts = true) => (title && title !== 'Project' ? title : starts ? 'The project' : 'the project');
+	const called = (title: string, starts = true, file: string | null = null) => { const said = projectName(title, file); return said !== 'Project' ? said : starts ? 'The project' : 'the project'; };
 	/** Each kept copy is a row over the workspace: a project's older ones show when asked for. */
 	let older = $state(false);
 	const waiting = $derived(p.recovery.filter((r) => !p.putOff?.includes(r.id)));
@@ -50,7 +51,7 @@
 			<strong>The analysis service is not answering.</strong>
 			<span>
 				{#if a.opens > 0}
-					{p.summary ? `${called(p.summary.title)} is still on this screen, but nothing can be computed or saved until the service is back.` : 'Nothing can be opened or computed until it is back.'}
+					{p.summary ? `${called(p.summary.title, true, p.summary.file)} is still on this screen, but nothing can be computed or saved until the service is back.` : 'Nothing can be opened or computed until it is back.'}
 				{:else}
 					Nothing can be opened or computed without it.
 				{/if}
@@ -62,7 +63,7 @@
 	{#if p.lost}
 		{@const lost = p.lost}
 		<div class="notice" role="alert" data-testid="notice-lost">
-			<strong>The analysis service was restarted and no longer holds {called(lost.title, false)}.</strong>
+			<strong>The analysis service was restarted and no longer holds {called(lost.title, false, lost.file)}.</strong>
 			<span>
 				{#if p.recovery.some((r) => !r.agent)}What was done is kept, and can be restored below.
 				{:else if lost.file}{lost.unsaved ? 'What was not saved is gone. The project is as it was last saved, in its file.' : 'Nothing was unsaved: its file holds all of it.'}
@@ -97,7 +98,7 @@
 	{/if}
 	{#each copies as r (r.id)}
 		<div class="notice" role="alert" data-testid="notice-recovery">
-			<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false)} and did not save it.{:else}Work on {called(r.title, false)} was not saved.{/if}</strong>
+			<strong>{#if r.agent}The agent {r.agent} changed {called(r.title, false, r.file)} and did not save it.{:else}Work on {called(r.title, false, r.file)} was not saved.{/if}</strong>
 			<span>A copy was kept {keptAt(r.at)}{r.file ? (r.saved_since ? '' : `, newer than ${r.file}`) : ', of a project that was never saved'}.{r.by ? ` By ${r.by}.` : ''}{r.last_step ? ` The last step in it: ${r.last_step}.` : ''}{r.saved_since ? ` The file was saved after this copy was kept, ${keptAt(r.saved_since)}: restoring the copy leaves out what was saved since.` : ''}</span>
 			<span class="acts">
 				<button class="btn sm primary" disabled={!a.isOpen || p.busy !== null} onclick={() => void p.restore(r.id)}>Restore {r.agent ? "the Agent's Changes" : 'the Work'} From {keptAt(r.at, true)}</button>
