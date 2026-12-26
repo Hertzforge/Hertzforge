@@ -67,7 +67,7 @@ from hertzforge.core.profile_shape import (
     steep_segments,
 )
 from hertzforge.core.progress import Ticker
-from hertzforge.core.ranges import as_shown, digits, hertz, low_to_high
+from hertzforge.core.ranges import as_shown, assumed_past, digits, hertz, low_to_high
 from hertzforge.core.rms_check import STANDARD_GRAVITY
 from hertzforge.core.specify_findings import SpecifyFinding, first_few
 from hertzforge.core.wording import count_of
@@ -103,8 +103,9 @@ from .ops_specify import (
     written_elsewhere,
 )
 from .ops_specify_names import said_of_spellings
-from .protocol import bad_request, core_refusals, of_param, refused
+from .protocol import ProtocolError, bad_request, core_refusals, of_param, refused
 from .stated_terms import alone, applied, below_zero, cannot_apply, unequal
+from .step_facts import ENDS_HELD
 from .waterfalls import unit_text
 from .whole_steps import all_whole
 
@@ -512,8 +513,12 @@ def _limit_behind(project: Any, inside: str, name: str
             limit = record.aliases.get(limit, limit)
             if limit not in project:
                 return limit, None, f'{limit} is not in the project', rule
-            band = (float(step['params'].get(key) or 0.0) for key in ('low', 'high'))
-            return limit, _limit_of(project, limit, *band)[0], '', rule
+            low, high = (float(step['params'].get(key) or 0.0) for key in ('low', 'high'))
+            try:
+                held = _limit_of(project, limit, low, high, bool(step['params'].get(HOLD.name)))
+            except ProtocolError as why:        # what cannot be compared stops no edit
+                return limit, None, str(why).rstrip('.'), rule
+            return limit, held[0], '', rule
         if step['operation'] == DERIVE and not step.get('by_hand'):
             return *_limit_derived(project, record, step), rule
         wanted |= {each['name'] for each in step['reads']}
@@ -709,6 +714,15 @@ def against_limit(project: Any, inside: str, name: str) -> tuple[list[SpecifyFin
     return found, said
 
 
+def tolerance_past_data(project: Any, inside: str, name: str) -> list[str]:
+    """What the alarm and the abort of a specification assume where its level was held flat past
+    the limit the derivation `inside` shaped it over; [] where it was not."""
+    step = _fitted_at(project, inside, name) if inside else None
+    held = next((entry[ENDS_HELD] for entry in (step or {}).get('quality', ())
+                 if entry.get(ENDS_HELD)), None)
+    return [assumed_past(held, project[name].abscissa)] if held else []
+
+
 def under_limit(project: Any, inside: str, name: str) -> list[SpecifyFinding]:
     """The findings of `against_limit` alone."""
     return against_limit(project, inside, name)[0]
@@ -808,6 +822,8 @@ def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
         step.produced.append(name)
         step.note = f'{name}: {_change(before, project[name])}.'
         found, stands = against_limit(project, params['derivation'], name)
+        if op_id == 'project.set_tolerance':
+            stands += tolerance_past_data(project, params['derivation'], name)
         step.quality.append({'record': name, 'notes': [step.note, *stands]})
         fitted = _fitted_at(project, params['derivation'], name)
         wanted = STEEPEST_DB if fitted is None else fitted['params'].get('max_slope', STEEPEST_DB)

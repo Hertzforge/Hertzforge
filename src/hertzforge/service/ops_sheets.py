@@ -908,8 +908,12 @@ def set_tolerance(project: Any, params: dict[str, Any]) -> list[dict]:
     with core_refusals():
         draft = draft.with_band('warning', -alarm, alarm).with_band('abort', -abort, abort)
     _write(project, name, draft, 'project.set_tolerance', params, 'check_issue')
-    return _spec_views(project, name, draft, 1,
-                       f'{name}, alarm ±{alarm:g} dB and abort ±{abort:g} dB', '')
+    from .ops_specify_random import tolerance_past_data
+
+    views = _spec_views(project, name, draft, 1,
+                        f'{name}, alarm ±{alarm:g} dB and abort ±{abort:g} dB', '')
+    past = tolerance_past_data(project, params.get('derivation') or '', name)
+    return views + ([v.reading('What the tolerance assumes', v.notes(past))] if past else [])
 
 
 def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:

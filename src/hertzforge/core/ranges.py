@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +35,18 @@ PHASE_LIMIT_DEG = 5.0
 #: before there is no one delay between them. Phases that follow none stand 52 from it, read to a
 #: half turn. This project's own, and no standard's
 SKEW_SCATTER_DEG = 20.0
+
+
+def assumed_past(held: Sequence[Mapping[str, Any]], covers: Sequence[float]) -> str:
+    """That a tolerance over the frequencies `covers` is about a level with no data behind it where
+    the ends of its limit were `held` flat, each with its `end`, 'first' or 'last', and the
+    `level_from_hz` it was held from."""
+    ends = {each['end']: each['level_from_hz'] for each in held}
+    low, high = float(covers[0]), float(covers[-1])
+    return (f'Assumed: the tolerance covers {low_to_high(digits(low), digits(high))} Hz, and the '
+            f'limit was measured from {digits(ends.get("first", low))} to '
+            f'{digits(ends.get("last", high))} Hz. Past that it is about a level held flat, with '
+            'no data behind it')
 
 
 def digits(value: float, toward: int = 0) -> str:

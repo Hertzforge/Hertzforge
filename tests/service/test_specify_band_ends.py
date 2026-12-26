@@ -218,6 +218,41 @@ def test_the_ends_are_held_flat_only_where_a_person_says_so():
     assert said(views)
 
 
+def test_a_tolerance_is_set_on_a_profile_whose_ends_were_held_flat():
+    """A tolerance is of the test and not of where its limit was measured. By hand: 2 dB of a
+    density is a factor of 10^0.2 = 1.584893, and 5 dB one of 10^0.5 = 3.162278, at every line."""
+    from hertzforge.report import derivation, derivation_kinds
+
+    from .test_specify_shakers import accept_all
+
+    p, name = banded(6)
+    limit, _views = mimo.made_by(p, COMBINE, source=name, keep=True, **ONE)
+    first, last = p[limit].abscissa[[0, -1]]
+    profile, _views = mimo.made_by(p, SHAPE, limit=limit, low=15.0, high=2000.0, hold_ends=True,
+                                   keep=True, max_breakpoints=12)
+    views = mimo.run(p, 'project.set_tolerance', derivation='Record', specification=profile,
+                     alarm_db=2.0, abort_db=5.0)
+    spec = p[profile]
+    level = np.real(spec.ordinate)
+    for key, factor in (('warning_upper', 1.584893), ('warning_lower', 1 / 1.584893),
+                        ('abort_upper', 3.162278), ('abort_lower', 1 / 3.162278)):
+        np.testing.assert_allclose(np.real(spec.limits[key]), level * factor, rtol=1e-6)
+    # what it assumes, where the band it covers is wider than the limit's
+    past = f'measured from {first:.4g} to {last:.4g} Hz'
+    assert past in str(views) and '15 to 2000 Hz' in str(views)
+    assert past in str(mimo.last(p)['quality'])
+    # any other edit in place is run too, and still held against the limit as it was carried out
+    mimo.run(p, 'project.scale_specification', derivation='Record', specification=profile,
+             decibels=1.0)
+    assert not {'profile_under_limit', 'profile_ends_short'} & set(kinds(p))
+    assert 'dB over' in str(mimo.last(p)['quality'])
+    accept_all(p, 'Record')
+    mimo.run(p, 'project.issue_derivation', derivation='Record', by='A. Person', with_open=True)
+    issued = p[mimo.last(p)['produced'][-1]['name']]
+    held = derivation.content(p['Record'], p['Life'], p)
+    assert past in dict(derivation_kinds.kind_facts(held, issued))['Tolerance past the data']
+
+
 @pytest.mark.parametrize('shape', ['plateau', 'lines'])
 def test_an_end_inside_the_limits_end_band_is_inside_the_data(shape):
     """The first band of the limit is centered at 21.13 Hz and starts at 19.95 Hz: 20 Hz asked is

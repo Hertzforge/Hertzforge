@@ -27,7 +27,7 @@ from ..core.data import (
 from ..core.derivation import CHECKS, DerivationRecord
 from ..core.environment import content_hash
 from ..core.field_limit import AREA_READ
-from ..core.ranges import hertz, lasting_whole
+from ..core.ranges import assumed_past, hertz, lasting_whole
 from ..core.screening import LOUDER_DB
 from ..core.sine import LINEAR, SineSweepSpecification
 from ..core.sweep_reach import frequency_said
@@ -335,6 +335,8 @@ def kind_facts(held: Mapping[str, Any], spec: Any, tones: Any = None) -> list[tu
             out.append(('Tolerance', said + held.get('chosen_by', '')))
         elif own and isinstance(spec, Specification):
             out.append(('Tolerance', USUAL_BANDS))
+        if own and (ends := last(entries, 'ends_held')):
+            out.append(('Tolerance past the data', assumed_past(ends, spec.abscissa)))
         if tones is not None or getattr(spec, 'narrowbands', None):
             out += _mixed(entries, tones, held.get('tones_chosen_by', ''))
     if (rigid := last(entries, 'rigid')) and rigid.get('words'):
