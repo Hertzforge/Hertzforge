@@ -177,7 +177,7 @@ stress is the last.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -477,6 +477,30 @@ def _fit(phi: np.ndarray, weight: float | None) -> tuple[np.ndarray | None, floa
              f'the {count_of(gauges, "gauge")} cannot tell the {count_of(modes, "mode")} apart')
     return None, condition, None, (f'{short}: the fit has no one answer. Use fewer modes or '
                                    'more gauges, or accept a regularized fit by its weight')
+
+
+def band_map(field_shapes: Any, target_shapes: Any, mode_frequency: Any, low: float, high: float,
+             rule: ModeRule, *, regularize: float | None = None, same_kind: Any = None
+             ) -> tuple[BandFit, np.ndarray | None]:
+    """How one band was fitted, and its matrix T, (targets, gauges), which takes the gauges to the
+    targets; None in place of T where the band has no one answer. `expand` applies it to a field
+    matrix, and `core.component_map` holds it to apply later, so the two cannot differ.
+
+    The arguments are as `expand` takes them, for the band from `low` to `high`."""
+    modes, weight = _modes(mode_frequency), _weight(regularize)
+    field, target = (_phi(shapes, len(modes), what) for shapes, what in
+                     ((field_shapes, 'field'), (target_shapes, 'target')))
+    alike = np.ones(len(target), dtype=bool) if same_kind is None else np.asarray(same_kind, bool)
+    picked = rule.pick(modes, low, high)
+    inverse, condition, taken, refused = _fit(field[:, picked], weight)
+    matrix, gains = None, (None, None)
+    if inverse is not None:
+        matrix = target[:, picked] @ inverse
+        # over all only among targets of one kind, since the rest are in other units
+        gains = (float(np.linalg.norm(matrix[alike], 2)) if alike.any() else None,
+                 tuple(np.linalg.norm(matrix, axis=1).tolist()))
+    return BandFit(low, high, tuple(int(k) for k in picked), len(field), condition, taken,
+                   refused, *gains), matrix
 
 
 def gain_allowed(allowed_db: float, gauge_error: float = GAUGE_ERROR) -> float:
@@ -801,19 +825,14 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
     out = np.full((len(f), len(target), len(target)), np.nan + 0j)
     fits = []
     for (low, high), lines in zip(edges, where):
-        picked = rule.pick(modes, low, high)
-        inverse, condition, taken, refused = _fit(field[:, picked], weight)
-        if refused is None and not len(lines):
-            refused = 'the frequency axis has no line in this band'
-        gains: tuple[Any, ...] = (None, None)
-        if refused is None:
-            matrix = target[:, picked] @ inverse
+        fit, matrix = band_map(field, target, modes, low, high, rule, regularize=weight,
+                               same_kind=alike)
+        if matrix is not None and len(lines):
             out[lines] = through(np.broadcast_to(matrix, (len(lines), *matrix.shape)), s[lines])
-            # over all only among targets of one kind, since the rest are in other units
-            gains = (float(np.linalg.norm(matrix[alike], 2)) if alike.any() else None,
-                     tuple(np.linalg.norm(matrix, axis=1).tolist()))
-        fits.append(BandFit(low, high, tuple(int(k) for k in picked), len(field), condition,
-                            taken, refused, *gains))
+        elif matrix is not None:
+            fit = replace(fit, refused='the frequency axis has no line in this band', gain=None,
+                          target_gain=None)
+        fits.append(fit)
     if all(fit.refused for fit in fits):
         raise ValueError('every band is refused; the first, '
                          f'{hertz(fits[0].low, fits[0].high)}: {fits[0].refused}')
