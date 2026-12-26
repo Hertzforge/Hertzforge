@@ -264,9 +264,11 @@ jobs:
     # Each module adds its tests here. On windows-latest this job took 22 minutes with
     # Random and shock, 37 to 39.5 with Sine and TWR, and passed 40 with Explorer. With the
     # MIMO modules it took 33 to 57 on main, and runs that reached 60 were cut off while
-    # their tests were still passing.
+    # their tests were still passing. By 2026-12-25 it no longer finished in 90: two merge
+    # runs on main were cut at 90 with nothing failed, and one passed its parallel pass at 77
+    # with the timing pass still to come. The stored-model tests add to it.
     # macOS gets more, for the wait for a runner, which counts (see analysis).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || 90 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || matrix.os == 'windows-latest' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
