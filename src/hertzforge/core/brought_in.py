@@ -35,6 +35,7 @@ def acts(obj: Any) -> int:
     at the station is added after them."""
     from .article_model import ArticleModel
     from .component import Component
+    from .component_map import ComponentMap
     from .derivation import DerivationRecord
     from .environment import Environment
     from .report import Report
@@ -56,6 +57,9 @@ def acts(obj: Any) -> int:
                              for chosen in held.get('chosen', {}).values())))
     if isinstance(obj, Component):
         return sum(_a_persons(each['chosen']) for each in obj.stood)
+    if isinstance(obj, ComponentMap):
+        # a stated band is a person's judgement; what else was chosen is worked out from the data
+        return sum(_a_persons(each['chosen']) for each in obj.bands if each['route'] == 'stated')
     if isinstance(obj, Report):
         # what a person accepted, discarded, entered or named (`core.acts`), and each issue
         return len(obj.identity.get('record', ())) + _done_by_a_person([obj.blocks, obj.identity])

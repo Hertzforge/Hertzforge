@@ -36,6 +36,7 @@ from .core.calibration import CalibrationCheck
 from .core.canonical import text as file_text
 from .core.channel_table import ChannelTable
 from .core.component import Component, Region
+from .core.component_map import ComponentMap
 from .core.data import (
     SIM,
     DataArray,
@@ -113,7 +114,8 @@ TYPE_ORDER = (Geometry, Photos, ChannelTable, TimeHistory, TimeComparison, Spect
               Srs, SineSweepSpecification, SineLevelSet, Frf,
               _CoherenceBase, ShapeSet, ElementShapeSet, MatchedModes, Predictions,
               RunLogExtract, RunRecord, TestSetup, Environment, DerivationRecord,
-              ArticleModel, TailoringPolicy, TestSeries, Component, Region, Report)
+              ArticleModel, TailoringPolicy, TestSeries, Component, Region,
+              ComponentMap, Report)
 
 
 def type_rank(obj: Any) -> int:
@@ -170,7 +172,7 @@ def describe(obj: Any) -> str:
         return (f'test {obj.test}, {obj.kind}, {count} '
                 f'entr{"y" if count == 1 else "ies"} to log entry #{obj.upto}')
     elif isinstance(obj, (RunRecord, TestSetup, Environment, DerivationRecord, ArticleModel,
-                          TailoringPolicy, TestSeries, Component, Region)):
+                          TailoringPolicy, TestSeries, Component, Region, ComponentMap)):
         return obj.describe()
     elif isinstance(obj, Report):
         counts = [(obj.num_blocks, 'block')]
@@ -427,6 +429,7 @@ KINDS: tuple[tuple[str, str, type], ...] = (
     ('test_series', 'all_test_series', TestSeries),
     ('component', 'components', Component),
     ('region', 'regions', Region),
+    ('component_map', 'component_maps', ComponentMap),
     ('report', 'reports', Report),
 )
 
@@ -530,6 +533,8 @@ class Selection:
         components: list[Component]
         region: Region
         regions: list[Region]
+        component_map: ComponentMap
+        component_maps: list[ComponentMap]
         report: Report
         reports: list[Report]
 
@@ -727,6 +732,8 @@ class Project(dict):
         components: list[Component]
         region: Region
         regions: list[Region]
+        component_map: ComponentMap
+        component_maps: list[ComponentMap]
         report: Report
         reports: list[Report]
 
@@ -12573,7 +12580,8 @@ class Project(dict):
         _name, held = self._of_kind(environment, Environment, 'an environment')
         source = self.name_of(source)
         if isinstance(self[source], (Environment, DerivationRecord, ArticleModel,
-                                     TailoringPolicy, TestSeries, Component, Region)):
+                                     TailoringPolicy, TestSeries, Component, Region,
+                                     ComponentMap)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
                         self._all_behind(source), by, unit, origin,

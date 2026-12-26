@@ -55,6 +55,7 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.component import Component, Region
+    from ..core.component_map import ComponentMap
     from ..core.data import DataArray
     from ..core.data_index import Reference
     from ..core.derivation import DerivationRecord
@@ -85,7 +86,7 @@ STAMP = 'hertzforge_schema'
 #: an element shape set's elasticity in place of its stress; schema 9
 #: adds the article model; schema 10 adds the service life, the derivation
 #: record, the tailoring policy and the test series; schema 11 adds the
-#: component and the region. The schema grows by addition, and a file is
+#: component, the region and the map to a component. The schema grows by addition, and a file is
 #: stamped with the earliest version that holds everything in it, so an older
 #: build opens every file that does not need a later one.
 SCHEMA_VERSION = 11
@@ -138,7 +139,8 @@ ARTICLE_MODEL_SCHEMA = 9
 #: or a test series
 ENVIRONMENT_SCHEMA = 10
 
-#: the stamp of a file holding a component or a region (`core.component`):
+#: the stamp of a file holding a component, a region (`core.component`) or a
+#: map to a component (`core.component_map`):
 #: what a specification is written for, and a named set of channels
 COMPONENT_SCHEMA = 11
 
@@ -1926,10 +1928,10 @@ def _json_text(value: Any) -> str:
                       separators=(',', ':'))
 
 
-def save_plain(obj: TailoringPolicy | TestSeries | Component | Region,
+def save_plain(obj: TailoringPolicy | TestSeries | Component | Region | ComponentMap,
                group: h5py.Group) -> None:
     """Write a `TailoringPolicy`, a `TestSeries`, a `Component` or a `Region`
-    into `group`: what it says as one JSON text."""
+    into `group`, or what a `ComponentMap` says beside its matrices: one JSON text."""
     import h5py
 
     group.create_dataset('held', data=_json_text(obj.as_dict()), dtype=h5py.string_dtype('utf-8'))
@@ -1964,6 +1966,23 @@ def load_region(group: h5py.Group) -> Region:
     return _with_brought(Region.from_dict(_json_in(group, 'held')), group)
 
 
+def save_component_map(made: ComponentMap, group: h5py.Group) -> None:
+    """Write a `ComponentMap` into `group`: what it says as one JSON text, and
+    each band's matrix as a numeric dataset under the name the text gives it."""
+    save_plain(made, group)
+    for name, matrix in made.arrays().items():
+        _write_array(group, name, matrix)
+
+
+def load_component_map(group: h5py.Group) -> ComponentMap:
+    """Read a `ComponentMap` written by `save_component_map`."""
+    from ..core.component_map import ComponentMap
+
+    held = _json_in(group, 'held')
+    arrays = {name: _read_array(group[name]) for name in group if name.startswith('matrix_')}
+    return _with_brought(ComponentMap.from_dict(held, arrays), group)
+
+
 def load_scan(group: h5py.Group) -> Geometry:
     """Read a `scan/` group as a geometry. Schema 5 stored measured points
     as an object of their own for a few days in November 2026; they are a
@@ -1986,6 +2005,7 @@ def _savers():
     from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
     from ..core.component import Component, Region
+    from ..core.component_map import ComponentMap
     from ..core.data import DataArray, TimeComparison
     from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
@@ -2014,6 +2034,7 @@ def _savers():
             (TestSeries, 'test_series', save_plain),
             (Component, 'component', save_plain),
             (Region, 'region', save_plain),
+            (ComponentMap, 'component_map', save_component_map),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -2051,7 +2072,8 @@ _LOADERS = {'geometry': load_geometry,
             'tailoring_policy': load_tailoring_policy,
             'test_series': load_test_series,
             'component': load_component,
-            'region': load_region}
+            'region': load_region,
+            'component_map': load_component_map}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -2090,7 +2112,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
-        `COMPONENT_SCHEMA` when any is a component or a region, otherwise
+        `COMPONENT_SCHEMA` when any is a component, a region or a map to
+        a component, otherwise
         `ENVIRONMENT_SCHEMA` when any is an environment, a derivation
         record, a tailoring policy or a test series, otherwise
         `ARTICLE_MODEL_SCHEMA` when any is an article model, otherwise
@@ -2103,7 +2126,7 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
-    if kinds & {'component', 'region'}:
+    if kinds & {'component', 'region', 'component_map'}:
         return COMPONENT_SCHEMA
     if kinds & {'environment', 'derivation', 'tailoring_policy', 'test_series'}:
         return ENVIRONMENT_SCHEMA

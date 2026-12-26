@@ -43,8 +43,8 @@ a file holding one is stamped 9. Schema 10 adds the service life (`environment/`
 below), the record of a derivation from one (`derivation/`, below), the
 tailoring policy (`tailoring_policy/`) and the test series (`test_series/`),
 and only a file holding one of them is stamped 10. Schema 11 adds the component
-(`component/`, below) and the region (`region/`), and only a file holding one
-of them is stamped 11.
+(`component/`, below), the region (`region/`) and the map to a component
+(`component_map/`), and only a file holding one of them is stamped 11.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -73,7 +73,7 @@ A single object saved on its own is one group at the root, named for
 its kind: `geometry/`, `data/`, `shapes/`, `report/`, `photos/`,
 `matches/`, `channel_table/`, `sine_specification/`, `sine_levels/`,
 `predictions/`, `run_log_extract/`, `run_record/`, `test_setup/`, `environment/`, `derivation/`,
-`article_model/`, `tailoring_policy/`, `test_series/`, `component/`, `region/`, `element_shapes/` or
+`article_model/`, `tailoring_policy/`, `test_series/`, `component/`, `region/`, `component_map/`, `element_shapes/` or
 `scan/`. The loader recognizes the file by
 the group it finds.
 
@@ -933,6 +933,35 @@ set of channels, each as a matrix names it ("12X+").
 
 A member this version does not know is refused by its name in either. `brought`
 is as in `test_series/`.
+
+## `component_map/`
+
+    component_map/  dsets: held      UTF-8 string, JSON
+                           matrix_0  float64 or complex128, one for each band that has one
+                           matrix_1  ...
+
+How a component's motions are reached from the gauges of a region:
+`{"format": "hertzforge-component-map/1", "notes", "made_from", "kind",
+"reference_point", "inputs", "targets", "left_out", "elastic", "bands",
+"checks", "chosen"}`. `made_from` names each object read, with `as`
+(`component`, `region`, `geometry` or `shapes`), `name` and `sha256`. `inputs`
+are the channels read, in the order of a matrix's columns, and `targets` what
+is given, in the order of its rows: where `kind` is `interface`, motions of
+`X`, `Y`, `Z`, `RX`, `RY` and `RZ` about `reference_point` (meters), and where
+it is `points`, channels. `left_out` says why each other target is not given.
+`elastic` is the first elastic mode, `hz` and `source` (`measured`, `estimate`
+or `model`), or null where it is not known.
+
+A band is `low` and `high` in Hz (`high` null for no upper end), its `route`
+(`direct`, `rigid` or `stated`), `matrix`, the name of its dataset, with
+`matrix_sha256`, the `conditions` measured when it was made, and `chosen`, who
+chose the route. A matrix is targets by inputs, or lines by targets by inputs,
+in SI: accelerations in, m/s^2 or rad/s^2 out. Its hash is of the text of its
+shape followed by its values, little-endian in row order. A stated band has no
+matrix: `stated` holds each `level` with its `unit`, or `factor` on the density
+of an input `channel`, and `basis` is why, in the person's words. `checks` is
+empty. A member this version does not know is refused by its name. `brought` is
+as in `test_series/`.
 
 ## Run Folders and Their Conversion
 

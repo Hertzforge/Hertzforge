@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -73,6 +74,10 @@ INHERITED, PREDICTED = 'inherited table', 'model prediction'
 
 #: what follows that mark in the comment of anything expanded or mapped through mode shapes
 EXPANDED = 'expanded through '
+
+#: what follows it, a band at a time, in the comment of anything a map to a component gave
+#: (`core.component_map`): the route that reached the band
+REACHED = 'reached by '
 
 #: what `Environment.source_states` says of a source
 UNCHANGED, CHANGED, MISSING = 'unchanged', 'changed', 'missing'
@@ -171,9 +176,10 @@ def content_hash(obj: Any) -> str:
 
 def holds_data(obj: Any) -> bool:
     """Whether an object can be measured or simulated at all: a geometry, a
-    channel table, a tailoring policy, a component and a region hold no data."""
+    channel table, a tailoring policy, a component, a region and a map to a
+    component hold no data."""
     return type(obj).__name__ not in ('Geometry', 'ChannelTable', 'TailoringPolicy', 'Component',
-                                      'Region')
+                                      'Region', 'ComponentMap')
 
 
 def stated_label(name: str, obj: Any, origin: str = '') -> str | None:
@@ -204,10 +210,31 @@ def marks_of(*objects: Any) -> dict[str, bool]:
 def rests_on_expansion(obj: Any) -> bool:
     """Whether the comment of `obj` says it is, or was made from, what was
     expanded through mode shapes: a history, a spectrum, a matrix or FRFs
-    (`Project.expand`), or a field matrix mapped to other points."""
+    (`Project.expand`), or a field matrix mapped to other points, by shapes
+    or by a map to a component."""
+    return bool(_mapped_heads(obj))
+
+
+def _mapped_heads(obj: Any) -> list[str]:
+    """What the comments of `obj` say after the mark of a model's prediction,
+    where that is how it was mapped."""
     comment = getattr(obj, 'comment', None) or ()
-    return any(str(each).startswith(f'{PREDICTED}: {EXPANDED}')
-               for each in ([comment] if isinstance(comment, str) else comment))
+    said = [str(each).removeprefix(f'{PREDICTED}: ')
+            for each in ([comment] if isinstance(comment, str) else comment)
+            if str(each).startswith(f'{PREDICTED}: ')]
+    return [each.partition(': ')[0] for each in said if each.startswith((EXPANDED, REACHED))]
+
+
+def how_mapped(*objects: Any) -> str:
+    """How `objects` were mapped, in the words of their marks: 'expanded through mode shapes',
+    whichever shapes those were, and the route of each band a map to a component reached; '' where
+    none was mapped."""
+    said: list[str] = []
+    for obj in objects:
+        for head in _mapped_heads(obj):
+            for each in re.split(f', (?={REACHED})', head):
+                said.append(each if each.startswith(REACHED) else f'{EXPANDED}mode shapes')
+    return ', '.join(dict.fromkeys(said))
 
 
 def _chosen(by: Any, values: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -508,9 +535,11 @@ class Environment:
         marks = marks_of(obj, *made_from)
         mapped = mapped or any(map(rests_on_expansion, (obj, *made_from)))
         if source_class in ('field', 'lab') and mapped:
-            raise Needs(f'{name!r} was expanded through mode shapes, so it is a model\'s '
+            how = how_mapped(obj, *made_from) or f'{EXPANDED}mode shapes'
+            made = 'expanded' if how.startswith(EXPANDED) else 'mapped'
+            raise Needs(f'{name!r} was {how}, so it is a model\'s '
                         'prediction and no measurement: name it a source of the class '
-                        '\'model\', or name the record it was expanded from', 'source_class')
+                        f'\'model\', or name the record it was {made} from', 'source_class')
         unit = text(unit or '').strip()
         label = stated_label(name, obj, origin)
         who = _chosen(by, ('label',)) if label and not getattr(obj, 'source', None) else {}

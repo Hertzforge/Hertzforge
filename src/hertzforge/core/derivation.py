@@ -2036,7 +2036,7 @@ def marked_again(steps: Sequence[Mapping[str, Any]]) -> set[int]:
 
 #: what a step reads beside the data it works on, by the parameter that names it: two steps that
 #: share nothing else are two pieces of work, and not one done again
-_BESIDE = frozenset({'article_model', 'frfs', 'geometry', 'policy', 'region', 'shapes'})
+_BESIDE = frozenset({'article_model', 'frfs', 'geometry', 'map', 'policy', 'region', 'shapes'})
 #: the operations past Screen and Reduce that work on each record by itself, as those stages do
 _EACH_RECORD = frozenset({'project.lift_tones'})
 

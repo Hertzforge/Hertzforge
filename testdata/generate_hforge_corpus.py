@@ -21,7 +21,8 @@ schema 7 it also holds a time comparison of two small sets of time
 responses, with its pairs and scoring window. From schema 10 it also holds
 a service life with one event and a specification issued from it, with
 its derivation record. From schema 11 it also holds a region of two channels
-and a component, one of whose data sets says what stood in its place. The run
+and a component, one of whose data sets says what stood in its place, and a map from
+one to the other. The run
 log extract is
 taken from the frozen run log in `vdlog_corpus/` and stored as if the
 log sat beside the project file, so the file holds a relative path and
@@ -217,8 +218,9 @@ def build_project() -> hertzforge.Project:
 
 
 def add_component(project: hertzforge.Project) -> None:
-    """Schema 11 is the component and the region."""
+    """Schema 11 is the component, the region and the map between them."""
     from hertzforge.core.component import Component, Region
+    from hertzforge.core.component_map import ComponentMap
 
     project.add('Interface', Region(['1Z+', '2Z+'], 'schema exercise'))
     component = Component('Box', interface=[
@@ -226,6 +228,13 @@ def add_component(project: hertzforge.Project) -> None:
         mass_kg=2.5)
     component.state_stood('Environment', 'Cruise', 'Flight 1', 'mass_simulator')
     project.add('Component', component)
+    project.add('Map', ComponentMap(
+        'points', ['1Z+', '2Z+'], ['11Z+'],
+        [{'low': 0.0, 'high': 60.0, 'route': 'rigid', 'matrix': [[0.5, 0.5]]},
+         {'low': 60.0, 'high': None, 'route': 'stated', 'basis': 'schema exercise',
+          'stated': [{'level': 0.01, 'unit': 'g^2/Hz'}]}],
+        made_from=[{'as': 'component', 'name': 'Component', 'sha256': ''},
+                   {'as': 'region', 'name': 'Interface', 'sha256': ''}]))
 
 
 def add_environment(project: hertzforge.Project) -> None:

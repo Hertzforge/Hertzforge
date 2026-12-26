@@ -219,7 +219,8 @@ def _without_data(record: DerivationRecord, entry: Mapping[str, Any]) -> bool:
     (`core.environment.holds_data`), by where its fingerprint's values are."""
     held = (record.fingerprint(entry['name'], entry['sha256']) or {}).get('fields', {})
     return bool(held) and {re.split('[/@]', place)[0] for place in held if place[0] != '@'} <= {
-        'geometry', 'channel_table', 'tailoring_policy', 'component', 'region'}
+        'geometry', 'channel_table', 'tailoring_policy', 'component', 'region',
+        'component_map'}
 
 
 def _simulated(record: DerivationRecord, objects: Mapping[str, Any] | None) -> list[str]:
@@ -616,7 +617,8 @@ def _no_data(record: DerivationRecord) -> dict[str, str]:
             of = {re.split('[/@]', place)[0] for place in held if place[0] != '@'}
             words = {'policy': 'tailoring policy', 'model': 'article model'}.get(entry.get('param'))
             if words is None and of and of <= {
-                    'geometry', 'channel_table', 'tailoring_policy', 'component', 'region'}:
+                    'geometry', 'channel_table', 'tailoring_policy', 'component', 'region',
+        'component_map'}:
                 words = min(of).replace('_', ' ')
             if words:
                 out[entry['name']] = words

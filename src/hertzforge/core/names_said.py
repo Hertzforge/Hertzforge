@@ -152,6 +152,7 @@ def of_project(objects: Mapping[str, Any]) -> Iterator[str]:
     """Every name a project holds: its objects, what its records call by a name, its people, its
     files, the channels and solids that have names of their own."""
     from .component import Component, Region
+    from .component_map import ComponentMap
     from .derivation import DerivationRecord
     from .environment import Environment
     from .tailoring_policy import TailoringPolicy
@@ -160,7 +161,7 @@ def of_project(objects: Mapping[str, Any]) -> Iterator[str]:
     yield from objects
     for obj in list(objects.values()):
         if isinstance(obj, (DerivationRecord, Environment, TailoringPolicy, TestSeries, Component,
-                            Region)):
+                            Region, ComponentMap)):
             yield from names_in({key.lstrip('_'): held for key, held in vars(obj).items()})
             continue
         comment = getattr(obj, 'comment', None)
