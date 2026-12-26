@@ -2,7 +2,7 @@
 // the installed Chrome the way an operator drives them, every check made on what the screen shows.
 //
 //   npm --prefix tools/e2e-sim ci
-//   node tools/e2e-sim/mimo_shock_sim.mjs [--shots <dir>] [--headed] [--law <file.wasm>]
+//   node tools/e2e-sim/mimo_shock_sim.mjs [--shots <dir>] [--headed] [--abort-key] [--law <file.wasm>]
 //
 // It builds and starts `sds-control` (release, loopback, a free port) and the shell's dev server (a
 // free port), runs MIMO Shock on the simulated station, and stops both. The law imported in step 8
@@ -44,6 +44,8 @@ const flag = (name) => {
 };
 const SHOTS = path.resolve(flag('--shots') ?? path.join(os.tmpdir(), 'hertzforge-e2e-mimo-shock'));
 const HEADED = args.includes('--headed');
+/** Press the abort key the screen shows, once the run is under way, check it, and stop there. */
+const ABORT_KEY = args.includes('--abort-key');
 const PREFIX = flag('--prefix') ?? 'mimo_shock';
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -128,7 +130,8 @@ async function fill(locator, value) {
 
 /** A simulated run never shows LIVE: checked at every step of the flow. */
 async function neverLive(page, where) {
-	check(`no LIVE badge (${where})`, (await page.locator('[data-testid="live-badge"]').count()) === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A setup section, from the Setup step. */
@@ -163,7 +166,7 @@ async function channelTable(page, nc, nd) {
 	}
 	for (const i of [...ctl, ...drv]) if (i > 1) await tid(page, `channel-role-${i}`).selectOption(ctl.includes(i) ? 'control' : 'drive');
 	await page.waitForTimeout(300);
-	if (await tid(page, 'table-apply').isEnabled()) {
+	if (await tid(page, 'table-apply').isVisible()) {
 		await tid(page, 'table-apply').click();
 		await until(page, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')), 20_000);
 	}
@@ -187,6 +190,18 @@ async function toEnd(page) {
 	return attr(page, 'run-state', 'data-outcome');
 }
 
+/** The simulated structure, chosen on the station screen. */
+async function plant(page, name) {
+	await tid(page, 'configure-open').click();
+	await until(page, 'the station screen', async (p) => tid(p, 'configure-screen').isVisible());
+	await tid(page, 'model-shock_plant').selectOption(name);
+	await tid(page, 'station-use').click();
+	await until(page, 'the structure in use', async (p) => !(await tid(p, 'station-use').isVisible()), 20_000);
+	await tid(page, 'configure-back').click();
+	await until(page, 'the MIMO Shock screen again', async (p) => tid(p, 'mimo-shock-screen').isVisible());
+	await section(page, 'channels');
+}
+
 /** New Run, back on Setup. */
 async function newRun(page) {
 	await tid(page, 'act-reset').click();
@@ -205,7 +220,7 @@ if (!fs.existsSync(LAW)) {
 }
 const servicePort = await freePort();
 const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-const service = start('sds-control', exe, ['--port', String(servicePort)]);
+const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-data-')) } });
 await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 const shellPort = await freePort();
 start('shell', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'ui', 'run', 'dev', '--', '--port', String(shellPort), '--strictPort'], {
@@ -235,7 +250,7 @@ try {
 
 	// ---- 2. Station & Channels ---------------------------------------------------------------------
 	await channelTable(a, 4, 4);
-	await tid(a, 'ms-plant').selectOption('shock-linear-4x4');
+	await plant(a, 'shock-linear-4x4');
 	const controls = await a.locator('[data-testid^="ms-control-"]').count();
 	check('the run takes four controls and four drives from the table', controls === 4 && (await a.locator('[data-testid="ms-drives"] tbody tr').count()) === 4, `${controls} controls`);
 	await shot(a, 'channels');
@@ -254,6 +269,14 @@ try {
 	await neverLive(a, 'review');
 	await shot(a, 'review');
 	await tid(a, 'review-proceed').click();
+	if (ABORT_KEY) {
+		await until(a, 'the first pulse', async (p) => (await pulsesFired(p)) >= 1, 120_000);
+		await a.keyboard.press('Control+Period');
+		await until(a, 'the abort by the key', async (p) => (await runState(p)) === 'finished', 30_000);
+		const by = await attr(a, 'run-state', 'data-outcome');
+		check('the abort key ends the run at once', by === 'operator_abort', by);
+		throw null;
+	}
 	await until(a, 'three pulses', async (p) => (await pulsesFired(p)) >= 3, 120_000);
 	await showPage(a, 'Verdicts');
 	check('the verdict grid fills, a cell per control and pulse', (await a.locator('[data-testid^="ms-cell-"]').count()) >= 12);
@@ -286,7 +309,9 @@ try {
 	const srsOutcome = await toEnd(a);
 	await showPage(a, 'SRS');
 	const srsPage = await text(a, 'ms-page-view');
-	check('the SRS page draws each control against its tolerance', /Tolerance/.test(srsPage) && /Measured/.test(srsPage), srsPage.slice(0, 120));
+	// The tolerance is the clear band between the shaded zones, which the legend does not list.
+	const srsPanes = await a.locator('[data-testid="ms-page-view"] canvas').count();
+	check('the SRS page draws each control against its target', srsPanes >= 4 && /Target/.test(srsPage) && /Measured/.test(srsPage), `${srsPanes} drawn; ${srsPage.slice(0, 120)}`);
 	check('the SRS run completes at full level', srsOutcome === 'completed', `${srsOutcome}: ${(await text(a, 'ms-level-card')).slice(0, 200)}`);
 	await shot(a, 'end_srs');
 
@@ -294,7 +319,7 @@ try {
 	// Classical pulses alternating in polarity drive the plate's twist, the mode the joints soften.
 	await newRun(a);
 	await section(a, 'channels');
-	await tid(a, 'ms-plant').selectOption('shock-jointed-4x4-severe');
+	await plant(a, 'shock-jointed-4x4-severe');
 	await section(a, 'target');
 	await tid(a, 'ms-kind-waveform').click();
 	for (const c of [3, 5]) {
@@ -316,7 +341,7 @@ try {
 	// ---- 6. Six controls by three drives --------------------------------------------------------------
 	await newRun(a);
 	await channelTable(a, 6, 3);
-	await tid(a, 'ms-plant').selectOption('shock-jointed-6x3');
+	await plant(a, 'shock-jointed-6x3');
 	await section(a, 'target');
 	await tid(a, 'ms-same-target').click();
 	await toReview(a);
@@ -330,13 +355,13 @@ try {
 	await ackGo.click();
 	await until(a, 'a pulse past the hold', async (p) => (await pulsesFired(p)) >= 1 || (await runState(p)) === 'finished', 120_000);
 	check('past the hold with the operator\'s words, pulses fire', (await pulsesFired(a)) >= 1, `${await pulsesFired(a)} pulses`);
-	await tid(a, 'act-abort').click();
-	await until(a, 'the abort', async (p) => (await runState(p)) === 'finished', 30_000);
+	await a.keyboard.press('Control+Period');
+	await until(a, 'the abort by its key', async (p) => (await runState(p)) === 'finished', 30_000);
 
 	// ---- 7. Scaled abort lines off ----------------------------------------------------------------------
 	await newRun(a);
 	await channelTable(a, 4, 4);
-	await tid(a, 'ms-plant').selectOption('shock-linear-4x4');
+	await plant(a, 'shock-linear-4x4');
 	await section(a, 'limits');
 	await tid(a, 'ms-scaled-aborts').setChecked(false, { force: true });
 	check('the switch says what off means', /flag/i.test(await text(a, 'ms-scaled-words')), await text(a, 'ms-scaled-words'));
@@ -377,9 +402,10 @@ try {
 	await shot(a, 'end_imported');
 	await neverLive(a, 'the last run');
 } catch (err) {
+	// The abort key's check stops the script by throwing nothing.
 	failed = err;
-	console.error(err);
-	if (a) await a.screenshot({ path: path.join(SHOTS, `${PREFIX}_failed.png`) }).catch(() => {});
+	if (err !== null) console.error(err);
+	if (err !== null && a) await a.screenshot({ path: path.join(SHOTS, `${PREFIX}_failed.png`) }).catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

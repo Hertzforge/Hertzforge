@@ -154,8 +154,8 @@ async function fill(locator, value) {
 
 /** A simulated run never shows LIVE: checked at every step of the flow. */
 async function neverLive(page, where) {
-	const live = await page.locator('[data-testid="live-badge"]').count();
-	check(`no LIVE badge (${where})`, live === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A setup section, from the Setup step. */

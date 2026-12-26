@@ -28,6 +28,7 @@ import { ModalTestStore } from '../modal_test/modalTestStore.svelte';
 import { MimoShockStore } from '../mimoshock/msStore.svelte';
 import { MimoSineStore } from '../mimosine/msineStore.svelte';
 import { MimoTwrStore } from '../mimotwr/mtwrStore.svelte';
+import { ModelFinderStore } from '../modelfinder/finderStore.svelte';
 import { MimoState } from '../mimo/mimoStore.svelte';
 import { canonical, configDifferences, originWords, SETUP_MODULES, tableDifferences, vetSetup, type SetupModule, type TestSetupObject } from './setupFile';
 import { SetupFiles, type AnalysisClient } from './setupFiles.svelte';
@@ -54,7 +55,8 @@ const REQUESTS: Record<SetupModule, [string, string]> = {
 	mimo_sine: ['request_mimo_sine_configure', 'config'],
 	mimo_twr: ['request_mimo_twr_configure', 'config'],
 	playback: ['request_playback_configure', 'config'],
-	modal_test: ['request_modal_test_configure', 'config']
+	modal_test: ['request_modal_test_configure', 'config'],
+	model_finder: ['request_model_finder_configure', 'config']
 };
 
 const GOLDEN_RUNS: SetupModule[] = ['random', 'sine', 'mixed', 'classical_shock', 'srs', 'twr', 'explorer', 'recorder', 'mimo_random', 'playback'];
@@ -111,7 +113,8 @@ async function shell() {
 		mimoTwr: new MimoTwrStore(acq, opts),
 		mimo: new MimoState(acq, opts),
 		playback: new PlaybackStore(acq, opts),
-		modalTest: new ModalTestStore(acq, opts)
+		modalTest: new ModalTestStore(acq, opts),
+		modelFinder: new ModelFinderStore(acq, opts)
 	};
 	await Promise.all(Object.values(stores).map((s) => s.sync()));
 	// what the control service is asked from here on: opening a setup must ask nothing but dry runs
@@ -145,8 +148,8 @@ describe('the shared setup bar on every test', () => {
 		for (const module of SETUP_MODULES) {
 			const files = bar(module);
 			const host = files.host;
-			if (module === 'mimo_random') {
-				// MIMO Random's draft makes no setup before it has a reference: it starts from the protocol's
+			if (module === 'mimo_random' || module === 'model_finder') {
+				// these drafts make no setup before they have a reference: they start from the protocol's
 				const [name, member] = REQUESTS[module];
 				analysis.setups.set('start', asSetup(module, golden(`${name}.json`).params[member], acq.server!.channels));
 				await files.openSaved('start');

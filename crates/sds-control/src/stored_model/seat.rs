@@ -278,14 +278,14 @@ impl Seat {
         run_id: &str,
         setup: &dyn TestSetup,
         table: &ChannelTable,
-        station: &Result<Station, String>,
+        (station, structure): (&Result<Station, String>, Option<String>),
         channels: Vec<String>,
     ) -> Result<Option<Arc<Loaded>>, MethodError> {
         let Some(m) = self.model.as_ref() else {
             return Ok(None);
         };
         let stated = &m.loaded.request.stated;
-        let armed = station
+        let mut armed = station
             .clone()
             .and_then(|s| setup.test(run_id, table, s, stated))
             .map_err(|e| {
@@ -294,6 +294,7 @@ impl Seat {
                     format!("The model could not be compared with this station: {e}."),
                 )
             })?;
+        armed.structure = structure;
         let loaded = m.loaded.at_arm(armed, channels)?;
         loaded.begin()?;
         Ok(Some(Arc::new(loaded)))

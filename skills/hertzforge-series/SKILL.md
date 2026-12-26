@@ -1,6 +1,6 @@
 ---
 name: hertzforge-series
-description: Run a series of tests on a Hertzforge station from a sequence file as an agent client. Load and validate the sequence, ask a person to approve the whole series, start it, follow its person steps, confirm steps and instrument steps, and stop it when anything goes wrong. Covers the walk-away rules. Use when a person hands you the seat for a series.
+description: Run a series of tests on a Hertzforge station from a sequence file as an agent client. Load and validate the sequence, ask a person to approve the whole series, start it, follow its person steps, confirm steps and instrument steps, and stop it when anything goes wrong. Covers the walk-away rules, and reading, judging and proposing in a test series the station runs by rules. Use when a person hands you the seat for a series.
 license: MIT
 compatibility: A Hertzforge station with its agent seat turned on, reached through the Hertzforge MCP adapter (hertzforge client mcp) or the hertzforge Python client on the agent listener.
 ---
@@ -66,6 +66,23 @@ its reason in [references/refusals.md](references/refusals.md).
 3. A run left at its review hold by the series is the person's to decide. Do not proceed it.
 4. To stop the series yourself, call `sequence.stop`. To stop a live run too, call the
    module's stop (`random.stop`, ...).
+
+## A Series Run by Rules
+
+A test series (`series.*`) is another thing from a sequence: a person signs it twice, and the
+station's own rules carry it out. You need no approval in it, and you start nothing in it.
+
+1. Read it at any level: `series.status` (where it is), `series.record` (every decision, with its
+   rule), `series.read` (the series whole, with every stop and how it was released) and
+   `series.read` with `{"test":"..."}` (that test's reference as issued and as tailored).
+2. `run.judge` judges one finished run against pass conditions, in a series or out of one. It
+   reads the record and changes nothing. `not_judged` is not a pass.
+3. When `state` is `stopped` and you know why, you may propose one of `stop.choices`:
+   `series.propose` with `{"choice":"...","reason":"<what you saw and why it bears on this>"}`.
+   It releases nothing. A person takes it or puts it aside. Then wait.
+4. `series.stop` stops it, at any level. It can be resumed, by a person.
+5. Never send `series.load`, `series.sign`, `series.start`, `series.release` or
+   `series.put_aside`. They are a person's, and each is refused `person_only`.
 
 ## Walk-Away Rules
 

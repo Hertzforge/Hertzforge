@@ -19,10 +19,13 @@
 //! instead, so its verdicts do not depend on how busy the machine is: the
 //! simulator's time stands still while a law computes, and one late reading
 //! from a loaded machine at a tone's engage ended a case with nothing wrong
-//! in it.
+//! in it. The law host's own stop of a law file's call, and the simulated
+//! station's budget for a block, are [`CHECK_UNHURRIED`] there for the same
+//! reason; the block's is in a user's check too.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_hal::Backend;
+use hertzforge_law_host::{LawIdentity, Param};
 use hertzforge_mimo_mixed::band::BandStatement;
 use hertzforge_mimo_mixed::config::{
     MimoDrive, MimoFloorPart, MimoMixedConfig, MimoMixedLawChoice, MimoNarrowbandPart, MimoPart,
@@ -38,9 +41,10 @@ use hertzforge_mixed::{
 };
 use hertzforge_random::service::config::LevelSchedule;
 use hertzforge_random::RunMode;
-use hertzforge_random_laws::CheckCase;
+use hertzforge_random_laws::{CheckCase, ChoiceError, LawBudgets, MimoLawFactory};
 use hertzforge_reference::{Method, Provenance, Reference};
 use hertzforge_sdm::law::Tolerances;
+use hertzforge_sdm::law::{MimoControlLaw, MimoSetup};
 use hertzforge_sdm::{HermitianStack, C64};
 use std::sync::Arc;
 
@@ -540,6 +544,31 @@ pub fn run_mimo_mixed_check_case(
     run_mimo_mixed_check_case_with(case, laws, backend, None)
 }
 
+/// The time a block's work may take in a check: long enough that a computer busy with other
+/// work does not fail a law for it, short enough that a block that never ends does. The laws'
+/// own calls keep the run's budget; a test harness, whose clocks do not run, stops a law
+/// file's call at this instead.
+pub const CHECK_UNHURRIED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A floor law built with [`CHECK_UNHURRIED`] for each call in place of the run's budget.
+struct Unhurried(Arc<dyn MimoLawFactory>);
+
+impl MimoLawFactory for Unhurried {
+    fn identity(&self) -> LawIdentity {
+        self.0.identity()
+    }
+    fn params(&self) -> &[Param] {
+        self.0.params()
+    }
+    fn build(
+        &self,
+        setup: &MimoSetup,
+        _: LawBudgets,
+    ) -> Result<Box<dyn MimoControlLaw + Send>, ChoiceError> {
+        self.0.build(setup, LawBudgets::same(CHECK_UNHURRIED))
+    }
+}
+
 /// The clocks a check run's law calls are timed on in place of the wall
 /// clock: a test harness's, never a user's check.
 #[derive(Clone)]
@@ -551,8 +580,9 @@ pub struct MimoMixedCheckClocks {
 }
 
 /// As [`run_mimo_mixed_check_case`], the laws' calls timed on `clocks` when
-/// given (the wall clock when `None`). The budget itself is the run's own
-/// either way.
+/// given (the wall clock when `None`). The budget the clocks are read against
+/// is the run's own either way; with `clocks`, a floor law file's call is
+/// stopped by the law host at [`CHECK_UNHURRIED`] and not at that budget.
 pub fn run_mimo_mixed_check_case_with(
     case: MimoMixedCheckCase,
     laws: &MimoMixedLaws,
@@ -561,13 +591,18 @@ pub fn run_mimo_mixed_check_case_with(
 ) -> Result<CheckCase, MimoMixedError> {
     let st = mimo_mixed_check_station(case);
     let cfg = mimo_mixed_check_config(case);
+    let mut laws = laws.clone();
+    if clocks.is_some() {
+        laws.floor = Arc::new(Unhurried(laws.floor));
+    }
     let mut svc = MimoMixedService::new(
         cfg,
         mimo_mixed_check_table(&st),
         backend,
         hertzforge_module_abi::StationClass::HertzforgeSim,
-        laws.clone(),
-    )?;
+        laws,
+    )?
+    .with_simulated_compute_budget(CHECK_UNHURRIED);
     if let Some(c) = clocks {
         svc = svc.with_law_clocks(c.floor.clone(), c.tones.clone());
     }

@@ -90,7 +90,7 @@
 	<div class="head">
 		<h2 id="project-title" class="eyebrow">Project</h2>
 		{#if p.summary}
-			<span class="counts">{p.summary.objects.length} objects</span>
+			<span class="counts">{p.summary.objects.length} {p.summary.objects.length === 1 ? 'object' : 'objects'}</span>
 		{:else}
 			<div class="actions">
 				<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>

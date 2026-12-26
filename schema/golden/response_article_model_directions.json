@@ -1,0 +1,69 @@
+{
+ "type": "response",
+ "id": 74,
+ "result": {
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
+  "source": "SIM",
+  "levels": [
+   {
+    "level": 0,
+    "reached_db": -13.7457,
+    "lines": 20,
+    "strengths": [
+     {
+      "measured": 20,
+      "carried": [],
+      "unknown": 0
+     },
+     {
+      "measured": 20,
+      "carried": [],
+      "unknown": 0
+     }
+    ],
+    "spans": [
+     {
+      "low_hz": 24.0,
+      "high_hz": 176.0,
+      "sources": [
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   {
+    "level": 1,
+    "reached_db": -5.70802,
+    "lines": 20,
+    "strengths": [
+     {
+      "measured": 20,
+      "carried": [],
+      "unknown": 0
+     },
+     {
+      "measured": 0,
+      "carried": [
+       {
+        "level": 0,
+        "lines": 20
+       }
+      ],
+      "unknown": 0
+     }
+    ],
+    "spans": [
+     {
+      "low_hz": 24.0,
+      "high_hz": 176.0,
+      "sources": [
+       1,
+       0
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

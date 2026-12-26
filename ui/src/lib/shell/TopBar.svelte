@@ -7,7 +7,10 @@
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
-	import { db, STATE_WORDS } from '$lib/acquire/words';
+	import { db } from '$lib/acquire/words';
+	import { runLevel, runState } from '$lib/app/liveRun';
+	import SeriesMark from '$lib/acquire/series/SeriesMark.svelte';
+	import { STATE_WORDS as SERIES_STATE_WORDS, STOP_WORDS } from '$lib/acquire/series/seriesWords';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -16,11 +19,20 @@
 	let { app }: Props = $props();
 
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
-	/** A live Random run stays in reach from wherever it is not on screen: another workspace, or the test-type chooser. */
-	const away = $derived(app.acquire.isLive && !app.runOnScreen ? app.acquire : null);
+	/** A live run of any test type stays in reach from wherever it is not on screen: another workspace, the test-type chooser, or another window. */
+	const live = $derived(app.tests.live);
+	const away = $derived(live && live !== 'series' && !app.runOnScreen ? app.runs[live] : null);
+	const level = $derived(away ? runLevel(away) : null);
+	/** A series under way stays in reach too, from its run's own screen as well. */
+	const seriesAway = $derived(app.series.underWay && !(app.workspace === 'acquire' && app.tests.screen === 'series') ? app.series : null);
+
+	function toSeries() {
+		app.tests.choose('series');
+		app.go('acquire');
+	}
 </script>
 
-<header class="topbar">
+<header class="topbar" class:pills={away || seriesAway}>
 	<div class="brand">
 		<button
 			class="btn ghost icon sm railbtn"
@@ -66,9 +78,18 @@
 			<span class="runpill" data-testid="run-pill">
 				<button class="go" data-testid="run-pill-go" onclick={() => app.showRun()} title="Return to the run">
 					<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
-					Random {STATE_WORDS[away.run?.state ?? 'running'].toLowerCase()}{#if away.frame?.level_db !== null && away.frame?.level_db !== undefined}<span class="num lv">{db(away.frame.level_db)}</span>{/if}
+					<span class="which">{app.tests.type(live ?? 'random')?.title}</span> {runState(away)}{#if level !== null}<span class="num lv">{db(level)}</span>{/if}
 				</button>
 				<button class="btn abort" data-testid="run-pill-abort" disabled={!away.actions.abort.enabled} onclick={() => away.abort()} title="Abort the run now ({isMac ? 'Cmd' : 'Ctrl'} and period)">Abort</button>
+			</span>
+		{/if}
+		{#if seriesAway}
+			<span class="runpill series" data-testid="series-pill">
+				<button class="go" data-testid="series-pill-go" onclick={toSeries} title="Return to the Series board">
+					<SeriesMark mark={SERIES_STATE_WORDS[seriesAway.state].mark} size={13} />
+					<span class="which">{seriesAway.status?.name ?? 'Series'}{seriesAway.step?.test ? `, ${seriesAway.step.test}` : ''}</span>: {SERIES_STATE_WORDS[seriesAway.state].word}
+				</button>
+				{#if seriesAway.isLive}<button class="stopseries" data-testid="series-pill-stop" disabled={seriesAway.stopping} onclick={() => seriesAway.stop()} title={STOP_WORDS}>{seriesAway.stopping ? 'Stopping' : 'Stop the Series'}</button>{/if}
 			</span>
 		{/if}
 		{#if app.units.systems.length}
@@ -102,9 +123,9 @@
 	}
 
 	.topbar {
-		display: grid;
-		/* The right side keeps its full width; the brand and the search give way to it. */
-		grid-template-columns: minmax(24px, 1fr) minmax(36px, 400px) max-content;
+		/* The workspace's name gives way first, then the names in the pills; the search keeps a width it can be read at. */
+		display: flex;
+		min-width: 0;
 		align-items: center;
 		gap: var(--sp-4);
 		height: var(--topbar-height);
@@ -114,10 +135,12 @@
 	}
 
 	.brand {
+		flex: 1 1000 auto;
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
-		min-width: 0;
+		min-width: 170px;
+		overflow: hidden;
 		white-space: nowrap;
 	}
 
@@ -139,6 +162,8 @@
 	}
 
 	.trigger {
+		flex: 1000 0 170px;
+		max-width: 400px;
 		display: flex;
 		align-items: center;
 		gap: var(--sp-2);
@@ -149,6 +174,7 @@
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-md);
 		transition: border-color var(--dur-fast) var(--ease);
+		overflow: hidden;
 	}
 
 	.trigger:hover {
@@ -174,7 +200,18 @@
 		flex-shrink: 0;
 	}
 
+	/* A series' name is the longer and gives way before a test's. */
+	.right > .runpill {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.right > .runpill.series {
+		flex-shrink: 6;
+	}
+
 	.right {
+		flex: 0 1 auto;
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
@@ -209,6 +246,7 @@
 	}
 
 	.runpill .go {
+		min-width: 0;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -225,8 +263,34 @@
 		border-left: 1px solid var(--blue-line);
 	}
 
+	.runpill .go :global(svg),
+	.runpill .lv,
+	.runpill .abort,
+	.runpill .stopseries {
+		flex-shrink: 0;
+	}
+
 	.runpill .go svg {
 		animation: pulse 1.2s ease-in-out infinite;
+	}
+
+	.which {
+		display: inline-block;
+		min-width: 0;
+		max-width: 30ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		vertical-align: bottom;
+	}
+
+	.runpill .stopseries {
+		padding: 0 10px;
+		font-weight: var(--weight-strong);
+		color: var(--amber-1);
+		background: var(--amber-weak);
+		border: 0;
+		border-left: 1px solid var(--amber-line);
 	}
 
 	.runpill .abort {
@@ -248,7 +312,41 @@
 		text-align: left;
 	}
 
+	/* Beside a run's or a series' pill, what is said elsewhere goes: a connection that is up keeps its mark. */
+	@media (max-width: 1500px) {
+		.pills .sep,
+		.pills .ws,
+		.pills .mock,
+		.pills .themebtn span,
+		.pills .right :global(.pill.open .word),
+		.pills .name,
+		.pills .runpill .lv {
+			display: none;
+		}
+
+		.pills .brand {
+			min-width: 60px;
+		}
+
+		.pills .units {
+			max-width: 90px;
+		}
+	}
+
+	/* the rail names the workspace too */
+	@media (max-width: 1400px) {
+		.sep,
+		.ws {
+			display: none;
+		}
+	}
+
 	@media (max-width: 1020px) {
+		.brand,
+		.pills .brand {
+			min-width: 24px;
+		}
+
 		.ph,
 		.keys,
 		.sep,
@@ -259,12 +357,14 @@
 		}
 
 		.trigger {
+			flex-basis: 36px;
 			justify-content: center;
 			padding: 0;
 		}
 	}
 
 	@media (max-width: 1180px) {
+		.pills .units,
 		.themebtn span,
 		.mock {
 			display: none;

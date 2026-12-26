@@ -63,6 +63,8 @@ export class RunOpen {
 	added = $state.raw<string[]>([]);
 	/** Copy Folder Path: done, or why it could not be. */
 	copy = $state<'idle' | 'copied' | 'failed'>('idle');
+	/** How much the folder had to give when it was opened: more since then is brought in too. */
+	private had = 0;
 	private copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(
@@ -75,10 +77,10 @@ export class RunOpen {
 		return folder !== null && folder === this.folder ? this.status : 'idle';
 	}
 
-	/** Bring the run into the analysis side; once it is there, only show it again. */
-	async open(folder: string): Promise<boolean> {
+	/** Bring the run into the analysis side; once it is there, only show it again, unless the folder has more by now (`has`, a count of what was added to it). */
+	async open(folder: string, has = this.folder === folder ? this.had : 0): Promise<boolean> {
 		if (this.folder === folder && this.status === 'working') return false;
-		if (this.folder === folder && this.status === 'done') {
+		if (this.folder === folder && this.status === 'done' && has <= this.had) {
 			this.host.show(workspaceForRun(this.test), this.added);
 			return true;
 		}
@@ -90,6 +92,7 @@ export class RunOpen {
 			const added = await this.host.bring(folder);
 			if (this.folder !== folder) return false;
 			this.added = added;
+			this.had = has;
 			this.status = 'done';
 			this.host.show(workspaceForRun(this.test), added);
 			return true;

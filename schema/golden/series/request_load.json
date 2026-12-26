@@ -1,0 +1,8 @@
+{
+  "type": "request",
+  "id": 0,
+  "method": "series.load",
+  "params": {
+    "path": "bracket/vertical"
+  }
+}

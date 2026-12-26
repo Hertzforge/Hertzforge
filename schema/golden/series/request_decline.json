@@ -1,0 +1,10 @@
+{
+  "type": "request",
+  "id": 2,
+  "method": "series.decline",
+  "params": {
+    "operator": "A. Engineer",
+    "test": "A",
+    "reason": "The notch is too deep"
+  }
+}

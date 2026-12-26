@@ -1,0 +1,13 @@
+{"seq":0,"at_unix":1794240000.25,"frame":0,"kind":"state","text":"configured \"Golden Bracket Model\" on sim"}
+{"seq":1,"at_unix":1794240000.25,"frame":0,"kind":"operator","text":"armed by Shell (controller)","data":{"action":"arm","by":"Shell (controller)"}}
+{"seq":2,"at_unix":1794240000.25,"frame":0,"kind":"operator","text":"started by Shell (controller)","data":{"action":"start","by":"Shell (controller)"}}
+{"seq":3,"at_unix":1794240000.25,"frame":0,"kind":"part","text":"noise floor","data":{"part":"noise"}}
+{"seq":4,"at_unix":1794240000.25,"frame":5120,"kind":"part","text":"first opening survey","data":{"part":"opening_survey_1"}}
+{"seq":5,"at_unix":1794240000.25,"frame":33792,"kind":"part","text":"second opening survey","data":{"part":"opening_survey_2"}}
+{"seq":6,"at_unix":1794240000.25,"frame":55296,"kind":"part","text":"the climb","data":{"part":"climb"}}
+{"seq":7,"at_unix":1794240000.25,"frame":99328,"kind":"burst","text":"burst 1 12.0 dB under the ceiling: Played to its level. As Predicted.","data":{"burst":1,"outcome":"completed","verdict":"as_predicted"}}
+{"seq":8,"at_unix":1794240000.25,"frame":143360,"kind":"burst","text":"burst 2 6.0 dB under the ceiling: Played to its level. As Predicted.","data":{"burst":2,"outcome":"completed","verdict":"as_predicted"}}
+{"seq":9,"at_unix":1794240000.25,"frame":187392,"kind":"burst","text":"burst 3 at the ceiling: Played to its level. As Predicted.","data":{"burst":3,"outcome":"completed","verdict":"as_predicted"}}
+{"seq":10,"at_unix":1794240000.25,"frame":187392,"kind":"part","text":"closing survey","data":{"part":"closing_survey"}}
+{"seq":11,"at_unix":1794240000.25,"frame":221184,"kind":"model","text":"model stored: sha256:ce3040ae18931f01de10e9cea4282f5f7bcb684f9993c3d623594c647287970e","data":{"content_hash":"sha256:ce3040ae18931f01de10e9cea4282f5f7bcb684f9993c3d623594c647287970e","folder":"golden-smooth/model"}}
+{"seq":12,"at_unix":1794240000.25,"frame":221184,"kind":"outcome","text":"ended (completed): Every level was measured.","data":{"outcome":"completed","emergency_stop":false,"by":null}}

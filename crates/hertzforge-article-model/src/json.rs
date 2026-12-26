@@ -427,8 +427,41 @@ pub(crate) fn typed<T: Serialize + DeserializeOwned>(
             "{what}: {at} is a list where an object belongs"
         )));
     }
-    let unknown = unknown_members(&value, &known);
+    let (unknown, nulls) = unknown_members(&value, &known);
+    if !nulls.is_empty() && null_in_known::<T>(&value, &known) {
+        return Err(ModelError::Rule(format!(
+            "{what}: {} is null where it should be left out",
+            nulls.join(" or ")
+        )));
+    }
     Ok((read, unknown))
+}
+
+/// Whether a member that `T` has is null in `read`, which serde takes for one left out. A member
+/// that `T` does not have takes any value in the null's place, and no member takes both of these.
+fn null_in_known<T: DeserializeOwned>(read: &Value, known: &Value) -> bool {
+    fn filled(read: &Value, known: &Value, with: &Value) -> Value {
+        match (read, known) {
+            (Value::Object(a), Value::Object(b)) => {
+                let member = |(name, value): (&String, &Value)| {
+                    let value = match b.get(name) {
+                        Some(other) => filled(value, other, with),
+                        None if value.is_null() => with.clone(),
+                        None => value.clone(),
+                    };
+                    (name.clone(), value)
+                };
+                Value::Object(a.iter().map(member).collect())
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.iter().zip(b).map(|(x, y)| filled(x, y, with)).collect()
+            }
+            _ => read.clone(),
+        }
+    }
+    let with = [Value::Bool(true), Value::String(String::new())];
+    let mut tries = with.iter().map(|with| filled(read, known, with));
+    tries.any(|value| serde_json::from_value::<T>(value).is_err())
 }
 
 /// The first place where `read` has a list and `known`, the same value after a trip through the
@@ -490,10 +523,11 @@ fn decimals_for_integers<T: Serialize + DeserializeOwned>(value: &Value) -> Vec<
 }
 
 /// The members of `read` that `known` (the same value after a trip through the
-/// typed form) does not hold, each by its path. A `null` in the place of an
-/// optional member lands here too: the typed form leaves it out.
-fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
-    fn walk(read: &Value, known: &Value, at: &str, out: &mut Vec<String>) {
+/// typed form) does not hold, each by its path, and the ones of them that are
+/// null. A `null` in the place of an optional member lands here too: the typed
+/// form leaves it out.
+fn unknown_members(read: &Value, known: &Value) -> (Vec<String>, Vec<String>) {
+    fn walk(read: &Value, known: &Value, at: &str, out: &mut (Vec<String>, Vec<String>)) {
         match (read, known) {
             (Value::Object(a), Value::Object(b)) => {
                 for (name, value) in a {
@@ -504,7 +538,12 @@ fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
                     };
                     match b.get(name) {
                         Some(other) => walk(value, other, &path, out),
-                        None => out.push(path),
+                        None => {
+                            if value.is_null() {
+                                out.1.push(path.clone());
+                            }
+                            out.0.push(path);
+                        }
                     }
                 }
             }
@@ -516,7 +555,7 @@ fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
             _ => {}
         }
     }
-    let mut out = Vec::new();
+    let mut out = (Vec::new(), Vec::new());
     walk(read, known, "", &mut out);
     out
 }

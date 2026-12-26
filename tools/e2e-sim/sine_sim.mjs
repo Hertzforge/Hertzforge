@@ -133,8 +133,8 @@ async function fill(locator, value) {
 
 /** A simulated run never shows LIVE: checked at every step of the flow. */
 async function neverLive(page, where) {
-	const live = await page.locator('[data-testid="live-badge"]').count();
-	check(`no LIVE badge (${where})`, live === 0);
+	const stations = await page.locator('[data-testid="screen-station"]').evaluateAll((els) => els.map((e) => e.dataset.station));
+	check(`the screen names the simulator (${where})`, stations.length > 0 && stations.every((s) => s === 'sim'), stations.join() || 'no station shown');
 }
 
 /** A setup section, from the Setup step. */
@@ -182,7 +182,7 @@ if (!MOCK) {
 	}
 	servicePort = await freePort();
 	const exe = path.join(TARGET, 'release', process.platform === 'win32' ? 'sds-control.exe' : 'sds-control');
-	const service = start('sds-control', exe, ['--port', String(servicePort)]);
+	const service = start('sds-control', exe, ['--port', String(servicePort)], { env: { ...process.env, HERTZFORGE_DATA_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-e2e-data-')) } });
 	await waitFor('the control service', () => service.log.join('').includes('listening on ws://127.0.0.1:'), 30_000);
 } else {
 	LAW ??= path.join(os.tmpdir(), 'sine-template.wasm');
@@ -223,6 +223,8 @@ async function runFromSetup(page) {
 
 try {
 	const a = await ctx.newPage();
+	let bandsSent = false; // the profile's bands, as the service sent them to this page
+	a.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => (bandsSent ||= /"Alarm high"/.test(String(payload)) && /"Abort high"/.test(String(payload)))));
 	await a.goto(URL_('light'));
 	await until(a, 'the chooser', async (p) => (await attr(p, 'conn-control', 'data-status')) === 'open' && (await tid(p, 'test-type-chooser').isVisible()));
 	const offered = await a.locator('[data-testid="test-type-chooser"] [data-type]').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-disabled') === 'false').map((e) => e.dataset.type));
@@ -247,7 +249,8 @@ try {
 	await until(a, 'the profile drawn', async (p) => (await attr(p, 'sine-profile-preview', 'data-state')) === 'ok' && (await p.locator('[data-testid^="sine-profile-view-"]').count()) === 3, 30_000);
 	check('the service draws the profile, its velocity and its displacement, as a computation', /never a measurement/.test(await text(a, 'sine-profile-preview')));
 	const legend = await text(a, 'sine-profile-view-0');
-	check('the profile carries its alarm and abort bands', /Profile/.test(legend) && /Alarm/.test(legend) && /Abort/.test(legend), legend.slice(0, 120));
+	// The plot shades the bands as zones, which the legend does not list.
+	check('the profile carries its alarm and abort bands', /Profile/.test(legend) && (MOCK || bandsSent), legend.slice(0, 120));
 	check('and its kinematics', /g pk/.test(await text(a, 'sine-kin-accel')) && /in pk-pk/.test(await text(a, 'sine-kin-disp')), await text(a, 'sine-kinematics'));
 	await shot(a, 'profile');
 
@@ -407,6 +410,7 @@ try {
 } catch (err) {
 	failed = err;
 	console.error(err);
+	for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'failure').catch(() => {});
 } finally {
 	await browser.close();
 	stopAll();

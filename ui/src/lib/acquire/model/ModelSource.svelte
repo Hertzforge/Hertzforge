@@ -124,7 +124,7 @@
 			</div>
 			<p class="help">Shows what the model is and compares it with the setup the control service holds. Nothing is loaded. The load then takes this model only: a folder changed since is refused.</p>
 			{#if previewRefusal}
-				<p class="aq-notice warn aq-small" role="alert" data-testid="model-preview-refusal"><span><strong>{previewRefusal.title}.</strong> {plainWords(previewRefusal.message)}</span></p>
+				<p class="aq-notice warn aq-small" role="alert" data-testid="model-preview-refusal"><span><strong>{previewRefusal.title}.</strong> {[plainWords(previewRefusal.message), ...previewRefusal.facts].join(' ')}</span></p>
 			{/if}
 			{#if p}
 				{@const own = p.ledger.last_own}
@@ -183,7 +183,7 @@
 			{#if p && !(loaded && !model.stale)}
 				<section class="report" aria-label="The model against this setup" data-testid="model-compared" data-setup={compared?.identity.setup ?? ''} data-stale={model.previewStale}>
 					{#if compared}
-						{@const setup = setupWords(compared.identity.setup, compared.identity.unit)}
+						{@const setup = setupWords(compared.identity.setup, compared.identity.unit, compared.identity.not_same_because)}
 						<div class="top">
 							<h4>Against This Setup</h4>
 							<ModelMark mark={setup.mark} word={setup.word} />
@@ -266,11 +266,11 @@
 				{#if loadWhy}<span class="aq-small why" data-testid="model-load-why">{loadWhy}</span>{/if}
 			</div>
 			{#if refusal}
-				<p class="aq-notice warn aq-small" role="alert" data-testid="model-refusal"><span><strong>{refusal.title}.</strong> {plainWords(refusal.message)}</span></p>
+				<p class="aq-notice warn aq-small" role="alert" data-testid="model-refusal"><span><strong>{refusal.title}.</strong> {[plainWords(refusal.message), ...refusal.facts].join(' ')}</span></p>
 			{/if}
 
 			{#if loaded}
-				{@const setup = setupWords(loaded.identity.setup, loaded.identity.unit)}
+				{@const setup = setupWords(loaded.identity.setup, loaded.identity.unit, loaded.identity.not_same_because)}
 				<section class="report" aria-label="The model loaded" data-testid="model-report" data-setup={loaded.identity.setup} data-stale={model.stale}>
 					<div class="top">
 						<h4 tabindex="-1" bind:this={report}>{modelName(loaded)}</h4>
@@ -307,7 +307,7 @@
 						<p class="aq-notice warn aq-small" data-testid="model-outside"><span>This test's band goes past the model's: {formatNumber(loaded.outside.band_hz.asked[0])} to {formatNumber(loaded.outside.band_hz.asked[1])} Hz asked, {formatNumber(loaded.outside.band_hz.measured[0])} to {formatNumber(loaded.outside.band_hz.measured[1])} Hz measured.</span></p>
 					{/if}
 					{#if loaded.outside && (loaded.outside.overall_db || loaded.outside.gauges.length)}
-						<p class="help" data-testid="model-outside-level">Measured at {loaded.outside.overall_db ? `${formatNumber(loaded.outside.overall_db.measured, 3)} dB` : 'a lower response'}, as identifications are: how the article answers at full level is not known from the model.</p>
+						<p class="help" data-testid="model-outside-level">Measured at {loaded.outside.overall_db ? `${formatNumber(loaded.outside.overall_db.measured, 3)} dB` : 'a lower response'}: how the article answers at full level is not known from the model.</p>
 					{/if}
 				</section>
 			{/if}

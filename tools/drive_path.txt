@@ -39,6 +39,7 @@ abi/hertzforge_module_abi.h         the C layout a module cdylib is built agains
 # Test modules: each synthesizes a drive, judges it and stops its run
 crates/hertzforge-random            Random: drive synthesis, ceilings, aborts, stop ramp
 crates/hertzforge-mimo-random       multiple-output Random: drive caps, ceilings, law guards, aborts
+crates/hertzforge-model-finder      Model Finder: predicted bursts, response limits, drive ceilings, cuts
 crates/hertzforge-sine              Sine: oscillator, notching, kinematic and drive aborts, stop ramp
 crates/hertzforge-mixed             Mixed Mode: summed tone and random drive, its ceilings and aborts
 crates/hertzforge-mimo-mixed        MIMO Mixed Mode: summed tone, band and random drive at several drives, ceilings, aborts, stop ramp

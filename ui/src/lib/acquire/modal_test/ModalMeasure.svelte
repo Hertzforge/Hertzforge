@@ -59,16 +59,16 @@
 		return x && x.length ? Number(x[x.length - 1]) : 0;
 	});
 	/** The plots give way before their legends: a legend under a plot that will not shrink is cut off. */
-	const PLOT_MIN = 90;
+	const PLOT_MIN = 80;
 	const fnotes = $derived(forceNotes(latest?.double_hit ? (hit?.second ?? null) : null, blockEnd, !!latest?.overload));
 	const refSpectra = $derived(!impact ? referenceSpectraView(live, dofs) : null);
 	const shaken = $derived(!impact ? shakerTimeViews(live, dofs) : null);
 	const refTraces = $derived(shaken?.force ?? null);
 	const respTraces = $derived(shaken?.response ?? null);
 	const driveTraces = $derived(shaken?.drive ?? null);
-	/** The time plots' width, px: the burst label's share of the drawing area (about 72 px of label, the y axis about 52 px). */
+	/** The time plots' width, px: the burst label's share of the drawing area (about 72 px of label; the y axis and the margin at the right about 84 px). */
 	let timeWidth = $state(0);
-	const labelShare = $derived(timeWidth > 0 ? Math.min(1, 72 / Math.max(1, timeWidth - 52)) : 0.25);
+	const labelShare = $derived(timeWidth > 0 ? Math.min(1, 72 / Math.max(1, timeWidth - 84)) : 0.25);
 	const inputNotes = $derived(burstNotes(shaken?.burstInputs ?? null, shaken?.extent ?? null, labelShare));
 	const driveNotes = $derived(burstNotes(shaken?.burstDrives ?? null, shaken?.extent ?? null, labelShare));
 	const frameDecay = $derived(frameDecayWords(shaken?.decay));

@@ -268,7 +268,9 @@ jobs:
     # runs on main were cut at 90 with nothing failed, and one passed its parallel pass at 77
     # with the timing pass still to come. The stored-model tests add to it.
     # macOS gets more, for the wait for a runner, which counts (see analysis).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || matrix.os == 'windows-latest' && 180 || 90 }}
+    # Linux takes 63 on main. A pull request that changes Cargo.lock has no saved build to
+    # start from: one was at 79 with a tenth of its tests to come.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || matrix.os == 'windows-latest' && 180 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -316,6 +318,16 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml names
         if: steps.paths.outputs.rust == 'true'
         run: rustup toolchain install --no-self-update
+      # The Linux runner's image fills more than half of its disk with tools, and the
+      # build takes most of the rest: on main 5 GB were left, and a branch with eleven
+      # more test programs left 0.3 GB, under the floor described above. The Android SDK
+      # is the largest tool on the image that nothing here uses.
+      - name: Make room on the runner's disk
+        if: steps.paths.outputs.rust == 'true' && runner.os == 'Linux'
+        run: |
+          df -h .
+          sudo rm -rf /usr/local/lib/android
+          df -h .
       # The build main last passed with: the downloaded crates and target/.
       # Cargo rebuilds whatever changed since, so the verdict is the one a
       # build from nothing gives. Saved only from main, so a pull request

@@ -156,7 +156,7 @@ def test_every_test_and_module_starts_from_one_rule():
                 'classical_shock': 'shock', 'srs': 'shock', 'twr': 'transient',
                 'mimo_shock': 'mimo_shock', 'mimo_sine': 'sine', 'mimo_twr': 'transient',
                 'mimo_mixed': 'mixed_mode', 'explorer': 'explorer', 'recorder': 'recorder',
-                'playback': 'signals', 'modal_test': 'modal'}
+                'playback': 'signals', 'modal_test': 'modal', 'model_finder': 'article_model'}
     assert {test: reports.default_template(empty, 'acquire', test) for test in MODULES} == expected
     assert reports.default_template(empty, 'acquire') == 'modal'
     modules = {m: reports.default_template(empty, m) for m in get_args(Workspace)}
@@ -164,6 +164,16 @@ def test_every_test_and_module_starts_from_one_rule():
                        'sysid': 'sysid', 'random': 'random', 'shock': 'shock',
                        'transient': 'transient', 'sine': 'sine', 'modal': 'modal',
                        'geometry': 'model', 'specify': 'specify', 'report': 'modal'}
+    from hertzforge.io.article_model_files import load
+
+    golden = Path(__file__).parents[2] / 'schema' / 'golden' / 'article_model' / 'model.json'
+    held = Project()
+    held.add('Bracket Model', load(str(golden)))
+    assert reports.default_template(held, 'modal') == 'article_model'
+    name = reports.generate(held, {'template': 'article_model'})
+    assert held[name].title == 'Article Model Report'
+    assert [b['source'] for b in held[name].blocks if b['kind'] == 'article_model'] == ['Bracket Model']
+    assert reports.default_template(held, 'modal') == 'article_model'  # a report is not a measurement
     recorded = Project()
     recorded.add('Run Record', RunRecord({'test': 'random', 'run_uid': 'u'}, {}, {}))
     kept = {m: reports.default_template(recorded, m, 'random') for m in get_args(Workspace)}

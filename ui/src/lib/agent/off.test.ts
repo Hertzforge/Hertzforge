@@ -86,7 +86,7 @@ function technician(s: SessionState): string {
 	const acq = acquireStore(s);
 	const idle = { actions: { abort: { enabled: false } }, isLive: false, abort() {} };
 	const app = { acquire: acq, tests: { live: null, type: () => undefined }, config: { theme: 'dark' }, start() {} } as Record<string, unknown>;
-	for (const k of ['mimo', 'shock', 'srs', 'sine', 'mixed', 'twr', 'explorer', 'recorder', 'mimoShock', 'mimoSine', 'mimoMixed', 'mimoTwr', 'modalTest', 'playback']) app[k] = idle;
+	app.runs = { random: acq, mimo_random: idle, shock: idle };
 	return shown(render(TechnicianPage, { props: { app: app as never } }).body);
 }
 

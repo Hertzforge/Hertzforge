@@ -416,6 +416,32 @@ fn windows_free_bytes_available(path: &Path) -> std::io::Result<u64> {
     Ok(avail)
 }
 
+/// This computer's offset from UTC now, seconds, by the system's time zone and whether
+/// daylight saving time is in force. `None` when the system does not say.
+#[cfg(windows)]
+pub fn windows_utc_offset_s() -> Option<i64> {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: `zone` is a valid out-pointer for the whole call.
+    let now = unsafe { GetTimeZoneInformation(&mut zone) };
+    zone_offset_s(now, zone.Bias, zone.StandardBias, zone.DaylightBias)
+}
+
+/// The offset from UTC, seconds, of a zone as `GetTimeZoneInformation` gives it: minutes to
+/// add to the local time for UTC, and more of them in standard and in daylight saving time.
+/// `now` is what the call answers: 0 for a zone with one time all year, 1 in standard time,
+/// 2 in daylight saving time, anything else for a failure.
+#[cfg(any(windows, test))]
+fn zone_offset_s(now: u32, bias: i32, standard: i32, daylight: i32) -> Option<i64> {
+    let more = match now {
+        0 => 0,
+        1 => standard,
+        2 => daylight,
+        _ => return None,
+    };
+    Some(-60 * (i64::from(bias) + i64::from(more)))
+}
+
 /// Free bytes on the volume that WOULD hold `path`, walking up to the nearest existing
 /// ancestor when `path` has not been created yet.
 ///

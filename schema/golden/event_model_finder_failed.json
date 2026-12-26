@@ -1,0 +1,338 @@
+{
+ "type": "event",
+ "topic": "model_finder.status",
+ "seq": 398,
+ "data": {
+  "run_id": "model-finder-0001",
+  "title": "Bracket Model",
+  "source": "SIM",
+  "station_class": "sim",
+  "state": "finished",
+  "part": null,
+  "plan": {
+   "grid": {
+    "fs_hz": 2048.0,
+    "n_pts": 2048,
+    "df_hz": 1.0,
+    "band_hz": [
+     30.0,
+     600.0
+    ],
+    "frame_s": 1.0
+   },
+   "gauges": [
+    {
+     "channel": 1,
+     "label": "Base X",
+     "unit": "g",
+     "role": "control"
+    },
+    {
+     "channel": 2,
+     "label": "Base Y",
+     "unit": "g",
+     "role": "control"
+    },
+    {
+     "channel": 3,
+     "label": "Tip",
+     "unit": "g",
+     "role": "limit"
+    }
+   ],
+   "drives": [
+    {
+     "channel": 4,
+     "label": "Shaker X",
+     "ceiling_vrms": 2.0,
+     "peak_v": 6.0
+    },
+    {
+     "channel": 5,
+     "label": "Shaker Y",
+     "ceiling_vrms": 2.0,
+     "peak_v": 6.0
+    }
+   ],
+   "series": [
+    {
+     "name": "Acceptance",
+     "below_highest_db": 6.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.53125
+      },
+      {
+       "channel": 2,
+       "rms": 0.53125
+      }
+     ],
+     "shaped_to": false
+    },
+    {
+     "name": "Qualification",
+     "below_highest_db": 0.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 1.0625
+      },
+      {
+       "channel": 2,
+       "rms": 1.0625
+      }
+     ],
+     "shaped_to": true
+    }
+   ],
+   "ceiling_percent": 75.0,
+   "ceiling_db": -2.5,
+   "burst": {
+    "frames": 32,
+    "time_s": 37.0,
+    "entry_db": [
+     -12.0,
+     -6.0,
+     -3.0
+    ]
+   },
+   "growth_cap_db": 3.0,
+   "gauge_drop_db": 10.0,
+   "limit_gauge_drop_db": 10.0,
+   "budget_s": 120.0,
+   "budget_from": "configuration",
+   "rows": [
+    {
+     "part": "opening_survey_1",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 0.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    },
+    {
+     "part": "opening_survey_2",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 22.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": -6.0,
+     "response_db": -8.5,
+     "response_percent": 37.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.3984375
+      },
+      {
+       "channel": 2,
+       "rms": 0.3984375
+      }
+     ],
+     "start_s": 44.0,
+     "time_s": 37.0,
+     "full_level_s": 3.25,
+     "ceiling_s": 5.75,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": -3.0,
+     "response_db": -5.5,
+     "response_percent": 53.125,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.564453125
+      },
+      {
+       "channel": 2,
+       "rms": 0.564453125
+      }
+     ],
+     "start_s": 81.0,
+     "time_s": 37.0,
+     "full_level_s": 6.5,
+     "ceiling_s": 11.5,
+     "predicted": null
+    },
+    {
+     "part": "level",
+     "level_db": 0.0,
+     "response_db": -2.5,
+     "response_percent": 75.0,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.796875
+      }
+     ],
+     "start_s": 118.0,
+     "time_s": 37.0,
+     "full_level_s": 12.875,
+     "ceiling_s": 23.0,
+     "predicted": null
+    },
+    {
+     "part": "closing_survey",
+     "level_db": null,
+     "response_db": -22.5,
+     "response_percent": 7.5,
+     "control_rms": [
+      {
+       "channel": 1,
+       "rms": 0.0796875
+      },
+      {
+       "channel": 2,
+       "rms": 0.0796875
+      }
+     ],
+     "start_s": 155.0,
+     "time_s": 22.0,
+     "full_level_s": 0.125,
+     "ceiling_s": 0.25,
+     "predicted": null
+    }
+   ],
+   "time_s": 177.0,
+   "full_level_s": 23.0,
+   "ceiling_s": 41.0,
+   "monitors_without_limit": [],
+   "longest_s": 441.0
+  },
+  "identity": {
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "B"
+   },
+   "unit": {
+    "serial": "0007"
+   }
+  },
+  "ceiling": {
+   "percent": 75.0,
+   "changed": null
+  },
+  "protections": {
+   "measured_limit": {
+    "on": true,
+    "label": "Limit on the Measured Response",
+    "settings": {
+     "cut_db": 2.0,
+     "hold_db": 1.0,
+     "early_db": 2.5,
+     "false_cut_percent": 1.0,
+     "move_shift_percent": 2.0,
+     "move_db": 3.0,
+     "quick_db": 3.0,
+     "frame_db": 5.0
+    },
+    "changed": null
+   },
+   "widened_dips": {
+    "on": true,
+    "label": "Widened Dips",
+    "settings": {
+     "shift_percent": 4.0,
+     "slack_db": 3.0
+    },
+    "changed": null
+   },
+   "neighbor_bound": {
+    "on": true,
+    "label": "Bound Against Neighboring Lines",
+    "settings": {
+     "octaves": 0.375,
+     "over_db": 10.0
+    },
+    "changed": null
+   }
+  },
+  "clock": {
+   "started_unix": 1699999995.0,
+   "elapsed_s": 30.0,
+   "driven_s": 0.0,
+   "left_s": 0.0
+  },
+  "playing": null,
+  "next": null,
+  "upcoming": [],
+  "progress": {
+   "next_db": null,
+   "levels_done": 0,
+   "levels_planned": 3,
+   "driven_s": 0.0,
+   "left_s": 0.0
+  },
+  "surveys": [],
+  "repeat": null,
+  "bursts": [],
+  "resonances": [],
+  "exposure": {
+   "driven_s": 0.0,
+   "ceiling_s": 0.25,
+   "budget_s": 120.0,
+   "left_s": 119.75,
+   "highest": []
+  },
+  "hold": null,
+  "released": [],
+  "closing": null,
+  "model": null,
+  "model_problem": "A run that failed stores no model.",
+  "record": {
+   "folder": "/home/operator/Hertzforge_Data/20231114-221320_model_finder_model-finder-0001",
+   "streams": true,
+   "problem": null
+  },
+  "end": {
+   "outcome": "failed",
+   "reason": "poor_coherence",
+   "message": "The run could not go on: The gauges do not follow the drives: the survey's median coherence is 0.12. The survey may be too near the noise, or the station's delay longer than can be found. Check the wiring and the sensitivities, or raise the survey.",
+   "emergency_stop": true,
+   "by": null,
+   "at_unix": 1700000025.0,
+   "stopped_at": null,
+   "part": "opening_survey_1",
+   "hold": null,
+   "left_out": null
+  }
+ }
+}

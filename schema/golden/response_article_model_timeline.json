@@ -1,0 +1,182 @@
+{
+ "type": "response",
+ "id": 75,
+ "result": {
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
+  "source": "SIM",
+  "newer": false,
+  "verdict": "drifted",
+  "verdict_words": "Drifted",
+  "own": 3,
+  "checks": [
+   {
+    "seq": 1,
+    "time": {
+     "unix": 1798000014
+    },
+    "when": "2026-12-23 04:26 UTC",
+    "kind": "opening_repeat",
+    "kind_words": "Opening Survey, Repeated",
+    "source": "SIM",
+    "run": {
+     "run_uid": "golden-article-model",
+     "test": "model_finder"
+    },
+    "setup": "same",
+    "setup_words": "Same unit and setup",
+    "unit_serial": "001",
+    "declared_by": null,
+    "verdict": "current",
+    "verdict_words": "Current",
+    "found": [
+     "The worst third-octave band differs by 2.1%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%."
+    ],
+    "action": "recorded",
+    "action_words": "Recorded",
+    "child_model": null,
+    "person": null,
+    "note": null,
+    "reading": {
+     "worst_third_octave": {
+      "center_hz": 100,
+      "value": 0.021
+     },
+     "worst_gauge": null,
+     "whole_band_median": 0.012,
+     "current_below": 0.063,
+     "changed_above": 0.147
+    }
+   },
+   {
+    "seq": 2,
+    "time": {
+     "unix": 1798000044
+    },
+    "when": "2026-12-23 04:27 UTC",
+    "kind": "closing",
+    "kind_words": "Closing Survey",
+    "source": "SIM",
+    "run": {
+     "run_uid": "golden-article-model",
+     "test": "model_finder"
+    },
+    "setup": "same",
+    "setup_words": "Same unit and setup",
+    "unit_serial": "001",
+    "declared_by": null,
+    "verdict": "current",
+    "verdict_words": "Current",
+    "found": [
+     "The worst third-octave band differs by 2.5%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%."
+    ],
+    "action": "recorded",
+    "action_words": "Recorded",
+    "child_model": null,
+    "person": null,
+    "note": null,
+    "reading": {
+     "worst_third_octave": {
+      "center_hz": 100,
+      "value": 0.025
+     },
+     "worst_gauge": null,
+     "whole_band_median": 0.014,
+     "current_below": 0.063,
+     "changed_above": 0.147
+    }
+   },
+   {
+    "seq": 3,
+    "time": {
+     "unix": 1798086400
+    },
+    "when": "2026-12-24 04:26 UTC",
+    "kind": "before_test",
+    "kind_words": "Before a Test",
+    "source": "SIM",
+    "run": {
+     "run_uid": "golden-later-test",
+     "test": "mimo_random"
+    },
+    "setup": "same",
+    "setup_words": "Same unit and setup",
+    "unit_serial": "001",
+    "declared_by": null,
+    "verdict": "drifted",
+    "verdict_words": "Drifted",
+    "found": [
+     "The worst third-octave band differs by 9.0%, at 100 Hz.",
+     "The worst gauge by itself, channel 3, differs by 12.0%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%.",
+     "Resonance 1 went from 96 to 95.4 Hz (-0.62%).",
+     "A resonance moved: the article or its fixture (channel 1 at 201Z+, channel 3 at 103Y+; resonance 1).",
+     "A gauge could be judged on too few lines (channel 2 at 102X+).",
+     "The change is in one third-octave band, at 100 Hz."
+    ],
+    "action": "ladder_run",
+    "action_words": "The test ran its own level ladder",
+    "child_model": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "person": null,
+    "note": null,
+    "reading": {
+     "worst_third_octave": {
+      "center_hz": 100,
+      "value": 0.09
+     },
+     "worst_gauge": {
+      "channel": 3,
+      "center_hz": 100,
+      "value": 0.12
+     },
+     "whole_band_median": 0.03,
+     "current_below": 0.063,
+     "changed_above": 0.147
+    }
+   },
+   {
+    "seq": 4,
+    "time": {
+     "unix": 1798172800
+    },
+    "when": "2026-12-25 04:26 UTC",
+    "kind": "before_test",
+    "kind_words": "Before a Test",
+    "source": "SIM",
+    "run": {
+     "run_uid": "golden-other-unit",
+     "test": "mimo_random"
+    },
+    "setup": "other_unit",
+    "setup_words": "Another unit",
+    "unit_serial": "002",
+    "declared_by": null,
+    "verdict": "compared_only",
+    "verdict_words": "Compared Only",
+    "found": [
+     "The worst third-octave band differs by 19.0%, at 100 Hz.",
+     "The gates are 6.3% and 14.7%.",
+     "A resonance appeared at 150 Hz.",
+     "A resonance appeared: the article or its fixture."
+    ],
+    "action": "ladder_run",
+    "action_words": "The test ran its own level ladder",
+    "child_model": null,
+    "person": null,
+    "note": null,
+    "reading": {
+     "worst_third_octave": {
+      "center_hz": 100,
+      "value": 0.19
+     },
+     "worst_gauge": null,
+     "whole_band_median": 0.08,
+     "current_below": 0.063,
+     "changed_above": 0.147
+    }
+   }
+  ],
+  "used": []
+ }
+}

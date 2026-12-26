@@ -1,0 +1,270 @@
+{
+  "type": "response",
+  "id": 6,
+  "result": {
+    "state": "stopped",
+    "name": "Bracket, vertical",
+    "digest": "1bf55368004040d61a742df1124ba2f903da27b9d2087632c08ef86eca7f40bc",
+    "step": 3,
+    "steps": [
+      {
+        "index": 0,
+        "step": "model",
+        "by": "run",
+        "state": "done",
+        "test": null,
+        "detail": "uses model aaaa"
+      },
+      {
+        "index": 1,
+        "step": "tailor",
+        "by": "rule",
+        "state": "done",
+        "test": "A",
+        "detail": "keeps B-t1 with 1 change"
+      },
+      {
+        "index": 2,
+        "step": "sign",
+        "by": "person",
+        "state": "done",
+        "test": null,
+        "detail": "Signed by A. Engineer. Both signatures are by the same person"
+      },
+      {
+        "index": 3,
+        "step": "check_before",
+        "by": "run",
+        "state": "stopped",
+        "test": "A",
+        "detail": "Stops for a person. The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz."
+      },
+      {
+        "index": 4,
+        "step": "run",
+        "by": "run",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      },
+      {
+        "index": 5,
+        "step": "check_after",
+        "by": "code",
+        "state": "pending",
+        "test": "A",
+        "detail": ""
+      }
+    ],
+    "runs": {
+      "done": 0,
+      "of": 1
+    },
+    "tests": [
+      {
+        "test": "A",
+        "end": "not_run",
+        "words": "Not run",
+        "levels": [
+          [
+            -3.0,
+            10.0
+          ],
+          [
+            0.0,
+            60.0
+          ]
+        ]
+      }
+    ],
+    "outcome": null,
+    "same_person": "Both signatures are by the same person, A. Engineer.",
+    "stops": 1,
+    "model": "aaaa",
+    "untouched": {
+      "by": "A. Engineer",
+      "reason": "Nobody was at the station"
+    },
+    "stop": {
+      "rule": "before_changed",
+      "step": 3,
+      "test": "A",
+      "why": [
+        "The check read Changed: the response differs from the model's by 30.0 percent in the worst third-octave band, at 400 Hz."
+      ],
+      "saw": {
+        "outcome": "checked",
+        "model_hash": "aaaa",
+        "entry": {
+          "seq": 1,
+          "time": {
+            "unix": 1.0
+          },
+          "kind": "before_test",
+          "source": "SIM",
+          "run": {
+            "run_uid": "r",
+            "test": "mimo_random"
+          },
+          "checked": {
+            "unit_serial": "SN 7",
+            "setup_sha256": "s"
+          },
+          "setup": "same",
+          "reading": {
+            "method": "m/1",
+            "whole_band_median": 0.3,
+            "worst_third_octave": {
+              "center_hz": 400.0,
+              "value": 0.3
+            },
+            "resonance_shifts": [],
+            "resonances_appeared": [],
+            "resonances_gone": [],
+            "significant_line_fraction": 1.0
+          },
+          "gates": {
+            "current_below": 0.05,
+            "changed_above": 0.1,
+            "basis": "floor"
+          },
+          "verdict": "changed",
+          "sorting": [],
+          "action": {
+            "kind": "recorded"
+          }
+        },
+        "decided": {
+          "by": "value",
+          "value": 0.3,
+          "center_hz": 400.0,
+          "channel": null,
+          "gauge": null
+        }
+      },
+      "choices": [
+        "end",
+        "leave_out",
+        "again",
+        "go_on"
+      ],
+      "asked_by": null,
+      "proposals": [
+        {
+          "seq": 9,
+          "by": "Bench agent",
+          "at_unix": 27.0,
+          "choice": "again",
+          "reason": "The band at 400 Hz moved down, as after a loose bolt"
+        }
+      ]
+    },
+    "to_sign": null,
+    "given": {
+      "design": "Bracket",
+      "unit": "SN 7",
+      "policy": {
+        "changes": [
+          {
+            "name": "Which Gauges Control",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "Chosen from 1Z, 2Z"
+            ]
+          },
+          {
+            "name": "Notches",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "At most 2",
+              "150 to 1000 Hz: at most 9 dB deep and 1 octave wide, with limit gauge 9X. A. Engineer, agreed",
+              "Never in 700 to 900 Hz"
+            ]
+          },
+          {
+            "name": "Cross Terms",
+            "allowed": "without_person",
+            "who": "By rule, without a person",
+            "within": [
+              "100 to 1600 Hz: coherence 0 to 0.3, phase -180 to 180 degrees"
+            ]
+          },
+          {
+            "name": "Levels",
+            "allowed": "with_person",
+            "who": "Only with a person",
+            "within": [
+              "At 1Z",
+              "100 to 250 Hz: up at most 3 dB, down at most 3 dB"
+            ]
+          }
+        ],
+        "always": [
+          "The predicted response stays under 90 percent of each gauge's limit.",
+          "The predicted drive stays under 80 percent of each drive's ceiling.",
+          "A test whose prediction is over either stops the series for a person."
+        ]
+      },
+      "terms": [
+        {
+          "term": "on_drifted",
+          "value": "person",
+          "test": null,
+          "words": "A Drifted reading stops the series for a person, who may go on (in Step), repeat the check, leave the test out, or end the series."
+        },
+        {
+          "term": "on_compared",
+          "value": "step",
+          "test": null,
+          "words": "If the unit on the table is not the unit the model was measured on, or the setup was not declared untouched since, the check can only compare and gives no verdict. With no alarm, the series goes on without a person, and every test starts from the stored model and climbs its own start-up schedule. No test starts at level."
+        },
+        {
+          "term": "two_people",
+          "value": "not_required",
+          "test": null,
+          "words": "One person may give both signatures. When the names are the same, the record, the board and the report say that both signatures are by the same person."
+        },
+        {
+          "term": "start_mode",
+          "value": "at_level",
+          "test": "A",
+          "words": "The test skips its start-up schedule and engages at 6 dB under full level with the stored model, compares the response with the model there, and falls back to its own schedule if more than 3 percent of any control's lines are more than 3 dB out. Allowed only after a check that reads Current, on the unit the model was measured on, with the setup declared untouched by a person. The runner lowers `at_level` to `step` by rule when any of those does not hold, and never raises a mode above the one signed."
+        }
+      ]
+    },
+    "started_unix": 11.0,
+    "started_by": {
+      "person": "A. Engineer"
+    },
+    "signatures": [
+      {
+        "phase": "series",
+        "by": "A. Engineer",
+        "seat": "Station 1",
+        "at_unix": 10.0,
+        "digest": "bf6fe0fdce4df4b4b53170db3f28b6ed0f998250e3a50c23094f4d47892c5280",
+        "void": false
+      },
+      {
+        "phase": "setups",
+        "by": "A. Engineer",
+        "seat": null,
+        "at_unix": 12.0,
+        "digest": "09969412ba6d1c06513a2b6548cc1eccd175e813e97202eb2ac4aae95de0c7f7",
+        "void": false
+      }
+    ],
+    "folder": "20261223T120000Z_Bracket__vertical",
+    "check_s": 40.0,
+    "run_id": null,
+    "takes": [
+      "build",
+      "load",
+      "unload",
+      "release",
+      "put_aside"
+    ]
+  }
+}

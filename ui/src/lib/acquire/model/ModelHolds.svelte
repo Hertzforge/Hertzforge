@@ -32,6 +32,7 @@
 <style>
 	.in {
 		display: flex;
+		min-width: 0;
 		flex-direction: column;
 		gap: 4px;
 	}
@@ -43,5 +44,10 @@
 
 	ul {
 		padding-left: 18px;
+	}
+
+	/* a folder's path is one long word, and beside Start the column is narrow */
+	li {
+		overflow-wrap: anywhere;
 	}
 </style>
