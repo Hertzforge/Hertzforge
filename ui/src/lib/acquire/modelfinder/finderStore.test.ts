@@ -15,7 +15,7 @@ import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { ModelFinderStore } from './finderStore.svelte';
 import { CEILING_FIRST } from './finderVerbs';
-import { typedCeilingWords } from './finderWords';
+import { ceilingInForce, typedCeilingWords } from './finderWords';
 
 const until = async (cond: () => boolean, ms = 10000) => {
 	const t0 = Date.now();
@@ -194,6 +194,24 @@ describe('the Model Finder store', () => {
 		expect(mf.now?.ceiling.typed?.given).toMatchObject([{ percent: 50, by: 'A. Person', reason: 'why' }]);
 		expect(typedCeilingWords(mf.now!.ceiling)).toBe('Ceiling typed by A. Person: 50% of the highest test. No level was played.');
 		expect(await mf.arm()).toBe(true);
+	});
+
+	it('lowers the typed ceiling in a live run, with a name and a reason, and never raises it', async () => {
+		const { mf } = await screen({ modelFinderNeedsCeiling: true, modelFinderAbruptAt: 1 });
+		await applied(mf);
+		await mf.setCeiling(50, 'why', 'A. Person');
+		expect(mf.lowering.visible).toBe(false); // before the run is armed it is typed on the Levels tab
+		await mf.start();
+		await until(() => mf.now?.state === 'held');
+		expect(mf.lowering).toMatchObject({ visible: true, enabled: true });
+		for (const [to, why, name] of [[50, 'why', 'A. Person'], [60, 'why', 'A. Person'], [NaN, 'why', 'A. Person'], [40, ' ', 'A. Person'], [40, 'why', ' ']] as const) expect(await mf.lowerCeiling(to, why, name)).toBe(false);
+		expect(mf.refusal).toBeNull(); // none was sent
+		expect(await mf.lowerCeiling(40, ' The fixture rattles. ', ' A. Person ')).toBe(true);
+		expect(mf.now?.ceiling.typed?.given.at(-1)).toMatchObject({ percent: 40, by: 'A. Person', reason: 'The fixture rattles.' });
+		expect(ceilingInForce(mf.now!.ceiling)).toBe(40);
+		expect(await mf.lowerCeiling(45, 'why', 'A. Person')).toBe(false);
+		await mf.abort();
+		expect(mf.lowering.visible).toBe(false);
 	});
 
 	it('refuses an agent by name what only a person may do', async () => {

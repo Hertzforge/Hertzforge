@@ -18,7 +18,8 @@
 //    and the ceiling raised, each with a reason. Then a whole climb: the running response of the burst
 //    that plays against its limit, what each level is predicted to take, the bursts to come, every
 //    gauge against the drive, each burst against its prediction with its verdict, the surveys over each other,
-//    the model stored, and opened on its own page in Signals.
+//    the model stored, and opened on its own page in Signals. In a second climb a person lowers the
+//    ceiling typed for the article: it asks for a name and a reason, and no level over it is played.
 // 2. The same on a structure whose resonance moves a long way with level: a step is abrupt, the
 //    run holds with the drives at zero, asks for a reason, and goes on once a person gives one,
 //    to its end. In another run the screen that only watches stops the held run.
@@ -176,8 +177,8 @@ const row = (index, role, node, direction, description) => ({
 });
 const ROWS = [row(1, 'control', 1, 'X+', 'Base'), row(2, 'monitor', 2, 'X+', 'Cover'), row(3, 'drive', 5, 'Z+', 'Shaker')];
 
-/** Put a structure and its channel table on the service from a connection of its own, then let go. */
-async function station(port, plant, speed, table = ROWS, then = null, params = {}) {
+/** Calls on a connection of its own that holds control, and what ends it. */
+async function seat(port) {
 	const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
 	const pending = new Map();
 	let id = 0;
@@ -201,12 +202,21 @@ async function station(port, plant, speed, table = ROWS, then = null, params = {
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
 	await call('session.claim', { name: 'Station setup' });
+	const leave = async () => {
+		await call('session.release');
+		ws.close();
+	};
+	return { call, leave };
+}
+
+/** Put a structure and its channel table on the service from a connection of its own, then let go. */
+async function station(port, plant, speed, table = ROWS, then = null, params = {}) {
+	const { call, leave } = await seat(port);
 	await call('station.select', { kind: 'sim', simulator: { plant, speed } });
 	const { revision } = await call('channels.get');
 	await call('channels.set', { revision, channels: table });
 	const said = then ? await call(then, params).catch((e) => e.message) : null;
-	await call('session.release');
-	ws.close();
+	await leave();
 	return said;
 }
 
@@ -590,6 +600,44 @@ try {
 	await tid(light, 'report-print').click();
 	await light.locator('[data-testid="report-print-frame"]').waitFor({ state: 'attached', timeout: 30_000 });
 	check('and is sent to the print dialog', true);
+
+	// ---- the ceiling a person typed, lowered in the climb ----
+	await light.close();
+	await dark.close();
+	await station(servicePort, structure('Bracket', 0.02, 8e-6), 4);
+	light = await openScreen(contexts.light, url('light'), true);
+	await ready(light);
+	await tid(light, 'act-apply').click();
+	await until(light, 'the setup applied', async (p) => (await attr(p, 'run-state', 'data-state')) === 'configured', 30_000);
+	await light.close();
+	// The simulator needs none typed, so the screen asks for none before the climb.
+	const typing = await seat(servicePort);
+	await typing.call('model_finder.set_ceiling', { ceiling_percent: 75, reason: 'The ceiling for this article', operator: 'A. Person' });
+	await typing.leave();
+	light = await openScreen(contexts.light, url('light'), true);
+	dark = await openScreen(contexts.dark, url('dark'), false);
+	await ready(light);
+	await tid(light, 'proceed-to-run').click();
+	await until(light, 'Start offered', async (p) => tid(p, 'act-start').isEnabled(), 10_000);
+	check('before the start the run screen does not offer to lower the ceiling', !(await tid(light, 'mf-lower').isVisible()));
+	await tid(light, 'act-start').click();
+	await nowPlays(light, 0);
+	check('a screen that only watches cannot lower the ceiling', (await attr(dark, 'mf-lower', 'aria-disabled')) !== 'false');
+	await tid(light, 'mf-lower').click();
+	await tid(light, 'mf-lower-percent').fill('80');
+	check('a ceiling over the one in force cannot be typed', (await tid(light, 'mf-lower-confirm').isDisabled()) && /under 75%/.test(await text(light, 'mf-lower-wait')), await text(light, 'mf-lower-wait'));
+	await tid(light, 'mf-lower-percent').fill('40');
+	await tid(light, 'mf-lower-name').fill('A. Person');
+	check('lowering it waits for a reason', await tid(light, 'mf-lower-confirm').isDisabled());
+	await shot(light, 'climb_lower_ceiling', 'light');
+	await tid(light, 'mf-lower-why').fill('A new noise from the mount');
+	await tid(light, 'mf-lower-confirm').click();
+	await until(light, 'the ceiling lowered', (p) => tid(p, 'mf-lowered').isVisible(), 10_000);
+	check('a lowered ceiling says to what, by whom and why', /Lowered to 40% by A\. Person.*new noise/.test(await text(light, 'mf-lowered')), await text(light, 'mf-lowered'));
+	await until(dark, 'the watching screen told of it', (p) => tid(p, 'mf-lowered').isVisible(), 10_000);
+	await both('climb_ceiling_lowered', (p) => tid(p, 'mf-lowered').scrollIntoViewIfNeeded());
+	await until(light, 'the end', async (p) => (await state(p)) === 'finished', 180_000);
+	check('the climb ends at the lowered ceiling and says so', (await attr(light, 'mf-end', 'data-outcome')) === 'climb_ended' && /lowered the ceiling/.test(await text(light, 'mf-end')), await text(light, 'mf-end'));
 
 	// ---- 2: an abrupt step ----------------------------------------------------------------------------
 	await light.close();
