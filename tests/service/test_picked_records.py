@@ -311,3 +311,27 @@ def test_level_error_and_the_profile_read_the_control_channels_picked():
     with pytest.raises(ProtocolError, match='a profile is read at one control channel'):
         _run(project, 'project.sine_profile', specification='Profile',
              specification_records='1-2')
+
+
+@pytest.mark.parametrize(('records', 'after'), [
+    ('2', ['101Z+', '102Z+', '103Z+']), ('', ['102Z+', '102Z+', '103Z+'])])
+def test_of_two_channels_of_one_dof_the_one_picked_is_renamed(records, after):
+    import numpy as np
+
+    from hertzforge import Project
+    from hertzforge.core.data import TimeHistory
+
+    t = np.arange(1024) / 1024.0
+    project = Project()
+    project.add('Run', TimeHistory(
+        t, np.random.default_rng(0).normal(size=(3, t.size)),
+        response_dof=['101Z+', '101Z+', '103Z+'], ordinate_dim=['acceleration'] * 3))
+    made = project.integrate('Run')
+    views = _run(project, 'project.rename_dof', source='Run', old='101Z+', new='102Z+',
+                 source_records=records)
+    assert project['Run'].response_dof == after
+    if records:
+        assert project[made].response_dof == ['101Z+', '101Z+', '103Z+']
+        assert made in str(views) and 'Make them again' in str(views)
+    else:
+        assert project[made].response_dof == after

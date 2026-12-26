@@ -361,6 +361,46 @@ def test_a_cpsd_on_a_geometry_is_its_principal_shape_or_one_reference_column(pla
         project.remove(cpsd)
 
 
+def test_a_deflection_shape_shows_a_channel_that_leads_as_leading(validate):
+    """From time data: node 2 leads node 1 by 60 degrees at 64 Hz. Its record against node 1 holds
+    conj(X_2) X_1, so its phase is -60; the shape is of X, and shows +60, whichever path draws it."""
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.project import Project
+
+    project = Project('Lead')
+    project.add('Beam', Geometry(node_id=[1, 2, 3], node_xyz=np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]]),
+                                 length_unit='m'))
+    t = np.arange(16384) / 1024.0
+    lead = np.radians([0.0, 60.0, -30.0])
+    signal = np.cos(2 * np.pi * 64.0 * t + lead[:, None])
+    signal += 1e-3 * np.random.default_rng(1).normal(size=signal.shape)
+    dofs = ['1Z+', '2Z+', '3Z+']
+    data = TimeHistory(t, signal, response_dof=dofs, ordinate_dim=['acceleration'] * 3,
+                       ordinate_unit=['g'] * 3).compute_cpsds()
+    project.add('Spectra', data)
+    line = int(np.argmin(np.abs(data.abscissa - 64.0)))
+    held = {(data.response_dof[k], data.reference_dof[k]): data.ordinate[k, line]
+            for k in range(data.num_records)}
+    assert np.degrees(np.angle(held['1Z+', '2Z+'])) == pytest.approx(60.0, abs=1.0)
+    state = projects.OpenProject(project)
+
+    def leads(records):
+        out = shown(state, 'Beam', 'Spectra', records=records, prefs={'line': 64.0},
+                    validate=validate)
+        (mode,) = out['views'][0]['modes']
+        shape = (np.asarray(mode['shape']) + 1j * np.asarray(mode['shape_imag']))[:, 2]
+        return out['note'], np.degrees(np.angle(shape / shape[0]))
+
+    for reference in dofs:
+        column = [k for k in range(data.num_records) if data.reference_dof[k] == reference]
+        note, seen = leads({'Spectra': column})
+        assert f'relative to reference {reference}' in note
+        assert seen == pytest.approx([0.0, 60.0, -30.0], abs=1.0), reference
+    note, seen = leads(None)
+    assert 'relative to' not in note
+    assert seen == pytest.approx([0.0, 60.0, -30.0], abs=1.0)
+
+
 def test_a_psd_envelope_leaves_out_a_cross_record_listed_first(plate, validate):
     """A PSD whose cross-spectral block is incomplete has no principal shape and
     falls back to its envelope. A cross record listed first at a DOF must not take
@@ -1075,7 +1115,7 @@ def _played_modes():
     state, _ = projects.import_file(None, {'path': str(PLATE / 'geometry.unv'),
                                            'units': {'length_unit': 'mm'}})
     project = state.project
-    shapes = project.generate_rigid_body_modes('Geometry')
+    shapes = project.generate_rigid_body_modes('geometry')
     set_ = project[shapes]
     time = np.arange(50) / 100.0
     rows = np.vstack([np.sin(2 * np.pi * (k + 1) * time) for k in range(set_.num_shapes)])
@@ -1090,7 +1130,7 @@ def test_modal_responses_play_on_a_geometry_with_or_without_their_set(validate):
     the set they came from, and the set can be selected with them."""
     state, shapes = _played_modes()
     project = state.project
-    out = projects.show(state, {'objects': ['Geometry', 'Responses'], 'records': {}, 'prefs': {}})
+    out = projects.show(state, {'objects': ['geometry', 'Responses'], 'records': {}, 'prefs': {}})
     wire_views(out['views'], validate)
     stage = out['views'][0]
     assert stage['view'] == 'shape3d' and 'motion' in stage and out['views'][1]['view'] == 'spectrum'
@@ -1107,7 +1147,7 @@ def test_modal_responses_play_on_a_geometry_with_or_without_their_set(validate):
     first = list(held.coordinate).index(f'{int(stage["node_ids"][motion["node"][0]])}X+')
     assert summed[0, 0] == pytest.approx(u[first], rel=1e-5)
     assert motion['peak'] > 0
-    three = projects.show(state, {'objects': ['Geometry', 'Responses', shapes], 'records': {},
+    three = projects.show(state, {'objects': ['geometry', 'Responses', shapes], 'records': {},
                                   'prefs': {}})
     assert three['views'][0]['motion']['modes'].shape == motion['modes'].shape
 
@@ -1116,9 +1156,9 @@ def test_modal_responses_with_no_set_to_name_say_what_to_select():
     state, shapes = _played_modes()
     project = state.project
     project['Responses'].comment = ['nothing here'] * project['Responses'].num_records
-    out = projects.show(state, {'objects': ['Geometry', 'Responses'], 'records': {}, 'prefs': {}})
+    out = projects.show(state, {'objects': ['geometry', 'Responses'], 'records': {}, 'prefs': {}})
     assert 'select their shape set' in ' '.join(out.get('notes', [out.get('note', '')]))
-    three = projects.show(state, {'objects': ['Geometry', 'Responses', shapes], 'records': {},
+    three = projects.show(state, {'objects': ['geometry', 'Responses', shapes], 'records': {},
                                   'prefs': {}})
     assert 'motion' in three['views'][0]
 
@@ -1408,3 +1448,19 @@ def test_a_specification_on_a_controllers_lines_is_plotted_from_its_first_writte
         assert s['shape'] == 'steps'
         assert (s['edges'][0], s['edges'][-1]) == (19.5, 80.5), s['name']
         assert np.isnan(s['y'][50 - 20]), 'the gap at 50 Hz stays'
+
+
+def test_a_run_record_shows_what_its_run_was(tmp_path):
+    import shutil
+
+    from hertzforge import Project
+    from hertzforge.io import run_convert
+
+    folder = Path(__file__).parents[2] / 'schema' / 'golden' / 'runs' / 'mimo_random'
+    shutil.copytree(folder, tmp_path / 'run')
+    project = Project.open(run_convert.convert(str(tmp_path / 'run')).path)
+    out = show.show(project, ['Run Record'], {}, None)
+    assert not out['note']
+    said = {row['label']: row['value'] for row in out['views'][0]['rows']}
+    assert said['Test'] == 'MIMO Random' and said['Outcome'].startswith('completed')
+    assert 'clause 4.1' in said['Specification']

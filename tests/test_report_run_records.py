@@ -48,14 +48,14 @@ EXPECTED = {
     'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 11.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
-                        'levels': 'no level change in the run record',
+                        'levels': '-6 dB at 13.0 s, 0 dB at 16.0 s',
                         'counts': ('2 pulses fired', '2 pulses passed', '2 pulses logged'),
                         'outcome': 'completed: The schedule finished'},
     'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
             'counts': ('2 pulses fired', '1 pulse passed'),
             'outcome': 'completed: The schedule finished'},
     'twr': {'clause': 'clause 4.2', 'level': 0.0,
-            'levels': 'no level change in the run record',
+            'levels': '-6 dB at 14.0 s, 0 dB at 20.0 s',
             'counts': ('3 plays', '1 playback play', '1 law call'),
             'outcome': 'completed: The playback schedule finished: 1 play at full level'},
     'recorder': {'clause': 'clause 4.2', 'level': None,
@@ -223,7 +223,7 @@ def test_the_mimo_template_binds_its_owed_blocks_to_the_run(projects):
     assert "the control law's seed, before the loop engaged, asked for Shaker 1 0.4847 V " \
         'rms (ceiling 5 V rms)' in text
     assert 'over the run the drives played Shaker 1 0.576 V rms' in text
-    assert 'Control 1 2.736 g rms against its reference 2.401 g rms, +1.33 dB' in text
+    assert 'Control 1 2.736 g rms against its reference 2.401 g rms, +1.13 dB' in text
     assert any(b.get('caption', '').startswith('Drive spectra') for b in blocks)
     owed = [b['text'] for b in report.blocks if b['kind'] == 'text'
             and b['text'].startswith(('## Drives', '## Conditioning'))]
@@ -251,7 +251,7 @@ def test_the_mimo_shock_template_says_what_waits_for_its_record(projects):
                for b in blocks)
     # an empty project keeps the outline
     outline = TEMPLATE_BUILDERS['mimo_shock']({}, None)
-    assert any('{{@basis:RunRecord.operator}}' in b.get('text', '')
+    assert any('{{@basis:RunRecord.ran_by}}' in b.get('text', '')
                for b in outline.blocks)
 
 
@@ -274,10 +274,10 @@ def test_the_service_picks_the_template_of_the_run(projects):
         reports.generate(Project(), {'template': 'run'})
 
 
-@pytest.mark.parametrize('name, title', [('mimo_sine', 'Sine Sweep Test Report'),
-                                         ('mimo_twr', 'Transient Test Report'),
-                                         ('mimo_mixed', 'Mixed Mode Vibration Test Report')])
-def test_a_multiple_input_run_is_reported_as_its_single_input_counterpart(tmp_path, name, title):
+@pytest.mark.parametrize('name, title', [('mimo_sine', 'MIMO Sine Run Report'),
+                                         ('mimo_twr', 'MIMO Time Waveform Replication Run Report'),
+                                         ('mimo_mixed', 'MIMO Mixed Mode Run Report')])
+def test_a_multiple_input_run_is_not_reported_as_its_single_input_counterpart(tmp_path, name, title):
     from hertzforge.service import reports
 
     folder = str(tmp_path / name)
@@ -541,7 +541,8 @@ def test_the_mimo_comparison_draws_the_controlled_spectra(projects):
     assert resolve_binding('@basis:Psd', project, project.object_groups) == \
         'identification_response'
     report = _report(project)
-    compared = [b for b in report.blocks if b.get('specification') == '@basis:Specification'
+    compared = [b for b in report.blocks if b['kind'] != 'table'
+                and b.get('specification') == '@basis:Specification'
                 or (b['kind'] == 'bars' and b.get('mode') in ('error', 'lines'))]
     assert compared
     for block in compared:
@@ -632,7 +633,7 @@ OUTCOME = {
     'classical_shock': ('control channel 1: 1 of 1 pulses within its tolerance, worst '
                         'pulse 1 with 0.4% error'),
     'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',
-    'twr': (('control channel 1: 1 of 1 plays within the 5.5% rms gate, worst play 2 with '
+    'twr': (('control channel 1: 1 of 1 plays within the 5.5% rms gate, worst play 3 with '
              '5.03% rms error'),
             '1 earlier play at full level, not judged (1 within the gate)'),
     'recorder': 'nothing was judged against a tolerance',
@@ -669,3 +670,87 @@ def test_a_changed_outcome_summary_changes_what_the_report_says(projects):
     assert project['Run Record'].outcome_summary is None
     _html, _blocks, text = _page(project, _report(project))
     assert 'Against its tolerances: the outcome summary is not in the run record' in text
+
+
+# ---- a run opened into a project that held other records first ----------------------------------
+
+def _beside(run, *others):
+    """The run's objects in a project after `others`, in the group the run came in."""
+    project = Project('Life')
+    for name, obj in others:
+        project.add(name, obj)
+    for name, obj in run.items():
+        project.add(name, obj)
+    project.object_groups.extend(copy.deepcopy(run.object_groups))
+    return project
+
+
+def _field(rate=100.0, count=500):
+    return TimeHistory(np.arange(count) / rate, np.random.default_rng(0).standard_normal((1, count)),
+                       response_dof=['9Z+'], ordinate_dim=['acceleration'], ordinate_unit=['g'])
+
+
+@pytest.mark.parametrize('name', ['mimo_random', 'random', 'srs', 'twr', 'mixed', 'sine'])
+def test_a_runs_report_is_of_its_own_records_and_not_of_those_before_it(projects, name):
+    from hertzforge.core.report import resolve_binding
+
+    project = _beside(projects[name], ('Field Flight', _field()))
+    report = project[project.generate_report(TEST_TEMPLATES[name])]
+    own = set(project.object_groups[0]['members'])
+    bound = {resolve_binding(block.get(key), project, project.object_groups)
+             for block in report.blocks for key in ('source', 'measured', 'specification')
+             if block.get(key)}
+    assert bound and bound - {None} <= own
+    _html, _blocks, text = _page(project, report)
+    assert '9Z+' not in text and 'no value for' not in text
+
+
+def test_a_section_of_what_the_run_did_not_record_is_left_out(projects):
+    from hertzforge.core.data import Frf
+
+    x = np.arange(1.0, 20.0)
+    frf = Frf(x, np.ones((1, x.size), dtype=complex), response_dof=['9Z+'], reference_dof=['1Z+'],
+              ordinate_dim=['acceleration/force'], ordinate_unit=['g/N'])
+    run = Project('Run')
+    for name, obj in projects['random'].items():
+        if not isinstance(obj, Frf):
+            run.add(name, obj)
+    run.object_groups.append({'members': list(run), 'role': None, 'name': 'run'})
+    project = _beside(run, ('Shop FRF', frf))
+    report = project[project.generate_report('random')]
+    assert not any('Frf' in str(block.get('source', '')) for block in report.blocks)
+
+
+def test_the_project_with_a_basis_is_read_by_it(projects):
+    from hertzforge.core.report import resolve_binding
+
+    project = _beside(projects['random'], ('Field Flight', _field()))
+    project.object_groups.append({'members': ['Field Flight'], 'role': 'Basis', 'name': 'Basis'})
+    assert resolve_binding('@basis:TimeHistory', project, project.object_groups) == 'Field Flight'
+
+
+def test_the_specification_a_run_was_seeded_from_is_in_its_report(projects):
+    def seeded(record):
+        record.manifest.pop('specification', None)
+        record.manifest['notes'] = ('A line of the operator\'s.\nSetup seeded from "Gust", '
+                                    'revision A, which is superseded by revision B.')
+    project = _changed(projects['mimo_random'], seeded)
+    _html, _blocks, text = _page(project, _report(project))
+    assert ('Specification: "Gust", revision A, which is superseded by revision B, by its setup'
+            in text)
+
+
+def test_a_fact_nobody_gave_is_among_what_the_record_lacked(projects):
+    def bare(record):
+        for key in ('operator', 'article', 'specification', 'notes'):
+            record.manifest.pop(key, None)
+    record = _changed(projects['mimo_random'], bare)['Run Record']
+    assert rec.field_value(record, 'missing') == 'operator, article, specification not given'
+    assert rec.field_value(projects['mimo_random']['Run Record'], 'missing') == 'nothing'
+
+
+def test_a_shock_run_that_never_reached_full_level_does_not_say_its_pulses_did(projects):
+    def held(record):
+        record.end['outcome'].update(judged=[], all_within=None, full_level_s=None)
+    text = rec.outcome_summary_text(_changed(projects['classical_shock'], held)['Run Record'])
+    assert text.startswith('nothing was judged: ')

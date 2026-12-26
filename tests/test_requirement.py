@@ -1104,7 +1104,7 @@ def test_one_line_over_is_counted_and_offered_in_the_singular():
     assert row.measured == 'worst 60 % at 440 Hz, 1 of 1 line over'
     assert row.finding.text == (
         '2Z+ read up to 60 % of 1Z+ at 440 Hz, over its 50 % cross-axis '
-        'limit on 1 of 1 line from 440 to 440 Hz')
+        'limit on 1 of 1 line from 440 Hz')
 
 
 def test_cross_axis_names_the_degrees_of_freedom_and_refuses_unlike_ones():

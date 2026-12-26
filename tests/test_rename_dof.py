@@ -212,8 +212,8 @@ def test_only_the_result_is_refused_and_nothing_is_changed():
     # a change that names no channel, and a label that is not a DOF
     with pytest.raises(ValueError, match="no record at '999Z\\+'"):
         history.rename_dofs([('101Z+', '201Z+', None), ('999Z+', '202Z+', None)])
-    with pytest.raises(ValueError, match='does not start with a node id'):
-        history.rename_dofs([('101Z+', 'not a dof', None)])
+    with pytest.raises(ValueError, match='names no direction'):
+        history.rename_dofs([('101Z+', '101', None)])
     assert history.response_dof == ['101Z+', '102Z+', '103Z+']
     # checked without being made
     assert history.rename_dofs([('101Z+', '201Z+', None)], check=True) == 1
@@ -278,3 +278,40 @@ def test_a_channel_tables_rows_swap_at_once():
     assert table.dof_strings() == ['102Z+', '101Z+', '102Z+']
     with pytest.raises(ValueError, match='102Z\\+ already has a acceleration channel'):
         table.rename_dofs([('101Z+', '102Z+', 'acceleration')])
+
+
+def _twins():
+    """Two accelerometers given one coordinate by mistake, and a third."""
+    history = _history()
+    history.response_dof = ['101Z+', '101Z+', '103Z+']
+    history.roles = {('101Z+', 'acceleration'): 'monitor'}
+    p = hertzforge.Project()
+    p.add('Run', history)
+    return p
+
+
+def test_one_record_alone_is_renamed_and_without_one_both_are():
+    p = _twins()
+    assert p.rename_dof('Run', '101Z+', '102Z+', record=1) == ['Run']
+    assert p['Run'].response_dof == ['101Z+', '102Z+', '103Z+']
+    assert p['Run'].roles == {(dof, 'acceleration'): 'monitor' for dof in ('101Z+', '102Z+')}
+    both = _twins()
+    assert both.rename_dof('Run', '101Z+', '102Z+') == ['Run']
+    assert both['Run'].response_dof == ['102Z+', '102Z+', '103Z+']
+
+
+@pytest.mark.parametrize(('record', 'old', 'new', 'said'), [
+    (1, '101Z+', '103Z+', 'cannot share'), (5, '101Z+', '102Z+', 'no record 6'),
+    (2, '101Z+', '102Z+', 'at 103Z\\+, not'), (1, '101Z+', '101', 'DOF')])
+def test_one_record_is_not_renamed_to_what_is_wrong(record, old, new, said):
+    p = _twins()
+    with pytest.raises(ValueError, match=said):
+        p.rename_dof('Run', old, new, record=record)
+    assert p['Run'].response_dof == ['101Z+', '101Z+', '103Z+']
+
+
+def test_a_record_between_two_channels_is_not_renamed_alone():
+    p = hertzforge.Project()
+    p.add('Frf', _frf())
+    with pytest.raises(ValueError, match='between two channels'):
+        p.rename_dof('Frf', '101Z+', '201Z+', record=0)

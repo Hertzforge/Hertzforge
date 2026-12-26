@@ -9,8 +9,15 @@ that command named when they are not there.
 from __future__ import annotations
 
 import os
+import sys
+import tempfile
+import threading
 
 import pytest
+
+# no test reads or writes the data folder of whoever runs it
+if not os.environ.get('HERTZFORGE_DATA_ROOT'):
+    os.environ['HERTZFORGE_DATA_ROOT'] = tempfile.mkdtemp(prefix='hertzforge-tests-')
 
 TESTDATA = os.path.join(os.path.dirname(__file__), '..', 'testdata')
 PLATE = os.path.join(TESTDATA, 'plate')
@@ -54,6 +61,70 @@ def pytest_runtest_setup(item):
     CI does (`-m timing`), or not at all."""
     if item.get_closest_marker('timing') and os.environ.get('PYTEST_XDIST_WORKER'):
         pytest.skip('a timing test runs alone: pytest -m timing')
+
+
+@pytest.fixture(scope='session', autouse=True)
+def data_folder_of_the_run(tmp_path_factory):
+    """The data folder every test writes in: the one `HERTZFORGE_DATA_ROOT` names already, else a
+    temporary one for the whole run. Without it a test that reaches `io.data_folder.data_root`, or
+    starts a service that does, works in the folder of whoever runs the tests. A test that sets
+    or clears the variable itself, with `monkeypatch`, has it back as it was here after."""
+    if os.environ.get('HERTZFORGE_DATA_ROOT'):
+        yield os.environ['HERTZFORGE_DATA_ROOT']
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        folder = str(tmp_path_factory.mktemp('data_folder'))
+        patch.setenv('HERTZFORGE_DATA_ROOT', folder)
+        yield folder
+
+
+class CopiesLeft:
+    """The recovery copies this process writes under the data folder, and those being written."""
+
+    def __init__(self):
+        self.held, self.lines, self.busy = threading.Condition(), set(), 0
+
+    def watch(self, aside, write):
+        """`write`, a method of `aside`, the class of the copies, with what it writes noted."""
+        def noted(one, project):
+            with self.held:
+                self.busy += 1
+                self.lines.add(one._line())
+            try:
+                write(one, project)
+            finally:
+                with self.held:
+                    self.busy -= 1
+                    self.held.notify_all()
+
+        aside.write = noted
+
+    def clear(self, wait_s=30.0):
+        """Remove each line and the copy beside it, once nothing is being written. A copy beside a
+        project's own file is left to the test whose folder it is in."""
+        with self.held:
+            self.held.wait_for(lambda: not self.busy, wait_s)
+            lines, self.lines = self.lines, set()
+        for line in lines:
+            for path in (line, *(line.removesuffix('.json') + end for end in ('.recovery.hforge', '.lock'))):
+                if os.path.isfile(path):
+                    os.unlink(path)
+
+
+COPIES_LEFT = CopiesLeft()
+
+
+@pytest.fixture(scope='module', autouse=True)
+def recovery_copies_of_the_module(data_folder_of_the_run):
+    """Take away the recovery copies this process left under the data folder, module by module. A
+    page that closes with unsaved work leaves its copy for a later page to find, and a test's page
+    does so on purpose or is never closed at all, so a long run would keep every project it opened.
+    Nothing this process did not write goes: the folder may hold somebody's unsaved work."""
+    recovery = sys.modules.get('hertzforge.service.recovery')
+    if recovery is not None and recovery.Aside.write.__name__ != 'noted':
+        COPIES_LEFT.watch(recovery.Aside, recovery.Aside.write)
+    yield
+    COPIES_LEFT.clear()
 
 
 def fixture_path(*parts):

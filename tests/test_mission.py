@@ -414,8 +414,9 @@ def test_a_test_that_stops_at_its_band_says_what_its_ends_lack(form, b):
     assert np.allclose(error, test.extended_error_db)
     assert np.all(np.abs(error) < 0.1)
     assert 0.0 < test.edge_error_db < 0.1
-    assert any('two octaves' in n and f'{test.edge_error_db:.2g} dB' in n
-               for n in test.notes)
+    shown = (f'up to {test.edge_error_db:.2f} dB' if test.edge_error_db >= 0.005
+             else 'less than 0.01 dB')
+    assert any('two octaves' in n and shown in n for n in test.notes)
 
 
 def test_an_event_that_ends_with_the_band_is_not_silent():
@@ -608,8 +609,8 @@ def test_the_time_follows_from_a_level():
 @pytest.mark.parametrize(('exponent', 'convention'), [
     (7.5, 'rms_exponent'), (6.0, 'rms_exponent'), (3.0, 'asd_exponent')])
 def test_the_caps_refuse_just_over_and_pass_at_the_cap(exponent, convention):
-    """2 on the rms and 4 on the ASD are one level, reached at 2^m to 1
-    for an exponent m on the rms and 4^n to 1 for n on the ASD."""
+    """2 on the rms and 4 on the PSD are one level, reached at 2^m to 1
+    for an exponent m on the rms and 4^n to 1 for n on the PSD."""
     assert CAP['rms'] ** 2 == CAP['asd']
     limit = (2.0 if convention == 'rms_exponent' else 4.0) ** exponent
     kwargs = {'exponent': exponent, 'convention': convention}
@@ -628,7 +629,7 @@ def _shortened(event, **options):
 
 @pytest.mark.parametrize('form', m.FORMS)
 def test_a_synthesis_is_held_to_the_caps_of_the_simple_rule(form):
-    """46 to 1 at b = 4 is 6.78 on the ASD, 2.6 on the rms, whichever way
+    """46 to 1 at b = 4 is 6.78 on the PSD, 2.6 on the rms, whichever way
     the test is written."""
     life = _mission(_steady(duration=4600.0), b=4.0)
     with pytest.raises(ValueError, match='over the caps of 2 and 4'):
@@ -638,9 +639,9 @@ def test_a_synthesis_is_held_to_the_caps_of_the_simple_rule(form):
     assert test.asd_ratio == pytest.approx(46 ** 0.5, rel=0.01)
     assert test.rms_ratio == pytest.approx(46 ** 0.25, rel=0.02)
     said, = (n for n in test.notes if 'A. Owner' in n)
-    assert f'{test.asd_ratio:.3g} on the ASD' in said
+    assert f'{test.asd_ratio:.3g} on the PSD' in said
     assert 'one article left' in said
-    # 46 to 1 at 7.5 is 2.78 on the ASD: nobody is asked
+    # 46 to 1 at 7.5 is 2.78 on the PSD: nobody is asked
     plain = m.synthesize(_mission(_steady(duration=4600.0)), 100.0, form=form,
                          acceptance=who)
     assert plain.asd_ratio == pytest.approx(46 ** (2 / 7.5), rel=0.01)
@@ -673,7 +674,7 @@ def test_a_history_is_held_to_the_caps_by_the_level_that_does_its_damage():
 
 
 def test_a_second_compression_is_judged_against_the_first_ones_event():
-    """6 dB and 6 dB are each inside the cap and 15.8 on the ASD together.
+    """6 dB and 6 dB are each inside the cap and 15.8 on the PSD together.
     The comment used to call that within the cap."""
     once = _shortened(_steady(), level_db=6.0)
     again = m.Event('again', once.asd, once.compression.test_duration,
@@ -681,14 +682,14 @@ def test_a_second_compression_is_judged_against_the_first_ones_event():
     (first,) = again.service
     assert first.name == 'cruise' and first.duration == 3600.0
     assert np.array_equal(first.asd.ordinate, _spec().ordinate)
-    with pytest.raises(ValueError, match='15.8 on the ASD.*over the caps'):
+    with pytest.raises(ValueError, match='15.8 on the PSD.*over the caps'):
         _shortened(again, level_db=6.0)
     with pytest.raises(ValueError, match='over the caps'):
         m.synthesize(_mission(again), again.exposure / 4.0 ** (B / 2))
     who = m.Acceptance('A. Owner')
     twice = _shortened(again, level_db=6.0, acceptance=who)
     said, = (n for n in twice.notes if 'A. Owner' in n)
-    assert '15.8 on the ASD' in said
+    assert '15.8 on the PSD' in said
     assert 'within the cap' not in twice.asd.comment[0]
     assert twice.asd.stands_for == once.asd.stands_for
     # inside the caps together, nobody is asked, and the notes say what
@@ -697,7 +698,7 @@ def test_a_second_compression_is_judged_against_the_first_ones_event():
     small = m.Event('small', small.asd, small.compression.test_duration,
                     steady_gaussian=True)
     done = _shortened(small, level_db=2.0)
-    assert any('3600 s' in n and '+4.00 dB' in n for n in done.notes)
+    assert any('1 h' in n and '+4.00 dB' in n for n in done.notes)
 
 
 def test_a_margin_or_a_floor_does_not_hide_a_compression():
@@ -732,7 +733,7 @@ def test_compressing_a_compression_adds_the_two():
     assert twice.original_duration == 3600.0
     who = m.Acceptance('A. Owner')
     over = m.compress(once, level_db=4.0, acceptance=who, **kwargs)
-    assert any('A. Owner' in n and '6.31 on the ASD' in n for n in over.notes)
+    assert any('A. Owner' in n and '6.31 on the PSD' in n for n in over.notes)
 
 
 def test_a_test_longer_than_service_says_it_is_quieter():
@@ -772,11 +773,13 @@ def test_an_event_for_replication_is_never_compressed():
 
 # margin, floor and ladder
 
-def test_the_two_families_of_margin_stay_apart():
+def test_the_families_of_margin_stay_apart():
     assert {name: each.decibels for name, each in m.MARGINS.items()} == {
         'nasa_acceptance': 0.0, 'nasa_protoflight': 3.0,
         'nasa_qualification': 3.0, 'smc_acceptance': 0.0,
-        'smc_protoqualification': 3.0, 'smc_qualification': 6.0}
+        'smc_protoqualification': 3.0, 'smc_qualification': 6.0,
+        'gsfc_acceptance': 0.0, 'gsfc_protoflight': 3.0,
+        'gsfc_qualification': 3.0}
     for each in m.MARGINS.values():
         assert each.family in each.reference
 
@@ -902,3 +905,46 @@ def test_the_ladder_lists_each_step_and_its_decibels():
         == ['environment limit', 'after duration']
     with pytest.raises(ValueError, match='starts at'):
         m.ladder(None, profile)
+
+
+def test_a_spectrum_written_here_says_how_far_it_is_over_the_service_it_stands_for():
+    assert m.over_service(_spec()) is None, 'service itself stands for nothing'
+    ratio, _where, _level, rms = m.over_service(_shortened(_steady(), level_db=3.0).asd)
+    assert ratio == pytest.approx(10.0 ** 0.3) and rms == pytest.approx(10.0 ** 0.15)
+
+
+@pytest.mark.parametrize('spacing', [12, 24, 48])
+def test_a_shortfall_closer_frequencies_do_not_mend_is_not_laid_to_a_narrow_peak(spacing):
+    """A flat mission has no peak. What the test lacks is by the end of its band, where the
+    level steps within one resonator's band, and it lacks as much at every spacing."""
+    f = np.arange(20.0, 2001.0, 5.0)
+    flat = Psd(f, np.full((1, f.size), LEVEL), response_dof=['1X+'], ordinate_dim=[DENSITY])
+    test = m.synthesize(_mission(_steady(data=flat), frequencies=octave_frequencies(
+        20.0, 2000.0, spacing)), 3600.0, acceptance=m.Acceptance('A. Owner'))
+    said, = (n for n in test.notes if 'between the natural' in n)
+    assert 'narrower' not in said and 'Read the mission' not in said
+    assert 'ends at 20 Hz' in said
+    # the numbers it gives instead: the shortfall, and the raise that covers it
+    k = int(np.argmin(test.between_error_db))
+    low = -test.between_error_db[k]
+    assert low == pytest.approx(0.6, abs=0.05)
+    assert f'A test {low:.2f} dB higher' in said
+    higher = m.psd_spectra(m.raised(test.extended, low), b=B, q=Q, duration=3600.0,
+                           frequencies=test.between_frequency)
+    there = m.mission_spectra(test.mission.profile, b=B, q=Q,
+                              frequencies=test.between_frequency)
+    assert (higher.fds >= there.fds * (1 - 1e-6)).all()
+
+
+def test_a_shortfall_closer_frequencies_do_mend_says_so_and_they_do():
+    """At a third of an octave the upper edge of a flat mission falls between two of them."""
+    f = np.arange(20.0, 2001.0, 5.0)
+    flat = Psd(f, np.full((1, f.size), LEVEL), response_dof=['1X+'], ordinate_dim=[DENSITY])
+    missed = []
+    for spacing in (3, 12):
+        test = m.synthesize(_mission(_steady(data=flat), frequencies=octave_frequencies(
+            20.0, 2000.0, spacing)), 3600.0, acceptance=m.Acceptance('A. Owner'))
+        missed.append(-test.between_error_db.min())
+        said, = (n for n in test.notes if 'between the natural' in n)
+        assert ('closer natural frequencies' in said) == (spacing == 3)
+    assert missed[1] < 0.6 * missed[0]

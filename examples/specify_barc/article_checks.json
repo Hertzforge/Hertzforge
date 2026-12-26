@@ -1,0 +1,45 @@
+{
+ "format": "hertzforge-model-ledger/1",
+ "format_minor": 0,
+ "model": "sha256:ce7a5cb0538d67910b9949ec6b081f4d0b131a1a5f2f7d64af19242f712d3032",
+ "entries": [
+  {
+   "seq": 1,
+   "time": {
+    "unix": 0
+   },
+   "kind": "opening_repeat",
+   "source": "SIM",
+   "run": {
+    "run_uid": "simulated",
+    "test": "model_finder"
+   },
+   "checked": {
+    "setup_sha256": "sha256:100f9744ff3c0072d471fcb634f2fa625161140ff69f04151e81b836a73f34e0"
+   },
+   "setup": "same",
+   "gates": {
+    "current_below": 0.05,
+    "changed_above": 0.15,
+    "basis": "floor"
+   },
+   "verdict": "current",
+   "sorting": [],
+   "action": {
+    "kind": "recorded"
+   },
+   "reading": {
+    "method": "made_up/1",
+    "whole_band_median": 0.0,
+    "worst_third_octave": {
+     "center_hz": 10.0,
+     "value": 0.0
+    },
+    "resonance_shifts": [],
+    "resonances_appeared": [],
+    "resonances_gone": [],
+    "significant_line_fraction": 1.0
+   }
+  }
+ ]
+}

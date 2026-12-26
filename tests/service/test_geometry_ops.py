@@ -56,7 +56,7 @@ def test_id_runs_read_both_ways():
 def test_view_entities_lists_every_node_and_draws_them(project, validate):
     view, table = run(project, 'project.view_entities', kind='nodes')
     wire_views([view, table], validate)
-    geometry = project['Geometry']
+    geometry = project['geometry']
     assert len(table['rows']) == geometry.num_nodes == len(view['nodes'])
     second = cells(table)[1]
     assert second['Node'] == '102'
@@ -69,9 +69,9 @@ def test_the_node_table_and_its_view_mark_nodes_together(project, validate):
     view, table = run(project, 'project.view_entities', kind='nodes')
     wire_views([view, table], validate)
     # one link on both, the table's rows by their ids and the view's nodes by `node_ids`
-    assert view['marks'] == {'link': 'nodes:Geometry'}
-    assert table['marks'] == {'link': 'nodes:Geometry', 'column': 0}
-    ids = [int(n) for n in project['Geometry'].node_id]
+    assert view['marks'] == {'link': 'nodes:geometry'}
+    assert table['marks'] == {'link': 'nodes:geometry', 'column': 0}
+    ids = [int(n) for n in project['geometry'].node_id]
     assert list(view['node_ids']) == ids == [int(row[0]) for row in table['rows']]
     # the Nodes part picked in the tree marks with them; the element table marks elements,
     # which its view draws by `mark_sets`, not by a click on a node; the others mark nothing
@@ -80,24 +80,24 @@ def test_the_node_table_and_its_view_mark_nodes_together(project, validate):
     for kind in ('coordinate_systems', 'elements', 'groups'):
         view, table = run(project, 'project.view_entities', kind=kind)
         assert 'marks' not in view
-        assert table.get('marks') == ({'link': 'elements:Geometry', 'column': 0}
+        assert table.get('marks') == ({'link': 'elements:geometry', 'column': 0}
                                       if kind == 'elements' else None)
         assert list(view['node_ids']) == ids, 'numbered whatever is edited'
 
 
 def test_systems_and_a_groups_elements_are_marked_one_at_a_time(project, validate):
-    geometry = project['Geometry']
+    geometry = project['geometry']
     (drawn,) = _picked(project, {'kind': 'part', 'id': 'coordinate_systems'}, validate)
     (systems,) = drawn['mark_sets']
     # a system's row rings the origin of its frame, by its place among the frames
-    assert systems == {'link': 'systems:Geometry', 'frames': True,
+    assert systems == {'link': 'systems:geometry', 'frames': True,
                        'ids': [int(cs) for cs in geometry.cs_id]}
     assert len(drawn['frames']) == len(systems['ids'])
     group = int(geometry.group_id[0])
     (drawn,) = _picked(project, {'kind': 'group', 'id': group}, validate)
     (elements,) = drawn['mark_sets']
     mine = [k for k, g in enumerate(geometry.elem_group) if int(g) == group]
-    assert elements['link'] == 'elements:Geometry'
+    assert elements['link'] == 'elements:geometry'
     assert elements['ids'] == [int(geometry.elem_id[k]) for k in mine]
     # each element by the rows of its own nodes in the view
     rows = {int(node): row for row, node in enumerate(geometry.node_id)}
@@ -124,7 +124,7 @@ def test_a_coordinate_system_is_added_turned_and_drawn_with_its_axes(project, va
     wire_views([view, table], validate)
     added = cells(table)[-1]
     assert added['Name'] == 'turned' and float(added['Rotation Z [°]']) == pytest.approx(90.0)
-    geometry = project['Geometry']
+    geometry = project['geometry']
     assert geometry.cs_matrix[1, 0] == pytest.approx([0.0, 1.0, 0.0], abs=1e-12)
     # two systems, each drawn as the gimbal is: its origin and three axes
     assert len(view['frames']) == 2
@@ -188,14 +188,14 @@ def test_a_systems_row_puts_the_arrows_and_rings_on_it(project, validate):
     assert 'gizmo' not in view, 'two systems and no row picked: on neither'
     select = table['select']
     assert select == {'op': 'project.view_entities',
-                      'params': {'geometry': 'Geometry', 'kind': 'coordinate_systems'},
+                      'params': {'geometry': 'geometry', 'kind': 'coordinate_systems'},
                       'param': 'cs', 'column': 0, 'with': 'together',
                       'legend': ['Pivot: dragged about its own axes', 'Moves with the pivot'],
                       'toggle': {'param': 'whole', 'label': 'Whole geometry', 'on': False}}
     view, table = run(project, select['op'], **select['params'], cs=2)
     wire_views([view, table], validate)
     assert view['gizmo']['origin'] == pytest.approx([0.1, 0.0, 0.0])
-    assert view['gizmo']['slide']['params'] == {'geometry': 'Geometry', 'cs': 2,
+    assert view['gizmo']['slide']['params'] == {'geometry': 'geometry', 'cs': 2,
                                                 'together': '', 'whole': False}
     # typed in its row: the system moves, and the arrows and rings with it
     edit = table['edit']
@@ -227,7 +227,7 @@ def test_clicked_nodes_make_an_element_of_the_family_in_hand(project, validate):
     view, _table = run(project, 'project.view_entities', kind='elements')
     wire_views([view], validate)
     pick = view['pick']
-    geometry = project['Geometry']
+    geometry = project['geometry']
     assert pick['target'] == 'nodes' and pick['param'] == 'nodes'
     assert pick['ids'] == [int(n) for n in geometry.node_id], 'one id a drawn row'
     assert pick['count'] == 4 and pick['params']['family'] == 'quads'
@@ -255,12 +255,12 @@ def test_a_field_is_set_and_an_inconsistent_edit_is_put_back(project, validate):
     _view, table = run(project, 'project.set_entity', kind='nodes', entity=102, field='id',
                        value='5000')
     assert '5000' in [row['Node'] for row in cells(table)]
-    assert 5000 in project['Geometry'].elem_conn[0]
-    before = int(project['Geometry'].elem_type[0])
+    assert 5000 in project['geometry'].elem_conn[0]
+    before = int(project['geometry'].elem_type[0])
     with pytest.raises(ProtocolError, match='element 1, type'):
         run(project, 'project.set_entity', kind='elements', entity=1, field='type',
             value='tri3')
-    assert int(project['Geometry'].elem_type[0]) == before
+    assert int(project['geometry'].elem_type[0]) == before
     with pytest.raises(ProtocolError, match='has the fields'):
         run(project, 'project.set_entity', kind='groups', entity=1, field='x', value='1')
     with pytest.raises(ProtocolError, match='no node 7'):
@@ -273,10 +273,10 @@ def test_a_node_is_renumbered_to_0_and_not_below(project):
     _view, table = run(project, 'project.set_entity', kind='nodes', entity=102, field='id',
                        value='0')
     assert '0' in [row['Node'] for row in cells(table)]
-    assert 0 in project['Geometry'].node_id and 0 in project['Geometry'].elem_conn[0]
+    assert 0 in project['geometry'].node_id and 0 in project['geometry'].elem_conn[0]
     with pytest.raises(ProtocolError, match='node 0, id: must be at least 0'):
         run(project, 'project.set_entity', kind='nodes', entity=0, field='id', value='-1')
-    geometry = project['Geometry']
+    geometry = project['geometry']
     first = int(geometry.cs_id[0])
     run(project, 'project.set_entity', kind='coordinate_systems', entity=first, field='id',
         value='0')
@@ -311,7 +311,7 @@ def test_deleting_keeps_measured_nodes_and_the_last_system(project, validate):
     _view, table = run(project, 'project.delete_entities', kind='elements', ids='3-12')
     # the rest of the first row of quads: their own nodes go, the measured stay
     assert 'removed 10 elements' in table['title']
-    assert {101, 104, 110, 113} <= set(project['Geometry'].node_id.tolist())
+    assert {101, 104, 110, 113} <= set(project['geometry'].node_id.tolist())
 
 
 def test_a_coordinate_system_turns_slides_and_resets(project, validate):
@@ -350,7 +350,7 @@ def test_systems_riding_with_the_pivot_turn_with_it_as_one_body(project, validat
 
     run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
     run(project, 'project.add_coordinate_system', y=0.2, name='other')
-    geometry = project['Geometry']
+    geometry = project['geometry']
     before, xyz = _frames(geometry), geometry.node_xyz.copy()
     view, table = run(project, 'project.rotate_coordinate_system', cs=2, axis='z',
                       angle=30.0, together='1')
@@ -365,7 +365,7 @@ def test_systems_riding_with_the_pivot_turn_with_it_as_one_body(project, validat
     # the plate's nodes are placed in system 1, which rode along
     assert np.allclose(geometry.node_xyz, pivot + (xyz - pivot) @ turn.T)
     assert table['title'].endswith("turned 2, 1 +30° about 2's Z")
-    assert view['gizmo']['turn']['params'] == {'geometry': 'Geometry', 'cs': 2,
+    assert view['gizmo']['turn']['params'] == {'geometry': 'geometry', 'cs': 2,
                                                'together': '1', 'whole': False}
     assert table['select']['current'] == '2' and table['select']['current_with'] == ['1']
     assert table['select']['with'] == 'together'
@@ -375,7 +375,7 @@ def test_systems_riding_with_the_pivot_turn_with_it_as_one_body(project, validat
 
 def test_one_system_alone_still_turns_about_its_own_origin(project):
     run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
-    geometry = project['Geometry']
+    geometry = project['geometry']
     xyz = geometry.node_xyz.copy()
     _view, table = run(project, 'project.rotate_coordinate_system', cs=2, axis='z', angle=30.0)
     assert np.allclose(geometry.node_xyz, xyz)
@@ -385,7 +385,7 @@ def test_one_system_alone_still_turns_about_its_own_origin(project):
 
 def test_the_whole_geometry_slides_with_the_pivot(project, validate):
     run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
-    geometry = project['Geometry']
+    geometry = project['geometry']
     # two nodes held in global: placed in a system the geometry does not have
     geometry.node_def_cs[:2] = 9
     before, xyz = _frames(geometry), geometry.node_xyz.copy()
@@ -418,7 +418,7 @@ def test_picking_rows_puts_the_riders_on_the_gizmo(project, validate):
 
 def test_the_row_of_a_system_numbered_0_puts_the_gizmo_on_it(project):
     run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
-    geometry = project['Geometry']
+    geometry = project['geometry']
     geometry.renumber_coordinate_system(0, 0)
     assert [int(c) for c in geometry.cs_id] == [0, 2]
     view, table = run(project, 'project.view_entities', kind='coordinate_systems', cs=0)
@@ -430,7 +430,7 @@ def test_the_row_of_a_system_numbered_0_puts_the_gizmo_on_it(project):
 
 def test_a_rider_the_geometry_does_not_have_is_refused(project):
     run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
-    with pytest.raises(ProtocolError, match='Geometry has no coordinate system 4'):
+    with pytest.raises(ProtocolError, match='geometry has no coordinate system 4'):
         run(project, 'project.rotate_coordinate_system', cs=2, axis='z', angle=30.0,
             together='1, 4')
 
@@ -441,7 +441,7 @@ def test_dof_arrows_mark_a_tables_references_pointing_in(project, validate):
     wire_views([view, table], validate)
     assert [row['DOF'] for row in cells(table)] == ['101Z+', '110Z+', '1304Z+', '1310Z+']
     assert all(row['Arrow'].startswith('in') for row in cells(table))
-    geometry = project['Geometry']
+    geometry = project['geometry']
     # the model's own nodes and lines, and a solid arrow per DOF ending on its node
     assert len(view['nodes']) == geometry.num_nodes
     drawn = view['arrows']
@@ -455,8 +455,8 @@ def test_dof_arrows_mark_a_tables_references_pointing_in(project, validate):
     assert all(row['Arrow'].startswith('out') for row in cells(table))
     with pytest.raises(ProtocolError, match='measures acceleration, force'):
         run(project, 'project.dof_arrows', source='Time History', measured='velocity')
-    _view, table = run(project, 'project.dof_arrows', source='Geometry')
-    assert len(table['rows']) == 3 * project['Geometry'].num_nodes
+    _view, table = run(project, 'project.dof_arrows', source='geometry')
+    assert len(table['rows']) == 3 * project['geometry'].num_nodes
 
 
 def placed_frame(project):
@@ -472,10 +472,10 @@ def test_sensors_are_drawn_at_a_multiple_of_true_size(project, validate):
     wire_views([view, table, reading], validate)
     assert cells(table)[0]['Model'] == '352A24' and cells(table)[0]['Kind'] == 'uniaxial'
     bodies = view['bodies']
-    assert len(view['nodes']) == project['Geometry'].num_nodes
+    assert len(view['nodes']) == project['geometry'].num_nodes
     assert bodies['triangles'].dtype == np.uint32 and bodies['colors'].dtype == np.uint8
     assert len(bodies['nodes']) == len(bodies['colors']) == len(bodies['follow'])
-    geometry = project['Geometry']
+    geometry = project['geometry']
     row = int(np.flatnonzero(np.asarray(geometry.node_id) == 101)[0])
     # every point moves with node 101, the one the sensor sits on
     assert set(bodies['follow'].tolist()) == {row}
@@ -585,11 +585,11 @@ def test_a_tables_control_loop_and_its_transformation(project, validate):
 
 
 def test_object_groups_are_linked_named_placed_and_given_the_basis(project, validate):
-    (table,) = run(project, 'project.link', first='Geometry', second='Time History',
+    (table,) = run(project, 'project.link', first='geometry', second='Time History',
                    name='Run 1')
     wire_views([table], validate)
     group = cells(table)[0]
-    assert group['Name'] == 'Run 1' and group['Members'].endswith('Geometry')
+    assert group['Name'] == 'Run 1' and group['Members'].endswith('geometry')
     (table,) = run(project, 'project.set_basis', object='Time History')
     assert cells(table)[0]['Basis'] == 'yes' and cells(table)[0]['Role'] == 'Basis'
     (table,) = run(project, 'project.unlink', object='Specification')
@@ -601,7 +601,7 @@ def test_object_groups_are_linked_named_placed_and_given_the_basis(project, vali
     (table,) = run(project, 'project.name_object_group', object='Time History', name='')
     assert cells(table)[0]['Name'] == ''
     with pytest.raises(ProtocolError, match='two or more different objects'):
-        run(project, 'project.link', first='Geometry', second='Geometry')
+        run(project, 'project.link', first='geometry', second='geometry')
     run(project, 'project.unlink', object='Specification')
     with pytest.raises(ProtocolError, match='in no object group'):
         run(project, 'project.unlink', object='Specification')
@@ -616,21 +616,21 @@ def test_an_entity_table_is_edited_cell_by_cell(validate):
                                            'units': {'length_unit': 'mm'}})
     project = state.project
     ops = {op.id: op for op in OPERATIONS}
-    _drawn, table = ops['project.view_entities'].run(project, {'geometry': 'Geometry',
+    _drawn, table = ops['project.view_entities'].run(project, {'geometry': 'geometry',
                                                                'kind': 'nodes', 'family': '',
                                                                'groups': ''})
     validate(table, 'tableView')
     assert table['edit']['op'] == 'project.set_entity_cell'
     assert table['edit']['columns'][1] == 'x'
     _drawn, after = ops['project.set_entity_cell'].run(project, {
-        'geometry': 'Geometry', 'kind': 'nodes', 'row': 1, 'column': 'x', 'value': '0.5'})
+        'geometry': 'geometry', 'kind': 'nodes', 'row': 1, 'column': 'x', 'value': '0.5'})
     assert float(after['rows'][0][1]) == pytest.approx(0.5)
     with pytest.raises(ProtocolError, match="'wide' is not a number"):
         ops['project.set_entity_cell'].run(project, {
-            'geometry': 'Geometry', 'kind': 'nodes', 'row': 1, 'column': 'x', 'value': 'wide'})
+            'geometry': 'geometry', 'kind': 'nodes', 'row': 1, 'column': 'x', 'value': 'wide'})
     with pytest.raises(ProtocolError, match='there is no row 99999'):
         ops['project.set_entity_cell'].run(project, {
-            'geometry': 'Geometry', 'kind': 'nodes', 'row': 99999, 'column': 'x', 'value': '1'})
+            'geometry': 'geometry', 'kind': 'nodes', 'row': 99999, 'column': 'x', 'value': '1'})
 
 
 def _brick():
@@ -690,7 +690,7 @@ def test_a_cell_typed_on_a_row_of_a_repeated_id_changes_that_row():
 def _picked(project, part, validate):
     from hertzforge.service import show
 
-    views = show.show(project, ['Geometry'], {}, part)['views']
+    views = show.show(project, ['geometry'], {}, part)['views']
     wire_views(views, validate)
     return views
 
@@ -699,7 +699,7 @@ def _edited(project, part, validate):
     """The part's Edit, as its row in the action table runs it."""
     from hertzforge.service.action_table import action_table
 
-    rows = action_table(project, ['Geometry'], {}, part)['columns'][0]['rows']
+    rows = action_table(project, ['geometry'], {}, part)['columns'][0]['rows']
     row = next(row for row in rows if row['verb'] == 'Edit')
     assert row['id'] == 'project.view_entities' and row['ready']
     assert {'kind', 'family', 'groups'} <= set(row['omit']), 'the pick says them all'
@@ -717,17 +717,17 @@ def test_a_part_picked_is_drawn_and_its_edit_holds_its_table(project, validate):
         assert ('frames' in drawn) is (part == 'coordinate_systems')
     drawn, nodes = _edited(project, {'kind': 'part', 'id': 'nodes'}, validate)
     assert drawn['view'] == 'shape3d' and 'pick' not in drawn
-    assert len(nodes['rows']) == len(project['Geometry'].node_id)
+    assert len(nodes['rows']) == len(project['geometry'].node_id)
     # Delete takes a row by its id, the first column
     assert nodes['edit']['remove'] == {
-        'op': 'project.delete_entities', 'params': {'geometry': 'Geometry', 'kind': 'nodes'},
+        'op': 'project.delete_entities', 'params': {'geometry': 'geometry', 'kind': 'nodes'},
         'column': 0}
     drawn, systems = _edited(project, {'kind': 'part', 'id': 'coordinate_systems'}, validate)
-    assert systems['title'] == 'Coordinate systems of Geometry' and 'frames' in drawn
+    assert systems['title'] == 'Coordinate systems of geometry' and 'frames' in drawn
 
 
 def test_a_family_or_group_shows_its_own_elements_only(project, validate):
-    geometry = project['Geometry']
+    geometry = project['geometry']
     run(project, 'project.add_element', family='beams', nodes='101 102')
     (plot,) = _picked(project, {'kind': 'family', 'id': 'beams'}, validate)
     assert plot['view'] == 'shape3d'
@@ -735,7 +735,7 @@ def test_a_family_or_group_shows_its_own_elements_only(project, validate):
     assert len(beams['rows']) == 1
     assert drawn['pick']['params']['family'] == 'beams'
     # its edit says the family, so its row 1 is the beam, not the geometry's first element
-    assert beams['edit']['params'] == {'geometry': 'Geometry', 'kind': 'elements', 'family': 'beams'}
+    assert beams['edit']['params'] == {'geometry': 'geometry', 'kind': 'elements', 'family': 'beams'}
     edited = run(project, 'project.set_entity_cell', **beams['edit']['params'], row=1,
                  column='nodes', value='102 103')
     beam = int(np.flatnonzero(np.asarray(geometry.elem_type) == 21)[0])
@@ -752,12 +752,12 @@ def test_a_family_or_group_shows_its_own_elements_only(project, validate):
 def test_delete_in_a_parts_table_takes_its_rows(project, validate):
     _drawn, nodes = _edited(project, {'kind': 'part', 'id': 'nodes'}, validate)
     remove = nodes['edit']['remove']
-    before = len(project['Geometry'].node_id)
+    before = len(project['geometry'].node_id)
     run(project, 'project.add_node', x=1.0, y=1.0, z=1.0)
-    assert len(project['Geometry'].node_id) == before + 1
-    added = str(int(project['Geometry'].node_id[-1]))
+    assert len(project['geometry'].node_id) == before + 1
+    added = str(int(project['geometry'].node_id[-1]))
     run(project, remove['op'], **remove['params'], ids=added)
-    assert len(project['Geometry'].node_id) == before
+    assert len(project['geometry'].node_id) == before
 
 
 def test_the_solids_row_or_a_solid_shows_the_solids(validate):
@@ -766,11 +766,11 @@ def test_the_solids_row_or_a_solid_shows_the_solids(validate):
 
     state = projects.new({'title': 'x'})
     project = state.project
-    project.new_geometry('Geometry', unit='m')
+    project.new_geometry('geometry', unit='m')
     block = next(op for op in SOLIDS if op.id == 'project.add_solid_block')
-    block.run(project, block.resolve({'geometry': 'Geometry'}, objects={'Geometry': 'geometry'}))
+    block.run(project, block.resolve({'geometry': 'geometry'}, objects={'geometry': 'geometry'}))
     for part in ({'kind': 'solids', 'id': 0}, {'kind': 'solid', 'id': 1}):
-        views = show.show(project, ['Geometry'], {}, part)['views']
+        views = show.show(project, ['geometry'], {}, part)['views']
         wire_views(views, validate)
         (drawn,) = views
         # the block drawn before it is meshed: lit in the bodies when it is the one picked
@@ -779,7 +779,7 @@ def test_the_solids_row_or_a_solid_shows_the_solids(validate):
         # a solid picked carries the gimbal, whose drag moves it; the row as a whole does not
         assert ('gizmo' in drawn) is (part['kind'] == 'solid')
     assert drawn['gizmo']['slide']['op'] == 'project.move_solids'
-    assert drawn['gizmo']['slide']['params'] == {'geometry': 'Geometry', 'solids': '1'}
+    assert drawn['gizmo']['slide']['params'] == {'geometry': 'geometry', 'solids': '1'}
 
 
 def test_a_long_entity_table_sends_a_page_and_the_rest_on_asking(validate):
@@ -820,11 +820,11 @@ def test_a_geometry_alone_draws_its_solids_as_its_parts_do():
 
     state = projects.new({'title': 'x'})
     project = state.project
-    project.new_geometry('Geometry', unit='m')
+    project.new_geometry('geometry', unit='m')
     block = next(op for op in SOLIDS if op.id == 'project.add_solid_block')
-    block.run(project, block.resolve({'geometry': 'Geometry'}, objects={'Geometry': 'geometry'}))
-    alone = show.show(project, ['Geometry'], {}, None)['views'][0]
-    row = show.show(project, ['Geometry'], {}, {'kind': 'solids', 'id': 0})['views'][0]
+    block.run(project, block.resolve({'geometry': 'geometry'}, objects={'geometry': 'geometry'}))
+    alone = show.show(project, ['geometry'], {}, None)['views'][0]
+    row = show.show(project, ['geometry'], {}, {'kind': 'solids', 'id': 0})['views'][0]
     assert len(alone['triangles']) == len(row['triangles']) == 12
 
 
@@ -835,7 +835,7 @@ def test_a_familys_table_stays_the_familys_through_its_edits(project, validate, 
     again, and a click in the view still adds one of that family."""
     from hertzforge.core.geometry import element_family
 
-    geometry = project['Geometry']
+    geometry = project['geometry']
     other = ('beams', '301 302') if family != 'beams' else ('triangles', '301 302 401')
     run(project, 'project.add_element', family=other[0], nodes=other[1])
     others = {element_family(int(c)) for c in geometry.elem_type} - {family}
@@ -854,7 +854,7 @@ def test_a_familys_table_stays_the_familys_through_its_edits(project, validate, 
     count = len(added['rows'])
     assert count == sum(element_family(int(c)) == family for c in geometry.elem_type)
     edit = added['edit']
-    assert edit['params'] == {'geometry': 'Geometry', 'kind': 'elements', 'family': family}
+    assert edit['params'] == {'geometry': 'geometry', 'kind': 'elements', 'family': family}
     only_family(run(project, 'project.set_entity_cell', **edit['params'], row=1,
                     column='nodes', value=added['rows'][0][3]))
     remove = edit['remove']
@@ -867,10 +867,10 @@ def test_an_element_tables_rows_mark_their_elements_in_the_view(project, validat
     """A row selected in an element table highlights its element in the view beside it:
     the table marks by element id, and the view holds each row's element, its nodes,
     its two triangles (a quad) and its four sides, by node row."""
-    geometry = project['Geometry']
+    geometry = project['geometry']
     run(project, 'project.add_element', family='beams', nodes='101 102')
     drawn, quads = _edited(project, {'kind': 'family', 'id': 'quads'}, validate)
-    assert quads['marks'] == {'link': 'elements:Geometry', 'column': 0}
+    assert quads['marks'] == {'link': 'elements:geometry', 'column': 0}
     (marks,) = drawn['mark_sets']
     assert marks['link'] == quads['marks']['link']
     assert marks['ids'] == [int(row[0]) for row in quads['rows']], 'a set entry per row, in order'
@@ -913,14 +913,14 @@ def test_a_long_element_table_says_which_rows_the_view_highlights(project, valid
 def test_a_family_offers_no_add_element_row_its_edit_adds_them(project, validate):
     from hertzforge.service.action_table import action_table
 
-    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'quads'})['columns'][0]['rows']
+    rows = action_table(project, ['geometry'], {}, {'kind': 'family', 'id': 'quads'})['columns'][0]['rows']
     assert 'project.add_element' not in {row['id'] for row in rows}
     drawn, _quads = _edited(project, {'kind': 'family', 'id': 'quads'}, validate)
     assert drawn['pick']['op'] == 'project.add_element'
 
 
 def test_add_mode_offers_the_familys_types_and_its_groups(project, validate):
-    geometry = project['Geometry']
+    geometry = project['geometry']
     run(project, 'project.add_element_group', name='Struts')
     struts = int(geometry.group_id[-1])
     run(project, 'project.add_element', family='beams', nodes='101 102', group=struts)
@@ -946,7 +946,7 @@ def test_add_mode_offers_the_familys_types_and_its_groups(project, validate):
 
 
 def test_an_element_is_colored_in_its_table_and_its_view(project, validate):
-    geometry = project['Geometry']
+    geometry = project['geometry']
     drawn, quads = _edited(project, {'kind': 'family', 'id': 'quads'}, validate)
     assert quads['columns'][-1] == 'Color' and quads['rows'][0][-1] == '1 blue'
     assert quads['edit']['kinds'] == {'type': 'choice', 'color': 'choice'}
@@ -975,7 +975,7 @@ def test_select_mode_clicks_and_deletes_the_tables_elements(project, validate):
 
 
 def test_an_element_added_in_a_groups_edit_shows_the_groups_again(project, validate):
-    geometry = project['Geometry']
+    geometry = project['geometry']
     group = int(geometry.group_id[0])
     drawn, _groups, _elements = _edited(project, {'kind': 'group', 'id': group}, validate)
     pick = drawn['pick']
@@ -984,7 +984,7 @@ def test_an_element_added_in_a_groups_edit_shows_the_groups_again(project, valid
     views = run(project, pick['op'], **pick['params'], nodes='101 102 202 201')
     wire_views(views, validate)
     assert [v['title'].split(':')[0] for v in views[1:]] == [
-        'Element groups of Geometry', 'Elements of Geometry']
+        'Element groups of geometry', 'Elements of geometry']
     assert len(views[2]['rows']) == len(geometry.elem_id)
 
 
@@ -1014,8 +1014,8 @@ def test_add_group_on_a_family_makes_an_empty_group_of_it_at_once(project, valid
     from hertzforge.service.action_table import action_table
     from hertzforge.service.tree import children
 
-    geometry = project['Geometry']
-    rows = action_table(project, ['Geometry'], {}, {'kind': 'family', 'id': 'beams'})['columns'][0]['rows']
+    geometry = project['geometry']
+    rows = action_table(project, ['geometry'], {}, {'kind': 'family', 'id': 'beams'})['columns'][0]['rows']
     add = next(row for row in rows if row['id'] == 'project.add_element_group')
     assert add['instant'] is True and add['fill']['family'] == 'beams'
     assert {'name', 'id', 'family'} <= set(add['omit'])
@@ -1023,11 +1023,11 @@ def test_add_group_on_a_family_makes_an_empty_group_of_it_at_once(project, valid
     wire_views(views, validate)
     group = int(geometry.group_id[-1])
     assert geometry.group_family == {group: 'beams'} and geometry.group_name[-1] == ''
-    assert views[-1]['title'] == f'Element groups of Geometry: added element group {group} for the beams'
+    assert views[-1]['title'] == f'Element groups of geometry: added element group {group} for the beams'
 
     def listed():
         return {f['id']: [(g['id'], g['count']) for g in f['groups']]
-                for f in children(project, 'Geometry')['families']}
+                for f in children(project, 'geometry')['families']}
 
     assert listed()['beams'] == [(group, 0)]
     assert (group, 0) not in listed()['quads']
@@ -1073,7 +1073,7 @@ def test_add_mode_offers_an_empty_group_only_for_the_family_it_was_made_for(proj
 def test_elements_dragged_onto_a_group_move_into_it(project, validate):
     """Dragging elements onto an element group in the tree moves them into it: the ones
     marked, refused when the group holds another element family."""
-    geometry = project['Geometry']
+    geometry = project['geometry']
     first = int(geometry.group_id[0])
     target = geometry.add_group('target')
     views = run(project, 'project.move_elements', elements='1-3, 7', group=target)

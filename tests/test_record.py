@@ -141,6 +141,33 @@ def test_chrome_is_started_without_the_system_keychain():
             '--user-data-dir=/tmp/profile', '--window-size=640,480'} <= set(command)
 
 
+@pytest.mark.parametrize('cache', ['Library/Caches/ms-playwright', '.cache/ms-playwright'])
+def test_a_headless_shell_is_taken_before_an_installed_chrome(monkeypatch, tmp_path, cache):
+    """The installed Chrome shows in the Dock while it draws; the headless shell never does."""
+    monkeypatch.delenv('HERTZFORGE_CHROME', raising=False)
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    made = [tmp_path / cache / f'chromium_headless_shell-{number}' /
+            'chrome-headless-shell-mac-arm64' / 'chrome-headless-shell'
+            for number in (998, 1248, 1100)]
+    for path in made:
+        path.parent.mkdir(parents=True)
+        path.touch()
+    assert find_chrome() == str(made[1])
+    monkeypatch.setenv('HERTZFORGE_CHROME', '/a/browser')
+    assert find_chrome() == '/a/browser'
+
+
+def test_every_simulator_check_drives_the_browser_the_setting_names():
+    """`channel: 'chrome'` starts the installed Chrome whatever HERTZFORGE_CHROME says."""
+    folder = Path(__file__).resolve().parent.parent / 'tools' / 'e2e-sim'
+    starts = {path.name: line for path in folder.glob('*.mjs')
+              for line in path.read_text(encoding='utf-8').splitlines()
+              if 'chromium.launch(' in line}
+    assert len(starts) >= 19
+    for name, line in starts.items():
+        assert 'process.env.HERTZFORGE_CHROME ? { executablePath:' in line, name
+
+
 @pytest.mark.slow
 def test_a_mode_is_recorded_to_an_mp4_with_no_window(plate, tmp_path):
     _tools()
@@ -251,7 +278,7 @@ def _modal_motion():
     state, _ = projects.import_file(None, {'path': str(PLATE / 'geometry.unv'),
                                            'units': {'length_unit': 'mm'}})
     project = state.project
-    shapes = project.generate_rigid_body_modes('Geometry')
+    shapes = project.generate_rigid_body_modes('geometry')
     count = project[shapes].num_shapes
     time = np.arange(50) / 100.0
     rows = np.vstack([1e-3 * np.sin(2 * np.pi * (k + 1) * time) for k in range(count)])
@@ -269,7 +296,7 @@ def test_a_magnification_draws_the_true_displacement_that_many_times_over():
     from hertzforge.record import drawn_scale
 
     project, shapes = _modal_motion()
-    asked = Recording('Geometry', data='Responses', shapes=shapes, magnification=40.0)
+    asked = Recording('geometry', data='Responses', shapes=shapes, magnification=40.0)
     view = animation_view(project, asked)
     nodes = np.asarray(view['nodes'], dtype=float).reshape(-1, 3)
     diagonal = float(np.linalg.norm(nodes.max(axis=0) - nodes.min(axis=0)))
@@ -280,8 +307,8 @@ def test_a_magnification_draws_the_true_displacement_that_many_times_over():
     held = read_viewer(record_page(project, asked))['record']['setup']
     assert held['scale'] == pytest.approx(scale)
     # framing closer changes neither the scale nor the size it is a share of
-    framed = Recording('Geometry', data='Responses', shapes=shapes, magnification=40.0,
-                       frame=[project['Geometry'].group_name[0]])
+    framed = Recording('geometry', data='Responses', shapes=shapes, magnification=40.0,
+                       frame=[project['geometry'].group_name[0]])
     framed_view = animation_view(project, framed)
     assert 'frame' in framed_view['home']
     assert drawn_scale(framed_view, framed) == pytest.approx(scale, rel=1e-12)
@@ -295,7 +322,7 @@ def test_a_magnification_that_cannot_be_drawn_is_refused(options, said):
     from hertzforge.record import drawn_scale
 
     project, shapes = _modal_motion()
-    asked = Recording('Geometry', data='Responses', shapes=shapes, **options)
+    asked = Recording('geometry', data='Responses', shapes=shapes, **options)
     with pytest.raises(RecordError, match=said):
         drawn_scale(animation_view(project, asked), asked)
 

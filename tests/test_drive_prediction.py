@@ -510,7 +510,7 @@ def test_a_plant_zero_at_some_lines_says_nothing_can_be_driven_there():
     frf = siso_frf()
     frf.ordinate[0, 40:42] = 0.0
     prediction = predict_drives(frf, flat_spec())
-    assert 'the plant is zero at 2 lines: nothing can be driven there' in \
+    assert 'the structure is zero at 2 lines: nothing can be driven there' in \
         prediction.notes
     assert prediction.drive_asd(0)[40] == 0.0
     assert prediction.unmet[40] and prediction.unmet[41]
@@ -592,7 +592,7 @@ def test_two_nearly_identical_drives_lose_a_direction_and_say_so():
     assert prediction.condition[at(prediction, 100.0)] > 1000.0
     assert prediction.unmet_bands == [(20.0, 2000.0)]
     assert ('the inverse set aside a direction at 397 lines where the '
-            'plant is ill-conditioned') in prediction.notes
+            'structure is ill-conditioned') in prediction.notes
     # and the verdict, which is all the status line shows, says so too
     assert prediction.describe()[0].endswith(
         '; short of the target by more than 1 dB in 1 band, where these '
@@ -1003,7 +1003,7 @@ def test_one_ill_conditioned_line_is_counted_in_the_singular():
     for row, (i, j) in enumerate([(0, 0), (0, 1), (1, 0), (1, 1)]):
         frf.ordinate[row, k] = near[i, j]
     prediction = predict_drives(frf, matrix_spec(TARGET))
-    assert ('the inverse set aside a direction at 1 line where the plant '
+    assert ('the inverse set aside a direction at 1 line where the structure '
             'is ill-conditioned') in prediction.notes
     assert prediction.unmet_bands == [(300.0, 300.0)]
 

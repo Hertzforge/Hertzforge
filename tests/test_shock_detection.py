@@ -9,6 +9,7 @@ end, against what the generator put in it.
 from __future__ import annotations
 
 from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -244,9 +245,12 @@ def test_the_four_shocks_in_the_run_are_found(run):
     assert len(found) == 4
 
 
-def test_each_found_window_holds_the_pulse_the_generator_put_there(run):
+def test_each_found_window_holds_the_pulse_the_generator_put_there(run, monkeypatch):
     """The generator spaces the events evenly and puts each pulse a
     fixed way into its own segment; the windows have to bracket those."""
+    # `python -m pytest` has the repository on its path and `pytest` has not
+    for each in ('testdata', ''):
+        monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / each))
     from testdata.generate_plate import PULSE, QUIET, SHOCKS
     from testdata.generate_plate import RATE as GEN_RATE
 

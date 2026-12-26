@@ -42,8 +42,10 @@ from hertzforge.core.screening import (
     remove_trend,
     replace_spikes,
     reverse_arrangements,
+    reverse_arrangements_limits,
     reverse_arrangements_moments,
     screen,
+    steady_significance,
     with_repair,
 )
 from hertzforge.core.specify_findings import SpecifyFinding, suggest
@@ -158,7 +160,7 @@ def test_every_injected_fault_is_found_where_it_was_put():
     assert kinds(found, 1) == ['spike', 'kurtosis']
     # clipped at 2.5 deviations, no second of it is whole: the checks that
     # needed one say so, and the matrix is told which channel to drop
-    assert kinds(found, 2) == ['clipped', 'not_checked', 'not_checked']
+    assert kinds(found, 2) == ['clipped', 'not_checked']
     few = next(f for f in found if f.kind == 'few_averages')
     assert few.details['costliest_channel'] == 2
     assert few.details['frames_without_it'] > 100
@@ -597,6 +599,55 @@ def test_a_level_trend_is_found_and_how_it_was_judged(seconds, pieces,
     assert 'rises' in finding.effect
 
 
+def _by_chance(q):
+    """The share of the orders of q values with each count of reverse arrangements, exactly:
+    piece j has 0 to j-1 larger ones before it, each as likely as another."""
+    share = np.ones(1)
+    for j in range(2, q + 1):
+        share = np.convolve(share, np.full(j, 1.0 / j))
+    return share
+
+
+@pytest.mark.parametrize('q, low, high', [(50, 473.5, 751.5), (100, 2084.4, 2865.6)])
+def test_over_40_pieces_the_limits_are_the_two_percent_ones(q, low, high):
+    assert steady_significance(q) == 0.02
+    found = reverse_arrangements_limits(q)
+    assert found == pytest.approx((low, high), abs=0.1)
+    # wider than the 5 % limits the handbook's table prints beside them
+    five = reverse_arrangements_limits(q, 0.05)
+    assert found[0] < five[0] < five[1] < found[1]
+    # no more than 1 % of random orders lie under them, and no more over, counted exactly
+    share, count = _by_chance(q), np.arange(q * (q - 1) // 2 + 1)
+    assert share[count < found[0]].sum() == pytest.approx(0.01, abs=0.0006)
+    assert share[count > found[1]].sum() == pytest.approx(0.01, abs=0.0006)
+
+
+@pytest.mark.parametrize('q', [50, 100])
+def test_a_level_between_the_two_limits_is_steady_at_the_level_used(q):
+    """Pieces in an order whose count is outside 5 % and inside 2 % are let be; one outside
+    2 % is found, and the finding says the level."""
+    def record(count):
+        # the largest values first, until the count is reached
+        left, order = list(range(q)), []
+        for _ in range(q):
+            take = min(count, len(left) - 1)
+            order.append(left.pop(take))
+            count -= take
+        level = np.sqrt(1.0 + np.array(order) / q)
+        tone = np.sin(2 * np.pi * 8 * np.arange(1024) / 1024)
+        return TimeHistory(np.arange(q * 1024) / 1024.0, np.concatenate(
+            [a * tone for a in level]), response_dof='1Z+', ordinate_dim='acceleration')
+    (low, high), (low5, high5) = (reverse_arrangements_limits(q),
+                                  reverse_arrangements_limits(q, 0.05))
+    for between in ((low + low5) / 2, (high + high5) / 2):
+        assert check_steady(record(int(between)), piece=1.0).findings == []
+        assert check_steady(record(int(between)), piece=1.0, significance=0.05).findings
+    for outside in (low - 5, high + 5):
+        finding, = check_steady(record(int(outside)), piece=1.0).findings
+        assert finding.details['significance'] == 0.02 and finding.details['pieces'] == q
+        assert '2 % level' in finding.effect
+
+
 def test_a_steady_level_fails_as_often_as_its_significance():
     # 600 clean channels of 40 pieces at 5 %: 30 expected, 5.3 a deviation
     failed = sum(len(check_steady(synthetic(channels=60, seed=s)).findings)
@@ -742,6 +793,7 @@ def test_quality_says_what_was_used():
     assert first.share_valid == pytest.approx(0.95)
     assert first.share_used == pytest.approx(0.95)
     assert first.equivalent_frames == pytest.approx(19)
+    assert first.describe().startswith('19 frames, worth 19 independent ones, over 95 %')
     assert second.frames == 20
     assert first.bands_not_valid == {}
     assert second.bands_not_valid == {history.record_label(1): ((0.0, 10.0),)}
@@ -919,6 +971,27 @@ def test_few_averages_and_the_channel_that_costs_them():
     assert short.findings[0].default_action == 'shorten_frames'
 
 
+def test_overlapped_frames_are_counted_beside_what_they_are_worth():
+    history = synthetic(8.0, seed=1)
+    n = history.ordinate.shape[1]
+    settings = Averaging(1024, 0.5, 'hann').filled(n, RATE)
+    quality, = masked_psds(history, None, settings).quality
+    # Welch's count for a Hann window at half overlap: neighbors correlate by 1/6
+    assert quality.frames == 31
+    worth = 31 / (1 + 2 * (1 - 1 / 31) / 36)
+    assert quality.equivalent_frames == pytest.approx(worth, rel=1e-3)
+    assert 'worth 29.4 independent ones' in quality.describe()
+    # 32 is a count of frames, as the standard counts blocks; the scatter is of the worth
+    finding, = check_averages(history, None, settings).findings
+    assert (finding.measured, finding.limit) == (31.0, 32.0)
+    assert finding.details['equivalent_frames'] == pytest.approx(worth, rel=1e-3)
+    assert 'worth 29.4 independent ones' in finding.effect
+    deep = Averaging(1024, 0.875, 'hann').filled(4 * 1024, RATE)     # 25 frames, worth far fewer
+    few, = check_averages(synthetic(2.0, seed=1), None, deep).findings
+    assert few.measured == 25.0 and few.details['equivalent_frames'] < 10.0
+    assert f'{100 / math.sqrt(few.details["equivalent_frames"]):.0f} % of itself' in few.effect
+
+
 def test_the_noise_floor_marks_the_bands_that_are_not_clear_of_it():
     # signal to 400 Hz at 30 dB over a white floor, nothing above
     n = round(60 * RATE)
@@ -1049,10 +1122,16 @@ def test_a_skew_read_from_the_responses_carries_its_warning():
 def test_a_drifting_clock_is_not_put_right_by_a_shift():
     # 5 parts in a million over 60 s is 0.3 ms: 54 degrees at 500 Hz
     records = two_records(*late_pair(0.0, seconds=60.0, drift=5e-6))
-    finding, = check_timing(records, [SharedSignal((0, 0), (1, 0))],
-                            top_frequency=500.0)
-    assert finding.default_action == 'drop_cross_terms'
+    found = {each.kind: each for each in check_timing(
+        records, [SharedSignal((0, 0), (1, 0))], top_frequency=500.0)}
+    finding = found['drift']
+    assert finding.default_action == 'drop_cross_terms' and 'align' not in finding.actions
     assert finding.details['drift'] == pytest.approx(5e-6, rel=0.05)
+    assert finding.measured == pytest.approx(0.3, rel=0.05) and finding.unit == 'ms'
+    assert 'No one shift' in finding.effect and 'independent' in finding.effect
+    # what a shift can take out, the mean, is offered apart
+    assert found['skew'].default_action == 'align'
+    assert 'drifts' not in found['skew'].details['facts']
 
 
 def test_timing_that_cannot_be_read_is_not_a_pass():
@@ -1060,6 +1139,9 @@ def test_timing_that_cannot_be_read_is_not_a_pass():
     records = two_records(a, np.random.default_rng(9).standard_normal(a.size))
     finding, = check_timing(records, [SharedSignal((0, 0), (1, 0))])
     assert finding.kind == 'not_checked'
+    # it is the pair that tells nothing, and no channel is at fault
+    assert finding.actions == ('name_another_pair', 'keep')
+    assert 'Name another pair' in finding.effect
 
 
 # ---- repairs ------------------------------------------------------------

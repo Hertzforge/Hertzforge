@@ -48,6 +48,20 @@ def test_the_specification_report_draws_what_the_project_holds(run):
     assert '8 control channels' in text and 'no value' not in text
 
 
+def test_the_specification_report_draws_each_tone_of_a_sine_specification():
+    """A sine specification has tones and no records, one that stays at its frequency too."""
+    from hertzforge.core.mixed_mode import Tone
+    from hertzforge.core.sine import SineSweepSpecification
+
+    project = hertzforge.Project('tones')
+    project.add('Tones', SineSweepSpecification(
+        [Tone(100.0, 1.0, name='Still').sine_tone(10.0),
+         Tone(200.0, 1.0, name='Moving', sweep_to=220.0, rate=2.0).sine_tone(10.0)], ['1Z+'],
+        ordinate_unit='m/s**2'))
+    kinds, _text = _drawn(project, 'specify')
+    assert kinds.count('plot') == 2
+
+
 def test_the_signals_report_draws_each_quantity(run):
     kinds, text = _drawn(run, 'signals')
     assert kinds.count('plot') >= 2 and 'table' in kinds

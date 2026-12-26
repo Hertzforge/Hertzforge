@@ -414,6 +414,26 @@ def test_a_record_starting_late_reads_the_same():
     assert np.allclose(one.ers, two.ers, rtol=1e-9, atol=0.0)
 
 
+def test_a_caller_that_names_no_level_of_rest_reads_what_it_always_did():
+    """Pinned numbers: tones with a bump on them, on an offset. A level of rest named is what is
+    taken off instead of the mean."""
+    t = np.arange(8000) / 2000.0
+    values = (5.0 + 10.0 * np.sin(2.0 * np.pi * 40.0 * t) + 4.0 * np.sin(2.0 * np.pi * 73.0 * t + 1.0)
+              + 30.0 * np.exp(-((t - 1.0) / 0.01) ** 2))
+
+    def read(values, **more):
+        return history_spectra(TimeHistory(t, values[None], response_dof=['1Z+'],
+                                           ordinate_dim=['acceleration']),
+                               b=5.0, q=10.0, frequencies=[30.0, 60.0], **more)
+    plain = read(values)
+    assert plain.fds == pytest.approx([213196543.85136926, 795994793.095012], rel=1e-9)
+    assert plain.ers == pytest.approx([39.65568841141008, 49.43153188584176], rel=1e-9)
+    assert read(values, rest=values.mean()).fds == pytest.approx(plain.fds, rel=1e-9)
+    assert read(values, rest=5.0).ers == pytest.approx(read(values - 5.0, rest=0.0).ers, rel=1e-9)
+    with pytest.raises(ValueError, match='rests at is a finite number'):
+        read(values, rest=float('nan'))
+
+
 def test_a_record_is_leveled_first_and_scaled_by_a_duration():
     """An offset moves neither the FDS nor the ERS; a stated duration
     scales the FDS in proportion and leaves the ERS the record's."""
@@ -837,7 +857,7 @@ def test_the_notes_say_where_and_how_much():
     history = _synth(4.0, 2000.0, 10.0, 80.0)
     counted = history_spectra(history, b=4.0, frequencies=[24.0, 25.0,
                                                            100.0])
-    assert ('1 resonator(s) below 25 Hz complete fewer than 100 cycles'
+    assert ('1 resonator below 25 Hz completes fewer than 100 cycles'
             in ' '.join(counted.notes))
     assert ('the top resonator, 100 Hz, reads its input 0.82 % low at '
             'resonance and its peaks up to 1.23 % low between samples'

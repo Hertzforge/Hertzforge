@@ -79,7 +79,7 @@ def test_a_file_sent_by_its_contents_is_imported_and_indexed_with_no_location():
         assert 'Time History' in names
         journal = (await client.call('project.journal', {}))['result']['lines']
         # the line a script replays beside the file, not the copy's path
-        assert "project.import_file('random.nc4')" in journal
+        assert "project.import_file('random.nc4', named_for_file=True)" in journal
 
     _serve(check)
 

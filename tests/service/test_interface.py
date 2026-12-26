@@ -8,6 +8,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 from hertzforge.service import protocol
 
 SCHEMA = Path(__file__).resolve().parents[2] / 'schema'
@@ -26,6 +28,20 @@ def test_the_analysis_part_is_the_generated_one():
     assert text == maker.text(maker.generated(json.loads(text))), (
         'schema/interface.json is stale or was edited by hand; regenerate it with '
         'python schema/make_interface.py and commit the result')
+
+
+@pytest.mark.parametrize('value, written', [
+    (1e-9, '1e-9'), (1e-6, '1e-6'), (1e-5, '0.00001'), (-1.234e-5, '-0.00001234'),
+    (1e-4, '0.0001'), (1.5e-7, '1.5e-7'), (-2.5e-10, '-2.5e-10'), (1e15, '1000000000000000.0'),
+    (1e16, '1e+16'), (1e17, '1e+17'), (123456789012345680.0, '1.2345678901234568e+17'),
+    (5e-324, '5e-324'), (1.7976931348623157e308, '1.7976931348623157e+308'),
+    (1.0, '1.0'), (100.0, '100.0'), (-0.0, '-0.0'), (3, '3')])
+def test_a_number_is_written_as_the_control_part_writes_it(value, written):
+    """The expected strings are serde_json's own (1.0.157, the version `Cargo.lock` holds), taken
+    from it and not from its description: a Rust test compares the file's text with its."""
+    said = 'a word like 1e-09, "2e-05" and \\ 1e-06'
+    assert _maker().text({'n': value, 'said': said}) == (
+        '{\n  "n": ' + written + ',\n  "said": ' + json.dumps(said) + '\n}\n')
 
 
 def test_every_served_operation_is_described():
