@@ -638,11 +638,13 @@ export function otherReadings(c: MimoModelCheck, used?: RefreshUsed): OtherReadi
 }
 
 /** Which measurement the run starts from: the model's own, or the refresh kept from a later check. */
-export function refreshWords(r: ModelStatus['refresh'] | null | undefined): string | null {
+export function refreshWords(r: ModelStatus['refresh'] | null | undefined, mode?: MimoModelMode | null): string | null {
 	if (!r) return null;
+	// In Compare the run identifies for itself.
+	const does = mode === 'compare' ? 'The run is compared with' : 'The run starts from';
 	const used = r.used
-		? `The run starts from the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
-		: 'The run starts from the model as it was measured.';
+		? `${does} the model's refresh of ${when(r.used.at_unix)} (ledger entry ${r.used.seq}). Every check is read against the measurement as well.`
+		: `${does} the model as it was measured.`;
 	return r.problem ? `${used} A newer refresh could not be used: ${sentence(r.problem)}` : used;
 }
 

@@ -43,7 +43,7 @@
 	const cannot = $derived(compared ? refusedWords(compared, model.host.acq.rows, model.host.oneControl) : null);
 	const burst = $derived((model.stale ? null : loaded?.burst) ?? p?.burst ?? null);
 	const time = $derived((model.stale ? null : loaded?.time) ?? p?.time ?? null);
-	const refreshed = $derived(refreshWords(loaded?.refresh));
+	const refreshed = $derived(refreshWords(loaded?.refresh, loaded?.mode_in_force ?? loaded?.mode));
 	const unread = $derived(notCheckedWords(loaded));
 	const FEW = 6;
 	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

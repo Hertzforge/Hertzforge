@@ -240,6 +240,8 @@ describe('the words', () => {
 
 	it('says which refresh a run starts from, and nothing when there is none', () => {
 		expect(refreshWords(undefined)).toBeNull();
+		expect(refreshWords({ used: null, problem: null }, 'step')).toBe('The run starts from the model as it was measured.');
+		expect(refreshWords({ used: null, problem: null }, 'compare')).toBe('The run is compared with the model as it was measured.');
 	});
 
 	it('knows a mode the test type does not offer from one that waits', () => {

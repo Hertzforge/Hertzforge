@@ -98,7 +98,7 @@
 	const CHECK_VERBS: string[] = [MODEL_VERBS.check, MODEL_VERBS.recent];
 	const refusal = $derived(model.host.refusal);
 	const recentWhy = $derived(model.host.takesRecent ? model.recentWhy : null);
-	const refreshed = $derived(refreshWords(m?.refresh));
+	const refreshed = $derived(refreshWords(m?.refresh, m?.mode_in_force ?? m?.mode));
 	const others = $derived(c ? otherReadings(c, m?.refresh?.used) : []);
 	const answer = $derived(m ? answerOf(m, model.next) : null);
 	const about = $derived.by(() => {
