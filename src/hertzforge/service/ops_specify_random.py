@@ -1487,7 +1487,7 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
               *([trade.slopes()] if params['shape'] == 'plateau' else []), trade.table(),
               v.reading('Shaped Profile', rows)]
     shown = breakpoint_table(title, draft)
-    views.insert(1, v.table(shown['title'], shown['columns'], shown['rows']))
+    views.insert(3, v.table(shown['title'], shown['columns'], shown['rows']))
     return views
 
 
