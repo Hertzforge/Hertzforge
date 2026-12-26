@@ -57,7 +57,8 @@ REACHED_WORDS = {'rigid': 'a rigid-body map', 'stated': 'a stated level'}
 #: the share of the first elastic mode the rigid route is suggested up to: where the mode was
 #: measured or is a person's estimate, and where it is a model's that nobody has checked. In
 #: simulation, four spread triaxial gauges gave the interface within 3 dB on average up to the
-#: first. This project's own
+#: first share, on two families of structures; the second allows for a model's mode being off.
+#: Both are what the form suggests, and neither stops a band past it.
 HOLDS_KNOWN, HOLDS_MODEL = 0.50, 0.31
 #: the farthest reach both simulated families of structures cover
 REACH_STUDIED = 0.23
