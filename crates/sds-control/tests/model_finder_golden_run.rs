@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use support::finder::{folder, two_modes, Bench, LONG};
-use support::golden_runs::{compare, files, read_json, set, write_golden};
+use support::golden_runs::{compare_with, files, read_json, same_json_with, set, write_golden};
 use support::record_log;
 
 /// The most a golden folder may hold, bytes.
@@ -27,6 +27,31 @@ const CUT_FRAMES: usize = 8;
 const START_UNIX: f64 = 1_794_240_000.25;
 const UTC_OFFSET_S: i64 = -25_200;
 const UID: &str = "golden-smooth";
+
+/// The members of this run that are a difference of two measurements, by a part of their
+/// path. The frequencies, dampings and settings beside them are not.
+const DIFFERENCES: &[&str] = &[
+    // the middle change of the response over the band, between a survey and its repeat
+    "_reading.whole_band_median",
+    // the change of the response in the third octave where it is largest
+    "_reading.worst_third_octave.value",
+    // a resonance's change of frequency, in percent of it
+    "].shift_percent",
+    // the same change, in the resonance's own bandwidths
+    "].shift_bandwidths",
+    // a resonance's change of peak height
+    "].peak_change_db",
+    // the repeated survey's one reading, which is held to the limit
+    ".repeat.reading",
+    // the closing survey's one reading
+    ".closing.reading",
+    // a resonance's change of frequency from the survey to a level of the climb
+    ".change_percent",
+    // what is left of a level's fitted delay after its whole samples
+    ".delay.fitted_s",
+    // the delay a reader takes out of the level: its own fit, or an earlier level's
+    ".delay.applied_s",
+];
 
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/runs/model_finder/smooth")
@@ -213,7 +238,7 @@ async fn model_finder_todays_code_writes_the_golden_run_folder() {
             (rel.to_string_lossy().replace('\\', "/"), bytes)
         })
         .collect();
-    compare(&without_hashes(&got), &without_hashes(&want));
+    compare_with(&without_hashes(&got), &without_hashes(&want), DIFFERENCES);
 }
 
 /// The golden folder's model is whole: its own reader opens it, and the run names it.
@@ -222,4 +247,17 @@ fn model_finder_the_golden_model_opens() {
     let m = ArticleModel::read(&golden_dir().join("model")).unwrap();
     let end = read_json(&golden_dir().join("end.json"));
     assert_eq!(end["model"]["content_hash"], m.header().content_hash);
+}
+
+/// A reading of change may differ by 6 parts in a million, a level may not, and a reading
+/// may not differ by 2 parts in ten thousand.
+#[test]
+fn model_finder_a_reading_of_change_is_compared_as_a_difference_and_a_level_is_not() {
+    let same = |path: &str, member: &str, by: f64| {
+        let (got, want) = (json!({member: 3.4 * (1.0 + by)}), json!({member: 3.4}));
+        std::panic::catch_unwind(|| same_json_with(&got, &want, path, DIFFERENCES)).is_ok()
+    };
+    assert!(same("end.json.state.repeat", "reading", 6e-6));
+    assert!(!same("model/model.json.levels[2]", "rms", 6e-6));
+    assert!(!same("end.json.state.repeat", "reading", 2e-4));
 }
