@@ -147,6 +147,7 @@ Set up what is known: the service life, its events and the objects each event re
 | Say What Stood in the Component's Place | For one source of an event: the component itself, another unit of the same design, a mass simulator, or nothing, with who stated it. A source nobody stated it of is shown as not stated, and nothing is filled in. Said again of the same source, it takes the place of what was said |
 | Declare Region | Names a set of channels, such as the gauges on the mounting face. Reference in Table Coordinates and Map Field to Control Points take a region, read its channels alone, and name the ones the source does not have |
 | Make Map to Component | Says how a component's motions are reached from the gauges of a region, a route for each band. It shows first what each route can do for these gauges. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
+| Compare Routes | Takes one matrix to the component by every route that can run, and shows by band how far apart their levels are. It makes nothing. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Check Map Against the Lab Test | Applies a map to a lab test's own matrix and compares what it gives with what the lab measured at the component. The map holds the check, and a map that misses can still be used. See [From System Gauges to a Component](#from-system-gauges-to-a-component) |
 | Changed Source | For a source whose object changed since it was added: names it as it is now, or keeps the recorded one, with the name of the person who chose |
 | Same Channels | Says which channels of a source are the project's under another spelling, such as *VIB Z* for *Vib_Z*. Likely ones are proposed, and nothing is taken as the same until a person confirms it |
@@ -1429,6 +1430,14 @@ Lines in no band of the map are left out, and the answer says which. What a rigi
 reached is a prediction and not a measurement: its mark names the route of each band, and it goes with every
 reference made from it. A small misfit at the gauges does not show that the interface is right.
 
+**Comparing routes.** Where nothing was measured at the component, Compare Routes takes one matrix through every
+route that can run: a gauge that is there, the rigid body, the nearest gauge as it is, and each set of mode
+shapes named. It gives the difference in level between each two by band, as an rms over the lines at each target
+both reach, and names the largest. Two routes that rest on different things, such as a rigid body and a model's
+shapes, and agree within the difference allowed are evidence for both. Two that read the same gauges are not. Two
+that disagree get a look that names them and the band: at least one is off there, and the comparison does not say
+which. The difference allowed is 3 dB by default, this project's own. It makes no map and changes nothing.
+
 **Checking a map against a lab test.** Where a lab test gauged both the reference points and the component, Check
 Map Against the Lab Test applies the map to that test's own matrix and compares. It opens with a verdict in
 words, and gives the error in level, coherence and phase for each band, an octave at a time, and for each
@@ -1459,6 +1468,7 @@ step of Map to Component, and nothing in this table blocks:
 |---|---|---|
 | Map misses the lab test | A look: the bands, the worst point and how far off | Another route in that band, more gauges, or use it as it is |
 | Map checked on its own data, Map chosen on its check | A look: the check is not independent | Check it with another run |
+| Two routes disagree | A look, in Compare Routes only: the two routes and their bands | Another route in that band, or use it as it is |
 | Rigid body used past the band suggested | A look, with how far up it is used | Another route in that band |
 | Rigid body reaches past what was studied | A note: the interface is over 0.23 times the gauges' spread away | More gauges |
 | Level taken with no map of the structure | A note: a band rests on the nearest gauge or the zone's level | Another route in that band |

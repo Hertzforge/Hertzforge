@@ -112,9 +112,10 @@ def test_an_operation_that_needs_a_length_refuses_a_geometry_without_units():
     needs = {op.id for op in OPERATIONS if op.workspace == 'specify'
              and any(param.length or 'geometry' in param.kinds for param in op.params)}
     # the second takes the nodes of one, and refuses only a place typed beside them; the third says
-    # beside the rigid route that it needs them, and refuses a rigid band alone
+    # beside the rigid route that it needs them, and refuses a rigid band alone; the fourth says so
+    # of each route it does not try
     assert needs == {'project.derive_table_reference', 'project.declare_component',
-                     'project.make_component_map'}
+                     'project.make_component_map', 'project.compare_component_routes'}
     (op,) = [op for op in OPERATIONS if op.id == 'project.derive_table_reference']
     project = mimo.table.__wrapped__()
     given = {**mimo.FIT, 'states': '6dof'}

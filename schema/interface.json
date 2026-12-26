@@ -10959,6 +10959,24 @@
         "min_level": 1
       },
       {
+        "id": "project.compare_component_routes",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "component",
+          "region",
+          "geometry",
+          "give",
+          "shapes",
+          "rule",
+          "nearest",
+          "factor",
+          "bands",
+          "allowed_db"
+        ],
+        "min_level": 0
+      },
+      {
         "id": "project.derive_reference_matrix",
         "workspace": "specify",
         "params": [
@@ -13121,6 +13139,9 @@
             },
             {
               "id": "project.make_component_map"
+            },
+            {
+              "id": "project.compare_component_routes"
             },
             {
               "id": "project.check_component_map"
@@ -17030,6 +17051,129 @@
             {
               "name": "allowed_db",
               "label": "Error a check point may have (this project's own default)",
+              "type": "number",
+              "unit": "dB",
+              "default": 3.0,
+              "min": 0.1,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\""
+            }
+          ]
+        },
+        {
+          "id": "project.compare_component_routes",
+          "title": "Compare Routes",
+          "summary": "Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is and each set of mode shapes named, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Field matrix, at the gauges",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "region",
+              "label": "Region of the gauges",
+              "type": "enum",
+              "options_from": "objects:region"
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry the gauges are on",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry",
+              "required_when": "a band is rigid"
+            },
+            {
+              "name": "give",
+              "label": "Give",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "interface",
+                  "label": "The interface's motions"
+                },
+                {
+                  "value": "interface_points",
+                  "label": "Interface points"
+                },
+                {
+                  "value": "response_points",
+                  "label": "Response points"
+                },
+                {
+                  "value": "points",
+                  "label": "Interface and response points"
+                }
+              ]
+            },
+            {
+              "name": "shapes",
+              "label": "Mode shapes to try, a set to a line (blank: none)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "rule",
+              "label": "Which modes a modal band takes",
+              "type": "enum",
+              "default": "nearest",
+              "options": [
+                {
+                  "value": "nearest",
+                  "label": "The nearest, so many"
+                },
+                {
+                  "value": "factor",
+                  "label": "Those within a factor of the band"
+                }
+              ]
+            },
+            {
+              "name": "nearest",
+              "label": "Modes, nearest first (0: as Make Map to Component suggests)",
+              "type": "integer",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "step": 1,
+              "shown_with": [
+                "rule",
+                "nearest"
+              ]
+            },
+            {
+              "name": "factor",
+              "label": "Factor (0: as Make Map to Component suggests)",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 100.0,
+              "step": 0.1,
+              "shown_with": [
+                "rule",
+                "factor"
+              ]
+            },
+            {
+              "name": "bands",
+              "label": "Bands to compare over (blank: an octave at a time)",
+              "type": "string",
+              "default": "",
+              "reads": "bands are in Hz"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Difference two routes may have (this project's own default)",
               "type": "number",
               "unit": "dB",
               "default": 3.0,

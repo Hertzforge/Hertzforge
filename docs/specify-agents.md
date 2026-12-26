@@ -76,7 +76,7 @@ reasons, and what waits for a person.
 
 | Level | In Specify |
 |---|---|
-| 0 Observe | read the project, the stages, the findings and the suggestions; run what only shows: Suggest Gauges and Controls, Preview Lab Test, Test Series, Check Against Envelope, What Measuring Needs and Count Pretest Exposure |
+| 0 Observe | read the project, the stages, the findings and the suggestions; run what only shows: Suggest Gauges and Controls, Preview Lab Test, Compare Routes, Test Series, Check Against Envelope, What Measuring Needs and Count Pretest Exposure |
 | 1 Plan | run the other operations of the stages on the agent's own open project; judge with a recipe |
 | 2 Prepare | save the project under a name of the agent's own, write a reference folder and write a test series file, inside the station's data folder |
 | 3 Run | nothing more |

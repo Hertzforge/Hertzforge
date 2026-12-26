@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from itertools import combinations
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -319,3 +320,47 @@ def departure(gauges: tc.RigidGeometry, points: tc.RigidGeometry, at_gauges: np.
             f'By the shapes, {100.0 * share:.3g} percent of the interface points\' mean square is '
             f'not the rigid motion of the gauges, and a rigid map is {off[worst]:+.3g} dB off at '
             f'{names[worst]}, the most of any'}
+
+
+# ---- one route against another ------------------------------------------------------------------
+
+
+class Tried(NamedTuple):
+    """What one route gives of a source: its `name`, what it `rests_on`, the targets it reaches, and
+    the density there, not a number at a line it gives nothing on."""
+
+    name: str
+    rests_on: str
+    targets: list[str]
+    density: np.ndarray
+
+
+def between(frequency: np.ndarray, tried: Sequence[Tried], over: Sequence[tuple[float, float]],
+            allowed_db: float) -> list[dict[str, Any]]:
+    """Each pair of routes against each other in each band: the rms difference in level at each
+    target both reach, the median and the largest of them with its target, and `agree`, whether the
+    largest is within what is allowed. `apart` says whether the two rest on different things, which
+    is what makes their agreeing evidence. A pair that shares no target or line in a band is not
+    given there."""
+    out = []
+    for k, span in enumerate(over):
+        at = lines_in(frequency, span, k + 1 == len(over))
+        for one, two in combinations(tried, 2):
+            both = [each for each in one.targets if each in two.targets]
+            if not both or not at.any():
+                continue
+            levels = [np.real(np.einsum('kii->ki', each.density))[at][
+                :, [each.targets.index(name) for name in both]] for each in (one, two)]
+            report = ftl.error_report(frequency[at], *levels, gauges=both, tolerance_db=allowed_db)
+            judged = np.isfinite(report.rms_db)
+            if not judged.any():
+                continue
+            rms, names = report.rms_db[judged], [x for x, y in zip(both, judged, strict=True) if y]
+            worst = int(rms.argmax())
+            out.append({'low': float(span[0]), 'high': float(span[1]), 'one': one.name,
+                        'two': two.name, 'median_db': float(np.median(rms)),
+                        'worst_db': float(rms[worst]), 'worst_target': names[worst],
+                        'mean_db': float(report.mean_db[judged][worst]),
+                        'agree': bool(rms[worst] <= allowed_db),
+                        'apart': one.rests_on != two.rests_on})
+    return out

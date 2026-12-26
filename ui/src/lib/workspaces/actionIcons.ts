@@ -346,6 +346,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.declare_region': 'add',
 	'project.make_component_map': 'add',
 	'project.check_component_map': 'rms_check',
+	'project.compare_component_routes': 'overlay',
 	'project.state_stood': 'edit',
 	'project.add_environment_event': 'add',
 	'project.edit_environment_event': 'edit',

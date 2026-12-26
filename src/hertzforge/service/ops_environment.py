@@ -1204,6 +1204,7 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                 Offered('project.declare_region'),
                 # how the component is reached from the gauges (`ops_specify_map`)
                 Offered('project.make_component_map'),
+                Offered('project.compare_component_routes'),
                 Offered('project.check_component_map'),
                 Offered('project.create_specification', _DENSITY)),
     'screen': (_BY_HAND,),

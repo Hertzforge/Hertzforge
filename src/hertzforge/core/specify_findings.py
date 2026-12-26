@@ -205,7 +205,7 @@ SEVERITY_OF: dict[str, str] = {
     # a map to a component: what its use rests on, which stops nothing
     'map_check_failed': 'look', 'map_checked_on_own_data': 'look', 'map_chosen_on_check': 'look',
     'rigid_band_past': 'look', 'rigid_reach_past_studied': 'note', 'modal_band_not_checked': 'look',
-    'rests_on_level_alone': 'note',
+    'rests_on_level_alone': 'note', 'routes_disagree': 'look',
     # a level that is a workmanship floor's and not the data's
     'level_from_floor': 'note',
     # a limit that stands, where a standard asks for the other way at this many records
@@ -466,6 +466,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'map_checked_on_own_data': ('Map checked on its own data', 'keep',
                                 ('check_with_another_run',), False),
     'map_chosen_on_check': ('Map chosen on its check', 'keep', ('check_with_another_run',), False),
+    'routes_disagree': ('Two routes disagree', 'keep', ('map_by_another_route',), False),
     'rigid_band_past': ('Rigid body used past the band suggested', 'keep',
                         ('map_by_another_route',), False),
     'rigid_reach_past_studied': ('Rigid body reaches past what was studied', 'keep',

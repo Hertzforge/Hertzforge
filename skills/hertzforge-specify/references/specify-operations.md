@@ -38,6 +38,7 @@ Give `derivation` on every operation that has it: without it an agent is refused
 - `project.state_stood` (a person's alone)
 - `project.declare_region` (level 1)
 - `project.make_component_map` (level 1)
+- `project.compare_component_routes` (level 0)
 - `project.check_component_map` (level 1)
 - `project.create_specification` (level 1; for random, random_and_tones)
 
@@ -392,6 +393,22 @@ Combine Sources. The limit over the records of one or more sources, by a named s
 It only shows what it would make until `keep` is true.
 
 It previews: `"preview": true` beside `params` shows the result and changes nothing.
+
+### `project.compare_component_routes`
+
+Compare Routes. Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is and each set of mode shapes named, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.
+
+- `source` (the name of an object: `psd` or `specification`; required): Field matrix, at the gauges.
+- `component` (the name of an object: `component`; required): Component.
+- `region` (the name of an object: `region`; required): Region of the gauges.
+- `geometry` (the name of an object: `geometry`; default `""`): Geometry the gauges are on.
+- `give` (one of `interface`, `interface_points`, `response_points`, `points`; required): Give.
+- `shapes` (string; default `""`): Mode shapes to try, a set to a line (blank: none).
+- `rule` (one of `nearest`, `factor`; default `"nearest"`): Which modes a modal band takes.
+- `nearest` (integer; default `0`): Modes, nearest first (0: as Make Map to Component suggests).
+- `factor` (number; default `0.0`): Factor (0: as Make Map to Component suggests).
+- `bands` (string; default `""`): Bands to compare over (blank: an octave at a time). Units: bands are in Hz.
+- `allowed_db` (number; default `3.0`): Difference two routes may have (this project's own default). Units: a bare number is in dB; or type it, "3 dB".
 
 ### `project.compare_revisions`
 

@@ -1,9 +1,12 @@
-"""A map to a component held against a measurement (`core.map_check`).
+"""A map to a component held against a measurement, and one route against another
+(`core.map_check`).
 
 Check Map Against the Lab Test applies a map to a lab test's own matrix and compares what it gives
 with what the lab measured at the component. The answer opens with a verdict in words, says what the
 check rests on, and is held by the map. No outcome stops the map from being used: a miss is a look,
-which goes with the map to every step that reads what it makes."""
+which goes with the map to every step that reads what it makes.
+
+Compare Routes takes one matrix through every route that can run, and makes nothing."""
 
 from __future__ import annotations
 
@@ -26,15 +29,26 @@ from hertzforge.core.wording import NOT_WHERE_NO_GAUGE, Needs, count_of
 from hertzforge.units import si_factor
 
 from . import band_ends
+from . import ops_specify_map as maps
 from . import ops_specify_mimo as mimo
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_environment import _edited, _who_chose
-from .ops_specify_map import MAP, _in_set, _points_of, _rigid_points
-from .protocol import core_refusals
+from .ops_specify_component import COMPONENT
+from .ops_specify_map import (
+    GEOMETRY,
+    MAP,
+    REGION,
+    RULE,
+    TARGET,
+    _in_set,
+    _points_of,
+    _rigid_points,
+)
+from .protocol import core_refusals, of_param, refused
 from .whole_steps import all_whole
 
-CHECK_MAP = 'project.check_component_map'
+CHECK_MAP, COMPARE = 'project.check_component_map', 'project.compare_component_routes'
 
 LAB = Param('against', 'Lab test\'s matrix, at the gauges and at the component', 'enum',
             options_from='objects:psd|specification')
@@ -46,6 +60,16 @@ SHAPES = Param('shapes', 'Mode shapes for the rigid body\'s reach (blank: the ma
                default='', options_from='objects:shape_set')
 ALLOWED = replace(mimo.ALLOWED, label='Error a check point may have (this project\'s own default)',
                   default=ftl.TOLERANCE_DB, min=0.1)
+
+ROUTE_SHAPES = Param('shapes', 'Mode shapes to try, a set to a line (blank: none)', 'string',
+                     default='', multiline=True)
+MODES = replace(mimo.NEAREST, label='Modes, nearest first (0: as Make Map to Component suggests)',
+                required_when='')
+WITHIN = replace(mimo.FACTOR, label='Factor (0: as Make Map to Component suggests)',
+                 required_when='')
+SPANS = Param('bands', 'Bands to compare over (blank: an octave at a time)', 'string', default='',
+              reads='bands are in Hz')
+APART = replace(ALLOWED, label='Difference two routes may have (this project\'s own default)')
 
 #: what one run can and cannot do for a map made from it
 _ONE_RUN = ('Fitting on one part of a run and checking on the rest needs its time history, and is '
@@ -356,6 +380,183 @@ def check_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
             *(_plot(lab_name, map_name, given.frequency, got, want, check) if points else ())]
 
 
+# ---- one route against another ------------------------------------------------------------------
+
+
+def _bands_typed(typed: str, f: np.ndarray) -> list[tuple[float, float]]:
+    """The bands to compare over: those typed, or the source's lines an octave at a time."""
+    if not typed.strip():
+        return cm.octaves(float(f[0]), float(f[-1]))
+    out = sorted(mimo._bands(typed, 'the bands to compare over'))
+    if any(low >= high for low, high in out):
+        raise Needs('a band goes from a lower frequency to a higher one', 'bands')
+    return out
+
+
+def _one_gauge_each(matrix: np.ndarray) -> bool:
+    """Whether each target of a map is one of its gauges, as it is."""
+    return bool(np.allclose(np.abs(matrix).max(axis=1), 1.0, atol=1e-9)
+                and np.allclose(np.abs(matrix).sum(axis=1), 1.0, atol=1e-9))
+
+
+def _every_route(project: Any, params: dict[str, Any], f: np.ndarray,
+                 over: Sequence[tuple[float, float]]) -> tuple[list[tuple[str, str, cm.ComponentMap]],
+                                                               list[str]]:
+    """(each route that can run as a map of its own, by its name and what it rests on; why the
+    others cannot)."""
+    named = mimo._named_once(mimo._lines(params['shapes']))
+    strange = [each for each in named if type(project.get(each)).__name__ != 'ShapeSet']
+    if strange:
+        raise Needs(f'{first_few(strange)} is not a set of mode shapes of the project', 'shapes')
+    every = {'name': '', 'first_mode': None, 'shapes': '', 'shapes_of': '', 'check': '',
+             'allowed_db': 0.0, 'basis': '', 'keep': False, 'regularize': 0.0,
+             'rule': params['rule'], 'nearest': params['nearest'], 'factor': params['factor'],
+             **{key: params[key] for key in ('component', 'region', 'geometry', 'give')}}
+    layout = maps._layout(project, every)
+    maps_made, why = [], list(layout.notes)
+    lines = [{'low': 0.0, 'high': None, 'stated': []}]
+    for route, rests in (('direct', 'the gauges at the targets'), ('rigid', 'a rigid body'),
+                         ('nearest', 'the gauges at the targets')):
+        one = {'direct': layout.by_direct, 'rigid': layout.by_rigid,
+               'nearest': layout.by_nearest}[route]
+        if one is None or len(one.missed) == len(layout.targets):
+            why.append(f'{cm.ROUTES[route]} not tried: '
+                       + (layout.no_rigid if one is None else next(iter(one.missed.values()))))
+            continue
+        bands = [{**lines[0], 'route': route}]
+        held = maps._made(project, every, layout, bands, None, maps._Modal(None), [None])
+        if _one_gauge_each(held.bands[0]['matrix']):
+            # a rigid body fitted to one location is that gauge, at that gauge
+            rests = 'the gauges at the targets'
+        maps_made.append((cm.ROUTES[route], rests, held))
+    for name in named:
+        given = {**every, 'shapes': name}
+        modal = maps._modal_layout(project, given, layout.channels, layout.targets, False)
+        why += [f'{name}: {each}' for each in modal.notes]
+        bands, reached = [], []
+        for low, high in over:
+            one = maps._modal_at(given, modal, layout.targets, low, high)
+            if isinstance(one, str):
+                why.append(f'Modal, {name}, not tried, {cm.span_said(low, high)}: {one}')
+                continue
+            bands.append({'low': low, 'high': high, 'route': 'modal', 'stated': []})
+            reached.append(one)
+        if bands:
+            maps_made.append((f'Modal, {name}', f'the shapes {name}', maps._made(
+                project, given, layout, bands, None, modal, reached)))
+    return maps_made, why
+
+
+def _tried(f: np.ndarray, dofs: Sequence[str], s: np.ndarray, name: str, rests: str,
+           made: cm.ComponentMap) -> mc.Tried:
+    """What a route gives of the source, on every line of it."""
+    at = [list(dofs).index(each) for each in made.inputs]
+    out = made.apply(f, s[:, at][:, :, at])
+    whole = np.full((f.size, len(made.targets), len(made.targets)), np.nan + 0j)
+    whole[out.kept] = out.density
+    return mc.Tried(name, rests, list(made.targets), whole)
+
+
+def _agreement(pairs: Sequence[Mapping[str, Any]], allowed: float) -> str:
+    """What the pairs of one band say, in words."""
+    apart = [each for each in pairs if not each['agree']]
+    sound = [f'{each["one"]} and {each["two"]}' for each in pairs if each['agree'] and each['apart']]
+    if apart:
+        worst = max(apart, key=lambda each: each['worst_db'])
+        return (f'{worst["one"]} and {worst["two"]} disagree by {worst["worst_db"]:.3g} dB at '
+                f'{worst["worst_target"]}, against {allowed:g} dB allowed') + (
+            f'. {"; ".join(sound)} agree there, and rest on different things, so that is evidence '
+            'for them' if sound else '')
+    if sound:
+        return (f'The routes agree within {allowed:g} dB at every target. They rest on different '
+                'things, so that is evidence')
+    return f'The routes agree within {allowed:g} dB, and rest on the same thing, so that says little'
+
+
+def _disagree(pairs: Sequence[Mapping[str, Any]], source: str, allowed: float) -> list[Any]:
+    """A look for each two routes that disagree, over every band they do in."""
+    held: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for each in pairs:
+        if not each['agree']:
+            held.setdefault((each['one'], each['two']), []).append(each)
+    out = []
+    for (one, two), there in held.items():
+        worst = max(there, key=lambda each: each['worst_db'])
+        spans = mc.spans_said(there)
+        out.append(mimo._finding(
+            'routes_disagree', source, channel_name=worst['worst_target'],
+            bands=tuple((each['low'], each['high']) for each in there),
+            measured=worst['worst_db'], unit='dB', measure='apart', limit=allowed,
+            facts={'routes': [one, two]},
+            effect=f'{one} and {two} disagree in {spans}, by up to {worst["worst_db"]:.3g} dB at '
+                   f'{worst["worst_target"]}, so at least one of them is off there.',
+            details={'sheet': (
+                f'In {spans} two ways to reach the component, {one} and {two}, differed by up to '
+                f'{worst["worst_db"]:.3g} dB, at {worst["worst_target"]}.')}))
+    return out
+
+
+def compare_component_routes(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.compare_component_routes`: every route that can run, applied to one matrix and held
+    against each other. No map is made and nothing in the project changes."""
+    source, allowed = params['source'], params['allowed_db']
+    with core_refusals():
+        field = _read(project, source, 'source')
+        missing = [each for each in project[params['region']].channels if each not in field.dofs]
+        if missing:
+            raise Needs(f'{source} does not have {first_few(missing)}, of the region '
+                        f'{params["region"]}', 'source', 'region')
+        over = _bands_typed(params['bands'], field.f)
+        made, why = _every_route(project, params, field.f, over)
+        if len(made) < 2:
+            raise Needs('fewer than two routes can run here, so there is nothing to compare: '
+                        + '; '.join(why), 'geometry', 'shapes', 'region')
+        tried = [_tried(field.f, field.dofs, field.s, *each) for each in made]
+        pairs = mc.between(field.f, tried, over, allowed)
+    if not pairs:
+        raise refused('no two routes reach a target in common in a band the source has lines in',
+                      detail=of_param('bands', 'give'))
+    said = []
+    for low, high in dict.fromkeys((each['low'], each['high']) for each in pairs):
+        here = [each for each in pairs if (each['low'], each['high']) == (low, high)]
+        said.append((cm.span_said(low, high), _agreement(here, allowed), here))
+    worst = max(pairs, key=lambda each: each['worst_db'])
+    every = all(each['agree'] for each in pairs)
+    first = said[0][1] if len(said) == 1 else (
+        f'Every pair agrees within {allowed:g} dB in every band' + (
+            '. They rest on different things, so that is evidence' if all(any(
+                each['apart'] for each in here) for _span, _words, here in said) else '') if every else
+        f'{worst["one"]} and {worst["two"]} disagree the most, by {worst["worst_db"]:.3g} dB at '
+        f'{worst["worst_target"]}, {cm.span_said(worst["low"], worst["high"])}')
+    rows = [v.row('Verdict', first, None, 'pass' if every else 'warn'),
+            v.row('Routes tried', ', '.join(each.name for each in tried), None, 'info'),
+            *(v.row(span[0].upper() + span[1:], words, None,
+                    'info' if all(each['agree'] for each in here) else 'warn')
+              for span, words, here in said),
+            v.row('Made', 'No map: nothing in the project has changed', None, 'info')]
+    table = v.table('Difference in Level Between Routes', (
+        'Band', 'Routes', 'Median [dB]', 'Largest [dB]', 'At', 'Mean There, First Over Second [dB]',
+        'Agree'), [
+        [cm.span_said(each['low'], each['high']), f'{each["one"]} and {each["two"]}',
+         _shown(each['median_db']), _shown(each['worst_db']), each['worst_target'],
+         _shown(each['mean_db'], '+.2f'), 'Yes' if each['agree'] else 'No'] for each in pairs])
+    return [v.reading(f'Routes to {params["component"]} from {params["region"]}', rows), table,
+            *mimo._said(_disagree(pairs, source, allowed), [*field.notes, *dict.fromkeys(why)]),
+            _levels_drawn(field.f, tried, worst['worst_target'])]
+
+
+def _levels_drawn(f: np.ndarray, tried: Sequence[mc.Tried], target: str) -> dict:
+    """The level each route gives at one target."""
+    turned = cm.quantity_of(target) != 'acceleration'
+    scale, unit = (1.0, '(rad/s²)²/Hz') if turned else (si_factor('g') ** 2, 'g²/Hz')
+    return v.spectrum(
+        f'{target}, by each route', mimo.FREQUENCY, v.axis('Level', unit, 'log'),
+        [v.drawable(each.name, 'other', f, np.real(
+            each.density[:, each.targets.index(target), each.targets.index(target)]) / scale,
+            positive=True, x_above_zero=True) for each in tried if target in each.targets],
+        link='frequency')
+
+
 OPERATIONS = all_whole((
     Operation(
         id=CHECK_MAP, title='Check Map Against the Lab Test', workspace='specify',
@@ -368,4 +569,14 @@ OPERATIONS = all_whole((
                 'it is used.',
         params=(MAP, LAB, FITTED_ON, FIELD_RECORDS, SHAPES, ALLOWED),
         outputs=('reading', 'table', 'spectrum'), run=check_component_map, edits=True),
+    Operation(
+        id=COMPARE, title='Compare Routes', workspace='specify',
+        summary='Take one matrix to the component by every route that can run, a gauge that is there, '
+                'a rigid body, the nearest gauge as it is and each set of mode shapes named, and '
+                'show by band how far apart their levels are. Two routes that rest on different '
+                'things and agree are evidence for both; two that disagree say that one is off. It '
+                'makes no map and changes nothing.',
+        params=(mimo.FIELD, COMPONENT, REGION, GEOMETRY, TARGET, ROUTE_SHAPES, RULE, MODES, WITHIN,
+                SPANS, APART),
+        outputs=('reading', 'table', 'spectrum'), run=compare_component_routes),
 ))

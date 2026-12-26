@@ -153,7 +153,7 @@ def _with_basis(bands: list[dict[str, Any]], text: str) -> None:
         each['basis'] = said[k] if len(said) > 1 else said[0]
 
 
-def _elastic(project: Any, params: Mapping[str, Any]) -> tuple[cm.Elastic | None, list[str]]:
+def elastic_of(project: Any, params: Mapping[str, Any]) -> tuple[cm.Elastic | None, list[str]]:
     """(the first elastic mode, what is said of it): the one typed, or the lowest elastic one of the
     shapes. An agent's figure is taken as a model's, since no person says it."""
     typed, name = params['first_mode'], params['shapes']
@@ -657,7 +657,7 @@ def make_component_map(project: Any, params: dict[str, Any]) -> list[dict]:
                       f'"{agent}" may not state them. Leave that band out, or ask a person to make '
                       'the map', 'person_only', of_param('bands', 'basis'))
     with core_refusals():
-        elastic, notes = _elastic(project, params)
+        elastic, notes = elastic_of(project, params)
         layout = _layout(project, params)
         typed = any(each['route'] == 'modal' for each in bands)
         # with nothing typed the form is only looked at, so an error allowed not typed yet is not

@@ -510,6 +510,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.expand_field': PLAN,
     'project.choose_gauges_and_controls': OBSERVE,
     'project.preview_lab_test': OBSERVE,
+    'project.compare_component_routes': OBSERVE,
     'project.write_reference_folder': PREPARE,
     # tailoring to an article model, and the test series (`ops_specify_tailor`): an agent
     # notches only inside a policy a person signed, which the operation holds it to

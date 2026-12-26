@@ -64,6 +64,7 @@ VOIDS = {
     'rigid_reach_past_studied': 'record measured limit bands',
     'modal_band_not_checked': 'record bands status',
     'rests_on_level_alone': 'record bands route',
+    'routes_disagree': 'record bands routes',
     'time_order': 'record error',
     'missing': 'record channel measured times',
     'flat': 'record channel measured limit times',
@@ -249,6 +250,9 @@ STEPS = {
     'test_specify_map_check': (
         'test_what_a_check_found_goes_with_the_map_and_stops_nothing',
         'test_what_the_use_of_a_map_rests_on_is_in_the_step',
+    ),
+    'test_specify_map_routes': (
+        'test_two_routes_that_disagree_are_named_with_their_band',
     ),
     'test_specify_map_suggested': (
         'test_a_level_taken_alone_has_its_mark_and_its_note',

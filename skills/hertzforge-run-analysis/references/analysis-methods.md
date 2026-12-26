@@ -8,7 +8,7 @@ The analysis service works at the lowest of your seat level, the site's ceiling 
 
 `article_model.directions`, `article_model.exposure`, `article_model.ledger`, `article_model.levels`, `article_model.read`, `article_model.resonances`, `article_model.response`, `article_model.timeline`, `article_model.verdict`, `catalog.list`, `drive.inspect`, `op.cancel`, `project.actions`, `project.channel_table`, `project.checksums`, `project.children`, `project.derivation_status`, `project.element_values`, `project.entity_rows`, `project.frame_length`, `project.high_pass_corner`, `project.journal`, `project.mesh_size`, `project.open_setup`, `project.recovery`, `project.rests_on`, `project.seeds`, `project.setups`, `project.show`, `project.suggest_breakpoints`, `project.suggest_combination`, `project.suggest_controls`, `project.suggest_cross_terms`, `project.suggest_events`, `project.suggest_shock_events`, `project.suggest_taper`, `project.suggest_tone_band`, `project.suggest_tone_classes`, `project.suggest_tone_follow`, `project.units`, `recipe.get`, `recipe.list`, `recipe.report`, `recipe.templates`, `recipe.verify`, `report.editor`, `report.render`, `report.templates`, `report.views`, `runlog.form`, `runlog.preview`, `runlog.reload`, `runlog.run_events`, `runlog.state`, `runs.data_folder`, `tables.load`, `units.system`
 
-Operations through `op.run` at this level: 6.
+Operations through `op.run` at this level: 7.
 
 ## Level 1, plan
 
