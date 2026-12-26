@@ -167,7 +167,9 @@ A **`computed`** model is worked out from the definition of a simulated structur
 definition gives, and it is no evidence of a test article. Its `source` is always `SIM`, and a reader
 refuses one that says `HARDWARE`.
 
-A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
+A **time** is `unix` (seconds) and, optionally, `utc_offset_s`, the offset from UTC, in seconds, of the
+computer that wrote it. The service writes the offset on every system. It is left out only when the
+computer does not say it, and the time is then shown in UTC.
 
 ### Grid
 
